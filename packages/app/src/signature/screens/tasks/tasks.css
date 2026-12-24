@@ -122,7 +122,8 @@ html[data-shell="signature"] [data-vxs-tasks][data-floating][data-settled] {
   html[data-shell="signature"] [data-vxs-tasks]:is([data-docked], [data-floating], [data-expanded]) {
     position: fixed;
     inset: auto 0 0;
-    z-index: 30;
+    /* Over the sidebar and its resize handle (50), under the sidebar's menus (55). */
+    z-index: 52;
     width: 100%;
     max-width: none;
     height: min(72vh, 640px);
@@ -333,7 +334,7 @@ html[data-shell="signature"] .vxs-tasks-card {
   scroll-margin-block: 8px;
 }
 html[data-shell="signature"] .vxs-tasks-card:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--vxs-focus);
+  box-shadow: inset 0 0 0 var(--vxs-focus-width) var(--vxs-focus);
 }
 html[data-shell="signature"] .vxs-tasks-card[data-finished] {
   padding: 10px 12px;

@@ -11,13 +11,13 @@ import { useLiveItems } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { useShellSidebar } from "../frame/stores"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
+import { useOwnKeys } from "../screens/getting-started/own-keys"
 import { holeFor, placeCoach, type Placement, type Target } from "../screens/walkthrough/geometry"
 import { dropHeldKey, tourKey } from "../screens/walkthrough/keys"
 import { markTourSeen } from "../screens/walkthrough/seen"
 import { borrowSidebar, returnSidebar } from "../screens/walkthrough/sidebar-loan"
 import { nextStop, previousStop, STOPS, type StopId } from "../screens/walkthrough/stops"
 import { findTarget } from "../screens/walkthrough/targets"
-import { shortcut } from "../sidebar/keys"
 
 const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
 
@@ -30,11 +30,15 @@ const samePlace = (a?: Placement, b?: Placement) =>
   a?.arrow?.side === b?.arrow?.side &&
   a?.arrow?.offset === b?.arrow?.offset
 
-type WalkthroughProps = OverlayProps<{ step?: StopId; source?: "auto" | "replay" }>
+/** `started`: taken from Getting started, which counts as the one offer after a first reply; `replay` never does. */
+type WalkthroughProps = OverlayProps<{ step?: StopId; source?: "auto" | "started" | "replay" }>
 
 function Walkthrough(props: WalkthroughProps) {
   const ctx = useFrameContext()
   const command = useCommand()
+  const ownKeys = useOwnKeys()
+  // Search also has a second default, which the tour does not name.
+  const searchKeys = () => ownKeys("file.open", "mod+k")
   const dialog = useDialog()
   const sidebar = useShellSidebar()
   const live = useLiveItems()
@@ -114,14 +118,15 @@ function Walkthrough(props: WalkthroughProps) {
   )
 
   onMount(() => {
-    // Once per frame: the lit place is followed as the window changes, and focus that lands outside (the closing Help
-    // menu hands it to its button) is noted as the place to go back to, then taken in again.
+    // The closing Help menu gives its button the focus and hands it on in the same turn: that button is the place to go
+    // back to.
+    const noteFocus = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement && !card?.contains(event.target)) back = event.target
+    }
+    document.addEventListener("focusin", noteFocus)
+    // Once per frame: the lit place is followed as the window changes, and focus that lands outside is taken in again.
     let frame = requestAnimationFrame(function follow() {
-      const active = document.activeElement
-      if (!card?.contains(active)) {
-        if (active instanceof HTMLElement && active !== document.body) back = active
-        primary?.focus({ preventScroll: true })
-      }
+      if (!card?.contains(document.activeElement)) primary?.focus({ preventScroll: true })
       measure()
       frame = requestAnimationFrame(follow)
     })
@@ -145,6 +150,7 @@ function Walkthrough(props: WalkthroughProps) {
     window.addEventListener("keydown", onKeyDown, true)
     onCleanup(() => {
       cancelAnimationFrame(frame)
+      document.removeEventListener("focusin", noteFocus)
       clearTimeout(settled)
       window.removeEventListener("keydown", onKeyDown, true)
       dropHeldKey()
@@ -306,7 +312,9 @@ function Walkthrough(props: WalkthroughProps) {
               <>
                 <h2 id={`${id}-title`}>{ctx.t(item.title)}</h2>
                 <p id={`${id}-body`} data-part="body">
-                  {ctx.t(item.body, { keys: shortcut(ctx, "⌘K", "Ctrl+K") })}
+                  {ctx.t(item.id === 4 && !searchKeys() ? "vxs.walkthrough.find.noKeys" : item.body, {
+                    keys: searchKeys(),
+                  })}
                 </p>
                 <div data-part="footer">
                   <div data-part="dots" role="group" aria-label={ctx.t("vxs.walkthrough.steps")}>

@@ -191,7 +191,7 @@ const enginePlan = (version: string): Plan => {
 const WARNING = {
   path: "/stages/0",
   message:
-    "Codium: one request on claude-sonnet-5-5 with this prompt and up to 8,192 output tokens is estimated at 2–5% of your month. Tool steps, added context and repeated items use more.",
+    "Codium: one request on claude-sonnet-5-5 with this prompt and a long answer is estimated at 2–5% of your month. Tool steps, added context and repeated items use more.",
 }
 const failure = (status: number, code: string, message: string, issues?: { path: string; message: string }[]) =>
   reply(status, { code, message, ...(issues ? { issues } : {}) })

@@ -19,7 +19,8 @@ globalThis.window?.addEventListener(
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !state.current?.active()) return
     if (document.querySelector(ESCAPE_FIRST)) return
     const target = event.target
-    if (!(target instanceof HTMLElement)) return
+    // Inside the Help drawer, which is no dialog, Esc closes the drawer.
+    if (!(target instanceof HTMLElement) || target.closest("[data-vxs-help]")) return
     if (target.isContentEditable || target.closest("input, textarea, select")) {
       // The composer stops the run by itself. Only the panel is kept from closing with it.
       if (target.closest('[data-component="prompt-input"]')) event.preventDefault()

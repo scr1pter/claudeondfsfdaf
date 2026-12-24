@@ -1,12 +1,15 @@
-import { batch, createEffect, createMemo, on, onCleanup, untrack, type Accessor } from "solid-js"
+import { batch, createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { resultFact, sessionReviews, summaryFact, type ReviewFact, type SessionReview } from "./session-reviews-model"
 
 const POLL = 4_000
-/** How often one run, or the list, is asked again after an answer that settles nothing: five minutes. */
-const RETRIES = 75
+/** How long one run, or the list, is asked again while no answer settles anything. */
+const PATIENCE = 5 * 60_000
+
+/** An answer that takes longer counts as none: a dropped connection can leave a request open for ever. */
+const DEADLINE = 30_000
 
 /**
  * The Vectorscope reviews started from a conversation. The engine keeps each local review with the session it was
@@ -23,7 +26,7 @@ export function createSessionReviews(input: {
 }): Accessor<SessionReview[]> {
   const sdk = useServerSDK()
   const sync = useServerSync()
-  const [store, setStore] = createStore({ facts: [] as ReviewFact[], reads: 0, again: false })
+  const [store, setStore] = createStore({ facts: [] as ReviewFact[], unread: [] as number[], reads: 0, again: false })
 
   const source = createMemo(
     () => {
@@ -46,28 +49,34 @@ export function createSessionReviews(input: {
   createEffect(() => {
     const from = source()
     setStore("facts", reconcile([]))
+    setStore("unread", [])
     setStore("again", false)
     if (!from) return
     // Finished runs never change, so each result is read once.
     const finished = new Map<string, ReviewFact>()
-    const tries = new Map<string, number>()
+    const asked = { since: new Map<string, number>(), running: new Set<string>() }
     let request: AbortController | undefined
     read = () => {
       request?.abort()
       const current = new AbortController()
       request = current
-      void readFacts(from, finished, tries, current.signal).then((answer) => {
-        if (current.signal.aborted) return
-        batch(() => {
-          if (answer.facts) {
-            // A run whose answer did not come keeps what was known of it.
-            const known = untrack(() => store.facts).filter((fact) => answer.missing.has(fact.runID))
-            setStore("facts", reconcile([...answer.facts, ...known], { key: "runID" }))
-          }
-          setStore("again", answer.again)
-          setStore("reads", (count) => count + 1)
+      const unanswered = () => ({ facts: undefined, unread: [], again: retry(asked.since, "list") })
+      void readFacts(from, finished, asked, current.signal, unanswered)
+        .catch(unanswered)
+        .then((answer) => {
+          if (current.signal.aborted) return
+          batch(() => {
+            if (answer.facts) {
+              setStore("facts", reconcile(answer.facts, { key: "runID" }))
+              setStore("unread", answer.unread)
+            }
+            // Nobody can say any more whether a review still runs, so none is shown running.
+            if (!answer.facts && !answer.again)
+              setStore("facts", (facts) => facts.filter((fact) => fact.state !== "running"))
+            setStore("again", answer.again)
+            setStore("reads", (count) => count + 1)
+          })
         })
-      })
     }
     read()
     const unsubscribe = from.sdk.event.listen((event) => {
@@ -92,34 +101,42 @@ export function createSessionReviews(input: {
     onCleanup(() => clearTimeout(timer))
   })
 
-  return createMemo(() => sessionReviews(store.facts))
+  return createMemo(() => sessionReviews(store.facts, store.unread))
 }
 
-/** The runs the engine lists for the session; no facts when it could not say. `again` asks for another read soon. */
+/** Whether to ask again after an answer that settled nothing: not for longer than PATIENCE since the first one. */
+function retry(since: Map<string, number>, key: string) {
+  const first = since.get(key) ?? Date.now()
+  since.set(key, first)
+  return Date.now() - first < PATIENCE
+}
+
+/**
+ * The runs the engine lists for the session; no facts when it could not say. `unread` has the start of each run that
+ * may have found something nobody could read. `again` asks for another read soon.
+ */
 async function readFacts(
   from: { sdk: ReturnType<ReturnType<typeof useServerSDK>>; parentID: string; directory: string; projectID: string },
   finished: Map<string, ReviewFact>,
-  tries: Map<string, number>,
+  asked: { since: Map<string, number>; running: Set<string> },
   signal: AbortSignal,
+  unanswered: () => { facts: undefined; unread: number[]; again: boolean },
 ) {
   const missing = new Set<string>()
-  const retry = (key: string) => {
-    tries.set(key, (tries.get(key) ?? 0) + 1)
-    return (tries.get(key) ?? 0) < RETRIES
-  }
   const [{ localReviewTransport }, { decodeLocalRun }, { ReviewRun }, { Option, Schema }] = await Promise.all([
     import("./local-review"),
     import("@vectordevai/core/review/local-result"),
     import("@vectordevai/schema/review-run"),
     import("effect"),
   ])
-  if (signal.aborted) return { missing, again: false }
   const api = localReviewTransport(from.sdk.client, from)
-  const answer = await api.list(undefined, signal).catch(() => undefined)
+  const deadline = () => AbortSignal.any([signal, AbortSignal.timeout(DEADLINE)])
+  const answer = await api.list(undefined, deadline()).catch(() => undefined)
   const page = Schema.decodeUnknownOption(ReviewRun.List)(answer)
-  if (signal.aborted) return { missing, again: false }
-  if (Option.isNone(page)) return { missing, again: retry("list") }
-  tries.delete("list")
+  // Nothing is counted for a read that another one has taken the place of.
+  if (signal.aborted) return { facts: undefined, unread: [], again: false }
+  if (Option.isNone(page)) return unanswered()
+  asked.since.delete("list")
   const runs = page.value.runs.filter((run) => run.parentID === from.parentID)
   const facts = await Promise.all(
     runs.map(async (run) => {
@@ -128,27 +145,29 @@ async function readFacts(
       const fact = summaryFact(run)
       if (!fact) return
       if (run.status === "running") {
+        asked.running.add(run.runID)
+        asked.since.delete(run.runID)
         // Its agents are sessions of their own under the run; one that works is listed as busy.
         const [children, status] = await Promise.all([
-          from.sdk.client.session.children({ sessionID: run.runID, directory: from.directory }, { signal }),
-          from.sdk.client.session.status({ directory: from.directory }, { signal }),
+          from.sdk.client.session.children({ sessionID: run.runID, directory: from.directory }, { signal: deadline() }),
+          from.sdk.client.session.status({ directory: from.directory }, { signal: deadline() }),
         ]).catch(() => [undefined, undefined])
-        const agents = children?.data ?? []
+        const busy = status?.data
+        if (!children?.data || !busy) return fact
         return {
           ...fact,
-          agents: agents.length,
-          working: agents.filter((agent) => (status?.data?.[agent.id]?.type ?? "idle") !== "idle").length,
+          agents: children.data.length,
+          working: children.data.filter((agent) => (busy[agent.id]?.type ?? "idle") !== "idle").length,
         }
       }
       if (!run.hasResult) {
         finished.set(run.runID, fact)
         return fact
       }
-      const value = await api.get(run.runID, signal).catch(() => undefined)
-      // An answer that did not come says nothing about the review: what was known stands while it is asked for again,
-      // and after that nothing is drawn rather than a review that seems to run for ever.
+      const value = await api.get(run.runID, deadline()).catch(() => undefined)
+      // The run has ended, and without its result nothing true can be said of it: it is not drawn, and asked for again.
       if (value === undefined) {
-        if (!signal.aborted && retry(run.runID)) missing.add(run.runID)
+        if (!signal.aborted && retry(asked.since, run.runID)) missing.add(run.runID)
         return
       }
       const decoded = await decodeLocalRun(value, { parentID: from.parentID, request: run.request, runID: run.runID })
@@ -157,16 +176,27 @@ async function readFacts(
       return read
     }),
   )
+  const read = facts.filter((fact) => fact !== undefined)
+  const done = new Set(read.filter((fact) => fact.state === "done").map((fact) => fact.runID))
   return {
-    facts: facts.filter((fact) => fact !== undefined),
-    missing,
-    // A new run is listed before the engine knows its state; an old one of unknown state is lost.
+    facts: read,
+    unread: [
+      ...runs
+        .filter((run) => (run.hasResult || run.status === "unknown") && !done.has(run.runID))
+        .map((run) => run.startedAt),
+      // The list has older runs that are not on this page.
+      ...(page.value.next ? [0] : []),
+    ],
+    // A new run is listed before the engine knows its state, and one that ran can be out of its sight for a while; an
+    // old one of unknown state is lost.
     again:
       missing.size > 0 ||
       runs.some(
         (run) =>
           run.status === "running" ||
-          (run.status === "unknown" && Date.now() - run.startedAt < RETRIES * POLL && retry(run.runID)),
+          (run.status === "unknown" &&
+            (Date.now() - run.startedAt < PATIENCE || asked.running.has(run.runID)) &&
+            retry(asked.since, run.runID)),
       ),
   }
 }

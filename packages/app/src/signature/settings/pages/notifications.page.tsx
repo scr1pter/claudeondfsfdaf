@@ -86,6 +86,8 @@ function NotificationsPage() {
   onCleanup(platform.remote?.onChange((status) => mutate(status)) ?? (() => {}))
   const paired = () => (remote.latest?.phones.length ?? 0) > 0
   const times = QUIET_TIMES.map((time) => ({ value: time, label: timeLabel(time) }))
+  // Without the other end's time: from and until the same time is no range.
+  const timesBut = (other: string) => times.filter((time) => time.value !== other)
   return (
     <SettingsPage
       eyebrow={ctx.t("vxs.settings.notifications.eyebrow")}
@@ -176,7 +178,7 @@ function NotificationsPage() {
                     {(row) => (
                       <SettingsSelect
                         {...row}
-                        options={times}
+                        options={timesBut(hours().end)}
                         menuWidth={160}
                         value={hours().start}
                         onChange={(start) => settings.notifications.setQuietHours({ ...hours(), start })}
@@ -187,7 +189,7 @@ function NotificationsPage() {
                     {(row) => (
                       <SettingsSelect
                         {...row}
-                        options={times}
+                        options={timesBut(hours().start)}
                         menuWidth={160}
                         value={hours().end}
                         onChange={(end) => settings.notifications.setQuietHours({ ...hours(), end })}
@@ -209,8 +211,40 @@ export default defineSettingsPage({
   ...settingsEntry("notifications"),
   component: NotificationsPage,
   search: [
-    { section: "vxs.settings.notifications.here", keywords: ["sound", "desktop", "errors"] },
-    { section: "vxs.settings.notifications.phone", keywords: ["phone", "push", "quiet hours", "alerts"] },
+    { section: "vxs.settings.notifications.here", keywords: ["desktop"] },
+    {
+      section: "vxs.settings.notifications.here",
+      row: "vxs.settings.notifications.agent",
+      keywords: ["turn on", "alerts"],
+    },
+    { section: "vxs.settings.notifications.here", row: "vxs.settings.notifications.errors", keywords: ["failed"] },
+    {
+      section: "vxs.settings.notifications.here",
+      row: "vxs.settings.notifications.sound",
+      keywords: ["mute", "sounds"],
+    },
+    { section: "vxs.settings.notifications.phone", keywords: ["push"] },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.event.finished",
+      keywords: ["done"],
+    },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.event.needsYou",
+      keywords: ["permission", "question", "waiting"],
+    },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.event.runGuard",
+      keywords: ["limit"],
+    },
+    { section: "vxs.settings.notifications.phone", row: "vxs.settings.notifications.event.usage", keywords: ["80%"] },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.quiet",
+      keywords: ["do not disturb", "from", "until", "night"],
+    },
     {
       section: "vxs.settings.notifications.advanced",
       keywords: ["permission notifications", "agent sound", "permission sound", "error sound"],

@@ -745,6 +745,23 @@ html[data-shell="signature"] [data-vxs-part="chat-artifact"]:is(:hover, :focus-w
   opacity: 1;
 }
 
+/* On the Edited-files card it takes the place of the file's icon. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-part="chat-artifact"][data-in-card] {
+  position: absolute;
+  top: calc(50% - 12px);
+  left: 7px;
+  width: 24px;
+  height: 24px;
+}
+
+html[data-shell="signature"] [data-slot="vxs-edited-row"]:hover > [data-in-card] > button {
+  opacity: 1;
+}
+
 html[data-shell="signature"] [data-vxs-part="chat-artifact"] > button:hover {
   color: var(--vxs-text);
 }

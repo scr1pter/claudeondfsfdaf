@@ -182,18 +182,23 @@ export function signatureFoldBar(props: {
   return (hunk, instance) => {
     const range = hiddenRange(props.diff(), hunk.hunkIndex, hunk.lines)
     const expand = (count: number) => instance.expandHunk(hunk.hunkIndex, "both", count)
-    // A comment is never left folded away.
+    const trailing = hunk.hunkIndex === props.diff().hunks.length
+    // A comment is never left folded away. The bar opens no further than that takes, in whole steps, so that a bar
+    // opened by hand comes back as it was and the comment stays near its place.
     const before = oldOffset(props.diff(), hunk.hunkIndex)
-    const hidden = (item: { old: boolean; line: number }) => {
-      const line = item.old ? item.line + before : item.line
-      return line >= range.start && line <= range.end
-    }
-    if (props.commented().some(hidden)) queueMicrotask(() => expand(hunk.lines))
+    const deepest = Math.max(
+      0,
+      ...props
+        .commented()
+        .map((item) => (item.old ? item.line + before : item.line))
+        .filter((line) => line >= range.start && line <= range.end)
+        .map((line) => Math.min(line - range.start, trailing ? Infinity : range.end - line) + 1),
+    )
+    if (deepest > 0) queueMicrotask(() => expand(steps(deepest, hunk.lines, trailing)))
 
     const button = document.createElement("button")
     button.type = "button"
     button.dataset.slot = "session-review-v2-fold"
-    const trailing = hunk.hunkIndex === props.diff().hunks.length
     const title = props.labels.lines(opened(range, hunk.lines, trailing))
     button.title = title
     const text = `${hunk.lines} unmodified line${hunk.lines === 1 ? "" : "s"}`
@@ -202,9 +207,7 @@ export function signatureFoldBar(props: {
     button.addEventListener("click", () => {
       const root = button.closest('[data-component="session-review-v2"]')
       const focused = document.activeElement === button
-      // The bar after the last change opens from its top only, so it takes both steps there. One or two lines are
-      // never left behind a bar.
-      expand(hunk.lines <= STEP * 2 + 2 ? hunk.lines : trailing ? STEP * 2 : STEP)
+      expand(steps(1, hunk.lines, trailing))
       if (!focused) return
       // The bar is drawn again (or is gone): keep the keyboard where it was.
       requestAnimationFrame(() => {
@@ -216,6 +219,14 @@ export function signatureFoldBar(props: {
     })
     return button
   }
+}
+
+/** How many lines to open at each end so that the one `deepest` from its end shows. The bar after the last change opens
+ * from its top only, so it takes both steps there. One or two lines are never left behind a bar. */
+export function steps(deepest: number, lines: number, trailing: boolean) {
+  const step = trailing ? STEP * 2 : STEP
+  const count = Math.ceil(deepest / step) * step
+  return lines <= (trailing ? count : count * 2) + 2 ? lines : count
 }
 
 /** The lines a bar still hides, in the new file's numbering. */

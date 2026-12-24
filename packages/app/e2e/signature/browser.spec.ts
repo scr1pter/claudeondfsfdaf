@@ -3,8 +3,14 @@
 // the panel sends, when it hides the view, and what it shows. No real site is opened.
 // Run: bunx playwright test e2e/signature/browser.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { REDIRECTS, TABLET_ID, type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import scenario, {
+  REDIRECTS,
+  TABLET_ID,
+  type BrowserOptions,
+  type FakeCommand,
+} from "../tools/signature-scenarios/browser"
 import workflowReview from "../tools/signature-scenarios/workflow-review"
 import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
@@ -726,7 +732,9 @@ test("a dev server that could not be stopped keeps its Stop button", async ({ pa
   await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
   // It answers: Stop is in the Dev servers list of the pane's bar.
   await expect(card).toHaveCount(0)
-  await browser(page).getByRole("button", { name: /^Dev servers/ }).click()
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
   const stop = page.getByRole("button", { name: "Stop vector-web" })
   await stop.click()
   await expect.poll(() => removals.length).toBeGreaterThan(0)
@@ -1297,36 +1305,45 @@ test("a step is not read out; who has the page is", async ({ page }) => {
   await expect(browser(page).locator('[data-vxs-part="step-pill"] [role="status"]')).toHaveAttribute("aria-live", "off")
 })
 
-test("Review and Sources asked for in the chat card open in the window it floats in", async ({ page }) => {
-  await open(page, { browser: "driving" })
-  const contextId = (await sent(page, "attach"))[0]!.contextId!
-  const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
-  // The card's own copy says which session it means by the key both share; any other key is not this window's.
-  const ask = (pane: string) =>
-    page.evaluate((pane) => {
-      const channel = new BroadcastChannel("vector.browser")
-      return new Promise<void>((resolve) => {
-        channel.onmessage = (event: MessageEvent<{ type: string; snapshot?: { shared: Record<string, unknown> } }>) => {
-          if (event.data.type !== "snapshot") return
-          Object.keys(event.data.snapshot!.shared).forEach((key) =>
-            channel.postMessage({ type: "act", key, act: { do: "pane", pane } }),
-          )
-          channel.close()
-          resolve()
-        }
-        channel.postMessage({ type: "hello" })
-      })
-    }, pane)
-  expect(contextId).toBeTruthy()
-  // Beside the chat there is no card, so nobody asked this window.
-  await ask("review")
-  await page.waitForTimeout(300)
-  await expect(browser(page)).toBeVisible()
-  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
-  await ask("review")
-  await expect(browser(page)).toHaveCount(0)
-  await expect(strip.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true")
-})
+for (const file of [undefined, "src/plans.ts"])
+  test(`${file ? "Open diff" : "Review"} asked for in the chat card opens in the window it floats in`, async ({
+    page,
+  }) => {
+    await open(page, { browser: "driving", edited: true })
+    const contextId = (await sent(page, "attach"))[0]!.contextId!
+    const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
+    // The card's own copy says which session it means by the key both share; any other key is not this window's.
+    const ask = (pane: string, file?: string) =>
+      page.evaluate(
+        ([pane, file]) => {
+          const channel = new BroadcastChannel("vector.browser")
+          return new Promise<void>((resolve) => {
+            channel.onmessage = (
+              event: MessageEvent<{ type: string; snapshot?: { shared: Record<string, unknown> } }>,
+            ) => {
+              if (event.data.type !== "snapshot") return
+              Object.keys(event.data.snapshot!.shared).forEach((key) =>
+                channel.postMessage({ type: "act", key, act: { do: "pane", pane, file } }),
+              )
+              channel.close()
+              resolve()
+            }
+            channel.postMessage({ type: "hello" })
+          })
+        },
+        [pane, file] as const,
+      )
+    expect(contextId).toBeTruthy()
+    // Beside the chat there is no card, so nobody asked this window.
+    await ask("review")
+    await page.waitForTimeout(300)
+    await expect(browser(page)).toBeVisible()
+    await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+    await ask("review", file)
+    await expect(browser(page)).toHaveCount(0)
+    await expect(strip.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true")
+    await expect(strip.getByRole("tab", { name: "plans.ts" })).toHaveCount(file ? 1 : 0)
+  })
 
 test("the chat card's copy hands Review and Sources on, and its toasts stand in its own page", async ({ page }) => {
   const setup = scenario({ browser: "idle", edited: true })
@@ -1350,6 +1367,10 @@ test("the chat card's copy hands Review and Sources on, and its toasts stand in 
     .first()
     .click()
   await expect.poll(heard).toContainEqual({ do: "pane", pane: "review" })
+  const diff = page.getByRole("button", { name: /^Open diff for / }).first()
+  const file = (await diff.getAttribute("aria-label"))!.replace("Open diff for ", "")
+  await diff.click()
+  await expect.poll(heard).toContainEqual({ do: "pane", pane: "review", file })
   const sources = { sessionID: setup.sessionID, runID: "run_1", view: "report" }
   await page.evaluate(
     (detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })),
@@ -1358,6 +1379,71 @@ test("the chat card's copy hands Review and Sources on, and its toasts stand in 
   await expect.poll(heard).toContainEqual({ do: "pane", pane: "sources", sources })
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--vxs-toast-left"))).toBe("0px")
 })
+
+for (const kind of ["chat", "browser", undefined] as const)
+  test(`questions, failures and tools' words are told ${kind ? `by no toast in the ${kind} copy of the app` : "by the main window"}`, async ({
+    page,
+  }) => {
+    const setup = scenario({ browser: "idle" })
+    await page.addInitScript((kind) => {
+      if (!kind) return
+      Object.assign(window, { __vectorE2E: { computer: {}, surface: kind } })
+      new MutationObserver(() => {
+        if (document.documentElement) document.documentElement.dataset.vxsSurface = kind
+      }).observe(document, { childList: true })
+    }, kind)
+    const sessions = setup.mock.sessions as { id: string; directory: string }[]
+    const other = sessions.find((item) => item.id !== setup.sessionID)!
+    const event = (directory: string, id: string, type: string, properties: object) => ({
+      directory,
+      payload: { id: `evt_${id}`, type, properties },
+    })
+    const log = [
+      event(other.directory, "ask", "question.asked", {
+        id: "que_other",
+        sessionID: other.id,
+        questions: [{ header: "Port", question: "Which port?", options: [] }],
+      }),
+      event(setup.directory, "failed", "session.error", {
+        sessionID: setup.sessionID,
+        error: { name: "UnknownError", data: { message: "The fixture failed" } },
+      }),
+      event(setup.directory, "tool", "tui.toast.show", {
+        message: "The tool said so",
+        variant: "info",
+        duration: 60_000,
+      }),
+    ]
+    // Told once the session is on screen: a failure of a session nobody looks at is no toast anywhere.
+    const told = { ready: false, count: 0 }
+    const events = setup.mock.events
+    await installScenario(
+      page,
+      {
+        ...setup,
+        mock: {
+          ...setup.mock,
+          events: () => [...(events?.() ?? []), ...(told.ready && !told.count++ ? log : [])],
+        },
+      },
+      test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
+    )
+    await seedSignature(page, { on: true, storage: { ...setup.storage } })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page.locator('[data-component="prompt-input"]').first()).toBeAttached()
+    told.ready = true
+    await expect.poll(() => told.count, { timeout: 15_000 }).toBeGreaterThan(0)
+    const toasts = page.locator('[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]')
+    if (!kind) {
+      for (const text of [/has a question/, "The fixture failed", "The tool said so"])
+        await expect(toasts.filter({ hasText: text }).first()).toBeVisible()
+      return
+    }
+    await page.waitForTimeout(2_000)
+    // Counted once: a toast goes by itself, so waiting for none would find none in the end.
+    expect(await toasts.allTextContents()).toEqual([])
+  })
 
 for (const kind of ["chat", "browser", undefined] as const)
   test(`${kind ? `the ${kind} copy of the app has` : "only the main window has"} ${kind ? "no" : "the"} hidden sidebar's buttons and session tabs`, async ({
@@ -1383,3 +1469,134 @@ for (const kind of ["chat", "browser", undefined] as const)
     await expect(page.locator('[data-vxs-part="hidden-chrome"]')).toHaveCount(kind ? 0 : 1)
     await expect(page.locator("[data-vxs-session-tabs]")).toHaveCount(kind ? 0 : 1)
   })
+
+// ---- Audit 8: pages other panes ask for, and what is not this computer's (239 to 242) ----
+
+/** Open on an artifact, "Open in browser" on a source, and Show: another pane asks for a page of this session. */
+const askPage = (page: Page, url: string) =>
+  page.evaluate((url) => window.dispatchEvent(new CustomEvent("vector:open-browser-preview", { detail: { url } })), url)
+
+test("a page another pane asks for does not replace the one Vector is working on", async ({ page }) => {
+  const { posts } = await withLink(page, { browser: "driving" })
+  await askPage(page, LINK)
+  await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: LINK, allowExternal: true }])
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  expect(posts(/\/abort$/)).toHaveLength(1)
+  expect(await sent(page, "openUrl")).toEqual([])
+})
+
+test("a page another pane asks for opens from that pane, beside the pages that were open", async ({ page }) => {
+  await withLink(page, { browser: "idle", pane: "Context" })
+  await askPage(page, LINK)
+  await expect(browser(page).getByRole("tab", { name: /docs.example.test/ })).toHaveAttribute("aria-selected", "true")
+  await expect(browser(page).getByRole("tab", { name: /Codium/ })).toBeVisible()
+  expect(await sent(page, "openUrl")).toEqual([])
+})
+
+for (const answers of [true, false])
+  test(`a page another pane asks for ${answers ? "goes to the browser's own window" : "opens in the default browser when that window does not take it"}`, async ({
+    page,
+  }) => {
+    await withLink(page, { browser: "idle" })
+    const asked = await toOwnWindow(page, answers)
+    await askPage(page, LINK)
+    await expect.poll(async () => (await asked()).length, { timeout: 3_000 }).toBeGreaterThan(0)
+    await page.waitForTimeout(4_500)
+    expect(await elsewhere(page)).toEqual(answers ? [] : [LINK])
+    expect(await sent(page, "openTab")).toEqual([])
+  })
+
+test("a screenshot goes to the session it was taken in, also when another is open by then", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: { command: string }): Promise<object> } }).api
+    const run = api.runBrowserAgent
+    api.runBrowserAgent = async (input) => {
+      if (input.command !== "takeScreenshot") return run(input)
+      const report = run(input)
+      await new Promise<void>((resolve) => Object.assign(window, { __shoot: resolve }))
+      return report
+    }
+  })
+  const shot = page.getByRole("button", { name: /vector-browser\.png/ })
+  await browser(page).getByRole("button", { name: "More", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Add a screenshot to the chat" }).click()
+  await page.waitForFunction(() => "__shoot" in window)
+  const from = page.url()
+  // Another session of the same repository, so the page stays and only the session in it changes.
+  await page.evaluate(
+    (href) => {
+      const link = document.createElement("a")
+      link.href = href
+      document.body.append(link)
+      link.click()
+      link.remove()
+    },
+    new URL(from).pathname.replace(/[^/]+$/, "ses_site_0"),
+  )
+  await expect.poll(() => page.url()).not.toBe(from)
+  await expect(page.locator('[data-component="prompt-input"]').first()).toBeVisible()
+  await page.evaluate(() => (window as unknown as { __shoot(): void }).__shoot())
+  await page.waitForTimeout(500)
+  await expect(shot).toHaveCount(0)
+  await page.goBack()
+  await expect(shot.first()).toBeVisible()
+})
+
+/** The session on a computer that is not this one; `probes` are the pages of this one that were tried. */
+async function onStudio(page: Page) {
+  const setup = scenario({ browser: "empty" })
+  const studio = "https://studio.test:4096"
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"] ?? "{}") as object
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: true,
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:server": JSON.stringify({ ...saved, list: [studio] }),
+      // Settings are those of the selected server.
+      "vector.settings.dat:defaultServerUrl": studio,
+    },
+  })
+  const probes: string[] = []
+  page.on("request", (request) => {
+    if (/^http:\/\/localhost:(?!3220|4096)/.test(request.url())) probes.push(request.url())
+  })
+  await page.goto(`/server/${base64Encode(studio)}/session/${setup.sessionID}`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  return probes
+}
+
+test("a session on another computer starts its dev server there, and offers no page of this one", async ({ page }) => {
+  const probes = await onStudio(page)
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  const card = browser(page).locator('[data-slot="card"]')
+  await expect(card).toContainText("vector-web")
+  await expect(browser(page)).toContainText("on studio.test")
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(card.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  await page.waitForTimeout(3_000)
+  await expect(page.getByRole("button", { name: /^Open vector-web/ })).toHaveCount(0)
+  expect(await sent(page, "openUrl")).toEqual([])
+  expect(probes).toEqual([])
+  // It runs until its terminal is gone there, which nothing here is told of.
+  await expect(card.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  await page.route(/\/pty\/pty_site(?:\?|$)/, (route) =>
+    route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" }),
+  )
+  await expect(card.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
+})
+
+test("Settings says where a dev server on another computer is, not that it runs here", async ({ page }) => {
+  const probes = await onStudio(page)
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Browser", { exact: true }).click({ timeout: 8_000 })
+  const servers = settings.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("vector-web")
+  await expect(servers).toContainText("On studio.test:4096")
+  await page.waitForTimeout(2_500)
+  expect(probes).toEqual([])
+})

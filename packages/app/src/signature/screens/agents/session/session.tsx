@@ -4,14 +4,15 @@ import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { createAutoScroll } from "@vectordevai/ui/hooks"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createEffect, createSignal, lazy, Match, on, Show, Suspense, Switch, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, lazy, Match, on, Show, Suspense, Switch, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { formatKeybind, useCommand } from "@/context/command"
 import { FileProvider } from "@/context/file"
 import { useLanguage } from "@/context/language"
 import { PromptProvider } from "@/context/prompt"
 import { SDKProvider } from "@/context/sdk"
-import { useServerSync } from "@/context/server-sync"
+import { ServerSDKProvider } from "@/context/server-sdk"
+import { ServerSyncProvider, useServerSync } from "@/context/server-sync"
 import { TerminalProvider } from "@/context/terminal"
 import { agentReviewCopy } from "@/features/agents/agent-runtime-copy"
 import { ExternalAgentFiles, ExternalAgentTerminal } from "@/features/agents/external-agent-workspace"
@@ -48,29 +49,34 @@ type Layout = { pane: Pane | undefined; last: Pane; terminal: boolean; files: bo
  */
 export function AgentSession(props: { record: AgentRecord; host: InstalledAgentHost }) {
   // The desktop computes the edits only when a workspace is read: not when its agent stops or fails, nor in its list.
+  // Read once on opening and at the end of each turn. Never because the record changed: the answer is a new record.
+  const running = createMemo(() => props.host.running(props.record))
   createEffect(
-    on(
-      () => props.host.running(props.record),
-      (running, before) => {
-        if (!running || before === undefined) void props.host.read(props.record.id)
-      },
-    ),
+    on(running, (now, before) => {
+      if (!now || before === undefined) void props.host.read(props.record.id)
+    }),
   )
+  // The copy and the task are on this computer, whichever server is open: files, terminal and Rewind must not reach
+  // for the same path on another one.
   return (
-    <SDKProvider directory={() => props.record.sourcePath}>
-      <DirectoryDataProvider directory={() => props.record.sourcePath} server={() => props.host.server()}>
-        <PromptProvider>
-          <BackgroundTasksProvider sessionID={() => props.record.parentSessionId}>
-            <WorkspaceSession
-              record={props.record}
-              host={props.host}
-              tasksButton={<TasksButton />}
-              tasksPane={<BackgroundTasksPane />}
-            />
-          </BackgroundTasksProvider>
-        </PromptProvider>
-      </DirectoryDataProvider>
-    </SDKProvider>
+    <ServerSDKProvider server={() => props.host.connection()}>
+      <ServerSyncProvider server={() => props.host.connection()}>
+        <SDKProvider directory={() => props.record.sourcePath}>
+          <DirectoryDataProvider directory={() => props.record.sourcePath} server={() => props.host.server()}>
+            <PromptProvider>
+              <BackgroundTasksProvider sessionID={() => props.record.parentSessionId}>
+                <WorkspaceSession
+                  record={props.record}
+                  host={props.host}
+                  tasksButton={<TasksButton />}
+                  tasksPane={<BackgroundTasksPane />}
+                />
+              </BackgroundTasksProvider>
+            </PromptProvider>
+          </DirectoryDataProvider>
+        </SDKProvider>
+      </ServerSyncProvider>
+    </ServerSDKProvider>
   )
 }
 

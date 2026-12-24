@@ -262,7 +262,9 @@ test("the error page: what it says, and every button by mouse and keyboard", asy
   await expect(button(page, "Copy error details")).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(button(page, "Copied")).toBeFocused()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await details.inputValue())
+  // Windows gives lines back with its own line ends.
+  const copied = (await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")
+  expect(copied).toBe(await details.inputValue())
   await expect(button(page, "Copy error details")).toBeVisible()
 
   await page.keyboard.press("Tab")

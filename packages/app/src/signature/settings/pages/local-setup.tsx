@@ -14,6 +14,7 @@ import {
   LOCKED,
   NOT_ENCRYPTED,
   ROLES,
+  SIZE_HINT,
   SUBTITLE,
   WEB_ACCESS,
   enginePlace,
@@ -404,6 +405,34 @@ export function LocalSetup(props: {
             </Show>
           </Match>
         </Switch>
+        {/* A size is asked where the roles are chosen, and again where Vector Local is turned on. */}
+        <Show when={setup.step() === 2 || last()}>
+          <For each={setup.unsized()}>
+            {(key) => (
+              <div data-part="size" data-model={key}>
+                <span data-part="name">{ctx.t("vxs.settings.local.setup.size", { model: modelName(key) })}</span>
+                <VxsTextField
+                  aria-label={ctx.t("vxs.settings.local.setup.size", { model: modelName(key) })}
+                  inputmode="numeric"
+                  placeholder="32768"
+                  autocomplete="off"
+                  value={state.sizes[key] ?? ""}
+                  onInput={(event) => setup.setSize(key, event.currentTarget.value)}
+                />
+                <span data-part="quiet">{curly(SIZE_HINT)}</span>
+              </div>
+            )}
+          </For>
+          <Show when={setup.blocked()}>{(problem) => <p data-part="warning">{curly(problem())}</p>}</Show>
+          <Show when={state.measureError}>
+            <VxsButton kind="ghost" onClick={() => void setup.measure()}>
+              {ctx.t("vxs.settings.local.setup.retry")}
+            </VxsButton>
+          </Show>
+        </Show>
+        <Show when={setup.step() > 0 && setup.toolless()}>
+          {(warning) => <p data-part="warning">{curly(warning())}</p>}
+        </Show>
         <Show when={state.error}>
           <p data-part="error" role="alert">
             {curly(state.error)}
@@ -441,7 +470,9 @@ export function LocalSetup(props: {
           </VxsButton>
           <VxsButton
             kind="primary"
-            disabled={state.finishing || (setup.locked() && setup.status()?.policy.enabled === true)}
+            disabled={
+              state.finishing || !!setup.blocked() || (setup.locked() && setup.status()?.policy.enabled === true)
+            }
             onClick={() => void setup.finish(true)}
           >
             {ctx.t("vxs.settings.local.setup.enable")}
@@ -504,7 +535,9 @@ function NoServer(props: { recommendation?: LocalRecommendation; place: string }
                 </ol>
               )}
             </Show>
-            <p data-part="quiet">{curly(recommendation().label)}</p>
+            <Show when={recommendation().roles.agent}>
+              <p data-part="quiet">{curly(recommendation().label)}</p>
+            </Show>
           </>
         )}
       </Show>

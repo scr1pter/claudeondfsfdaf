@@ -367,11 +367,13 @@ test("an edit saves by itself, and one made just before the editor closes is not
     await page.keyboard.type(`${word} `)
     await page.waitForTimeout(word.length % 2 ? 700 : 350)
   }
-  await expect.poll(() => sent.at(-1)?.content).toBe("hello\none two three four five six ")
+  // On Windows the editor gives a file without line ends those of the computer.
+  const content = () => sent.at(-1)?.content.replaceAll("\r\n", "\n")
+  await expect.poll(content).toBe("hello\none two three four five six ")
   await page.keyboard.type("again")
   await header(page).getByRole("button", { name: "Back to Vector Agent" }).click()
   await expect(editor(page)).toHaveCount(0)
-  await expect.poll(() => sent.at(-1)?.content).toBe("hello\none two three four five six again")
+  await expect.poll(content).toBe("hello\none two three four five six again")
   // ai-review.ts was open and not edited: it is not written. The editor's own save is not someone else's change.
   expect(sent.filter((item) => item.path !== "README.md")).toEqual([])
   await expect(page.getByText("Workspace file changed")).toHaveCount(0)
@@ -798,6 +800,17 @@ test("flag off: today's editor and terminal strip are drawn as before", async ({
   await expect(page.locator("[data-vector-codespace]")).toBeVisible()
   await expect(editor(page)).toHaveCount(0)
   await expect(page.locator("[data-vxs-editor]")).toHaveCount(0)
+  // The agent beside the code opens at its last message, and stays where the user scrolls it.
+  const agent = page.locator(".vector-editor-agent-timeline")
+  const away = () => agent.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)
+  await expect(agent.getByText("Ready for your review")).toBeVisible()
+  await page.waitForTimeout(1_000)
+  expect(await away()).toBeLessThan(2)
+  await agent.hover()
+  await page.mouse.wheel(0, -200)
+  await expect.poll(away).toBeGreaterThan(100)
+  await page.waitForTimeout(500)
+  expect(await away()).toBeGreaterThan(100)
   await page.keyboard.press("Control+Backquote")
   await expect(page.locator('#terminal-panel [data-slot="tabs-list"]')).toBeVisible()
   await expect(page.locator('[data-vxs-part="terminal-bar"]')).toHaveCount(0)

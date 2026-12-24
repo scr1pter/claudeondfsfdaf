@@ -20,15 +20,9 @@ export const isPlaybook = (item: Pick<Saved, "name" | "source">) =>
 
 const number = (value: number) => value.toLocaleString("en-US")
 
-/** Codium's usage is shown as a share of the month, never in tokens or dollars. */
-const onlyCodium = (plan: Plan) => {
-  const agents = plan.stages.flatMap((stage) => (stage.kind === "connect" ? [] : [stage]))
-  return agents.length > 0 && agents.every((stage) => Billing.isCodium(stage.model?.split("/")[0]))
-}
-
 /** The ceilings the run is held to, as `ceilingsLine` lists them, in the board's words. */
 export function ceilings(plan: Plan, t: Translate) {
-  const codium = onlyCodium(plan)
+  const codium = Billing.onlyCodium(plan.stages)
   return [
     t(plan.maxAgents === 1 ? "vxs.workflows.plan.agents.one" : "vxs.workflows.plan.agents.other", {
       count: number(plan.maxAgents),

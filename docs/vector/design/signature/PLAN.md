@@ -234,6 +234,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 - **Pull requests into `main`:** #190, #192 and #193 are merged, and `redesign` has them. #191 has seven commits left.
 - **Only the owner can do:** Stripe and the app signing certificates.
+- **From the lead's account:** the website, two billing jobs that must be done before Codium goes on sale, and older branches: [lead-handover.md](build/status/lead-handover.md).
 
 ## 10. Where to look things up
 

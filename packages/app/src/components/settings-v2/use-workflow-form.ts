@@ -5,13 +5,16 @@ import { createStore } from "solid-js/store"
 import type { Config } from "@vectordevai/sdk/v2/client"
 import {
   CEILING_FIELDS,
+  ceilingDefault,
   ceilingText,
+  parseCeiling,
   readWorkflowSettings,
   workflowCeilingsPatch,
   workflowCeilingsResetPatch,
   workflowModePatch,
   workflowSwitchPatch,
   type CeilingKey,
+  type Ceilings,
   type WorkflowMode,
 } from "./workflow-settings-model"
 
@@ -19,6 +22,8 @@ export const MODE_OPTIONS: readonly { value: WorkflowMode; label: string }[] = [
   { value: "ask", label: "Ask before each run" },
   { value: "allow", label: "Run within these limits without asking" },
 ]
+
+const KEYS = CEILING_FIELDS.map((field) => field.key)
 
 export function useWorkflowForm(props: {
   config: Config
@@ -29,12 +34,23 @@ export function useWorkflowForm(props: {
   const settings = () => readWorkflowSettings(props.config)
   const [draft, setDraft] = createStore<Partial<Record<CeilingKey, string>>>({})
   const [error, setError] = createSignal<string>()
+  const show = (ceilings: Ceilings, keys: readonly CeilingKey[]) =>
+    setDraft(Object.fromEntries(keys.map((key) => [key, ceilingText(ceilings, key)])))
   const [saving, setSaving] = createSignal(false)
   createEffect(
     on(
       () => settings().ceilings,
-      (ceilings) =>
-        setDraft(Object.fromEntries(CEILING_FIELDS.map((field) => [field.key, ceilingText(ceilings, field.key)]))),
+      (ceilings, before) => {
+        // A field follows its saved value while it shows the last one, or once what is typed there was saved. Anything
+        // else is still being typed, whatever else in the config changed.
+        const follows = (key: CeilingKey) => {
+          const typed = draft[key] ?? ""
+          if (!before || typed === ceilingText(before, key)) return true
+          const parsed = parseCeiling(key, typed)
+          return parsed.ok && (parsed.value ?? ceilingDefault(key, ceilings)) === ceilings[key]
+        }
+        show(ceilings, CEILING_FIELDS.map((field) => field.key).filter(follows))
+      },
     ),
   )
   const apply = async (patch: Config) => {
@@ -66,13 +82,17 @@ export function useWorkflowForm(props: {
     const result = workflowCeilingsPatch(settings().ceilings, draft)
     if (!result.ok) return setError(result.message)
     setError(undefined)
-    if (!result.patch) return
+    if (!result.patch) return show(settings().ceilings, KEYS)
     const patch = result.patch
     props.confirm("Save workflow limits?", () => void apply(patch))
   }
   const reset = () => {
     setError(undefined)
-    props.confirm("Reset workflow limits?", () => void apply(workflowCeilingsResetPatch()))
+    props.confirm("Reset workflow limits?", () => {
+      // What is typed goes too, in spend and tokens as well: a reset leaves what is saved there, not what is typed.
+      show(settings().ceilings, KEYS)
+      void apply(workflowCeilingsResetPatch())
+    })
   }
   return { settings, draft, setDraft, error, saving, toggle, pickMode, save, reset }
 }

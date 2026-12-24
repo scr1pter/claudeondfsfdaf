@@ -1,3 +1,4 @@
+import { useLocation } from "@solidjs/router"
 import { OPEN_PREVIEW, previewAddress } from "@/features/browser-agent/activity"
 import {
   For,
@@ -149,6 +150,8 @@ import { registerEditorFiles } from "@/signature/screens/palette/session-files"
 import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
 import type { CodeEditorView } from "@/signature/screens/session-tools/view"
 import { panels } from "@/signature/registry/load.glob"
+import { openInBrowser } from "@/signature/screens/browser/open-link"
+import { usePlatform } from "@/context/platform"
 import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
@@ -2808,6 +2811,16 @@ export function CodespaceWorkbench(props: {
   })
 
   let agentTimelineRef: HTMLDivElement | undefined
+  // A message is drawn at its full height only after the scroll below, so for a moment after the pane opens its end is
+  // kept in view as it grows. The user's first touch ends that.
+  let opening = false
+  let openingTimer: ReturnType<typeof setTimeout> | undefined
+  const settled = () => (opening = false)
+  onCleanup(() => clearTimeout(openingTimer))
+  const agentMessages = new ResizeObserver(() => {
+    if (opening && agentTimelineRef) agentTimelineRef.scrollTop = agentTimelineRef.scrollHeight
+  })
+  onCleanup(() => agentMessages.disconnect())
   createEffect(() => {
     const messages = editorMessages()
     const last = messages.at(-1)
@@ -3510,7 +3523,15 @@ export function CodespaceWorkbench(props: {
                                 </header>
 
                                 <div
-                                  ref={(element) => (agentTimelineRef = element)}
+                                  ref={(element) => {
+                                    agentTimelineRef = element
+                                    opening = true
+                                    clearTimeout(openingTimer)
+                                    openingTimer = setTimeout(settled, 3_000)
+                                  }}
+                                  onPointerDown={settled}
+                                  onWheel={settled}
+                                  onKeyDown={settled}
                                   class="vector-editor-agent-timeline flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
                                 >
                                   <Show when={editorMessages().length === 0}>
@@ -3522,6 +3543,7 @@ export function CodespaceWorkbench(props: {
                                   <For each={editorMessages()}>
                                     {(message) => (
                                       <div
+                                        ref={(element) => agentMessages.observe(element)}
                                         class="min-w-0"
                                         classList={{
                                           "rounded-[9px] border border-[#303030] bg-[#1b1b1b] px-3 py-2.5":
@@ -4117,6 +4139,8 @@ export function SessionSidePanel(props: {
   })
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
+  const platform = usePlatform()
+  const location = useLocation()
   const shown = settings.visibility.fileTree
 
   const reviewOpen = createMemo(() => isDesktop() && view().reviewPanel.opened())
@@ -4678,7 +4702,7 @@ export function SessionSidePanel(props: {
   // One that names a page opens it there.
   const onOpenPreview = (event: Event) => {
     const url = previewAddress(event)
-    if (url) return openInBrowser(url)
+    if (url) return openAddress(url)
     openPreviewTab()
   }
   globalThis.window?.addEventListener(OPEN_PREVIEW, onOpenPreview)
@@ -4710,13 +4734,21 @@ export function SessionSidePanel(props: {
   globalThis.window?.addEventListener(OPEN_SOURCES, onOpenSources)
   onCleanup(() => globalThis.window?.removeEventListener(OPEN_SOURCES, onOpenSources))
   // "Open in browser" from a source: Preview on the desktop, the system browser elsewhere.
-  const openInBrowser = (url: string) => {
+  const openAddress = (url: string) => {
     if (!globalThis.window?.api?.runBrowserAgent) {
       const openLink = globalThis.window?.api?.openLink
       if (openLink) openLink(url)
       else globalThis.window?.open(url, "_blank", "noopener,noreferrer")
       return
     }
+    // As a link in the chat: Vector's own page is not replaced, and the browser may stand in a window of its own.
+    if (signature())
+      return openInBrowser(
+        { openPanel: () => isDesktop() && (openPreviewTab(), true), pathname: () => location.pathname },
+        params.id ?? sessionKey(),
+        url,
+        () => platform.openLink(url),
+      )
     setPreviewRequest({ contextId: params.id ?? sessionKey(), url })
     openPreviewTab()
   }
@@ -4877,7 +4909,7 @@ export function SessionSidePanel(props: {
               </div>
             }
           >
-            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openInBrowser} />
+            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openAddress} />
           </Suspense>
         )}
       </Show>

@@ -10,6 +10,8 @@
 @import "./composer/chips.css";
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
+@import "./screens/vectorscope/vectorscope.css";
+@import "./screens/vectorscope/review/review.css";
 @import "./screens/session-dialogs/session-dialogs.css";
 @import "./screens/workflows/dialogs/dialogs.css";
 @import "./screens/connections/connections.css";
@@ -27,12 +29,17 @@
 @import "./screens/automations/automations.css";
 @import "./screens/session-tools/editor.css";
 @import "./screens/session-tools/terminal.css";
+@import "./screens/session-tools/not-found.css";
 @import "./screens/walkthrough/walkthrough.css";
 @import "./composer/model-picker/model-picker.css";
 @import "./composer/model-picker/models-more.css";
-@import "./settings/settings.css";
 @import "./settings/permissions.css";
 @import "./settings/zdr.css";
+@import "./screens/dialogs/dialogs.css";
+@import "./screens/getting-started/getting-started.css";
+@import "./screens/help-drawer/help-drawer.css";
+@import "./screens/feedback/feedback.css";
+@import "./screens/release-notes/release-notes.css";
 @import "./screens/codium/codium.css";
 @import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";

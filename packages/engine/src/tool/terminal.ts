@@ -240,6 +240,34 @@ type Stroke = { readonly text: string } | { readonly key: Key }
 
 const EMPTY: Line = { text: "", exact: true }
 
+// What the tool knows about each terminal. Kept outside the tool: a settings reload builds it again while the
+// terminals run on, and a forgotten half-typed line or shell hook would be asked about as if it were not there.
+// By terminal. Lines the user types themselves are not here: the scan sees only what the agent typed.
+const pending = new Map<PtyID, Line>()
+// Terminals whose shell the agent gave a hook (HOOKS): every line it types there after asks every time.
+const tainted = new Set<PtyID>()
+// Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
+// required, or since (askOutside).
+const outside = new Set<PtyID>()
+// One input at a time per terminal, from reading its pending line to the last keystroke: two calls of one message
+// run at once, and each must scan the line the other left, not the one before it.
+const locks = new Map<PtyID, Semaphore.Semaphore>()
+
+const forget = (id: PtyID) => {
+  pending.delete(id)
+  tainted.delete(id)
+  outside.delete(id)
+  locks.delete(id)
+}
+// The watch with that forgetting added: an ended terminal takes no more input, however it ended.
+const remembered = (id: PtyID, watch: PtyHold.Watch): PtyHold.Watch => ({
+  onData: watch.onData,
+  onEnd: (event) => {
+    forget(id)
+    watch.onEnd?.(event)
+  },
+})
+
 export const TerminalTool = Tool.define<
   typeof Parameters,
   Metadata,
@@ -264,26 +292,10 @@ export const TerminalTool = Tool.define<
     const sessions = yield* Session.Service
     // Exit and pattern notes (notify). A build that leaves TaskNotify out (a test of the tool alone) refuses notify.
     const notifier = yield* Effect.serviceOption(TaskNotify.Service)
-    // By terminal. Lines the user types themselves are not here: the scan sees only what the agent typed.
-    const pending = new Map<PtyID, Line>()
-    // Terminals whose shell the agent gave a hook (HOOKS): every line it types there after asks every time.
-    const tainted = new Set<PtyID>()
-    // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
-    // required, or since (askOutside).
-    const outside = new Set<PtyID>()
-    // One input at a time per terminal, from reading its pending line to the last keystroke: two calls of one message
-    // run at once, and each must scan the line the other left, not the one before it.
-    const locks = new Map<PtyID, Semaphore.Semaphore>()
     const locked = (id: PtyID) => {
       const lock = locks.get(id) ?? Semaphore.makeUnsafe(1)
       locks.set(id, lock)
       return lock.withPermits(1)
-    }
-    const forget = (id: PtyID) => {
-      pending.delete(id)
-      tainted.delete(id)
-      outside.delete(id)
-      locks.delete(id)
     }
 
     // In a session an invited guest has acted in, the terminals the agent did not open (the user's, such as the one a
@@ -362,10 +374,12 @@ export const TerminalTool = Tool.define<
         return usage(params, "notify_pattern needs notify: true.")
       // Refused before anything is asked: a helper while background subagents are off, a conversation that already
       // runs the most terminals here, and notify where no note can reach the session.
-      if (ctx.parentID !== undefined && !flags.backgroundSubagents) return yield* Effect.die(new Error(SUBAGENT_REFUSAL))
+      if (ctx.parentID !== undefined && !flags.backgroundSubagents)
+        return yield* Effect.die(new Error(SUBAGENT_REFUSAL))
       const root = conversation(ctx.sessionID)
       const running = (yield* pty.list()).filter(
-        (info) => info.status === "running" && info.owner?.kind === "agent" && conversation(info.owner.sessionID) === root,
+        (info) =>
+          info.status === "running" && info.owner?.kind === "agent" && conversation(info.owner.sessionID) === root,
       )
       if (running.length >= LIMIT) return yield* Effect.die(new Error(LIMIT_REFUSAL))
       const ops = ctx.extra?.promptOps as TaskPromptOps | undefined
@@ -426,7 +440,7 @@ export const TerminalTool = Tool.define<
         locations,
         Location.Ref.make({ directory: AbsolutePath.make(directory) }),
         created.id,
-        send ? watcher(created, params.notify_pattern, send) : {},
+        remembered(created.id, send ? watcher(created, params.notify_pattern, send) : {}),
       )
       // A program that ended before the watch began is told of at once.
       if (!watching && send && created.status === "exited") send("exited")
@@ -510,11 +524,7 @@ export const TerminalTool = Tool.define<
         Effect.gen(function* () {
           const continuation = Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
           let line = pending.get(info.id) ?? EMPTY
-          const typed = submit(
-            line,
-            strokes,
-            continuation,
-          )
+          const typed = submit(line, strokes, continuation)
           const scans = yield* Effect.forEach(typed.lines, (line) =>
             Effect.gen(function* () {
               if (reader === "program")
@@ -683,7 +693,11 @@ export const TerminalTool = Tool.define<
       if (params.signal === undefined) return usage(params, "signal needs signal: interrupt, terminate or kill.")
       yield* askOther(params, ctx, info)
       if (info.status === "exited")
-        return { title: info.title, metadata: metadata(params, info), output: `${describe(info, ctx)}. Nothing was signalled.` }
+        return {
+          title: info.title,
+          metadata: metadata(params, info),
+          output: `${describe(info, ctx)}. Nothing was signalled.`,
+        }
       yield* askOutside(ctx, info)
       const sent =
         params.signal === "interrupt"
@@ -785,9 +799,13 @@ export const TerminalTool = Tool.define<
       execute: (params: Params, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
-          return yield* run(params, ctx, instance.directory).pipe(
-            // The location's own terminals: the ones the app's terminal panel lists.
-            Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(instance.directory) }))),
+          const ref = Location.Ref.make({ directory: AbsolutePath.make(instance.directory) })
+          // The location's own terminals: the ones the app's terminal panel lists, those that outlived a reload included.
+          return yield* Effect.gen(function* () {
+            const terminals = PtyHold.over(locations, ref, yield* Pty.Service)
+            return yield* run(params, ctx, instance.directory).pipe(Effect.provideService(Pty.Service, terminals))
+          }).pipe(
+            Effect.provide(locations.get(ref)),
             Effect.catchTag("Pty.NotFoundError", (error) => Effect.succeed(notFound(params, error.ptyID))),
           )
         }).pipe(Effect.orDie),
@@ -940,7 +958,11 @@ function conversation(sessionID: string) {
 
 // What a terminal's watch does for notify: one note when notify_pattern first appears, and one when the program exits
 // on its own. A terminal closed or removed sends none: the agent closed it, or its session or location ended.
-function watcher(info: Pty.Info, pattern: string | undefined, send: (state: "exited" | "matched") => void): PtyHold.Watch {
+function watcher(
+  info: Pty.Info,
+  pattern: string | undefined,
+  send: (state: "exited" | "matched") => void,
+): PtyHold.Watch {
   const regex = pattern === undefined ? undefined : matcher(pattern)
   const state = { raw: "", matched: false, timer: undefined as ReturnType<typeof setTimeout> | undefined }
   const check = () => {
@@ -997,7 +1019,9 @@ function noteSender(
           ops,
           agent: ctx.agent,
         })
-        .pipe(Effect.catchCause((cause) => Effect.logWarning("a terminal's note was not sent", { id: info.id, cause }))),
+        .pipe(
+          Effect.catchCause((cause) => Effect.logWarning("a terminal's note was not sent", { id: info.id, cause })),
+        ),
     )
   }
 }

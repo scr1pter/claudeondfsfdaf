@@ -43,6 +43,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureHeader } from "@/signature/header"
+import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
@@ -99,7 +100,7 @@ import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import "@/pages/session/session-registrations"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
 import { BrowserStage } from "@/signature/screens/browser/browser-stage"
-import { askCopies, browserRuns, chatInCard, surface } from "@/signature/screens/browser/control-store"
+import { askCopies, browserRuns, chatInCard, onCopyAsks, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
@@ -189,11 +190,17 @@ function SessionRouteErrorBoundary(
   props: ParentProps<{ sessionID?: string; serverKey?: ServerConnection.Key; padded?: boolean }>,
 ) {
   const settings = useSettings()
+  const signature = useSignature()
   return (
     <ErrorBoundary
-      fallback={(error) =>
-        settings.general.newLayoutDesigns() ? (
+      fallback={(error, reset) => {
+        // One route shows every session of a server: another session starts afresh, not on this one's error.
+        createEffect(on(() => props.sessionID, reset, { defer: true }))
+        return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
+            <Show when={signature()}>
+              <SignatureHeader kind="place" />
+            </Show>
             <SessionPanelFrame newLayout raised={!!props.sessionID}>
               <SessionErrorFallback error={error} sessionID={props.sessionID} serverKey={props.serverKey} />
             </SessionPanelFrame>
@@ -201,7 +208,7 @@ function SessionRouteErrorBoundary(
         ) : (
           <ErrorPage error={error} />
         )
-      }
+      }}
     >
       {props.children}
     </ErrorBoundary>
@@ -212,16 +219,26 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
   const language = useLanguage()
   const server = useServer()
   const tabs = useTabs()
+  const conn = createMemo(() =>
+    server.list.find((item) => ServerConnection.key(item) === (props.serverKey ?? server.key)),
+  )
   const displayServer = createMemo(() => {
-    const key = props.serverKey ?? server.key
-    const conn = server.list.find((item) => ServerConnection.key(item) === key)
-    return conn ? serverName(conn) : key
+    const found = conn()
+    return found ? serverName(found) : (props.serverKey ?? server.key)
   })
+  const signature = useSignature()
+  const navigate = useNavigate()
   const closeTab = () => {
     if (!props.sessionID) return
-    tabs.removeSessionTab({ server: props.serverKey ?? server.key, sessionId: props.sessionID })
+    const key = props.serverKey ?? server.key
+    // A link to a session that was never found has no tab, so there is none to go on to.
+    if (!tabs.store.some((tab) => tab.type === "session" && tab.server === key && tab.sessionId === props.sessionID))
+      return navigate("/")
+    tabs.removeSessionTab({ server: key, sessionId: props.sessionID })
   }
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
+    if (signature())
+      return <SessionNotFound server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />
     return (
       <div class="flex-1 min-h-0 overflow-hidden">
         <div class="h-full px-6 pb-42 -mt-4 flex flex-col items-center justify-center text-center gap-4">
@@ -589,6 +606,12 @@ export default function Page() {
   })
   const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
+  // How wide that column is drawn: what the separator between it and the panel says it is.
+  const [chatWidth, setChatWidth] = createSignal<number>()
+  createResizeObserver(
+    () => (signature() && desktopReviewOpen() ? conversationColumn : undefined),
+    () => setChatWidth(conversationColumn?.offsetWidth),
+  )
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
@@ -617,25 +640,28 @@ export default function Page() {
   // The widest a resize makes the conversation column.
   const chatMax = () =>
     typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)
-  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen, which a narrow window
-  // makes less than what is stored.
+  // The default width means "never dragged" (openingWidth), so a resize stops one pixel past it.
+  const resizeChat = (width: number) => layout.session.resize(width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen: a narrow window makes
+  // that less than what is stored, and until the first resize the panel decides it.
   const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const shown = event.currentTarget.closest<HTMLElement>("[data-vector-session-conversation]")?.offsetWidth
-    const current = Math.min(layout.session.width(), shown || layout.session.width())
+    const stored = layout.session.width()
+    const current = openingWidth() === undefined ? Math.min(stored, shown || stored) : shown || stored
     const width = { ArrowLeft: current - 16, ArrowRight: current + 16, Home: 280, End: chatMax() }[event.key]
     if (width === undefined) return
     event.preventDefault()
     event.stopPropagation()
     size.touch()
-    layout.session.resize(Math.min(chatMax(), Math.max(280, width)))
+    resizeChat(Math.min(chatMax(), Math.max(280, width)))
   }
   const chatResize = () => ({
     "data-vxs-part": "chat-resize",
     tabindex: "0",
     "aria-valuemin": 280,
     "aria-valuemax": chatMax(),
-    "aria-valuenow": Math.min(chatMax(), layout.session.width()),
+    "aria-valuenow": Math.min(chatMax(), chatWidth() ?? layout.session.width()),
     onKeyDown: chatResizeKeys,
     role: "separator" as const,
     "aria-orientation": "vertical" as const,
@@ -1497,7 +1523,8 @@ export default function Page() {
       return reviewFooterV2()
     },
     diffs: reviewDiffs,
-    diffsReady: reviewReady,
+    // A list still being read again may not have the file that "Open diff" was pressed on.
+    diffsReady: () => reviewReady() && !(signature() && vcsQuery.isFetching),
     get activeFile() {
       return tree.activeDiff
     },
@@ -1607,6 +1634,26 @@ export default function Page() {
     root.scrollTo({ top, behavior: "auto" })
     return true
   }
+
+  /** Review and "Open diff" on a turn's Edited card: the list of changes, or the file whose button was pressed. */
+  const reviewFromChat = (path?: string) => {
+    if (!signature()) return openReviewPanel()
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    openReviewPanel()
+    tabs().setActive("review")
+    if (path) return focusReviewDiff(path)
+    setTree({ activeDiff: undefined, pendingDiff: undefined })
+  }
+  // The chat card has no side panel: the window it floats in opens the file.
+  createEffect(() => {
+    const key = sessionKey()
+    if (!signature() || surface()) return
+    onCleanup(
+      onCopyAsks(key, (act) => {
+        if (act.do === "pane" && act.pane === "review" && browserRuns(key)) reviewFromChat(act.file)
+      }),
+    )
+  })
 
   const focusReviewDiff = (path: string) => {
     openReviewPanel()
@@ -2126,7 +2173,14 @@ export default function Page() {
 
   const revert = (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
-    return revertMutation.mutateAsync(input)
+    const focused = document.activeElement !== document.body
+    return revertMutation.mutateAsync(input).finally(() => {
+      if (!signature() || !focused) return
+      // The button goes with the turn it took back; the keyboard follows the message into the box.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) inputRef?.focus()
+      })
+    })
   }
 
   const restore = (id: string) => {
@@ -2334,7 +2388,13 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
-    return <SessionErrorFallback error={error} sessionID={params.id} />
+    return (
+      <SessionErrorFallback
+        error={error}
+        sessionID={params.id}
+        serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
+      />
+    )
   }
 
   const sessionPanelContent = () => (
@@ -2364,7 +2424,7 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={(file) => (file ? focusReviewDiff(file) : openReviewPanel())}
+                  onReviewChanges={reviewFromChat}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}
@@ -2471,8 +2531,8 @@ export default function Page() {
                   max={chatMax()}
                   onResize={(width) => {
                     size.touch()
-                    // The default width means "never dragged" (openingWidth), so a drag stops one pixel past it.
-                    layout.session.resize(signature() && width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+                    if (signature()) return resizeChat(width)
+                    layout.session.resize(width)
                   }}
                 />
               </div>

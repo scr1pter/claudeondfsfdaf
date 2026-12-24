@@ -33,6 +33,7 @@ function directoryState() {
     path: { state: "", config: "", worktree: "/project", directory: "/project", home: "/home" },
     session: [],
     sessionTotal: 0,
+    sessionCount: 0,
     session_status: {},
     session_spend: {},
     session_working(id: string) {
@@ -100,6 +101,41 @@ describe("bootstrapDirectory", () => {
     expect(globalConfig.experimental?.vectorscope).toBe(false)
     expect(globalConfig.experimental?.disable_paste_summary).toBe(false)
     expect(globalConfig.agent?.vectorscope).toEqual({ model: "global/reviewer", disable: true })
+    queryClient.clear()
+  })
+
+  test("a Windows path with backslashes loads its lists under the key the store reads", async () => {
+    const client = heldClient({})
+    const [store, setStore] = directoryState()
+    const queryClient = new QueryClient()
+    await bootstrapDirectory({
+      directory: "C:\\repo",
+      scope: ServerScope.local,
+      mcp: false,
+      global: {
+        config: {},
+        path: { state: "", config: "", worktree: "C:\\repo", directory: "C:\\repo", home: "C:\\" },
+        project: [{ id: "project", worktree: "C:\\repo" } as Project],
+        provider,
+      },
+      sdk: client.sdk,
+      store,
+      setStore,
+      vcsCache: { setStore() {} } as unknown as VcsCache,
+      loadSessions() {},
+      translate: (key) => key,
+      queryClient,
+    })
+    await client.started
+    client.agents[0]!.resolve({ data: [{ name: "build", mode: "primary" }] })
+    client.providers[0]!.resolve(PROVIDERS)
+    await until(() => store.status === "complete")
+    const keys = queryClient
+      .getQueryCache()
+      .getAll()
+      .map((query) => query.queryKey)
+    expect(keys).toContainEqual([ServerScope.local, "C:/repo", "providers"])
+    expect(keys.filter((key) => key[1] !== "C:/repo")).toEqual([])
     queryClient.clear()
   })
 

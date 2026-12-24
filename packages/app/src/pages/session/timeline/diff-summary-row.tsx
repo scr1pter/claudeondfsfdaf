@@ -1,4 +1,4 @@
-import { createEffect, createMemo, For, Index, on, onMount, Show } from "solid-js"
+import { createEffect, createMemo, For, Index, on, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Dynamic } from "solid-js/web"
 import { Accordion } from "@vectordevai/ui/accordion"
@@ -15,6 +15,8 @@ import type { SummaryDiff } from "./rows"
 export type DiffSummaryRowProps = {
   diffs: SummaryDiff[]
   onUndo?: () => Promise<void> | void
+  /** Signature: the turn still runs. Rewind stands there, as on the board, but would pull the files from under it. */
+  working?: boolean
   /** Opens Changes. Signature rows pass the file whose "Open diff" was pressed. */
   onReview?: (file?: string) => void
   /** Signature: which files show what changed under their row. The timeline keeps it while the row is off screen. */
@@ -62,6 +64,8 @@ type EditedFiles = {
 export function EditedFilesCard(
   props: Omit<DiffSummaryRowProps, "diffs"> & {
     files: readonly EditedFiles[]
+    /** What a file offers besides its diff: a way to its artifact. It lies over the row's icon. */
+    extra?: (file: string) => JSX.Element
     /** The parts the card stands for, as every timeline row names its own. */
     partIDs?: readonly string[]
   },
@@ -112,8 +116,15 @@ export function EditedFilesCard(
             <button
               type="button"
               data-slot="vxs-edited-rewind"
-              title="Rewind to before this message, with every change made since"
-              onClick={() => void props.onUndo?.()}
+              title={
+                props.working
+                  ? "Rewind is ready once this turn has ended"
+                  : "Rewind to before this message, with every change made since"
+              }
+              aria-disabled={props.working ? "true" : undefined}
+              onClick={() => {
+                if (!props.working) void props.onUndo?.()
+              }}
             >
               <svg
                 width="12"
@@ -151,6 +162,7 @@ export function EditedFilesCard(
           return (
             <>
               <div data-slot="vxs-edited-row">
+                {props.extra?.(name)}
                 <svg
                   width="14"
                   height="14"

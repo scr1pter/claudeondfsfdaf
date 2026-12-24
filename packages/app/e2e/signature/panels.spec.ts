@@ -285,8 +285,47 @@ test("flag on: the chat column's handle works by keyboard", async ({ page }) => 
   await page.keyboard.press("ArrowLeft")
   await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(584)
   await page.keyboard.press("ArrowRight")
-  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(600)
+  // 600 is stored for "never resized", so a step that ends there goes one pixel past it.
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(601)
   await page.keyboard.press("Home")
   await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(280)
   await expect(handle).toBeFocused()
+})
+
+test("flag on: in a wide window the keys step from the width on screen, also across 600", async ({ page }) => {
+  await open(page)
+  await page.setViewportSize({ width: 1728, height: 900 })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  const handle = page.getByRole("separator", { name: "Resize the chat column" })
+  const chat = (expected: number) =>
+    expect
+      .poll(async () => [
+        await width(page, "[data-vector-session-conversation]"),
+        Number(await handle.getAttribute("aria-valuenow")),
+      ])
+      .toEqual([expected, expected])
+  // The panel opens as wide as its board, and the chat has the rest.
+  await chat(808)
+  await handle.focus()
+  await page.keyboard.press("ArrowRight")
+  await chat(824)
+  await page.keyboard.press("ArrowLeft")
+  await chat(808)
+  for (const step of Array.from({ length: 12 }, (_, index) => index + 1)) {
+    await page.keyboard.press("ArrowLeft")
+    await chat(808 - step * 16)
+  }
+  await page.keyboard.press("ArrowLeft")
+  await chat(601)
+  await page.keyboard.press("ArrowLeft")
+  await chat(585)
+  await page.keyboard.press("ArrowRight")
+  await chat(601)
+  await page.keyboard.press("ArrowRight")
+  await chat(617)
+  // A narrower window takes from the chat what is on screen, not what is stored.
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await expect
+    .poll(async () => Number(await handle.getAttribute("aria-valuenow")))
+    .toBe(await width(page, "[data-vector-session-conversation]"))
 })
