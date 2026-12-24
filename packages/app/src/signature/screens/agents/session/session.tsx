@@ -4,7 +4,7 @@ import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { createAutoScroll } from "@vectordevai/ui/hooks"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createEffect, createSignal, lazy, Match, on, Show, Suspense, Switch, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, lazy, Match, on, Show, Suspense, Switch, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { formatKeybind, useCommand } from "@/context/command"
 import { FileProvider } from "@/context/file"
@@ -48,9 +48,11 @@ type Layout = { pane: Pane | undefined; last: Pane; terminal: boolean; files: bo
  */
 export function AgentSession(props: { record: AgentRecord; host: InstalledAgentHost }) {
   // The desktop computes the edits only when a workspace is read: not when its agent stops or fails, nor in its list.
+  // A memo: every read brings a new record, and must not start the next read while the answer is the same.
+  const active = createMemo(() => props.host.running(props.record))
   createEffect(
     on(
-      () => props.host.running(props.record),
+      active,
       (running, before) => {
         if (!running || before === undefined) void props.host.read(props.record.id)
       },
