@@ -167,6 +167,7 @@ export const sessionDialogs = {
   "vxs.dialogs.status.use": "Use {{name}}",
   "vxs.dialogs.status.ready": "Ready",
   "vxs.dialogs.status.offline": "Offline",
+  "vxs.dialogs.status.working": "Working",
   "vxs.dialogs.status.lspError": "Error",
   "vxs.dialogs.status.pluginFailed": "A plugin did not start",
 

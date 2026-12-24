@@ -40,7 +40,13 @@ export function StatusChip() {
   const offline = () => global.servers.health[ServerConnection.key(server().server)]?.healthy === false
   // The board keeps the chip as it is while an MCP server waits for the person; one that failed shows, as today.
   const failed = () => !offline() && Object.values(sync().data.mcp ?? {}).some((item) => item.status === "failed")
-  const label = () => (offline() ? language.t("vxs.dialogs.status.offline") : state.activity().label)
+  const label = () => {
+    if (offline()) return language.t("vxs.dialogs.status.offline")
+    // The board of a subagent's session says it in one word.
+    if (state.session()?.parentID && state.activity().status === "working")
+      return language.t("vxs.dialogs.status.working")
+    return state.activity().label
+  }
   const failures = createMemo(() =>
     pluginFailures(notification.session.all("global"), sdk().directory, performance.timeOrigin),
   )
