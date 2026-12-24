@@ -44,13 +44,17 @@ Boards and app side by side, narrow column: `conversation.jpg`.
 
 ## Tests
 
-`e2e/signature/conversation.spec.ts` (22 tests: each part, and first paint at 600, 900, 1300 and widths 407, 557, 707), `rows.test.ts`, `projection.test.ts`, `session-reviews-model.test.ts`, `message-part.test.ts`. With the "stands at the bottom" rule taken out, the six height tests fail.
+`e2e/signature/conversation.spec.ts` (24 tests: each part, and first paint at 600, 900, 1300 and widths 407, 557, 707), `rows.test.ts`, `projection.test.ts`, `session-reviews-model.test.ts`, `message-part.test.ts`. With the "stands at the bottom" rule taken out, the six height tests fail.
 
 ## Review
 
 A second agent read it: 12 findings, all fixed. Four could have shown something untrue: "re-checked" after a commit in between, a review missed because the engine listed it before it knew its state, a finished review gone after one failed read, and a number for a search that was cut short. A second and third reading of the fixes found five more, fixed. Left from them: a rewound turn's review moves under the turn before it once a new message is sent, and the re-check divider can be missing (it is never drawn falsely).
 
+A later reading of the last commits found nine more, all fixed. Two could have drawn something untrue: a review shown as running for ever once the engine stopped answering, or after it had ended without a readable result; and "re-checked" while an earlier result could not be read. The others: copying lost the caret, today's editor could move its reader (it now keeps the end in view only for its first three seconds), the waiting Rewind looked ready, a lost long review did not come back, a failed read ended the asking. The reading of those fixes found four in them, fixed too: a request that never answers now counts as a failed one after 30 seconds, and a failed answer about the agents no longer shows them as finished.
+
 ## Left
+
+- With the switch off, today's editor still jumps to its end when a message arrives, as before.
 
 - Queued and Checks-failed cards: a session holds no such facts yet, so nothing is drawn.
 - Vectorscope opens on its Local reviews only once U27/U28 build it; until then the row opens the panel as it is.

@@ -191,8 +191,10 @@ function SessionRouteErrorBoundary(
   const signature = useSignature()
   return (
     <ErrorBoundary
-      fallback={(error) =>
-        settings.general.newLayoutDesigns() ? (
+      fallback={(error, reset) => {
+        // One route shows every session of a server: another session starts afresh, not on this one's error.
+        createEffect(on(() => props.sessionID, reset, { defer: true }))
+        return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
             <Show when={signature()}>
               <SignatureHeader kind="place" />
@@ -204,7 +206,7 @@ function SessionRouteErrorBoundary(
         ) : (
           <ErrorPage error={error} />
         )
-      }
+      }}
     >
       {props.children}
     </ErrorBoundary>
@@ -2369,7 +2371,13 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
-    return <SessionErrorFallback error={error} sessionID={params.id} />
+    return (
+      <SessionErrorFallback
+        error={error}
+        sessionID={params.id}
+        serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
+      />
+    )
   }
 
   const sessionPanelContent = () => (

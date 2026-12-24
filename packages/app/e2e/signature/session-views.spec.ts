@@ -1,6 +1,7 @@
 // SessionTools view=notfound and view=child (U34A): a session that is not there, and a subagent's session.
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
 import views, { CHILD_ID, MISSING_ID } from "../tools/signature-scenarios/session-views"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
@@ -28,6 +29,26 @@ test("a session that is not there: the board's words, an empty header, and a way
   await page.keyboard.press("Enter")
   await expect(missing).toHaveCount(0)
   await expect(page).not.toHaveURL(new RegExp(MISSING_ID))
+})
+
+test("closing the tab of a missing session goes on to the next one, which opens", async ({ page, baseURL }) => {
+  const setup = views({ view: "missing" })
+  await page.setViewportSize({ width: 1520, height: 900 })
+  const server = "http://127.0.0.1:4096"
+  await installScenario(page, setup, baseURL!)
+  await seedSignature(page, {
+    storage: {
+      ...setup.storage,
+      "vector.window.browser.dat:tabs": JSON.stringify(
+        [MISSING_ID, WARN_ID].map((sessionId) => ({ type: "session", server, sessionId })),
+      ),
+    },
+  })
+  await page.goto(`/server/${base64Encode(server)}/session/${MISSING_ID}`)
+  await page.locator("[data-vxs-session-missing]").getByRole("button", { name: "Close tab" }).click()
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await expect(page.locator("[data-vxs-session-missing]")).toHaveCount(0)
+  await expect(page.locator("[data-vxs-transcript]")).toBeVisible()
 })
 
 test("the header of a missing session keeps the way back to a hidden sidebar", async ({ page }) => {

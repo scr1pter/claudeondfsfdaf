@@ -2813,7 +2813,9 @@ export function CodespaceWorkbench(props: {
   // A message is drawn at its full height only after the scroll below, so for a moment after the pane opens its end is
   // kept in view as it grows. The user's first touch ends that.
   let opening = false
+  let openingTimer: ReturnType<typeof setTimeout> | undefined
   const settled = () => (opening = false)
+  onCleanup(() => clearTimeout(openingTimer))
   const agentMessages = new ResizeObserver(() => {
     if (opening && agentTimelineRef) agentTimelineRef.scrollTop = agentTimelineRef.scrollHeight
   })
@@ -3523,7 +3525,8 @@ export function CodespaceWorkbench(props: {
                                   ref={(element) => {
                                     agentTimelineRef = element
                                     opening = true
-                                    setTimeout(settled, 3_000)
+                                    clearTimeout(openingTimer)
+                                    openingTimer = setTimeout(settled, 3_000)
                                   }}
                                   onPointerDown={settled}
                                   onWheel={settled}

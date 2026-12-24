@@ -8,6 +8,9 @@ const POLL = 4_000
 /** How often one run, or the list, is asked again after an answer that settles nothing: five minutes. */
 const RETRIES = 75
 
+/** An answer that takes longer counts as none: a dropped connection can leave a request open for ever. */
+const DEADLINE = 30_000
+
 /**
  * The Vectorscope reviews started from a conversation. The engine keeps each local review with the session it was
  * started from, and its result; this reads both back with the transport of the Local reviews panel, so only a review
@@ -126,7 +129,8 @@ async function readFacts(
     import("effect"),
   ])
   const api = localReviewTransport(from.sdk.client, from)
-  const answer = await api.list(undefined, signal).catch(() => undefined)
+  const deadline = () => AbortSignal.any([signal, AbortSignal.timeout(DEADLINE)])
+  const answer = await api.list(undefined, deadline()).catch(() => undefined)
   const page = Schema.decodeUnknownOption(ReviewRun.List)(answer)
   // Nothing is counted for a read that another one has taken the place of.
   if (signal.aborted) return { facts: undefined, unread: [], again: false }
@@ -143,21 +147,22 @@ async function readFacts(
         asked.running.add(run.runID)
         // Its agents are sessions of their own under the run; one that works is listed as busy.
         const [children, status] = await Promise.all([
-          from.sdk.client.session.children({ sessionID: run.runID, directory: from.directory }, { signal }),
-          from.sdk.client.session.status({ directory: from.directory }, { signal }),
+          from.sdk.client.session.children({ sessionID: run.runID, directory: from.directory }, { signal: deadline() }),
+          from.sdk.client.session.status({ directory: from.directory }, { signal: deadline() }),
         ]).catch(() => [undefined, undefined])
-        const agents = children?.data ?? []
+        const busy = status?.data
+        if (!children?.data || !busy) return fact
         return {
           ...fact,
-          agents: agents.length,
-          working: agents.filter((agent) => (status?.data?.[agent.id]?.type ?? "idle") !== "idle").length,
+          agents: children.data.length,
+          working: children.data.filter((agent) => (busy[agent.id]?.type ?? "idle") !== "idle").length,
         }
       }
       if (!run.hasResult) {
         finished.set(run.runID, fact)
         return fact
       }
-      const value = await api.get(run.runID, signal).catch(() => undefined)
+      const value = await api.get(run.runID, deadline()).catch(() => undefined)
       // The run has ended, and without its result nothing true can be said of it: it is not drawn, and asked for again.
       if (value === undefined) {
         if (!signal.aborted && retry(asked.tries, run.runID)) missing.add(run.runID)

@@ -111,8 +111,11 @@ async function writeClipboard(text: string): Promise<boolean> {
     const copied = document.execCommand("copy")
     body.removeChild(textarea)
     if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
-    selection?.removeAllRanges()
-    ranges.forEach((range) => selection?.addRange(range))
+    // A text field keeps its own caret, and a selection of the page would take it away.
+    if (!(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
+      selection?.removeAllRanges()
+      ranges.forEach((range) => selection?.addRange(range))
+    }
     if (copied) return true
   }
 
