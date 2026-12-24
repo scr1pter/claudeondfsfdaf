@@ -19,6 +19,7 @@ Claimed by Claude, cloud machine, 2026-12-23. Branch `window-material`.
 - **The slim rail** has the sidebar's tint, as 7.2 says. The drawer of 7.3 is not built; when it is, it is solid.
 - **A dialog or a menu over the Browser's page** keeps the window solid. The sidebar would otherwise change with every menu.
 - **Inset frame, solid:** the strip has the sidebar's colour on the desktop, so the sidebar and the strip stay one surface when the material goes. The web build keeps its darker strip.
+- **More contrast**, asked for by the system or by Settings > Accessibility > High contrast mode: the sidebar is solid. The stronger text and lines are those of `packages/ui/src/signature/tokens.css`, which go further than 8.3.
 - **Forced colours:** the system draws the colours, and the sidebar's edge, the current row and the focus get outlines. 8.3 also recolours the current row, which would leave its small text unreadable.
 - **Full screen on a Mac:** the lights move after full screen has been left.
 

@@ -224,8 +224,12 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
       await open(page)
       await wear(page, "vibrancy")
       await page.evaluate(([name, to]) => document.documentElement.setAttribute(name, to), [attribute, value])
-      expect((await seen(page)).box).toBeUndefined()
-      expect((await styles(page)).background).toBe("rgb(32, 31, 36)")
+      // A light system has a tint of its own.
+      for (const colorScheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme })
+        expect((await seen(page)).box).toBeUndefined()
+        expect((await styles(page)).background).toBe("rgb(32, 31, 36)")
+      }
     })
 
   for (const [name, value] of [
