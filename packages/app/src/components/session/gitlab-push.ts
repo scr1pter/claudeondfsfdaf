@@ -3,6 +3,7 @@
 // (signature/screens/session-dialogs/gitlab-push.tsx).
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { messageOf } from "@/components/github-connect"
+import { withChosen } from "@/components/github-connect-domain"
 import { showToast } from "@/utils/toast"
 
 export type GitlabPublishResult = {
@@ -109,8 +110,12 @@ export function createGitlabPush(props: { projectPath: string }) {
   const filteredRepos = createMemo(() => {
     const query = search().trim().toLowerCase()
     const list = repos() ?? []
+    const current = selection()
     if (!query) return list
-    return list.filter((repo) => repo.pathWithNamespace.toLowerCase().includes(query))
+    return withChosen(
+      list.filter((repo) => repo.pathWithNamespace.toLowerCase().includes(query)),
+      current?.kind === "repo" ? current.repo : undefined,
+    )
   })
 
   const dialogDescription = createMemo(() => {

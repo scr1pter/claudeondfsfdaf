@@ -2194,12 +2194,14 @@ export default function Page() {
     void followups.remove(followupServer(), sessionID, id)
   }
 
-  const halt = (sessionID: string) =>
-    busy(sessionID)
-      ? sdk()
-          .client.session.abort({ sessionID })
-          .catch(() => {})
-      : Promise.resolve()
+  const halt = (sessionID: string) => {
+    if (!busy(sessionID)) return Promise.resolve()
+    // As Stop does: a queued message sent now would make the undo final.
+    void followups.pause(followupServer(), sessionID, "aborted")
+    return sdk()
+      .client.session.abort({ sessionID })
+      .catch(() => {})
+  }
 
   const revertMutation = useMutation(() => ({
     mutationFn: async (input: { sessionID: string; messageID: string }) => {

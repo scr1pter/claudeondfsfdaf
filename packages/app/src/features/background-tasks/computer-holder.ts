@@ -1,6 +1,6 @@
 // What the Hands card does, apart from how it looks: the holder's clock, screenshot, app ask, Stop, Take over, Resume
 // and the input check.
-// Today's card (computer-card.tsx), the Signature card (signature/screens/tasks/hands-card.tsx) and its watch window
+// Today's card (computer-card.tsx), the Signature one (signature/screens/tasks/hands-card.tsx) and its watch window
 // (signature/screens/session-dialogs/watch.tsx) use it.
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -100,7 +100,12 @@ export function createHolder(props: {
  * request is answered once; a failed reply can be tried again. Keyed by request ID, so a new ask starts over and an
  * old reply can never answer it.
  */
-export function createAppAsk(props: { request: PermissionRequest; requestID: string }) {
+export function createAppAsk(props: {
+  request: PermissionRequest
+  requestID: string
+  /** The folder whose agent waits for the answer: the engine keeps its asks per folder, and it can be another one. */
+  directory: string
+}) {
   const language = useLanguage()
   const sdk = useSDK()
   const model = createMemo(() => computerAsk(props.request, { t: language.t }))
@@ -125,7 +130,10 @@ export function createAppAsk(props: { request: PermissionRequest; requestID: str
     if (reply === "once" && !model()?.enterAllowed && event.detail === 0) return
     setState("decided", true)
     void sdk()
-      .client.permission.reply({ requestID: props.requestID, reply }, { throwOnError: true })
+      .client.permission.reply(
+        { requestID: props.requestID, directory: props.directory, reply },
+        { throwOnError: true },
+      )
       .catch(() => {
         if (disposed) return
         setState("decided", false)

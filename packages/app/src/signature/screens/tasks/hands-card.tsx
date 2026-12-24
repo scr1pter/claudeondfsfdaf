@@ -130,12 +130,20 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
                   <Show when={props.card.ask?.kind !== "pointer"}>
                     <Review {...props} />
                   </Show>
-                  <Controls {...props} holder={holder} ready />
+                  <Controls {...props} holder={holder} />
                 </div>
               </>
             }
           >
-            {(id) => <AppAsk {...props} request={holder.appRequest()!} requestID={id} stop={holder.stop} />}
+            {(id) => (
+              <AppAsk
+                {...props}
+                request={holder.appRequest()!}
+                requestID={id}
+                directory={props.card.ask!.directory}
+                stop={holder.stop}
+              />
+            )}
           </Show>
         }
       >
@@ -174,13 +182,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
         </div>
         <Show when={props.card.stop || props.run()}>
           <div class="vxs-tasks-computer-actions">
-            <Controls
-              {...props}
-              holder={holder}
-              checkInput={holder.checkInput()}
-              watch={props.card.phase !== "paused"}
-              ready={holder.resumeReady()}
-            />
+            <Controls {...props} holder={holder} watch={props.card.phase !== "paused"} />
           </div>
         </Show>
       </Show>
@@ -200,12 +202,8 @@ function Controls(props: {
   card: HolderCard
   t: Translate
   holder: ReturnType<typeof createHolder>
-  /** Windows: the mouse and keyboard check a paused run needs before Resume. */
-  checkInput?: () => void
   onWatch: () => void
   watch?: boolean
-  /** Windows Resume waits until its input setup is verified. */
-  ready: boolean
 }) {
   return (
     <>
@@ -220,11 +218,16 @@ function Controls(props: {
         </VxsButton>
       </Show>
       <Show when={props.holder.desktop && props.card.resume}>
-        <VxsButton kind="primary" size={24} disabled={!props.ready} onClick={() => props.holder.resume()}>
+        <VxsButton
+          kind="primary"
+          size={24}
+          disabled={!props.holder.resumeReady()}
+          onClick={() => props.holder.resume()}
+        >
           {props.t("computer.action.resume")}
         </VxsButton>
       </Show>
-      <Show when={props.checkInput}>
+      <Show when={props.holder.checkInput()}>
         {(check) => (
           <VxsButton kind="primary" size={24} onClick={() => check()()}>
             {props.t("computer.action.checkInput")}
@@ -270,6 +273,7 @@ function AppAsk(
     t: Translate
     request: PermissionRequest
     requestID: string
+    directory: string
     stop: () => void
   },
 ) {

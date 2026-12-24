@@ -84,13 +84,13 @@ export function useResearchReport(props: ToolProps) {
     const run = data()?.run
     if (!run) return
     const path = reportPath(run.question, run.created_at)
-    // The repository the report is in now: another one can be open by the time the report was read.
-    const current = sdk()
+    // Another repository can be opened before the export answers.
+    const from = sdk()
     void act(async () => {
-      const result = await current.client.memory.research.export({ runID: run.id, format: "markdown" })
+      const result = await from.client.memory.research.export({ runID: run.id, format: "markdown" })
       const body: unknown = result.data
       const content = typeof body === "string" ? body : JSON.stringify(body, null, 2)
-      await current.client.file.write({ directory: current.directory, path, content })
+      await from.client.file.write({ directory: from.directory, path, content })
     }, `Saved to ${path}`)
   }
 

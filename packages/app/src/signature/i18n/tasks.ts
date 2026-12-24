@@ -19,7 +19,6 @@ export const tasks = {
   "vxs.tasks.stopAll": "Stop all background agents",
   "vxs.tasks.clearFinished": "Clear finished",
   "vxs.tasks.phases": "Phases",
-  "vxs.tasks.phaseSkipped": "Skipped",
   "vxs.tasks.specialist": "Subagent specialist",
   "vxs.tasks.subagent": "Subagent",
   "vxs.tasks.helpers": "{{count}} helpers",

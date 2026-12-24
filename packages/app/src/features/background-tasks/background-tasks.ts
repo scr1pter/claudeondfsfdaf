@@ -418,7 +418,7 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
       // Each answer replaces both: a guest's or an older engine's has neither, and none may linger.
       // Reconciled, so a spend that the engine no longer sends goes: only Codium works now.
       setBoard("limits", reconcile(readLimits(observed.limits)))
-      setBoard("shells", observedShells ?? [])
+      setBoard("shells", reconcile(observedShells ?? [], { key: "id" }))
     }
     if (input.desktop && !local && board.desktop.length) {
       setBoard(

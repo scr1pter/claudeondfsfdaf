@@ -335,8 +335,7 @@ export function createWorkspaceTerminalSession(
   }
 
   const clone = async (client: DirectorySDK["client"], id: string) => {
-    const index = store.all.findIndex((x) => x.id === id)
-    const pty = store.all[index]
+    const pty = store.all.find((x) => x.id === id)
     if (!pty) return
     const next = await client.pty
       .create({
@@ -347,6 +346,15 @@ export function createWorkspaceTerminalSession(
         return undefined
       })
     if (!next?.data) return
+
+    // Tabs close and move while the server starts the new terminal. Without its tab nobody could see or stop it.
+    const index = store.all.findIndex((x) => x.id === id)
+    if (index === -1) {
+      await client.pty.remove({ ptyID: next.data.id }).catch((error: unknown) => {
+        console.error("Failed to close terminal", error)
+      })
+      return
+    }
 
     const active = store.active === pty.id
 

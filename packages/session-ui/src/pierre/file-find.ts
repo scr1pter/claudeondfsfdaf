@@ -370,6 +370,8 @@ export function createFileFind(opts: CreateFileFindOptions) {
     setState("query", "")
     clearFind()
     if (current === host) current = undefined
+    // The bar went with the focus in it: the keys that scroll go to the file again.
+    if (document.activeElement === document.body) opts.wrapper()?.focus({ preventScroll: true })
   }
 
   const focus = () => {
@@ -487,6 +489,7 @@ export function createFileFind(opts: CreateFileFindOptions) {
       target = host
     },
     onInputKeyDown: (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === "Escape") {
         event.preventDefault()
         close()

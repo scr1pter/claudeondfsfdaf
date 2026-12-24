@@ -16,7 +16,12 @@ const forgotten = new Set<string>()
  * One session's research runs and the run a Sources pane shows: the newest, or the one `runID` names. The run is read
  * again when it changes. Both looks of the pane use it.
  */
-export function useResearchRun(input: { sessionID: () => string; runID: () => string | undefined }) {
+export function useResearchRun(input: {
+  sessionID: () => string
+  runID: () => string | undefined
+  /** The run `runID` names is all that is shown: nothing of the chat's other runs is read. */
+  only?: boolean
+}) {
   const sdk = useSDK()
   const sync = useSync()
   const [version, setVersion] = createSignal(0)
@@ -27,7 +32,7 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
     ...(sync().data.session ?? []).filter((item) => item.parentID === input.sessionID()).map((item) => item.id),
   ])
   const parts = createMemo(() =>
-    lineage().flatMap((id) =>
+    (input.only ? [] : lineage()).flatMap((id) =>
       (sync().data.message?.[id] ?? []).flatMap((message) => sync().data.part?.[message.id] ?? []),
     ),
   )
@@ -37,7 +42,7 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
 
   // Asked again when the chat names another run, so that one is not taken for forgotten.
   const [listed] = createResource(
-    () => ({ version: version(), client: sdk().client, asked: named() }),
+    () => !input.only && { version: version(), client: sdk().client, asked: named() },
     async (source) => {
       const result = await source.client.memory.research.list({}, { throwOnError: false })
       const stored = result.data?.runs.map((item) => item.run)
@@ -97,7 +102,7 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
   onCleanup(() => clearTimeout(timer.id))
   const stop = sdk().event.on("research.updated", (event) => {
     const changed = event.properties.runID
-    if (runs().includes(changed) || !runID()) refresh()
+    if (input.only ? changed === runID() : runs().includes(changed) || !runID()) refresh()
   })
   onCleanup(stop)
 
