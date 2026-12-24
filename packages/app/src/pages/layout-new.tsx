@@ -173,7 +173,9 @@ import {
 } from "./layout-collaboration"
 import {
   editorWorkspacePreparation,
+  mainTreeDiff,
   materializeParallelWorkspaceParent,
+  mergeCandidate,
   parallelWorkspaceComposerAvailable,
   parallelWorkspaceIDFromPath,
   parallelWorkspaceNavigation,
@@ -2161,18 +2163,17 @@ export default function NewLayout(props: ParentProps) {
     { equals: (a, b) => a?.id === b?.id && a?.sourcePath === b?.sourcePath && a?.tick === b?.tick },
   )
   const [mainWorkingTreeDiffResource] = createResource(mainDiffQuestion, async (key) => {
-    // No diff says that nobody could look, which is not the same as a clean tree.
-    const diff = await parallelApi()
-      ?.mainDiff?.(key.sourcePath)
-      .catch(() => undefined)
-    return { sourcePath: key.sourcePath, diff }
+    const api = parallelApi()
+    // Only an answer without an error is a clean tree: nobody could look otherwise.
+    const answer = api?.mainDiff ? await mainTreeDiff(() => api.mainDiff(key.sourcePath)) : undefined
+    return { sourcePath: key.sourcePath, answer }
   })
 
   // Held: a read of the resource itself takes the whole page away until git has answered. What it holds can be the
   // answer about the repository that was looked at before.
-  const mainDiff = () => {
-    const answer = held(mainWorkingTreeDiffResource)
-    return answer?.sourcePath === selectedParallelWorkspace()?.sourcePath ? answer?.diff : undefined
+  const mainTree = () => {
+    const read = held(mainWorkingTreeDiffResource)
+    return read?.sourcePath === selectedParallelWorkspace()?.sourcePath ? read?.answer : undefined
   }
 
   const defaultCommitMessage = createMemo(() => {
@@ -2208,9 +2209,9 @@ export default function NewLayout(props: ParentProps) {
       <div class="rounded-2xl border border-[color:var(--vx-line)] bg-[#1d1d1f] px-5 py-8 text-center text-sm text-white/45">
         {mainWorkingTreeDiffResource.loading
           ? "Loading main working tree…"
-          : mainDiff() === undefined
-            ? "Vector could not read the main working tree."
-            : "Main working tree is clean."}
+          : mainTree()
+            ? mainTree()?.error || "Main working tree is clean."
+            : "Vector could not read the main working tree."}
       </div>
     )
     return (
@@ -2243,9 +2244,9 @@ export default function NewLayout(props: ParentProps) {
           />
         </Show>
         <Show when={diffViewMode() === "main"}>
-          <Show when={(mainDiff() ?? "").trim()} fallback={mainEmptyFallback}>
+          <Show when={mainTree()?.diff.trim()} fallback={mainEmptyFallback}>
             <ParallelDiffReview
-              diff={mainDiff() ?? ""}
+              diff={mainTree()?.diff ?? ""}
               readOnly
               label="Main working tree"
               onMergeSelection={() => {}}
@@ -2260,9 +2261,9 @@ export default function NewLayout(props: ParentProps) {
               label="Agent worktree"
               onMergeSelection={() => {}}
             />
-            <Show when={(mainDiff() ?? "").trim()} fallback={mainEmptyFallback}>
+            <Show when={mainTree()?.diff.trim()} fallback={mainEmptyFallback}>
               <ParallelDiffReview
-                diff={mainDiff() ?? ""}
+                diff={mainTree()?.diff ?? ""}
                 readOnly
                 label="Main working tree"
                 onMergeSelection={() => {}}
@@ -3352,13 +3353,10 @@ export default function NewLayout(props: ParentProps) {
       description: "Vector is validating the isolated changes before updating main.",
     })
     const merged = await agentStep(record.id, "merge", async () => {
-      const current = await Promise.resolve()
-        .then(() => api.refresh(record.id))
-        .catch(() => record)
-      if (current.changedFilesCount) return api.merge(current.id, force, commit, { diff: record.diff, ...expected })
-      const message = "There are no isolated changes to merge."
-      fail(message)
-      showToast({ title: "Nothing to merge", description: message })
+      const candidate = await mergeCandidate(async () => api.refresh(record.id))
+      if (candidate.record) return api.merge(candidate.record.id, force, commit, { diff: record.diff, ...expected })
+      fail(candidate.blocked.description)
+      showToast(candidate.blocked)
       return undefined
     }).catch((error: unknown) => {
       const message = desktopWords(error)

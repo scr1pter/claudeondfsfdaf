@@ -9,6 +9,8 @@ import { FSUtil } from "./fs-util"
 import { AppProcess } from "./process"
 import { makeGlobalNode } from "./effect/app-node"
 import { File } from "./file"
+import { GitGuard } from "./git-guard"
+import { GitStage } from "./git-stage"
 import { KeyedMutex } from "./effect/keyed-mutex"
 import { Egress } from "./local-mode/egress"
 
@@ -335,7 +337,7 @@ const layer = Layer.effect(
       operationName: OperationError["operation"],
       repository: Repository,
       args: string[],
-      options?: { stdin?: string; env?: Record<string, string> },
+      options?: { stdin?: string | Buffer; env?: Record<string, string> },
     ) {
       const result = yield* proc
         .run(
@@ -436,6 +438,23 @@ const layer = Layer.effect(
       return repository
     })
 
+    // `git add` looks inside a repository among the files, and a command can make one where a file was listed a moment
+    // ago. With Vector Local on git may not run what is written there (git-stage.ts).
+    const update = Effect.fnUntraced(function* (repository: Repository, files: readonly string[]) {
+      const failed = (message: string) =>
+        new OperationError({ operation: "refresh", directory: repository.worktree, message })
+      const names = GitStage.encode(repository.worktree, files)
+      if (!names) return yield* failed("A file has a name that is not text")
+      const plan = GitStage.plan(repository.worktree, names)
+      const index = plan.folders.length ? (yield* repositoryOperation("refresh", repository, GitStage.INDEX)).text : ""
+      for (const step of plan.commands(Buffer.from(index))) {
+        const refused = GitStage.refused(
+          (yield* repositoryOperation("refresh", repository, step.args, { stdin: step.stdin })).stderr,
+        )
+        if (refused) return yield* failed(refused)
+      }
+    })
+
     const refresh = Effect.fn("Git.index.refresh")(function* (input: {
       repository: Repository
       scope: RelativePath
@@ -488,7 +507,8 @@ const layer = Layer.effect(
           ["rm", "--cached", "-f", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"],
           { stdin: remove.join("\0") + "\0" },
         )
-      if (stage.length)
+      if (stage.length && Egress.policy().enabled) yield* update(input.repository, stage)
+      if (stage.length && !Egress.policy().enabled)
         yield* repositoryOperation(
           "refresh",
           input.repository,
@@ -1118,9 +1138,6 @@ export const refusal = Effect.fnUntraced(function* (
 
 const SUBMODULE_URL = "^submodule\\..*\\.url$"
 
-// git's own options that take the next argument as their value, before the subcommand.
-const GLOBAL_VALUED = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"])
-
 // Options of the subcommands that connect that take the next argument as their value. Any other option is a flag or
 // carries its value after "=".
 const FETCH_VALUED = [
@@ -1149,7 +1166,7 @@ const VALUED: Readonly<Record<string, ReadonlySet<string>>> = {
  * or a URL, which covers an option this does not know taking a value.
  */
 function connects(args: readonly string[]) {
-  const start = globalEnd(args)
+  const start = GitGuard.subcommandAt(args)
   const subcommand = args[start]
   if (subcommand === undefined) return undefined
   const valued = VALUED[subcommand] ?? new Set<string>()
@@ -1210,12 +1227,6 @@ function connects(args: readonly string[]) {
     return undefined
   }
   return undefined
-}
-
-// Where the subcommand starts: past git's own options, and the value of each that takes one.
-function globalEnd(args: readonly string[]): number {
-  const at = args.findIndex((word, index) => !word.startsWith("-") && !GLOBAL_VALUED.has(args[index - 1] ?? ""))
-  return at < 0 ? args.length : at
 }
 
 /**

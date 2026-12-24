@@ -20,6 +20,7 @@ import { ExternalAgentTranscript } from "@/features/agents/external-agent-transc
 import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
 import { useFrameContext } from "@/signature/frame/frame-context"
 import type { OverlayProps } from "@/signature/registry/overlays"
+import { desktopErrorText } from "@/utils/desktop-error"
 import {
   discardAll,
   finish,
@@ -240,7 +241,7 @@ function Review(props: {
 
   // The main working tree's own diff, read when a view first needs it, again for another agent and on Refresh main.
   const [mode, setMode] = createSignal<Mode>("agent")
-  const [main, setMain] = createSignal<{ state: "loading" | "failed" | "ready"; diff: string }>({
+  const [main, setMain] = createSignal<{ state: "loading" | "failed" | "ready"; diff: string; reason?: string }>({
     state: "loading",
     diff: "",
   })
@@ -252,7 +253,7 @@ function Review(props: {
     if (props.missing) return setMain({ state: "failed", diff: "" })
     const next = await ctx.bridge.workspaces.mainDiff(id()).then(
       (value) => ({ state: "ready" as const, diff: value }),
-      () => ({ state: "failed" as const, diff: "" }),
+      (error: unknown) => ({ state: "failed" as const, diff: "", reason: desktopErrorText(error, "") }),
     )
     if (turn === asked) setMain(next)
   }
@@ -289,6 +290,7 @@ function Review(props: {
                   ? "vxs.review.mainNone"
                   : "vxs.review.mainNoneCopy",
           )}
+          <Show when={main().reason}>{(reason) => ` ${reason()}`}</Show>
         </Nothing>
       }
     >

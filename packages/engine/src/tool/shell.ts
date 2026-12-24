@@ -1209,9 +1209,8 @@ const UNREAD_NETWORK_REASON =
 const RECALLED_SUMMARY =
   "Run a terminal line Vector cannot read: the shell may have recalled it from its history or completed part of it. It may run a Vercel or Supabase command with the command-line tool's own login, outside Vector Cloud."
 
-// The sandbox a command must run in, decided before the command is announced or run: an unattended session's, Web
-// access None's, or Vector Local's own while it is on and this computer has one (Sandbox.localSandbox), which keeps the
-// command from writing what decides Vector Local. Undefined where none is required; the user's own sandbox is cmd's.
+// The sandbox a command must run in, decided before the command is announced or run: an unattended session's, or the one
+// Vector Local requires (Sandbox.vectorLocal). Undefined where none is required; the user's own sandbox is cmd's.
 // `trusted` is how Vector Local's sandbox tells root's own bubblewrap (Sandbox.TrustedBubblewrap).
 function requiredSandbox(
   input: {
@@ -1224,18 +1223,7 @@ function requiredSandbox(
   },
   trusted: typeof Sandbox.rootOnly,
 ) {
-  if (input.unattended) return Sandbox.unattended(input)
-  if (webNone()) return Sandbox.offline(input)
-  // The bubblewrap probed here is the one wrap takes for this command, never one in a folder it may write.
-  return Sandbox.localSandbox(process.platform, trusted, Sandbox.writableFolders(input)) && !ProcessIsolation.required()
-    ? Sandbox.local(input, trusted)
-    : undefined
-}
-
-// Whether Vector Local is on with Web access None, which it also is while the policy is still being resolved.
-function webNone() {
-  const policy = Egress.policy()
-  return policy.enabled && policy.web === "none"
+  return input.unattended ? Sandbox.unattended(input) : Sandbox.vectorLocal(input, trusted)
 }
 
 const cmd = Effect.fn("ShellTool.cmd")(function* (
@@ -2026,6 +2014,7 @@ export const ShellTool = Tool.define(
       })
 
       const offline = requiredSandbox(input, trusted)
+      const before = Sandbox.madeRepositories([input.cwd, input.workspaceRoot])
       const notice = offline?.type === "sandboxed" ? offline.notice : undefined
       // The first command of a session in Vector Local's sandbox says what it limits, before its own output. A command
       // the sandbox refused says nothing of it, so the session's next command still does.
@@ -2173,21 +2162,22 @@ export const ShellTool = Tool.define(
       if (code !== null && code !== 0) meta.push(`Command exited with code ${code}`)
       const raw = list.map((item) => item.text).join("")
       // The opt-in sandbox and Vector Local's, at any Web access, keep a linked worktree's shared git stores read-only,
-      // so say why a commit there failed and what lifts it. An unattended run's own notice says it writes no Git
-      // metadata.
+      // and every checkout's Git config and hooks, so say why a command that writes them failed and what lifts it. An
+      // unattended run's own notice says it writes no Git metadata.
       const local = offline?.type === "sandboxed" && offline.notice !== Sandbox.UNATTENDED_NOTICE
       const opted = !offline && Sandbox.sandboxEnabled() && !ProcessIsolation.required()
+      const failed = { output: start + raw, code, sandbox: local ? ("local" as const) : ("shell" as const) }
       const linked =
         local || opted
-          ? Sandbox.linkedWorktreeNotice({
+          ? (Sandbox.linkedWorktreeNotice({
+              ...failed,
               command: input.command,
               workspaceRoot: input.workspaceRoot,
-              output: start + raw,
-              code,
-              sandbox: local ? "local" : "shell",
-            })
+            }) ?? Sandbox.checkoutSettingsNotice({ ...failed, folders: [input.cwd, input.workspaceRoot] }))
           : undefined
       if (linked) meta.push(linked)
+      const made = local && Sandbox.madeRepositoryNotice({ before, folders: [input.cwd, input.workspaceRoot] })
+      if (made) meta.push(made)
       const end = headAndTail({ head: start, rest: raw, total, cut, ...limits })
       if (end.cut) cut = true
       if (!file && end.cut) {
@@ -2315,7 +2305,7 @@ export const ShellTool = Tool.define(
                     process.platform,
                     Sandbox.writableFolders({ cwd, workspaceRoot: instanceCtx.worktree }),
                   )
-                : webNone()
+                : Sandbox.webNone()
                   ? Sandbox.offlineRefusal()
                   : undefined
               if (refused) return yield* Effect.die(new Error(refused))

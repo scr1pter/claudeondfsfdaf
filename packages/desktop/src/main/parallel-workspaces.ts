@@ -1,5 +1,4 @@
 import { Billing } from "@vectordevai/schema/billing"
-import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import {
@@ -24,11 +23,15 @@ import { availableParallelism, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { app } from "electron"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitStage } from "@vectordevai/core/git-stage"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { TaskMailbox } from "@vectordevai/core/task-mailbox"
 import { taskBoardChanged } from "./task-board-events"
 import { backupBeforeOverwrite } from "./workspace-checkpoint"
 import { copyProject, hashFile, hashProject, listProjectFiles, projectLinks } from "@vectordevai/core/isolation/copy"
 import { inProject, sameProject } from "./project-path"
+import { changedSubmoduleBlock, changedSubmodules, ignoredBySubmodules, submoduleChanges } from "./submodules"
 import { fileBlock, nestedRepositoryBlock, reviewBudget } from "./workspace-diff"
 
 import {
@@ -47,6 +50,7 @@ import {
 import { getStore } from "./store"
 import { engineFailure } from "./engine-failure"
 import { createStoreCache } from "./store-cache"
+import { commitStaged, execGit, findStaged, stageAll } from "./git"
 import { createPullRequest, publishedBaseRef, publishedRef } from "./github"
 import { checkPost } from "./posting-check"
 import {
@@ -1026,6 +1030,7 @@ export async function rememberValidation(
 // through — after `git apply` had already written to main. Disabling it once at
 // the single chokepoint covers status, ls-files and diff --name-only together.
 const GIT_PATH_CONFIG = ["-c", "core.quotePath=false"]
+const GIT_MAX_OUTPUT = 96 * 1024 * 1024
 
 // The person's own settings for reading and applying patches must not change what a merge writes.
 const GIT_PATCH_CONFIG = [
@@ -1033,6 +1038,7 @@ const GIT_PATCH_CONFIG = [
   ...["-c", "apply.whitespace=nowarn", "-c", "apply.ignoreWhitespace=no"],
 ]
 
+/** Rejects with GitGuard.Refused, `allowFailure` or not, where Vector may not start git: ./git. */
 export function runGit(
   args: string[],
   cwd: string,
@@ -1045,33 +1051,21 @@ export function runGit(
     milliseconds?: number
   } = {},
 ) {
-  const allowFailure = options.allowFailure ?? false
   const milliseconds = options.milliseconds ?? 25_000
   // Git itself is stopped at the limit, or it would go on writing after its caller has given up. The outer limit is for
   // one that does not end even so.
   return withTimeout(
-    new Promise<CommandResult>((resolve, reject) => {
-      const child = execFile(
-        "git",
-        [...GIT_PATH_CONFIG, ...GIT_PATCH_CONFIG, ...args],
-        {
-          cwd,
-          env: untrustedChildEnvironment(process.env, options.env),
-          maxBuffer: 96 * 1024 * 1024,
-          encoding: options.bytes ? "latin1" : "utf8",
-          timeout: milliseconds,
-        },
-        (error, stdout, stderr) => {
-          if (error?.killed) return reject(new Error(`Git command timed out: git ${args.join(" ")}`))
-          const result = { stdout: String(stdout), stderr: String(stderr), failed: Boolean(error) }
-          if (error && !allowFailure) return reject(error)
-          resolve(result)
-        },
-      )
-      if (options.input !== undefined) {
-        child.stdin?.write(Buffer.from(options.input, options.bytes ? "latin1" : "utf8"))
-        child.stdin?.end()
-      }
+    execGit([...GIT_PATH_CONFIG, ...GIT_PATCH_CONFIG, ...args], {
+      cwd,
+      env: untrustedChildEnvironment(process.env, options.env),
+      maxBuffer: GIT_MAX_OUTPUT,
+      timeoutMs: milliseconds,
+      bytes: options.bytes,
+      input: options.input === undefined ? undefined : Buffer.from(options.input, options.bytes ? "latin1" : "utf8"),
+    }).then((result): CommandResult => {
+      if (result.error?.killed) throw new Error(`Git command timed out: git ${args.join(" ")}`)
+      if (result.error && !options.allowFailure) throw result.error
+      return result
     }),
     `Git command timed out: git ${args.join(" ")}`,
     milliseconds + 5_000,
@@ -1123,11 +1117,11 @@ async function gitIsClean(sourcePath: string) {
 // Only inject a throwaway identity when the repo has none, so a commit never
 // overrides the user's own git config. Mirrors github.ts buildCommitArgs; kept
 // local so parallel merges do not depend on the GitHub module's internals.
-async function buildCommitArgs(projectPath: string, message: string): Promise<string[]> {
+async function buildCommitArgs(projectPath: string, commit: string[]): Promise<string[]> {
   const email = await runGit(["config", "user.email"], projectPath, { allowFailure: true })
   const hasEmail = !email.failed && email.stdout.trim().length > 0
   const identity = hasEmail ? [] : ["-c", "user.name=Vector", "-c", "user.email=noreply@vectordev.ai"]
-  return [...identity, "commit", "-m", message]
+  return [...identity, ...commit]
 }
 
 // Vector sets no agent cap, and a copy workspace duplicates the whole project,
@@ -1649,7 +1643,7 @@ const WORK = [
 ]
 
 // The person's own diff settings (prefixes, colours, converters) must change neither what a review shows nor a patch.
-const PATCH = [
+const patchOf = () => [
   "diff",
   "--no-ext-diff",
   "--no-textconv",
@@ -1657,20 +1651,26 @@ const PATCH = [
   "--src-prefix=a/",
   "--dst-prefix=b/",
   "--binary",
-  "--ignore-submodules=none",
+  submoduleChanges(),
 ]
 
 // Every path that differs from `base`, both sides of a rename included, read NUL-separated so that git quotes no name.
 // The review, the secret scan, the merge and the pull request all start from this one list.
 async function changedPaths(cwd: string, base: string, allowFailure = false) {
-  const [tracked, untracked] = await Promise.all([
-    runGit(["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base, "--"], cwd, {
-      allowFailure,
-    }),
+  const [compared, untracked, modules] = await Promise.all([
+    runGit(["diff", "--name-only", "--no-renames", submoduleChanges(), "-z", base, "--"], cwd, { allowFailure }),
     runGit(["ls-files", "--others", "--exclude-standard", "-z"], cwd, { allowFailure }),
+    changedSubmodules(cwd, runGit),
   ])
   const names = (output: string) => output.split("\0").filter((file) => file !== "" && !isInternalWorkspaceFile(file))
-  return { tracked: names(tracked.stdout), untracked: names(untracked.stdout) }
+  const tracked = names(compared.stdout)
+  // No diff shows these: git was not told to look inside a submodule.
+  const submodules = modules.filter((module) => !tracked.includes(module.file))
+  return {
+    tracked: [...tracked, ...submodules.map((module) => module.file)],
+    untracked: names(untracked.stdout),
+    submodules,
+  }
 }
 
 async function newFileBlocks(root: string, files: string[]) {
@@ -1691,7 +1691,7 @@ async function gitDiff(record: ParallelWorkspaceRecord, named?: Set<string>) {
   // A failure here must never read as "nothing changed": Remove would then delete the work.
   const paths = await changedPaths(record.isolatedPath, base)
   const untracked = paths.untracked.filter((file) => !named || named.has(file))
-  const diff = await runGit([...PATCH, base, ...WORK], record.isolatedPath, { allowFailure: true })
+  const diff = await runGit([...patchOf(), base, ...WORK], record.isolatedPath, { allowFailure: true })
   // A diff too large to read is cut off somewhere, so then every file is named by itself instead.
   const tracked = diff.failed
     ? await Promise.all(
@@ -1699,7 +1699,7 @@ async function gitDiff(record: ParallelWorkspaceRecord, named?: Set<string>) {
           fileBlock({ file, kind: "git", after: join(record.isolatedPath, file), budget: { left: 0 }, git: runGit }),
         ),
       )
-    : [diff.stdout.replace(/\n$/, "")]
+    : [diff.stdout.replace(/\n$/, ""), ...paths.submodules.map(changedSubmoduleBlock)]
   return {
     changedFiles: [...paths.tracked, ...untracked],
     diff: [...tracked, ...(await newFileBlocks(record.isolatedPath, untracked))].filter(Boolean).join("\n"),
@@ -1716,9 +1716,15 @@ export async function mainWorkingTreeDiff(sourcePath: string): Promise<string> {
   if (!root) return ""
   const [paths, diff] = await Promise.all([
     changedPaths(root, "HEAD", true),
-    runGit([...PATCH, "HEAD", "--"], root, { allowFailure: true }),
+    runGit([...patchOf(), "HEAD", "--"], root, { allowFailure: true }),
   ])
-  return [diff.stdout.replace(/\n$/, ""), ...(await newFileBlocks(root, paths.untracked))].filter(Boolean).join("\n")
+  return [
+    diff.stdout.replace(/\n$/, ""),
+    ...paths.submodules.map(changedSubmoduleBlock),
+    ...(await newFileBlocks(root, paths.untracked)),
+  ]
+    .filter(Boolean)
+    .join("\n")
 }
 
 export async function refreshParallelWorkspace(id: string) {
@@ -3299,6 +3305,8 @@ async function fileContentsEqual(a: string, b: string) {
 // After a completed merge or discard nothing runs in the isolated checkout
 // again, so remove the worktree, its branch, and the per-run directory. The
 // record keeps the diff text and logs as durable history.
+// Where Vector may not start git in the repository (./git), everything stays as it is, and the reason goes to the
+// workspace's log and back to the caller.
 async function cleanupIsolation(record: ParallelWorkspaceRecord) {
   // A shared tree belongs to the team, not to one member. Removing it here
   // would delete a checkout teammates are still working in, and for a
@@ -3307,9 +3315,17 @@ async function cleanupIsolation(record: ParallelWorkspaceRecord) {
   // The last open member takes the folder along.
   if (inRepositoryItself(record) || sharing(record).length) return
   if (record.isolation === "git-worktree") {
-    await runGit(["worktree", "remove", "--force", record.isolatedPath], record.sourcePath, {
+    const refused = await runGit(["worktree", "remove", "--force", record.isolatedPath], record.sourcePath, {
       allowFailure: true,
-    }).catch(() => undefined)
+    }).then(
+      () => undefined,
+      (error: unknown) => (error instanceof GitGuard.Refused ? error.message : undefined),
+    )
+    if (refused) {
+      const left = `Vector left the isolated copy in ${record.isolatedPath}. ${refused}`
+      logTo(record.id)(left)
+      return left
+    }
     if (record.gitBranch) {
       await runGit(["branch", "-D", record.gitBranch], record.sourcePath, { allowFailure: true }).catch(() => undefined)
       for (const ref of [publishedRef(record.gitBranch), publishedBaseRef(record.gitBranch)])
@@ -3516,7 +3532,7 @@ async function mergeGitWorktree(
   const base = record.baseCommit ?? "HEAD"
   // Neither may fail quietly: a patch or a list cut short would merge a part, and the cleanup then deletes the rest.
   const paths = await changedPaths(record.isolatedPath, base)
-  const patch = (await runGit([...PATCH, base, ...WORK], record.isolatedPath, { bytes: true })).stdout
+  const patch = (await runGit([...patchOf(), base, ...WORK], record.isolatedPath, { bytes: true })).stdout
   const untracked = newFiles(record, paths.untracked)
 
   // An untracked file in the worktree may collide with the user's own
@@ -3781,13 +3797,17 @@ async function requireUnchanged(record: ParallelWorkspaceRecord, state: string) 
 // Folders git records as one commit of another repository. Neither a patch nor a push takes their files along.
 async function nestedRepositories(record: ParallelWorkspaceRecord) {
   const raw = await runGit(
-    ["diff", "--raw", "--no-renames", "--ignore-submodules=none", "-z", record.baseCommit ?? "HEAD", "--"],
+    ["diff", "--raw", "--no-renames", submoduleChanges(), "-z", record.baseCommit ?? "HEAD", "--"],
     record.isolatedPath,
   )
   const entries = raw.stdout.split("\0")
+  const inside = await changedSubmodules(record.isolatedPath, runGit)
   return [
-    ...record.changedFiles.filter((file) => file.endsWith("/")),
-    ...entries.filter((_, index) => entries[index - 1]?.match(/^:\d+ 160000 /)),
+    ...new Set([
+      ...record.changedFiles.filter((file) => file.endsWith("/")),
+      ...entries.filter((_, index) => entries[index - 1]?.match(/^:\d+ 160000 /)),
+      ...inside.map((module) => module.file),
+    ]),
   ]
 }
 
@@ -3819,7 +3839,7 @@ async function leftBehind(record: ParallelWorkspaceRecord) {
           ...(await list([])).stdout.split("\0"),
           ...(await list(["--ignored", "--directory"])).stdout.split("\0"),
           ...(await unwatchedEdits(record.isolatedPath)),
-          ...(await ignoredBySubmodules(record.isolatedPath)),
+          ...(await ignoredBySubmodules(record.isolatedPath, runGit)),
         ]
       : [
           ...(await listProjectFiles(record.isolatedPath, record.isolatedPath, [], Infinity)).filter(
@@ -3892,23 +3912,6 @@ async function unwatchedEdits(folder: string) {
   return [...edited, ...plain.flatMap((item, index) => (hashes[index] === item.blob ? [] : [item.file]))]
 }
 
-// Git looks into a submodule only when asked there.
-async function ignoredBySubmodules(folder: string): Promise<string[]> {
-  const modules = (await runGit(["ls-files", "-s", "-z"], folder)).stdout
-    .split("\0")
-    .flatMap((line) => (line.startsWith("160000 ") ? [line.slice(line.indexOf("\t") + 1)] : []))
-  const found: string[] = []
-  for (const module of modules) {
-    const path = join(folder, module)
-    // One that was never fetched is an empty folder, where git would answer for the repository around it.
-    if (!(await lstat(join(path, ".git")).catch(() => undefined))) continue
-    const ignored = await runGit(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], path)
-    const inner = [...ignored.stdout.split("\0").filter(Boolean), ...(await ignoredBySubmodules(path))]
-    found.push(...inner.map((file) => `${module}/${file}`))
-  }
-  return found
-}
-
 async function everyFile(root: string, folder: string): Promise<string[]> {
   const files: string[] = []
   for (const entry of await readdir(join(root, folder), { withFileTypes: true })) {
@@ -3923,12 +3926,17 @@ async function everyFile(root: string, folder: string): Promise<string[]> {
 async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: string) {
   if (inRepositoryItself(record) || !(await stat(record.isolatedPath).catch(() => undefined)))
     return { note: "", cleared: true }
-  const found = await leftBehind(record).catch(() => undefined)
-  if (!found)
-    return {
-      note: `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`,
-      cleared: false,
-    }
+  const unread = (error: unknown) => ({
+    note: [
+      `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`,
+      GitGuard.reason(error),
+    ]
+      .filter(Boolean)
+      .join(" "),
+    cleared: false,
+  })
+  const found = await leftBehind(record).catch(unread)
+  if ("note" in found) return found
   const kept: string[] = []
   const lost = [...found.folders]
   const room = { left: LEFT_BEHIND_BYTES }
@@ -4101,7 +4109,7 @@ async function mergeWork(id: string, force = false, commit?: { message: string }
     lastAction: "Merged; removing the isolated copy",
     lastActivityAt: now(),
   }))
-  if (kept.cleared) await cleanupIsolation(record)
+  const left = kept.cleared ? await cleanupIsolation(record) : undefined
 
   // Optional real commit: the merge already landed in main's working tree
   // (checkpoint + untracked backups preserved). Committing is a separate,
@@ -4121,8 +4129,17 @@ async function mergeWork(id: string, force = false, commit?: { message: string }
           (await checkPost({ cwd: record.sourcePath, parts: [commit.message.trim()], typed: true })) ?? []
         if (!message) commitError = "Changes were merged, but nothing was committed."
         if (message) {
-          await runGit(["add", "-A"], record.sourcePath)
-          await runGit(await buildCommitArgs(record.sourcePath, message), record.sourcePath)
+          const added = await withTimeout(
+            stageAll({ cwd: record.sourcePath, maxBuffer: GIT_MAX_OUTPUT }),
+            "Git command timed out: git add -A",
+          )
+          if (added.error) throw added.error
+          // With Vector Local on git is not asked to find out that nothing is staged (commitStaged).
+          if (Egress.policy().enabled) {
+            const staged = await findStaged({ cwd: record.sourcePath, timeoutMs: 25_000 })
+            if (!staged.any) throw new Error(staged.failed ?? "nothing to commit")
+          }
+          await runGit(await buildCommitArgs(record.sourcePath, commitStaged(message)), record.sourcePath)
           const sha = (
             await runGit(["rev-parse", "--short", "HEAD"], record.sourcePath, { allowFailure: true })
           ).stdout.trim()
@@ -4153,11 +4170,12 @@ async function mergeWork(id: string, force = false, commit?: { message: string }
       leftBehind,
       commitNote,
       commitError,
+      left,
     ]
       .filter(Boolean)
       .join(" "),
     logs: [
-      `Merged at ${now()}. Worktree cleaned up. Main checkpoint: ${checkpointPath}`,
+      `Merged at ${now()}. ${left || !kept.cleared ? "" : "Worktree cleaned up. "}Main checkpoint: ${checkpointPath}`,
       ...(leftBehind ? [leftBehind] : []),
       ...(commitNote ? [commitNote] : []),
       ...(commitError ? [commitError] : []),
@@ -4191,7 +4209,7 @@ async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
   finishingMerges.add(record.id)
   const kept = record.checkpointPath ? await keepLeftBehind(record, record.checkpointPath) : { note: "", cleared: true }
   const leftBehind = kept.note
-  if (kept.cleared) await cleanupIsolation(record)
+  const left = kept.cleared ? await cleanupIsolation(record) : undefined
   const skipped = record.pendingCommit
     ? "Vector closed before it made the commit you asked for, so nothing was committed. Commit the merged changes yourself if you still want them committed."
     : ""
@@ -4207,11 +4225,14 @@ async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
         `Merged ${current.changedFilesCount} changed file${current.changedFilesCount === 1 ? "" : "s"} into ${mergeTarget(current)}.`,
         leftBehind,
         skipped,
+        left,
       ]
         .filter(Boolean)
         .join(" "),
       logs: [
-        `Vector closed while this merge was removing the isolated copy; the cleanup finished at ${now()}.`,
+        left
+          ? `Vector closed while this merge was removing the isolated copy, and could not remove it at ${now()}.`
+          : `Vector closed while this merge was removing the isolated copy; the cleanup finished at ${now()}.`,
         ...(skipped ? [skipped] : []),
         ...current.logs,
       ].slice(0, 80),
@@ -4285,14 +4306,22 @@ async function pullRequestBase(record: ParallelWorkspaceRecord) {
 // agent staged nor what the checks left behind gets in, and the agent's folder stays as it is.
 async function reviewedTree(record: ParallelWorkspaceRecord, commit: string) {
   const folder = await mkdtemp(join(tmpdir(), "vector-tree-"))
-  const git = (args: string[], input?: string) =>
-    runGit(args, record.isolatedPath, { input, env: { GIT_INDEX_FILE: join(folder, "index") } })
+  const git = async (args: string[], input?: string) => {
+    const env = { GIT_INDEX_FILE: join(folder, "index"), ...GitStage.LANGUAGE }
+    const result = await runGit(args, record.isolatedPath, { input, env })
+    // git says it took a file whose filter did not start, or left one out, and goes on (core git-stage.ts).
+    const refused = Egress.policy().enabled
+      ? (GitStage.refused(result.stderr) ?? GitStage.unfiltered(result.stderr))
+      : undefined
+    if (refused) throw new Error(refused)
+    return result
+  }
   try {
     await git(["read-tree", commit])
     // A file taken out of git can still be on the disk, with contents the review does not show.
     const [deleted, untracked] = await Promise.all([
       runGit(
-        ["diff", "--name-only", "--no-renames", "--diff-filter=D", "--ignore-submodules=none", "-z", commit, "--"],
+        ["diff", "--name-only", "--no-renames", "--diff-filter=D", submoduleChanges(), "-z", commit, "--"],
         record.isolatedPath,
       ),
       changedPaths(record.isolatedPath, commit).then((paths) => new Set(paths.untracked)),
@@ -4334,7 +4363,7 @@ async function mergeSelectedGitChanges(
 ) {
   const base = record.baseCommit ?? "HEAD"
   const paths = await changedPaths(record.isolatedPath, base)
-  const patch = (await runGit([...PATCH, base, ...WORK], record.isolatedPath)).stdout
+  const patch = (await runGit([...patchOf(), base, ...WORK], record.isolatedPath)).stdout
   // Hunk IDs were hashed from the diff snapshot the user reviewed. If the
   // workspace changed since, missing IDs must fail loudly instead of being
   // silently dropped while the log claims every approved hunk merged.
@@ -4548,7 +4577,7 @@ async function mergeWorkSelection(
     : { note: "", cleared: false }
   const leftBehind = kept.note
   if (complete) closeGroup(sharing(record), record.name, checkpointPath)
-  if (complete && kept.cleared) await cleanupIsolation(remaining)
+  const left = complete && kept.cleared ? await cleanupIsolation(remaining) : undefined
   const updated = updateRecord(id, (current) => ({
     ...current,
     status: complete ? "merged" : "needs review",
@@ -4562,7 +4591,7 @@ async function mergeWorkSelection(
     lastActivityAt: now(),
     summaryBeforeMerge: current.summaryBeforeMerge ?? current.finalSummary,
     finalSummary: complete
-      ? [`All approved changes were merged into ${mergeTarget(current)}.`, leftBehind].filter(Boolean).join(" ")
+      ? [`All approved changes were merged into ${mergeTarget(current)}.`, leftBehind, left].filter(Boolean).join(" ")
       : `${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? " remains" : "s remain"} in isolated review.`,
     logs: [
       `Merged ${acceptedCount} approved review item${acceptedCount === 1 ? "" : "s"} at ${now()}. Checkpoint: ${checkpointPath}`,
@@ -4595,7 +4624,7 @@ async function discardWork(id: string) {
   // A merge Vector closed during left part of this work in the repository.
   if (record.mergeStartedAt)
     await serializeMerge(record.sourcePath, () => undoUnfinishedMerge(id, record.swarmRole !== "worker"))
-  await cleanupIsolation(record)
+  const left = await cleanupIsolation(record)
   // One member of a group cannot take only its own edits out of the folder they share, so it says that they stay.
   const others = sharing(record)
   const discarded = updateRecord(id, (current) => ({
@@ -4603,13 +4632,16 @@ async function discardWork(id: string) {
     status: "discarded",
     progress: 100,
     mergeState: "discarded",
-    lastAction: others.length
-      ? `Left the group. Its edits stay in the folder it shared with ${others.map((member) => member.name).join(", ")}`
-      : "Discarded isolated workspace",
+    error: left ?? current.error,
+    lastAction: left
+      ? "Discarded; the isolated copy is still on this computer"
+      : others.length
+        ? `Left the group. Its edits stay in the folder it shared with ${others.map((member) => member.name).join(", ")}`
+        : "Discarded isolated workspace",
     lastActivityAt: now(),
     logs: [`Discarded at ${now()}.`, ...current.logs].slice(0, 80),
   }))
-  syncBackgroundTask(discarded, "Parallel workspace discarded.")
+  syncBackgroundTask(discarded, left ?? "Parallel workspace discarded.")
   return discarded
 }
 
@@ -4622,23 +4654,28 @@ async function askBeforeRemoving(record: ParallelWorkspaceRecord) {
   const merged = record.mergeState === "merged"
   const taken =
     "Vector could not read what this agent changed, so nothing was deleted. Remove it again to only take it off the list."
-  const unread = { keep: true, seen: "", text: `${taken} Its files stay in ${record.isolatedPath}.` }
+  // Where git may not start (./git), with the reason.
+  const unread = (error?: unknown) => ({
+    keep: true,
+    seen: "",
+    text: [taken, `Its files stay in ${record.isolatedPath}.`, GitGuard.reason(error)].filter(Boolean).join(" "),
+  })
   const there = await stat(record.isolatedPath).catch((error: NodeJS.ErrnoException) =>
     error.code === "ENOENT" ? undefined : error,
   )
-  if (there instanceof Error) return unread
+  if (there instanceof Error) return unread()
   // The count is as old as the last look: a stopped agent has perhaps never had one, and what a group's last member
   // holds is everyone's.
-  const work = there ? await refreshParallelWorkspace(record.id).catch(() => undefined) : record
-  if (!work) return unread
+  const work = there ? await refreshParallelWorkspace(record.id).catch(unread) : record
+  if ("keep" in work) return work
   // Also when the folder shows none of it: the branch goes too.
   const committed = merged ? false : await hasOwnCommits(record)
   if (!merged && (work.changedFilesCount > 0 || committed))
     throw new Error("This workspace still has unreviewed changes. Merge or discard it first.")
-  if (there && committed === undefined) return unread
+  if (there && committed === undefined) return unread()
   if (!there) return committed === undefined ? { keep: true, seen: "", text: taken } : undefined
-  const rest = await leftBehind(work).catch(() => undefined)
-  if (!rest) return unread
+  const rest = await leftBehind(work).catch(unread)
+  if ("keep" in rest) return rest
   const files = [...rest.files.map((item) => item.file), ...rest.folders]
   if (!files.length) return undefined
   return {
@@ -4668,7 +4705,8 @@ async function removeRecord(id: string) {
     throw new Error(question.text)
   }
   askedRemovals.delete(id)
-  if (!question?.keep) await cleanupIsolation(record)
+  const left = question?.keep ? undefined : await cleanupIsolation(record)
+  if (left) throw new Error(left)
   const next = readRecords().filter((item) => item.id !== id)
   writeRecords(next)
   if (record.backgroundTaskId) {

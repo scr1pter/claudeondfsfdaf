@@ -1,4 +1,5 @@
 import { join } from "node:path"
+import { GitState } from "@vectordevai/core/git-state"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalStartup } from "@vectordevai/core/local-mode/startup"
 
@@ -13,9 +14,11 @@ import { LocalStartup } from "@vectordevai/core/local-mode/startup"
 
 /**
  * Resolves this process's Vector Local policy, and whether its network log lists every request because zero data
- * retention is on, from the desktop's own folders; preferAppEnv must have run.
+ * retention is on, from the desktop's own folders; preferAppEnv must have run. This process's git reads what the engine
+ * notes for it in the same state folder (core git-state.ts).
  */
 export function resolveDesktopLocal(userData: string) {
+  GitState.setGlobal(desktopLocalFolders(userData))
   Egress.configureZdr(readDesktopZdr(userData))
   return Egress.configure(readDesktopLocal(userData))
 }
@@ -31,6 +34,26 @@ export function readDesktopZdr(userData: string) {
 /** Vector Local's policy as the desktop's folders say it now, without applying it. */
 export function readDesktopLocal(userData: string) {
   return LocalStartup.policy(desktopLocalFolders(userData))
+}
+
+// What applies this process's own policy where it is stricter than the one in effect: connectDesktopLocal sets it.
+const reader: { tighten?: () => void } = {}
+
+/** Has `policyNow` call `tighten` first. Returns how to stop. */
+export function readBeforeWrites(tighten: () => void) {
+  reader.tighten = tighten
+  return () => {
+    if (reader.tighten === tighten) reader.tighten = undefined
+  }
+}
+
+/**
+ * The policy in effect, for a git that stages, commits or pushes: what the desktop's own folders say now applies first
+ * where it is stricter. The engine says Vector Local was turned on, but one that is busy says it late or never.
+ */
+export function policyNow() {
+  reader.tighten?.()
+  return Egress.policy()
 }
 
 /**

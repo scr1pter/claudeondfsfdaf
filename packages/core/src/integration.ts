@@ -18,6 +18,7 @@ import {
   Schedule,
   Schema,
   Scope,
+  Stream,
   SynchronizedRef,
   Types,
 } from "effect"
@@ -25,6 +26,7 @@ import { Integration } from "@vectordevai/schema/integration"
 import { Credential } from "./credential"
 import { State } from "./state"
 import { EventV2 } from "./event"
+import type { Location } from "./location"
 import { IntegrationConnection } from "./integration/connection"
 import { ProcessIsolation } from "./process-isolation"
 
@@ -133,6 +135,22 @@ export class AuthorizationError extends Schema.TaggedErrorClass<AuthorizationErr
 export type Error = CodeRequiredError | AuthorizationError
 
 export const Event = Integration.Event
+
+/**
+ * When the connections an open folder sees may have changed: its own integrations did, or a key or sign-in, which all
+ * folders share, was added, changed or removed in another one. Another folder setting up its integrations, as it does
+ * whenever one opens, changes nothing here, so it is left out: answering it rebuilt every open folder's models.
+ */
+export function changes(events: EventV2.Interface, location: Location.Ref) {
+  const elsewhere = (event: EventV2.Payload) =>
+    event.location !== undefined &&
+    (event.location.directory !== location.directory || event.location.workspaceID !== location.workspaceID)
+  return Stream.merge(
+    events.subscribe(Event.Updated).pipe(Stream.filter((event) => !elsewhere(event))),
+    // Its own come with an Updated of their own.
+    events.subscribe(Event.ConnectionUpdated).pipe(Stream.filter(elsewhere)),
+  )
+}
 
 export const Ref = Integration.Ref
 export type Ref = Integration.Ref

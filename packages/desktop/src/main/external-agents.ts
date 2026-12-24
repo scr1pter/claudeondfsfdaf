@@ -23,7 +23,9 @@ import {
   type AgentTurnFinish,
 } from "./external-agent-events"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { outside } from "@vectordevai/core/util/outside-repository"
 
+import { execGit } from "./git"
 import {
   fallbackBinDirectories,
   getUserShell,
@@ -149,6 +151,27 @@ export async function resolveAgentPath(
   // enough to show up in the picker — but order still decides the winner.
   const found = await Promise.all(candidates.map(async (path) => ((await isExecutableFile(path)) ? path : undefined)))
   return found.find((path): path is string => Boolean(path))
+}
+
+/**
+ * The first `cli` that no agent could have put where it lies (core outside-repository.ts), in the project at `project`
+ * or, where none is known, in any Vector has open. For a program that acts with the person's sign-in or starts others
+ * itself. `installed` also takes one from a PATH folder inside a package cache (npx, as pnpm installs Node.js): the
+ * engine's sandbox keeps those as they are, but neither the other folders such a program may lie in nor the files it
+ * starts.
+ */
+export async function outsideAgentPath(
+  cli: string,
+  project: string | undefined,
+  env: AgentEnvironment = agentEnvironment(),
+  options: { installed?: boolean } = {},
+) {
+  const onPath = new Set((env.PATH ?? "").split(pathSeparator(process.platform)))
+  const strict = outside(project)
+  const kept = outside(project, options)
+  return (await agentCandidatePaths(cli, env))
+    .filter((file) => isAbsolute(file))
+    .find((file) => (onPath.has(dirname(file)) ? kept : strict)(file))
 }
 
 // Editors ship their shell command inside the bundle, and the ChatGPT app
@@ -756,27 +779,14 @@ async function runsDirectory() {
 
 export type PrepareWorkspaceResult = { path: string; isolation: "git-worktree" | "copy" }
 
-function runIn(command: string, args: string[], cwd: string, timeoutMs: number) {
-  return new Promise<CliResult>((resolve) => {
-    execFile(
-      command,
-      args,
-      { cwd, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: agentEnvironment() },
-      (error, stdout, stderr) => {
-        resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), failed: Boolean(error) })
-      },
-    )
-  })
-}
-
 async function gitTopLevel(cwd: string): Promise<string | undefined> {
-  const result = await runIn("git", ["rev-parse", "--show-toplevel"], cwd, 5_000)
+  const result = await execGit(["rev-parse", "--show-toplevel"], { cwd, env: agentEnvironment(), timeoutMs: 5_000 })
   if (result.failed) return undefined
   return firstLine(result.stdout)
 }
 
 async function gitTreeClean(cwd: string): Promise<boolean> {
-  const result = await runIn("git", ["status", "--porcelain"], cwd, 5_000)
+  const result = await execGit(["status", "--porcelain"], { cwd, env: agentEnvironment(), timeoutMs: 5_000 })
   return !result.failed && result.stdout.trim().length === 0
 }
 
@@ -808,7 +818,11 @@ export async function prepareWorkspace(projectPath: string): Promise<PrepareWork
   const gitRoot = await gitTopLevel(path)
   if (gitRoot && (await gitTreeClean(gitRoot))) {
     const branch = `vector-agent/${runId.slice(0, 8)}`
-    const worktree = await runIn("git", ["worktree", "add", "-b", branch, isolatedPath, "HEAD"], gitRoot, 30_000)
+    const worktree = await execGit(["worktree", "add", "-b", branch, isolatedPath, "HEAD"], {
+      cwd: gitRoot,
+      env: agentEnvironment(),
+      timeoutMs: 30_000,
+    })
     if (!worktree.failed) return { path: isolatedPath, isolation: "git-worktree" }
     // A failed worktree can leave a partial checkout behind; clear it before
     // falling back to a plain copy so the copy starts from a clean directory.

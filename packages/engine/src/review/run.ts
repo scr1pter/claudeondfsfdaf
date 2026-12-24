@@ -64,6 +64,7 @@ import {
   formatUsd,
   noteBudgetEstimate,
   noteHeldBack,
+  noteOwnerNotesLeftOut,
   noteIgnoreUnchecked,
   noteIgnoredCommitted,
   notePrivacyRefused,
@@ -109,6 +110,7 @@ import {
   SCOPE,
   PINNED_SESSION_PREFIX,
   VECTORSCOPE_AGENT,
+  type HumanComment,
   type PromptInput,
 } from "@vectordevai/core/review/prompt"
 import {
@@ -219,7 +221,7 @@ export interface RunInput {
   localCardEvaluation?: true
   context: Pick<
     PromptInput,
-    "related" | "history" | "requirements" | "instructions" | "teamDismissed" | "humanComments"
+    "related" | "history" | "requirements" | "instructions" | "teamDismissed" | "humanComments" | "ownerNotes"
   >
   pr?: PromptInput["pr"]
   prior: PriorFinding[]
@@ -546,16 +548,18 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     }
   }
   // VS-11: a trusted local VectorScope review also weighs what the repository's owner told VectorScope about the
-  // changed files. The notes join the untrusted comments before the holdback, so its redaction covers them.
+  // changed files. The notes join the context before the holdback, so its redaction covers them, and apart from the
+  // untrusted comments, whose points the reviewer is told not to report.
   // `vector review` (which can post), CI, diagnostics runs and evaluations never read them.
-  if (input.identity === VECTORSCOPE_AGENT && input.trigger === "local" && input.trust === "trusted" && !diagnostics) {
-    const notes = yield* ownerNotes(input, sessions).pipe(withoutNotes)
-    if (notes.length)
-      input = {
-        ...input,
-        context: { ...input.context, humanComments: [...(input.context.humanComments ?? []), ...notes] },
-      }
-  }
+  const owned =
+    input.identity === VECTORSCOPE_AGENT && input.trigger === "local" && input.trust === "trusted" && !diagnostics
+      ? yield* ownerNotes(input, sessions).pipe(withoutNotes)
+      : NO_NOTES
+  if (owned.notes.length)
+    input = {
+      ...input,
+      context: { ...input.context, ownerNotes: owned.notes },
+    }
   const hold = config.holdback === "secrets" || diagnostics ? holdback(input) : undefined
   if (config.trivial === "skip" && !input.forceFull && input.trivialProof) {
     // Only the complete diff can justify skipping every reviewer. A filtered model payload, withheld reads,
@@ -1882,21 +1886,25 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
           rows: number,
         ) => Effect.Effect<"budget" | "timeout" | undefined>)
       | undefined
-    // VS-34's deterministic notes: what was held back, what was sent redacted, and what is committed although ignored.
-    const holdNotes = hold
-      ? [
-          // The value-unsent wording only where the reviewer can run no check and read nothing outside the worktree
-          // (the saved outputs of a trusted review, `allowDirs`), where the held paths are not denied.
-          noteHeldBack(
-            hold.held.map((file) => file.path),
-            {
-              promptOnly: input.checks === true || input.trust !== "untrusted" || (input.allowDirs?.length ?? 0) > 0,
-            },
-          ),
-          noteRedacted(hold.redactions.map((row) => row.path)),
-          input.ignored ? noteIgnoredCommitted(hold.ignoredCommitted) : noteIgnoreUnchecked(),
-        ].filter((note) => note !== undefined)
-      : []
+    // What the reviewer was not given: the owner's notes that stayed out, then VS-34's deterministic notes on what was
+    // held back, what was sent redacted, and what is committed although ignored.
+    const holdNotes = [
+      noteOwnerNotesLeftOut(owned.leftOut),
+      ...(hold
+        ? [
+            // The value-unsent wording only where the reviewer can run no check and read nothing outside the worktree
+            // (the saved outputs of a trusted review, `allowDirs`), where the held paths are not denied.
+            noteHeldBack(
+              hold.held.map((file) => file.path),
+              {
+                promptOnly: input.checks === true || input.trust !== "untrusted" || (input.allowDirs?.length ?? 0) > 0,
+              },
+            ),
+            noteRedacted(hold.redactions.map((row) => row.path)),
+            input.ignored ? noteIgnoredCommitted(hold.ignoredCommitted) : noteIgnoreUnchecked(),
+          ]
+        : []),
+    ].filter((note) => note !== undefined)
     const dispatchNotes: string[] = []
     if (
       config.maxInputTokens &&
@@ -2952,8 +2960,12 @@ function holdback(input: RunInput) {
   }
 }
 
+const NO_NOTES = { notes: [] as HumanComment[], leftOut: 0 }
+
 // A reader that fails adds no notes, and the review goes on without them; an interruption still stops the review.
-const withoutNotes = Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed([])))
+const withoutNotes = Effect.catchCause((cause) =>
+  Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(NO_NOTES),
+)
 
 // The owner's screened review dismissals and, when the owner turned review memory on, the approved memory for the
 // changed files. Each reader gives nothing for a held place, and memory also needs this run's own local review source,
@@ -2964,16 +2976,17 @@ const ownerNotes = Effect.fnUntraced(function* (input: RunInput, sessions: Sessi
   const { ReviewMemory } = yield* Effect.promise(() => import("@vectordevai/core/brain/review-memory"))
   const { ReviewContext } = yield* Effect.promise(() => import("./context"))
   const instruction = yield* Effect.serviceOption(Instruction.Service)
-  if (Option.isNone(instruction)) return []
+  if (Option.isNone(instruction)) return NO_NOTES
   const place = yield* instruction.value.place()
   const files = input.files.map((file) => file.path)
   const brain = yield* Effect.serviceOption(Brain.Service)
   const dismissed = Option.isSome(brain)
     ? yield* ReviewContext.dismissals({ place, files }).pipe(
         Effect.provideService(Brain.Service, brain.value),
+        Effect.map((notes) => ({ notes, leftOut: 0 })),
         withoutNotes,
       )
-    : []
+    : NO_NOTES
   const memory = yield* Effect.serviceOption(ReviewMemory.Service)
   const review = input.parentID
     ? yield* sessions.get(input.parentID).pipe(Effect.orElseSucceed(() => undefined))
@@ -2998,7 +3011,7 @@ const ownerNotes = Effect.fnUntraced(function* (input: RunInput, sessions: Sessi
     Effect.provideService(ReviewMemory.Service, memory.value),
     withoutNotes,
   )
-  return [...dismissed, ...remembered]
+  return { notes: [...dismissed.notes, ...remembered.notes], leftOut: remembered.leftOut }
 })
 
 type Chosen = ResolvedModel & { lab?: string }

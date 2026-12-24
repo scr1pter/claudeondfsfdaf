@@ -703,6 +703,14 @@ export function noteRedacted(paths: readonly string[]): string | undefined {
   return `Vector redacted secret-shaped values in ${listPaths(paths)} from the review prompt.`
 }
 
+/** Says that the owner's own notes did not reach the reviewer, and never what they say. */
+export function noteOwnerNotesLeftOut(count: number): string | undefined {
+  if (!count) return undefined
+  const [note, names, their, them] =
+    count === 1 ? ["note", "it names", "its", "it"] : ["notes", "they name", "their", "them"]
+  return `Vector left ${formatCount(count)} approved review memory ${note} out of this review, because ${names} something specific, such as an identifier, a path or a number, in ${their} text or ${their} quoted code. To have Vector use ${them}, write ${them} again in general terms.`
+}
+
 export function noteIgnoredCommitted(paths: readonly string[]): string | undefined {
   if (!paths.length) return undefined
   return paths.length === 1

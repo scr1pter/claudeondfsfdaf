@@ -38,9 +38,9 @@ import { SupabaseLogs, SupabaseSecurity } from "./supabase/supabase-observe"
 import { SupabaseStorage } from "./supabase/supabase-storage"
 import {
   deployRepairPrompt,
+  publishNote,
   publishPlan,
   publishRan,
-  uncommittedNote,
   type CloudSection,
   type DeployEvidence,
 } from "./cloud-handoff"
@@ -1229,7 +1229,7 @@ export function CloudConsole(props: {
                       Production
                     </button>
                   </div>
-                  <Show when={publish && uncommittedNote(overview?.overview()?.git)}>
+                  <Show when={publish && publishNote({ error: overview?.error(), git: overview?.overview()?.git })}>
                     {(note) => (
                       <p class="cloud-notice" data-tone="warning" style={{ margin: "12px 0 0" }}>
                         {note()}

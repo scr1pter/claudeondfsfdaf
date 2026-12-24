@@ -6728,11 +6728,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6814,11 +6821,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6878,11 +6892,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -16505,11 +16526,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "ProjectGitInitError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectGitInitError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -43738,6 +43766,27 @@
         "required": ["file", "additions", "deletions", "status"],
         "additionalProperties": false
       },
+      "VcsReadError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["VcsReadError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
       "VcsFileDiff": {
         "type": "object",
         "properties": {
@@ -43776,7 +43825,7 @@
               },
               "reason": {
                 "type": "string",
-                "enum": ["non-git", "not-clean"]
+                "enum": ["non-git", "not-clean", "refused"]
               }
             },
             "required": ["message", "reason"],
@@ -43794,6 +43843,12 @@
           },
           "sha": {
             "type": "string"
+          },
+          "leftOut": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": ["committed"],
@@ -48373,6 +48428,27 @@
           }
         },
         "required": ["id", "worktree", "time", "sandboxes"],
+        "additionalProperties": false
+      },
+      "ProjectGitInitError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["ProjectGitInitError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
         "additionalProperties": false
       },
       "ProjectNotFoundError": {

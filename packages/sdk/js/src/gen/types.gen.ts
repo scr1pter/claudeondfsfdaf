@@ -3380,6 +3380,13 @@ export type VcsFileStatus = {
   status: "added" | "deleted" | "modified"
 }
 
+export type VcsReadError = {
+  name: "VcsReadError"
+  data: {
+    message: string
+  }
+}
+
 export type VcsFileDiff = {
   file: string
   patch?: string
@@ -3392,13 +3399,14 @@ export type VcsApplyError = {
   name: "VcsApplyError"
   data: {
     message: string
-    reason: "non-git" | "not-clean"
+    reason: "non-git" | "not-clean" | "refused"
   }
 }
 
 export type VcsCommitResult = {
   committed: boolean
   sha?: string
+  leftOut?: Array<string>
 }
 
 export type VcsCommitError = {
@@ -4909,6 +4917,13 @@ export type Project = {
   commands?: ProjectCommands
   time: ProjectTime
   sandboxes: Array<string>
+}
+
+export type ProjectGitInitError = {
+  name: "ProjectGitInitError"
+  data: {
+    message: string
+  }
 }
 
 export type ProjectNotFoundError = {
@@ -15465,9 +15480,9 @@ export type VcsStatusData = {
 
 export type VcsStatusErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -15499,9 +15514,9 @@ export type VcsDiffData = {
 
 export type VcsDiffErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -15531,9 +15546,9 @@ export type VcsDiffRawData = {
 
 export type VcsDiffRawErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -19436,9 +19451,9 @@ export type ProjectInitGitData = {
 
 export type ProjectInitGitErrors = {
   /**
-   * Bad request
+   * ProjectGitInitError | InvalidRequestError
    */
-  400: BadRequestError
+  400: ProjectGitInitError | InvalidRequestError
   /**
    * ForbiddenError
    */

@@ -240,7 +240,7 @@ const layer = Layer.effect(
 
     const tracked = Effect.fnUntraced(function* (source: "git" | "branch", file: string) {
       const ctx = yield* InstanceState.context
-      const against = yield* vcs.base(source)
+      const against = yield* vcs.base(source).pipe(Effect.mapError((error) => refuse("failed", error.message)))
       if (!against) return yield* refuse("changed", CHANGED)
       const spec = `:(top,literal)${file}`
       const run = Effect.fnUntraced(function* (args: string[]) {
