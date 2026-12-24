@@ -77,7 +77,10 @@ async function seen(page: Page, points: [x: number, y: number][] = []) {
 
 /** The canvas gives back colours rounded by their opacity, so each channel may be 2 off. */
 function expectColour(actual: number[], expected: readonly number[]) {
-  expect(actual.map((value, index) => Math.abs(value - expected[index]) <= 2)).toEqual([true, true, true, true])
+  expect(
+    actual.map((value, index) => Math.abs(value - expected[index]) <= 2),
+    `${actual} is not ${expected}`,
+  ).toEqual([true, true, true, true])
 }
 
 const styles = (page: Page) =>

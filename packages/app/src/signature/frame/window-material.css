@@ -73,9 +73,9 @@ html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-v
   background: transparent !important;
 }
 
-/* A bar over the stage is no part of the strip. */
+/* A bar over the stage is no part of the strip. It has no colour of its own and shows the page's, as without the card. */
 html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-component="prompt-trust-banner"] {
-  background-color: color-mix(in srgb, #fbbf24 8%, var(--vxs-main));
+  background-color: var(--vxs-main);
 }
 
 /* Vector is always dark, but the system's material is light on a light system. Under the tints of tokens.css that is a
