@@ -15,6 +15,16 @@
     outline: none !important;
     box-shadow: inset 0 0 0 var(--vxs-focus-width) color-mix(in srgb, var(--vxs-focus) 85%, transparent) !important;
   }
+  /* High contrast: every other ring that a sheet draws gets the same width. `:not(#_)` is
+     always true; it outweighs the sheets' own selectors. */
+  html[data-shell="signature"][data-vector-high-contrast="true"] :focus-visible:not(#_) {
+    outline-width: var(--vxs-focus-width) !important;
+  }
+  @media (prefers-contrast: more) {
+    html[data-shell="signature"] :focus-visible:not(#_) {
+      outline-width: var(--vxs-focus-width) !important;
+    }
+  }
   /* Legacy surfaces still on display follow Signature (inline --vector-* on <html> needs !important). */
   html[data-shell="signature"] {
     --vector-workspace-bg: var(--vxs-main) !important;

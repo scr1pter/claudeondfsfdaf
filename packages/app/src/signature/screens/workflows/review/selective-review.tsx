@@ -3,16 +3,25 @@
 //   ctx.overlays.open("selective-review", { run: id })        // closing goes back to that run
 //   ctx.overlays.open("selective-review", { workspace: id })
 import { Dialog } from "@kobalte/core/dialog"
-import { createMemo, onCleanup, Show } from "solid-js"
+import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useFrameContext } from "@/signature/frame/frame-context"
 import type { OverlayProps } from "@/signature/registry/overlays"
-import { mergeApproved, mergeRunApproved, pendingStep, reviewRecord, watchReview } from "./actions"
+import {
+  mergeApproved,
+  mergeRunApproved,
+  pendingStep,
+  readTarget,
+  reviewNote,
+  reviewRecord,
+  watchReview,
+  type Target,
+} from "./actions"
 import { Nothing, SelectiveDiff } from "./diff"
-import { changesOf, isClosed, isWorking, sameChanges, type Changes } from "./model"
+import { changesOf, isClosed, isInPlace, isWorking, sameChanges, type Changes } from "./model"
 import { ActionButton, ReviewClose, ReviewModal, ReviewNoteLine } from "./parts"
 import { createApprovals } from "./selection"
-import { approvedLabel } from "./labels"
+import { approvedLabel, intoLabel } from "./labels"
 
 export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: string }>) {
   const ctx = useFrameContext()
@@ -29,12 +38,38 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
     }
     const found = reviewRecord(ctx.bridge, id)
     return found
-      ? { name: found.name, changes: changesOf(found), open: !isClosed(found) && !isWorking(found) }
+      ? {
+          name: found.name,
+          changes: changesOf(found),
+          open: !isClosed(found) && !isWorking(found) && !isInPlace(found),
+        }
       : last && { ...last, open: false }
   })
   const changes = createMemo(() => subject()?.changes ?? changesOf(), undefined, { equals: sameChanges })
   const approvals = createApprovals(() => id, changes)
   const merging = () => !!pendingStep(id)
+  // Named on the button, and in a line of its own once a merge stopped because another one is checked out.
+  const [target, setTarget] = createSignal<Target>()
+  const readBranch = () => {
+    setTarget(undefined)
+    void readTarget(() => (run ? ctx.bridge.runs : ctx.bridge.workspaces).branch(id)).then(setTarget)
+  }
+  readBranch()
+  const goesTo = () => {
+    if (run)
+      return intoLabel(
+        ctx.t,
+        ctx.bridge.swarmRuns().find((item) => item.id === run)?.sourcePath ?? "",
+        target()?.branch,
+      )
+    const record = reviewRecord(ctx.bridge, id)
+    if (record?.swarmRole === "worker") return ctx.t("vxs.review.intoRun")
+    return intoLabel(ctx.t, record?.sourcePath ?? "", target()?.branch)
+  }
+  const otherBranch = () => {
+    const note = reviewNote(id)
+    return !!note && "key" in note && note.key === "vxs.review.branchChanged"
+  }
   const leave = () => {
     props.close()
     if (run) ctx.bridge.open.run(run)
@@ -42,7 +77,7 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
   const merge = async () => {
     const chosen = approvals.chosen()
     const act = run ? mergeRunApproved : mergeApproved
-    if (!(await act(ctx.bridge, id, chosen.selection, chosen.keys))) return
+    if (!(await act(ctx.bridge, id, chosen.selection, chosen.keys, target()))) return readBranch()
     approvals.forget(id, chosen.keys)
     if (panel?.isConnected) leave()
   }
@@ -69,6 +104,11 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
         </Show>
       </div>
       <ReviewNoteLine id={id} />
+      <Show when={otherBranch() && target()}>
+        <div class="vxs-rv-note" role="status">
+          {goesTo()}
+        </div>
+      </Show>
       <footer class="vxs-rv-dialog-foot">
         <span role="status">{approvedLabel(ctx.t, approvals.count())}</span>
         <VxsButton kind="ghost" onClick={leave}>
@@ -76,7 +116,8 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
         </VxsButton>
         <ActionButton
           kind="primary"
-          off={!subject()?.open || merging() || !approvals.count().approved}
+          title={target() && goesTo()}
+          off={!subject()?.open || merging() || !target() || !approvals.count().approved}
           press={() => void merge()}
         >
           {ctx.t(merging() ? "vxs.review.merging" : "vxs.review.mergeApproved")}

@@ -907,22 +907,67 @@ const notWritable = (page: Page) =>
   )
 
 test("Close waits for a slow engine and still ends in the session", async ({ page }) => {
-  await open(page, { path: "session" })
+  // Automations opened before the session's chat has arrived: only that still holds the way back.
+  const chat = Promise.withResolvers<void>()
+  await open(page, {
+    path: "session",
+    before: () =>
+      page.route(/127\.0\.0\.1:4096\/session\/ses_warn\/message/, async (route) => {
+        await chat.promise
+        await route.fallback()
+      }),
+  })
   const from = page.url()
   await row(page).click()
   await expect(root(page)).toBeVisible()
-  await page.route(/127\.0\.0\.1:4096/, async (route) => {
-    await new Promise((done) => setTimeout(done, 900))
-    await route.fallback()
-  })
   await button(page, "Close automations").click()
   // Not an empty stage while it waits.
   await expect(root(page)).toBeHidden()
   await expect(root(page)).toBeVisible()
   // Nor one to write in: it would be lost.
   await expect(notWritable(page)).toBeVisible()
+  chat.resolve()
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(from)
+
+  // With the chat there it does not wait, not even for an engine that answers nothing.
+  await row(page).click()
+  await expect(root(page)).toBeVisible()
+  const engine = Promise.withResolvers<void>()
+  await page.route(/127\.0\.0\.1:4096/, async (route) => {
+    await engine.promise
+    await route.fallback()
+  })
+  await button(page, "Close automations").click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(from)
+  engine.resolve()
+})
+
+test("a page opened while Close waits is the one that the next Close goes back to", async ({ page }) => {
+  const chat = Promise.withResolvers<void>()
+  await open(page, {
+    path: "session",
+    before: () =>
+      page.route(/127\.0\.0\.1:4096\/session\/ses_warn\/message/, async (route) => {
+        await chat.promise
+        await route.fallback()
+      }),
+  })
+  await row(page).click()
+  await button(page, "Close automations").click()
+  await expect(notWritable(page)).toBeVisible()
+  await page
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^New session/ })
+    .click()
+  chat.resolve()
+  await expect(page).toHaveURL(/draftId=/)
+  const draft = page.url()
+  await row(page).click()
+  await button(page, "Close automations").click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(draft)
 })
 
 test("a session opened from the sidebar on a slow engine leaves nothing to write in meanwhile", async ({ page }) => {
