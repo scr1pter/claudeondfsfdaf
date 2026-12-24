@@ -78,3 +78,20 @@ test("Discard ends every wait of the conversation, also of a ready plan that not
   expect(waits.aborted).toBe(true)
   expect(notes).toEqual([{ op: "discard" }])
 })
+
+test("Approve sends nothing once the conversation was stopped while the engine was told the mode", async () => {
+  const plan = buttons()
+  const gate = Promise.withResolvers<boolean>()
+  modeTaken = gate.promise
+  const approving = plan.approve()
+  modules.stop.stopWaits(session.id)
+  gate.resolve(true)
+  expect(await approving).toBe(false)
+  expect(sent).toEqual([])
+  expect(toasts.map((toast) => toast.title)).toEqual(["vxs.plan.sendFailed"])
+  // The plan waits again, in Plan mode and with nothing accepted on its own.
+  expect(told).toEqual(["manual", "manual"])
+  expect(planning).toBe(true)
+  expect(await plan.approve()).toBe(true)
+  expect(sent.map((message) => message.op)).toEqual([{ op: "approve", version: "v1", mode: "manual" }])
+})

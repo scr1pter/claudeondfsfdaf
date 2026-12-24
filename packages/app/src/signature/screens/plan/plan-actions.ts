@@ -11,7 +11,7 @@ import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { stopComputer } from "@/features/computer/stop-computer"
-import { stopWaits } from "@/utils/stop-signal"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import type { PlanSession, UsePlan } from "./use-plan"
 import { planUnsaved } from "./use-plan-drafts"
@@ -96,15 +96,17 @@ export function usePlanActions(plan: UsePlan) {
         const value = mode()
         const notes = comments()
         const draft = prompt.capture()
+        const stop = stopSignal(session.id)
         planMode.setEnabled(false)
         // The run and its helpers go by the conversation's mode, so nothing is sent until the engine has it.
         const taken = await access(session, value)
         // The composer sends with the model and the agent on screen, which are another session's by now if one was
-        // opened meanwhile.
-        if (taken && !onScreen(session)) failed()
+        // opened meanwhile. Stopped or undone since, there is nothing to start.
+        const still = onScreen(session) && !stop.aborted
+        if (taken && !still) failed()
         const sent =
           taken &&
-          onScreen(session) &&
+          still &&
           (await target.send({
             sessionID: session.id,
             text: language.t(value === "full" ? "vxs.plan.approve.full" : "vxs.plan.approve.manual"),
