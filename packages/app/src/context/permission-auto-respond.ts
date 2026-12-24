@@ -50,17 +50,14 @@ export function autoRespondsPermission(
   session: (PermissionMode.Node & { id: string; parentID?: string })[],
   permission: { sessionID: string; permission?: string; always?: string[]; patterns?: string[] },
   directory?: string,
-  /** A session set to ask also asks for its subagents where the folder's setting would not (Signature). */
-  asksBelow = false,
 ) {
   if (!canAutoAcceptPermission(permission.permission, permission.always, permission.patterns)) return false
   const lineage = sessionLineage(session, permission.sessionID)
   const mark = PermissionMode.of(lineage.flatMap((id) => session.find((item) => item.id === id) ?? []))
   if (mark) return mark.mode === "full"
   const nearest = (values: (boolean | undefined)[]) => values.find((item): item is boolean => item !== undefined)
-  // It only ever asks more: a session set to ask covers the agents under it.
-  if (asksBelow && nearest(lineage.map((id) => autoAccept[acceptKey(id, directory)] ?? autoAccept[id])) === false)
-    return false
+  // A session set to ask covers the agents under it, whatever the folder's setting says.
+  if (nearest(lineage.map((id) => autoAccept[acceptKey(id, directory)] ?? autoAccept[id])) === false) return false
   const value = nearest(lineage.map((id) => accepted(autoAccept, id, directory)))
   return value ?? false
 }

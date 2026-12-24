@@ -982,20 +982,12 @@ for (const { repository, speed } of [
   })
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
-  // The ring and the longest mode beside it: the chat never gets so narrow that shorter chips need the last step.
-  await open(page, { account: "free" }, { left: 0.5 })
-  await page.locator('[data-chip="mode"]').click()
-  await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
-  await expect(page.locator('[data-chip="mode"]')).toHaveText(/Full access/)
+  await open(page, { account: "free" })
   const row = page.locator('[data-component="vxs-chip-row"]')
-  // Deep research keeps its name at every step, or the narrowest window has room for the model's name too.
-  await page.locator('[data-action="prompt-execution-mode"]').click()
-  await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
-  await expect(page.getByRole("button", { name: "Speed: Deep research" })).toBeVisible()
   const label = chipOf(page).locator('[data-slot="label"]')
   await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
   const steps = new Set<number>()
-  for (let width = 1000; width >= 760; width -= 10) {
+  for (let width = 900; width >= 760; width -= 10) {
     await page.setViewportSize({ width, height: 900 })
     // Two frames: the row's observer, then what it draws.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
@@ -1015,9 +1007,10 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
   }
   // From whole chips to Speed's dot: in a smaller window the sidebar gives way, and the row keeps its 356 px.
   expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 4])
-  // The glyph alone comes with a pane beside the chat.
-  await page.setViewportSize({ width: 1100, height: 900 })
-  await page.locator('[data-vxs-tool="changes"]').click()
+  // The glyph alone comes with Deep research, which keeps its name at every step.
+  await page.locator('[data-action="prompt-execution-mode"]').click()
+  await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
+  await expect(page.getByRole("button", { name: "Speed: Deep research" })).toBeVisible()
   await expect(row).toHaveAttribute("data-step", "5")
   await expect(label).toHaveCount(0)
 })

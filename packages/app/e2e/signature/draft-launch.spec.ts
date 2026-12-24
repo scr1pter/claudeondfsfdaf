@@ -292,7 +292,8 @@ for (const back of [false, true])
     }
     if (back) {
       await leave()
-      await sidebar.getByRole("button", { name: "Back", exact: true }).click()
+      // Settings has the whole window, so the way back is its own.
+      await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Back to Vector" }).click()
       await expect(page).toHaveURL(/new-session/)
     }
     await box(page).focus()

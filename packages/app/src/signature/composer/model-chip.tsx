@@ -6,6 +6,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { useLanguage } from "@/context/language"
+import { otherModelOpen } from "./other-model-open"
 
 export function ModelChip(props: {
   /** The models are being read, so there is no name to show yet. */
@@ -66,6 +67,7 @@ export function ModelChip(props: {
             "data-action": "prompt-model",
             "data-cc": props.glyph ? "" : undefined,
             "data-missing": props.missing ? "" : undefined,
+            "data-other-open": otherModelOpen() ? "" : undefined,
             "aria-label": props.missing ? props.name : language.t("vxs.composer.model.aria", { name: props.name }),
             "aria-description": props.note,
           }}

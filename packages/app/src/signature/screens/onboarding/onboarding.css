@@ -82,7 +82,7 @@ html[data-shell="signature"] [data-component="vxs-account-chip"][data-first-run]
 }
 
 /* Dialogs: opened with dialog.show, so the legacy scrim lies under them. The boards' scrim does not blur. */
-html[data-shell="signature"]:has([data-onboarding]) [data-component="dialog-overlay"] {
+html[data-shell="signature"] [data-component="dialog-overlay"]:has(+ [data-dialog-layer] [data-onboarding]) {
   backdrop-filter: none;
 }
 

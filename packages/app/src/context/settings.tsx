@@ -1,6 +1,7 @@
 import { createStore, reconcile } from "solid-js/store"
 import { createEffect, createMemo } from "solid-js"
 import { createSimpleContext } from "@vectordevai/ui/context"
+import { signatureByDefault } from "@/signature/default.js"
 import { persisted } from "@/utils/persist"
 
 /** The events a computer may alert the account's phones about (WP A38; A41 sends them, end to end encrypted). */
@@ -136,8 +137,8 @@ export const monoDefault = "System Mono"
 export const sansDefault = "System Sans"
 export const terminalDefault = "JetBrainsMono Nerd Font Mono"
 export const newLayoutDesignsDefault = true
-/** The Signature shell for everyone who has not chosen. The one place that says so: the settings store no default. */
-export const SIGNATURE_DEFAULT: boolean = false
+/** The Signature shell for everyone who has not chosen, by the build's channel. The settings store no default. */
+export const SIGNATURE_DEFAULT = signatureByDefault(import.meta.env.VITE_VECTOR_CHANNEL)
 
 const monoFallback =
   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace'

@@ -33,6 +33,8 @@ export function BranchChip(props: { branch: string }) {
     search: "",
     active: "",
     loading: false,
+    /** Enter was pressed before the branches were read. */
+    enter: false,
     switching: "",
     branches: [] as BranchOption[],
   })
@@ -43,7 +45,12 @@ export function BranchChip(props: { branch: string }) {
   // Every agent in this checkout works on the branch, so any running session blocks a switch.
   const busy = createMemo(() => sync().data.session.some((session) => sync().data.session_working(session.id)))
   const managed = createMemo(() => isManagedWorkspaceBranch(props.branch))
-  const rows = createMemo(() => branchRows(store.branches, store.search))
+  // Until the branches are read, a name can be one of them: it is neither offered as a new branch nor created.
+  const unread = () => store.loading && store.branches.length === 0
+  const rows = createMemo(() => {
+    const rows = branchRows(store.branches, store.search)
+    return unread() ? { ...rows, create: undefined } : rows
+  })
   const keys = createMemo(() => (store.switching ? [] : branchPickerKeys(rows(), { busy: busy(), managed: managed() })))
   // The row Enter takes: the one the arrow keys are on, or the first match once something is typed. With an empty
   // field and no arrow key nothing is marked, as the board draws it.
@@ -62,10 +69,11 @@ export function BranchChip(props: { branch: string }) {
         if (id !== request) return
         if (res.error || !res.data) throw res.error
         setStore({ branches: [...res.data.branches], loading: false })
+        if (store.enter) choose(active())
       })
       .catch((error: unknown) => {
         if (id !== request) return
-        setStore("loading", false)
+        setStore({ loading: false, enter: false })
         showToast({
           variant: "error",
           title: language.t("vxs.header.branch.listFailed"),
@@ -77,10 +85,10 @@ export function BranchChip(props: { branch: string }) {
   const setOpen = (open: boolean) => {
     if (!open) {
       request++
-      setStore({ open: false, search: "", active: "", loading: false })
+      setStore({ open: false, search: "", active: "", loading: false, enter: false })
       return
     }
-    setStore({ open: true, search: "", active: "" })
+    setStore({ open: true, search: "", active: "", enter: false })
     load()
   }
 
@@ -178,7 +186,7 @@ export function BranchChip(props: { branch: string }) {
             autocorrect="off"
             autocomplete="off"
             autocapitalize="off"
-            onInput={(event) => setStore({ search: event.currentTarget.value, active: "" })}
+            onInput={(event) => setStore({ search: event.currentTarget.value, active: "", enter: false })}
             onKeyDown={(event) => {
               if (event.altKey || event.metaKey) return
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -188,6 +196,7 @@ export function BranchChip(props: { branch: string }) {
               }
               if (event.key !== "Enter" || event.isComposing) return
               event.preventDefault()
+              if (unread()) return setStore("enter", true)
               choose(active())
             }}
           />

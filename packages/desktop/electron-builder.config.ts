@@ -5,7 +5,7 @@ import { promisify } from "node:util"
 
 import { Arch } from "electron-builder"
 import type { Configuration } from "electron-builder"
-import { APP_IDS, EXECUTABLE_NAMES } from "./scripts/channel-ids"
+import { APP_IDS, EXECUTABLE_NAMES, WINDOWS_EXECUTABLE_NAMES } from "./scripts/channel-ids"
 import { verifyNativeModules } from "./scripts/verify-native"
 import { computerHelperPaths } from "./scripts/computer-helper-package"
 import { copyWindowsHolderResource } from "./scripts/windows-holder-resource"
@@ -194,6 +194,8 @@ const getBase = (appId: string, executableName: string): Configuration => ({
     schemes: ["vector"],
   },
   win: {
+    // The Vector Hands helper serves only the program of this name in its own install folder.
+    executableName: WINDOWS_EXECUTABLE_NAMES[channel],
     extraResources: windowsComputerHelper?.extraResources ?? [],
     // The helper manifest/pin describe its final bytes; release signing happens before the desktop build.
     signExts: ["!vector-computer.exe"],

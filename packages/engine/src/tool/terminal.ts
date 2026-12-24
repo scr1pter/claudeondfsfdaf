@@ -17,6 +17,7 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { Config } from "@/config/config"
 import { ComputerSession } from "@/computer/session"
 import { Session } from "@/session/session"
+import { PlanShell } from "@/session/plan-shell"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -395,20 +396,15 @@ export const TerminalTool = Tool.define<
       if (running.length >= LIMIT) return yield* Effect.die(new Error(LIMIT_REFUSAL))
       const ops = ctx.extra?.promptOps as TaskPromptOps | undefined
       if (params.notify && (Option.isNone(notifier) || !ops)) return usage(params, NOTIFY_UNAVAILABLE)
-      const shell = Shell.acceptable((yield* config.get()).shell)
+      const settings = yield* config.get()
+      const global = ctx.manual && (yield* ctx.manual()) ? yield* config.getGlobal() : undefined
+      const shell = global ? PlanShell.computers(settings, global) : Shell.acceptable(settings.shell)
       const cwd = params.cwd ? yield* permission.resolvePath(params.cwd, directory, shell) : directory
       // What the scan reads: the command line as the shell gets it, or the program and its arguments as one. An
-      // interactive shell runs nothing yet; its directory is still checked. In Manual, one that only the repository's
-      // settings name is a program of the repository's like any other.
-      const named =
-        params.command === undefined && ctx.manual && (yield* ctx.manual())
-          ? shell !== Shell.acceptable((yield* config.getGlobal()).shell)
-          : false
+      // interactive shell runs nothing yet; its directory is still checked.
       const line =
         params.command === undefined
-          ? named
-            ? argv(shell, [shell])
-            : ""
+          ? ""
           : params.args === undefined
             ? params.command
             : argv(shell, [params.command, ...params.args])
@@ -440,7 +436,7 @@ export const TerminalTool = Tool.define<
           cwd,
           env: extra.env,
           ...(params.command === undefined
-            ? {}
+            ? global && { command: PlanShell.computers(settings, global, Shell.preferred) }
             : params.args === undefined
               ? { command: shell, args: Shell.args(shell, params.command, cwd) }
               : { command: params.command, args: [...params.args] }),

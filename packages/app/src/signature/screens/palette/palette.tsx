@@ -25,6 +25,7 @@ import type { IconName } from "../../commands/slash-catalogue"
 import { showAsk } from "../../composer/ask-on-screen"
 import type { PaletteArtifact } from "../../data/artifacts"
 import { useFrameContext } from "../../frame/frame-context"
+import { overStage } from "../../frame/stage-left"
 import { refreshSettingsFacts } from "../../settings/facts"
 import { CloudGlyph } from "../../sidebar/glyphs"
 import { StateGlyph } from "../../sidebar/tree/glyphs"
@@ -209,7 +210,7 @@ export function Palette(props: { scope?: Scope; close(): void }) {
       </Show>
       <Dialog.Portal>
         <Dialog.Overlay data-vxs="scrim" />
-        <div data-vxs="dialog-frame" data-vxs-palette="frame">
+        <div data-vxs="dialog-frame" data-vxs-palette="frame" style={overStage()}>
           <Dialog.Content
             ref={panel}
             data-vxs-screen="palette"

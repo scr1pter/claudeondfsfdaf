@@ -264,21 +264,17 @@ describe("a session set apart from its folder", () => {
 
   test("its subagents ask as it does, also where the folder's new sessions do not", () => {
     const set = { [directoryAcceptKey(folder)]: true, [acceptKey("root", folder)]: false }
-    expect(autoRespondsPermission(set, sessions, ask, folder, true)).toBe(false)
-    // Today's design reads the folder first.
-    expect(autoRespondsPermission(set, sessions, ask, folder)).toBe(true)
+    expect(autoRespondsPermission(set, sessions, ask, folder)).toBe(false)
   })
 
   test("a session that does not ask never makes its subagents ask less than the folder says", () => {
     const set = { [directoryAcceptKey(folder)]: false, [acceptKey("root", folder)]: true }
-    expect(autoRespondsPermission(set, sessions, ask, folder, true)).toBe(false)
+    expect(autoRespondsPermission(set, sessions, ask, folder)).toBe(false)
   })
 
   test("the folder still answers where no session above was set", () => {
     const set = { [directoryAcceptKey(folder)]: true }
-    expect(autoRespondsPermission(set, sessions, ask, folder, true)).toBe(true)
-    expect(autoRespondsPermission({ ...set, [acceptKey("child", folder)]: false }, sessions, ask, folder, true)).toBe(
-      false,
-    )
+    expect(autoRespondsPermission(set, sessions, ask, folder)).toBe(true)
+    expect(autoRespondsPermission({ ...set, [acceptKey("child", folder)]: false }, sessions, ask, folder)).toBe(false)
   })
 })
