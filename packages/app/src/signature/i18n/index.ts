@@ -1,6 +1,7 @@
 // Signature copy, spread once into i18n/en.ts. Append-only: a new area adds one import and one spread line.
 import { agentSession } from "./agent-session"
 import { cloud } from "./cloud"
+import { codium } from "./codium"
 import { automations } from "./automations"
 import { composer } from "./composer"
 import { editor } from "./editor"
@@ -72,6 +73,7 @@ export const signature = {
   ...settingsAccount,
   ...settingsGithub,
   ...settingsPlaybooks,
+  ...codium,
   ...settingsUsage,
   ...settingsSubagents,
   ...settingsEverywhere,

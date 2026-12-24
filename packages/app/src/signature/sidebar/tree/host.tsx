@@ -24,7 +24,7 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
   const tip = () =>
     [
       props.host.name,
-      ctx.t(props.host.online ? "vxs.tree.host.ready" : "vxs.tree.host.offline"),
+      props.host.note ?? ctx.t(props.host.online ? "vxs.tree.host.ready" : "vxs.tree.host.offline"),
       ...(props.tree.switcher() ? [ctx.t("vxs.tree.host.switch")] : []),
     ].join(" · ")
   const body = () => (
@@ -38,7 +38,11 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
           <SwitchGlyph />
         </span>
       </Show>
-      <span aria-hidden="true" data-vxs-part="tree-dot" data-offline={props.host.online ? undefined : ""} />
+      <span
+        aria-hidden="true"
+        data-vxs-part="tree-dot"
+        data-offline={props.host.online && !props.host.idle ? undefined : ""}
+      />
       <Show when={!props.host.online}>
         <span data-slot="offline">{ctx.t("vxs.tree.host.offline")}</span>
       </Show>
@@ -82,16 +86,19 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
             {body()}
           </HostsMenu>
         </Show>
-        <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
-        <HostAddMenu host={props.host.name} anchor={head} />
+        {/* What both menus do is for sessions and repositories, and the app only knows a count of a cloud computer's jobs. */}
+        <Show when={!props.host.note}>
+          <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
+          <HostAddMenu host={props.host.name} anchor={head} />
+        </Show>
       </div>
       <Show when={props.host.open}>
         <Show
-          when={first() && props.host.current && props.host.online}
+          when={first() && props.host.current && props.host.online && !props.host.note}
           fallback={
             <Show when={!props.host.online || !props.host.groups.length}>
               <div data-vxs-part="tree-note">
-                {ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
+                {props.host.note ?? ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
               </div>
             </Show>
           }

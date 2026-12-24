@@ -5,6 +5,7 @@ import {
   SUBSCRIBED_FOR_MS,
   accountChip,
   codiumChanged,
+  codiumStatus,
   codiumTurnEnded,
   onCodiumTurnEnd,
   codiumSubscribed,
@@ -238,6 +239,32 @@ test("the shared answer belongs to the account signed in: signing out, or in as 
   desktop.email = "ana@example.test"
   expect(await codiumSubscribed(desktop, now + 4)).toBe(true)
   expect(desktop.reads).toEqual(["vector-50", "none", "none", "vector-50"])
+})
+
+test("the used-up card and the plan question share that read, and the card gets the whole status", async () => {
+  codiumChanged()
+  const pro = bridge({ "ana@example.test": "vector-50" })
+  const now = 4_000_000
+  expect(await codiumStatus(pro, now)).toMatchObject({ plan: { id: "vector-50", name: "Pro" }, empty: false })
+  expect(await codiumSubscribed(pro, now + 1)).toBe(true)
+  expect(pro.reads).toEqual(["vector-50"])
+  expect(await codiumStatus(undefined)).toBeUndefined()
+})
+
+test("the used-up card takes no answer from before the last Codium turn, and its cards still share one", async () => {
+  codiumChanged()
+  const pro = bridge({ "ana@example.test": "vector-50" })
+  const now = 5_000_000
+  await codiumStatus(pro, now, true)
+  await codiumStatus(pro, now + 1, true)
+  expect(pro.reads).toHaveLength(1)
+  codiumTurnEnded()
+  // Today's card keeps its minute.
+  await codiumSubscribed(pro, now + 2)
+  expect(pro.reads).toHaveLength(1)
+  await Promise.all([codiumStatus(pro, now + 3, true), codiumStatus(pro, now + 3, true)])
+  await codiumStatus(pro, now + 4, true)
+  expect(pro.reads).toHaveLength(2)
 })
 
 test("a failed read answers no plan for the cards waiting on it, and the next card asks again", async () => {
