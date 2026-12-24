@@ -23,7 +23,8 @@ export const onlyCodium = (stages: readonly { kind?: string; model?: string; ver
   const models = stages.flatMap((stage) =>
     stage.kind === "connect" ? [] : [stage.model, ...(stage.verify?.model ? [stage.verify.model] : [])],
   )
-  return models.length > 0 && models.every((model) => isCodium(model?.split("/")[0]))
+  // "codium:default" and its like are a Playbook's roles: a model of the plan that the engine has yet to name.
+  return models.length > 0 && models.every((model) => isCodium(model?.split("/")[0]) || model?.startsWith("codium:"))
 }
 
 // The flag first; else the provider id (an in-flight message, or a record written before the flag existed).

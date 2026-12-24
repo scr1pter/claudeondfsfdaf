@@ -8,7 +8,6 @@ import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { useMutation } from "@tanstack/solid-query"
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onMount, Show, Switch } from "solid-js"
 import { listServersByHealth, useDefaultServerKey } from "@/components/status-servers"
-import { mcpIssue } from "@/components/status-dot"
 import { useSessionHeaderState } from "@/components/session/use-session-header-state"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
@@ -42,8 +41,8 @@ export function StatusChip() {
   const [open, setOpen] = createSignal(false)
   // What the session does is only known while its server answers. Today's button says so with its dot.
   const offline = () => global.servers.health[ServerConnection.key(server().server)]?.healthy === false
-  // The board keeps the chip as it is while an MCP server waits for a sign-in; one that failed shows, as today.
-  const failed = createMemo(() => !offline() && mcpIssue(sync().data.mcp) === "critical")
+  // The board keeps the chip as it is while an MCP server waits for the person; one that failed shows, as today.
+  const failed = () => !offline() && Object.values(sync().data.mcp ?? {}).some((item) => item.status === "failed")
   const label = () => (offline() ? language.t("vxs.dialogs.status.offline") : state.activity().label)
   const failures = createMemo(() =>
     pluginFailures(notification.session.all("global"), sdk().directory, performance.timeOrigin),

@@ -313,6 +313,7 @@ test("a plan is Codium's alone only when every agent and checker runs on it", ()
   expect(Billing.onlyCodium([{ ...codium, verify: {} }])).toBe(true)
   expect(Billing.onlyCodium([{ ...codium, verify: { model: "lab/one" } }])).toBe(false)
   expect(Billing.onlyCodium([codium, { model: "lab/one" }])).toBe(false)
+  expect(Billing.onlyCodium([codium, { model: "codium:default" }])).toBe(true)
   // The engine named no model, so it may be any account's.
   expect(Billing.onlyCodium([codium, {}])).toBe(false)
   expect(Billing.onlyCodium([{ kind: "connect" }])).toBe(false)

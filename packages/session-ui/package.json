@@ -41,6 +41,7 @@
   "dependencies": {
     "@kobalte/core": "catalog:",
     "@vectordevai/core": "workspace:*",
+    "@vectordevai/schema": "workspace:*",
     "@vectordevai/sdk": "workspace:*",
     "@vectordevai/ui": "workspace:*",
     "@pierre/diffs": "catalog:",

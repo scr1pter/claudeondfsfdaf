@@ -4,9 +4,6 @@ import type { Message, Part, UserMessage } from "@vectordevai/sdk/v2/client"
 // What the engine writes for the person when they run a command line (packages/engine/src/session/prompt.ts).
 const SHELL = "The following tool was executed by the user"
 
-// The files the engine takes out of a question it asks again (its util/media.ts).
-const isMedia = (mime: string) => mime.startsWith("image/") || mime === "application/pdf"
-
 type Place = { id: string; created: number }
 const place = (message: Message): Place => ({ id: message.id, created: message.time.created })
 
@@ -24,8 +21,6 @@ export function shareEnds(input: {
   const parts = (id: string) => input.data.part[id] ?? []
   const line = (text: string) => text.replace(/\n/g, " ").slice(0, 200)
   const shell = (part: Part) => part.type === "text" && !!part.synthetic && part.text === SHELL
-  // The engine's own word to continue after a summary, when it does not ask the question again.
-  const goesOn = (id: string) => parts(id).some((part) => part.type === "text" && !!part.metadata?.compaction_continue)
   const name = (message: UserMessage) => {
     // The first text can be empty: a question with a picture, asked again after an overflow, says so in the next one.
     const text = parts(message.id)
@@ -43,34 +38,17 @@ export function shareEnds(input: {
     const command = run.flatMap((part) => (part.type === "tool" ? [part.state.input.command] : []))[0]
     return typeof command === "string" ? `$ ${line(command)}` : undefined
   }
-  // What the person put into a message, as the engine writes it down when it asks again: a picture becomes a line.
-  const written = (id: string) =>
-    parts(id).flatMap((part) => {
-      if (part.type === "text") return part.synthetic ? [] : [part.text]
-      if (part.type === "subtask") return [part.prompt]
-      if (part.type !== "file") return []
-      return [isMedia(part.mime) ? `[Attached ${part.mime}: ${part.filename ?? "file"}]` : part.url]
-    })
-  const summary = (id: string) => parts(id).find((part) => part.type === "compaction")
-  // A question too long to answer is asked once more by the engine, behind the summary that made room for it
-  // (packages/engine/src/session/compaction.ts). The person asked it once, so it is listed once, with that answer.
+  // A question too long to answer is asked once more by the engine, behind the summary that made room for it, and that
+  // message names the one it repeats (packages/engine/src/session/compaction.ts). The person asked it once, so it is
+  // listed once, with that answer. The words alone prove nothing: the person can send the same ones again.
   const repeated = new Set(
     kept.flatMap((message, index) => {
-      if (!summary(message.id)?.overflow) return []
-      const made = kept.some(
-        (reply) => reply.role === "assistant" && reply.parentID === message.id && reply.summary && !reply.error,
-      )
-      const asked = kept.slice(0, index).findLast((other) => other.role === "user" && !summary(other.id))
-      const question = made && asked ? written(asked.id) : []
-      if (!question.length) return []
-      const again = kept
-        .slice(index + 1)
-        .find(
-          (other) =>
-            other.role === "user" &&
-            (summary(other.id) || written(other.id).join("\0") === question.join("\0") || goesOn(other.id)),
-        )
-      return again && !summary(again.id) && !goesOn(again.id) ? [again.id] : []
+      const of = parts(message.id).flatMap((part) => (part.type === "text" ? [part.metadata?.compaction_replay] : []))
+      const asked = kept.findIndex((other) => other.role === "user" && of.includes(other.id))
+      const room = kept
+        .slice(asked + 1, index)
+        .some((other) => parts(other.id).some((part) => part.type === "compaction" && part.overflow))
+      return message.role === "user" && asked !== -1 && asked < index && room ? [message.id] : []
     }),
   )
   const questions = kept.flatMap((message) => {
@@ -79,8 +57,8 @@ export function shareEnds(input: {
   })
   const named = new Set(questions.map((question) => question.id))
   // Written by the engine to go on with the same answer: an automatic summary, its word to continue or the question once
-  // more, a judge's verdict, a background agent's report. A summary the person asked for is theirs. Any other message without a name is
-  // not known to be the engine's, so an answer stops before it.
+  // more, a judge's verdict, a background agent's report. A summary the person asked for is theirs. Any other message
+  // without a name is not known to be the engine's, so an answer stops before it.
   const automatic = (message: Message) =>
     repeated.has(message.id) ||
     (!named.has(message.id) &&
@@ -104,7 +82,7 @@ export function shareEnds(input: {
     const asked = before.findLast((other) => other.id <= parentID)
     if (!asked) return
     // The engine answers the newest id, so one with a newer id than the parent had not reached it yet.
-    const unseen = (other: Place) => asked.id === parentID && other.id > parentID
+    const unseen = (other: Place) => (asked.id === parentID || repeated.has(parentID)) && other.id > parentID
     return before.some((other) => later(other, asked) > 0 && !unseen(other)) ? undefined : asked.id
   }
   return {

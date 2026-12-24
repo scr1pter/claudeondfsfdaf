@@ -1,5 +1,4 @@
-// What the status button's dot says: today's two (status-popover.tsx) and the Signature chip
-// (signature/screens/session-dialogs/status-chip.tsx).
+// What the dot on today's two status buttons says (status-popover.tsx).
 import type { McpStatus } from "@vectordevai/sdk/v2/client"
 
 /** The worst of the MCP servers: one that failed, or one that waits for a sign-in. */
