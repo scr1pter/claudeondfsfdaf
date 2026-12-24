@@ -95,7 +95,19 @@ export function createWslServersController(
   const writeServers = options?.writeServers ?? writePersistedServers
   const probeDistro = options?.probeDistro ?? probeWslDistro
 
+  const saved = () =>
+    readServers().map(
+      (config): WslServerItem =>
+        state.servers.find((item) => item.config.id === config.id) ?? { config, runtime: { kind: "stopped" } },
+    )
+
+  // The window asks before initialize() has run. It hears of every server that is set up: the tabs and drafts of one
+  // that is missing would be thrown away.
+  let initialized = false
+  const shown = (): WslServersState => (initialized ? state : { ...state, servers: saved() })
+
   const emit = () => {
+    const state = shown()
     for (const listener of listeners) listener({ type: "state", state })
   }
 
@@ -128,15 +140,8 @@ export function createWslServersController(
   }
 
   const refreshFromStore = () => {
-    const persisted = readServers()
-    const items: WslServerItem[] = persisted.map((config) => {
-      const existing = state.servers.find((item) => item.config.id === config.id)
-      return {
-        config,
-        runtime: existing?.runtime ?? { kind: "stopped" },
-      }
-    })
-    setState({ servers: items })
+    initialized = true
+    setState({ servers: saved() })
   }
 
   const setRuntime = (id: string, runtime: WslServerRuntime) => {
@@ -338,7 +343,7 @@ export function createWslServersController(
 
   return {
     getState() {
-      return state
+      return shown()
     },
     subscribe(listener: (event: WslServersEvent) => void) {
       listeners.add(listener)

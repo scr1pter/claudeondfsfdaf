@@ -132,7 +132,7 @@ function CliForm(props: { push: Push; projectPath: string }) {
         <CommitWarning check={check} disabled={busy() || !push.ready()} />
         <PushResultCard result={push.result()} />
       </VxsDialogBody>
-      <PushFooter host="github" busy={busy()} ready={push.ready() && !check.warning()} result={push.result()} />
+      <PushFooter host="github" busy={busy()} ready={push.ready()} result={push.result()} />
     </form>
   )
 }

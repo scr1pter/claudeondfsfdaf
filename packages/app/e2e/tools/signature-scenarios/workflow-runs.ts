@@ -394,7 +394,19 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
           return structuredClone(run)
         },
         stop: (id: string) => act("stop", id, { status: "canceled", currentStep: "Stopped by you" }),
-        resume: (id: string) => act("resume", id, { status: "running", currentStep: "Running again" }),
+        // As the desktop: what is not done is planned again, and the log says when.
+        resume: (id: string) => {
+          const run = runs.find((item) => item.id === id)
+          return act("resume", id, {
+            status: "running",
+            currentStep: "Running again",
+            completedAt: undefined,
+            logs: [...(run?.logs ?? []), `${new Date().toISOString()}  Swarm resumed by the user.`],
+            tasks: run?.tasks.map((task) =>
+              task.status === "complete" ? task : { ...task, status: "planned" as const, lastAction: "Ready to retry" },
+            ),
+          })
+        },
         merge: async (id: string, _force?: boolean, expected?: unknown) => {
           await note("run.merge.expected", expected)
           const summary = "Merged 2 changed files into the repository. Not merged and too large to copy: data/big.db."

@@ -37,6 +37,7 @@ const states: BoardStates = {
     // The header sample plus the board's six changed files, their patches and its comment
     // (signature-scenarios/changes.ts).
     scenario: "changes",
+    scenarioOptions: { chat: true },
     // The board draws its sidebar as wide as its Live rows (as Chat does); signature-run seeds the width it measures.
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample },
     // The header's Changes button opens the panel on its list.

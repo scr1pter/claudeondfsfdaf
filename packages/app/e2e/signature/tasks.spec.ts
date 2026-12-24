@@ -3,10 +3,11 @@
 // closes and hands focus back. With the flag off, today's pane shows untouched.
 // Run: bunx playwright test e2e/signature/tasks.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import type { Computer } from "@vectordevai/schema/computer"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
-import scenario, { tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
+import scenario, { computerScript, tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
 import cloudScenario, { type CloudWindow } from "../tools/signature-scenarios/cloud"
-import { calls } from "../utils/fake-computer"
+import { calls, pushState } from "../utils/fake-computer"
 import { seedSignature } from "./flag"
 
 type Layout = { open?: boolean; floating?: boolean; expanded?: boolean }
@@ -247,6 +248,36 @@ test("flag on: Hands in another conversation is named, and its card's controls r
   await expect(page).toHaveURL(/ses_recheck/)
 })
 
+for (const name of ["Stop", "Deny"])
+  test(`flag on: after ${name} the Hands card stays, and says how the run ended`, async ({ page }) => {
+    const hands = name === "Stop" ? "working" : "needs"
+    const pane = await open(page, { hands })
+    await page.route(/\/permission\/per_hands\/reply/, (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: "true" }),
+    )
+    await pane.locator('[data-computer-card="holder"]').getByRole("button", { name, exact: true }).click()
+    const stopped = pane.locator('[data-computer-card="stopped"]')
+    // Not before the desktop says that the run is gone.
+    await expect(pane.locator('[data-computer-card="holder"]')).toBeVisible()
+    await expect(stopped).toHaveCount(0)
+    // As the desktop sends it: whole, and without the run it has ended.
+    const rest = { queue: [], escStops: false, stopChord: "Esc", lease: 1, reduceMotion: false }
+    const state = { ...rest, ...computerScript(hands)!.state } as Computer.ComputerState
+    await pushState(page, { ...state, phase: name === "Stop" ? "stopped" : "done", holder: undefined, ask: undefined })
+    await expect(stopped).toContainText("From Recheck keyboard focus across menu reads")
+    await expect(stopped.getByRole("status")).toHaveText("Stopped")
+    await expect(stopped.locator(".vxs-tasks-computer-line")).toHaveText(
+      name === "Stop"
+        ? /^Stopped by you · .+ · 9 actions$/
+        : "You denied access to Vector Dev, so Vector Hands stopped.",
+    )
+    await expect(stopped.getByRole("button")).toHaveText(["Open that task"])
+    // The next run has the card for itself.
+    await pushState(page, { ...state, phase: "working", ask: undefined, holder: { ...state.holder!, startedAt: 1 } })
+    await expect(stopped).toHaveCount(0)
+    await expect(pane.locator('[data-computer-card="holder"]')).toBeVisible()
+  })
+
 test("flag on: Watch shows what Hands does, and stops nothing", async ({ page }) => {
   const pane = await open(page)
   const hands = pane.locator('[data-computer-card="holder"]')
@@ -342,6 +373,7 @@ for (const how of ["mouse", "keyboard"] as const)
   })
 
 test("flag on: a cloud computer stops only on the second press", async ({ page }) => {
+  await page.clock.install()
   const pane = await open(page, { cloud: "working" })
   const cloud = pane.locator('[data-component="vxs-tasks-cloud"]')
   await expect(cloud).toContainText("Cloud computer 1")
@@ -353,6 +385,12 @@ test("flag on: a cloud computer stops only on the second press", async ({ page }
   await cloud.getByRole("button", { name: "Stop", exact: true }).click()
   await sure.click()
   await expect(cloud).toContainText("saving the computer's disk")
+  // Its card stays once the service has ended it, with the queued job. The status is read every 15 seconds.
+  await page.clock.fastForward(16_000)
+  await expect(cloud).toContainText("Vector stopped using its cloud computer")
+  await expect(cloud.getByRole("status")).toHaveText("Stopped")
+  await expect(cloud).toContainText("Standard · stopped by you")
+  await expect(cloud.getByRole("button")).toHaveText(["Open that task", /^Done by Morning: 1 queued job/])
 })
 
 test("flag on: a slow account answer never takes the conversation off the screen", async ({ page }) => {
@@ -469,7 +507,20 @@ test("flag on: Details shows what a subagent did, in a phase and on an interrupt
 test("flag on: the Morning line opens its jobs", async ({ page }) => {
   const pane = await open(page, { cloud: "working" })
   await pane.getByRole("button", { name: /^Done by Morning/ }).click()
-  await expect(page.getByRole("dialog")).toContainText("Upgrade the site’s framework on vectordev.ai")
+  const jobs = page.getByRole("dialog")
+  await expect(jobs).toContainText("Upgrade the site’s framework on vectordev.ai")
+  // The list stays open over the message box, so the button keeps the keyboard, and a second Enter sends nothing.
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/hosted-jobs")) sent.push(request.url())
+  })
+  await jobs.getByRole("button", { name: "Return report here" }).first().focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.length).toBe(1)
+  await expect(jobs.locator(":focus")).toHaveText(/^(Return report|Report connected) here$/)
+  await page.keyboard.press("Enter")
+  await expect(jobs.locator(":focus")).toHaveCount(1)
+  expect(sent).toHaveLength(1)
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 

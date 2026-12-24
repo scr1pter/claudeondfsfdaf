@@ -1,3 +1,4 @@
+import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import type { MemoryBootstrap, MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
 import { Billing } from "@vectordevai/schema/billing"
 import { For, Show, createEffect, createMemo, createResource, on, onCleanup } from "solid-js"
@@ -86,7 +87,7 @@ export function SettingsMemoryBrain(props: {
       .flatMap((provider) =>
         Object.values(provider.models).map((model) => ({
           value: `${provider.id}/${model.id}`,
-          label: `${model.name} · ${provider.name}`,
+          label: [model.name, provider.name, freeModelTrainingLabel(model)].filter(Boolean).join(" · "),
         })),
       )
       .sort((left, right) => left.label.localeCompare(right.label)),

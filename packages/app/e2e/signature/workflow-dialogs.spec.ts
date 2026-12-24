@@ -249,6 +249,27 @@ test("while the session works, the request goes to the message box instead", asy
   expect(actions(requests)).toEqual(["validate", "start"])
 })
 
+test("flag off: a second Enter on Run does not send the request that went to the message box", async ({ page }) => {
+  await open(page, { start: "busy" }, { on: false })
+  const sent: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && /\/(prompt_async|message|command|shell)$/.test(path)) sent.push(path)
+  })
+  await composer(page).click()
+  await composer(page).fill("/workflow release")
+  await page.keyboard.press("Enter")
+  const dialog = page.getByRole("dialog")
+  await dialog.getByLabel("version (required)").fill("2.0.1")
+  await dialog.getByRole("button", { name: "Check plan" }).click()
+  await dialog.getByRole("button", { name: "Run", exact: true }).press("Enter")
+  await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(composer(page)).toContainText("release")
+  expect(sent).toEqual([])
+})
+
 test("Escape closes the form and gives the message box its focus back", async ({ page }) => {
   await open(page)
   await slash(page, "/workflow")

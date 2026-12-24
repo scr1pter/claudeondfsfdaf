@@ -457,6 +457,13 @@ describe("stop codes", () => {
     })
   })
 
+  // The gateway answers this code for a model above the plan, and for an included one whose request is more than its day.
+  test("a refused model's reason is true whether or not the plan includes it", () => {
+    expect(GithubBundle.stopReason(gatewayError(403, "MODEL_PLAN_UPGRADE_REQUIRED"), { codium: true })).toEqual(
+      draft("MODEL_PLAN_UPGRADE_REQUIRED", "the chosen model can't run on this plan"),
+    )
+  })
+
   // The ceiling line is 2.9.2's exact string, which says "share"; the deviations entry records that against 2.17.
   test("reason lines name no plan id, plan name or billing state; the unavailable rows record MODEL_PLAN_BLOCKED", () => {
     const lines = [...Object.values(GithubBundle.STOP_REASON), GithubBundle.UPDATE_ADVICE]

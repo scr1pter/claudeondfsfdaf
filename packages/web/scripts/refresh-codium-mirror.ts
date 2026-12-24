@@ -33,7 +33,7 @@ for (const configured of CODIUM_MODELS) {
     id: source.id,
     canonical_model_id: source.id,
     name: configured.name,
-    description: configured.description.replace(/^The default: /, "").replace(/ Uses credits faster.*$/, ""),
+    description: configured.description.replace(/^The default: /, "").replace(/ Uses your plan faster.*$/, ""),
     last_updated: snapshot.checkedAt,
     release_date: new Date(source.created * 1000).toISOString().slice(0, 10),
     open_weights: source.id.startsWith("deepseek/") || source.id.startsWith("moonshotai/"),

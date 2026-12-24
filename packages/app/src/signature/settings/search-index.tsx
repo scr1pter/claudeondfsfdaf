@@ -17,8 +17,6 @@ type CatalogueEntry = {
   order: number
   glyph: Glyph
   keywords: string
-  /** The page's board draws the navigation as an icon rail on stages below 1000 px (Settings-Models). */
-  rail?: true
   /** A page with no row of its own: the row of this page is selected while it is open. */
   within?: string
 }
@@ -165,7 +163,6 @@ export const settingsCatalogue = [
     order: 240,
     glyph: "models",
     keywords: "model picker codium auto review vectorscope jobs routing",
-    rail: true,
   },
   {
     id: "review",
@@ -297,12 +294,15 @@ export function settingsRest(page: string, section?: VxsKey) {
 export const settingsRow = (page: string, rows: readonly { id: string }[] = []) =>
   rows.some((row) => row.id === page) ? page : (byId.get(page)?.within ?? page)
 
-/**
- * Whether the navigation is the 40 px icon rail on a stage this wide. The boards disagree at 977 px: General and
- * Account draw the whole navigation, Models the rail. So below 1000 px only a page whose board draws the rail has it,
- * and below 744 px, where the navigation and a page no longer fit side by side, every page. Below 600 px it stacks.
- */
-export const settingsRail = (page: string, stage: number) => stage >= 600 && stage < (byId.get(page)?.rail ? 1000 : 744)
+/** The navigation beside the page: as wide as the sidebar starts (Settings-General shell=takeover). */
+const NAV = { width: 383, min: 224, rail: 52, page: 560 }
+
+/** Whether the navigation is the icon rail in a window this wide: a page and the narrowest navigation no longer fit. */
+export const settingsRail = (window: number) => window < 744
+
+/** The navigation's width. In a narrow window it gives way before the page does. No board draws one. */
+export const settingsNavWidth = (window: number) =>
+  settingsRail(window) ? NAV.rail : Math.min(NAV.width, Math.max(NAV.min, window - NAV.page))
 
 export type SettingsRow = Pick<SettingsPageDefinition, "id" | "label" | "group" | "order" | "glyph">
 

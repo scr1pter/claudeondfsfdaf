@@ -1,5 +1,6 @@
 // Brain helpers: whether Codium may help, and the two that ask a model. Both show what a model would receive first,
 // and only the user's own button sends it. The consent's words are the app's, unchanged.
+import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import type { MemoryBootstrap, MemoryDistillEstimate, MemoryDocument, VectorClient } from "@vectordevai/sdk/v2/client"
 import { Billing } from "@vectordevai/schema/billing"
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js"
@@ -96,6 +97,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
         Object.values(provider.models).map((model) => ({
           value: `${provider.id}/${model.id}`,
           label: `${model.name} · ${provider.name}`,
+          note: freeModelTrainingLabel(model),
         })),
       )
       .toSorted((left, right) => left.label.localeCompare(right.label)),

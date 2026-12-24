@@ -48,6 +48,7 @@ const review = (runID: string, startedAt: number): SessionReview => ({
   startedAt,
   state: "done",
   findings: 1,
+  issues: [],
   agents: 0,
   working: 0,
   recheck: false,

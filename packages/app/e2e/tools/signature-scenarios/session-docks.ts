@@ -27,12 +27,12 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   revert?: boolean
   /** A subagent that stopped when Vector restarted. */
   interrupted?: boolean
-  /** The run before stopped at its step limit. */
-  budget?: boolean
+  /** The run before stopped at its step limit; `continued`, and the person had it go on. */
+  budget?: boolean | "continued"
   /** The agent's todo list, the first `done` of its five finished. */
   todos?: { done: number }
   /** Three finished bug fixes with one model: what the model suggestion over the box rests on. */
-  tried?: boolean
+  tried?: boolean | "may-train"
 }
 
 type Message = { info: { id: string; role?: string } & Record<string, unknown>; parts: unknown[] }
@@ -121,6 +121,9 @@ function later(reply: Message, options: Options): Message[] {
             },
             parts: [text("msg_1011_assistant", "Three app tests fail. I’ll take them one at a time.")],
           },
+          ...(options.budget === "continued"
+            ? [prompt("msg_1012_user", minutes(8), "Continue from where you stopped.")]
+            : []),
         ]
       : []),
     ...(options.revert ? ROLLED.map((value, index) => prompt(`msg_102${index}_user`, minutes(10 - index), value)) : []),
@@ -159,6 +162,9 @@ export default function scenario(options: Options = {}): Scenario {
                       limit: { context: 200_000 },
                       cost: { input: 1, output: 2 },
                       variants: { low: {}, medium: {}, high: {} },
+                      ...(options.tried === "may-train"
+                        ? { freeModel: { source: "openrouter", dataPolicy: "may-train" } }
+                        : {}),
                     },
                   },
                 },
