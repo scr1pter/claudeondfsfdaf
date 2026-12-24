@@ -7,6 +7,12 @@ html[data-shell="signature"] [data-vxs-shell] {
   color: var(--vxs-text);
 }
 
+/* The shell's own layers (the sidebar at 50, today's sheets up to 165) count only among themselves. What opens in the
+   body, such as a menu at 40, then lies above whatever it was opened from. */
+html[data-shell="signature"] [data-vxs-shell] {
+  isolation: isolate;
+}
+
 /* index.html insets #root by 1 px; the board's window has no inset. */
 html[data-shell="signature"] #root {
   padding: 0;
@@ -101,6 +107,18 @@ html[data-shell="signature"] [data-vxs-header] {
   color: var(--vxs-text);
   font-family: var(--vxs-font-ui);
   app-region: drag;
+}
+
+/* Windows draws its own minimise, maximise and close buttons over the end of the window's first row. */
+html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-header] {
+  padding-right: calc(12px + var(--vector-native-chrome-right, 138px));
+}
+
+/* With the session tabs shown, their strip is that row (session-tabs.css). */
+html[data-shell="signature"][data-vector-native-chrome="windows"]
+  [data-vxs-stage]:has(> div > [data-vxs-session-tabs])
+  [data-vxs-header] {
+  padding-right: 12px;
 }
 
 html[data-shell="signature"] [data-vxs-header] button {
@@ -243,7 +261,10 @@ html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-acti
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-actions"] [data-component="button-v2"]:hover {
+html[data-shell="signature"]
+  [data-vxs="toast-region"]
+  [data-slot="toast-v2-actions"]
+  [data-component="button-v2"]:hover {
   background: var(--vxs-row-hover);
 }
 

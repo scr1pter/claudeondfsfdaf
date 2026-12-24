@@ -180,7 +180,7 @@ for (const { from, takes, focus } of arrivals)
     await expect(option).toBeVisible()
     if (takes) return expect(option).toBeFocused()
     // It is said once the card has looked at the focus, so nothing takes it later.
-    await expect(page.locator('[data-component="session-prompt-dock"] [role="status"].sr-only')).toContainText(
+    await expect(page.locator('[data-component="session-question-dock"] [role="status"].sr-only')).toContainText(
       "Should the list include",
     )
     await expect(place).toBeFocused()

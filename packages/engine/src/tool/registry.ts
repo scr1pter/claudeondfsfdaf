@@ -3,6 +3,8 @@ import { GithubAgents } from "@vectordevai/core/github-agents"
 import { LocationServiceMap, locationServiceMapLayer } from "@vectordevai/core/location-services"
 import { httpClient } from "@vectordevai/core/effect/app-node-platform"
 import { Ripgrep } from "@vectordevai/core/ripgrep"
+import { PlanStepTool } from "./plan-step"
+import { PlanWriteTool } from "./plan-write"
 import { PlanEnterTool, PlanExitTool } from "./plan"
 import { WorkflowTool } from "./workflow"
 import { WorkflowRuns } from "@/orchestration/runs"
@@ -114,6 +116,7 @@ const RESEARCH_TOOLS: Record<string, readonly string[]> = {
   [ResearchRun.RESEARCHER]: ["research_search", "research_read", "research_browser", "research_note"],
 }
 const RESEARCH_TOOL_IDS = new Set(Object.values(RESEARCH_TOOLS).flat())
+const PLAN_TOOL_IDS = new Set([PlanWriteTool.id, PlanStepTool.id])
 // The tools that reach the web or a service that is not a model, offered to no agent while zero data retention is on
 // and the owner has not let the agent use the web (ZdrState.webOff). Research's own go by ResearchRun.withheld. Vector
 // Cloud sends the project and what the agent asks for to Vercel and Supabase, which zero data retention does not cover.
@@ -199,6 +202,8 @@ export interface Interface {
     modelID: ModelV2.ID
     agent: Agent.Info
     review?: boolean
+    /** The plan tool this step is offered. The session runtime decides; without it nobody is offered one. */
+    plan?: string
   }) => Effect.Effect<Tool.Def[]>
 }
 
@@ -228,6 +233,8 @@ const layer = Layer.effect(
     const teammate = yield* TeammateMessageTool
     const lsptool = yield* LspTool
     const plan = yield* PlanExitTool
+    const planwrite = yield* PlanWriteTool
+    const planstep = yield* PlanStepTool
     const planEnter = yield* PlanEnterTool
     const webfetch = yield* WebFetchTool
     const shell = yield* ShellTool
@@ -408,6 +415,8 @@ const layer = Layer.effect(
           question: Tool.init(question),
           lsp: Tool.init(lsptool),
           plan: Tool.init(plan),
+          planwrite: Tool.init(planwrite),
+          planstep: Tool.init(planstep),
           planEnter: Tool.init(planEnter),
           browser: Tool.init(browsertool),
           computer: Tool.init(computertool),
@@ -457,6 +466,9 @@ const layer = Layer.effect(
               : []),
             ...(flags.experimentalLspTool ? [tool.lsp] : []),
             ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.planEnter, tool.plan] : []),
+            // The steps of Vector's Plan pane. Offered only when the session runtime names one (below).
+            tool.planwrite,
+            tool.planstep,
             // Deep research's tools, offered to the research agents alone (below), and the build agent's research tool.
             tool.researchplan,
             tool.researchsearch,
@@ -541,6 +553,9 @@ const layer = Layer.effect(
         // With Vector Local's Web access None, research is offered no tool that reaches the web (section 5.9).
         if (ResearchRun.withheld(tool.id)) return false
         if (RESEARCH_TOOL_IDS.has(tool.id)) return RESEARCH_TOOLS[input.agent.name]?.includes(tool.id) ?? false
+        // A project's own tool of the same name stays offered, except on the steps that need Vector's.
+        if (PLAN_TOOL_IDS.has(tool.id))
+          return builtin.custom.includes(tool) ? tool.id !== input.plan : tool.id === input.plan
         // The build agent researches as a tool on its own requests unless the user turned that off; the session
         // runtime's size decides the rest when the tool runs.
         if (tool.id === ResearchTool.id) return input.agent.name === "build" && researchSetting !== "off"

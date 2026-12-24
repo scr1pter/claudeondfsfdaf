@@ -70,7 +70,7 @@ class FakeGuardian final : public InputGuardian {
   }
   bool observed(const InputGuardianTicket& ticket, bool down, uint32_t) override {
     check(!inside, "input.guardian-observation-wait-is-outside-authority");
-    if (on_observed) on_observed(down);
+    if (const auto hook = on_observed) hook(down); // A copy: a hook may clear itself while it runs.
     if (!running) return false;
     if (auto& late = down ? late_downs : late_ups; late) { --late; return false; }
     if (!down && auto_up) release(true); return ledger.observed(ticket, down);

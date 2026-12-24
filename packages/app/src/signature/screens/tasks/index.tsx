@@ -161,8 +161,9 @@ function Pane(props: { tasks: BackgroundTasks }) {
   const seen = new Set(tasks.cards().map((card) => card.key))
   createEffect(() => tasks.cards().forEach((card) => seen.add(card.key)))
 
-  // The session <main> is its own stacking context, so popped out, and as the sheet below 768 px, the pane moves to
-  // the body to clear the sidebar. Docked, it stays in the session row.
+  // The session <main> is its own stacking context, so popped out, and as the sheet below 768 px, the pane moves out of
+  // it. It goes to the shell, not to the body: there it would lie over the sheets that open from it (frame.css). Docked,
+  // it stays in the session row.
   const wide = createMediaQuery("(min-width: 768px)")
   const detached = createMemo(() => pane.floating() || !wide())
   const [portaled, setPortaled] = createSignal(detached())
@@ -497,7 +498,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
         <CloudReader sessionID={tasks.rootID} onReady={(value) => setCloud(() => value)} />
       </Suspense>
       <Show when={portaled()} fallback={view}>
-        <Portal>{view}</Portal>
+        <Portal mount={document.querySelector("[data-vxs-shell]") ?? undefined}>{view}</Portal>
       </Show>
     </>
   )

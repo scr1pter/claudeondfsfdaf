@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 
 // Track B B10 (contract: skills and insights sections "restored as drafts for review"; main-built readers refuse with
 // "update Vector" via minReader). Settings → Memory → Backup, the app's real page, restores versions through a stand-in

@@ -1,11 +1,13 @@
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { modelPicker } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
-// The model picker as people see it: the composer's dialog over several providers and the free models, and the
-// popover over an external agent's own CLI models. It is one plain list: search, a short Recently used, one row per
-// provider, and one line per model with only its context size, the yellow "May train on your prompts" tag where it
-// applies, and a check on the current one. Screenshots go to the test's output folder.
+// The model picker as people see it: the composer's list over several providers and the free models (a dialog in the
+// old design, a popover in the new one), and the popover over an external agent's own CLI models. It is one plain
+// list: search, a short Recently used, one row per provider, and one line per model with only its context size, the
+// yellow "May train on your prompts" tag where it applies, and a check on the current one. Screenshots go to the
+// test's output folder.
 const directory = "C:/Vector/ModelPicker"
 const sessionID = "ses_model_picker"
 
@@ -144,7 +146,7 @@ async function openDialog(page: Page) {
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expect(page.locator('[data-component="session-composer"]')).toBeVisible()
   await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  const dialog = page.locator(".vector-select-model-dialog")
+  const dialog = modelPicker(page)
   await expect(dialog).toBeVisible()
   await expect(dialog.locator("[data-model-section]").first()).toHaveAttribute("data-model-section", "recent")
   await expect(dialog.locator('[data-model-section="recent"] [data-option-key]')).toHaveCount(3)
@@ -178,8 +180,14 @@ async function contrast(text: Locator) {
     return [getComputedStyle(element).color, node ? getComputedStyle(node).backgroundColor : "rgb(0, 0, 0)"]
   })
   const luminance = (value: string) => {
-    const srgb = value.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/)?.slice(1, 4).map(Number)
-    const rgb = value.match(/rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)/)?.slice(1, 4).map((part) => Number(part) / 255)
+    const srgb = value
+      .match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/)
+      ?.slice(1, 4)
+      .map(Number)
+    const rgb = value
+      .match(/rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)/)
+      ?.slice(1, 4)
+      .map((part) => Number(part) / 255)
     const channels = srgb ?? rgb
     if (!channels) throw new Error(`unreadable colour: ${value}`)
     const [r, g, b] = channels.map((part) => (part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
@@ -210,7 +218,11 @@ test("the composer's picker over several providers, one open, a search and the f
   page,
 }, testInfo) => {
   const dialog = await openDialog(page)
-  const container = page.locator('[data-slot="dialog-container"]').filter({ has: dialog })
+  // The box that must not move: the old design's dialog has one around it, the new design's popover is its own.
+  const container = page
+    .locator('[data-slot="dialog-container"]')
+    .filter({ has: page.locator(".vector-select-model-dialog") })
+    .or(page.locator(".vector-model-popover"))
   const search = dialog.getByRole("searchbox")
   // One quiet search field on top, focused, with no title bar above it.
   await expect(search).toBeFocused()
@@ -313,7 +325,7 @@ test("the composer's picker over several providers, one open, a search and the f
   const button = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
   await expect(button).toHaveText("Qwen3 Coder (free)")
   await button.click()
-  const reopened = page.locator(".vector-select-model-dialog")
+  const reopened = modelPicker(page)
   await expect(
     reopened.locator('[data-option-key="recent:openrouter:qwen/qwen3-coder:free"] [data-slot="model-row-name"]'),
   ).toHaveText("Qwen3 Coder (free)")

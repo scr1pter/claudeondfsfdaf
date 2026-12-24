@@ -122,11 +122,13 @@ function watch(window: BrowserWindow) {
   })
 }
 
+// Both come and go, and load again, while the user may be typing in the page under them.
+const NO_FOCUS = { focusOnNavigation: false }
 const CARD_RELOADS = 3
 const CARD_CRASHES_WITHIN = 60_000
 
 function addCard(window: BrowserWindow, route: string) {
-  const view = new WebContentsView({ webPreferences: SURFACE_PREFERENCES })
+  const view = new WebContentsView({ webPreferences: { ...SURFACE_PREFERENCES, ...NO_FOCUS } })
   const card = { view, route }
   loadSurface(view.webContents, "chat", route)
   // A crashed page is a blank card over the user's page. It loads again, and one that keeps crashing goes away.
@@ -175,7 +177,7 @@ export async function placeStepPill(event: IpcMainInvokeEvent, pill?: BrowserSte
 }
 
 function addPill(window: BrowserWindow) {
-  const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } })
+  const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, ...NO_FOCUS } })
   view.setBackgroundColor("#00000000")
   view.setBorderRadius(14)
   view.webContents.setWindowOpenHandler(() => ({ action: "deny" }))

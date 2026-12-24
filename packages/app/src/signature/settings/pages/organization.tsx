@@ -38,8 +38,8 @@ function Choice(props: { sdk: ReturnType<ReturnType<typeof useServerSDK>> }) {
   const [found, { refetch }] = createResource(
     async (_, info: { value: Org[] | undefined }) => {
       const result = await props.sdk.client.experimental.console.listOrgs().catch(() => undefined)
-      // Without a list there is no part to show: an odd answer must not take the page down.
-      if (Array.isArray(result?.data?.orgs)) return result.data.orgs
+      // An answer without the list counts as a read that failed, as an older server may give one.
+      if (result?.data?.orgs) return result.data.orgs
       if (info.value?.length) setFailed(true)
       return info.value ?? []
     },

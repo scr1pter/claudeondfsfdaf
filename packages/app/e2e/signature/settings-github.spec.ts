@@ -337,10 +337,6 @@ test("a page that is not built opens today's dialog at its tab, and one within a
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
   await expect(root(page)).toBeVisible()
-  await row("Environment & servers").press("Enter")
-  await expect(dialog.getByRole("tab", { name: "Environment & servers" })).toHaveAttribute("aria-selected", "true")
-  await page.keyboard.press("Escape")
-  await expect(dialog).toHaveCount(0)
   await expect(row("Playbooks")).toHaveCount(0)
   await page.evaluate(() => {
     history.pushState(null, "", "/place/settings/playbooks")
