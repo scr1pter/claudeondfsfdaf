@@ -995,7 +995,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Read at once: the person can be on another page by the time the session is there.
     const take = () => {
       const box = prompt.capture()
-      const terminal = input.mode() === "shell"
       const accept = !planMode.enabled() && input.autoAccept()
       const ask = input.askInSession?.()
       const cloud = input.elsewhere?.()
@@ -1015,11 +1014,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           keep(session.directory, session.id)
           // Another page of this server has its own copy of these choices by now, but every page asks the engine.
           if (accept || ask) void permission.settle(session.id, session.directory, client)
-          return void pass(terminal)
+          return void pass(false)
         }
         local.session.promote(session.directory, session.id)
         // Now, so that the history has the command by the time the session's composer reads it.
-        if (input.mode() === "shell") pass(true)
+        if (box.terminal()) pass(true)
         started.set(box, pass)
       }
     }
@@ -1234,10 +1233,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       box.context.items().forEach(next.context.add)
     }
     // Saved with the session at once: Vector can be closed before its page is drawn, and the draft's own copy goes.
-    if (input.mode() !== "shell" && !box.shell()) copy()
+    if (!box.shell()) copy()
     return (terminal: boolean) => {
       started.delete(box)
-      // The session's box would send a terminal command as a message.
+      // The session's box would send a terminal command as a message. The box knows what it holds by now; the composer
+      // that asked for the session can be gone.
       const command = terminal || box.shell()
       if (command && box.dirty()) input.addToHistory(box.current(), "shell")
       if (command) next.reset()
