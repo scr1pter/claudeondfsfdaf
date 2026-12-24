@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import {
+  agentRows,
   card,
   child,
   composer,
@@ -11,6 +12,7 @@ import {
   rootTitle,
   session,
   setup,
+  showAgents,
   task,
   userMessage,
 } from "../utils/multiagent"
@@ -64,7 +66,8 @@ test("a row shows model · effort, the Fork badge and the JSON chip, and Details
   await app.open()
   const panel = await openTasks(page)
   const item = card(panel, "Audit the error paths")
-  const row = item.locator("tr.vector-bg-tasks-row").first()
+  await showAgents(item)
+  const row = agentRows(item).first()
   await expect(row.locator("td").nth(1)).toHaveText("haiku-fixture · low")
   await expect(item.locator('.vector-bg-tasks-badge[data-kind="fork"]')).toHaveText("Fork")
   const chip = item.locator('.vector-bg-tasks-badges .vector-bg-tasks-badge[data-kind="json"]')
@@ -101,9 +104,8 @@ test("Answer opens the waiting child, whose page points back to Background tasks
   await app.open()
   const panel = await openTasks(page)
   const item = card(panel, "Check the deploy script")
-  const line = item.locator(".vector-bg-tasks-waiting")
-  await expect(line).toContainText(/Needs your permission · [34]m/)
-  await line.getByRole("button", { name: "Answer", exact: true }).click()
+  await expect(item.getByText(/^Needs your permission · [34]m$/)).toBeVisible()
+  await item.getByRole("button", { name: "Answer", exact: true }).click()
 
   await expect(page).toHaveURL(new RegExp(`/session/${waitingID}$`))
   const notice = page.locator('[data-component="session-child-notice"]')
@@ -178,6 +180,7 @@ test("stopping a running subagent keeps its unsent draft", async ({ page }) => {
   await app.open()
   const panel = await openTasks(page)
   const item = card(panel, row.title)
+  await showAgents(item)
   const talk = item.getByRole("button", { name: "Talk to this subagent", exact: true })
   await talk.click()
   const message = item.getByLabel("Message Check the parser", { exact: true })

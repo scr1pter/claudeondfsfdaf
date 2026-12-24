@@ -1,5 +1,5 @@
 import http from "node:http"
-import type { Locator, Page } from "@playwright/test"
+import type { Page } from "@playwright/test"
 import { composer, expect, harness } from "../helpers"
 
 // Steps the chat-core specs share: reading the engine's own state behind what the page shows, and the composer's
@@ -70,9 +70,7 @@ export function messageText(message: EngineMessage) {
 
 /** The sessions the engine reports busy in `directory`. */
 export async function busySessions(directory: string) {
-  const response = await engine<Record<string, unknown>>(
-    `/session/status?directory=${encodeURIComponent(directory)}`,
-  )
+  const response = await engine<Record<string, unknown>>(`/session/status?directory=${encodeURIComponent(directory)}`)
   return Object.keys(response.body ?? {})
 }
 
@@ -100,22 +98,6 @@ export async function slash(page: Page, name: string) {
   const item = page.locator("[data-slash-id]").filter({ has: page.getByText(`/${name}`, { exact: true }) })
   await expect(item).toHaveCount(1)
   await item.click()
-}
-
-/**
- * Picks `option` in the Settings select row whose title is exactly `row`, as a user does: click the row's list button,
- * then the option.
- */
-export async function chooseSetting(settings: Locator, row: string, option: string) {
-  const trigger = settings
-    .locator(".settings-v2-row-modern")
-    .filter({ has: settings.page().locator(".settings-v2-row-title").getByText(row, { exact: true }) })
-    .locator('[data-component="select-v2"]')
-  await trigger.click()
-  const item = settings.page().getByRole("option", { name: option, exact: true })
-  await expect(item, `the "${row}" list offers "${option}"`).toBeVisible()
-  await item.click()
-  await expect(trigger).toContainText(option)
 }
 
 /**

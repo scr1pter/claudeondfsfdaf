@@ -1,24 +1,16 @@
-import type { LocalCheckResult, LocalModelCheck, LocalServer, LocalStatus } from "@vectordevai/sdk/v2/client"
-import { For, Show, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import type { LocalStatus } from "@vectordevai/sdk/v2/client"
+import { For, Show } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Switch } from "@vectordevai/ui/v2/switch-v2"
-import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
-import { DialogAllowSource, useLocalChange } from "@/features/local/allow-dialog"
+import { DialogAllowSource } from "@/features/local/allow-dialog"
 import { DialogEgressLog } from "@/features/local/egress-log"
 import { LocalCovers } from "@/features/local/egress-popover"
 import { OffInLocalRow } from "@/features/local/off-in-local"
 import { DialogLocalSetup } from "@/features/local/setup-wizard"
-import { useLocalStatus } from "@/features/local/use-local"
-import {
-  createReadRetry,
-  readErrorText,
-  readFailure,
-  retryText,
-  type ReadFailure,
-  type RetryState,
-} from "@/features/local/read-retry"
+import type { LocalStatusReader } from "@/features/local/use-local"
+import { readErrorText, retryText, type ReadFailure, type RetryState } from "@/features/local/read-retry"
 import {
   AGENT,
   CHECK_RESULT,
@@ -28,21 +20,14 @@ import {
   RESTART,
   ROLES,
   SUBTITLE,
-  configRoles,
   enginePlace,
   lowerFirst,
   offInLocal,
   popoverLines,
-  refusal,
   retention,
   roleLocked,
-  roleModels,
-  rolesPatch,
   serverLabels,
-  type Role,
 } from "@/features/local/local-model"
-import { desktopLocalAfter } from "@/utils/desktop-local"
-import { installLocalTranscription, localTranscriptionInstalled } from "@/services/local-transcription"
 import {
   CERTIFICATES,
   CHECK_STATUS,
@@ -53,7 +38,6 @@ import {
   checkVerdict,
   heldText,
   serverRows,
-  surfaceNote,
   switchView,
   webChoices,
   webNote,
@@ -61,6 +45,14 @@ import {
 } from "./local-model"
 import { everywhereView } from "./everywhere-model"
 import { SettingsMemorySearchModel } from "./memory-search-model"
+import {
+  useLocalCheck,
+  useLocalConfig,
+  useLocalRoles,
+  useLocalServers,
+  useLocalSettings,
+  useLocalSummary,
+} from "./use-local-settings"
 import "./settings-v2.css"
 import "@/features/local/local.css"
 
@@ -74,36 +66,17 @@ import "@/features/local/local.css"
 const title = (id: (typeof SECTIONS)[number]["id"]) => SECTIONS.find((section) => section.id === id)!.title
 
 export function SettingsLocalV2() {
-  const reader = useLocalStatus({ retry: true })
-  const server = useServer()
   const serverSync = useServerSync()
-  const local = useLocalChange()
   const dialog = useDialog()
-  const [notice, setNotice] = createSignal("")
-  const [error, setError] = createSignal("")
-  const [pending, setPending] = createSignal(false)
-  // What desktop main holds, read again whenever the engine's Vector Local changes, so the restart and mismatch notes
-  // follow the switch on this page.
-  const [desktop] = createResource(
-    () => reader.status()?.policy,
-    (policy) => desktopLocalAfter(policy.enabled),
-  )
-
-  const run = async (update: Parameters<typeof local.change>[1], done: string) => {
-    const client = reader.client()
-    if (!client) return
-    setPending(true)
-    setError("")
-    setNotice("")
-    const result = await local.change(client, update)
-    setPending(false)
-    // A choice the owner took back, or the engine refused, shows what is in effect again.
-    if (result.type !== "applied") reader.refresh()
-    if (result.type === "cancelled") return setNotice("Nothing changed.")
-    if (result.type === "failed") return setError(result.message)
-    reader.set(result.status)
-    setNotice(done)
-  }
+  const page = useLocalSettings()
+  const reader = page.reader
+  const notice = page.notice
+  const setNotice = page.setNotice
+  const error = page.error
+  const setError = page.setError
+  const pending = page.pending
+  const desktop = page.desktop
+  const run = page.run
 
   const setup = () => void dialog.push(() => <DialogLocalSetup reader={reader} onDone={() => reader.refresh()} />)
   const allowSource = (id: string) => {
@@ -177,7 +150,7 @@ export function SettingsLocalV2() {
                 pending={pending()}
                 restart={desktop.latest?.restartNeeded === true && status().policy.enabled}
                 mismatch={desktop.latest?.mismatch}
-                surface={surfaceNote({ desktop: desktop.latest !== undefined, connection: server.current })}
+                surface={page.surface()}
                 onToggle={(enabled) => void run({ enabled }, enabled ? "Vector Local is on." : "Vector Local is off.")}
                 onApplyHeld={(changes) => void run({ held: [...changes] }, "The change in your config applies now.")}
                 onSetup={setup}
@@ -339,72 +312,23 @@ function SwitchCard(props: {
 
 function ServersCard(props: {
   status: LocalStatus
-  reader: ReturnType<typeof useLocalStatus>
+  reader: LocalStatusReader
   onError: (message: string) => void
   onNotice: (message: string) => void
 }) {
-  const local = useLocalChange()
-  const [found, setFound] = createSignal<readonly LocalServer[]>()
-  const [finding, setFinding] = createSignal(false)
-  const [findFailure, setFindFailure] = createSignal<ReadFailure>()
-  const [findRetry, setFindRetry] = createSignal<RetryState>({ attempt: 0, wait: undefined })
-  // Find servers, and Try again after it failed, start the waits over; a failure that may pass is looked for again.
-  const finder = createReadRetry({ run: () => void find(), onChange: setFindRetry })
-  onCleanup(finder.dispose)
-  const [typed, setTyped] = createSignal("")
-  const [busy, setBusy] = createSignal(false)
-  const listed = createMemo(() => new Set(props.status.policy.endpoints.map((endpoint) => endpoint.origin)))
-  const locked = () => props.status.locked.includes("endpoints")
-
-  const find = async () => {
-    const client = props.reader.client()
-    if (!client) return
-    setFinding(true)
-    const result = await client.local
-      .detect({}, { throwOnError: false })
-      .then((answer) => ({ data: answer.data, status: answer.response?.status, error: answer.error as unknown }))
-      .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause }))
-    setFinding(false)
-    const failure = result.data ? undefined : readFailure("servers", result)
-    setFindFailure(failure)
-    finder.settled(failure)
-    if (!result.data) return
-    setFound(result.data)
-    if (result.data.length === 0)
-      props.onNotice(
-        `No model server answered ${enginePlace(props.reader.remote())}. Start one, or add it by its address.`,
-      )
-  }
-
-  const add = async (url: string) => {
-    const client = props.reader.client()
-    if (!client || !url.trim()) return
-    setBusy(true)
-    const outcome = await local.addServer(client, url.trim())
-    setBusy(false)
-    if (outcome.type === "cancelled") return props.onNotice("Nothing changed.")
-    if (outcome.type === "failed") return props.onError(outcome.message)
-    props.reader.set(outcome.added.status)
-    setTyped("")
-    props.onNotice(
-      `${outcome.added.server.name} at ${outcome.added.server.origin} is on your list, added as ${outcome.added.provider} with ${outcome.added.models.length} ${outcome.added.models.length === 1 ? "model" : "models"}.`,
-    )
-  }
-
-  const remove = async (origin: string) => {
-    const client = props.reader.client()
-    if (!client) return
-    setBusy(true)
-    // Removing a server only tightens Vector Local. Its identity pin stays, so the same address answering as another
-    // server later is still noticed when it is added again.
-    const result = await local.change(client, { endpoints: { remove: [origin] } })
-    setBusy(false)
-    if (result.type === "failed") return props.onError(result.message)
-    if (result.type === "applied") {
-      props.reader.set(result.status)
-      props.onNotice(`${origin} is off your list. Its models stop working while Vector Local is on.`)
-    }
-  }
+  const servers = useLocalServers(props)
+  const found = servers.found
+  const finding = servers.finding
+  const findFailure = servers.findFailure
+  const findRetry = servers.findRetry
+  const finder = servers.finder
+  const typed = servers.typed
+  const setTyped = servers.setTyped
+  const busy = servers.busy
+  const listed = servers.listed
+  const locked = servers.locked
+  const add = servers.add
+  const remove = servers.remove
 
   return (
     <div class="settings-v2-card settings-v2-card--wide" data-section="servers">
@@ -449,8 +373,8 @@ function ServersCard(props: {
           )}
         </For>
         <Show when={found()}>
-          {(servers) => (
-            <For each={servers().filter((server) => !listed().has(server.origin))}>
+          {(answered) => (
+            <For each={answered().filter((server) => !listed().has(server.origin))}>
               {(server) => (
                 <div data-slot="local-row" data-found={server.origin}>
                   <div data-slot="local-row-copy">
@@ -531,80 +455,18 @@ function ServersCard(props: {
   )
 }
 
-function RolesCard(props: { status: LocalStatus; reader: ReturnType<typeof useLocalStatus> }) {
-  const serverSync = useServerSync()
+function RolesCard(props: { status: LocalStatus; reader: LocalStatusReader }) {
   const dialog = useDialog()
-  const [version, setVersion] = createSignal(0)
-  const [checks, setChecks] = createSignal<
-    Partial<Record<Role, { running?: boolean; result?: LocalModelCheck; error?: string }>>
-  >({})
-  const [error, setError] = createSignal("")
-  const [config] = createResource(
-    () => {
-      const client = props.reader.client()
-      return client ? { client, version: version() } : false
-    },
-    (input) =>
-      input.client.global.config
-        .get({ throwOnError: false })
-        .then((result) => result.data)
-        .catch(() => undefined),
-  )
-  const roles = createMemo(() => configRoles(config.latest))
-  // The models on servers someone hosts, which a role may use under Vector Local.
-  const models = createMemo(() => {
-    const catalog = serverSync().data.provider
-    return roleModels({ providers: catalog.all.values(), connected: catalog.connected, hosted: catalog.hosted })
-  })
-  const [dictation, { refetch: recheckDictation }] = createResource(() =>
-    localTranscriptionInstalled().catch(() => false),
-  )
-  const [desktop] = createResource(
-    () => props.status.policy,
-    (policy) => desktopLocalAfter(policy.enabled),
-  )
-  const dictationAsks = () =>
-    props.status.policy.enabled && desktop.latest !== undefined && desktop.latest.sources["dictation-model"] !== "allow"
-
-  // The first choice clears the role, so it follows the session's model (or Vector's pick for titles) again.
-  const save = async (role: Role, model: string) => {
-    const client = props.reader.client()
-    if (!client) return
-    setError("")
-    const saved = await client.global.config
-      .update({ config: rolesPatch({ [role]: model || null }) }, { throwOnError: false })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    if (saved.error) return setError(`Vector could not save the role: ${refusalMessage(saved.error)}`)
-    setVersion((value) => value + 1)
-  }
-
-  // `confirmed` answers the engine's question when the model may not fit in free memory, as the wizard's Load it anyway.
-  const check = async (role: (typeof ROLES)[number], confirmed = false) => {
-    const client = props.reader.client()
-    const model = roles()[role.id]
-    if (!client || !model || !role.check) return
-    setChecks((current) => ({ ...current, [role.id]: { running: true } }))
-    const result = await client.local
-      .check({ model, role: role.check, ...(confirmed ? { confirmed: true } : {}) }, { throwOnError: false })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    setChecks((current) => ({
-      ...current,
-      [role.id]: result.data?.model
-        ? { result: result.data.model }
-        : { error: result.data ? "Vector did not check the model." : refusalMessage(result.error) },
-    }))
-  }
-
-  const install = async (files: FileList | null) => {
-    if (!files?.length) return
-    const picked = [...files].map((file) => ({ path: file.webkitRelativePath || file.name, file }))
-    const done = await installLocalTranscription(picked).then(
-      () => undefined,
-      (cause: unknown) => (cause instanceof Error ? cause.message : "Vector could not install the dictation model."),
-    )
-    if (done) return setError(done)
-    void recheckDictation()
-  }
+  const page = useLocalRoles(props)
+  const checks = page.checks
+  const error = page.error
+  const roles = page.roles
+  const models = page.models
+  const dictation = page.dictation
+  const dictationAsks = page.dictationAsks
+  const save = page.save
+  const check = page.check
+  const install = page.install
 
   const allowDictation = () => {
     const client = props.reader.client()
@@ -785,15 +647,8 @@ function AllowedCard(props: {
   )
 }
 
-function CertificatesCard(props: { reader: ReturnType<typeof useLocalStatus> }) {
-  const [config] = createResource(
-    () => props.reader.client() ?? false,
-    (client) =>
-      client.global.config
-        .get({ throwOnError: false })
-        .then((result) => result.data)
-        .catch(() => undefined),
-  )
+function CertificatesCard(props: { reader: LocalStatusReader }) {
+  const config = useLocalConfig(props.reader)
   return (
     <div class="settings-v2-card settings-v2-card--wide" data-section="certificates">
       <div class="settings-v2-card-head">
@@ -804,7 +659,7 @@ function CertificatesCard(props: { reader: ReturnType<typeof useLocalStatus> }) 
       </div>
       <div class="settings-v2-card-body">
         <For
-          each={certificateLines(config.latest)}
+          each={certificateLines(config())}
           fallback={
             <p data-slot="local-muted">
               Your config lists no certificate files. A company lists them in its policy file as local.ca.files.
@@ -818,16 +673,9 @@ function CertificatesCard(props: { reader: ReturnType<typeof useLocalStatus> }) 
   )
 }
 
-function LogCard(props: { status: LocalStatus; reader: ReturnType<typeof useLocalStatus> }) {
+function LogCard(props: { status: LocalStatus; reader: LocalStatusReader }) {
   const dialog = useDialog()
-  const [summary] = createResource(
-    () => props.reader.client() ?? false,
-    (client) =>
-      client.local.egress
-        .summary({}, { throwOnError: false })
-        .then((result) => result.data)
-        .catch(() => undefined),
-  )
+  const summary = useLocalSummary(props.reader)
   const open = () => {
     const client = props.reader.client()
     if (!client) return
@@ -850,7 +698,7 @@ function LogCard(props: { status: LocalStatus; reader: ReturnType<typeof useLoca
         </ButtonV2>
       </div>
       <div class="settings-v2-card-body">
-        <Show when={summary.latest}>
+        <Show when={summary()}>
           {(counters) => (
             <ul data-slot="local-lines">
               <For each={popoverLines(counters(), { policy: props.status.policy, sources: props.status.sources })}>
@@ -864,22 +712,12 @@ function LogCard(props: { status: LocalStatus; reader: ReturnType<typeof useLoca
   )
 }
 
-function CheckCard(props: { reader: ReturnType<typeof useLocalStatus> }) {
-  const [report, setReport] = createSignal<LocalCheckResult>()
-  const [running, setRunning] = createSignal(false)
-  const [error, setError] = createSignal("")
-  const run = async () => {
-    const client = props.reader.client()
-    if (!client) return
-    setRunning(true)
-    setError("")
-    const result = await client.local
-      .check({}, { throwOnError: false })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    setRunning(false)
-    if (!result.data) return setError(refusalMessage(result.error))
-    setReport(result.data)
-  }
+function CheckCard(props: { reader: LocalStatusReader }) {
+  const check = useLocalCheck(props.reader)
+  const report = check.report
+  const running = check.running
+  const error = check.error
+  const run = check.run
   return (
     <div class="settings-v2-card settings-v2-card--wide" data-section="check">
       <div class="settings-v2-card-head">
@@ -962,9 +800,4 @@ function ReadError(props: {
       </ButtonV2>
     </div>
   )
-}
-
-function refusalMessage(error: unknown) {
-  const refused = refusal(error)
-  return refused.type === "confirm" ? "This change would loosen Vector Local." : refused.message
 }

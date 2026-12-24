@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator } from "../utils/test"
 import type { Task } from "@vectordevai/schema/task"
 import {
   assistantMessage,
@@ -126,6 +126,16 @@ const messages = {
   ],
 }
 
+/** How much of a stage's bar is drawn as done, in percent: one filled part in the old design, equal steps in the new. */
+const doneShare = (stage: Locator) =>
+  stage.locator('span[aria-hidden="true"]:has([data-part="done"], [data-status="done"])').evaluate((bar) => {
+    const width = (parts: Iterable<Element>) =>
+      [...parts].reduce((sum, part) => sum + part.getBoundingClientRect().width, 0)
+    return Math.round(
+      (100 * width(bar.querySelectorAll('[data-part="done"], [data-status="done"]'))) / width(bar.children),
+    )
+  })
+
 test("the workflow part shows in the timeline, and the run's stage bars follow its progress", async ({ page }) => {
   let row = run({ done: 1 })
   const app = await setup(page, {
@@ -144,17 +154,17 @@ test("the workflow part shows in the timeline, and the run's stage bars follow i
   const item = card(panel, title)
   await expect(item).toContainText("Stages")
   await expect(item).toContainText("3 of 12 agents")
-  const find = item.locator(".vector-bg-tasks-phase").filter({ hasText: "Find parser files" })
-  await expect(find.locator(".vector-bg-tasks-phase-count")).toHaveText("1/4")
-  await expect(find.locator('.vector-bg-tasks-stage-bar [data-part="done"]')).toHaveAttribute("style", /width: 25%/)
+  const find = item.getByRole("listitem").filter({ hasText: "Find parser files" })
+  await expect(find.getByText("1/4", { exact: true })).toBeVisible()
+  await expect.poll(() => doneShare(find)).toBe(25)
 
   // The run moves on; the engine's next update of the conversation refreshes the board.
   row = run({ done: 3 })
   await app.send("session.updated", {
     info: session(rootID, rootTitle, { time: { created: CREATED, updated: Date.now() } }),
   })
-  await expect(find.locator(".vector-bg-tasks-phase-count")).toHaveText("3/4")
-  await expect(find.locator('.vector-bg-tasks-stage-bar [data-part="done"]')).toHaveAttribute("style", /width: 75%/)
+  await expect(find.getByText("3/4", { exact: true })).toBeVisible()
+  await expect.poll(() => doneShare(find)).toBe(75)
 })
 
 test("opening a stage loads its agents, and Stop posts task.stop with the run ID", async ({ page }) => {
@@ -177,7 +187,7 @@ test("opening a stage loads its agents, and Stop posts task.stop with the run ID
   expect(listed).not.toContain(runID)
   await expect(item.getByRole("button", { name: /^Open Find parser files in src/ })).toHaveCount(0)
 
-  await item.locator(".vector-bg-tasks-phase-toggle").filter({ hasText: "Find parser files" }).click()
+  await item.getByRole("button", { name: /^Find parser files/ }).click()
   await expect.poll(() => listed.includes(runID)).toBe(true)
   await expect(item.getByRole("button", { name: /^Open Find parser files in src/ })).toBeVisible()
 
@@ -205,7 +215,7 @@ for (const workflows of [false, true]) {
     const panel = await openTasks(page)
     await panel.getByRole("button", { name: /^Finished \d+$/ }).click()
     const item = card(panel, title)
-    await item.locator(".vector-bg-tasks-card-toggle").click()
+    await item.getByRole("button", { name: title, exact: true }).click()
     await expect(item.getByRole("button", { name: "Open results", exact: true })).toBeVisible()
     await expect(item.getByRole("button", { name: "Resume", exact: true })).toHaveCount(workflows ? 1 : 0)
   })
