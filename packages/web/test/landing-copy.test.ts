@@ -117,7 +117,9 @@ test("the page says whose prompts and data they are, and no more", async () => {
   expect(lander).toContain(
     "Vector Brain learns each repository and can search your documents by meaning, on your computer.",
   )
-  expect(lander).toContain("Run a model on your own computer, and no AI company sees your prompts.")
+  expect(lander).toContain(
+    "With Vector Local, the model runs on your own computer and no AI company sees your prompts.",
+  )
   expect(lander).toContain("The app is free. Bring your own keys, and you pay your provider and nothing to Vector.")
   expect(page).not.toMatch(/\bfully\b|controlled only by you|only you control|your prompts never/i)
   expect(lander).not.toMatch(/Vector (now )?(learns|remembers)[^.]*today/i)
