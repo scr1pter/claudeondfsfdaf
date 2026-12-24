@@ -393,9 +393,9 @@ for (const start of ["on now", "since this session started"] as const)
     await expect(log).not.toContainText("elsewhere.example.com")
     await log.getByRole("button", { name: "All sessions" }).click()
     await expect(log).toContainText("elsewhere.example.com")
-    // Every button keeps to the one row.
+    // Every button keeps to the one row; the choice has 2 px of its own around it, a second row is over 30 px lower.
     const top = async (name: string) => (await log.getByRole("button", { name, exact: true }).boundingBox())!.y
-    expect(Math.abs((await top("Clear")) - (await top("Export CSV")))).toBeLessThan(1)
+    expect(Math.abs((await top("Clear")) - (await top("This session")))).toBeLessThan(10)
     await page.keyboard.press("Escape")
     await expect(log).toHaveCount(0)
     await expect(chip).toBeFocused()
@@ -405,15 +405,46 @@ for (const start of ["on now", "since this session started"] as const)
   })
 
 test("no chip while zero data retention holds nothing here", async ({ page }) => {
+  const read = page.waitForResponse(/\/zdr(?:\?|$)/)
   await open(page, { signature: true, status: { ...held, enabled: false } })
+  await (await read).finished()
   await expect(page.locator('[data-action="prompt-model"]')).toBeVisible()
+  await page.waitForTimeout(500)
   await expect(page.locator('[data-action="prompt-zdr-chip"]')).toHaveCount(0)
 })
 
 test("an engine that keeps no network log for it offers Settings alone", async ({ page }) => {
   await open(page, { signature: true, status: { ...held, log: undefined } as unknown as ZdrStatus })
+  const asked = await requests(page, scenario().sessionID)
   await page.locator('[data-action="prompt-zdr-chip"]').click()
   const menu = page.getByRole("menu", { name: "Zero data retention" })
   await expect(menu.getByRole("menuitem")).toHaveText(["Settings"])
   await expect(menu).not.toContainText("Network log")
+  expect(asked).toEqual([])
+})
+
+test("the log and the counts are never those of the session before", async ({ page }) => {
+  const setup = scenario()
+  const own = setup.mock.sessions.find((row) => row.id === setup.sessionID)!
+  const other = setup.mock.sessions.find(
+    (row) => row.directory === own.directory && row.id !== own.id && !row.parentID,
+  )!
+  await open(page, { signature: true, status: held })
+  const asked = await requests(page, setup.sessionID)
+  const chip = page.locator('[data-action="prompt-zdr-chip"]')
+  await page.getByText("Show 11 more").click()
+  await page.getByText(String(other.title), { exact: true }).first().click()
+  await expect(page).toHaveURL(new RegExp(`/session/${other.id}$`))
+  await chip.click()
+  const menu = page.getByRole("menu", { name: "Zero data retention" })
+  await expect(menu).toContainText("3 requests sent, 1 not sent")
+  await menu.getByRole("menuitem", { name: "What Vector sent" }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log).toContainText("Clear")
+  await page.evaluate(() => history.back())
+  await expect(page).toHaveURL(new RegExp(`/session/${own.id}$`))
+  await expect(log).toHaveCount(0)
+  await chip.click()
+  await expect(menu).toContainText("2 requests sent, 1 not sent")
+  expect(asked.at(-1)?.session).toBe(own.id)
 })

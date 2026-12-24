@@ -1,7 +1,5 @@
 // Zero data retention in the composer (U56.3): the line the model chip's tooltip carries, the chip with what this
-// session sent (no board draws it; its menu is today's), and the card under the box while the picked model is refused. What the engine refuses, and holding Send, stay in components/prompt-input.tsx.
-// The look is in zdr.css.
-
+// session sent (no board draws it; its menu is today's), and the card under the box while the picked model is refused.
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { For, Show, Suspense, createResource, createSignal, createUniqueId, lazy } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -39,18 +37,25 @@ export function RetentionChip(props: Retention) {
   const language = useLanguage()
   const about = createUniqueId()
   const [open, setOpen] = createSignal(false)
-  // The engine whose log was opened, for as long as it is this chat's.
-  const [log, setLog] = createSignal<VectorClient>()
+  // The engine and the session whose log was opened, for as long as both are this chat's.
+  const [opened, setOpened] = createSignal<{ client: VectorClient; session?: string }>()
+  const log = () => {
+    const current = opened()
+    return current?.client === props.reader.client() && current?.session === props.sessionID ? current : undefined
+  }
   const title = () => (props.on ? CHIP : STICKY).title
   // An engine from before it kept a network log for zero data retention says nothing about one.
   const kept = () => props.reader.status()?.log
   // Read each time the menu opens, with what was kept from before this Vector started.
   const [events] = createResource(
-    () => (open() && kept() ? props.reader.client() : false),
-    (client) =>
-      client.local.egress
+    () => {
+      const client = open() && kept() ? props.reader.client() : undefined
+      return client && { client, session: props.sessionID }
+    },
+    (asked) =>
+      asked.client.local.egress
         .list(
-          { kept: true, setting: "zdr", ...(props.sessionID ? { session: props.sessionID } : {}) },
+          { kept: true, setting: "zdr", ...(asked.session ? { session: asked.session } : {}) },
           { throwOnError: false },
         )
         .then((result) => result.data)
@@ -86,7 +91,13 @@ export function RetentionChip(props: Retention) {
             </Show>
           </div>
           <Show when={kept()}>
-            <VxsMenuItem data-action="zdr-open-log" onSelect={() => setLog(props.reader.client())}>
+            <VxsMenuItem
+              data-action="zdr-open-log"
+              onSelect={() => {
+                const client = props.reader.client()
+                if (client) setOpened({ client, session: props.sessionID })
+              }}
+            >
               {LOG_TITLE}
             </VxsMenuItem>
           </Show>
@@ -95,15 +106,15 @@ export function RetentionChip(props: Retention) {
           </VxsMenuItem>
         </VxsMenuContent>
       </VxsMenu>
-      <Show when={log() === props.reader.client() && log()}>
-        {(client) => (
+      <Show when={log()}>
+        {(log) => (
           <Suspense>
             <NetworkLogDialog
               view="zdr"
-              client={client()}
-              session={props.sessionID}
+              client={log().client}
+              session={log().session}
               retainDays={kept()?.retain_days ?? 30}
-              onClose={() => setLog(undefined)}
+              onClose={() => setOpened(undefined)}
             />
           </Suspense>
         )}
