@@ -21,8 +21,11 @@ async function connectedTools(page: Page) {
     .getByRole("region", { name: "Connected tools", exact: true })
     .getByRole("button", { name: "Open", exact: true })
   await expect(tools.or(row)).toBeVisible()
-  if (await row.isVisible()) await row.click()
-  return tools
+  if (!(await row.isVisible())) return tools
+  // The new design's Settings leads to a page of its own, which takes the place of Settings.
+  await row.click()
+  await expect(settings).toHaveCount(0)
+  return page.getByRole("region", { name: "Connected tools", exact: true })
 }
 
 test("connected write approval shows the full patch as text before an explicit once-only decision", async ({
