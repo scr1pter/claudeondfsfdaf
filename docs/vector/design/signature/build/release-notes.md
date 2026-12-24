@@ -111,6 +111,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A comment on a plan is no longer lost when another message arrives while the conversation is still opening. (both)
 - An undone message no longer replaces a terminal command in the message box; the up arrow brings it back. (both)
 - The Panels menu and the header say the same number of changed files.
+- Remove in a Settings list takes away the one row it was pressed on, also with a double click.
+- With several hosts in the sidebar, a host's + starts, opens and clones on that host, and Mark all read on one host keeps the marks of the others.
 
 ## Limits to name
 
