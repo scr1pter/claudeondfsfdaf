@@ -18,10 +18,11 @@ export function ToastRegion(props: { v2: boolean }) {
 
 export function showToast(options: ToastOptions | string) {
   if (!v2) return showLegacyToast(options)
-  if (readSignatureMirror()) return showVxsToast(signatureToast(options))
+  if (readSignatureMirror()) {
+    watchToastClose()
+    return showVxsToast(signatureToast(options))
+  }
   if (typeof options === "string") return showToastV2(options)
-
-  if (readSignatureMirror()) watchToastClose()
 
   return showToastV2({
     ...options,
