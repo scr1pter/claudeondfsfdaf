@@ -184,7 +184,7 @@ racedIt.live("under Vector Local, a snapshot runs nothing in a repository that t
       yield* write(path.join(top, "own.txt"), "changed\n")
       yield* write(path.join(top, "new.txt"), "new\n")
       expect((yield* snapshot.patch(before!)).files.toSorted()).toEqual([fwd(top, "new.txt"), fwd(top, "own.txt")])
-      yield* snapshot.restore(before!)
+      yield* snapshot.restore({ snapshot: before!, patches: [yield* snapshot.patch(before!)] }, ["own.txt", "new.txt"])
       expect(yield* readText(path.join(top, "own.txt"))).toBe("own again\n")
       expect(yield* exists(marker)).toBe(false)
     }).pipe(provideInstance(top))
