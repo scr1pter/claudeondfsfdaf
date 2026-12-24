@@ -13,20 +13,46 @@ export type RaceLane = "first" | "second" | "judge"
 /** `panel` is the dialog the race was opened in, as in `createSavedWorkflow`; today's dialog passes none. */
 export function createRace(props: RaceProps, panel?: OwnPanel) {
   const dialog = useDialog()
-  const [state, setState] = createStore({ prompt: "", first: "", second: "", judge: "", checking: false, starting: false,
-    spec: "", plan: undefined as Plan | undefined, error: "", warnings: [] as string[] })
-  const edit = (field: "prompt" | RaceLane, value: string) => setState({ [field]: value, spec: "", plan: undefined, error: "", warnings: [] })
+  const [state, setState] = createStore({
+    prompt: "",
+    first: "",
+    second: "",
+    judge: "",
+    checking: false,
+    starting: false,
+    spec: "",
+    plan: undefined as Plan | undefined,
+    error: "",
+    warnings: [] as string[],
+  })
+  const edit = (field: "prompt" | RaceLane, value: string) =>
+    setState({ [field]: value, spec: "", plan: undefined, error: "", warnings: [] })
   const preview = async () => {
     setState({ checking: true, error: "", plan: undefined, spec: "" })
     try {
-      const spec = JSON.stringify(RaceSpec.build({ prompt: state.prompt, lanes: [{ ref: state.first.trim() }, { ref: state.second.trim() }], judge: { ref: state.judge.trim() } }))
-      const result = await props.client.experimental.workflow.validate({ workflowValidateInput: { spec } }, { throwOnError: true })
-      if (!result.data?.ok) throw new Error(result.data?.issues.map((issue) => issue.message).join("\n") || "The race could not be checked.")
+      const spec = JSON.stringify(
+        RaceSpec.build({
+          prompt: state.prompt,
+          lanes: [{ ref: state.first.trim() }, { ref: state.second.trim() }],
+          judge: { ref: state.judge.trim() },
+        }),
+      )
+      const result = await props.client.experimental.workflow.validate(
+        { workflowValidateInput: { spec } },
+        { throwOnError: true },
+      )
+      if (!result.data?.ok)
+        throw new Error(
+          result.data?.issues.map((issue) => issue.message).join("\n") || "The race could not be checked.",
+        )
       const plan = readPlan(result.data.plan)
       if (!plan) throw new Error("The engine did not return a race plan.")
       setState({ plan, spec, warnings: result.data.warnings.map((warning) => warning.message) })
-    } catch (error) { setState("error", workflowFailure(error).message) }
-    finally { setState("checking", false) }
+    } catch (error) {
+      setState("error", workflowFailure(error).message)
+    } finally {
+      setState("checking", false)
+    }
   }
   /** Says what went wrong, for a panel that is closed by then. */
   const start = async () => {
@@ -34,7 +60,10 @@ export function createRace(props: RaceProps, panel?: OwnPanel) {
     const spec = state.spec
     setState({ starting: true, error: "" })
     try {
-      const result = await props.client.experimental.workflow.start({ sessionID: props.sessionID, workflowStartInput: { spec, quiet: false } }, { throwOnError: true })
+      const result = await props.client.experimental.workflow.start(
+        { sessionID: props.sessionID, workflowStartInput: { spec, quiet: false } },
+        { throwOnError: true },
+      )
       if (!result.data) throw new Error("The race could not start.")
       backgroundTasksPane.open()
       ;(panel ?? dialog).close()
@@ -42,9 +71,10 @@ export function createRace(props: RaceProps, panel?: OwnPanel) {
       const failure = workflowFailure(error)
       setState("error", failure.message)
       return failure
+    } finally {
+      // A panel that closes on this answer stays at "Starting…" while it fades out.
+      if (!panel || state.error) setState("starting", false)
     }
-    // A panel that closes on this answer stays at "Starting…" while it fades out.
-    finally { if (!panel || state.error) setState("starting", false) }
   }
   return { state, edit, preview, start }
 }

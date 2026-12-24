@@ -134,10 +134,13 @@ function GithubPush(props: { projectPath: string }) {
         </Match>
 
         <Match when={mode() === "picker"}>
-          <form onSubmit={(event) => {
+          <form
+            onSubmit={(event) => {
               event.preventDefault()
               void pushViaOauth()
-            }} class="flex flex-col gap-4 p-6 pt-2">
+            }}
+            class="flex flex-col gap-4 p-6 pt-2"
+          >
             <div class="flex items-center justify-between gap-3 rounded-lg border border-border-weak-base bg-surface-base px-4 py-2.5">
               <div class="flex min-w-0 items-center gap-2">
                 <Show when={authStatus()?.avatarUrl}>
@@ -250,10 +253,13 @@ function GithubPush(props: { projectPath: string }) {
         </Match>
 
         <Match when={mode() === "legacy"}>
-          <form onSubmit={(event) => {
+          <form
+            onSubmit={(event) => {
               event.preventDefault()
               void publish()
-            }} class="flex flex-col gap-5 p-6 pt-2">
+            }}
+            class="flex flex-col gap-5 p-6 pt-2"
+          >
             <div class="flex items-center justify-between gap-3 rounded-lg border border-border-weak-base bg-surface-base px-4 py-3">
               <div class="min-w-0">
                 <div class="text-13-medium text-text-strong">{stateLabel()}</div>

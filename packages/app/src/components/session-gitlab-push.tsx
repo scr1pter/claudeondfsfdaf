@@ -209,10 +209,13 @@ function GitlabPush(props: { projectPath: string }) {
         </Match>
 
         <Match when={mode() === "picker"}>
-          <form onSubmit={(event) => {
+          <form
+            onSubmit={(event) => {
               event.preventDefault()
               void pushViaOauth()
-            }} class="flex flex-col gap-4 p-6 pt-2">
+            }}
+            class="flex flex-col gap-4 p-6 pt-2"
+          >
             <div class="flex items-center justify-between gap-3 rounded-lg border border-border-weak-base bg-surface-base px-4 py-2.5">
               <div class="flex min-w-0 items-center gap-2">
                 <Show when={authStatus()?.avatarUrl}>
