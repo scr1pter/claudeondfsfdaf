@@ -19,13 +19,15 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   paged?: boolean
   /**
    * The model is one the person connected themselves, with a price; `unlimited` lists no context size, `large` has
-   * 1,000,000 tokens, and `removed` is no longer in the list of models.
+   * 1,000,000 tokens, `wide` and `tiered` have 400,000, `tiered` with a higher price past 200,000, and `removed` is no
+   * longer in the list of models.
    */
-  own?: "limited" | "unlimited" | "large" | "removed"
+  own?: "limited" | "unlimited" | "large" | "wide" | "tiered" | "removed"
   /** The conversation was compacted this many minutes ago and nothing was sent since; with `status: "busy"` it still is. */
   compacted?: number
-  /** With `compacted`: what came after it. A prompt no reply has answered yet, or one with a reply of 30,000 tokens or none said. */
-  after?: "prompt" | "reply" | "unsized"
+  /** With `compacted`: what came after it. A prompt no reply has answered yet, with a reply of 30,000 tokens or none
+   * said, or a command the person ran themselves. */
+  after?: "prompt" | "reply" | "unsized" | "shell"
   /** The configuration's own word on auto-compact. */
   compaction?: { auto?: boolean; max_context?: number; reserved?: number }
   /** The session's title. */
@@ -114,6 +116,7 @@ function conversation(options: Options) {
         total === 0
           ? { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
           : { input: total - 2_000, output: 200, reasoning: 0, cache: { read: 1_800, write: 0 } },
+      finish: "stop",
       ...rest,
     },
     parts,
@@ -180,13 +183,15 @@ function conversation(options: Options) {
     ...(options.after
       ? [user(count + 2, [part(count + 2, "text", { type: "text", text: "Go on with the next step." })])]
       : []),
-    ...(options.after === "reply" || options.after === "unsized"
+    ...(options.after && options.after !== "prompt"
       ? [
           assistant(count + 3, [part(count + 3, "text", { type: "text", text: "The next step is done." })], {
             tokens:
               options.after === "reply"
                 ? { input: 29_800, output: 200, reasoning: 0, cache: { read: 0, write: 0 } }
                 : { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            // The engine writes a command's output into a reply that no model finished.
+            ...(options.after === "shell" ? { finish: undefined } : {}),
           }),
         ]
       : []),
@@ -238,8 +243,23 @@ export default function scenario(options: Options = {}): Scenario {
                             id: OWN.modelID,
                             name: OWN.name,
                             providerID: OWN.providerID,
-                            limit: { context: { limited: 200_000, large: 1_000_000, unlimited: 0 }[options.own] },
-                            cost: { input: 1, output: 2, cache: { read: 0.1, write: 0 } },
+                            limit: {
+                              context: {
+                                limited: 200_000,
+                                large: 1_000_000,
+                                wide: 400_000,
+                                tiered: 400_000,
+                                unlimited: 0,
+                              }[options.own],
+                            },
+                            cost: {
+                              input: 1,
+                              output: 2,
+                              cache: { read: 0.1, write: 0 },
+                              ...(options.own === "tiered"
+                                ? { experimentalOver200K: { input: 2, output: 4, cache: { read: 0.2, write: 0 } } }
+                                : {}),
+                            },
                             variants: { low: {}, medium: {}, high: {} },
                           },
                         },

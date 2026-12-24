@@ -815,8 +815,33 @@ for (const [name, ask] of [
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     app.ask("per_free", ask)
     await armed(page, ask.patterns[0]!)
-    await expect(page.getByRole("button", { name: "Deny" })).toBeFocused()
+    const deny = page.getByRole("button", { name: "Deny" })
+    await expect(deny).toBeFocused()
+    // A Space still meant for reading does not deny. Once the person has moved in the ask, it is a key like any other.
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    expect(app.answers()).toEqual([])
+    await expect(deny).toBeFocused()
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Shift+Tab")
+    await expect(deny).toBeFocused()
+    await page.keyboard.press("Space")
+    await expect
+      .poll(app.answers)
+      .toEqual([{ path: `/session/${WARN_ID}/permissions/per_free`, body: { response: "reject" } }])
   })
+
+test("Tab into an ask from nowhere, then Space, answers it", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: fetchAsk })
+  await armed(page, "https://example.com/docs")
+  // The place is kept, the focus is not: Tab goes on from there.
+  await page.getByRole("button", { name: "Deny" }).focus()
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press("Tab")
+  await expect(page.getByRole("button", { name: "Allow always" })).toBeFocused()
+  await page.keyboard.press("Space")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "always" }])
+})
 
 test("a question leaves the focus on the buttons around the message box", async ({ page }) => {
   const app = await open(page, { ...busy })

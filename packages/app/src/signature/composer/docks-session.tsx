@@ -67,6 +67,8 @@ export function SignatureAsk(props: {
   // The press under way began before the ask could be answered.
   let early = false
   let held = false
+  // The person went to the ask, and not the ask to them (focusFree).
+  let entered = false
   // What the answer under way came from.
   let answer: HTMLElement | undefined
   let place: number[] | undefined
@@ -107,6 +109,8 @@ export function SignatureAsk(props: {
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
+    // Space turns the page for someone who reads. On a button that took the focus by itself it was meant for that.
+    if (event.key === " " && !entered && answers(event)) return stop(event)
     if (press && answers(event)) early = !keys()
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
       editor()?.focus({ preventScroll: true })
@@ -140,6 +144,7 @@ export function SignatureAsk(props: {
   wait()
   createEffect(on(() => props.page, wait, { defer: true }))
   makeEventListener(window, "focus", () => (back = performance.now()))
+  makeEventListener(window, "keydown", (event) => event.key === "Tab" && (entered = true), { capture: true })
   makeEventListener(
     window,
     "pointerdown",
@@ -157,7 +162,10 @@ export function SignatureAsk(props: {
     root.addEventListener("keydown", onKey, true)
     root.addEventListener("pointerdown", onPress, true)
     root.addEventListener("click", onClick, true)
-    root.addEventListener("focusin", () => (held = true))
+    root.addEventListener("focusin", (event) => {
+      held = true
+      if (event.relatedTarget) entered = true
+    })
     root.addEventListener("focusout", (event) => {
       // While an answer is sent, the button or the field it came from is disabled and drops the focus: that is not
       // the person leaving.
@@ -198,8 +206,8 @@ export function SignatureAsk(props: {
 /**
  * Whether an ask that comes up may take the focus to `button`, its first one. Never from anything in use: a control,
  * code, the terminal, a page. And not while that button is out of sight, as it is with the editor's agent column
- * closed: there an Enter would answer what nobody sees. A permission ask takes it only from nobody: Space turns the
- * transcript's page, and on Deny it would deny. A question, whose first button only picks an answer, also takes it from
+ * closed: there an Enter would answer what nobody sees. A permission ask takes it only from nobody, not from the
+ * transcript, where a person reads by the keyboard. A question, whose first button only picks an answer, also takes it from
  * the transcript and from an empty message box. The region around the docks says every ask to a screen reader.
  */
 export function focusFree(button: Element | null | undefined) {
@@ -435,7 +443,7 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
   const language = useLanguage()
   const computer = PermissionPolicy.handsAsk(props.request.permission)
   let root!: HTMLElement
-  // The first button takes the focus (FRAME 7.1.2). An ask to use the computer never does: it may come up while Vector
+  // The first button takes the focus when nobody has it (FRAME 7.1.2 and `focusFree`). An ask to use the computer never does: it may come up while Vector
   // is typing into another app.
   onMount(() => {
     const first = root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button')

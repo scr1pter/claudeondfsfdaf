@@ -101,13 +101,14 @@ function createReading() {
     older: () => (params.id ? sync().session.history.more(params.id) : false),
     working: () => (params.id ? sync().data.session_working(params.id) : false),
     /** Replies came, and none says how large its request was. */
-    unsized: () =>
-      !context() &&
-      messages().some((message) => message.role === "assistant" && message.time.completed && !message.error),
+    unsized: () => !context() && messages().some((message) => message.role === "assistant" && answered(message)),
   }
 }
 
 type Reading = ReturnType<typeof createReading>
+
+/** A reply of the model. A command the person ran themselves (`!`) leaves a message too, without a finish. */
+const answered = (message: AssistantMessage) => !!message.finish && !message.error
 
 export function ContextPane() {
   const sync = useSync()
@@ -187,7 +188,7 @@ export function ContextPane() {
     const summary = compacted()
     if (summary) {
       const at = summary.time.completed ?? now()
-      const unsized = replies(summary.id).some((message) => message.time.completed && !message.error)
+      const unsized = replies(summary.id).some(answered)
       return [
         now() - at < 60_000
           ? language.t("vxs.context.compactedNow")
@@ -200,15 +201,23 @@ export function ContextPane() {
     if (sync().data.config.compaction?.auto === false) return language.t("vxs.context.autoOff")
     return language.t(early() ? "vxs.context.autoEarly" : "vxs.context.auto")
   }
-  // For a larger model the engine compacts at 200,000 tokens or where the long-context price starts, unless the
-  // configuration names a size (0: the whole window) or a reserve of its own (engine/src/session/overflow.ts).
+  // Whether the engine compacts well before the model's limit (engine/src/session/overflow.ts): for a reserve or a size
+  // the configuration names (0 is the whole window), and otherwise where the long-context price starts or, for a very
+  // large model, at 200,000 tokens.
   const early = () => {
     const limit = context()?.limit ?? 0
     const config = sync().data.config.compaction
     if ((config?.reserved ?? 0) > limit / 5) return true
-    return config?.max_context === undefined
-      ? config?.reserved === undefined && limit > 200_000
-      : config.max_context > 0
+    if (config?.max_context !== undefined) return config.max_context > 0 && config.max_context < limit
+    if (config?.reserved !== undefined) return false
+    const reply = context()?.message
+    const cost = reply && reading.providers().get(reply.providerID)?.models[reply.modelID]?.cost
+    return (
+      limit >= 500_000 ||
+      (cost?.tiers?.length
+        ? cost.tiers.some((item) => item.tier.size >= 200_000 && item.tier.size < limit)
+        : !!cost?.experimentalOver200K && limit > 200_000)
+    )
   }
 
   const ask = () => asked()[reading.info()?.id ?? ""]

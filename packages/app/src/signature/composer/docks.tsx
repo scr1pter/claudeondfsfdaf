@@ -46,7 +46,7 @@ export function SignatureCommandDock(props: {
   const language = useLanguage()
   const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
   let root: HTMLElement | undefined
-  // The dock's first button takes the focus when the dock appears (FRAME 7.1.2), unless the message box has it.
+  // The dock's first button takes the focus when nobody has it (FRAME 7.1.2 and `focusFree`).
   // SignatureAsk, around it, gives the focus back to the message box.
   onMount(() => {
     const first = root?.querySelector("button")

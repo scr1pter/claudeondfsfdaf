@@ -183,6 +183,11 @@ test("replies without a size after a compaction do not promise that the next one
   await expect(compact(page)).not.toHaveAttribute("aria-disabled", "true")
 })
 
+test("a command the person ran themselves after a compaction is not a reply without a size", async ({ page }) => {
+  await openPane(page, { options: { compacted: 5, after: "shell" } })
+  await expect(pane(page).getByText(/^Compacted .+ The next reply shows the new size\.$/)).toBeVisible()
+})
+
 test("a compacted session of which only the summary is loaded does not say that nothing happened", async ({ page }) => {
   await openPane(page, { options: { compacted: 180, paged: true } })
   await expect(pane(page).getByRole("img", { name: "Not measured since the compaction" })).toBeVisible()
@@ -382,14 +387,24 @@ test("a configured size to compact at is not called the limit", async ({ page })
   ).toBeVisible()
 })
 
+test("a model that costs more past 200,000 tokens compacts before that, and the pane says so", async ({ page }) => {
+  await openPane(page, { options: { own: "tiered" } })
+  await expect(pane(page).getByText("That can be well before the model’s limit.")).toBeVisible()
+})
+
 test("a reserve of half the window is not called the limit either", async ({ page }) => {
   await openPane(page, { options: { own: "limited", compaction: { reserved: 100_000 } } })
   await expect(pane(page).getByText("That can be well before the model’s limit.")).toBeVisible()
 })
 
-for (const compaction of [{ max_context: 0 }, { reserved: 30_000 }])
-  test(`a very large model compacts near its limit with ${JSON.stringify(compaction)}`, async ({ page }) => {
-    await openPane(page, { options: { own: "large", compaction } })
+for (const [own, compaction] of [
+  ["large", { max_context: 0 }],
+  ["large", { reserved: 30_000 }],
+  ["limited", { max_context: 300_000 }],
+  ["wide", undefined],
+] as const)
+  test(`a ${own} model compacts near its limit with ${JSON.stringify(compaction ?? {})}`, async ({ page }) => {
+    await openPane(page, { options: { own, compaction } })
     await expect(
       pane(page).getByText("Vector compacts on its own when the conversation nears the limit."),
     ).toBeVisible()
