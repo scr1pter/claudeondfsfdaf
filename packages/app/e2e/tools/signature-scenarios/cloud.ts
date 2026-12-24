@@ -58,6 +58,8 @@ export type FakeCloud = {
   refuse: Record<string, Failure>
   /** The kinds of request whose answer is slow: taken out again, it arrives. */
   waits: string[]
+  /** The service answers Stop with the run as it was: it could not write the stop down. */
+  deaf: boolean
   /** The view of a run, as the desktop has it. */
   views: Record<string, { mode: string; phase: string; visible: boolean; bounds: DOMRectReadOnly }>
   /** The runs whose own window is open and can type. A reload of the page leaves them open. */
@@ -96,6 +98,7 @@ function fakeHosted(options: Install) {
     runs: options.runs,
     refuse: options.refuse,
     waits: [],
+    deaf: false,
     views: {},
     driving: [],
     next: "live",
@@ -200,7 +203,8 @@ function fakeHosted(options: Install) {
       }
     if (input.kind === "takeover") return change(input.id, "takeover")
     if (input.kind === "release") return change(input.id, "running")
-    if (input.kind === "stop") return change(input.id, "ended", "stopped")
+    if (input.kind === "stop" && !cloud.deaf) return change(input.id, "ended", "stopped")
+    if (input.kind === "stop") return change(input.id, cloud.runs.find((run) => run.id === input.id)?.state ?? "ended")
     if (input.kind === "start") {
       const run: FakeRun = { id: `hs_${"c".repeat(26)}`, state: "running", title: String(input.title ?? "Job") }
       cloud.runs.unshift(run)

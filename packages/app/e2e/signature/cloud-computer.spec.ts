@@ -328,6 +328,24 @@ test("a control window whose link comes after Stop is closed at once", async ({ 
   expect(await cloud(page, (cloud) => cloud.driving, undefined)).toEqual([])
 })
 
+test("a control window is closed too when its chat was left before Stop was pressed in Tasks", async ({ page }) => {
+  await open(page, { pane: false }, { storage: TASKS })
+  await cloud(page, (cloud) => void (cloud.waits = ["window"]), undefined)
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "window")).toHaveLength(1)
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Shorten Windows installer progress/ })
+    .click()
+  await expect(page.getByText("Reproduce the Windows packaging limit on a clean machine")).toHaveCount(0)
+  const card = page.locator('[data-component="vxs-tasks-cloud"]')
+  await card.getByRole("button", { name: "Stop", exact: true }).click()
+  await card.getByRole("button", { name: "Stop now" }).click()
+  await expect(card).toHaveCount(0)
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+})
+
 test("Stop pressed while zero data retention is still being read keeps the take over from being sent", async ({
   page,
 }) => {
@@ -341,6 +359,20 @@ test("Stop pressed while zero data retention is still being read keeps the take 
   held.resolve()
   await page.waitForTimeout(500)
   expect(await calls(page, "takeover")).toEqual([])
+})
+
+test("a computer that runs on after its Stop was taken can still be taken over", async ({ page }) => {
+  await open(page)
+  await cloud(page, (cloud) => void (cloud.deaf = true), undefined)
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText("You have control of the cloud computer")
+  await cloud(page, (cloud) => void (cloud.deaf = false), undefined)
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect(bar(page)).toHaveCount(0)
 })
 
 test("a refused Stop stays said when the files answer after it", async ({ page }) => {
@@ -468,8 +500,8 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   }
   const verb = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ })
   const surfaces = [
-    // A dialog of the new design, in the middle of the window: the screen's middle lies under its shade.
-    { says: "Report a bug", open: () => menu("Help", "Send feedback"), close: "Cancel", dialog: true },
+    // Without a root it is a dialog, in the middle of the window: the screen's middle lies under its shade.
+    { says: "Report a bug", open: () => menu("Help", "Send feedback"), close: "Cancel" },
     {
       says: "Answers only from Vector’s documentation",
       open: () => menu("Help", "Diagnostics"),
@@ -485,22 +517,27 @@ test("the view hides under every dialog, drawer and full screen of the app's own
           window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail }))
         }),
       close: "Close agent launcher",
-      dialog: true,
     },
-    { says: "Vectorscope", open: () => verb.click(), close: "Close Vectorscope" },
+    {
+      says: "Vectorscope",
+      open: () => verb.click(),
+      close: "Close Vectorscope",
+      root: '[aria-label="Vectorscope"]',
+    },
   ]
   const frame = (await screen(page).boundingBox())!
   const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
   for (const surface of surfaces) {
     await surface.open()
-    if (surface.dialog) await expect(page.getByRole("dialog", { name: surface.says })).toBeVisible()
+    const root = surface.root
+    if (!root) await expect(page.getByRole("dialog", { name: surface.says })).toBeVisible()
     // What a press in the middle of the screen would reach is the surface's.
-    if (!surface.dialog)
+    if (root)
       await expect
         .poll(() =>
           page.evaluate(({ x, y, root }) => document.elementFromPoint(x, y)?.closest(root)?.textContent ?? "", {
             ...middle,
-            root: surface.root ?? ".fixed",
+            root,
           }),
         )
         .toContain(surface.says)
