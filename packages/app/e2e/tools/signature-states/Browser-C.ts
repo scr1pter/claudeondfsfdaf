@@ -207,7 +207,7 @@ const states: BoardStates = {
     pick: {
       true: {},
       // The page is live again, with its words checked.
-      false: { masks: [], actions: [{ do: "click", selector: '[data-vxs-browser] button:has-text("Done")' }, away] },
+      false: { allWords: true, actions: [{ do: "click", selector: '[data-vxs-browser] button:has-text("Done")' }, away] },
     },
   },
 }

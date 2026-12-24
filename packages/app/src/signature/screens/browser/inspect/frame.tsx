@@ -129,6 +129,7 @@ export function PickMarks(props: { browser: BrowserController; inspect: Inspect 
                 <button
                   type="button"
                   data-slot="number"
+                  data-pin={id}
                   aria-label={t("vxs.inspect.note.for", { n: pin().number })}
                   title={pin().report.label}
                   style={{
@@ -186,7 +187,16 @@ function Note(props: {
   let field: HTMLTextAreaElement | undefined
   onMount(() => {
     const frame = requestAnimationFrame(() => field?.focus({ preventScroll: true }))
-    onCleanup(() => cancelAnimationFrame(frame))
+    const owner = field?.closest("[data-vxs-browser]")
+    const pin = `[data-pin="${props.id}"]`
+    onCleanup(() => {
+      cancelAnimationFrame(frame)
+      // Closing it takes the focused field or button away: the focus goes to the pick's number, which opens it again.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return
+        owner?.querySelector<HTMLElement>(pin)?.focus({ preventScroll: true })
+      })
+    })
   })
   // Typing changes it: the field is only given it once.
   const text = props.text

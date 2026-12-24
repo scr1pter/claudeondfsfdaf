@@ -192,6 +192,32 @@ test("a note is kept as it is typed: sending from the message box takes it along
   await expect.poll(async () => (await native(page)).shown).toBe(true)
 })
 
+test("a message sent while the user has the page, and Vector is still at work, ends picking too", async ({ page }) => {
+  await open(page, { browser: "control" })
+  await button(page, "Take over").click()
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await pickPro(page)
+  await composer(page).click()
+  await page.keyboard.type("later")
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await page.keyboard.press("Enter")
+  await expect(composer(page)).not.toContainText("later")
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
+  await expect(button(page, "Pick an element")).toBeEnabled()
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+})
+
+test("Attach by the keyboard leaves the focus on the pick's number, which opens the note again", async ({ page }) => {
+  await open(page)
+  await pickPro(page)
+  await page.keyboard.type("Once")
+  await note(page).getByRole("button", { name: "Attach" }).press("Enter")
+  await expect(note(page)).toHaveCount(0)
+  await expect(button(page, "Note for pick 1")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(note(page).getByRole("textbox")).toHaveValue("Once")
+})
+
 test("a typed note outlives Done and another device", async ({ page }) => {
   const { prompts } = await open(page)
   await pickPro(page)

@@ -38,6 +38,8 @@ export type StatePatch = {
   actions?: Action[]
   /** Regions the comparison ignores, in window pixels. Patches add to the list. */
   masks?: Mask[]
+  /** The page's words are text again here, so the masks of other tweaks that leave words out are dropped. */
+  allWords?: boolean
 }
 
 export type BoardStates = {
@@ -132,6 +134,7 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     if (patch.storage) state.storage = { ...state.storage, ...patch.storage }
     if (patch.settings) state.settings = merge(state.settings, patch.settings)
     if (patch.actions) state.actions = [...state.actions, ...patch.actions]
+    if (patch.allWords) state.masks = state.masks.filter((mask) => !mask.words)
     if (patch.masks) state.masks = [...state.masks, ...patch.masks]
   }
   apply(def.base)
