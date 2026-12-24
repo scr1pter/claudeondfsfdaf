@@ -297,6 +297,8 @@ const USER_COMMANDS = new Set([
 ])
 export const TAB_TAKEN =
   "The user put another tab in front while this command ran, so Vector stopped it. List the tabs before going on."
+export const USERS_TAB =
+  "The user opened that tab, or was the last to do something in it, so it is theirs to close. Leave it open, or ask them to close it."
 export const PAGE_PRIVATE =
   "The user made this page private, so Vector cannot read, capture or use it. Do not look for a way around that, and open no other tab over it: ask the user to share the page again or to put another tab in front."
 // What the agent may still do while a private page is in front: none of these reads or touches that page. While the
@@ -1594,11 +1596,16 @@ export function ownWindow(window: BrowserWindow, keep: () => boolean) {
   )
 }
 
-async function closeBrowser() {
+// The user opened this page, or did something in it since the agent did.
+const usersPage = (tab: BrowserTab) => tab.users === true || tab.driven === false
+
+async function closeBrowser(sessionEnded = false) {
   const context = currentContext()
-  // The agent closes its own pages; one the user keeps private is theirs to close.
-  if (contextStorage.getStore()?.agent && context.tabs.some((tab) => tab.private))
-    return context.tabs.filter((tab) => !tab.private).forEach((tab) => removeTab(context, tab))
+  // The agent closes its own pages. The user's, and one they keep private, are theirs to close while the session, whose
+  // panel shows them, is there.
+  const kept =
+    contextStorage.getStore()?.agent && !sessionEnded ? (tab: BrowserTab) => tab.private || usersPage(tab) : () => false
+  if (context.tabs.some(kept)) return context.tabs.filter((tab) => !kept(tab)).forEach((tab) => removeTab(context, tab))
   destroyContext(context)
 }
 
@@ -1870,6 +1877,7 @@ export async function switchTab(tabId: string | undefined) {
 export async function closeTab(tabId: string | undefined) {
   const context = currentContext()
   const tab = findTab(tabId)
+  if (contextStorage.getStore()?.agent && usersPage(tab)) throw new Error(USERS_TAB)
   removeTab(context, tab)
   pushAction(`Closed ${tab.id}`)
 }
@@ -2706,14 +2714,8 @@ export async function runBrowserAgent(
   const ended: { end?: () => void } = {}
   const run = async () => {
     started.tab = activeTab(context)
-    // An address of the agent's never takes the place of a page the user opened or was the last to use: what they
-    // typed there would be gone.
-    const beside =
-      agent &&
-      command === "openUrl" &&
-      !!started.tab &&
-      !started.tab.private &&
-      (started.tab.users === true || started.tab.driven === false)
+    // An address of the agent's never takes the place of a page of the user's: what they typed there would be gone.
+    const beside = agent && command === "openUrl" && !!started.tab && !started.tab.private && usersPage(started.tab)
     // A page that is opened gets its own once its tab is there (openUrl), and leaves the one in front as it is.
     const front = command === "openTab" || beside ? undefined : started.tab
     if (user && !input.auto && DRIVING_COMMANDS.has(command)) {
@@ -2920,9 +2922,18 @@ async function runBrowserAgentInContext(
       case "detach":
         detachView(event)
         break
-      case "closeBrowser":
-        await closeBrowser()
-        break
+      case "closeBrowser": {
+        await closeBrowser(input.sessionEnded)
+        const context = currentContext()
+        if (context.tabs.length === 0) break
+        // A close reads nothing: of the tabs that stay it says only whose they are.
+        return {
+          ...stoppedReport(),
+          browserStatus: "running",
+          tabs: tabList(context).map((tab) => ({ ...tab, url: "", title: "The user's tab", by: undefined })),
+          activeTab: context.active,
+        }
+      }
       case "openUrl":
         if (!input.url) throw new Error("The controlled browser needs a URL to open.")
         opened = await openUrl(input.url, input.allowExternal, input.focus)

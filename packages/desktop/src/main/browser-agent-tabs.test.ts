@@ -1489,6 +1489,42 @@ describe("tabs", () => {
     await run({ ...id, command: "closeBrowser" }, event)
   })
 
+  test("the agent's close leaves the tabs the user opened or last used, and closes with the session all of them", async () => {
+    const { event } = panel()
+    const id = { contextId: "ses_leaves" }
+    const compose = "https://mail.example.com/compose"
+    await run({ ...id, command: "attach", bounds: BOUNDS }, event)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/", settle: false })
+    await run({ ...id, command: "openTab", url: compose, allowExternal: true, settle: false }, event)
+    const mail = latest().webContents
+    await run({ ...id, command: "openTab", url: "http://localhost:3000/two", settle: false })
+    // Told as a page that is not the agent's: the report of a close reads nothing of it.
+    const closed = await run({ ...id, command: "closeBrowser" })
+    expect(closed).toMatchObject({ ok: true, url: "", title: "", browserStatus: "running" })
+    expect(JSON.stringify(closed)).not.toContain("mail.example.com")
+    expect(await run({ ...id, command: "listTabs" }, event)).toMatchObject({
+      activeTab: "tab_2",
+      tabs: [{ id: "tab_2", url: compose }],
+    })
+    expect(mail.destroyed).toBe(false)
+    const refused = await run({ ...id, command: "closeTab", tabId: "tab_2" })
+    expect(refused).toMatchObject({ ok: false, error: agent.USERS_TAB })
+    expect(mail.destroyed).toBe(false)
+    // One the user was the last to do something in is as much theirs, until the agent goes on in it.
+    await run({ ...id, command: "openTab", url: "http://localhost:3000/form", settle: false })
+    const form = latest().webContents
+    await Bun.sleep(AUTOMATION_SETTLE_MS + 50)
+    form.emit("input-event", {}, { type: "keyDown" })
+    expect(await run({ ...id, command: "closeTab", tabId: "tab_4" })).toMatchObject({ ok: false })
+    await run({ ...id, command: "scroll", settle: false })
+    expect(await run({ ...id, command: "closeTab", tabId: "tab_4" })).toMatchObject({ ok: true, activeTab: "tab_2" })
+    expect(form.destroyed).toBe(true)
+    // The session is gone, and with it the panel its tabs could be found in.
+    await run({ ...id, command: "closeBrowser", sessionEnded: true })
+    expect(mail.destroyed).toBe(true)
+    expect((await run({ ...id, command: "listTabs" }, event)).tabs).toEqual([])
+  })
+
   test("the browser's own window keeps its page from a panel that starts anew, and closes it when nothing is left to take it", async () => {
     const own = panel()
     const beside = panel()
