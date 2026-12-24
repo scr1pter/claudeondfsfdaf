@@ -62,9 +62,7 @@ async function openEditor(page: Page) {
   await page.route("**/file/write*", (route) =>
     route.fulfill({ json: true, headers: { "access-control-allow-origin": "*" } }),
   )
-  await page.route("**/lsp/**", (route) =>
-    route.fulfill({ json: [], headers: { "access-control-allow-origin": "*" } }),
-  )
+  await page.route("**/lsp/**", (route) => route.fulfill({ json: [], headers: { "access-control-allow-origin": "*" } }))
   await page.addInitScript((projectDirectory) => {
     localStorage.setItem(
       "settings.v3",
