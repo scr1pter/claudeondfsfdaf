@@ -1,6 +1,7 @@
 // What the review sheet and the selective review share: the modal they sit in, their buttons and their one status line.
 import { Dialog } from "@kobalte/core/dialog"
 import { onCleanup, Show, splitProps, type JSX, type ParentProps } from "solid-js"
+import { useLayersAbove } from "@vectordevai/ui/context/dialog"
 import { VxsButton, type VxsButtonProps } from "@vectordevai/ui/signature/recipes/button"
 import { useLanguage } from "@/context/language"
 import { reviewNote } from "./actions"
@@ -10,6 +11,8 @@ import { CloseGlyph } from "./glyphs"
 export function ReviewModal(
   props: ParentProps<{ kind: "sheet" | "dialog"; close: () => void; ref?: (element: HTMLElement) => void }>,
 ) {
+  let panel: HTMLElement | undefined
+  useLayersAbove({ panel: () => panel })
   const before = document.activeElement
   onCleanup(() =>
     // After Kobalte's own focus work, which only knows a trigger.
@@ -25,7 +28,10 @@ export function ReviewModal(
         <Dialog.Overlay data-vxs="scrim" />
         <div class="vxs-rv-frame" data-kind={props.kind}>
           <Dialog.Content
-            ref={(element: HTMLElement) => props.ref?.(element)}
+            ref={(element: HTMLElement) => {
+              panel = element
+              props.ref?.(element)
+            }}
             data-vxs-review={props.kind}
             tabIndex={-1}
             onOpenAutoFocus={(event) => {

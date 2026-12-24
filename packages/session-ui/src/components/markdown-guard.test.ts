@@ -71,6 +71,16 @@ test("texts that may hold up the window are tried out first", () => {
     ),
     `- \`\`\`\n  \`\`\`\n  ${"[a](".repeat(750)}\n`,
     `1. a\n\n    \`\`\`\n   \`\`\`\n   ${"[a](".repeat(750)}\n`,
+    // A link's address whose name goes on over a fence: what comes after is no code.
+    `[a\n\`\`\`\nx]: b\nq [${"``` ".repeat(18)}`,
+    `- [ ] [a\n  \`\`\`\n  x]: b\n  q [${"``` ".repeat(18)}`,
+    `[a\n\`\`\`\nx]: b\nq \\(\\def\\a{x}\\a\\)\n`,
+    // An answer that is being written gets its open formula closed.
+    `$$\n${`${"x^2 ".repeat(450)}\n`.repeat(3)}`,
+    // Cells, arrows and raised signs, and the cells a table adds to its short rows.
+    `$$\n\\begin{CD}\n${Array(46).fill("@|".repeat(40)).join("\n\n")}\n\\end{CD}\n$$\n`,
+    `\\(${"x²".repeat(1_900)}\\)`,
+    `${"|a".repeat(130)}|\n${"|-".repeat(130)}|\n${"a\n".repeat(1_480)}`,
     "<b></p>".repeat(100),
     `<a${" ".repeat(200)}>x</a>`,
     '<p style="filter:blur(90px)">x</p>',

@@ -2,6 +2,7 @@
 import { useIsRouting } from "@solidjs/router"
 import { createEffect, createSignal, onCleanup } from "solid-js"
 import type { FrameContext } from "../../registry/context"
+import { returnFocus } from "../../places/return-focus"
 import { canBack, historyBack, historyPath } from "../../sidebar/top/history"
 
 /** `own` tells the place's own addresses, for a place that has more than one: Close goes back past all of them. */
@@ -44,16 +45,4 @@ export function createClose(ctx: FrameContext, own: (path: string) => boolean = 
       while (canBack() && own(historyPath() ?? "")) historyBack(ctx.trigger)
     },
   }
-}
-
-/** What opened the screen is often gone (it was in a session, which is built again): then the message box takes it. */
-function returnFocus(opener: Element | null) {
-  const started = performance.now()
-  const timer = setInterval(() => {
-    const free = !document.activeElement || document.activeElement === document.body
-    const kept = opener instanceof HTMLElement && opener !== document.body && opener.isConnected
-    const target = kept ? opener : document.querySelector<HTMLElement>('[data-component="prompt-input"]')
-    if (free) target?.focus({ preventScroll: true })
-    if (!free || target || performance.now() - started > 3000) clearInterval(timer)
-  }, 50)
 }

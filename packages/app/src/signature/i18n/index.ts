@@ -15,6 +15,7 @@ import { sessionDialogs } from "./session-dialogs"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { vectorscope } from "./vectorscope"
 import { connections } from "./connections"
 import { plan } from "./plan"
 import { agents } from "./agents"
@@ -64,6 +65,7 @@ export const signature = {
   ...tree,
   ...walkthrough,
   ...cloud,
+  ...vectorscope,
   ...sessionDialogs,
   ...connections,
   ...plan,

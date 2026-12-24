@@ -1,10 +1,12 @@
 // The one route for every place: /place/:id/*rest (app.tsx). Draws the place inside the stage, under the ROUTE header
 // when the place asks for it. An unknown id, or the flag off, goes back to Home, but only once the settings have loaded:
 // before that the flag reads as off, and a place opened by its address or by a reload would be sent away.
+//
+// Escape presses the place's own Close button when nothing in the place took the key first (escape.ts).
 import { VxsRouteHeader, VxsRouteHeaderFrame } from "@vectordevai/ui/signature/recipes/route-header"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { Navigate, useParams } from "@solidjs/router"
-import { Show, type ComponentProps } from "solid-js"
+import { onCleanup, onMount, Show, type ComponentProps } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
@@ -13,6 +15,7 @@ import { useSignature } from "../flag"
 import { useShellSidebar } from "../frame/stores"
 import { LivePill } from "../header/live-popover"
 import { places } from "../registry/load.glob"
+import { onLeftoverEscape } from "./escape"
 
 export function PlaceOutlet() {
   const params = useParams<{ id: string; rest?: string }>()
@@ -22,6 +25,9 @@ export function PlaceOutlet() {
   const platform = usePlatform()
   const sidebar = useShellSidebar()
   const place = () => places.get(params.id)
+  let root: HTMLDivElement | undefined
+
+  onMount(() => onCleanup(onLeftoverEscape(() => root)))
 
   return (
     <Show when={settings.ready()}>
@@ -30,7 +36,7 @@ export function PlaceOutlet() {
           <VxsRouteHeaderFrame.Provider
             value={{ sidebar: sidebar.mode, live: (header) => <LivePill anchor={header} /> }}
           >
-            <div data-vxs-place={def().id}>
+            <div ref={root} data-vxs-place={def().id}>
               <Show when={def().header === "route"}>
                 <VxsRouteHeader
                   title={language.t(def().title)}
