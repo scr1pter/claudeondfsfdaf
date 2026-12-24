@@ -86,6 +86,7 @@ import {
   rememberPaste,
   restorePastes,
   showZdrRefusal,
+  followBox,
   terminalBox,
   type FollowupDraft,
   type ForegroundHold,
@@ -649,11 +650,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   let dictation: DictationHandle | undefined
   let dictationStarting = false
   let voiceDisposed = false
-  const appendTranscript = (text: string) => {
-    const next = appendPromptText(prompt.current(), text)
+  const appendTranscript = (box: ReturnType<typeof prompt.capture>, text: string) => {
+    const next = appendPromptText(box.current(), text)
     if (!next) return
-    prompt.set(next.prompt, next.cursor)
+    box.set(next.prompt, next.cursor)
+    if (voiceDisposed || prompt.capture() !== box) return
     requestAnimationFrame(() => {
+      if (voiceDisposed || prompt.capture() !== box) return
       editorRef?.focus()
       if (editorRef) setCursorPosition(editorRef, next.cursor)
     })
@@ -679,6 +682,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
     if (dictationStarting) return
     dictationStarting = true
+    // The words are for the box they were spoken for, wherever the page is by the time they are read.
+    const spoken = followBox(prompt.capture())
     try {
       const handle = await startDictation({
         hold: () => zdr.holdNow(zdrStarted),
@@ -692,15 +697,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         onFinal: (text) => {
           dictation = undefined
           setRecordingLevel(0)
-          if (!voiceDisposed) appendTranscript(text)
+          appendTranscript(spoken.take(), text)
         },
         onError: (message) => {
           dictation = undefined
           setRecordingLevel(0)
-          if (!voiceDisposed) showToast({ title: "Dictation", description: message })
+          spoken.take()
+          // Also after the page was left: what was said is gone, and nothing else would say so.
+          showToast({ title: "Dictation", description: message })
         },
       })
-      if (voiceDisposed) {
+      // Left before the microphone was on: nothing was said yet.
+      if (voiceDisposed || prompt.capture() !== spoken.box()) {
         handle?.cancel()
         return
       }
@@ -713,9 +721,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
   }
 
+  // The microphone does not go along to another box; what was said until then still comes to its own.
+  createEffect(
+    on(
+      () => prompt.capture(),
+      () => dictation?.stop(),
+      { defer: true },
+    ),
+  )
   onCleanup(() => {
     voiceDisposed = true
-    dictation?.cancel()
+    dictation?.stop()
     dictation = undefined
   })
 
