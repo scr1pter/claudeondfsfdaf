@@ -498,10 +498,14 @@ test("second run: Always allow, Stop on the card, then Settings lists Numbers", 
 
   const settings = await openHands(page)
   await expect(handsStatus(settings)).toHaveText("Ready")
-  const listed = settings.locator(`[data-section="always"] [data-key="${numbers.key}"]`)
+  // Today's page marks the app's line with its key; the new design's page names it.
+  const allowed = handsSection(settings, "always")
+  const listed = allowed
+    .locator(`[data-key="${numbers.key}"]`)
+    .or(allowed.getByRole("listitem").filter({ hasText: "Numbers" }).and(page.locator("[data-vxs-settings]")))
   await expect(listed).toContainText("Numbers")
   await expect(listed).toContainText("From Apple Inc.")
-  await expect(listed.getByRole("button", { name: "Remove", exact: true })).toBeVisible()
+  await expect(listed.getByRole("button", { name: /^Remove( Numbers)?$/ })).toBeVisible()
   expect(await calls(page)).toEqual([{ method: "command", command: "stop" }])
   expect(journey.aborts).toEqual([])
 })

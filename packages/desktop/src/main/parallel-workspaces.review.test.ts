@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import type { ParallelWorkspaceRecord } from "./parallel-workspaces"
@@ -88,6 +88,8 @@ async function commit(path: string, message: string) {
 
 async function repository(files: Record<string, string>, branch = "main") {
   await runGit(["init", "-q", "-b", branch], sourcePath)
+  // Git for Windows writes Windows line ends unless it is told not to.
+  await runGit(["config", "core.autocrlf", "false"], sourcePath)
   await Promise.all(Object.entries(files).map(([file, content]) => writeFile(join(sourcePath, file), content)))
   await commit(sourcePath, "base")
 }
@@ -596,6 +598,50 @@ esac
     await writeFile(join(sourcePath, "server.pem"), `${header}\nreal\n`)
     await writeFile(join(record.isolatedPath, "server.pem"), `${header}\nreal\n`)
     expect(await refusal(record.id)).toContain("private key")
+  })
+
+  test("a file git is told not to look at goes out as the review shows it", async () => {
+    const record = await onFeature(true)
+    const folder = record.isolatedPath
+    await writeFile(join(folder, "ok.ts"), "export const shown = 1\n")
+    await writeFile(join(folder, "first.ts"), "export const kept = 1\n")
+    await commit(folder, "Mine")
+    await runGit(["update-index", "--assume-unchanged", "ok.ts"], folder)
+    await writeFile(join(folder, "ok.ts"), "export const local = 1\n")
+    await runGit(["update-index", "--skip-worktree", "first.ts"], folder)
+    await rm(join(folder, "first.ts"))
+    expect(await refusal(record.id)).toBe("opened")
+    expect((await runGit(["show", `${record.gitBranch}:ok.ts`], remote)).stdout).toBe("export const shown = 1\n")
+    expect((await runGit(["show", `${record.gitBranch}:first.ts`], remote)).stdout).toBe("export const kept = 1\n")
+  })
+
+  test("newer work of others that the agent's merge left out is not undone unseen", async () => {
+    const record = await onFeature(true)
+    const folder = record.isolatedPath
+    await writeFile(join(sourcePath, "others.ts"), "export const others = 1\n")
+    await commit(sourcePath, "From others")
+    await runGit(["push", "-q", "origin", "feature"], sourcePath)
+    await commit(folder, "Mine")
+    await runGit([...identity, "merge", "-q", "--no-edit", "-s", "ours", "feature"], folder)
+    expect(await refusal(record.id)).toContain("others.ts")
+    expect(await branches()).not.toContain(record.gitBranch!)
+  })
+
+  test("a base that was rewritten on GitHub does not block the pull request for good", async () => {
+    const record = await onFeature(true)
+    const folder = record.isolatedPath
+    await writeFile(join(sourcePath, "later.ts"), "export const later = 1\n")
+    await commit(sourcePath, "Later")
+    await runGit(["push", "-q", "origin", "feature"], sourcePath)
+    await commit(folder, "Mine")
+    await runGit([...identity, "rebase", "-q", "feature"], folder)
+    expect(await refusal(record.id)).toBe("opened")
+    await writeFile(join(sourcePath, "later.ts"), "export const later = 2\n")
+    await runGit(["add", "-A"], sourcePath)
+    await runGit([...identity, "commit", "-q", "--amend", "-m", "Later, again"], sourcePath)
+    await runGit(["push", "-q", "--force", "origin", "feature"], sourcePath)
+    await runGit([...identity, "rebase", "-q", "--onto", "feature", "HEAD~1"], folder)
+    expect(await refusal(record.id)).toBe("opened")
   })
 
   test("a commit somebody added to the pull request on GitHub is not undone", async () => {
@@ -1166,6 +1212,17 @@ describe("work nobody has looked at yet", () => {
     expect(await text(join(record.isolatedPath, "a.txt"))).toBe("agent\n")
   })
 
+  test("a stopped agent whose work was never counted cannot leave the list with it", async () => {
+    await repository({ "a.txt": "before\n" })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "a.txt"), "agent\n")
+    patchRecord(record.id, { status: "stopped", changedFilesCount: 0, changedFiles: [] })
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("still has unreviewed changes")
+    expect(await text(join(record.isolatedPath, "a.txt"))).toBe("agent\n")
+    await discardParallelWorkspace(record.id)
+    expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
+  })
+
   test("a file taken out of git but left on the disk is kept", async () => {
     await repository({ "local.env": "example\n" })
     const record = await agent()
@@ -1239,6 +1296,49 @@ describe("a managed copy of a repository the person goes on working in", () => {
     expect(await exists(join(sourcePath, "gone.db"))).toBe(false)
     expect(await exists(join(sourcePath, "old.db"))).toBe(false)
     expect((await text(join(sourcePath, "dev.db"))).slice(0, 1)).toBe("b")
+  })
+
+  test("nothing is deleted or written through a link of the person's", async () => {
+    await repository({ "a.c": "int a;\n" })
+    await mkdir(join(sourcePath, "docs"))
+    await writeFile(join(sourcePath, "docs", "in.txt"), "words\n")
+    const record = await agent()
+    expect(record.isolation).toBe("copy")
+    await mkdir(join(sourcePath, "website"))
+    await rename(join(sourcePath, "docs"), join(sourcePath, "website", "docs"))
+    await symlink(join("website", "docs"), join(sourcePath, "docs"))
+    await rm(join(record.isolatedPath, "docs", "in.txt"))
+    for (const force of [false, true]) {
+      expect((await mergeParallelWorkspace(record.id, force)).status).toBe("failed")
+      expect(await text(join(sourcePath, "website", "docs", "in.txt"))).toBe("words\n")
+    }
+  })
+
+  test("a folder can move and leave a link, and a link can become a folder", async () => {
+    await repository({ "a.c": "int a;\n" })
+    for (const name of ["docs", "real", "junk"]) {
+      await mkdir(join(sourcePath, name))
+      await writeFile(join(sourcePath, name, "in.txt"), `${name}\n`)
+    }
+    await symlink("real", join(sourcePath, "linked"))
+    const record = await agent()
+    expect(record.isolation).toBe("copy")
+    await writeFile(join(sourcePath, "junk", ".DS_Store"), "finder")
+    const folder = record.isolatedPath
+    await mkdir(join(folder, "website"))
+    await rename(join(folder, "docs"), join(folder, "website", "docs"))
+    await symlink(join("website", "docs"), join(folder, "docs"))
+    await rm(join(folder, "linked"))
+    await mkdir(join(folder, "linked"))
+    await writeFile(join(folder, "linked", "in.txt"), "own\n")
+    await rm(join(folder, "junk"), { recursive: true })
+    await writeFile(join(folder, "junk"), "now a file\n")
+    expect((await mergeParallelWorkspace(record.id, true)).error).toBeUndefined()
+    expect(await text(join(sourcePath, "docs", "in.txt"))).toBe("docs\n")
+    expect((await lstat(join(sourcePath, "docs"))).isSymbolicLink()).toBe(true)
+    expect(await text(join(sourcePath, "linked", "in.txt"))).toBe("own\n")
+    expect(await text(join(sourcePath, "real", "in.txt"))).toBe("real\n")
+    expect(await text(join(sourcePath, "junk"))).toBe("now a file\n")
   })
 
   test("folders, files and links can take each other's place", async () => {

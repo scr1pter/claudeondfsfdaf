@@ -1478,7 +1478,7 @@ async function fallbackDiff(record: ParallelWorkspaceRecord, named?: Set<string>
 
   for (const file of allFiles) {
     const baseline = record.baselineHashes[file] ?? "missing"
-    const after = join(record.isolatedPath, file)
+    const after = await inside(record.isolatedPath, file)
     if (baseline === (await entryHash(after))) continue
     if (baseline === "missing" && links[file] !== undefined && links[file] === sourceLinks[file]) continue
     if (baseline === "missing" && links[file] === undefined && (await sameLargeFile(record, file))) continue
@@ -1487,7 +1487,14 @@ async function fallbackDiff(record: ParallelWorkspaceRecord, named?: Set<string>
     // The repository's file is what a merge replaces. It is the baseline too, unless the person changed it since,
     // which the merge then reports as a conflict.
     blocks.push(
-      await fileBlock({ file, kind: "vector", before: join(record.sourcePath, file), after, budget, git: runGit }),
+      await fileBlock({
+        file,
+        kind: "vector",
+        before: await inside(record.sourcePath, file),
+        after,
+        budget,
+        git: runGit,
+      }),
     )
   }
 
@@ -1506,8 +1513,18 @@ async function snapshot(folder: string) {
   return small
 }
 
+// Where a file is, or nothing when a folder above it is a link: what is there then belongs to another place.
+async function inside(root: string, file: string) {
+  const parts = file.split("/").slice(0, -1)
+  const above = await Promise.all(
+    parts.map((_, index) => lstat(join(root, ...parts.slice(0, index + 1))).catch(() => undefined)),
+  )
+  return above.some((info) => info?.isSymbolicLink()) ? undefined : join(root, file)
+}
+
 // What a file or link holds. A link is compared by where it leads, never by what is there.
-async function entryHash(path: string) {
+async function entryHash(path: string | undefined) {
+  if (!path) return "missing"
   const info = await lstat(path).catch(() => undefined)
   if (info?.isSymbolicLink()) return `link:${await readlink(path).catch(() => "")}`
   if (!info?.isFile()) return "missing"
@@ -1528,7 +1545,10 @@ const readFiles = new Map<string, { key: string; hash: string }>()
 async function sameLargeFile(record: ParallelWorkspaceRecord, file: string) {
   const info = await lstat(join(record.isolatedPath, file)).catch(() => undefined)
   if (!info?.isFile() || info.size <= SNAPSHOT_FILE_BYTES) return false
-  return (await entryHash(join(record.isolatedPath, file))) === (await entryHash(join(record.sourcePath, file)))
+  return (
+    (await entryHash(await inside(record.isolatedPath, file))) ===
+    (await entryHash(await inside(record.sourcePath, file)))
+  )
 }
 
 // Vector's own coordination files live inside the workspace because the engine
@@ -3165,9 +3185,7 @@ async function createCheckpoint(record: ParallelWorkspaceRecord) {
     // map is kept for conflict detection but it is not a backup — it was the
     // whole of the "checkpoint" before, which meant a copy-mode merge could
     // delete untracked work irrecoverably.
-    await Promise.all(
-      (record.changedFiles ?? []).map((file) => backupBeforeOverwrite(checkpointPath, record.sourcePath, file)),
-    )
+    await Promise.all((record.changedFiles ?? []).map((file) => backup(checkpointPath, record.sourcePath, file)))
     await writeFile(
       join(checkpointDir, "baseline-hashes.json"),
       JSON.stringify(record.baselineHashes ?? {}, null, 2),
@@ -3262,6 +3280,11 @@ const MERGE_FILES = "merge-files.json"
 // Writing a patch can run the repository's own filters, which may fetch large files.
 const WRITE_MILLISECONDS = 5 * 60_000
 
+async function backup(statePath: string, sourcePath: string, file: string) {
+  // Of a folder that gives way to a file, each file is on the list itself. Saving both at once gets in its own way.
+  if (await isEntry(sourcePath, file)) await backupBeforeOverwrite(statePath, sourcePath, file)
+}
+
 // Called just before a merge's first write into the source, with every file the merge may write. Their current
 // contents go into the checkpoint first, because each write deletes or overwrites a file in the user's real project:
 // for a non-git project nothing else could restore it. The files are named in the checkpoint, which is recorded with
@@ -3274,7 +3297,7 @@ async function recordMergeStarted(
   files: string[],
   indexed: string[] = [],
 ) {
-  await Promise.all(files.map((file) => backupBeforeOverwrite(checkpointPath, record.sourcePath, file)))
+  await Promise.all(files.map((file) => backup(checkpointPath, record.sourcePath, file)))
   await writeFile(join(dirname(checkpointPath), MERGE_FILES), JSON.stringify({ files, indexed }), "utf8")
   updateRecord(record.id, (current) => ({
     ...current,
@@ -3327,7 +3350,9 @@ async function undoUnfinishedMerge(id: string, careful = false) {
       input: staged.map((file) => `${file}\0`).join(""),
     })
   if (stuck.length)
-    throw new Error(`files that are not from this merge are now where ${stuck.slice(0, 8).join(", ")} belongs`)
+    throw new Error(
+      `files that are not from this merge are now where ${stuck.slice(0, 8).join(", ")} belongs. Move them away, then try again`,
+    )
   const one = restored.length === 1
   const detail = manifest
     ? `Vector undid an unfinished merge into ${record.sourcePath}, putting ${restored.length} file${one ? "" : "s"} back as ${one ? "it was" : "they were"} before it began.${restored.length ? ` What ${one ? "it" : "they"} held instead is in ${join(checkpoint, "rolled-back")}.` : ""}`
@@ -3350,7 +3375,8 @@ async function stillFromMerge(record: ParallelWorkspaceRecord, files: string[]) 
     files.map(
       async (file) =>
         open.has(file) &&
-        (await entryHash(join(record.sourcePath, file))) === (await entryHash(join(record.isolatedPath, file))),
+        (await entryHash(await inside(record.sourcePath, file))) ===
+          (await entryHash(await inside(record.isolatedPath, file))),
     ),
   )
   return files.filter((_, index) => same[index])
@@ -3359,13 +3385,15 @@ async function stillFromMerge(record: ParallelWorkspaceRecord, files: string[]) 
 // Puts files back as the merge found them: the copy the merge saved, or no file when there was none. Returns those that
 // had to change, and those another file stands in the way of. All are taken away before any comes back, because a folder may stand where a file was.
 async function restoreBeforeMerge(sourcePath: string, checkpoint: string, files: string[]) {
-  const saved = (file: string) => join(checkpoint, "overwritten", file)
+  const saved = (file: string) => inside(join(checkpoint, "overwritten"), file)
   const found = await Promise.all(
     files.map(async (file) => {
-      const existed = Boolean(await lstat(saved(file)).catch(() => undefined))
-      const present = await lstat(join(sourcePath, file)).catch(() => undefined)
+      const kept = await saved(file)
+      const place = await inside(sourcePath, file)
+      const existed = Boolean(kept && (await lstat(kept).catch(() => undefined)))
+      const present = place && (await lstat(place).catch(() => undefined))
       const same = existed
-        ? present && (await entryHash(saved(file))) === (await entryHash(join(sourcePath, file)))
+        ? present && (await entryHash(await saved(file))) === (await entryHash(await inside(sourcePath, file)))
         : !present
       return { file, existed, same }
     }),
@@ -3374,8 +3402,9 @@ async function restoreBeforeMerge(sourcePath: string, checkpoint: string, files:
   const stuck = new Set<string>()
   for (const { file } of changed.toSorted((a, b) => b.file.length - a.file.length)) {
     // backupBeforeOverwrite keeps its copy in `overwritten/` beside the path it is given.
-    await backupBeforeOverwrite(join(checkpoint, "rolled-back", "state"), sourcePath, file)
-    const target = join(sourcePath, file)
+    await backup(join(checkpoint, "rolled-back", "state"), sourcePath, file)
+    const target = await inside(sourcePath, file)
+    if (!target) continue
     const info = await lstat(target).catch(() => undefined)
     // A folder in a file's place goes only when nothing but the merge's own files was in it.
     if (info?.isDirectory()) await removeEmptyFolder(target).catch(() => stuck.add(file))
@@ -3383,7 +3412,11 @@ async function restoreBeforeMerge(sourcePath: string, checkpoint: string, files:
   }
   for (const { file } of changed.filter((item) => item.existed && !stuck.has(item.file))) {
     await mkdir(dirname(join(sourcePath, file)), { recursive: true })
-    await cp(saved(file), join(sourcePath, file), { recursive: true, force: true, verbatimSymlinks: true })
+    await cp(join(checkpoint, "overwritten", file), join(sourcePath, file), {
+      recursive: true,
+      force: true,
+      verbatimSymlinks: true,
+    })
   }
   return { restored: changed.map((item) => item.file).filter((file) => !stuck.has(file)), stuck: [...stuck] }
 }
@@ -3464,25 +3497,49 @@ function newFiles(record: ParallelWorkspaceRecord, untracked: string[]) {
 
 // So that a file can take the place of a folder, or a folder that of a file.
 async function deletedFirst(folder: string, files: string[]) {
-  const present = await Promise.all(files.map((file) => isEntry(join(folder, file))))
+  const present = await Promise.all(files.map((file) => isEntry(folder, file)))
   return [...files.filter((_, index) => !present[index]), ...files.filter((_, index) => present[index])]
 }
 
 // Whether a file or link is there. A folder in its place means that the file itself is gone.
-async function isEntry(path: string) {
-  const info = await lstat(path).catch(() => undefined)
+async function isEntry(root: string, file: string) {
+  const path = await inside(root, file)
+  const info = path && (await lstat(path).catch(() => undefined))
   return Boolean(info && !info.isDirectory())
 }
 
 // A folder that stands there instead has files of its own, which nobody asked to delete.
-async function removeEntry(path: string) {
-  if (await isEntry(path)) await rm(path, { force: true })
+async function removeEntry(root: string, file: string) {
+  if (await isEntry(root, file)) await rm(join(root, file), { force: true })
 }
+
+// Neither may a merge write or delete through a link of the person's, unless the agent's work takes that link away.
+async function requireNoLinks(record: ParallelWorkspaceRecord, files: string[]) {
+  const named = new Set(files)
+  for (const file of files) {
+    const parts = file.split("/")
+    for (const [index] of parts.slice(1).entries()) {
+      const folder = parts.slice(0, index + 1).join("/")
+      const info = await lstat(join(record.sourcePath, folder)).catch(() => undefined)
+      if (!info) break
+      if (!info.isSymbolicLink()) continue
+      if (named.has(folder) && !(await isEntry(record.isolatedPath, folder))) break
+      throw new MergeConflict(
+        `Merge conflict detected in ${file}. In your repository ${folder} is a link to another folder now, and the merge would change files there.`,
+      )
+    }
+  }
+}
+
+// Files that systems leave in folders by themselves. Nobody misses them.
+const SYSTEM_FILES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"])
 
 // Fails when any file is left in the folder.
 async function removeEmptyFolder(path: string): Promise<void> {
-  for (const inner of await readdir(path, { withFileTypes: true }))
-    if (inner.isDirectory()) await removeEmptyFolder(join(path, inner.name))
+  const inner = await readdir(path, { withFileTypes: true })
+  for (const item of inner) if (item.isDirectory()) await removeEmptyFolder(join(path, item.name))
+  if (inner.every((item) => item.isDirectory() || SYSTEM_FILES.has(item.name)))
+    for (const item of inner) await rm(join(path, item.name), { force: true, recursive: true })
   await rmdir(path)
 }
 
@@ -3497,14 +3554,15 @@ async function copyEntry(from: string, to: string) {
 }
 
 async function mergeCopy(record: ParallelWorkspaceRecord, force: boolean, checkpointPath: string) {
+  await requireNoLinks(record, record.changedFiles)
   const conflicts: string[] = []
   for (const file of record.changedFiles) {
-    const sourceHash = await entryHash(join(record.sourcePath, file))
+    const sourceHash = await entryHash(await inside(record.sourcePath, file))
     const baselineHash = record.baselineHashes?.[file] ?? "missing"
     // A source file that already holds this workspace's version loses nothing when it is copied again. That is the
     // case for every file a merge Vector stopped part-way through had already copied.
     if (sourceHash === baselineHash) continue
-    if (sourceHash !== (await entryHash(join(record.isolatedPath, file)))) conflicts.push(file)
+    if (sourceHash !== (await entryHash(await inside(record.isolatedPath, file)))) conflicts.push(file)
   }
   if (conflicts.length && !force) {
     throw new MergeConflict(
@@ -3515,8 +3573,8 @@ async function mergeCopy(record: ParallelWorkspaceRecord, force: boolean, checkp
   for (const file of await deletedFirst(record.isolatedPath, record.changedFiles)) {
     const from = join(record.isolatedPath, file)
     const to = join(record.sourcePath, file)
-    if (!(await isEntry(from))) {
-      await removeEntry(to)
+    if (!(await isEntry(record.isolatedPath, file))) {
+      await removeEntry(record.sourcePath, file)
       continue
     }
     await copyEntry(from, to)
@@ -3612,7 +3670,7 @@ async function workState(record: ParallelWorkspaceRecord) {
   if (record.isolation === "git-worktree") return work.diff
   const files = [...new Set([...record.changedFiles, ...work.changedFiles])].toSorted()
   return JSON.stringify(
-    await Promise.all(files.map(async (file) => [file, await entryHash(join(record.isolatedPath, file))])),
+    await Promise.all(files.map(async (file) => [file, await entryHash(await inside(record.isolatedPath, file))])),
   )
 }
 
@@ -3673,7 +3731,7 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
   for (const file of candidates) {
     const from = join(record.isolatedPath, file)
     const info = await lstat(from).catch(() => undefined)
-    if (!info || (await entryHash(from)) === (await entryHash(join(record.sourcePath, file)))) continue
+    if (!info || (await entryHash(from)) === (await entryHash(await inside(record.sourcePath, file)))) continue
     const copied =
       info.size <= room.left &&
       (await copyEntry(from, join(dirname(checkpointPath), "left-behind", file)).then(
@@ -3724,7 +3782,7 @@ async function requireBranch(record: ParallelWorkspaceRecord, expected?: Expecte
   const agreed = expected?.branch ?? record.sourceBranch
   if (agreed === undefined || !(await gitRoot(record.sourcePath))) return
   const current = (await checkedOutBranch(record.sourcePath)) ?? ""
-  if (current === agreed) return
+  if (current === agreed) return void askedBranches.delete(record.id)
   if (expected?.branch === undefined && askedBranches.get(record.id) === current) return
   askedBranches.set(record.id, current)
   throw new Error(
@@ -4038,6 +4096,16 @@ async function reviewedTree(record: ParallelWorkspaceRecord, commit: string) {
     )
     await git(["update-index", "--force-remove", "-z", "--stdin"], out)
     await git(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], rest)
+    // Of a file git was told not to look at, the review shows what the index holds, whatever is on the disk.
+    const listed = await runGit(["ls-files", "-v", "-z"], record.isolatedPath)
+    const flagged = new Set(listed.stdout.split("\0").flatMap((line) => (/^[a-zS] /.test(line) ? [line.slice(2)] : [])))
+    const held = record.changedFiles.filter((file) => flagged.has(file))
+    if (held.length) {
+      const entries = (await runGit(["ls-files", "-s", "-z"], record.isolatedPath)).stdout
+        .split("\0")
+        .filter((line) => held.includes(line.slice(line.indexOf("\t") + 1)))
+      await git(["update-index", "-z", "--index-info"], entries.map((line) => `${line}\0`).join(""))
+    }
     return (await git(["write-tree"])).stdout.trim()
   } finally {
     await rm(folder, { recursive: true, force: true })
@@ -4156,10 +4224,11 @@ async function mergeSelectedCopyChanges(
   const changed = new Set(refreshed.changedFiles)
   const files = Array.from(new Set(selection.files ?? [])).filter((file) => changed.has(file))
   if (!files.length) throw new Error("Select at least one changed file before merging.")
+  await requireNoLinks(record, files)
 
   const conflicts: string[] = []
   for (const file of files) {
-    const sourceHash = await entryHash(join(record.sourcePath, file))
+    const sourceHash = await entryHash(await inside(record.sourcePath, file))
     const baselineHash = record.baselineHashes?.[file] ?? "missing"
     if (sourceHash !== baselineHash) conflicts.push(file)
   }
@@ -4172,8 +4241,8 @@ async function mergeSelectedCopyChanges(
   for (const file of await deletedFirst(record.isolatedPath, files)) {
     const from = join(record.isolatedPath, file)
     const to = join(record.sourcePath, file)
-    if (!(await isEntry(from))) {
-      await removeEntry(to)
+    if (!(await isEntry(record.isolatedPath, file))) {
+      await removeEntry(record.sourcePath, file)
       nextBaseline[file] = "missing"
       continue
     }
@@ -4307,8 +4376,10 @@ export async function removeParallelWorkspaceRecord(id: string) {
     record.mergeState === "none" &&
     !inRepositoryItself(record) &&
     !sharing(record).length &&
-    // What a group's last member holds is everyone's, and its own list of files may be older than their work.
-    (record.teamId ? await refreshParallelWorkspace(id) : record).changedFilesCount > 0
+    // The count is as old as the last look: a stopped agent has perhaps never had one, and what a group's last member
+    // holds is everyone's.
+    Boolean(await stat(record.isolatedPath).catch(() => undefined)) &&
+    (await refreshParallelWorkspace(id)).changedFilesCount > 0
   ) {
     throw new Error("This workspace still has unreviewed changes. Merge or discard it first.")
   }

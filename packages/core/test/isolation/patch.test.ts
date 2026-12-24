@@ -27,7 +27,8 @@ describe("textHunks", () => {
     const file = path.join(root, "file.txt")
     await Bun.write(file, before)
     const patch = ["--- a/file.txt", "+++ b/file.txt", ...textHunks(before, after), ""].join("\n")
-    const git = Bun.spawnSync(["git", "apply", "--unidiff-zero", "-"], {
+    // Git for Windows writes Windows line ends unless it is told not to.
+    const git = Bun.spawnSync(["git", "-c", "core.autocrlf=false", "apply", "--unidiff-zero", "-"], {
       cwd: root,
       stdin: Buffer.from(patch),
       env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(root) },

@@ -105,9 +105,9 @@ test("company-locked controls are disabled with the label, company rules are rea
   })
   const isNew = await signature(page)
   const working = handsSection(settings, "working")
-  await expect(working.getByRole("radio", { name: "Alongside me" })).toBeDisabled()
-  await expect(working.getByRole("radio", { name: "Take the screen" })).toBeDisabled()
-  await expect(working.getByRole("radio", { name: "Take the screen" })).toBeChecked()
+  await expect(choice(working, "Alongside me")).toBeDisabled()
+  await expect(choice(working, "Take the screen")).toBeDisabled()
+  await expectChosen(choice(working, "Take the screen"))
   const keepAwake = working.getByRole("switch", { name: "Keep the screen awake while it works" })
   await expect(keepAwake).toBeDisabled()
   await expect(keepAwake).not.toBeChecked()
@@ -149,12 +149,12 @@ test("a mode or mouse choice main does not keep, or fails to save, leaves the sa
 }) => {
   const settings = await openFixture(page, enabled)
   const working = handsSection(settings, "working")
-  const alongside = working.getByRole("radio", { name: "Alongside me" })
-  const screen = working.getByRole("radio", { name: "Take the screen" })
-  const ask = working.getByRole("radio", { name: "Ask me first" })
-  const take = working.getByRole("radio", { name: "Just take it" })
-  await expect(screen).toBeChecked()
-  await expect(ask).toBeChecked()
+  const alongside = choice(working, "Alongside me")
+  const screen = choice(working, "Take the screen")
+  const ask = choice(working, "Ask me first")
+  const take = choice(working, "Just take it")
+  await expectChosen(screen)
+  await expectChosen(ask)
 
   // Main keeps Take the screen where the helper cannot work in the background (D6b.5).
   await page.evaluate(() => {
@@ -163,8 +163,8 @@ test("a mode or mouse choice main does not keep, or fails to save, leaves the sa
     control.setPrefs = () => control.prefs()
   })
   await alongside.click()
-  await expect(screen).toBeChecked()
-  await expect(alongside).not.toBeChecked()
+  await expectChosen(screen)
+  await expectChosen(alongside, false)
 
   // A rejected save publishes no settings; the clicked radio must still give way to the saved one.
   await page.evaluate(() => {
@@ -174,11 +174,11 @@ test("a mode or mouse choice main does not keep, or fails to save, leaves the sa
   })
   await take.click()
   await expect(settings.getByRole("alert")).toHaveText(`Could not save ${Hands.NAME} settings. Try again.`)
-  await expect(ask).toBeChecked()
-  await expect(take).not.toBeChecked()
+  await expectChosen(ask)
+  await expectChosen(take, false)
   await alongside.click()
-  await expect(screen).toBeChecked()
-  await expect(alongside).not.toBeChecked()
+  await expectChosen(screen)
+  await expectChosen(alongside, false)
 })
 
 test("Delete all screenshots asks first; Cancel deletes nothing and Delete deletes once", async ({ page }) => {
@@ -188,7 +188,7 @@ test("Delete all screenshots asks first; Cancel deletes nothing and Delete delet
     name: "Delete all screenshots?",
   })
   await screenshots.getByRole("button", { name: "Delete all screenshots", exact: true }).click()
-  await expect(confirm).toContainText("This can't be undone.")
+  await expect(confirm).toContainText(/This can['’]t be undone\./)
   await confirm.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(confirm).toHaveCount(0)
   expect(await calls(page)).toEqual([])
@@ -278,7 +278,8 @@ test("turning Use on opens onboarding in place of Settings without enabling; tur
   // Onboarding replaces the Settings dialog (D6b.4); only its Finish turns Hands on. The new design's Settings is a
   // page, not a dialog: it stays under onboarding, and its switch stays off.
   await expect(page.locator(".settings-v2-workspace")).toHaveCount(0)
-  if (await signature(page)) await expect(use).not.toBeChecked()
+  const under = settings.getByRole("switch", { name: `Use ${Hands.NAME}`, includeHidden: true })
+  if (await signature(page)) await expect(under).not.toBeChecked()
   if (!(await signature(page))) await expect(settings).toHaveCount(0)
   expect((await calls(page)).filter((call) => call.method === "setPrefs")).toEqual([])
 })
@@ -355,6 +356,7 @@ test("an Escape stop shortcut is recorded on Windows without closing Settings", 
   ])
   // Windows has no macOS mode or pointer choices.
   await expect(settings.getByRole("radio")).toHaveCount(0)
+  await expect(settings.locator('[data-vxs-settings="segmented"]')).toHaveCount(0)
 })
 
 /** An app's line in a list: today's page marks it with the app's key, the new design's page names it. */
@@ -362,6 +364,16 @@ function app(list: Locator, key: string, name: string) {
   return list
     .locator(`[data-key="${key}"]`)
     .or(list.locator('[data-vxs-settings="card-row"]').filter({ has: list.page().getByText(name, { exact: true }) }))
+}
+
+/** One choice of two: a radio on today's page, a pressed button on the new design's. */
+function choice(section: Locator, name: string) {
+  return section.getByRole("radio", { name }).or(section.getByRole("button", { name, exact: true }))
+}
+
+async function expectChosen(option: Locator, chosen = true) {
+  if (await signature(option.page())) return expect(option).toHaveAttribute("aria-pressed", String(chosen))
+  await expect(option).toBeChecked({ checked: chosen })
 }
 
 /** The stop shortcut's line. */

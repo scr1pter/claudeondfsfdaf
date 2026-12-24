@@ -365,7 +365,10 @@ async function publishAgentWork(input: Opening & { cwd: string; into: AgentWork 
     )
 
   const included = (await git(["rev-parse", "--verify", "--quiet", publishedBaseRef(input.into.from)])).stdout.trim()
-  if (existing && included && (await git(["merge-base", "--is-ancestor", included, "HEAD"])).failed)
+  const has = async (commit: string, inside: string) =>
+    !(await git(["merge-base", "--is-ancestor", commit, inside])).failed
+  // Not when the base was rewritten on GitHub since: then that work is no longer in it.
+  if (existing && included && (await has(included, target)) && !(await has(included, "HEAD")))
     return stop(
       `This pull request already includes newer work from ${base} than the agent's folder does now, and pushing would undo that work. Nothing was pushed. Have the agent merge ${base} first.`,
     )
@@ -373,6 +376,20 @@ async function publishAgentWork(input: Opening & { cwd: string; into: AgentWork 
   const tree = await input.into.tree()
   // The newest commit of the branch on GitHub that the work already includes.
   const shared = (await git(["merge-base", target, "HEAD"])).stdout.trim() || input.into.commit
+  // The review shows the work against where the agent began, so what others did since and this work lacks is not in it.
+  const names = async (to: string) => {
+    const changed = await git(["diff", "--name-only", "--no-renames", "-z", input.into!.commit, to])
+    return changed.failed ? undefined : changed.stdout.split("\0").filter(Boolean)
+  }
+  if (shared !== input.into.commit && (await has(input.into.commit, shared))) {
+    const [theirs, reviewed] = await Promise.all([names(shared), names(tree)])
+    if (!theirs || !reviewed) return stop(unread)
+    const undone = theirs.filter((file) => !reviewed.includes(file))
+    if (undone.length)
+      return stop(
+        `This work leaves out newer changes that are in ${base} on GitHub, and a pull request would undo them: ${undone.slice(0, 8).join(", ")}${undone.length > 8 ? `, and ${undone.length - 8} more` : ""}. Nothing was pushed. Have the agent take those files from ${base}, then open the pull request again.`,
+      )
+  }
   const outdated = existing ? (await git(["merge-base", "--is-ancestor", shared, existing])).failed : false
   const parents = existing ? [existing, ...(outdated ? [shared] : [])] : [shared]
   const secret = await newSecrets(input.cwd, { parent: parents[0]!, tree, target, heads })

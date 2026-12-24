@@ -1365,9 +1365,7 @@ export default function NewLayout(props: ParentProps) {
     (last) => {
       const id = parallelWorkspaceIDFromRoute()
       if (!id) return undefined
-      return (
-        parallelRecords().find((record) => record.id === id) ?? (signature() && last?.id === id ? last : undefined)
-      )
+      return parallelRecords().find((record) => record.id === id) ?? (signature() && last?.id === id ? last : undefined)
     },
   )
   const activeTaskScope = (): TaskScope => {
@@ -1667,7 +1665,10 @@ export default function NewLayout(props: ParentProps) {
       "session_status",
       produce((draft) => {
         Object.keys(draft)
-          .filter((id) => !statuses[id] && !newer(id) && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath))
+          .filter(
+            (id) =>
+              !statuses[id] && !newer(id) && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath),
+          )
           .forEach((id) => delete draft[id])
         Object.assign(draft, Object.fromEntries(Object.entries(statuses).filter(([id]) => !newer(id))))
       }),
@@ -4739,10 +4740,11 @@ export default function NewLayout(props: ParentProps) {
         setSwarmSelectedID(undefined)
       },
       refresh: async (id) => {
-        await Promise.all([
+        const [read] = await Promise.all([
           refreshParallelWorkspace(id),
           readAgentSessions(parallelRecords().find((record) => record.id === id)),
         ])
+        return read
       },
       stop: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
@@ -4772,11 +4774,13 @@ export default function NewLayout(props: ParentProps) {
       branch: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
         if (!record) return undefined
-        return serverSDK()
-          .createClient({ directory: record.sourcePath, throwOnError: true })
-          // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
-          .vcs.branches()
-          .then((result) => result.data?.current || undefined)
+        return (
+          serverSDK()
+            .createClient({ directory: record.sourcePath, throwOnError: true })
+            // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
+            .vcs.branches()
+            .then((result) => result.data?.current || undefined)
+        )
       },
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)

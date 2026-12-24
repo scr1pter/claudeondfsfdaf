@@ -26,12 +26,15 @@ export async function fileBlock(input: {
   file: string
   kind: "git" | "vector"
   before?: string
-  after: string
+  after?: string
   budget: { left: number }
   git: Git
 }) {
   const file = /[\p{Cc}"]/u.test(input.file) ? JSON.stringify(input.file).slice(1, -1) : input.file
-  const [before, after] = await Promise.all([input.before ? readSide(input.before) : undefined, readSide(input.after)])
+  const [before, after] = await Promise.all([
+    input.before ? readSide(input.before) : undefined,
+    input.after ? readSide(input.after) : undefined,
+  ])
   const from = before ? `a/${file}` : "/dev/null"
   const to = after ? `b/${file}` : "/dev/null"
   const header = [
@@ -64,9 +67,9 @@ export async function fileBlock(input: {
         "--no-color",
         "--",
         input.before!,
-        input.after,
+        input.after!,
       ]
-      const shown = await input.git(args, dirname(input.after), { allowFailure: true }).catch(() => ({ stdout: "" }))
+      const shown = await input.git(args, dirname(input.after!), { allowFailure: true }).catch(() => ({ stdout: "" }))
       const start = shown.stdout.indexOf("\n@@ ")
       if (start >= 0)
         return shown.stdout
