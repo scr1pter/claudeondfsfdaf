@@ -5336,10 +5336,15 @@ const layer = Layer.effect(
           : cmd.source === "mcp"
             ? ("mcp" as const)
             : undefined
-      const templateParts = (yield* resolvePromptParts(template)).map((part) =>
+      // Only the files and agents that the template and the typed arguments name are attached. A snippet prints other
+      // people's words too, a commit message or a pull request, so an @name in its output stays text. What stands for
+      // the output here is no space, so a name the output completes is not cut short to another one.
+      const named = yield* resolvePromptParts(prepared.render(prepared.shellCommands.map(() => "\uFFFC")))
+      const templateParts = named.map((part) =>
         part.type === "text"
           ? {
               ...part,
+              text: template,
               metadata: {
                 ...part.metadata,
                 [SessionMemory.COMMAND]: {

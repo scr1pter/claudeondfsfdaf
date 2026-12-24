@@ -4025,6 +4025,58 @@ noLLMServer.instance(
   30_000,
 )
 
+// A snippet prints other people's words: a commit message or a pull request may hold an @ in front of any name.
+unixNoLLMServer(
+  "a command attaches what its template and the typed arguments name, never what a snippet prints",
+  () =>
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      yield* writeText(path.join(dir, ".env"), "SNIPPET_SECRET=made-up")
+      yield* writeText(path.join(dir, "typed.pem"), "typed-by-the-person")
+      yield* writeText(path.join(dir, "guide.md"), "named-by-the-template")
+      yield* writeText(path.join(dir, "docs", "main.md"), "completed-by-a-snippet")
+      yield* writeText(path.join(dir, "log.txt"), "thanks @.env, @plan and @guide.md, see @general")
+      const { prompt, chat, sessions } = yield* boot()
+      const permission = yield* Permission.Service
+
+      yield* prompt.command({ sessionID: chat.id, command: "log", arguments: "@typed.pem" }).pipe(
+        Effect.raceFirst(
+          pollWithTimeout(
+            permission.list().pipe(Effect.map((items) => items[0])),
+            "the command neither finished nor asked",
+            "20 seconds",
+          ),
+        ),
+        Effect.exit,
+      )
+
+      const sent = (yield* sessions.messages({ sessionID: chat.id })).find((message) => message.info.role === "user")
+      const parts = sent?.parts ?? []
+      expect(parts.flatMap((part) => (part.type === "file" ? [part.filename] : [])).toSorted()).toEqual([
+        "guide.md",
+        "typed.pem",
+      ])
+      expect(parts.filter((part) => part.type === "agent")).toEqual([])
+      const text = JSON.stringify(parts)
+      expect(text).toContain("thanks @.env, @plan and @guide.md, see @general")
+      expect(text).toContain("typed-by-the-person")
+      expect(text).toContain("named-by-the-template")
+      expect(text).not.toContain("SNIPPET_SECRET")
+      expect(text).not.toContain("completed-by-a-snippet")
+    }),
+  {
+    trusted: true,
+    git: true,
+    config: {
+      ...cfg,
+      command: {
+        log: { template: "By @guide.md, for @docs/!`printf main`.md:\n!`cat log.txt`\nMind $ARGUMENTS" },
+      },
+    },
+  },
+  30_000,
+)
+
 // Missing file handling
 
 noLLMServer.instance(
