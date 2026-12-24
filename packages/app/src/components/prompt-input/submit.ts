@@ -1308,11 +1308,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         count: left,
       }),
       actions: [
-        // The session this Stop was for, never whichever one is open when the button is clicked. Its queue is already
-        // paused and its todos cleared by the Stop above.
+        // The session this Stop was for, never whichever one is open when the button is clicked. Its todos were
+        // cleared by the Stop above; a message can wait or its queue go on again since.
         {
           label: language.t("prompt.toast.helpersLeft.stopAll"),
-          onClick: () => fromNotice(() => void stopAll(target), MESSAGE_BOX),
+          onClick: () =>
+            fromNotice(() => {
+              stopWaits(sessionID)
+              void stopAll(target)
+            }, MESSAGE_BOX),
         },
         {
           label: language.t("prompt.toast.helpersLeft.showTasks"),

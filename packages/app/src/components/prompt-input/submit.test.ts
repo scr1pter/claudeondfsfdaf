@@ -4994,8 +4994,12 @@ describe("the abort scope", () => {
     const stopAll = toasts.at(-1)?.actions?.[0]?.onClick as () => void
     stops.length = 0
     params = { id: "session-2" }
+    // A message sent since that Stop, and one in the conversation now open, may still wait to go out.
+    const { stopSignal } = await import("@/utils/stop-signal")
+    const waits = [stopSignal("session-1"), stopSignal("session-2")]
     stopAll()
     await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(waits.map((wait) => wait.aborted)).toEqual([true, false])
     expect(stops).toEqual([
       {
         route: "experimental.session.stop",
