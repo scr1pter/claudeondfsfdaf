@@ -290,7 +290,7 @@ function EndedRow() {
 }
 
 function Summary(props: { sessionID: string; group: RunGroup; lanes: number }) {
-  const run = useResearchRun({ sessionID: () => props.sessionID, runID: () => props.group.runID })
+  const run = useResearchRun({ sessionID: () => props.sessionID, runID: () => props.group.runID, only: true })
   const detail = () => {
     const found = run.detail()
     if (!found) return count(props.lanes, "researcher")

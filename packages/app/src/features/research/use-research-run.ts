@@ -13,7 +13,12 @@ export type ResearchDetail = NonNullable<Awaited<ReturnType<typeof get>>["data"]
  * One session's research runs and the run a Sources pane shows: the newest, or the one `runID` names. The run is read
  * again when it changes. Both looks of the pane use it.
  */
-export function useResearchRun(input: { sessionID: () => string; runID: () => string | undefined }) {
+export function useResearchRun(input: {
+  sessionID: () => string
+  runID: () => string | undefined
+  /** The run `runID` names is all that is shown: nothing of the chat's other runs is read. */
+  only?: boolean
+}) {
   const sdk = useSDK()
   const sync = useSync()
   const [version, setVersion] = createSignal(0)
@@ -24,14 +29,14 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
     ...(sync().data.session ?? []).filter((item) => item.parentID === input.sessionID()).map((item) => item.id),
   ])
   const parts = createMemo(() =>
-    lineage().flatMap((id) =>
+    (input.only ? [] : lineage()).flatMap((id) =>
       (sync().data.message?.[id] ?? []).flatMap((message) => sync().data.part?.[message.id] ?? []),
     ),
   )
   const named = createMemo(() => sessionRuns(parts()))
 
   const [listed] = createResource(
-    () => ({ version: version(), client: sdk().client }),
+    () => !input.only && { version: version(), client: sdk().client },
     (source) => source.client.memory.research.list({}, { throwOnError: false }),
   )
   const guest = createMemo(() => ownerOnly(held(listed)?.response?.status))
@@ -78,7 +83,7 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
   onCleanup(() => clearTimeout(timer.id))
   const stop = sdk().event.on("research.updated", (event) => {
     const changed = event.properties.runID
-    if (runs().includes(changed) || !runID()) refresh()
+    if (input.only ? changed === runID() : runs().includes(changed) || !runID()) refresh()
   })
   onCleanup(stop)
 
