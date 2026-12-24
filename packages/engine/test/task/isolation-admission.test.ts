@@ -230,7 +230,7 @@ it.instance(
 )
 
 it.instance(
-  "revert and unrevert of an isolated task are refused with a conflict before any snapshot work",
+  "revert, unrevert and their changed files of an isolated task are refused with a conflict before any snapshot work",
   () =>
     Effect.gen(function* () {
       const f = yield* family
@@ -242,6 +242,9 @@ it.instance(
         expect(response.status).toBe(409)
         expect(yield* response.json).toMatchObject({ resource: "isolated-task" })
       }
+      const changed = yield* requestInDirectory(`/session/${f.child.id}/revert/changed`, f.home.directory)
+      expect(changed.status).toBe(409)
+      expect(yield* changed.json).toMatchObject({ resource: "isolated-task" })
       // Its changes are reviewed through the task; the checkout and record are untouched.
       expect((yield* f.isolation.get(f.child.id)).state).toBe("running")
       expect((yield* f.sessions.get(f.child.id)).revert).toBeUndefined()

@@ -14,6 +14,7 @@ import {
   estimateStep,
   handleModelPlanEstimate,
 } from "../../../api/_lib/model-plan-estimate"
+import { configuredPlanModels } from "../../../api/_lib/model-plan-config"
 import { COMPARE_AND_SET_WITH_EXPIRY } from "../../../api/_lib/persistent-store"
 import {
   codiumFakes,
@@ -29,7 +30,7 @@ import {
 const SECRET = "fixture-cli-token-secret-that-is-long-enough"
 const DAY = 86_400_000
 const DEEPSEEK = "deepseek/deepseek-v4.1-flash-1017"
-const KIMI = "moonshotai/kimi-k3.1-pro"
+const SONNET = "anthropic/claude-sonnet-5.5"
 const BANDS = [...ESTIMATE_BANDS.map(([, name]) => name), "over 40%", "more than your month"]
 const served: ModelPlanCatalogOptions = { qualify: () => true }
 
@@ -436,8 +437,12 @@ describe("the route", () => {
 
   test("locked, unknown, staged and unserved models and other kinds get chat's answers, with no amount", async () => {
     const { fakes, token } = await plus()
+    // No model of today's catalog is locked on Plus, so the locked case reads the whole tier catalog.
+    current.options = { ...served, models: configuredPlanModels({ tiered: true }) }
+    const locked = await estimate({ model: SONNET, inputTokens: 1000, outputTokens: 100 }, token)
+    current.options = served
     const answers = [
-      await estimate({ model: KIMI, inputTokens: 1000, outputTokens: 100 }, token),
+      locked,
       await estimate({ model: "fixture/unknown", inputTokens: 1000, outputTokens: 100 }, token),
       await estimate({ model: "openai/gpt-6.1-sol", inputTokens: 1000, outputTokens: 100 }, token),
       ...["hosted", "race", "playbook"].map((kind) => estimate({ kind, minutes: 10, size: "standard" }, token)),
@@ -458,7 +463,7 @@ describe("the route", () => {
       [400, "MODEL_PLAN_REQUEST"],
       [400, "MODEL_PLAN_REQUEST"],
     ])
-    expect(settled[0]!.body.error).toMatchObject({ plan: "vector-50", planName: "Pro" })
+    expect(settled[0]!.body.error).toMatchObject({ plan: "vector-100", planName: "Max" })
     // Production qualification: no route is accepted yet, so even DeepSeek is unavailable, as at chat.
     current.options = {}
     const unserved = await estimate({ model: DEEPSEEK, inputTokens: 1000, outputTokens: 100 }, token)

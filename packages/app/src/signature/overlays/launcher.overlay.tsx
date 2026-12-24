@@ -7,6 +7,9 @@ import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, 
 import type { AgentRuntime } from "@/features/agents/agent-runtime-copy"
 import { isExternalRuntime } from "@/features/agents/external-runtimes"
 import { canStart } from "@/features/agents/host-locally-model"
+import { ModelsProvider } from "@/context/models"
+import { ServerSDKProvider } from "@/context/server-sdk"
+import { ServerSyncProvider } from "@/context/server-sync"
 import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
@@ -22,7 +25,21 @@ import { Choices, focusMore, radioKeys, RadioMark, useWorkspaceError } from "../
 
 const LAUNCHER = "launcher"
 
+/** Its models are listed, read again and connected where its agents work, whichever server is open. */
 function LauncherOverlay(props: OverlayProps) {
+  const server = useFrameContext().bridge.launcher.server
+  return (
+    <ServerSDKProvider server={server}>
+      <ServerSyncProvider server={server}>
+        <ModelsProvider>
+          <Launcher {...props} />
+        </ModelsProvider>
+      </ServerSyncProvider>
+    </ServerSDKProvider>
+  )
+}
+
+function Launcher(props: OverlayProps) {
   const ctx = useFrameContext()
   const form = () => ctx.bridge.launcher
   const [page, setPage] = createSignal<"form" | "installed">("form")

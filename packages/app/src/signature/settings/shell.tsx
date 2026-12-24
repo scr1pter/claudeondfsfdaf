@@ -1,7 +1,6 @@
-// The Settings frame: the route header, the navigation and the page (Settings-General shell=route). The page comes
-// from the address, /place/settings/<page>/<section>; with a section the page opens scrolled to it.
-import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
+// The Settings frame: the navigation, in the sidebar's place, and the page (Settings-General shell=takeover). It takes
+// the whole window (frame/window-cover.ts). The page comes from the address, /place/settings/<page>/<section>; with a
+// section the page opens scrolled to it.
 import { useLocation } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { Dynamic } from "solid-js/web"
@@ -9,7 +8,9 @@ import { resolveRouteServer, useServer } from "@/context/server"
 import { decode64 } from "@/utils/base64"
 import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
+import { provideCoverLeave } from "../frame/window-cover"
 import { createLeave } from "../places/leave"
+import { PartBoundary } from "../places/part-boundary"
 import { settingsPages } from "../registry/load.glob"
 import { placeHref } from "../registry/places"
 import { visibleSettingsPages } from "../registry/settings-pages"
@@ -19,10 +20,11 @@ import { SettingsPage } from "./parts"
 import { parseSettingsRest, settingsCatalogue } from "./search-index"
 import { SettingsServerGate } from "./server-scope"
 
+const DIALOG = '[role="dialog"], [role="alertdialog"], [data-dialog-layer]'
+
 export function SettingsShell(props: { rest: string }) {
   const ctx = useFrameContext()
   const location = useLocation()
-  const hairline = createScrolledHairline()
   const target = () => parseSettingsRest(props.rest)
   // An address with a page that does not exist, that this build does not have yet or that this person does not have,
   // opens General. Zero data retention opens anyway: the page says itself why the engine does not have it.
@@ -44,6 +46,7 @@ export function SettingsShell(props: { rest: string }) {
   const [content, setContent] = createSignal<HTMLElement>()
   const { leaving: closing, run: close } = createLeave(ctx, "settings")
   const server = useServer()
+  onCleanup(provideCoverLeave(close))
   onCleanup(() => {
     if (!closing()) return
     // The server of the session behind Settings may have been deleted on the Servers page. A tick later, when the
@@ -56,8 +59,10 @@ export function SettingsShell(props: { rest: string }) {
 
   onMount(() => {
     refreshSettingsFacts()
-    // Opened with nothing focused (a shortcut, a link): the page takes the focus, so Tab goes on from here.
-    if (document.activeElement === document.body) content()?.focus({ preventScroll: true })
+    // The page takes the focus, so Tab goes on from here. What opened Settings (the sidebar's gear, the message box) is
+    // off the screen now. An open dialog keeps it.
+    if (document.activeElement?.closest(DIALOG)) return
+    content()?.focus({ preventScroll: true })
   })
 
   // A new page starts at its top; a section in the address scrolls to its heading, which takes the focus and is marked
@@ -125,19 +130,11 @@ export function SettingsShell(props: { rest: string }) {
       data-closing={closing() ? "" : undefined}
       aria-label={ctx.t("vxs.settings.title")}
     >
-      <VxsRouteHeader
-        glyph={<VxsIcon name="gear" size={14} />}
-        title={ctx.t("vxs.settings.title")}
-        subtitle={row() ? ctx.t(row()!.group) : undefined}
-        scrolled={hairline.scrolled()}
-        closeLabel={ctx.t("vxs.settings.close")}
-        closeTitle={`${ctx.t("vxs.settings.close")}  Esc`}
-        onClose={close}
-        windows={ctx.platform.desktop && ctx.platform.os === "windows"}
-      />
+      {/* The window is dragged by its first 44 px. It comes first: the controls after it opt out. */}
+      <div data-vxs-settings="drag" aria-hidden="true" />
+      <SettingsNav page={page()} onPick={pick} onBack={close} />
       <div data-vxs-settings="body">
-        <SettingsNav page={page()} onPick={pick} />
-        <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={setContent} onScroll={hairline.onScroll}>
+        <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={setContent}>
           {/* A page nobody has built yet shows its title (development builds only: elsewhere its row opens today's dialog). */}
           <Show
             when={definition()}
@@ -145,11 +142,13 @@ export function SettingsShell(props: { rest: string }) {
             fallback={<Show when={row()}>{(entry) => <SettingsPage title={ctx.t(entry().label)} />}</Show>}
           >
             {(def) => (
-              <Suspense>
-                <SettingsServerGate page={def.id}>
-                  <Dynamic component={def.component} />
-                </SettingsServerGate>
-              </Suspense>
+              <PartBoundary kind="page">
+                <Suspense>
+                  <SettingsServerGate page={def.id}>
+                    <Dynamic component={def.component} />
+                  </SettingsServerGate>
+                </Suspense>
+              </PartBoundary>
             )}
           </Show>
         </div>

@@ -1,6 +1,7 @@
 import type { WebContents } from "electron"
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PreviewReport } from "@vectordevai/core/preview-report"
+import { namesSecret } from "@vectordevai/core/review/redact-log"
 import { isCredentialField } from "./browser-credential-field"
 import { address, clean } from "./preview-issues"
 import {
@@ -70,6 +71,8 @@ const PAGE_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "Shift", "Contro
 
 export function startPicking(options: {
   contents: WebContents
+  /** How many of the view's pixels one of the page's own takes. */
+  scale: () => number
   /** The project's folder: a source file in it is given by its path there. */
   root?: string
   /** Where on the screen the page's top left corner is. */
@@ -131,7 +134,7 @@ export function startPicking(options: {
     })
   }
   const css = (point: { x: number; y: number }) => {
-    const zoom = contents.getZoomFactor() || 1
+    const zoom = options.scale()
     return [point.x / zoom, point.y / zoom] as const
   }
   // The pointer moves faster than a page answers, so only the place it is at now is asked about.
@@ -165,7 +168,7 @@ export function startPicking(options: {
         COMPONENT_MS,
       )
       const picked = describe({ read, component, page: contents.getURL(), root: options.root })
-      const shot = await takeShot(contents, run)
+      const shot = await takeShot(contents, options.scale(), run)
       if (state.over) return
       options.tell({
         type: "picked",
@@ -294,9 +297,10 @@ function describe(input: {
     ...(component ? { component } : {}),
     box: read.box,
     viewport: read.viewport,
-    attributes: read.attributes
-      .slice(0, 40)
-      .map((item) => ({ name: clean(item.name, 60), value: clean(item.value, 300) })),
+    attributes: read.attributes.slice(0, 40).map((item) => ({
+      name: clean(item.name, 60),
+      value: item.value && namesSecret(item.name) ? "[REDACTED]" : clean(item.value, 300),
+    })),
     text: clean(read.text, 1_001),
     styles: read.styles.slice(0, 60).map((item) => ({ name: item.name, value: clean(item.value, 161) })),
     html: clean(read.html, 6_001),
@@ -335,10 +339,10 @@ function inProject(file: string, root: string | undefined) {
 /** A picture of the outlined element, without the outline and without anything typed into the page's fields. */
 async function takeShot(
   contents: WebContents,
+  zoom: number,
   run: <T>(fn: (win: Window, ...rest: never[]) => unknown, ...args: unknown[]) => Promise<T | undefined>,
 ): Promise<PreviewReport.Shot | undefined> {
   const clip = await run<Clip>(coverFields)
-  const zoom = contents.getZoomFactor() || 1
   const image = clip
     ? await answer<Electron.NativeImage>(
         contents.capturePage({

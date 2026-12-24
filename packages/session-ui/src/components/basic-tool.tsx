@@ -60,6 +60,8 @@ export interface BasicToolProps {
   result?: string
   /** Signature only: there is nothing to open yet, or the call found nothing, so the row is no button. */
   still?: boolean
+  /** Signature only: the row opens while the call still runs. */
+  live?: boolean
   /** Signature only: the user stopped this call, so the stop square takes the glyph's place. */
   stopped?: boolean
 }
@@ -112,10 +114,12 @@ export function BasicTool(props: BasicToolProps) {
   const open = () => props.open ?? state.open
   const ready = () => state.ready
   const pending = () => props.status === "pending" || props.status === "running"
+  // A running call has nothing to open yet, but for one that shows what it wrote so far.
+  const closed = () => pending() && !(vxs() && props.live)
   const hasChildren = () => (props.defer ? "children" in props : props.children)
   // Signature: only a row with something to open, or that leads somewhere, is a control.
   const opens = createMemo(
-    () => !props.hideDetails && !props.locked && !pending() && !(vxs() && props.still) && !!hasChildren(),
+    () => !props.hideDetails && !props.locked && !closed() && !(vxs() && props.still) && !!hasChildren(),
   )
   const acts = () => opens() || (!!props.onTriggerClick && props.clickable !== false)
   const contentId = createUniqueId()
@@ -204,7 +208,7 @@ export function BasicTool(props: BasicToolProps) {
   })
 
   const handleOpenChange = (value: boolean) => {
-    if (pending()) return
+    if (closed()) return
     if (props.locked && !value) return
     setOpen(value)
   }

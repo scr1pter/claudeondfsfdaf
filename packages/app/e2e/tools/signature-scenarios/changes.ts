@@ -3,8 +3,10 @@
 // empty state. panels.ts stays as it is; this file wraps it.
 
 import type { Route } from "@playwright/test"
-import { projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
+import { minutes, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
+import { agentWorkspaces, chatReviews, chatTurn, type Item } from "./conversation"
 import panels from "./panels"
+import { routeReviews } from "./reviews"
 
 const FEATURE = "packages/app/src/features/pull-requests"
 const REVIEW = "packages/core/src/review"
@@ -255,7 +257,10 @@ const json = (route: Route, body: unknown) =>
   })
 
 /** `tail` adds unchanged lines after ai-review.ts's last change, which the board's file does not have. */
-export default function scenario(options: ScenarioOptions & { empty?: boolean; tail?: number } = {}): Scenario {
+/** `chat`: the board's conversation beside the panel, with its review and what that found. */
+export default function scenario(
+  options: ScenarioOptions & { empty?: boolean; tail?: number; chat?: boolean } = {},
+): Scenario {
   const base = panels(options)
   const open = projects[0]!
   const diff = options.empty
@@ -271,16 +276,19 @@ export default function scenario(options: ScenarioOptions & { empty?: boolean; t
     storage: { ...base.storage, ...(options.empty ? {} : comment()) },
     mock: {
       ...base.mock,
+      ...(options.chat ? { capabilities: { ...base.mock.capabilities, vectorscopeRuns: true } } : {}),
       vcsDiff: diff,
       // "Open in editor" reads the file.
       fileContent: (path: string) => ({ type: "text", content: `// ${path}\n` }),
       events: () => [{ directory: open.directory, payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff } } }],
       // "Last turn changes" lists what the last message's summary holds.
       pageMessages: (id, limit, before) => {
-        const page = messages(id, limit, before) as { items: { info: Record<string, unknown> }[] }
+        const page = messages(id, limit, before) as { items: Item[] }
+        const items =
+          options.chat && id === WARN_ID ? chatTurn(page.items, open.directory, minutes(30)) : page.items
         return {
           ...page,
-          items: page.items.map((item) =>
+          items: items.map((item) =>
             item.info.role === "user" && !options.empty ? { ...item, info: { ...item.info, summary: { diffs: TURN } } } : item,
           ),
         }
@@ -288,6 +296,10 @@ export default function scenario(options: ScenarioOptions & { empty?: boolean; t
     },
     setup: async (page, baseURL) => {
       await base.setup?.(page, baseURL)
+      if (options.chat) {
+        await agentWorkspaces(page)
+        await routeReviews(page, WARN_ID, () => chatReviews(minutes(30)))
+      }
       // Registered after panels.ts's route for the same address, so this answer wins.
       await page.route(new RegExp(`/session/${WARN_ID}/diff(?:\\?|$)`), (route) =>
         route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())

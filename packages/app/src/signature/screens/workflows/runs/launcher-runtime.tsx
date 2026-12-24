@@ -2,21 +2,13 @@
 // that are ready, and the list of installed agents (the launcher's second page).
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { createSignal, createUniqueId, Show, Suspense } from "solid-js"
+import { createSignal, createUniqueId, Show } from "solid-js"
 import { EXTERNAL_RUNTIME_IDS, isExternalRuntime } from "@/features/agents/external-runtimes"
 import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { AgentRuntime } from "@/features/agents/agent-runtime-copy"
-import {
-  canStart,
-  filterHostRows,
-  HOST_FOOTNOTE,
-  hostLocallyZdr,
-  type HostRow,
-} from "@/features/agents/host-locally-model"
+import { canStart, filterHostRows, HOST_FOOTNOTE, type HostRow } from "@/features/agents/host-locally-model"
 import { OffInLocal } from "@/features/local/off-in-local"
-import { useLocalStatus } from "@/features/local/use-local"
 import { OffInZdr } from "@/features/zdr/off-in-zdr"
-import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useFrameContext } from "../../../frame/frame-context"
 import { hostStatus } from "./model"
 import { Keyed, LauncherModel, RadioMark, radioKeys, RunSwitch, useLauncherModel, useWorkspaceError } from "./parts"
@@ -44,19 +36,18 @@ function useRuntime() {
   }
 }
 
-/** Why installed agents are off here: Vector Local or zero data retention. Reads both itself, behind its own Suspense. */
-function Limits() {
-  const local = useLocalStatus()
-  const zdr = useZdrStatus()
-  const why = () => hostLocallyZdr({ enabled: zdr.status()?.enabled, failed: zdr.failure() !== undefined })
+/** Why installed agents are off here: Vector Local or zero data retention. */
+function RuntimeLimits() {
+  const ctx = useFrameContext()
+  const off = () => ctx.bridge.launcher.hostsOff
   return (
     <>
-      <Show when={local.status()?.policy.enabled}>
+      <Show when={off().status()?.policy.enabled}>
         <div data-part="limit" data-component="parallel-external-off-in-local">
-          <OffInLocal source="external-agents" status={local.status()} client={local.client()} />
+          <OffInLocal source="external-agents" status={off().status()} client={off().client()} />
         </div>
       </Show>
-      <Show when={why()}>
+      <Show when={off().zdr()}>
         {(text) => (
           <div data-part="limit" data-component="parallel-external-off-in-zdr">
             <OffInZdr why={text()} />
@@ -66,12 +57,6 @@ function Limits() {
     </>
   )
 }
-
-const RuntimeLimits = () => (
-  <Suspense>
-    <Limits />
-  </Suspense>
-)
 
 export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInstalled: (looking: boolean) => void }) {
   const runtime = useRuntime()
@@ -229,7 +214,7 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
   const t = runtime.ctx.t
   const [query, setQuery] = createSignal("")
   const [checking, setChecking] = createSignal(false)
-  const rows = () => filterHostRows(runtime.form().hosts(), query())
+  const rows = () => filterHostRows(runtime.form().hosts(), query(), (row) => t(hostStatus(row)))
   const picked = (row: HostRow) => !runtime.form().compare.get() && runtime.form().runtime.get() === row.agent.id
   const model = () => runtime.form().hostModel.current()?.name ?? t("vxs.launcher.model.default")
   const hostModel: ModelSelectorModelState = {

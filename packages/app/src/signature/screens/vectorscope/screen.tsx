@@ -78,8 +78,8 @@ function Screen(props: { state: VectorscopeState }) {
       { defer: true },
     ),
   )
-  // A button that is pressed can go with what it was on (a review starts, a page opens, GitHub is signed out). The
-  // keyboard then goes on from the page, and what a review came to is said once.
+  // A button that is pressed can go with what it was on (a review starts, a page opens, GitHub is signed out, the chat
+  // with the review's row closes). The keyboard then goes on from the page, and what a review came to is said once.
   createEffect(
     on(
       () =>
@@ -96,7 +96,6 @@ function Screen(props: { state: VectorscopeState }) {
         requestAnimationFrame(() => {
           if (pane?.isConnected && document.activeElement === document.body) pane.focus({ preventScroll: true })
         }),
-      { defer: true },
     ),
   )
   const [heard, setHeard] = createSignal("")

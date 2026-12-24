@@ -247,7 +247,9 @@ html[data-shell="signature"] [data-component="vxs-live-review"] {
   top: 2px;
   right: 5px;
   display: grid;
-  place-items: center;
+  place-items: center end;
+  /* What stands beside it counts on this, whatever the font makes of its word. */
+  width: 57px;
   height: 24px;
   margin: 0;
   padding: 0;

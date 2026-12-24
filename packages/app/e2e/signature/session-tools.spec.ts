@@ -88,6 +88,19 @@ test("the editor opens on the file Vector edits, marks its changes and follows i
   await expect(page.getByRole("button", { name: "Watch" })).toHaveCount(0)
 })
 
+for (const on of [true, false])
+  test(`the offer to watch goes once the agent is done (redesign ${on ? "on" : "off"})`, async ({ page }) => {
+    const events: unknown[] = []
+    await open(page, { on, events })
+    await expect(page.getByText("is editing ai-review.ts")).toBeVisible()
+    events.push({
+      directory: "/Users/you/vector",
+      payload: { type: "session.status", properties: { sessionID: WARN_ID, status: { type: "idle" } } },
+    })
+    // By itself it stays for ten seconds.
+    await expect(page.getByText("is editing ai-review.ts")).toHaveCount(0, { timeout: 4_000 })
+  })
+
 test("beside the code a finished call is 36 px high, and its arrow comes for the pointer and the keyboard", async ({
   page,
 }) => {
@@ -402,6 +415,12 @@ test("typing marks the file unsaved; Edit with Vector opens on its shortcut and 
   await expect(editor(page).getByRole("button", { name: "Edit", exact: true })).toBeDisabled()
   await field.fill("Say hello twice")
   await expect(editor(page).getByRole("button", { name: "Edit", exact: true })).toBeEnabled()
+  // Escape that drops an input method's suggestion is not one for the box.
+  const session = await page.context().newCDPSession(page)
+  await session.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+  await page.keyboard.press("Escape")
+  await expect(field).toBeFocused()
+  await session.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 })
   await page.keyboard.press("Escape")
   await expect(field).toHaveCount(0)
   await expect.poll(() => codeFocused(page)).toBe(true)
@@ -833,6 +852,23 @@ test("Escape in the Tasks pane closes that pane, not Changes beside it", async (
   await expect(panel).toHaveAttribute("aria-hidden", "false")
 })
 
+test("closing a pane opened over the editor shows the pane beside it, not the editor again", async ({ page }) => {
+  await open(page, { busy: false })
+  const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(strip.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true")
+  await page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Editor" }).click()
+  await expect(editor(page)).toBeVisible()
+  await page.evaluate(
+    (sessionID) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail: { sessionID } })),
+    WARN_ID,
+  )
+  await expect(strip.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true")
+  await strip.getByRole("button", { name: "Close Sources" }).click()
+  await expect(strip.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true")
+  await expect(editor(page)).toHaveCount(0)
+})
+
 test("the Panels menu still counts the changed files once the panel is closed again", async ({ page }) => {
   await open(page, { busy: false })
   const panel = page.locator("#review-panel")
@@ -977,6 +1013,33 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   await expect(terminals(page)).toHaveAttribute("aria-hidden", "true")
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: keys that end an input method's word do not end the rename of a terminal`, async ({
+    page,
+  }) => {
+    await open(page, { on, busy: false, terminals: true })
+    await page.keyboard.press("Control+Backquote")
+    await expect(terminals(page)).toHaveAttribute("aria-hidden", "false")
+    // A terminal that has just opened takes the focus.
+    await expect(terminals(page).locator("textarea")).toBeFocused()
+    const tab = terminals(page).getByRole("tab").first()
+    await tab.getByText("zsh").dblclick()
+    const field = terminals(page).locator('input:not([type="file"])')
+    await expect(field).toBeFocused()
+    const session = await page.context().newCDPSession(page)
+    for (const key of ["Enter", "Escape"]) {
+      await field.fill("")
+      await session.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+      await expect(field).toHaveValue("にほ")
+      await page.keyboard.press(key)
+      await expect(field).toBeFocused()
+      await session.send("Input.insertText", { text: "日本" })
+      await expect(field).toHaveValue("日本")
+    }
+    await page.keyboard.press("Enter")
+    await expect(tab).toContainText("日本")
+  })
+
 test("switching between Agent and Editor leaves the keyboard where it was, terminal open or not", async ({ page }) => {
   const typed: string[] = []
   await open(page, { busy: false, terminals: true, shell: (text) => typed.push(text) })
@@ -1005,6 +1068,55 @@ test("switching between Agent and Editor leaves the keyboard where it was, termi
   await expect(editor(page)).toBeVisible()
   await expect.poll(() => terminals(page).evaluate((node) => node.contains(document.activeElement))).toBe(true)
 })
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a second Enter on Send to agent under a failed command does not send the message`, async ({
+    page,
+  }) => {
+    const failure = { id: 1, command: "sh check.sh", cwd: "/", exitCode: 3 }
+    const sent: string[] = []
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname
+      if (request.method() === "POST" && /\/(prompt_async|message|command|shell)$/.test(path)) sent.push(path)
+    })
+    await open(page, { on, busy: false, terminals: true })
+    await page.route(/\/pty(?:\/pty_zsh(?:\/failure)?)?(?:\?|$)/, async (route) => {
+      const request = route.request()
+      if (request.method() !== "GET" || !["fetch", "xhr"].includes(request.resourceType())) return route.fallback()
+      const headers = { "access-control-allow-origin": "*" }
+      const path = new URL(request.url()).pathname
+      if (path.endsWith("/failure"))
+        return route.fulfill({ headers, json: { ...failure, output: "cart total is wrong", truncated: false } })
+      const zsh = {
+        id: "pty_zsh",
+        title: "zsh",
+        command: "/bin/zsh",
+        args: [],
+        cwd: "/",
+        status: "running",
+        pid: 1,
+        failure,
+      }
+      return route.fulfill({ headers, json: path.endsWith("/pty") ? [zsh] : zsh })
+    })
+    await page.reload()
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await page.keyboard.press("Control+Backquote")
+    const send = page.getByRole("button", { name: "Send to agent" })
+    await expect(send).toBeVisible()
+    // The terminal takes the focus once it is drawn.
+    await expect(page.locator('[data-component="terminal"] textarea').first()).toBeFocused()
+    const box = page.locator('[data-component="prompt-input"]').first()
+    await box.click()
+    await page.keyboard.type("Half a thought")
+    await send.press("Enter")
+    await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    await expect(page.getByRole("button", { name: /^Failed command: sh check\.sh, exit code 3/ })).toBeVisible()
+    await expect(box).toHaveText("Half a thought")
+    expect(sent).toEqual([])
+  })
 
 test("flag off: today's editor and terminal strip are drawn as before", async ({ page }) => {
   await open(page, { on: false, terminals: true })

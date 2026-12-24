@@ -7,7 +7,7 @@ import { createMemo, Show, untrack } from "solid-js"
 import { unwrap } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
-import { rowCall } from "./steps"
+import { plain, rowCall } from "./steps"
 
 let registered = false
 export function registerBrowserRow() {
@@ -44,36 +44,48 @@ function Row(props: ToolProps) {
   const said = () => {
     if (props.status === "pending") return ""
     const verb = call()?.verb
-    return verb ? [language.t(verb), call()?.target].filter(Boolean).join(" ") : language.t("vxs.browser.row.undone")
+    return verb
+      ? [language.t(verb), plain(call()?.target ?? "")].filter(Boolean).join(" ")
+      : language.t("vxs.browser.row.undone")
   }
+  /** The call waits for the person's answer: it has not happened, and the ask over the message box says what it is. */
+  const asked = () =>
+    (sync().data.permission[props.sessionID ?? ""] ?? []).some((item) =>
+      sync().data.part[item.tool?.messageID ?? ""]?.some(
+        (part) =>
+          part.type === "tool" && part.callID === item.tool?.callID && unwrap(part.state.input) === unwrap(props.input),
+      ),
+    )
   const output = () => call()?.output.trim()
   const opens = () => !!call()?.shot || !!output()
   return (
     <Show when={props.status !== "completed" || call()} fallback={<GenericTool {...props} />}>
-      <BasicTool
-        {...props}
-        icon="window-cursor"
-        trigger={{
-          title: language.t("vxs.browser.label"),
-          subtitleClass: "vxs-browser-said",
-          subtitle: [said(), call()?.where].filter(Boolean).join(" · "),
-        }}
-        hideDetails={props.hideDetails || !opens()}
-        still={!opens()}
-      >
-        <div data-vxs-part="browser-call">
-          <Show when={call()?.shot}>
-            {(shot) => <img src={shot()} alt={language.t("vxs.browser.row.shot")} draggable={false} />}
-          </Show>
-          <Show when={output()}>
-            {(text) => (
-              <pre tabIndex={0} aria-label={language.t("vxs.browser.row.output")}>
-                {text()}
-              </pre>
-            )}
-          </Show>
-        </div>
-      </BasicTool>
+      <Show when={!asked()}>
+        <BasicTool
+          {...props}
+          icon="window-cursor"
+          trigger={{
+            title: language.t("vxs.browser.label"),
+            subtitleClass: "vxs-browser-said",
+            subtitle: [said(), call()?.where].filter(Boolean).join(" · "),
+          }}
+          hideDetails={props.hideDetails || !opens()}
+          still={!opens()}
+        >
+          <div data-vxs-part="browser-call">
+            <Show when={call()?.shot}>
+              {(shot) => <img src={shot()} alt={language.t("vxs.browser.row.shot")} draggable={false} />}
+            </Show>
+            <Show when={output()}>
+              {(text) => (
+                <pre tabIndex={0} aria-label={language.t("vxs.browser.row.output")}>
+                  {text()}
+                </pre>
+              )}
+            </Show>
+          </div>
+        </BasicTool>
+      </Show>
     </Show>
   )
 }

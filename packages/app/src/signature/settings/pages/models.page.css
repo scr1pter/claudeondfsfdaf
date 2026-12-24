@@ -204,6 +204,19 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="tag"] {
   color: var(--vxs-text-3);
 }
 
+/* The yellow label of the model picker (composer/model-picker/model-picker.css). */
+html[data-shell="signature"] :is([data-vxs-models="page"], [data-vxs-models-menu]) [data-part="training"] {
+  flex: none;
+  box-sizing: border-box;
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid rgba(226, 171, 87, 0.4);
+  border-radius: 8px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  white-space: nowrap;
+  color: var(--vxs-needs);
+}
+
 html[data-shell="signature"] [data-vxs-models="page"] [data-part="quiet"] {
   flex: none;
   font: var(--vxs-type-meta);

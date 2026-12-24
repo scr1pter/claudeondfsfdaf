@@ -50,11 +50,19 @@ export function ago(from: string, now: number): Phrase {
   return { key: "vxs.runs.ago.days", params: { count: Math.floor(minutes / (60 * 24)) } }
 }
 
-/** "3 of 5 tasks" counts the tasks that started while the run works, and the finished ones after. */
-export function runProgress(run: Pick<SwarmRunRecord, "status" | "tasks">): Phrase | undefined {
+/** The desktop keeps no field for it: resumeSwarmRun writes this line, with its time, in the run's log. */
+export const RESUMED = "  Swarm resumed by the user."
+const resumedAt = (run: Pick<SwarmRunRecord, "logs">) =>
+  run.logs.findLast((line) => line.endsWith(RESUMED))?.slice(0, -RESUMED.length)
+
+/**
+ * "3 of 5 tasks" counts the tasks that started while the run works, and the finished ones after a stop,
+ * a resume or the end.
+ */
+export function runProgress(run: Pick<SwarmRunRecord, "status" | "tasks" | "logs">): Phrase | undefined {
   if (!run.tasks.length) return undefined
   const states = run.tasks.map((task) => taskState(task.status))
-  if (runWorking(run))
+  if (runWorking(run) && !resumedAt(run))
     return {
       key: "vxs.runs.tasks.started",
       params: { done: states.filter((state) => state !== "waiting").length, total: states.length },
@@ -65,11 +73,15 @@ export function runProgress(run: Pick<SwarmRunRecord, "status" | "tasks">): Phra
   }
 }
 
-export function runWhen(run: Pick<SwarmRunRecord, "status" | "createdAt" | "updatedAt" | "completedAt">): {
+export function runWhen(run: Pick<SwarmRunRecord, "status" | "createdAt" | "updatedAt" | "completedAt" | "logs">): {
   key: VxsKey
   at: string
 } {
-  if (runWorking(run)) return { key: "vxs.runs.when.started", at: run.createdAt }
+  if (runWorking(run)) {
+    const resumed = resumedAt(run)
+    if (resumed) return { key: "vxs.runs.when.resumed", at: resumed }
+    return { key: "vxs.runs.when.started", at: run.createdAt }
+  }
   const at = run.completedAt ?? run.updatedAt
   if (run.status === "merged") return { key: "vxs.runs.when.merged", at }
   if (runResumable(run)) return { key: "vxs.runs.when.stopped", at }

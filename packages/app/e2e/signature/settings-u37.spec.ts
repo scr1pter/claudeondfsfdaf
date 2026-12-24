@@ -140,6 +140,8 @@ const select = (page: Page, name: string) => page.getByRole("button", { name })
 async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
+  // The menu takes the focus a moment after it is drawn.
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="menu"]'))).toBe(true)
   await page.getByRole("menuitemradio", { name: option, exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(select(page, name)).toContainText(shown)
@@ -279,12 +281,22 @@ test("Appearance: every row changes the window and survive a reload", async ({ p
   const tabs = toggle(page, "Show open sessions as tabs")
   const strip = page.getByRole("navigation", { name: "Open sessions" })
   await expect(strip).toHaveCount(0)
+  // Settings takes the whole window, without the strip: it is there on the way back.
+  const back = async () => {
+    await page.keyboard.press("Escape")
+    await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
+  }
   await tabs.press("Space")
+  await expect(tabs).toBeChecked()
+  await expect(strip).toHaveCount(0)
+  await back()
   await expect(strip.getByRole("button", { name: /^Close / })).not.toHaveCount(0)
   await app.reload()
   await expect(tabs).toBeChecked()
-  await expect(strip).toBeVisible()
   await tabs.locator("xpath=..").click()
+  await expect(tabs).not.toBeChecked()
+  await back()
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
   await expect(strip).toHaveCount(0)
 })
 
