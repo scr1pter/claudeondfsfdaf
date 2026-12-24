@@ -440,15 +440,15 @@ test("a command after computer use is shown once, with the reason it asks", asyn
       permission: "bash",
       patterns: ["git push", "#after-screen git push"],
       always: [],
-      metadata: { command: "git push", reason: `${reason} influence the agent.` },
+      metadata: { command: "cd ../site && git push", reason: `${reason} influence the agent.` },
     },
   })
   const dock = page.getByRole("region", { name: "Permission required" })
-  await expect(dock.locator('[data-slot="command"]')).toHaveText(["git push"])
+  await expect(dock.locator('[data-slot="command"]')).toHaveText(["cd ../site && git push"])
   await expect(dock).toContainText(reason)
   await expect(dock.getByRole("button")).toHaveText(["Deny", "Allow once"])
-  // A screen reader hears both, and neither says the engine's marker.
-  const said = page.getByRole("alert").filter({ hasText: "git push" })
+  // A screen reader hears the whole command and the reason, and neither says the engine's marker.
+  const said = page.getByRole("alert").filter({ hasText: "cd ../site && git push" })
   await expect(said).toContainText(reason)
   await expect(page.getByText("#after-screen")).toHaveCount(0)
   expect(app.answers()).toEqual([])

@@ -278,7 +278,7 @@ export function BasicTool(props: BasicToolProps) {
       <Show when={vxs() && props.result}>
         <span data-slot="vxs-tool-result">{props.result}</span>
       </Show>
-      <Show when={hasChildren() && !props.hideDetails && !props.locked && !closed()}>
+      <Show when={hasChildren() && !props.hideDetails && !props.locked && !closed() && !(vxs() && props.still)}>
         <Collapsible.Arrow />
       </Show>
     </div>

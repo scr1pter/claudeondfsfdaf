@@ -139,8 +139,9 @@ export function SessionComposerRegion(props: {
       return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
     const key = `settings.permissions.tool.${request.permission}.description`
     const tool = language.t(key as Parameters<typeof language.t>[0])
-    const command = [shownPatterns(request).join(", "), commandPermissionScope(request)?.reason]
-    const what = request.permission === "bash" ? command.filter(Boolean).join(". ") : tool === key ? "" : tool
+    const scope = commandPermissionScope(request)
+    const command = [scope?.command ?? shownPatterns(request).join(", "), scope?.reason].filter(Boolean).join(". ")
+    const what = request.permission === "bash" ? command : tool === key ? "" : tool
     return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
   }
   const questioned = () =>
