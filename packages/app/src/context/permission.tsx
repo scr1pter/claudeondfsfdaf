@@ -61,8 +61,8 @@ const ANSWER_AGAIN_MS = [1_000, 3_000, 10_000]
 
 /** Changes to the windows' own Full access settings, by key. Undefined takes one away. */
 type Accepts = Record<string, boolean | undefined>
-/** The changes made since this window opened, here and in the others, each with its time. */
-type Changes = Record<string, { accept: boolean | undefined; at: number }>
+/** The changes made since this window opened, here and in the others (`elsewhere`), each with its time. */
+type Changes = Record<string, { accept: boolean | undefined; at: number; elsewhere?: boolean }>
 
 /**
  * What this window holds and does about one server's modes and questions. Several of these providers are mounted at once
@@ -119,7 +119,7 @@ const windowState = createRefCountMap((scope) => {
       const own = changes[key]
       return !own || item.at > own.at || (item.at === own.at && own.accept === true && item.accept !== true)
     })
-    Object.assign(changes, Object.fromEntries(later))
+    Object.assign(changes, Object.fromEntries(later.map(([key, item]) => [key, { ...item, elsewhere: true }])))
     put()
   }
   others.postMessage({ scope })
@@ -136,17 +136,24 @@ const windowState = createRefCountMap((scope) => {
     ready,
     /** The stored settings are read. */
     read,
-    change(accepts: Accepts) {
-      const now = Date.now()
+    /** `at`: when the person chose it, where the engine has taken it only since. */
+    change(accepts: Accepts, at = Date.now()) {
       const made = Object.fromEntries(
         Object.entries(accepts).map(([key, accept]) => [
           key,
-          { accept, at: Math.max(now, (changes[key]?.at ?? 0) + 1) },
+          { accept, at: Math.max(at, (changes[key]?.at ?? 0) + 1) },
         ]),
       )
       Object.assign(changes, made)
       others.postMessage({ scope, changes: made })
       put()
+    },
+    /** The time of a choice made now: later than every one this window knows for the key. */
+    moment: (key: string) => Math.max(Date.now(), (changes[key]?.at ?? 0) + 1),
+    /** Whether Manual was chosen in another window after `at`. */
+    manualSince(key: string, at: number) {
+      const last = changes[key]
+      return last?.accept === false && last.elsewhere === true && last.at > at
     },
     chosen,
     setChosen,
@@ -181,6 +188,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     const {
       store,
       change,
+      moment,
+      manualSince,
       ready,
       read,
       chosen,
@@ -309,14 +318,21 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     // next message may come from somewhere else (a phone, an automation), and the person's latest choice wins there too.
     // This window keeps the choice once the engine has taken it, so one that fails leaves the old mode in the box.
     function choose(sessionID: string, directory: string, mode: PermissionMode.Mode) {
+      const at = moment(acceptKey(conversation(sessionID, directory), directory))
       return tell(sessionID, directory, mode, {
-        taken: () => remember(conversation(sessionID, directory), directory, mode === "full"),
+        taken: () => {
+          const top = conversation(sessionID, directory)
+          // Full access that was long on its way: Manual chosen meanwhile in another window is the latest choice.
+          if (mode === "full" && manualSince(acceptKey(top, directory), at))
+            return void choose(top, directory, "manual")
+          remember(top, directory, mode === "full", at)
+        },
       })
     }
 
     /** This window's own setting for a conversation. The mode the engine holds comes before it. */
-    function remember(sessionID: string, directory: string, accept: boolean) {
-      change({ [sessionID]: undefined, [acceptKey(sessionID, directory)]: accept })
+    function remember(sessionID: string, directory: string, accept: boolean, at?: number) {
+      change({ [sessionID]: undefined, [acceptKey(sessionID, directory)]: accept }, at)
     }
 
     const MAX_RESPONDED = 1000

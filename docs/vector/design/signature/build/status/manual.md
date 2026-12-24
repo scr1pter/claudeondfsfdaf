@@ -96,7 +96,8 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     read them from the disk is put on top of them. Another window hears of it at once: with an engine that knows no
     modes it would else have answered a question of a conversation that was set to Manual here. The latest choice counts
     in all of them, and Manual where two are made in the same moment. A window that opens later asks the others for it.
-    A choice on its way stays when its page goes.
+    A choice on its way stays when its page goes. Full access that reaches the engine late, after Manual was chosen in
+    another window, gives way to it.
 17. **A queued message goes out only in a conversation that has a mode.** Send now, Retry and Resume tell the engine the
     mode first; one that goes out by itself does so where the conversation has none yet. `run-starters.test.ts` lists
     every route and every button that starts work, and fails for a new one until somebody has decided about it.
