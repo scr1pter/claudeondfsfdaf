@@ -227,6 +227,25 @@ test("a limit's menu keeps the focus while a slow save runs, and does not open",
   await expect(page.getByRole("menuitemradio", { name: /^4/ })).toBeFocused()
 })
 
+test("a switch whose question starts a slow save has the focus again when it is saved", async ({ page }) => {
+  await open(page, { settings: "subagents", idle: false })
+  const engine = Promise.withResolvers<void>()
+  await page.route(/\/global\/config(?:\?|$)/, async (route) => {
+    if (route.request().method() === "PATCH") await engine.promise
+    return route.fallback()
+  })
+  const workflows = toggle(page, "Workflows")
+  await workflows.press("Space")
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save anyway" }).press("Enter")
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await expect(workflows).toBeDisabled()
+  // Longer than the frame looks for the place the keyboard goes back to.
+  await page.waitForTimeout(800)
+  engine.resolve()
+  await expect(workflows).toBeEnabled()
+  await expect(workflows).toBeFocused()
+})
+
 test("workflows and the question before a run are the same setting here and on the Playbooks page", async ({
   page,
 }) => {

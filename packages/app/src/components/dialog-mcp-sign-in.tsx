@@ -22,8 +22,8 @@ export function askMcpSignIn(
   from: Element | null = null,
 ): Promise<string | undefined> {
   // Today's dialogs are drawn over the redesign's and take Escape first, so a sign-in asked for while one is open goes
-  // on top of it.
-  if (dialog.active || !hasDoor("mcp-sign-in"))
+  // on top of it. `true` says that only the redesign's own are open.
+  if ((dialog.active && dialog.active !== true) || !hasDoor("mcp-sign-in"))
     return new Promise((resolve) => {
       const answer: { code?: string } = {}
       void dialog.push(

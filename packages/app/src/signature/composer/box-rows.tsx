@@ -28,7 +28,7 @@ import { ChipMenuRadioItem } from "./chip-menu"
 // The board's small cross (the tile's and the chip's Remove).
 const CROSS = "M6.5 6.5l11 11M17.5 6.5l-11 11"
 
-const size = (bytes: number) => {
+export const size = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`

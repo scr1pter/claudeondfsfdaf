@@ -5,6 +5,7 @@ import { registerConnectFindingsCard } from "@/features/connect/findings-card"
 import { registerLearnedChip } from "@/features/memory/learned-chip"
 import { registerWorkflowChip } from "@/features/memory/workflow-chip"
 import { registerResearchReportCard } from "@/features/research/report-card"
+import { registerSessionMemory } from "@/signature/screens/brain/in-session"
 import { registerPlanRow } from "@/signature/screens/plan/plan-rows"
 import { registerArtifactRows } from "@/signature/screens/artifacts/from-chat"
 import { registerBrowserRow } from "@/signature/screens/browser/transcript-row"
@@ -15,6 +16,8 @@ registerResearchReportCard()
 registerLearnedChip()
 // Under a reply a learned workflow default shaped, what it changed and why.
 registerWorkflowChip()
+// The same two, and what Vector used from memory, in the new design only.
+registerSessionMemory()
 registerConnectFindingsCard()
 // Where Vector wrote a plan, the "Plan" row (U44).
 registerPlanRow()

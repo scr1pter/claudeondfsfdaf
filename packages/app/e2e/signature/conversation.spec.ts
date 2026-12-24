@@ -191,6 +191,38 @@ test("a command stands on the work line as it was typed", async ({ page }) => {
   await expect(page.locator('[data-vxs-composer="work"]')).toContainText(`Running ${command}`)
 })
 
+test("a command's row says how it ended, and nothing when that is not known", async ({ page }) => {
+  const ends: [string, Record<string, unknown>, RegExp][] = [
+    ["one", { exit: 0 }, /passed · 41s$/],
+    ["two", { exit: 3 }, /failed · 41s$/],
+    ["three", { exit: null, timedOut: true }, /timed out · 41s$/],
+    ["four", { stopped: true }, /stopped · 41s$/],
+    ["five", { exit: null, background: true }, /started in background$/],
+    ["six", {}, /six\s*41s$/],
+  ]
+  await open(
+    page,
+    withParts(conversation({ header: true }), (parts) =>
+      parts.flatMap((part) =>
+        part.tool === "bash"
+          ? ends.map(([command, metadata], index) => ({
+              ...part,
+              id: `${part.id}_${index}`,
+              callID: `${part.callID}_${index}`,
+              state: { ...(part.state as object), input: { command }, metadata: { output: "x", ...metadata } },
+            }))
+          : [part],
+      ),
+    ),
+  )
+  for (const [command, , says] of ends)
+    await expect(
+      transcript(page).getByRole("button", { name: new RegExp(`Shell\\s*${command}\\b`) }),
+    ).toHaveAccessibleName(says)
+  // A failed step says so in a word, after what went wrong.
+  await expect(transcript(page).getByRole("button", { name: /File not found/ })).toHaveAccessibleName(/Failed$/)
+})
+
 test("a search that was cut short names no number", async ({ page }) => {
   await open(
     page,
