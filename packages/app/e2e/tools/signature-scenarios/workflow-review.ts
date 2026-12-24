@@ -475,7 +475,13 @@ function installDesk(input: {
   }
   const swarmOrchestrator = {
     list: async () => copy(desk.runs),
-    mergeSelection: async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
+    mergeSelection: async (
+      id: string,
+      selection: { hunkIds: string[]; files: string[] },
+      _force?: boolean,
+      expected?: unknown,
+    ) => {
+      desk.expected["run.mergeSelection"] = expected
       await enter("run.mergeSelection", id, selection)
       const words = blocked("run.mergeSelection")
       const current = desk.runs.find((item) => item.id === id)!

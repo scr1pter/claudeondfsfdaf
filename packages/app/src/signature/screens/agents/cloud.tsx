@@ -1,11 +1,12 @@
 // A cloud session that waits for a person, opened from its card or row. Control links exist only during a take-over, so
 // a live view alone would leave them watching. Taking over pauses the agent: it starts from its own button, never from
-// the card. The rules are the Tasks screen's (screens/tasks/cloud-cards.tsx).
+// the card. Who may take over, and what opens, is decided where the bar and the pane beside the chat ask it.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { createSignal, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
-import type { HostedPlatform } from "@/context/platform"
+import { usePlatform, type HostedPlatform } from "@/context/platform"
+import { useHostedChat, useHostedControls } from "@/features/cloud/hosted/hosted-composer"
 import {
   handoffLine,
   hostedErrorText,
@@ -33,6 +34,11 @@ export function CloudDialog(props: {
   const [busy, setBusy] = createSignal(false)
   const [notice, setNotice] = createSignal<{ text: string; error?: boolean }>()
   const controls = () => sessionControls(props.session)
+  // Under zero data retention the screen can only be watched. No chat is open here: the run's own decides.
+  const hosted = useHostedControls({ platform: usePlatform(), chat: useHostedChat(() => undefined) }, () => [
+    props.session.id,
+  ])
+  const held = () => (controls().control ? hosted.held(props.session.id) : undefined)
   const act = async (done: string, run: () => Promise<Answer>) => {
     if (busy()) return
     setBusy(true)
@@ -43,7 +49,7 @@ export function CloudDialog(props: {
     await props.onChanged()
     setBusy(false)
   }
-  const view = (mode: "view" | "control") => props.hosted.liveView({ id: props.session.id, mode })
+  const view = (mode: "view" | "control") => hosted.open(props.session, mode)
   return (
     <VxsDialog open width={480} onOpenChange={(open) => !open && props.onClose()}>
       <VxsDialogHeader
@@ -54,6 +60,13 @@ export function CloudDialog(props: {
         closeLabel={t("vxs.agents.cloud.close")}
       />
       <VxsDialogBody>
+        <Show when={held()}>
+          {(line) => (
+            <p data-vxs-agents="finding" role="status">
+              {line()}
+            </p>
+          )}
+        </Show>
         <Show when={notice()}>
           {(shown) => (
             <p data-vxs-agents="finding" role={shown().error ? "alert" : "status"}>
@@ -74,6 +87,8 @@ export function CloudDialog(props: {
             disabled={busy()}
             onClick={() =>
               void act(t("vxs.tasks.cloud.tookOver"), async () => {
+                const refused = await hosted.ask(props.session.id)
+                if (refused) return { ok: false, message: refused }
                 const answer = await props.hosted.request({ kind: "takeover", id: props.session.id })
                 return answer.ok ? view("control") : answer
               })
@@ -84,7 +99,7 @@ export function CloudDialog(props: {
         </Show>
         <Show when={controls().control}>
           <VxsButton kind="secondary" disabled={busy()} onClick={() => void act("", () => view("control"))}>
-            {t("vxs.tasks.cloud.openControl")}
+            {t(held() ? "vxs.tasks.cloud.watch" : "vxs.tasks.cloud.openControl")}
           </VxsButton>
         </Show>
         <Show when={controls().release}>

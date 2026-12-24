@@ -3,8 +3,11 @@ import { Command } from "@/command"
 import * as InstanceState from "@/effect/instance-state"
 import { Format } from "@/format"
 import { Global } from "@vectordevai/core/global"
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Redaction } from "@vectordevai/core/redaction"
+import { RequestOwner } from "@vectordevai/server/request-owner"
 import { LSP } from "@/lsp/lsp"
+import { MCP } from "@/mcp"
 import { Vcs } from "@/project/vcs"
 import { SessionStatus } from "@/session/status"
 import { Skill } from "@/skill"
@@ -13,7 +16,7 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { InstanceHttpApi } from "../api"
-import { ApiVcsApplyError, ApiVcsCommitError, ApiVcsSwitchError } from "../groups/instance"
+import { ApiVcsApplyError, ApiVcsCommitError, ApiVcsSwitchError, CommandQuery } from "../groups/instance"
 import { markInstanceForDisposal } from "../lifecycle"
 
 export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance", (handlers) =>
@@ -122,14 +125,21 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       )
     })
 
-    const getCommand = Effect.fn("InstanceHttpApi.command")(function* () {
-      return yield* command.list()
+    const getCommand = Effect.fn("InstanceHttpApi.command")(function* (ctx: { query: typeof CommandQuery.Type }) {
+      const session = (yield* RequestOwner.owner) ? ctx.query.sessionID : undefined
+      return yield* command.list().pipe(Effect.provideService(MCP.ForSession, session))
     })
 
     // Agent options come from config and can carry keys. Every client of the
     // server reads this list, including guests invited with `vector invite`.
     const getAgent = Effect.fn("InstanceHttpApi.agent")(function* () {
-      return (yield* agent.list()).map((item) => ({ ...item, options: Redaction.redact(item.options) }))
+      const hidden = (yield* RequestOwner.owner) ? SiteRules.single : SiteRules.names
+      return (yield* agent.list()).map((item) => ({
+        ...item,
+        options: Redaction.redact(item.options),
+        // The config says the owner's sites in Vector's browser once, and a guest learns nothing of them, as there.
+        permission: item.permission.filter((rule) => !hidden(rule.permission, rule.pattern)),
+      }))
     })
 
     const getSkill = Effect.fn("InstanceHttpApi.skill")(function* () {

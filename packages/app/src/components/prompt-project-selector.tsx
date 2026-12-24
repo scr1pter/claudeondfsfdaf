@@ -43,6 +43,8 @@ function actionKey(server?: string) {
 export function createPromptProjectController(input: {
   controls: Accessor<PromptProjectControls>
   onDone: () => void
+  /** The picker moves the focus into its search field when it opens. A second time would undo an early arrow key. */
+  focusesItself?: Accessor<boolean>
 }) {
   const language = useLanguage()
   const [store, setStore] = createStore({ open: false, search: "", active: "" })
@@ -135,13 +137,8 @@ export function createPromptProjectController(input: {
     setOpen(open: boolean) {
       if (open) {
         setStore({ open: true, active: initialActive() })
-        setTimeout(() =>
-          requestAnimationFrame(() => {
-            // The new design's picker opens on this field by itself, and a quick arrow key has moved on from it by now.
-            if (searchRef?.closest("[data-vxs-chips]")?.contains(document.activeElement)) return
-            searchRef?.focus()
-          }),
-        )
+        if (input.focusesItself?.()) return
+        setTimeout(() => requestAnimationFrame(() => searchRef?.focus()))
         return
       }
       setStore({ open: false, search: "", active: "" })

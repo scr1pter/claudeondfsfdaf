@@ -12,6 +12,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { VectorAccount } from "@vectordevai/core/vector-account"
 import { Playbooks } from "@vectordevai/schema/playbooks"
 import { Auth } from "@/auth"
+import { PromptTrust } from "@/config/prompt-trust"
 import { SessionMemory } from "@/session/memory"
 
 export type Entry = { name: string; version: string; sha256: string; installed: boolean; current: boolean }
@@ -62,8 +63,9 @@ export function make(input: { auth: Pick<Auth.Interface, "get">; directory?: str
       // A fresh authenticated link prevents an old browser selection from silently installing a different release.
       const link = (yield* links()).find((entry) => entry.name === selection.name && entry.version === selection.version && entry.sha256 === selection.sha256)
       if (!link) return yield* new Refused({ message: "This Playbook changed. Refresh the listing and select its new version." })
-      yield* Effect.tryPromise({ try: () => PlaybookInstall.install({ link, directory, request, replace: selection.replace }),
+      const installed = yield* Effect.tryPromise({ try: () => PlaybookInstall.install({ link, directory, request, replace: selection.replace }),
         catch: (error) => new Refused({ message: error instanceof Error ? error.message : "Cannot install this Playbook." }) })
+      yield* PromptTrust.acceptInstalled(installed)
       return { name: link.name, version: link.version }
     }),
   }

@@ -745,6 +745,8 @@ async function refreshRunningWorkspace(id: string) {
 // finish: "error", and without this the workspace was recorded as "complete
 // with no file changes" — a green result for a run that never did anything,
 // on exactly the unattended path the feature exists to protect.
+// A turn that left no assistant message at all never started, which is a failure
+// too: the engine stopped before it could record one.
 // Both message shapes are accepted: v2 is flat, the legacy route wraps in `info`.
 type EngineTurnMessage = {
   type?: string
@@ -758,23 +760,30 @@ async function engineTurnFailure(
   engine: ParallelWorkspaceEngine,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  const last = await lastEngineAssistant(sessionId, engine, signal)
-  if (!last) return undefined
-  if (last.finish !== "error" && !last.error) return undefined
-  if (typeof last.error === "string") return last.error
-  return last.error?.data?.message ?? last.error?.message ?? "The agent's turn ended with an error."
+  const messages = await engineMessages(sessionId, engine, signal)
+  if (!messages) return undefined
+  const last = lastAssistant(messages)
+  if (!last) return "The agent stopped before it answered. Check that its model is still available, then run it again."
+  if (last.finish !== "error" && last.error === undefined) return undefined
+  // The engine cannot always say why, and the caller takes an empty reason for a turn that did not fail.
+  const reason = typeof last.error === "string" ? last.error : last.error?.data?.message || last.error?.message
+  return reason || "The agent's turn ended with an error."
 }
 
-async function lastEngineAssistant(sessionId: string, engine: ParallelWorkspaceEngine, signal: AbortSignal) {
+// The session's latest messages, newest first, or undefined when they cannot be read.
+async function engineMessages(sessionId: string, engine: ParallelWorkspaceEngine, signal: AbortSignal) {
   const raw = await engineRequest<{ data?: EngineTurnMessage[] } | undefined>(
     engine,
-    `/api/session/${encodeURIComponent(sessionId)}/message?limit=20`,
+    `/api/session/${encodeURIComponent(sessionId)}/message?limit=20&order=desc`,
     { signal },
   ).catch(() => undefined)
-  return (raw?.data ?? [])
+  return raw?.data
+}
+
+function lastAssistant(messages: EngineTurnMessage[]) {
+  return messages
     .map((item) => (item.info?.role === "assistant" ? item.info : item.type === "assistant" ? item : undefined))
-    .filter(Boolean)
-    .at(-1)
+    .find(Boolean)
 }
 
 async function waitForEngineSessionIdle(
@@ -1653,12 +1662,10 @@ const PATCH = [
 
 // Every path that differs from `base`, both sides of a rename included, read NUL-separated so that git quotes no name.
 // The review, the secret scan, the merge and the pull request all start from this one list.
-async function changedPaths(cwd: string, base: string, allowFailure = false) {
+async function changedPaths(cwd: string, base: string) {
   const [tracked, untracked] = await Promise.all([
-    runGit(["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base, "--"], cwd, {
-      allowFailure,
-    }),
-    runGit(["ls-files", "--others", "--exclude-standard", "-z"], cwd, { allowFailure }),
+    runGit(["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base, "--"], cwd),
+    runGit(["ls-files", "--others", "--exclude-standard", "-z"], cwd),
   ])
   const names = (output: string) => output.split("\0").filter((file) => file !== "" && !isInternalWorkspaceFile(file))
   return { tracked: names(tracked.stdout), untracked: names(untracked.stdout) }
@@ -1677,23 +1684,26 @@ async function newFileBlocks(root: string, files: string[]) {
 }
 
 // `named` leaves out new files other than these.
-async function gitDiff(record: ParallelWorkspaceRecord, named?: Set<string>) {
-  const base = record.baseCommit ?? "HEAD"
+function gitDiff(record: ParallelWorkspaceRecord, named?: Set<string>) {
+  return treeDiff(record.isolatedPath, record.baseCommit ?? "HEAD", named)
+}
+
+async function treeDiff(folder: string, base: string, named?: Set<string>) {
   // A failure here must never read as "nothing changed": Remove would then delete the work.
-  const paths = await changedPaths(record.isolatedPath, base)
+  const paths = await changedPaths(folder, base)
   const untracked = paths.untracked.filter((file) => !named || named.has(file))
-  const diff = await runGit([...PATCH, base, ...WORK], record.isolatedPath, { allowFailure: true })
+  const diff = await runGit([...PATCH, base, ...WORK], folder, { allowFailure: true })
   // A diff too large to read is cut off somewhere, so then every file is named by itself instead.
   const tracked = diff.failed
     ? await Promise.all(
         paths.tracked.map((file) =>
-          fileBlock({ file, kind: "git", after: join(record.isolatedPath, file), budget: { left: 0 }, git: runGit }),
+          fileBlock({ file, kind: "git", after: join(folder, file), budget: { left: 0 }, git: runGit }),
         ),
       )
     : [diff.stdout.replace(/\n$/, "")]
   return {
     changedFiles: [...paths.tracked, ...untracked],
-    diff: [...tracked, ...(await newFileBlocks(record.isolatedPath, untracked))].filter(Boolean).join("\n"),
+    diff: [...tracked, ...(await newFileBlocks(folder, untracked))].filter(Boolean).join("\n"),
   }
 }
 
@@ -1701,15 +1711,30 @@ async function gitDiff(record: ParallelWorkspaceRecord, named?: Set<string>) {
 // same header format ParallelDiffReview/parseUnifiedDiff already parse. Mirrors
 // gitDiff() but runs against sourcePath with base HEAD so the review UI can show
 // "Main" and "Side-by-side" columns. Returns "" when sourcePath is not a git
-// repository (read-only; never mutates the tree).
+// repository, and throws when git cannot read one: that is not a clean tree
+// (read-only; never mutates the tree).
 export async function mainWorkingTreeDiff(sourcePath: string): Promise<string> {
   const root = await gitRoot(sourcePath)
-  if (!root) return ""
-  const [paths, diff] = await Promise.all([
-    changedPaths(root, "HEAD", true),
-    runGit([...PATCH, "HEAD", "--"], root, { allowFailure: true }),
-  ])
-  return [diff.stdout.replace(/\n$/, ""), ...(await newFileBlocks(root, paths.untracked))].filter(Boolean).join("\n")
+  if (!root) {
+    if (await inRepository(sourcePath)) throw new Error("Git could not read this repository.")
+    return ""
+  }
+  return (await treeDiff(root, await mainBase(root))).diff
+}
+
+// A repository git cannot open, or a folder that is away, looks to git itself like no repository at all.
+async function inRepository(folder: string): Promise<boolean> {
+  if (!(await stat(folder).catch(() => undefined))) return true
+  if (await lstat(join(folder, ".git")).catch(() => undefined)) return true
+  return dirname(folder) !== folder && inRepository(dirname(folder))
+}
+
+// Before the first commit there is no HEAD to compare with, only an empty tree.
+async function mainBase(root: string) {
+  const head = await runGit(["rev-parse", "--verify", "--quiet", "HEAD"], root, { allowFailure: true })
+  if (!head.failed) return "HEAD"
+  if ((await runGit(["rev-list", "--all", "-n", "1"], root)).stdout.trim()) return "HEAD"
+  return (await runGit(["hash-object", "-t", "tree", "--stdin"], root, { input: "" })).stdout.trim()
 }
 
 export async function refreshParallelWorkspace(id: string) {
@@ -2854,7 +2879,7 @@ async function measureDrain(active: ActiveParallelRun, engine: ParallelWorkspace
   active.spend.counted = snapshot
   active.spend.draining = false
   if (snapshot.state !== "stopped") return
-  if (answered(await lastEngineAssistant(sessionId, engine, active.controller.signal))) return
+  if (answered(lastAssistant((await engineMessages(sessionId, engine, active.controller.signal)) ?? []))) return
   throw new Error(`Stopped by spend guard: ${snapshot.message ?? "the run reached its spend limit."}`)
 }
 
@@ -3053,6 +3078,8 @@ async function admitExternalFollowUp(
   }
 
   const controller = new AbortController()
+  // Asked again: a merge can have started while the questions above were answered.
+  requireUnsettled(id)
   // Registered BEFORE any status write: listParallelWorkspaces rewrites a
   // running record it cannot find in these maps to "failed", and the renderer
   // polls that list every 1.5s.

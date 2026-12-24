@@ -6,6 +6,7 @@ import { Effect, Layer } from "effect"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainDatabase } from "@vectordevai/core/brain/database"
 import { BrainSkill } from "@vectordevai/core/brain/skill"
+import type { BrainSchema } from "@vectordevai/core/brain/schema"
 import { SkillStore } from "@vectordevai/core/brain/skill-store"
 import {
   BrainEntryTable,
@@ -644,6 +645,146 @@ describe("BrainSkill review", () => {
     expect(result.unsafe).toMatchObject({ type: "refused", reason: "unsafe-command" })
     expect(entryOf(result.approved!)).toMatchObject({ status: "active", skill: { approvedBy: "user" } })
     expect(entryOf(result.approved!).hold).toBeUndefined()
+  })
+
+  test("undo takes back the owner's edits of a skill in use one at a time, then the skill itself", async () => {
+    const result = await run((setup) =>
+      Effect.gen(function* () {
+        const drafted = entryOf(yield* write(setup, trace({ sessionID: "ses_a", requestID: "msg_a" })))
+        const change = (input: BrainSkill.SkillChange) =>
+          setup.skills.update(setup.place, drafted.id, input).pipe(Effect.map((item) => entryOf(item!)))
+        yield* change({ action: "approve" })
+        yield* change({ description: "When bun typecheck fails: the first edit." })
+        yield* change({ description: "When bun typecheck fails: the second edit." })
+        const first = yield* change({ action: "undo" })
+        const original = yield* change({ action: "undo" })
+        // Going forward again to an undone edit and undoing that comes back to what the edit replaced.
+        const again = yield* change({ action: "rollback", version: 2 })
+        const back = yield* change({ action: "undo" })
+        const live = yield* setup.db.select().from(BrainSkillTable).get().pipe(Effect.orDie)
+        const kept = yield* versions(setup)
+        const buried = () =>
+          setup.db
+            .select()
+            .from(BrainTombstoneTable)
+            .where(eq(BrainTombstoneTable.norm_hash, SkillStore.tombstone(drafted.skill!.key)))
+            .all()
+            .pipe(Effect.orDie)
+        const open = yield* buried()
+        const gone = yield* change({ action: "undo" })
+        return { drafted, first, original, again, back, live, kept, open, gone, closed: yield* buried() }
+      }),
+    )
+    const words = (entry: BrainSchema.Entry) => entry.skill!.description
+    expect(result.first).toMatchObject({ status: "active", skill: { version: 4 } })
+    expect(words(result.first)).toBe("When bun typecheck fails: the first edit.")
+    expect(result.original).toMatchObject({ status: "active", text: result.drafted.text, skill: { version: 5 } })
+    expect(words(result.original)).toBe(words(result.drafted))
+    expect(words(result.again)).toBe("When bun typecheck fails: the first edit.")
+    expect(result.back).toMatchObject({ status: "active", skill: { version: 7 } })
+    expect(words(result.back)).toBe(words(result.drafted))
+    expect(result.live).toMatchObject({ live: true, version: 7 })
+    expect(result.kept.map((item) => item.reason)).toEqual([
+      "learned",
+      "edited",
+      "edited",
+      "rollback",
+      "rollback",
+      "rollback",
+      "rollback",
+    ])
+    expect(result.open).toEqual([])
+    expect(result.gone.status).toBe("archived")
+    expect(result.closed).toHaveLength(1)
+  })
+
+  test("undo takes back the owner's restore of an earlier version, then the edit that restore put aside", async () => {
+    const result = await run((setup) =>
+      Effect.gen(function* () {
+        const drafted = entryOf(yield* write(setup, trace({ sessionID: "ses_a", requestID: "msg_a" })))
+        const change = (input: BrainSkill.SkillChange) =>
+          setup.skills.update(setup.place, drafted.id, input).pipe(Effect.map((item) => entryOf(item!)))
+        yield* change({ action: "approve" })
+        yield* change({ description: "When bun typecheck fails: the edit." })
+        const restored = yield* change({ action: "rollback", version: 1 })
+        const edit = yield* change({ action: "undo" })
+        const original = yield* change({ action: "undo" })
+        return { drafted, restored, edit, original, gone: yield* change({ action: "undo" }) }
+      }),
+    )
+    const words = (entry: BrainSchema.Entry) => entry.skill!.description
+    expect(words(result.restored)).toBe(words(result.drafted))
+    expect(result.edit).toMatchObject({ status: "active", skill: { version: 4 } })
+    expect(words(result.edit)).toBe("When bun typecheck fails: the edit.")
+    expect(result.original).toMatchObject({ status: "active", skill: { version: 5 } })
+    expect(words(result.original)).toBe(words(result.drafted))
+    expect(result.gone.status).toBe("archived")
+  })
+
+  test("undo takes back the restore of an entry another one replaced, then that entry, then the first one's edit", async () => {
+    const result = await run((setup) =>
+      Effect.gen(function* () {
+        const first = entryOf(yield* write(setup, trace({ sessionID: "ses_a", requestID: "msg_a" })))
+        yield* setup.skills.update(setup.place, first.id, { action: "approve" })
+        yield* setup.skills.update(setup.place, first.id, { description: "When bun typecheck fails: the edit." })
+        const second = entryOf(
+          yield* write(
+            setup,
+            trace({
+              sessionID: "ses_b",
+              requestID: "msg_b",
+              edited: ["packages/core/src/z.ts"],
+              read: [],
+              commands: [],
+            }),
+          ),
+        )
+        yield* setup.skills.update(setup.place, second.id, { action: "approve" })
+        yield* setup.skills.update(setup.place, first.id, { action: "restore" })
+        const undone = entryOf((yield* setup.skills.update(setup.place, second.id, { action: "undo" }))!)
+        // With the restore taken back, undo is the second entry's own again: the first comes back.
+        const gone = entryOf((yield* setup.skills.update(setup.place, second.id, { action: "undo" }))!)
+        const back = (yield* setup.skills.get(setup.place, first.id))!.entry
+        const original = entryOf((yield* setup.skills.update(setup.place, first.id, { action: "undo" }))!)
+        return { first, second, undone, gone, back, original }
+      }),
+    )
+    expect(result.first.skill!.procedure).not.toBe(result.second.skill!.procedure)
+    expect(result.undone).toMatchObject({ status: "active", skill: { version: 5 } })
+    expect(result.undone.skill!.procedure).toBe(result.second.skill!.procedure)
+    expect(result.gone.status).toBe("archived")
+    expect(result.back).toMatchObject({ status: "active", skill: { version: 2 } })
+    expect(result.back.skill!.description).toBe("When bun typecheck fails: the edit.")
+    expect(result.original).toMatchObject({ status: "active", skill: { version: 6 } })
+    expect(result.original.skill!.description).toBe(result.first.skill!.description)
+  })
+
+  test("undo puts a skill the owner brought back from the archive away again, whatever it was edited to before", async () => {
+    const result = await run((setup) =>
+      Effect.gen(function* () {
+        const drafted = entryOf(yield* write(setup, trace({ sessionID: "ses_a", requestID: "msg_a" })))
+        const change = (input: BrainSkill.SkillChange) =>
+          setup.skills.update(setup.place, drafted.id, input).pipe(Effect.map((item) => entryOf(item!)))
+        yield* change({ action: "approve" })
+        yield* change({ description: "When bun typecheck fails: the edit." })
+        yield* change({ action: "archive" })
+        yield* change({ action: "restore" })
+        return yield* change({ action: "undo" })
+      }),
+    )
+    expect(result).toMatchObject({ status: "archived", skill: { version: 2 } })
+  })
+
+  test("undo never puts a draft's text in use: an edit made before the approval goes with the skill", async () => {
+    const result = await run((setup) =>
+      Effect.gen(function* () {
+        const held = entryOf(yield* write(setup, trace({ sessionID: "ses_a", requestID: "msg_a" }), { hold: "web" }))
+        yield* setup.skills.update(setup.place, held.id, { description: "When bun typecheck fails: fix types." })
+        yield* setup.skills.update(setup.place, held.id, { action: "approve" })
+        return yield* setup.skills.update(setup.place, held.id, { action: "undo" })
+      }),
+    )
+    expect(entryOf(result!)).toMatchObject({ status: "archived", skill: { version: 2 } })
   })
 
   test("reject, a dropped draft, forget and the archive's excess leave no versions, and forget takes every entry of the key", async () => {

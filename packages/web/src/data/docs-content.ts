@@ -410,7 +410,7 @@ export const changelog = [
   [
     "August 2026",
     "Plugins that install themselves",
-    "Vector fetches whatever runtime a plugin needs, so Computer Use and other tools connect without a terminal detour.",
+    "Vector fetches whatever runtime a plugin needs, so desktop control and other tools connect without a terminal detour.",
   ],
   [
     "August 2026",

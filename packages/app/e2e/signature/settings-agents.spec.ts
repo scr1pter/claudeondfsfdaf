@@ -206,6 +206,27 @@ test("the focus goes back to a limit's menu after Save anyway, and after Cancel"
   await expect(menu).toBeFocused()
 })
 
+test("a limit's menu keeps the focus while a slow save runs, and does not open", async ({ page }) => {
+  const app = await open(page, { settings: "subagents" })
+  const answer = Promise.withResolvers<void>()
+  await page.route("**/global/config*", async (route) => {
+    if (route.request().method() === "PATCH") await answer.promise
+    await route.fallback()
+  })
+  const menu = root(page).getByRole("button", { name: /^At once / })
+  await menu.click()
+  await page.getByRole("menuitemradio", { name: /^4/ }).click()
+  await expect.poll(() => app.saves.length).toBe(1)
+  await expect(menu).toBeFocused()
+  await menu.press("Enter")
+  await expect(menu).toHaveAttribute("aria-expanded", "false")
+  answer.resolve()
+  await expect(menu).toContainText("4")
+  await expect(menu).toBeFocused()
+  await menu.press("Enter")
+  await expect(page.getByRole("menuitemradio", { name: /^4/ })).toBeFocused()
+})
+
 test("a switch whose question starts a slow save has the focus again when it is saved", async ({ page }) => {
   await open(page, { settings: "subagents", idle: false })
   const engine = Promise.withResolvers<void>()

@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test"
 import type { Message, Part, ToolPart, ToolState } from "@vectordevai/sdk/v2"
 import type { BrowserAgentTab } from "@/features/browser-agent/types"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
-import { devServers, elsewhereOf, packageManager, portOf } from "./dev-servers"
+import { devServers, elsewhereOf, packageManager, portOf, startedOn } from "./dev-servers"
 import { browserSteps, currentTurn, shortAddress, stepTime, typingNow, type BrowserTurn } from "./steps"
 
 const START = 1_000_000
@@ -279,11 +279,12 @@ describe("dev servers", () => {
 })
 
 test("a server elsewhere is told apart from the same folder here, and this computer's own are here", () => {
-  const http = { url: "https://studio.test:4096" }
-  expect(elsewhereOf({ type: "http", http })?.name).toBe("studio.test:4096")
-  expect(elsewhereOf({ type: "http", http })?.key).not.toBe(
-    elsewhereOf({ type: "http", http: { url: "https://other.test:4096" } })?.key,
-  )
-  expect(elsewhereOf({ type: "http", http: { url: "http://localhost:4096" } })).toBeUndefined()
-  expect(elsewhereOf({ type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } })).toBeUndefined()
+  const studio = { type: "http", http: { url: "https://studio.test:4096" } } as const
+  const here = { type: "http", http: { url: "http://localhost:4096" } } as const
+  const app = { type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } } as const
+  const linux = (distro: string) => ({ ...app, variant: "wsl", distro }) as const
+  expect(elsewhereOf(studio)).toBe("studio.test:4096")
+  expect([here, app, linux("Ubuntu")].map(elsewhereOf)).toEqual([undefined, undefined, undefined])
+  expect([here, app].map(startedOn)).toEqual(["", ""])
+  expect(new Set([studio, app, linux("Ubuntu"), linux("Debian")].map(startedOn)).size).toBe(4)
 })

@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
 import { McpServerNotFoundError } from "../errors"
-import { AddPayload, AuthCallbackPayload, StatusMap, UnsupportedOAuthError } from "../groups/mcp"
+import { AddPayload, AuthCallbackPayload, RemoveQuery, StatusMap, UnsupportedOAuthError } from "../groups/mcp"
 
 export const mcpHandlers = HttpApiBuilder.group(InstanceHttpApi, "mcp", (handlers) =>
   Effect.gen(function* () {
@@ -14,15 +14,19 @@ export const mcpHandlers = HttpApiBuilder.group(InstanceHttpApi, "mcp", (handler
     })
 
     const add = Effect.fn("McpHttpApi.add")(function* (ctx: { payload: typeof AddPayload.Type }) {
-      const result = (yield* mcp.add(ctx.payload.name, ctx.payload.config, ctx.payload.secrets)).status
+      const result = (yield* mcp.add(ctx.payload.name, ctx.payload.config, ctx.payload.secrets, ctx.payload.sessionID))
+        .status
       return yield* Schema.decodeUnknownEffect(StatusMap)(
         "status" in result ? { [ctx.payload.name]: result } : result,
       ).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
     })
 
-    const remove = Effect.fn("McpHttpApi.remove")(function* (ctx: { params: { name: string } }) {
+    const remove = Effect.fn("McpHttpApi.remove")(function* (ctx: {
+      params: { name: string }
+      query: typeof RemoveQuery.Type
+    }) {
       yield* mcp
-        .remove(ctx.params.name)
+        .remove(ctx.params.name, ctx.query.sessionID)
         .pipe(
           Effect.catchTag("MCP.NotFoundError", (error) =>
             Effect.fail(

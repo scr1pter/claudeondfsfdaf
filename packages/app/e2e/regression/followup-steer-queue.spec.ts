@@ -34,9 +34,10 @@ function running() {
   ]
 }
 
-async function busySession(page: Page, settings: Record<string, unknown> = {}) {
+async function busySession(page: Page, settings: Record<string, unknown> = {}, before?: () => Promise<unknown>) {
   const status: Status = { [rootID]: { type: "busy" } }
   const app = await setup(page, { status: () => status, messages: { [rootID]: running() }, settings })
+  await before?.()
   await app.open()
   // Stop shows while the turn runs and the composer is empty.
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Stop")
@@ -89,6 +90,75 @@ test("Alt+Enter queues one message while Enter steers", async ({ page }) => {
   await expect(row(page)).toContainText(text)
   await expect(composer(page)).not.toContainText(text)
   expect(posts(app.capture.session, prompt)).toHaveLength(0)
+})
+
+/** The queue cannot be stored, and says so only when `refuse` is called: another window is writing until then. */
+async function lateRefusal(page: Page) {
+  await page.evaluate(async () => {
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (value.includes("Then the changelog")) throw new DOMException("Full", "QuotaExceededError")
+      return setItem.call(this, key, value)
+    }
+    await new Promise<void>((held) => {
+      void navigator.locks.request(
+        "vector.followup.write",
+        () =>
+          new Promise<void>((release) => {
+            window.addEventListener("test:refuse", () => release(), { once: true })
+            held()
+          }),
+      )
+    })
+  })
+  return () => page.evaluate(() => void window.dispatchEvent(new Event("test:refuse")))
+}
+
+test("a message the queue refuses late comes back in front of what was written since", async ({ page }) => {
+  await busySession(page)
+  const refuse = await lateRefusal(page)
+  await type(page, "Then the changelog")
+  await page.keyboard.press("Alt+Enter")
+  await expect(composer(page)).toHaveText("")
+  await page.keyboard.type("And the docs")
+  await refuse()
+  await expect(toast(page, /save|full/i).first()).toBeVisible()
+  await expect(composer(page)).toContainText("Then the changelog")
+  await expect(composer(page)).toContainText("And the docs")
+  expect(await composer(page).innerText()).toMatch(/^Then the changelog\s+And the docs\s*$/)
+})
+
+test("a message the queue refuses late never joins a slash command written since", async ({ page }) => {
+  await busySession(page, {}, () =>
+    page.route(/\/command(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: [{ name: "review", description: "Review", template: "Review $ARGUMENTS", hints: [] }],
+        headers: { "access-control-allow-origin": "*" },
+      }),
+    ),
+  )
+  const refuse = await lateRefusal(page)
+  await type(page, "Then the changelog")
+  await page.keyboard.press("Alt+Enter")
+  await expect(composer(page)).toHaveText("")
+  await page.keyboard.type("/review the parser")
+  await refuse()
+  await expect(toast(page, /save|full/i).first()).toBeVisible()
+  await expect(composer(page)).toHaveText("/review the parser")
+})
+
+test("a message the queue refuses late comes back to its own session, not the page open then", async ({ page }) => {
+  await busySession(page)
+  const refuse = await lateRefusal(page)
+  await type(page, "Then the changelog")
+  await page.keyboard.press("Alt+Enter")
+  await expect(composer(page)).toHaveText("")
+  await leaveSession(page)
+  await refuse()
+  await expect(toast(page, /save|full/i).first()).toBeVisible()
+  await expect(page.getByText("Then the changelog")).toHaveCount(0)
+  await page.goBack()
+  await expect(composer(page)).toHaveText("Then the changelog")
 })
 
 test("with Queue a message waits, and goes out when the turn ends after the page closed", async ({ page }) => {

@@ -492,8 +492,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         reset() {
           setStore({ draft: undefined, promoting: undefined })
         },
-        promote(dir: string, session: string) {
-          const next = clone(snapshot())
+        /** Carries the draft's choices into its new session; `model` is the one its first prompt was routed to. */
+        promote(dir: string, session: string, model?: ModelKey) {
+          const next = clone({ ...snapshot(), ...(model ? { model } : {}) })
           if (!next) return
           const key = handoffKey(serverSDK().scope, dir, session)
           handoff.set(key, next)

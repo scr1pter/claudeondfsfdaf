@@ -19,7 +19,14 @@ import {
   type HostedSession,
 } from "@/features/cloud/hosted/hosted-model"
 import { hoursUsedLine, paneContent, runAge, settled } from "@/features/cloud/hosted/hosted-pane-model"
-import { keepKeyboard, onePress, typeset, useHostedToasts, useNow } from "@/features/cloud/hosted/signature-hosted-bar"
+import {
+  keepKeyboard,
+  onePress,
+  typeset,
+  useHostedToasts,
+  useNow,
+  waits,
+} from "@/features/cloud/hosted/signature-hosted-bar"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { openSignatureOverlays } from "@/signature/frame/overlays"
 import { LiveOrbit } from "@/signature/header/live-popover"
@@ -168,7 +175,6 @@ function Pane(props: { pane: HostedPanePlatform }) {
     await read
     keepKeyboard(screen)
   }
-  const waiting = () => (actions.busy() ? { "aria-disabled": true, "data-disabled": "" } : {})
 
   return (
     <div ref={root} data-vxs-cloud="pane">
@@ -194,7 +200,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
                   title={language.t("vxs.cloud.files.tip")}
                   onKeyDown={onePress}
                   onClick={() => void actions.files(run().id)}
-                  {...waiting()}
+                  {...waits(actions.busy(run().id))}
                 >
                   {language.t("vxs.cloud.files")}
                 </VxsButton>
@@ -252,7 +258,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
                   }
                   onClick={() => void (control() ? actions.release(run()) : actions.takeover(run()))}
                   onKeyDown={onePress}
-                  {...waiting()}
+                  {...waits(actions.busy(run().id))}
                 >
                   {language.t(control() ? "vxs.cloud.release" : "vxs.cloud.takeover")}
                 </VxsButton>
@@ -264,7 +270,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
                 title={language.t("vxs.cloud.stop.run")}
                 onClick={() => void actions.stop(run()).then(() => keepKeyboard(screen))}
                 onKeyDown={onePress}
-                {...waiting()}
+                {...waits(actions.stopping(run().id))}
               >
                 <span aria-hidden="true" />
               </button>
