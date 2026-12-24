@@ -81,6 +81,17 @@ test("what an undo took back is not offered and never an end", () => {
   expect(ends(chat, "m6").end("m1")).toBe("m4")
 })
 
+test("an answer to what an undo took back is no end either, whatever its id", () => {
+  const list = [
+    user("m1", words("First question")),
+    answer("m2", "m1"),
+    answer("m3", "m9"),
+    user("m9", words("Taken back")),
+  ]
+  expect(ends(list, "m9").questions.map((message) => message.id)).toEqual(["m1"])
+  expect(ends(list, "m9").end("m1")).toBe("m2")
+})
+
 test("a command and a command line are entries of their own, and the answer before them stops there", () => {
   const review = { type: "subtask", command: "review", description: "Review changes", prompt: "…" } as Partial<Part>
   const run = { type: "tool", tool: "bash", state: { input: { command: "git status" } } } as unknown as Partial<Part>
