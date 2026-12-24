@@ -27,7 +27,7 @@ const requestIn =
       return { status: response.status, body: await response.json() }
     })
 
-const ask = (directory: string, sessionID: string) =>
+const ask = (directory: string, sessionID: string, metadata: Record<string, unknown> = {}) =>
   inFolder(
     directory,
     Permission.Service.use((permission) =>
@@ -36,7 +36,7 @@ const ask = (directory: string, sessionID: string) =>
         permission: "bash",
         patterns: ["ls"],
         always: ["ls"],
-        metadata: {},
+        metadata,
         ruleset: [],
       }),
     ),
@@ -48,6 +48,26 @@ afterEach(async () => {
 })
 
 describe("permission approvals HttpApi", () => {
+  it.live(
+    "lists every waiting question, also one whose tool left a detail undefined",
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir({ git: true })),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      yield* ask(tmp.path, "ses_waiting", { url: "https://vectordev.ai", timeout: undefined }).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      const listed = yield* pollWithTimeout(
+        requestIn(tmp.path)("/permission").pipe(
+          Effect.map((listed) => (listed.status !== 200 || listed.body.length > 0 ? listed : undefined)),
+        ),
+        "the ask never reached the folder",
+      )
+      expect(listed).toMatchObject({ status: 200, body: [{ metadata: { url: "https://vectordev.ai" } }] })
+    }),
+  )
+
   it.live(
     "lists an Allow always answer and forgets it, so the folder asks again",
     Effect.gen(function* () {

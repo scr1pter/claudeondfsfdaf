@@ -149,7 +149,9 @@ const layer = Layer.effect(
           sessionID: request.sessionID,
           permission: request.permission,
           patterns: request.patterns,
-          metadata: request.metadata,
+          // Without the values a tool left undefined: the list of waiting requests is JSON, and one of these would keep
+          // the whole list from being read.
+          metadata: Object.fromEntries(Object.entries(request.metadata).filter((entry) => entry[1] !== undefined)),
           always: request.always,
           tool: request.tool,
         }
