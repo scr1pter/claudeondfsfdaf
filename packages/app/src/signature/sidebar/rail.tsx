@@ -1,5 +1,6 @@
 // The collapsed rail (FRAME 3.12; Chat 348-383): Show sidebar, New session, Search, Live (rail-live.tsx) and
-// Vectorscope, then one tile per session that needs you, runs or is unread, and the account and Settings at the foot.
+// Vectorscope, then one tile per session that needs you, runs or is unread, and at the foot an update that waits, the
+// account and Settings.
 // The tiles come from the tree's data (tree/use-tree.ts), in the order the tree lists them.
 import { createEffect, Match, on, Show, Switch } from "solid-js"
 import { sidebarFacts } from "../data/sidebar-facts"
@@ -8,7 +9,8 @@ import { useFrameContext } from "../frame/frame-context"
 import { handFocus, SIDEBAR_TOGGLE } from "../frame/hand-focus"
 import { MESSAGE_BOX } from "../frame/toast-focus"
 import { accountWords, useAccountRow } from "./footer/account"
-import { DiamondGlyph, NewSessionGlyph, SearchGlyph, VectorscopeGlyph } from "./glyphs"
+import { useSidebarUpdate } from "./footer/update"
+import { DiamondGlyph, NewSessionGlyph, SearchGlyph, SpinnerGlyph, UpdateGlyph, VectorscopeGlyph } from "./glyphs"
 import { shortcut } from "./keys"
 import { RailLive } from "./rail-live"
 import { GearGlyph, RunningMark, ShowSidebarGlyph } from "./tree/glyphs"
@@ -19,6 +21,7 @@ export function SidebarRail(props: { tree: Tree }) {
   const ctx = useFrameContext()
   const tree = props.tree
   const account = useAccountRow().row
+  const update = useSidebarUpdate()
   const pulls = () => sidebarFacts().vectorscopeOpen ?? 0
   const signedIn = () => {
     const row = account()
@@ -140,6 +143,26 @@ export function SidebarRail(props: { tree: Tree }) {
         </div>
       </Show>
       <div data-vxs-part="rail-fill" />
+      <Show when={update.pending()}>
+        {(pending) => (
+          <button
+            type="button"
+            data-component="vxs-rail-button"
+            data-vxs-rail-button
+            data-vxs-part="update"
+            data-rail="update"
+            data-vector-update
+            aria-busy={pending().installing ? "true" : undefined}
+            aria-label={update.tip()}
+            title={update.tip()}
+            onClick={update.start}
+          >
+            <Show when={pending().installing} fallback={<UpdateGlyph />}>
+              <SpinnerGlyph />
+            </Show>
+          </button>
+        )}
+      </Show>
       <Show when={signedIn()}>
         {(row) => (
           <button

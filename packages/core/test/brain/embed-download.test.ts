@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { existsSync } from "node:fs"
 import fs from "node:fs/promises"
 import { createServer } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -274,7 +275,8 @@ describe("downloading the search model", () => {
         Effect.gen(function* () {
           const embed = yield* BrainEmbed.Service
           yield* Effect.promise(() => fs.mkdir(path.dirname(part), { recursive: true }))
-          // Every write to /dev/full fails as a write to a full disk does.
+          // Every write to /dev/full fails as a write to a full disk does. Where a system has none, the file cannot be
+          // opened, which is told the same way.
           yield* Effect.promise(() => fs.symlink("/dev/full", part))
           const outcome = yield* embed.download().pipe(
             Effect.map(() => undefined),
@@ -288,7 +290,7 @@ describe("downloading the search model", () => {
       expect(result.outcome?.reason).toBe("disk")
       expect(result.status).toMatchObject({ state: "absent" })
       expect(result.status.error).toContain("could not save the search model here")
-      expect(result.status.error).toContain("no space left on device")
+      expect(result.status.error).toContain(existsSync("/dev/full") ? "no space left on device" : "no such file")
       expect(result.again).toMatchObject({ state: "ready" })
     } finally {
       await server.close()

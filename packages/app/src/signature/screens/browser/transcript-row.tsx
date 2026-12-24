@@ -33,18 +33,21 @@ function Row(props: ToolProps) {
   const call = createMemo(() => {
     const input = unwrap(props.input)
     const id = props.sessionID
-    if (!id || props.status !== "completed") return
+    // A call still being written has no input to name it by.
+    if (!id || (props.status !== "completed" && props.status !== "running")) return
     return untrack(() => {
       // Read as it is, past the store's own reading of every part, which takes most of the time.
       const parts = unwrap(sync().data.part)
       return rowCall(unwrap(sync().data.message[id] ?? []), (message) => parts[message] ?? [], input)
     })
   })
-  const done = () => {
+  const said = () => {
+    if (props.status === "pending") return ""
     const verb = call()?.verb
     return verb ? [language.t(verb), call()?.target].filter(Boolean).join(" ") : language.t("vxs.browser.row.undone")
   }
   const output = () => call()?.output.trim()
+  const opens = () => !!call()?.shot || !!output()
   return (
     <Show when={props.status !== "completed" || call()} fallback={<GenericTool {...props} />}>
       <BasicTool
@@ -53,9 +56,10 @@ function Row(props: ToolProps) {
         trigger={{
           title: language.t("vxs.browser.label"),
           subtitleClass: "vxs-browser-said",
-          subtitle: [done(), call()?.where].filter(Boolean).join(" · "),
+          subtitle: [said(), call()?.where].filter(Boolean).join(" · "),
         }}
-        hideDetails={props.hideDetails || (!call()?.shot && !output())}
+        hideDetails={props.hideDetails || !opens()}
+        still={!opens()}
       >
         <div data-vxs-part="browser-call">
           <Show when={call()?.shot}>

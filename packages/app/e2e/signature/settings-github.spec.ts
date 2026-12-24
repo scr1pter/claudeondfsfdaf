@@ -262,6 +262,8 @@ for (const [state, answer, says, link] of [
     await button(page, "Bind repository").click()
     await expect(root(page).getByRole("alert")).toHaveText(says)
     await expect(root(page).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", link)
+    // A run has nothing to merge.
+    await expect(root(page).getByText("Check and merge workflow changes")).toHaveCount(state === "failed" ? 1 : 0)
     await expect(button(page, "Bind repository")).toBeEnabled()
     expect(await calls(page, "status")).toHaveLength(asked)
     // The same operation again: the desktop answers it from memory and starts no second run.
@@ -289,6 +291,7 @@ test("flag off: a pending binding says so and keeps its link too", async ({ page
     "Binding is still pending. Check the Actions run, then check again.",
   )
   await expect(dialog.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", runUrl)
+  await expect(dialog.getByText("Check and merge workflow changes")).toHaveCount(0)
 })
 
 /** Every folder the desktop was asked about or changed. */

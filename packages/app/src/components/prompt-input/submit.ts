@@ -1096,7 +1096,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const result = await stopSession(target).catch((error: unknown) => {
       showToast({
         variant: "error",
-        title: language.t("prompt.toast.stopHelpersFailed.title"),
+        title: language.t("prompt.toast.stopFailed.title"),
         description: errorMessage(error),
       })
       return undefined
@@ -1177,7 +1177,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         description: language.t("prompt.toast.stopFailed.description"),
       })
     const left = target.targets.count
-    if (left === 0) return stopped
+    if (left === 0 || !stopped) return stopped
     showToast({
       title: language.t(left === 1 ? "prompt.toast.helpersLeft.title.one" : "prompt.toast.helpersLeft.title.other", {
         count: left,
@@ -1454,8 +1454,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       window.dispatchEvent(new CustomEvent<WorkflowOpenDetail>(WORKFLOW_EVENT, { detail: workflow }))
       return
     }
-    // Sent while the agent works: it steers the running turn, unless it queues below.
-    const busy = input.working()
 
     // Shell commands and custom commands carry no mention markers, so a pill there would be dropped silently. Deep
     // research and Quick mode answer with agents that have no computer tool (resolveExecutionAgent), so a pill there
@@ -1956,6 +1954,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
+    // Sent while the agent works: it steers the running turn, unless it queues below. Read now: a plan's button pressed
+    // a moment earlier can have started the run since.
+    const busy = input.working()
     // The engine refuses a shell command during a run and while a plan waits, so one typed there waits in the queue too.
     const blockedQueue = (mode === "normal" || busy || input.plan?.waiting()) && input.queueWhileBlocked?.()
     // A plan's button never waits in the queue: the plan would still offer it, and a second press would add another.
