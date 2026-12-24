@@ -111,6 +111,8 @@ test("a running review holds the other rows, not the Automatic reviews page, and
   await page.keyboard.press("Meta+Comma")
   await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
   await page.keyboard.press("Meta+Shift+L")
+  // Opening puts the focus on Close first; a key pressed before that would land there.
+  await expect(page.locator('[data-vxs-live-popover] [data-vxs-part="live-close"]')).toBeFocused()
   await page
     .locator("[data-vxs-live-popover]")
     .getByRole("button", { name: /Vectorscope review · Your changes/ })
