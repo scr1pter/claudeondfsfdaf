@@ -730,6 +730,9 @@ describe("browser tool", () => {
         { action: "scroll", deltaY: 400 },
         { action: "hover", ref: "ref_1" },
         { action: "select_option", ref: "ref_1", values: ["M"] },
+        { action: "reload" },
+        { action: "back" },
+        { action: "forward" },
       ] as const) {
         const driven = yield* run(params)
         expect({ action: params.action, sent: driven.sent.at(-1) }).toMatchObject({

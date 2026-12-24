@@ -1442,6 +1442,7 @@ describe("tabs", () => {
     const refused = await run(scroll)
     expect(refused.ok).toBe(false)
     expect(refused.error).toContain("Another tab is in front")
+    expect((await run({ ...scroll, command: "reload" })).error).toContain("Another tab is in front")
     await run({ ...id, command: "inspectDom" })
     expect(await run(scroll)).toMatchObject({ ok: true, activeTab: "tab_1" })
     await run({ ...id, command: "closeBrowser" })

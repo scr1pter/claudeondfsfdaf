@@ -270,7 +270,17 @@ const UNCHECKED = new Set<Params["action"]>(["open_url", "open_tab", "close", "l
 // Actions on one element, named by a ref or a selector.
 const TARGETED = new Set<Params["action"]>(["click", "type", "hover", "select_option"])
 // Actions that act on the page, so they run only while it is still the page the asks judged (B17).
-const DRIVING = new Set<Params["action"]>(["click", "type", "press", "select_option", "hover", "scroll"])
+const DRIVING = new Set<Params["action"]>([
+  "click",
+  "type",
+  "press",
+  "select_option",
+  "hover",
+  "scroll",
+  "reload",
+  "back",
+  "forward",
+])
 const TAB_ACTIONS = new Set<Params["action"]>(["list_tabs", "open_tab", "switch_tab", "close_tab"])
 const CONSOLE_LEVELS: Record<string, number> = { debug: 0, log: 1, info: 1, warn: 2, error: 3 }
 const DIALOG_ANSWERS = {
