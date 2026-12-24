@@ -13,6 +13,7 @@ import { ModelChip } from "./model-chip"
 import { useRing } from "./ring"
 import { RingChip } from "./ring-chip"
 import { SpeedChip } from "./speed-chip"
+import { RetentionChip, type Retention } from "./zdr"
 
 type WhereLabels = { project?: string; branch?: string }
 
@@ -46,6 +47,8 @@ export function SignatureChipRow(props: {
   mode: ReturnType<typeof createComposerMode>
   effort: ReturnType<typeof createEffort>
   speed: ReturnType<typeof createSpeed>
+  /** Zero data retention, while it holds here. */
+  retention?: Retention
   /** Terminal mode: the model, mode and effort dim and the speed chip leaves. */
   terminal: boolean
   /** The where group's chips. */
@@ -74,6 +77,7 @@ export function SignatureChipRow(props: {
           research: props.speed.value() === "research",
         },
     ring: ring() ? `${ring()!.left}%` : undefined,
+    retention: !!props.retention,
     project: where.project,
     branch: where.branch,
   }))
@@ -93,6 +97,8 @@ export function SignatureChipRow(props: {
           <div data-part="where">{props.where}</div>
         </Show>
         <div data-part="how">
+          {/* Beside the inner group, which dims in terminal mode: what was sent can be read there too. */}
+          <Show when={props.retention}>{(retention) => <RetentionChip {...retention()} />}</Show>
           <div data-part="how-inner">
             <ModelChip
               loading={props.model.loading}

@@ -255,6 +255,18 @@ describe("slashSend", () => {
     expect(send("/browser")).toMatchObject({ kind: "run", row: { trigger: "browser" }, text: "" })
   })
 
+  test("a capital letter does not send the command's name as words", () => {
+    expect(send("/Hands open Notes")).toMatchObject({ kind: "run", row: { id: "vxs.computer" }, text: "open Notes" })
+    expect(send("/COMPUTER open Notes")).toMatchObject({ kind: "run", row: { id: "vxs.computer" }, text: "open Notes" })
+    expect(send("/Compact now")).toEqual({ kind: "stays", trigger: "compact", why: "text" })
+    const absent = rows({ options: appOptions.filter((item) => item.id !== "vxs.computer") })
+    expect(send("/Hands open Notes", "normal", absent)).toEqual({ kind: "stays", trigger: "hands", why: "absent" })
+    // One of the person's own that is written that way is theirs.
+    const own = rows({ engine: [...engine, { name: "Hands", description: "Ours", source: "command" }] })
+    expect(send("/Hands up", "normal", own)).toEqual({ kind: "pass" })
+    expect(send("/hands open Notes", "normal", own)).toMatchObject({ kind: "run", row: { id: "vxs.computer" } })
+  })
+
   test("a command that takes no words runs alone and keeps the draft with them", () => {
     expect(send(" /compact ")).toMatchObject({ kind: "run", row: { id: "session.compact" }, text: "" })
     expect(send("/compact now")).toEqual({ kind: "stays", trigger: "compact", why: "text" })

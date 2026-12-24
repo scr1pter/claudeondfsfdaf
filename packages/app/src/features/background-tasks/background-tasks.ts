@@ -277,6 +277,8 @@ export type BackgroundTasksInput = {
   sessionID: Accessor<string | undefined>
   sync: Accessor<DirectorySync>
   client: Accessor<VectorClient>
+  /** Gives the engine the message box's mode before work goes on; false when it did not take it. */
+  settle(sessionID: string): Promise<boolean>
   /** Counts the event stream's reconnects; whatever happened while it was down never arrives as events. */
   reconnects: Accessor<number>
   /** Keeps a session cached while something shows it. */
@@ -433,8 +435,7 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
         setBoard("error", "Task updates unavailable. Showing the last known state.")
         return
       }
-      if (local?.truncated)
-        setBoard("error", "Showing the most recent tasks. Open a child session for more.")
+      if (local?.truncated) setBoard("error", "Showing the most recent tasks. Open a child session for more.")
       return
     }
     setBoard("tasks", observed.tasks)
@@ -859,7 +860,7 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
   const resume = async (agents: readonly TaskAgent[], text?: string) => {
     const sessionID = rootID()
     const ids = [...new Set(agents.flatMap((agent) => taskID(agent) ?? []))]
-    if (!sessionID || !ids.length) return { requested: 0, resumed: [], missing: [] }
+    if (!sessionID || !ids.length || !(await input.settle(sessionID))) return { requested: 0, resumed: [], missing: [] }
     const outcome = await resumeRequest({ client: actions(), sessionID, taskIDs: ids, text })
     if (outcome.missing.length && outcome.resumed.length)
       showToast({
@@ -956,7 +957,7 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
   const resumeRun = async (run: TaskAgent) => {
     const sessionID = rootID()
     const id = run.task?.id
-    if (!sessionID || !id) return
+    if (!sessionID || !id || !(await input.settle(sessionID))) return
     await resumeRunRequest({ client: actions(), sessionID, runID: id })
       .then(() => showToast({ variant: "success", title: t("backgroundTasks.workflow.resumed") }))
       .catch((error: unknown) =>

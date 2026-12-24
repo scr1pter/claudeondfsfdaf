@@ -1,7 +1,7 @@
 import { FreeModelsCard } from "@/components/free-models-card"
 import { createSignal, For, Show } from "solid-js"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
-import { askAssistant, type HelpTurn } from "./help-assistant"
+import { askAssistant, ZDR_REFUSAL, ZDR_UNREAD, type HelpTurn } from "./help-assistant"
 import { helpContextFor, helpDocs } from "./help-retrieval"
 
 const SUGGESTIONS = [
@@ -22,11 +22,20 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
   const ask = async (question: string) => {
     const trimmed = question.trim()
     if (!trimmed || busy()) return
-    setDraft("")
+    setBusy(true)
     setError(undefined)
+    // Read again for every question. While the engine does not say, zero data retention counts as on. A question that
+    // was not sent stays out of the conversation, or the next one would take it along.
+    zdr.refresh()
+    const known = await zdr.ensure(10_000)
+    if (!known || zdr.status()?.enabled) {
+      setBusy(false)
+      if (!draft().trim()) setDraft(trimmed)
+      return setError(known ? ZDR_REFUSAL : ZDR_UNREAD)
+    }
+    if (draft().trim() === trimmed) setDraft("")
     const next = [...turns(), { role: "user" as const, content: trimmed }]
     setTurns(next)
-    setBusy(true)
     // Ground every question in the same documentation the Docs tab renders,
     // so the assistant cannot describe a control the user cannot look up.
     const result = await askAssistant(next, helpContextFor(trimmed), zdr.status())

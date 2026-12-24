@@ -301,6 +301,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     if (event.key === "Tab") return
     const typing = event.target === refs.search
     if (typing) event.stopPropagation()
+    // The keys of a word an input method is still writing are its own: Escape drops the word, not the picker.
+    if (event.isComposing) return
     if (event.key === "Escape") {
       event.preventDefault()
       event.stopPropagation()

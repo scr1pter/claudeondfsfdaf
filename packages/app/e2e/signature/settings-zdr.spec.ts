@@ -269,7 +269,10 @@ test("locked: everything is off limits and says why", async ({ page }) => {
   await expect(content(page)).toContainText("Your organization manages these settings.")
   await expect(main(page)).toBeChecked()
   for (const target of [main(page), web(page)]) await expect(target).toBeDisabled()
-  const buttons = content(page).getByRole("button")
+  // The log changes nothing, so it can be read all the same.
+  const log = page.locator('[data-action="settings-zdr-open-log"]')
+  await expect(log).toBeEnabled()
+  const buttons = content(page).getByRole("button").and(page.locator(':not([data-action="settings-zdr-open-log"])'))
   expect(await buttons.count()).toBe(5) // Confirm change, Discard, Remove and two Add agreement.
   for (const button of await buttons.all()) await expect(button).toBeDisabled()
   expect(engine.sent).toEqual([])

@@ -79,6 +79,7 @@ import {
   getWindowID,
   setPinchZoomEnabled,
   setTitlebar,
+  setPageZoom,
   setWindowDesign,
   updateTitlebar,
 } from "./windows"
@@ -1234,12 +1235,9 @@ export function registerIpcHandlers(deps: Deps) {
   })
 
   handle("get-zoom-factor", (event: IpcMainInvokeEvent) => event.sender.getZoomFactor())
-  handle("set-zoom-factor", (event: IpcMainInvokeEvent, factor: number) => {
-    event.sender.setZoomFactor(factor)
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win) return
-    updateTitlebar(win)
-  })
+  handle("set-zoom-factor", (event: IpcMainInvokeEvent, factor: number, scale?: boolean) =>
+    setPageZoom(BrowserWindow.fromWebContents(event.sender), event.sender, factor, scale === true),
+  )
   handle("get-usage-sharing", () => deps.getUsageSharing())
   handle("set-usage-sharing", (_event: IpcMainInvokeEvent, enabled: boolean) => deps.setUsageSharing(enabled === true))
   // Without a tray, Vector does what it did before background mode whatever the choice (window-all-closed in index.ts),

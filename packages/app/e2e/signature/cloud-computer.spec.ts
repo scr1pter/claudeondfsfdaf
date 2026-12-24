@@ -784,6 +784,21 @@ test("a message for the cloud computer waits until the plan is read, and never r
   expect(sent).toEqual([])
 })
 
+test("the Editor says that a draft for the cloud computer became a session here, and keeps its words", async ({
+  page,
+}) => {
+  const { sent, host } = await draft(page)
+  await host.click()
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  await messageBox(page).click()
+  await page.keyboard.type("Run the packaging dry run")
+  await page.locator('[data-vxs-part="mode-switch"]').getByRole("button", { name: "Editor" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_new/)
+  await expect(toast(page)).toContainText("This session is not on the cloud computer")
+  await expect(messageBox(page).first()).toHaveText("Run the packaging dry run")
+  expect(sent).toEqual([])
+})
+
 test("what is typed while the cloud computer's session opens goes along, and Enter there runs nothing", async ({
   page,
 }) => {

@@ -11,6 +11,7 @@ import { parse } from "jsonc-parser"
 import whichPkg from "which"
 import { Flock } from "../util/flock"
 import { WebFetchRequest } from "../util/webfetch-request"
+import { heldReason } from "../review/holdback"
 
 const version = 1 as const
 const filename = "workspace-trust.json"
@@ -486,6 +487,10 @@ async function collect(
   seen.add(resolved)
   if (stat.isFile()) {
     if (files.has(resolved)) return
+    // The copy keeps only the link's own name, so nothing that reads it could tell it from an ordinary prompt or skill
+    // file. A config that names the file itself, as `{file:key.txt}` does, still gets it.
+    const held = (file: string) => heldReason(path.relative(workspace, file)) !== undefined
+    if (depth > 0 && held(real) && !held(resolved)) return
     const value = await captureFile(real)
     budget.files++
     budget.bytes += value.content.byteLength

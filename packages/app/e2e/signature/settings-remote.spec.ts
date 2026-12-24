@@ -103,6 +103,9 @@ async function readPlanAgain(page: Page, plan: object | undefined) {
   const reads = (await calls(page, "codium")).length
   await page.evaluate(async (plan) => {
     ;(window as unknown as { settingsFake: SettingsFake }).settingsFake.setPlan(plan)
+    // The test build hands it out (e2e/vite.config.ts).
+    const built = (globalThis as unknown as { __codiumChanged?: () => void }).__codiumChanged
+    if (built) return built()
     // The module the app itself loaded, under the address the development server gave it.
     const loaded = performance
       .getEntriesByType("resource")

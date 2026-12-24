@@ -19,6 +19,7 @@ import {
   forgettable,
   holdLabel,
   importNotice,
+  importText,
   kindLabel,
   learnedWhen,
   originLabel,
@@ -319,6 +320,9 @@ describe("About you", () => {
       entry({ id: "i4", origin: "import", status: "active" }),
     ]
     expect(approvableImports(entries).map((item) => item.id)).toEqual(["i1"])
+    // Read loosely, the é of a Latin-1 file would come in as a mark that says nothing.
+    expect(importText(new Uint8Array([0x2d, 0x20, 0x63, 0x61, 0x66, 0xe9]))).toBeUndefined()
+    expect(importText(new TextEncoder().encode("\uFEFF- café \uFFFD"))).toBe("- café \uFFFD")
     expect(importNotice({ entries: [1, 2], known: 1, refused: 3, over: 0 })).toBe(
       "Imported 2 items. Imported items wait for your approval. 1 was already in memory. 3 were left out: forgotten before, a secret, too long, or past what may wait for review.",
     )
