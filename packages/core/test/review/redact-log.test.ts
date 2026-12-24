@@ -61,6 +61,11 @@ describe("text of a page's or a server's log", () => {
     ["DB_PWD_OLD=s3cret"],
     ["authtoken=s3cret"],
     ["masterkey=s3cret"],
+    // What opens a wallet or an account without its password.
+    ["mnemonic: legal winner s3cret year"],
+    ["seedPhrase=s3cret"],
+    ["Recovery code: s3cret-91"],
+    ['{"backup_codes":["a1","s3cret"]}'],
     // By the look of it alone.
     ["key: aB3s3cretD4eF5gH6iJ7kL8mN9"],
     ['<Row key="s3cret9f8e7d6c5b4a39281706f5e4">'],
@@ -128,6 +133,7 @@ describe("text of a page's or a server's log", () => {
     ["accessToken s3cretabc"],
     ["SG.s3crets3crets3cret.s3crets3crets3cret"],
     ["hf_s3crets3crets3crets3cret"],
+    ["connected with npg_s3cretaB12"],
     ["https://hooks.slack.com/services/T0/B0/s3cret"],
     ["https://a.test/in?redirect=https%3A%2F%2Fb.test%2F%3Ftoken%3Ds3cret"],
     ["https://a.test/in?to=%252Fcb%253Ftoken%253Ds3cret&x=1"],
@@ -150,6 +156,12 @@ describe("text of a page's or a server's log", () => {
     expect(redactLogText(`token=${id}`)).not.toContain(id)
     expect(redactLogText(`accessToken: "${id}"`)).not.toContain(id)
   })
+
+  test.each([
+    ['{"message":"password hunter2","status":401}'],
+    ["token hunter2, then more"],
+    ["the secret is hunter2;"],
+  ])("%s keeps no spoken value", (line) => expect(redactLogText(line)).not.toContain("hunter2"))
 
   test("a number in brackets after a name stays, and what it is given goes", () =>
     expect(redactLogText("Password (1): hunter9")).toBe("Password (1): [REDACTED]"))
@@ -208,6 +220,11 @@ describe("text of a page's or a server's log", () => {
     ["request 3f2504e0-4f89-41d3-9a0c-0305e82c3301 took 12ms at 2026-12-24T01:02:03.456Z"],
     ["TypeError: useInspectDrawerServerLogRows2 is not a function"],
     ["VITE_VECTOR_SERVER_HOST_NAME_2 UNEXPECTED_END_OF_JSON_INPUT_AT_1"],
+    ['{"level":50,"msg":"jwt expired","time":1734998400000}'],
+    ['{"message":"invalid token provided","status":401,"id":3}'],
+    ["Bad password supplied',status:401"],
+    ["token rotated,id=3 secret loaded;ms=12"],
+    ["random seed: 42, backup: done, status code: 404, phrase: hello"],
     ["integrity sha512-Zk9pQ2wE4rT6yU8iO1pAaB3xD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4yZ5aB6cD7eF8gH9iJ0kL1mN2oP3qR=="],
   ])("%s stays as it is", (line) => expect(redactLogText(line)).toBe(line))
 

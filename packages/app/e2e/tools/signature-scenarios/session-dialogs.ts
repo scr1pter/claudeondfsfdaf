@@ -61,13 +61,13 @@ async function gitlab(page: Page, signedIn: boolean) {
     {
       signedIn,
       repos: REPOS.map((repo, index) => ({
-      id: index + 1,
-      name: repo.name,
-      pathWithNamespace: repo.fullName,
-      private: repo.private,
-      lastActivityAt: repo.pushedAt,
-      webUrl: `https://gitlab.com/${repo.fullName}`,
-      httpUrl: `https://gitlab.com/${repo.fullName}.git`,
+        id: index + 1,
+        name: repo.name,
+        pathWithNamespace: repo.fullName,
+        private: repo.private,
+        lastActivityAt: repo.pushedAt,
+        webUrl: `https://gitlab.com/${repo.fullName}`,
+        httpUrl: `https://gitlab.com/${repo.fullName}.git`,
       })),
     },
   )
