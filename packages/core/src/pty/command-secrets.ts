@@ -17,7 +17,8 @@ export function mask(text: string, env: Env, typed = false) {
     typed ? TYPED_LINES : PRINTED_LINES,
     (line) => named(placed(line, typed), aside.put),
   )
-  const read = blocks(lines).replace(HARMLESS, aside.put)
+  const plain = blocks(lines)
+  const read = HAS_HARMLESS.test(plain) ? plain.replace(HARMLESS, aside.put) : plain
   const mixed = short(env)
     .reduce((out, value) => out.replaceAll(value, REDACTED), BrainScan.named(read, known(env), { code: true }).text)
     .replace(RANDOM, (run) => (random(run) ? REDACTED : run))
@@ -46,6 +47,8 @@ export function folder(path: string, env: Env) {
 // after the names ("API_KEY=<id>"), and only what is no secret of the environment is left.
 const HARMLESS =
   /(?<=\w)::(?=(?:[a-z_]+(?!\w)|[a-z][a-z0-9]{0,40}_\w*)(?:::(?:[a-z_]+(?!\w)|[a-z][a-z0-9]{0,40}_\w*)){0,6}(?!::\w|[-.+/@!#$%&*~^]\w| {0,2}=(?![=>])))|\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:h1:[A-Za-z0-9+/]{43}=|sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])|(?<=\/(?:commit|tree|blob)\/)[0-9a-f]{40}(?![\w-])|(?<=\w[.-])[0-9a-f]{8,64}(?=\.(?:chunk\.|min\.|module\.)?(?:[cm]?js|css|map|svg|png|jpe?g|gif|webp|woff2?|wasm|html)\b)/gi
+
+const HAS_HARMLESS = /::|sha|h1:|[0-9a-f]{8}/i
 
 // Characters no text means anything by, which stand for what is put aside while the rest is read.
 const PRIVATE_USE = /[\ue000-\uf8ff]/g
@@ -194,6 +197,7 @@ const hides = (name: string, value: string) =>
 // name alone, so a long run of letters is read once.
 const NAMED =
   /(?<![\w.$%-])(["']?(?:(?!%(?:25){0,3}3D)[\w.$%-])+)((?:\[\w{0,40}\])?[\\"'`]{0,8}(?:(?<=["'`])\]|\](?=[ \t]*=>))?[ \t]*(?:=>|\+=|={1,3}|:(?!:)|%(?:25){0,3}3[AD])(?:[ \t]|\\ )*)/gi
+const HAS_NAMED = /[=:]|%(?:25){0,3}3[AD]/i
 const SPACED = /\b(?:access|api|encryption|license|master|private|secret|signing)[ \t]+$/i
 const ABSENT = /\b(?:missing|no|without)[ \t]+$/i
 const SCHEME = /["'`]?(?:basic|bearer|digest|token|apikey)(?:[ \t]|\\ )+/iy
@@ -208,6 +212,7 @@ const TO_END = /\S[^\n]*/y
 const JSON_VALUE = /(?:"[^"\\\n]*(?:\\.[^"\\\n]*)*"|\d[\d.]{0,31})(?=[ \t]{0,8}(?:,[ \t]{0,8}["{[]|[}\]]))/y
 
 function named(line: string, aside = (text: string) => text) {
+  if (!HAS_NAMED.test(line)) return line
   const out: string[] = []
   const at = { copied: 0 }
   NAMED.lastIndex = 0
@@ -365,7 +370,8 @@ function blocks(text: string) {
 
 // Of each pattern, the first group is what comes before the secret and the second is the secret. An option that only
 // some programs take a secret with is read on their lines alone (`of`), and what a printed text says as often of
-// something else on typed lines alone (`typed`).
+// something else on typed lines alone (`typed`). `of` is also the sign without which a rule finds nothing: a quick look
+// for it spares a long line the search at every place.
 type Rule = { readonly of?: RegExp; readonly typed?: boolean; readonly secret: RegExp }
 
 const after = (before: string, flags = "g") => new RegExp(`(${before})${VALUE}`, flags)
@@ -443,7 +449,7 @@ const PLACED: readonly Rule[] = [
   { secret: /(\b(?:password|identified\s{1,8}(?:with\s{1,8}\S{1,64}\s{1,8})?by)\s{1,8}["'])([^"'\n]+)/gi },
   { secret: /(\bpassword\s{0,8}\(\s{0,8}["'])(?=[^"'\n]{0,256}\d)([^"'\n]+)/gi },
   // Go's address of a MySQL database.
-  { secret: /((?<![\w.-])[\w.-]{1,64}:)([^\s:@"'/]{1,256})(?=@(?:tcp|unix)\()/g },
+  { of: /@(?:tcp|unix)\(/, secret: /((?<![\w.-])[\w.-]{1,64}:)([^\s:@"'/]{1,256})(?=@(?:tcp|unix)\()/g },
   // A row of a password file and of a cookie jar.
   { secret: /^([^\s:]{1,256}:(?:\d{2,5}|\*):[^\s:]{1,256}:[^\s:]{1,256}:)(\S+)$/g },
   { secret: /(\b(?:TRUE|FALSE)\s+\/\S{0,256}\s+(?:TRUE|FALSE)\s+\d{1,16}\s+\S{1,256}\s+)(\S[^\n]*)/g },
@@ -460,6 +466,7 @@ const PLACED: readonly Rule[] = [
   { secret: /(\bcookie\b[^\n{]{0,16}\{[^\n}]{0,256}?\bvalue["']?\s{0,8}:\s{0,8}["'])([^"'\n]+)/gi },
   // One cookie of a list, known by what stands after it.
   {
+    of: /;\s{0,8}(?:path|domain|expires|max-age|secure|httponly|samesite)\b/i,
     secret:
       /((?<![\w.-])[\w.-]{1,128}=)([^\s;,"'=]+={0,2})(?=;\s{0,8}(?:path|domain|expires|max-age|secure|httponly|samesite)\b)/gi,
   },
@@ -485,6 +492,7 @@ const PLACED: readonly Rule[] = [
 const BESIDE: readonly (Rule & { readonly digit?: boolean; readonly option?: boolean })[] = [
   {
     option: true,
+    of: /-[\w.-]/,
     secret: new RegExp(String.raw`((?<![\w-])(--?[\w.-]{2,128})(?:[ \t]|\\\n)+)(?!--|-\w(?!\w))${VALUE}`, "g"),
   },
   { secret: /(["'`]--?([\w.-]{2,128})["'`],\s*["'`])(?!-)([^"'`\n]+)/g },
@@ -497,10 +505,15 @@ const BESIDE: readonly (Rule & { readonly digit?: boolean; readonly option?: boo
       "g",
     ),
   },
-  { digit: true, secret: /((?<![\w.$/-])([A-Za-z][\w.-]{1,128})(?:[ \t]{2,}|[ \t]*[|│][ \t]*))([^\s|│]+)/g },
+  {
+    digit: true,
+    of: /[ \t]{2}|[|│]/,
+    secret: /((?<![\w.$/-])([A-Za-z][\w.-]{1,128})(?:[ \t]{2,}|[ \t]*[|│][ \t]*))([^\s|│]+)/g,
+  },
   // "accessToken X": a name of several words, which prose has none of.
   {
     digit: true,
+    of: /\d/,
     secret:
       /((?<![\w.$-])((?=[\w.-]*(?:[a-z][A-Z]|\w[-_.]\w))[A-Za-z][\w.-]{1,128})[ \t])([^\s"'`,;:=()[\]{}<>|│]{6,})/g,
   },
