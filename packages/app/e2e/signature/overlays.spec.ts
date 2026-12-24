@@ -288,6 +288,37 @@ test.describe("signature overlays", () => {
     await expect(seen).toHaveCount(0)
   })
 
+  test("a toast that stays is read out once, not again each time it returns", async ({ page }) => {
+    await page.goto(`${fixture("toast")}&none`)
+    const seen = page.locator('[data-vxs="toast"]:visible')
+    await toast(page, { title: "First refusal", description: "Why", duration: 700 })
+    // It comes behind another: what is read out is the first time it shows.
+    await toast(page, { title: "Permission required", persistent: true })
+    await expect(seen).toHaveText("Permission required")
+    await expect(seen).toHaveAttribute("aria-live", "assertive")
+    await toast(page, { title: "Second refusal", description: "Why", duration: 700 })
+    await expect(seen).toContainText("Second refusal")
+    await expect(seen).toHaveAttribute("aria-live", "assertive")
+    await expect(seen).toHaveText("Permission required")
+    // A live region that comes back is a new one to the browser, which reads it out.
+    await expect(seen).toHaveAttribute("aria-live", "off")
+  })
+
+  test("one that goes by itself does not hold back one that stays for longer than ten seconds", async ({ page }) => {
+    await page.clock.install()
+    await page.goto(`${fixture("toast")}&none`)
+    const seen = page.locator('[data-vxs="toast"]:visible')
+    await toast(page, { title: "A question waits", persistent: true, undo: true })
+    // A tool says how long its words stand.
+    await toast(page, { title: "Said by a tool", description: "Why", duration: 600_000 })
+    await expect(seen).toContainText("Said by a tool")
+    await page.clock.runFor(8_000)
+    await expect(seen).toContainText("Said by a tool")
+    await page.clock.runFor(3_000)
+    await expect(seen).toContainText("A question waits")
+    await expect(page.locator('[data-vxs="toast"]')).toHaveCount(1)
+  })
+
   test("Tab keeps a toast that stays, and a done line that waited is seen for its time", async ({ page }) => {
     await page.goto(`${fixture("toast")}&none`)
     const seen = page.locator('[data-vxs="toast"]:visible')

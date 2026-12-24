@@ -71,6 +71,7 @@ export const header = {
   "vxs.header.menu.pin": "Pin",
   "vxs.header.menu.unpin": "Unpin",
   "vxs.header.menu.copyLink": "Copy link",
+  "vxs.header.menu.linkCopied": "Link copied",
   "vxs.header.menu.openIn": "Open in",
   "vxs.header.menu.transcript": "Transcript view",
   "vxs.header.menu.transcript.normal": "Normal",

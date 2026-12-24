@@ -295,6 +295,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Buraya yalnızca resimler, PDF'ler veya metin dosyaları eklenebilir.",
   "prompt.toast.modelAgentRequired.title": "Bir ajan ve model seçin",
   "prompt.toast.modelAgentRequired.description": "Komut göndermeden önce bir ajan ve model seçin.",
+  "prompt.zdr.waiting":
+    "Henüz gönderilmedi. Vector, sıfır veri saklamanın neye izin verdiğini denetliyor ve öğrendiğinde mesajınızı gönderecek. Mesajı bundan önce değiştirirseniz yeniden gönderin.",
+  "prompt.zdr.unknown.title": "Mesajınız gönderilmedi",
+  "prompt.zdr.unknown.description":
+    "Vector, sıfır veri saklamanın açık olup olmadığını belirleyemiyor, bu yüzden mesajınız burada kalıyor. Yeniden denetlemek için tekrar gönderin.",
+  "prompt.zdr.dropped.description":
+    "Vector mesajı göndermeden önce hâlâ denetliyordu. Yazdığınız mesaj kutusunda duruyor, tekrar gönderebilirsiniz.",
   "prompt.toast.worktreeCreateFailed.title": "Çalışma ağacı oluşturulamadı",
   "prompt.toast.sessionCreateFailed.title": "Oturum oluşturulamadı",
   "prompt.toast.shellSendFailed.title": "Kabuk komutu gönderilemedi",

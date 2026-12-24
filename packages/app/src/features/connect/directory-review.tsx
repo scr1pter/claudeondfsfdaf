@@ -3,6 +3,8 @@ import { createStore } from "solid-js/store"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { directoryReviewTarget } from "@/features/agents/agent-dashboard-model"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
+import { readPolicy } from "@/features/zdr/zdr-hold"
 import { createConnectClient } from "./client"
 import { createDirectoryReviewReservation } from "./directory-review-reservation"
 import { connectConsentDetails } from "./consent"
@@ -120,6 +122,7 @@ export function useDirectoryReview(props: DirectoryReviewTarget) {
       transport: {
         runs: (signal) => client.runs(undefined, signal),
         get: (id, signal) => client.get(id, undefined, signal),
+        refusal: async () => ((await readPolicy(active.client)) === "unknown" ? ZDR_UNKNOWN : undefined),
         start: () => client.directoryReview(saved.request()),
         pending: async (signal) => {
           const result = await active.client.permission.list(undefined, { throwOnError: true, signal })

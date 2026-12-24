@@ -382,6 +382,7 @@ const SOURCE = {
 
 function age(t: Brain["t"], at: number) {
   const count = days(at)
+  if (Date.now() - at < 60_000) return t("vxs.brain.age.now")
   if (count === 0) return t("vxs.brain.age.today")
   if (count < 14) return t("vxs.brain.age.days", { count })
   return t("vxs.brain.age.weeks", { count: Math.floor(count / 7) })
@@ -389,6 +390,7 @@ function age(t: Brain["t"], at: number) {
 
 function origin(t: Brain["t"], entry: MemoryEntry, evidence: readonly MemoryEvidence[], files?: MemoryFiles) {
   if (entry.origin === "user") return t("vxs.brain.memory.from.you")
+  if (entry.origin === "import") return t("vxs.brain.memory.from.import")
   const source = memorySource(entry, evidence)
   return source ? t(SOURCE[source]) : typographic(originLabel(entry, files))
 }
@@ -740,5 +742,6 @@ export function eraseSession(brain: Brain, sessionID: string) {
       return result
     },
     (count) => ERASE_SESSION.done(count ?? 0),
+    true,
   )
 }

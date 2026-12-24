@@ -17,6 +17,7 @@ export const vxsCopy = {
   editing: "Editing",
   writing: "Writing",
   stoppedByYou: "Stopped by you",
+  compacted: "Conversation compacted",
   searched: "Searched",
   searchedIn: "in",
   results: (count: number) => `${count} ${count === 1 ? "result" : "results"}`,

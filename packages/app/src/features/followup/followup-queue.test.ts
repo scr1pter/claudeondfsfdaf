@@ -6,7 +6,7 @@ import { createFakeComputer } from "@/features/computer/fake-platform"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { ServerScope } from "@/utils/server-scope"
 import { isLocalSessionNotFoundError, sessionNotFoundError } from "@/utils/server-errors"
-import { enqueue, resume, type FollowupItem, type PauseReason } from "./followup-model"
+import { enqueue, pause, resume, type FollowupItem, type PauseReason } from "./followup-model"
 import type { DrainEnv, FollowupDrain } from "./followup-queue"
 import { createFollowupStore, KEEP, memoryBackend, type FollowupLocks, type FollowupStore } from "./followup-store"
 
@@ -79,6 +79,8 @@ function fakeEnv(overrides: Partial<DrainEnv> = {}): DrainEnv {
     ready: () => true,
     sync: async () => {},
     gate: () => ({ busy: false, blocked: false, child: false, lastRun: { ended: "ok" } }),
+    known: () => true,
+    check: async () => true,
     send: async () => true,
     delivered: async () => false,
     notFound: (error, sessionID) => isLocalSessionNotFoundError(error, sessionID),
@@ -123,8 +125,9 @@ function engine(
   const shells: { command: string; messageID?: string }[] = []
   const received = new Set<string>()
   const known = options.commands ?? []
-  // `mode`: what the engine answers when it is told the conversation's mode, and how often it was told.
-  const state = { hang: false, mode: true, told: 0 }
+  // `mode`: what the engine answers when it is told the conversation's mode; `asked`: in which order it was told that
+  // and what zero data retention allows.
+  const state = { hang: false, mode: true, told: 0, asked: [] as string[] }
   const take = async (messageID: string | undefined) => {
     if (messageID) received.add(messageID)
     if (state.hang) await new Promise(() => {})
@@ -195,7 +198,12 @@ function engine(
       t: (key) => key,
       settle: async () => {
         state.told++
+        state.asked.push("mode")
         return state.mode
+      },
+      allowed: async () => {
+        state.asked.push("zero data retention")
+        return true
       },
     })
   return { client, prompts, commands, shells, received, known, state, statuses, writes, send, sendQueued }
@@ -396,6 +404,64 @@ describe("follow-up drainer", () => {
     expect(prepared).toEqual([WORK])
   })
 
+  test("a queue saved from earlier waits until the engine has said what zero data retention allows", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    let known = false
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({ known: () => known, send: (entry, id) => fake.send(entry, id) }),
+    })
+    await add(store, queue.queuedItem(draft("ship it"), "item_1"))
+
+    expect(await drain.attempt(SESSION)).toBe("waiting")
+    expect(fake.prompts).toEqual([])
+    // Nothing of it was claimed or paused meanwhile.
+    expect(await store.read(SERVER, SESSION)).toEqual({ items: [expect.objectContaining({ id: "item_1" })] })
+    expect((await store.read(SERVER, SESSION))?.items[0]?.claim).toBeUndefined()
+
+    known = true
+    expect(await drain.attempt(SESSION)).toBe("sent")
+    expect(fake.prompts).toHaveLength(1)
+  })
+
+  test("Send now and Retry wait for it too, and leave the queue as it was when the engine could not say it", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    let answer = Promise.withResolvers<boolean>()
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({ known: () => false, check: () => answer.promise, send: (entry, id) => fake.send(entry, id) }),
+    })
+    await add(store, queue.queuedItem(draft("ship it"), "item_1"))
+    await store.update(SERVER, SESSION, (current) => pause(current, "aborted", 1) ?? KEEP)
+
+    const unsaid = drain.send(SESSION, "item_1")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(fake.prompts).toEqual([])
+    answer.resolve(false)
+    expect(await unsaid).toBe(false)
+    expect(fake.prompts).toEqual([])
+    expect((await store.read(SERVER, SESSION))?.paused).toEqual({ reason: "aborted", at: 1 })
+
+    // Stop pressed while Send now waits takes it back.
+    answer = Promise.withResolvers<boolean>()
+    const stopped = drain.send(SESSION, "item_1")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await store.update(SERVER, SESSION, (current) => pause(current, "aborted", 2) ?? KEEP)
+    answer.resolve(true)
+    expect(await stopped).toBe(false)
+    expect(fake.prompts).toEqual([])
+
+    answer = Promise.withResolvers<boolean>()
+    const said = drain.send(SESSION, "item_1")
+    answer.resolve(true)
+    expect(await said).toBe(true)
+    expect(fake.prompts).toHaveLength(1)
+  })
+
   test("a queued /review waits for the commands to load and is sent as a command", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()
@@ -507,6 +573,7 @@ describe("follow-up drainer", () => {
     fake.state.mode = true
     expect(await drain.send(SESSION, "item_1")).toBe(true)
     expect(fake.state.told).toBe(2)
+    expect(fake.state.asked).toEqual(["mode", "mode", "zero data retention"])
     expect(fake.prompts).toHaveLength(1)
     drain.dispose()
   })

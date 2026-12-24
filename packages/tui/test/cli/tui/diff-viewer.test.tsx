@@ -32,6 +32,15 @@ test("closing the diff viewer returns to the route it opened from", async () => 
   }
 })
 
+test("a diff the engine could not read says why", async () => {
+  const viewer = await renderDiffViewer(new Error("Vector did not run git here."))
+  try {
+    await viewer.app.waitForFrame((frame) => frame.includes("Vector did not run git here."))
+  } finally {
+    viewer.app.renderer.destroy()
+  }
+})
+
 test("brackets navigate diff hunks", async () => {
   const viewer = await renderDiffViewer(
     [
@@ -98,7 +107,7 @@ test("brackets navigate diff hunks", async () => {
   }
 })
 
-async function renderDiffViewer(vcsDiff: unknown[], height = 20, initialRoute?: TuiRouteCurrent) {
+async function renderDiffViewer(vcsDiff: unknown[] | Error, height = 20, initialRoute?: TuiRouteCurrent) {
   const commands = new Map<
     string,
     NonNullable<Parameters<TuiPluginApi["keymap"]["registerLayer"]>[0]["commands"]>[number]
@@ -122,6 +131,7 @@ async function renderDiffViewer(vcsDiff: unknown[], height = 20, initialRoute?: 
         vcs: {
           diff: async (input: unknown) => {
             vcsDiffInput = input
+            if (vcsDiff instanceof Error) throw vcsDiff
             return { data: vcsDiff }
           },
         },

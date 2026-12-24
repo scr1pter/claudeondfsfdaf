@@ -58,7 +58,17 @@ beforeAll(() => {
       },
     }),
   }))
-  mock.module("@/context/local", () => ({ useLocal: () => ({ model: { set() {} } }) }))
+  mock.module("@/context/local", () => ({
+    useLocal: () => ({
+      model: { set() {} },
+      zdr: {
+        confirm: async () => {
+          seen.push("zero data retention")
+          return true
+        },
+      },
+    }),
+  }))
   mock.module("@/context/language", () => ({
     useLanguage: () => ({ t: (key: string) => key, intl: () => "en" }),
   }))
@@ -87,15 +97,17 @@ test("the turn goes on only once the engine has the mode the message box shows",
   )
   const resume = () =>
     [...host.querySelectorAll("button")].find((item) => item.textContent === "freeModels.limit.resume")
+  const until = async (done: () => boolean | undefined) => {
+    for (let turn = 0; turn < 200 && !done(); turn++) await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(done()).toBe(true)
+  }
   resume()!.click()
-  await new Promise((resolve) => setTimeout(resolve, 5))
+  await until(() => seen.length > 0 && !resume()!.disabled)
   expect(seen).toEqual(["mode ses_chat"])
-  expect(resume()!.disabled).toBe(false)
 
   engine.takes = true
   resume()!.click()
-  await new Promise((resolve) => setTimeout(resolve, 5))
-  expect(seen).toEqual(["mode ses_chat", "mode ses_chat", "resume ses_chat"])
-  expect(host.textContent).toContain("freeModels.limit.resumed")
+  await until(() => host.textContent?.includes("freeModels.limit.resumed"))
+  expect(seen).toEqual(["mode ses_chat", "mode ses_chat", "zero data retention", "resume ses_chat"])
   dispose()
 })

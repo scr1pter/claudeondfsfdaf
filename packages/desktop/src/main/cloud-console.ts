@@ -2,6 +2,7 @@ import { randomUUID, createHash } from "node:crypto"
 import { chmodSync, constants } from "node:fs"
 import { lstat, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { isAbsolute, join, normalize } from "node:path"
+import { GitGuard } from "@vectordevai/core/git-guard"
 
 import { getStore } from "./store"
 import { transitionReleaseRecords } from "./cloud-release-state"
@@ -829,7 +830,10 @@ export async function applyEnv(
       `Vector did not write .env, because this repository commits it to git and it would hold the server-only ${server.length === 1 ? "value" : "values"} ${server.join(", ")}. Stop tracking it with \`git rm --cached .env\` (the file stays on disk), commit that, then write .env again.`,
     )
   }
-  const ignored = await ensureEnvIgnored(directory).catch(() => ({ added: false }))
+  const ignored = await ensureEnvIgnored(directory).catch((error: unknown) => {
+    if (error instanceof GitGuard.Refused) throw error
+    return { added: false }
+  })
   const manifest = await readFile(join(directory, "package.json"), "utf8")
     .then(parsePackageManifest)
     .catch(() => undefined)

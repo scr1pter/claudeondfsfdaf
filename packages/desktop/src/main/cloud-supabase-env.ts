@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process"
 import { lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { execGit } from "./git"
 
 // How a linked Supabase project lands in a repository: which public variable
 // names the framework's bundler actually exposes to browser code, the client
@@ -139,13 +138,11 @@ export async function envTracked(directory: string) {
 }
 
 // true on exit 0, false on exit 1, undefined when this is not a repository or
-// git is missing.
-function git(directory: string, args: string[]) {
-  return new Promise<boolean | undefined>((done) =>
-    execFile("git", args, { cwd: directory, env: untrustedChildEnvironment(), timeout: 5_000 }, (error) =>
-      done(!error ? true : error.code === 1 ? false : undefined),
-    ),
-  )
+// git is missing. A git that may not start here rejects: nobody can tell then
+// whether .env would be committed.
+async function git(directory: string, args: string[]) {
+  const result = await execGit(args, { cwd: directory, timeoutMs: 5_000 })
+  return result.code === 0 ? true : result.code === 1 ? false : undefined
 }
 
 async function readDependencies(directory: string): Promise<Record<string, unknown>> {

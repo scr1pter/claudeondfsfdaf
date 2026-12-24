@@ -297,6 +297,10 @@ html[data-shell="signature"] [data-brain="meter"] > span[data-tone="needs"] {
   background: var(--vxs-needs);
 }
 
+html[data-shell="signature"] [data-brain="meter"] > span[data-tone="rest"] {
+  background: var(--vxs-text-3);
+}
+
 /* Lists and their rows. */
 html[data-shell="signature"] [data-brain="list"] {
   border: 1px solid var(--vxs-hairline);
@@ -587,6 +591,10 @@ html[data-shell="signature"] [data-brain="choice-menu"] [data-vxs="menu-item"] [
   line-height: 18px;
 }
 
+html[data-shell="signature"] [data-brain="choice-menu"] [data-vxs="menu-item"][aria-checked="true"] {
+  color: var(--vxs-text);
+}
+
 html[data-shell="signature"] [data-brain="choice-menu"] [data-part="note"] {
   display: block;
   margin-top: 2px;
@@ -596,7 +604,8 @@ html[data-shell="signature"] [data-brain="choice-menu"] [data-part="note"] {
 
 @layer base {
   /* The box's own violet border is its focus mark, as the board draws it. */
-  html[data-shell="signature"] [data-vxs-brain] [data-brain="editor"] textarea:focus-visible {
+  html[data-shell="signature"] [data-vxs-brain] [data-brain="editor"] textarea:focus-visible,
+  html[data-shell="signature"] [data-vxs-brain] [data-brain="search"] input:focus-visible {
     outline: none !important;
   }
 
@@ -708,6 +717,10 @@ html[data-shell="signature"] [data-brain="search"] > [data-part="icon"] {
 html[data-shell="signature"] [data-brain="search"] > [data-brain="field"] {
   width: 100%;
   padding: 0 10px 0 28px;
+}
+
+html[data-shell="signature"] [data-brain="search"] input::-webkit-search-cancel-button {
+  display: none;
 }
 
 html[data-shell="signature"] [data-brain="filters"] {
@@ -861,6 +874,10 @@ html[data-shell="signature"] [data-brain="panel"] > [data-part="title"] > h2 {
 
 html[data-shell="signature"] [data-brain="panel"] > p {
   margin-top: 4px;
+}
+
+html[data-shell="signature"] [data-brain="panel"][data-section="vxs.brain.section.search"] > p {
+  margin-top: 2px;
 }
 
 html[data-shell="signature"] [data-brain="panel"] > [data-part="path"] {
@@ -1236,6 +1253,12 @@ html[data-shell="signature"] [data-brain="views"] > [role="tab"][aria-selected="
   color: var(--vxs-text);
 }
 
+html[data-shell="signature"] [data-vxs-brain] [data-brain="said"] > p {
+  margin-top: 10px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
 html[data-shell="signature"] [data-brain="counts"] {
   display: flex;
   align-items: center;
@@ -1337,10 +1360,6 @@ html[data-shell="signature"] [data-vxs-brain] [data-brain="record"] > [data-part
   overflow-wrap: anywhere;
 }
 
-html[data-shell="signature"] [data-vxs-brain] [data-brain="record"][data-away] > [data-part="words"] {
-  color: var(--vxs-text-3);
-}
-
 html[data-shell="signature"] [data-brain="record"] > [data-brain="editor"] {
   margin-top: 8px;
 }
@@ -1382,7 +1401,7 @@ html[data-shell="signature"] [data-brain="record"] > [data-part="link-file"] {
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-brain="outline"] {
+html[data-shell="signature"] [data-vxs-brain] [data-brain="outline"] {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1482,6 +1501,15 @@ html[data-shell="signature"] [data-brain="guard"] {
 html[data-shell="signature"] [data-brain="guard"] section {
   background: rgba(226, 171, 87, 0.08);
   box-shadow: inset 0 -1px 0 rgba(226, 171, 87, 0.2);
+}
+
+/* It lies over the page, and its buttons stay buttons in the 44 px that drag the window. */
+html[data-shell="signature"] [data-vxs-settings="body"]:has(> [data-brain="guard"]) {
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-brain="guard"] button {
+  app-region: no-drag;
 }
 
 html[data-shell="signature"] [data-brain="guard"] [data-part="line"] {
@@ -1713,6 +1741,15 @@ html[data-shell="signature"] [data-brain="status"] > [role="status"]:not(:empty)
   font: var(--vxs-type-line2);
   color: var(--vxs-text);
   pointer-events: auto;
+}
+
+html[data-shell="signature"] [data-brain="status"] > [role="status"][data-quiet] {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 html[data-shell="signature"] [data-brain="status"] > [role="alert"] {

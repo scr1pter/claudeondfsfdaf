@@ -212,6 +212,19 @@ export const Comment = () => (
   </Line>
 )
 
+/** The two as the conversation's boards draw them. */
+export const ChatWand = () => (
+  <Line size={14}>
+    <path d="M4.5 19.5l10-10M13 5v2.5M11.75 6.25h2.5M18.5 9v2M17.5 10h2M17 3.5v1.5M16.25 4.25h1.5" />
+  </Line>
+)
+
+export const ChatComment = () => (
+  <Line size={14}>
+    <path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5V16.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5Z" />
+  </Line>
+)
+
 export const Workspace = () => (
   <Line size={14}>
     <path d="M12 5.5v13M5.5 12h13" />

@@ -158,6 +158,12 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       return hasPermissionPromptRules(store.config.permission)
     })
 
+    /** Whether the engine said what it can do, or is one from before it could. */
+    function capabilitiesKnown() {
+      const sync = serverSync()
+      return sync.capabilitiesState() !== "reading" && !sync.capabilitiesUnreached()
+    }
+
     /** A session and those above it, nearest first, as far as this window knows them. */
     function known(sessionID: string, directory?: string) {
       const listed = directory ? serverSync().child(directory, { bootstrap: false })[0].session : []
@@ -212,15 +218,15 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       }
       const reason = (error: unknown) => formatServerError(error, language.t, language.t("common.requestFailed"))
       const run = async () => {
-        const engine =
-          sync.capabilitiesState() === "read"
-            ? { data: sync.capabilities(), isSuccess: true }
-            : await Promise.race([
-                sync.rereadCapabilities(),
-                new Promise<undefined>((resolve) => setTimeout(resolve, ANSWER_WITHIN_MS)),
-              ])
+        const engine = capabilitiesKnown()
+          ? { data: sync.capabilities(), isSuccess: true }
+          : await Promise.race([
+              sync.rereadCapabilities(),
+              new Promise<undefined>((resolve) => setTimeout(resolve, ANSWER_WITHIN_MS)),
+            ])
         if (!engine?.data?.permissionMode) {
-          if (engine?.isSuccess || (mode === "full" && !input.taken)) return true
+          const known = engine?.isSuccess && !engine.data?.failed
+          if (known || (mode === "full" && !input.taken)) return true
           return failed(language.t("toast.permissions.mode.unknown.description"))
         }
         const result = await setMode(input.to ?? sdk.client, {
@@ -319,10 +325,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       return mode ? mode === "full" : hasAutoAccept(sessionID, directory)
     }
 
-    const knowsNoModes = () => {
-      const sync = serverSync()
-      return sync.capabilitiesState() === "read" && !sync.capabilities().permissionMode
-    }
+    const knowsNoModes = () => capabilitiesKnown() && !serverSync().capabilities().permissionMode
 
     /**
      * Whether the message box says Full access. It says what holds in the engine: a choice counts once the engine has
@@ -344,7 +347,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       if (mode) return (mode === "full") === isAutoAccepting(sessionID, directory) ? undefined : mode
       if (!ready()) return "reading" as const
       if (knowsNoModes() || engineMode(sessionID, directory)) return undefined
-      if (!serverSync().capabilitiesRead() || serverSync().capabilitiesState() === "failed") return "reading" as const
+      if (!serverSync().capabilitiesRead() || serverSync().capabilitiesUnreached()) return "reading" as const
       const top = known(sessionID, directory).at(-1)
       if (top && !top.parentID && serverSync().child(directory, { bootstrap: false })[0].status_read) return undefined
       return "reading" as const
@@ -356,7 +359,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     function shouldAutoRespond(permission: PermissionRequest, directory?: string) {
       // What is stored may say Manual. The question waits, and is answered or shown once it is read.
-      if (!ready() || held().has(permission.id)) return false
+      if (!ready()) return false
+      if (held().has(permission.id)) return false
       const sessions = known(permission.sessionID, directory)
       // Manual counts from the moment it is chosen, Full access once the engine has taken it.
       if (sessions.some((item) => chosen[item.id] === "manual")) return false

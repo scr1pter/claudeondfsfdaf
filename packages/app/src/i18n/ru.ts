@@ -289,6 +289,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Здесь можно прикрепить только изображения, PDF или текстовые файлы.",
   "prompt.toast.modelAgentRequired.title": "Выберите агента и модель",
   "prompt.toast.modelAgentRequired.description": "Выберите агента и модель перед отправкой запроса.",
+  "prompt.zdr.waiting":
+    "Ещё не отправлено. Vector проверяет, что разрешает режим без хранения данных, и отправит ваше сообщение, когда это станет известно. Если вы измените сообщение раньше, отправьте его снова.",
+  "prompt.zdr.unknown.title": "Ваше сообщение не отправлено",
+  "prompt.zdr.unknown.description":
+    "Vector не может определить, включён ли режим без хранения данных, поэтому сообщение остаётся здесь. Отправьте его снова, чтобы повторить проверку.",
+  "prompt.zdr.dropped.description":
+    "Vector ещё проверял его перед отправкой. Оно осталось в поле ввода, где вы его написали, и его можно отправить снова.",
   "prompt.toast.worktreeCreateFailed.title": "Не удалось создать worktree",
   "prompt.toast.sessionCreateFailed.title": "Не удалось создать сессию",
   "prompt.toast.shellSendFailed.title": "Не удалось отправить команду оболочки",

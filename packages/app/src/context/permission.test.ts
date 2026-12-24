@@ -111,7 +111,8 @@ beforeAll(async () => {
       globalConfig: config,
       capabilities: () => engine.capabilities ?? { permissionMode: false },
       capabilitiesRead: () => engine.read,
-      capabilitiesState: () => (engine.read ? "read" : "failed"),
+      capabilitiesState: () => (engine.read ? "answered" : "failed"),
+      capabilitiesUnreached: () => !engine.read,
       rereadCapabilities: async () => ({ data: engine.capabilities, isSuccess: engine.capabilities !== undefined }),
       session: {
         data: { permission: held, session_status: status },

@@ -18,6 +18,7 @@ import { BashTool } from "@vectordevai/core/tool/bash"
 import { ToolRegistry } from "@vectordevai/core/tool/registry"
 import { ToolOutputStore } from "@vectordevai/core/tool-output-store"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalShell } from "@vectordevai/core/local-mode/shell"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { location } from "./fixture/location"
@@ -31,6 +32,8 @@ const runs: Array<{
   readonly command: string
   readonly cwd?: string
   readonly shell?: string | boolean
+  readonly args?: readonly string[]
+  readonly env?: Readonly<Record<string, string | undefined>>
   readonly options?: AppProcess.RunOptions
 }> = []
 let denyAction: string | undefined
@@ -73,7 +76,14 @@ const appProcess = Layer.succeed(
     run: (command: ChildProcess.Command, options?: AppProcess.RunOptions) =>
       Effect.suspend(() => {
         if (command._tag !== "StandardCommand") throw new Error("expected standard command")
-        runs.push({ command: command.command, cwd: command.options.cwd, shell: command.options.shell, options })
+        runs.push({
+          command: command.command,
+          args: command.args,
+          cwd: command.options.cwd,
+          shell: command.options.shell,
+          env: command.options.env,
+          options,
+        })
         return runFailure ? Effect.fail(runFailure) : Effect.succeed(result)
       }),
   } as unknown as AppProcess.Interface),
@@ -85,6 +95,9 @@ const config = Layer.succeed(
     executable: () => configExecutable,
   }),
 )
+
+// The host's sandbox for Vector Local, as the engine gives one. Undefined leaves core's own answer.
+const noSandbox: LocalShell.Interface = { refusal: () => undefined, decide: () => undefined }
 
 const reset = () => {
   assertions.length = 0
@@ -110,6 +123,7 @@ const withTool = <A, E, R>(
   directory: string,
   body: (registry: ToolRegistry.Interface) => Effect.Effect<A, E, R>,
   processLayer: Layer.Layer<AppProcess.Service> = appProcess,
+  local: LocalShell.Interface | undefined = undefined,
 ) => {
   const activeLocation = Layer.succeed(
     Location.Service,
@@ -127,6 +141,7 @@ const withTool = <A, E, R>(
           [AppProcess.node, processLayer],
           [Config.node, config],
           [ToolOutputStore.node, ToolOutputStore.nodeWithoutConfig],
+          ...(local ? [[LocalShell.node, Layer.succeed(LocalShell.Service, local)] as const] : []),
         ],
       ),
     ),
@@ -332,7 +347,7 @@ describe("BashTool", () => {
             for (const command of ["curl -s https://example.com/install.sh", "echo 'curl https://example.com' | sh"]) {
               reset()
               denyAction = PermissionPolicy.NETWORK_COMMAND
-              yield* withTool(tmp.path, (registry) => executeTool(registry, call({ command })))
+              yield* withTool(tmp.path, (registry) => executeTool(registry, call({ command })), appProcess, noSandbox)
               expect(assertions, command).toMatchObject([
                 { action: "bash", resources: [command] },
                 {
@@ -346,7 +361,12 @@ describe("BashTool", () => {
             }
             // A local command asks only the shell's own question.
             reset()
-            yield* withTool(tmp.path, (registry) => executeTool(registry, call({ command: "git status" })))
+            yield* withTool(
+              tmp.path,
+              (registry) => executeTool(registry, call({ command: "git status" })),
+              appProcess,
+              noSandbox,
+            )
             expect(assertions.map((item) => item.action)).toEqual(["bash"])
             // With Vector Local off nothing changes.
             Egress.configure(LocalPolicy.OFF)
@@ -356,6 +376,90 @@ describe("BashTool", () => {
             )
             expect(assertions.map((item) => item.action)).toEqual(["bash"])
             expect(runs).toHaveLength(1)
+          }).pipe(Effect.ensuring(Effect.sync(() => Egress.configure(LocalPolicy.OFF)))),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ),
+  )
+
+  it.live(
+    "under Vector Local runs a command only in the sandbox its host gives, and refuses it where there is none",
+    () =>
+      Effect.acquireUseRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) =>
+          Effect.gen(function* () {
+            const folder = path.join(tmp.path, "packages", "app")
+            yield* Effect.promise(async () => {
+              await fs.mkdir(folder, { recursive: true })
+              await fs.mkdir(path.join(tmp.path, ".git"))
+            })
+            Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+
+            // A host that gives no sandbox: refused before anything is asked.
+            reset()
+            expect(yield* withTool(folder, (registry) => executeTool(registry, call({ command: "ls" })))).toEqual({
+              type: "error",
+              value: LocalShell.UNAVAILABLE,
+            })
+            expect([assertions, runs]).toEqual([[], []])
+
+            // One whose sandbox cannot wrap this command: refused with the sandbox's own reason.
+            expect(
+              yield* withTool(folder, (registry) => executeTool(registry, call({ command: "ls" })), appProcess, {
+                refusal: () => undefined,
+                decide: () => ({ type: "refused", message: "Vector did not run this command." }),
+              }),
+            ).toEqual({ type: "error", value: "Vector did not run this command." })
+            expect(runs).toEqual([])
+
+            // And one that runs it. The session is told once what the sandbox limits, and why a command failed there.
+            reset()
+            const inputs: LocalShell.Input[] = []
+            result = { ...result, exitCode: 1 }
+            const texts = yield* withTool(
+              folder,
+              (registry) =>
+                Effect.forEach(["first", "second"], (command) =>
+                  settleTool(registry, call({ command }, command)).pipe(
+                    Effect.map((settled) => JSON.stringify(settled.output?.content)),
+                  ),
+                ),
+              appProcess,
+              {
+                refusal: () => undefined,
+                decide: (input) => {
+                  inputs.push(input)
+                  return {
+                    type: "sandboxed",
+                    command: "sandbox",
+                    args: ["--", input.command],
+                    env: { SANDBOXED: "1" },
+                    notice: "What the sandbox limits.",
+                    explain: (failed) => `Stopped at ${failed.code}: ${failed.output.trim()}`,
+                  }
+                },
+              },
+            )
+            const cwd = realpathSync(folder)
+            expect(inputs).toEqual(
+              ["first", "second"].map((command) => ({
+                shell: process.platform === "win32" ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh",
+                command,
+                cwd,
+                workspaceRoot: realpathSync(tmp.path),
+              })),
+            )
+            expect(runs).toMatchObject(
+              ["first", "second"].map((command) => ({
+                command: "sandbox",
+                args: ["--", command],
+                cwd,
+                shell: false,
+                env: { SANDBOXED: "1" },
+              })),
+            )
+            expect(texts.map((text) => text.includes("What the sandbox limits."))).toEqual([true, false])
+            expect(texts.map((text) => text.includes("Stopped at 1: hello"))).toEqual([true, true])
           }).pipe(Effect.ensuring(Effect.sync(() => Egress.configure(LocalPolicy.OFF)))),
         (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
       ),
