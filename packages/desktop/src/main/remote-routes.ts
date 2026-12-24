@@ -417,7 +417,7 @@ export function createRemoteRoutes(deps: RouteDependencies) {
       : undefined
   }
 
-  // What the person cannot see on the phone they cannot allow there: a Vector Hands question arrives without its app
+  // What the person cannot see on the phone they cannot allow there: a question about using the computer arrives without its app
   // and step (withoutScreen), so it is answered on this computer.
   function approvalUnavailable(request: { permission: unknown; metadata: unknown }) {
     if (
