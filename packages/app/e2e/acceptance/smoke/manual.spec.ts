@@ -4,7 +4,7 @@ import path from "node:path"
 import type { Page } from "@playwright/test"
 import { seedSignature } from "../../signature/flag"
 import { busySessions } from "../chat-core/support"
-import { expect, harness, newProject, newSession, openProject, pickMode, test } from "../helpers"
+import { expect, harness, newProject, newSession, openProject, pickMode, questionTakesAnswer, test } from "../helpers"
 
 // Manual, the mode a new conversation starts in, asks before every change to a file and every command. The real message
 // box against the real engine with its default rules, in both designs.
@@ -12,8 +12,10 @@ import { expect, harness, newProject, newSession, openProject, pickMode, test } 
 /** The question over the message box: a command has its own dock in the new design, an edit the same one in both. */
 const question = (page: Page) =>
   page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
-const answer = (page: Page, name: "Allow once" | "Allow always" | "Deny") =>
-  question(page).getByRole("button", { name, exact: true }).click()
+async function answer(page: Page, name: "Allow once" | "Allow always" | "Deny") {
+  await questionTakesAnswer(page)
+  await question(page).getByRole("button", { name, exact: true }).click()
+}
 const box = (page: Page) => page.locator('[data-component="prompt-input"]')
 const mode = (page: Page) => page.locator('[data-action="prompt-mode"]').filter({ visible: true })
 
@@ -162,7 +164,7 @@ for (const on of [false, true])
       const project = await newProject(name("slow"))
       await model.queue(
         { tools: [command("sleep 3; touch before.txt")] },
-        { tools: [command("sleep 5; touch meanwhile.txt")] },
+        { tools: [command("touch started.txt; sleep 5; touch meanwhile.txt")] },
         { tools: [command("touch after.txt")] },
         { text: "All are there." },
       )
@@ -177,7 +179,8 @@ for (const on of [false, true])
       })
       await expect.poll(() => busySessions(project)).toHaveLength(1)
       await pickMode(page, "Manual", "Full access")
-      await expect.poll(() => existsSync(path.join(project, "before.txt"))).toBe(true)
+      // The second command starts without a question too, as the engine has not taken Manual yet.
+      await expect.poll(() => existsSync(path.join(project, "started.txt"))).toBe(true)
       await expect(mode(page)).toContainText("Full access")
       taken.resolve()
       await expect(mode(page)).toContainText("Manual")

@@ -423,6 +423,14 @@ export async function waitForIdle(page: Page) {
 }
 
 /**
+ * Waits until the question on screen takes an answer. In the new design it takes none in its first moment, so that a
+ * press meant for something else does not answer it.
+ */
+export async function questionTakesAnswer(page: Page) {
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+}
+
+/**
  * Answers the permission the session is waiting on, from the dock above the composer. The engine remembers `always`
  * for the project's folder until it restarts, so a spec that answers it works in a project of its own (`newProject`).
  */
@@ -430,6 +438,7 @@ export async function answerPermission(page: Page, answer: "once" | "always" | "
   const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
   await expect(dock).toBeVisible()
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
+  await questionTakesAnswer(page)
   await dock.getByRole("button", { name: label, exact: true }).click()
   await expect(dock).toBeHidden()
 }
