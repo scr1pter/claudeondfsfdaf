@@ -13,7 +13,13 @@ type Options = NonNullable<Parameters<typeof scenario>[0]>
 async function open(
   page: Page,
   options: Options = {},
-  seed: { on?: boolean; path?: string; settings?: Record<string, unknown>; width?: number; storage?: Record<string, string> } = {},
+  seed: {
+    on?: boolean
+    path?: string
+    settings?: Record<string, unknown>
+    width?: number
+    storage?: Record<string, string>
+  } = {},
 ) {
   const setup = scenario(options)
   await page.setViewportSize({ width: seed.width ?? 1520, height: 900 })
@@ -210,7 +216,9 @@ test("it stays inside a narrow window", async ({ page }) => {
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(760)
   await expect(group(page, "Files").getByRole("option").first()).toBeVisible()
-  const wide = await palette(page).locator('[data-slot="results"]').evaluate((list) => list.scrollWidth - list.clientWidth)
+  const wide = await palette(page)
+    .locator('[data-slot="results"]')
+    .evaluate((list) => list.scrollWidth - list.clientWidth)
   expect(wide).toBeLessThanOrEqual(0)
 })
 
@@ -257,5 +265,25 @@ test("the board's word finds Model servers, and the row leads to Vector Local in
   await expect(row).toContainText("Settings › Vector Local")
   await row.click()
   await expect(page).toHaveURL(/\/place\/settings\/local\//)
-  await expect(page.locator('[data-vxs-settings="content"]').getByRole("heading", { name: "Vector Local" })).toBeVisible()
+  await expect(
+    page.locator('[data-vxs-settings="content"]').getByRole("heading", { name: "Vector Local" }),
+  ).toBeVisible()
 })
+
+for (const [word, name, way, address, heading] of [
+  ["model", "Automatic model routing", "Settings › General › Verified completion", "general", "Verified completion"],
+  ["motion", "Reduced motion", "Settings › Accessibility › Display and motion", "accessibility", "Display and motion"],
+] as const) {
+  test(`${name} is found by its own name, and leads to its section`, async ({ page }) => {
+    await open(page)
+    await search(page, word)
+    const row = group(page, "Settings").getByRole("option").filter({ hasText: name })
+    await expect(row).toHaveCount(1)
+    await expect(row).toContainText(way)
+    await row.click()
+    await expect(page).toHaveURL(new RegExp(`/place/settings/${address}/`))
+    const content = page.locator('[data-vxs-settings="content"]')
+    await expect(content.getByRole("heading", { name: heading, exact: true })).toBeFocused()
+    await expect(content.getByText(name, { exact: true })).toBeInViewport()
+  })
+}
