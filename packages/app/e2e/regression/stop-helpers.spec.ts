@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { reply } from "../utils/mock-server"
 import {
   assistantMessage,
@@ -40,6 +40,8 @@ function helpersSession(extra: Setup = {}): Setup {
 }
 
 const menu = (page: Page) => page.getByRole("button", { name: "Choose what to stop", exact: true })
+/** The menu's row that stops the one helper too. The count is in brackets in the old design, at the row's end in the new. */
+const withHelpers = (page: Page) => page.getByRole("menuitem", { name: /^Stop including helpers ?\(?1\)?$/ })
 
 test("the Stop chevron offers both scopes and Stop including helpers posts route 1", async ({ page }) => {
   const app = await setup(page, helpersSession())
@@ -47,7 +49,7 @@ test("the Stop chevron offers both scopes and Stop including helpers posts route
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Stop")
   await menu(page).click()
   await expect(page.getByRole("menuitem", { name: "Stop the main turn" })).toBeVisible()
-  await page.getByRole("menuitem", { name: /Stop including helpers \(1\)/ }).click()
+  await withHelpers(page).click()
 
   await expect.poll(() => posts(app.capture.tasks, stopRoute).length).toBe(1)
   expect(posts(app.capture.tasks, stopRoute)[0]!.body).toMatchObject({ helpers: true })
@@ -111,7 +113,7 @@ test("an engine that answers 404 for its capabilities falls back to aborting eac
   })
   await app.open()
   await menu(page).click()
-  await page.getByRole("menuitem", { name: /Stop including helpers \(1\)/ }).click()
+  await withHelpers(page).click()
 
   await expect.poll(() => posts(app.capture.session, abort(helperID)).length).toBe(1)
   expect(posts(app.capture.session, abort(rootID))).toHaveLength(1)

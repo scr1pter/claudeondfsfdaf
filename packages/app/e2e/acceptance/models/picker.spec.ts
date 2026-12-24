@@ -7,6 +7,7 @@ import {
   openSettings,
   restartEngine,
   sendPrompt,
+  settingsPanel,
   test,
   waitForReply,
 } from "../helpers"
@@ -135,7 +136,7 @@ test("Settings > Default models: search filters, a switched-off model leaves the
 
   // Search narrows the page to the one model; its switch turns it off.
   const settings = await openSettings(page, "Default models")
-  const panel = settings.getByRole("tabpanel", { name: "Default models" })
+  const panel = settingsPanel(settings, "Default models")
   await panel.getByPlaceholder("Search models").fill("mini")
   await expect(panel.getByRole("switch")).toHaveCount(1)
   await expect(panel.getByRole("switch", { name: "Test Mini", exact: true })).toBeChecked()
@@ -150,7 +151,9 @@ test("Settings > Default models: search filters, a switched-off model leaves the
   expect(await pickerRows(page, "test")).not.toContain("Test Mini")
   const stored = await page.evaluate(() => localStorage.getItem("vector.global.dat:model"))
   expect(JSON.parse(stored ?? "{}").user).toEqual(
-    expect.arrayContaining([expect.objectContaining({ providerID: "scripted", modelID: "test-mini", visibility: "hide" })]),
+    expect.arrayContaining([
+      expect.objectContaining({ providerID: "scripted", modelID: "test-mini", visibility: "hide" }),
+    ]),
   )
 
   // Switched on again, it is back and answers.

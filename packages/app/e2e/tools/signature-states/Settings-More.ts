@@ -2,6 +2,7 @@
 // row); each page unit adds its own values of page, dialog and state. Another page than Hands is one
 // value: `page: { trust: settingsPage("trust") }`.
 
+import { permissions } from "../signature-scenarios/settings-hands"
 import { openSettings, settingsPage, settingsSample } from "../signature-scenarios/settings"
 import { desktopCommands, sample as u41 } from "../signature-scenarios/settings-u41"
 import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
@@ -16,6 +17,36 @@ const data = (page: string, extra: Record<string, unknown> = {}): StatePatch => 
 })
 const github = data("github")
 const playbooks = data("playbooks")
+/** The Hands page over the fake computer platform (U39A). */
+const hands = (extra: Record<string, unknown> = {}): StatePatch => ({
+  scenario: "settings-hands",
+  scenarioOptions: { ...settingsPage("hands").scenarioOptions, ...extra },
+})
+/** The setup dialog, opened as a person opens it: from the switch of a computer where Hands is still off (U39A). */
+const setup = (status: "granted" | "denied", actions: StatePatch["actions"] = []): StatePatch => ({
+  ...hands({ computer: { prefs: { enabled: false }, permissions: permissions(status) } }),
+  actions: [
+    { do: "click", selector: `[data-vxs-hands] [data-component="vxs-switch"] [data-slot="control"]` },
+    { do: "click", selector: `[data-component="computer-onboarding"] button:has-text("Turn on"):not([disabled])` },
+    { do: "wait", selector: `[data-component="computer-onboarding"] button:has-text("Continue")` },
+    ...actions,
+  ],
+})
+/** The Vector Local page over the Local API answered from memory (U39A). */
+const local = (options: Record<string, unknown> = {}, actions: StatePatch["actions"] = []): StatePatch => ({
+  scenario: "settings-local",
+  scenarioOptions: { ...settingsPage("local").scenarioOptions, local: options },
+  actions: [
+    // The board draws both servers answered. While Vector Local is off, each is asked only on its button.
+    ...(options.off
+      ? (["gpu-box", "This computer"] as const).map(
+          (name) => ({ do: "click", selector: `[data-vxs-local] button[aria-label="Check ${name}"]` }) as const,
+        )
+      : []),
+    { do: "wait", selector: `[data-vxs-local] [data-part="reach"] [data-tone="ready"]` },
+    ...actions,
+  ],
+})
 const step = (value: string) => data("github", { github: value })
 
 /** Remote and Production read fake desktop bridges and a fake plan (U40A). */
@@ -92,7 +123,8 @@ const states: BoardStates = {
   },
   tweaks: {
     page: {
-      hands: {},
+      hands: hands(),
+      local: local(),
       github,
       playbooks,
       remote: remote("remote"),
@@ -123,6 +155,18 @@ const states: BoardStates = {
       },
     },
     state: {
+      "hands-record": {
+        ...hands(),
+        actions: [
+          { do: "click", selector: `[data-vxs-hands] button:has-text("Change")` },
+          { do: "wait", selector: `[data-vxs-hands] [data-part="recorder"]` },
+        ],
+      },
+      "local-check": local({}, [
+        { do: "click", selector: `[data-vxs-local] [data-section="vxs.settings.local.check"] button` },
+        { do: "wait", selector: `[data-vxs-local] [data-layer="log"]` },
+        { do: "press", key: "F7" },
+      ]),
       "github-signin": step("signin"),
       "github-bind": step("bind"),
       "github-workflow": {
@@ -154,6 +198,27 @@ const states: BoardStates = {
       "updates-failed": updater({ status: "error", message: "Vector couldn’t install the update." }),
     },
     dialog: {
+      // Only the dialog's Finish turns Hands on, so behind it the switch is off where the board draws it on.
+      "hands-setup": setup("denied"),
+      "hands-try": setup("granted", [
+        { do: "click", selector: `[data-component="computer-onboarding"] button:has-text("Continue")` },
+        { do: "wait", selector: `[data-component="computer-onboarding"] button:has-text("Finish")` },
+        { do: "click", selector: `[data-component="computer-onboarding"] h2` },
+      ]),
+      "local-setup": local({ off: true }, [
+        { do: "click", selector: `[data-vxs-local] [data-part="links"] button:first-child` },
+        { do: "wait", selector: `.vxs-local-setup [data-list="found"] label` },
+      ]),
+      "local-allow": local({ updates: true }, [
+        { do: "click", selector: `[data-vxs-local] button[aria-label="Allow Updates…"]` },
+        { do: "wait", selector: `.vxs-local-allow` },
+        { do: "click", selector: `.vxs-local-allow h2` },
+      ]),
+      "network-log": local({}, [
+        { do: "click", selector: `[data-vxs-local] [data-section="vxs.settings.local.log"] button` },
+        { do: "wait", selector: `.vxs-local-log [data-decision]` },
+        { do: "click", selector: `.vxs-local-log h2` },
+      ]),
       "add-server": {
         ...env,
         actions: [
@@ -202,7 +267,13 @@ const states: BoardStates = {
           { do: "wait", selector: `[data-vxs="dialog"]:has-text("482 913")` },
         ],
         masks: [
-          { x: 537, y: 295, width: 148, height: 148, note: "pairing code: the board draws a made-up pattern, the app the real code" },
+          {
+            x: 537,
+            y: 295,
+            width: 148,
+            height: 148,
+            note: "pairing code: the board draws a made-up pattern, the app the real code",
+          },
         ],
       },
     },
