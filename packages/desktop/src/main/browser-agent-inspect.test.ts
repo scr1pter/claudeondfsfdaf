@@ -93,6 +93,9 @@ class FakeContents extends Emitter {
   getZoomFactor() {
     return this.zoom
   }
+  setZoomFactor(zoom: number) {
+    this.zoom = zoom
+  }
   async capturePage(rect: { x: number; y: number; width: number; height: number }) {
     this.shots.push(rect)
     const image = {

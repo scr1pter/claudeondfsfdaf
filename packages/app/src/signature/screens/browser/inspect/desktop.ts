@@ -1,5 +1,5 @@
 // What Inspect asks of the desktop app: the page's console and requests, and the picker that runs in the page.
-import type { BrowserAgentInput } from "@/features/browser-agent/types"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import type { Zoom } from "./devices"
 
 export type PageLogs = {
@@ -27,20 +27,11 @@ export function pageLogsApi() {
   return api?.readBrowserAgentLogs ? { read: api.readBrowserAgentLogs } : undefined
 }
 
-// The picker's own contract, as the desktop declares it (core's preview-report.ts, which this branch does not have
-// yet): once it is here, these types are its `PreviewReport.Input`, `Result` and `Event`.
-export type Refusal = "closed" | "agent" | "private" | "failed"
-export type Picked = { label: string; text: string; shot?: { mime: string; dataUrl: string } }
-export type PickEvent = { contextId: string } & (
-  | { type: "target" | "refused" | "issues" | "shortcut" }
-  | { type: "picked"; picked: Picked; more: boolean }
-  | { type: "stopped"; reason: "picked" | "user" | Refusal }
-)
+export type Refusal = PreviewReport.Refusal
+export type Picked = PreviewReport.Picked
 type PickerApi = {
-  previewInspect(
-    input: Pick<BrowserAgentInput, "contextId"> & ({ command: "pick"; root?: string } | { command: "stopPick" }),
-  ): Promise<{ ok: true } | { ok: false; reason: Refusal }>
-  onPreviewInspect(listener: (event: PickEvent) => void): () => void
+  previewInspect(input: PreviewReport.Input): Promise<PreviewReport.Result>
+  onPreviewInspect(listener: (event: PreviewReport.Event) => void): () => void
 }
 
 /** The desktop's element picker. Without it an area of the page can still be picked. */

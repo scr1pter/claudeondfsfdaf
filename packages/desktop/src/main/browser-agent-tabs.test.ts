@@ -1,4 +1,4 @@
-import { describe, expect, jest, mock, spyOn, test } from "bun:test"
+import { beforeAll, describe, expect, jest, mock, spyOn, test } from "bun:test"
 import type { BrowserAgentInput } from "../preload/types"
 import { parseBrowserAgentInput } from "./browser-bridge-input"
 import { hasNativeView } from "./native-views"
@@ -1679,6 +1679,8 @@ describe("the request log", () => {
 })
 
 describe("the device Inspect shows the page as", () => {
+  // Where typing by selector fails above, its page stays open, and is another session's on the same site.
+  beforeAll(() => run({ contextId: "ses_after_key", command: "closeBrowser" }, panel().event))
   const device = { zoom: 0.5, radius: 12 }
   const show = async (contextId: string) => {
     const { event } = panel()

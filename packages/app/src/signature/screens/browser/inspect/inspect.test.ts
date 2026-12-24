@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { PreviewReport } from "@vectordevai/core/preview-report"
 import type { PageLogs } from "./desktop"
 import { areaBetween, areaByKey, deviceFrame, pickPlaces } from "./devices"
 import { consoleRows, networkRows, rowLabel, createServerLines, shortSource, sizeText, timeText } from "./logs"
@@ -401,4 +402,28 @@ describe("what goes into the message", () => {
     // Any other text file is left alone.
     expect(readReport({ mime: "text/plain", dataUrl: `data:text/plain;base64,${btoa("Element: x")}` })).toBeUndefined()
   })
+})
+
+test("an element as the desktop itself writes it is read back, and its page errors are not taken for one", () => {
+  const fenced = (kind: PreviewReport.Kind, body: string) =>
+    PreviewReport.text(kind, `<untrusted_web_page nonce="0f">\n${body}\n</untrusted_web_page nonce="0f">`)
+  const element = PreviewReport.element({
+    page: "http://localhost:3000/",
+    title: "Shop",
+    label: "button#pay",
+    selector: "#pay",
+    inside: [],
+    box: { x: 1, y: 2, width: 3, height: 4 },
+    viewport: { width: 800, height: 600, scrollX: 0, scrollY: 0 },
+    attributes: [],
+    text: "Pay",
+    styles: [],
+    html: "<button>",
+  })
+  expect(readReport(elementParts(fenced("element", element))[0]!)).toMatchObject({
+    kind: "element",
+    label: "button#pay",
+    box: { x: 1, y: 2, width: 3, height: 4 },
+  })
+  expect(readReport(elementParts(fenced("errors", "Page: http://localhost:3000/"))[0]!)).toBeUndefined()
 })
