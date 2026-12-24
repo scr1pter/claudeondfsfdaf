@@ -147,6 +147,8 @@ type Scan = {
    * reads this one, so no "always" answers or is saved for the line.
    */
   fed?: boolean
+  /** One of the commands is a folder's name alone, which a shell may take for a change to it. */
+  enters?: boolean
   /** The shell that read the line may not be as it was before it, for the lines typed into it next. */
   lasting?: boolean
   /** A command that prints files may read past the folder. */
@@ -243,7 +245,7 @@ const ASSIGNMENTS = new Set(["variable_assignment", "variable_assignments"])
 const OWNERS = new Set(["command", "declaration_command", "variable_assignments"])
 
 // The shell's own words that change what the rest of a line does: its keywords, and commands that change the folder, a
-// variable, a name or an option.
+// variable, a name or an option, or go on in another PowerShell. `...` and `-` are names people give to a folder change.
 const CHANGES = new Set(
   [
     "if then elif else fi case esac for foreach select while until repeat do done end in function time coproc",
@@ -252,6 +254,8 @@ const CHANGES = new Set(
     "unsetopt return using iex invoke-expression ipmo import-module sal set-alias nal new-alias sv set-variable sl",
     "noglob nocorrect overlay wait integer float private bind complete compopt functions unfunction rehash unhash",
     "zle bindkey zparseopts fc r path assoc ftype call nv new-variable clv clear-variable rv remove-variable",
+    "ipal import-alias remove-alias ipsn import-pssession rmo remove-module etsn enter-pssession exsn exit-pssession",
+    "enter-pshostprocess exit-pshostprocess pop-location prevd nextd cdh begin switch and or not z zi ... .... -",
     ...CWD,
   ].flatMap((words) => words.split(" ")),
 )
@@ -260,6 +264,8 @@ const CHANGES = new Set(
 // the name of a command of its own at such a character (`cd..`, `cd/d x`, `rd/s/q x`).
 function glued(word: string, kind: ShellID.Kind) {
   if (kind === "bash") return
+  // A drive's name alone goes to the folder it stands in.
+  if (/^[a-z]:$/i.test(word)) return { name: "cd", rest: word }
   if (kind !== "cmd") return /^cd(?:\.\.|[\\/~])$/i.test(word) ? { name: "cd", rest: word.slice(2) } : undefined
   const match = /^([a-z]+)([^\w-].*)$/is.exec(cmdWord(unquote(word)))
   const name = match?.[1].toLowerCase()
@@ -1651,7 +1657,21 @@ export const ShellPermission = Effect.gen(function* () {
     const known = (file: string) => asked(win ? fold(file).replace(/^[a-z]:/, "$&/") : file)
     // Where a plain word is looked for: the command's folder and each one it changes to, from there and from the last.
     const places = { all: new Set([cwd]), last: cwd, lost: false }
+    // fish changes to a folder whose name stands alone, and so do zsh and bash where they are set to, unless a program
+    // has that name.
+    const enters = Effect.fnUntraced(function* (tokens: readonly string[]) {
+      if (win || tokens.length !== 1) return undefined
+      const folder = yield* argPath(tokens[0], cwd, ps, shell)
+      return folder && (yield* fs.isDir(folder)) ? folder : undefined
+    })
     for (const item of list) {
+      const entered = yield* enters(item.tokens)
+      if (entered) {
+        scan.enters = true
+        places.all.add(entered)
+        places.last = entered
+        if (!containsPath(entered, instance)) scan.dirs.add(entered)
+      }
       if (!item.cmd || !CWD.has(item.cmd)) continue
       if (item.command.length === 1 && item.cmd !== "popd") places.lost = true
       for (const arg of pathArgs(item.command, ps, shellKind === "cmd")) {
@@ -1757,7 +1777,7 @@ export const ShellPermission = Effect.gen(function* () {
     })
     const input = inputs(root, ps)
     // A directory change anywhere in the command leaves unknown where git diff starts looking for its work tree.
-    const moved = list.some((item) => item.cmd !== undefined && CWD.has(item.cmd))
+    const moved = scan.enters || list.some((item) => item.cmd !== undefined && CWD.has(item.cmd))
     // Whether all that a command of a plain line prints is known to lie in the folder, links followed. A word the scan
     // cannot place counts as not known, and so does an option with a value joined to it or one that may read a whole
     // tree or name a file (by its first letters, as options can be cut short). A value on its own is a word.
@@ -2154,12 +2174,14 @@ export const ShellPermission = Effect.gen(function* () {
           const line = PermissionPolicy.trimmed(input.command)
           const kind = ShellID.toKind(Shell.name(input.shell))
           // `cd` to the folder the line starts in changes nothing.
-          const words = plain(
-            line.replace(/^cd (\.|\/[\w./-]*) *(?:&&|;) */, (all, to: string) =>
-              path.resolve(input.cwd, to) === path.resolve(input.cwd) ? "" : all,
-            ),
-            kind,
-          )
+          const words =
+            !scan.enters &&
+            plain(
+              line.replace(/^cd (\.|\/[\w./-]*) *(?:&&|;) */, (all, to: string) =>
+                path.resolve(input.cwd, to) === path.resolve(input.cwd) ? "" : all,
+              ),
+              kind,
+            )
           // Manual promises a question before every command, so there the person's own settings, too, allow a line that
           // may run one the scan does not see only by a rule written for it. This is about what asks. Whether a saved
           // "always" counts is decided below, the same in every mode.
@@ -2190,7 +2212,7 @@ export const ShellPermission = Effect.gen(function* () {
             scan.fed = true
             scan.always.clear()
           }
-          scan.lasting = lasting(tree.rootNode, line, kind, input.unread)
+          scan.lasting = scan.enters === true || lasting(tree.rootNode, line, kind, input.unread)
           // A guest family may not start a command in, or name, a private task folder, nor run git against a
           // repository whose history a private task shares. The outside folders the scan resolved count too: a
           // private folder reached through `~`, a wildcard or `..` appears only there, and must be refused before the
