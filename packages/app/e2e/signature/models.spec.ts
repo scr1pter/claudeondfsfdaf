@@ -48,10 +48,10 @@ const lines = (picker: Locator) =>
   picker
     .locator('[data-slot="list"] :is([data-slot="caption"], [data-slot="head"], [data-slot="row"], [data-slot="more"])')
     .evaluateAll((all) => all.map((row) => (row.querySelector('[data-slot="name"]') ?? row).textContent!.trim()))
-/** The highlighted row, read the way a screen reader does: through the search's aria-activedescendant. */
 /** Waits until the picker has finished opening: its rows stand somewhere else while it grows. */
 const settled = (picker: Locator) =>
   picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((item) => item.finished)))
+/** The highlighted row, read the way a screen reader does: through the search's aria-activedescendant. */
 const active = (picker: Locator) =>
   searchOf(picker).evaluate((input) =>
     document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.getAttribute("data-option-key"),
