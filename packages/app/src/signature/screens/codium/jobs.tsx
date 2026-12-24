@@ -78,7 +78,8 @@ function JobCard(props: {
   const [open, setOpen] = createSignal(false)
   // A job that left the list is drawn as it was until its card goes.
   const job = createMemo<HostedJob>((last) => props.job ?? last, props.job!)
-  const connected = () => held(props.computer.linked)?.some((item) => item.id === job().id) ?? false
+  const connected = () =>
+    props.computer.returned(job().id) || (held(props.computer.linked)?.some((item) => item.id === job().id) ?? false)
   const waiting = () => job().state === "queued" || job().state === "running"
   // A waiting or cancelled job already connected needs no button; one that is not (its queue answer was lost) can be
   // connected here.

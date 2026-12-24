@@ -18,6 +18,7 @@ import {
   type RunTask,
 } from "./research-view"
 import { ActivityRow, Finished, Note, Orbit, Queued, Stopped } from "./signature-parts"
+import { speakForResearch } from "./speaking"
 import { stoppedHere } from "./use-research-browsers"
 import { useResearchRun } from "./use-research-run"
 
@@ -299,12 +300,14 @@ function RunRows(props: { part: ToolPart; group: RunGroup }) {
     !props.group.tasks.some((task) => task.kind === "judge") &&
     (!settled() || !!ending())
   const ended = () => last() && ending() === "failed"
+  const lanesShown = () => own().length > 0 || judgeShown()
+  speakForResearch(() => !covered() && lanesShown() && (working() || live()))
 
   return (
     <Show
       when={covered()}
       fallback={
-        <Show when={own().length > 0 || judgeShown()} fallback={<Folded />}>
+        <Show when={lanesShown()} fallback={<Folded />}>
           <div data-vxs-research="rows" data-live={working() || live() ? "" : undefined}>
             <For each={own()}>{(lane) => <LaneRow lane={lane} />}</For>
             <Show when={judgeShown()}>

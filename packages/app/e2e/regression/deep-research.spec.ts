@@ -526,6 +526,8 @@ test.describe("the new design", () => {
     await prefer.fill("https://www.Example.com/page")
     await prefer.press("Enter")
     await expect(planCard.getByRole("button", { name: "Remove example.com" })).toBeVisible()
+    // For 700 ms after an ask appears, or has moved, a press on its answers is not taken for one.
+    await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
     await planCard.getByRole("button", { name: "Start research", exact: true }).click()
 
     await expect.poll(() => sent.replies.length).toBe(1)

@@ -8,7 +8,7 @@ import { Computer } from "@vectordevai/schema/computer"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
 import { Hands } from "@vectordevai/schema/hands"
 import { readBlocklist } from "../test/computer/fake-desktop"
-import { APP_IDS, EXECUTABLE_NAMES } from "./channel-ids"
+import { APP_IDS, WINDOWS_EXECUTABLE_NAMES } from "./channel-ids"
 import {
   BLOCKLIST_FILE,
   IDENTITY_FILE,
@@ -118,7 +118,7 @@ describe("identity.json", () => {
     expect(identity.windows).toEqual({ executable: "vector-computer.exe", minimumBuild: 19041 })
     expect(Object.values(APP_IDS).toSorted()).toEqual([...ComputerApps.VECTOR_APP_IDS].toSorted())
     expect([...ComputerApps.VECTOR_WINDOWS_BINARIES].toSorted()).toEqual(
-      [...Object.values(EXECUTABLE_NAMES).map((name) => `${name}.exe`), identity.windows.executable].toSorted(),
+      [...Object.values(WINDOWS_EXECUTABLE_NAMES).map((name) => `${name}.exe`), identity.windows.executable].toSorted(),
     )
   })
 

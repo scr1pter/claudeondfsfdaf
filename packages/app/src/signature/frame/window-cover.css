@@ -13,8 +13,9 @@ html[data-shell="signature"][data-vxs-cover="window"] [data-vxs-stage] {
 
 /* A question over the stage stands beside the place's first column, whose top is the window's. */
 html[data-shell="signature"][data-vxs-cover="window"]
-  [data-vxs-shell]:has(> [data-component="prompt-trust-banner"])
-  > [data-vxs-stage] {
+  [data-vxs-shell]
+  > [data-component="prompt-trust-banner"]
+  ~ [data-vxs-stage] {
   position: absolute;
   inset: 0;
 }
@@ -23,7 +24,7 @@ html[data-shell="signature"][data-vxs-cover="window"] [data-vxs-shell] > [data-c
   position: relative;
   z-index: 1;
   align-self: flex-end;
-  width: calc(100% - var(--vxs-toast-left, 0px));
+  width: calc(100% - var(--vxs-stage-left, 0px));
   background-color: var(--vxs-main);
 }
 

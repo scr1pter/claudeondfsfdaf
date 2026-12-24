@@ -56,6 +56,21 @@ export async function modeKey(scope: ServerScope, platform: Pick<Platform, "plat
 /** How long the engine may take to answer. Every later choice and message of the conversation waits for this one. */
 export const ANSWER_WITHIN_MS = 10_000
 
+/**
+ * The last question before words leave. A mode picked while they wait is in the engine before they go, and then the
+ * question is asked again. Taken or not, the engine has the mode the message box says.
+ */
+export async function mayLeave(
+  allowed: () => Promise<boolean>,
+  changing: () => Promise<boolean> | undefined,
+): Promise<boolean> {
+  if (!(await allowed())) return false
+  const picked = changing()
+  if (!picked) return true
+  await picked
+  return mayLeave(allowed, changing)
+}
+
 /** Sets the mode of a conversation. `refused`: it is in Manual, and another window's to loosen. */
 export function setMode(
   client: { session: Pick<VectorClient["session"], "mode"> },

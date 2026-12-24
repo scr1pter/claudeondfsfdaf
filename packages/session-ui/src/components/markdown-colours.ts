@@ -1,5 +1,5 @@
 import { checksum } from "@vectordevai/core/util/encode"
-import { colourElsewhere, SMALL } from "@vectordevai/ui/context/marked-code"
+import { colourElsewhere, plainCode, SMALL, wrapCode } from "@vectordevai/ui/context/marked-code"
 import { createSignal } from "solid-js"
 import { highlightStreamingCode } from "./markdown-worker"
 import type { MarkdownToken } from "./markdown-worker-protocol"
@@ -74,11 +74,11 @@ colourElsewhere(async (code, language, begin) => {
     const busy = grows.asking === undefined ? undefined : asked.get(grows.asking)
     if (busy) busy.late = true
     if (!busy) asked.set(key, { answer: request(code, language, grows), late: true })
-    return LATER + uncoloured(code, grows.lines)
+    return LATER + plainCode(code, grows.lines)
   }
   const ask = same ?? { answer: request(code, language, follow(code, language)), late: false }
   asked.set(key, ask)
-  const later = LATER + uncoloured(code)
+  const later = LATER + plainCode(code)
   if (ask.late) return later
   const wait = Promise.withResolvers<string>()
   const timer = setTimeout(() => {
@@ -102,14 +102,6 @@ function wholeLines(code: string) {
 
 function linesOf(html = "") {
   return /<code>([^]*)<\/code>/.exec(html)?.[1]?.split("\n") ?? []
-}
-
-function uncoloured(code: string, coloured: string[] = []) {
-  return wrap(code.split("\n").map((line, index) => coloured[index] ?? toLine(line)))
-}
-
-function toLine(text: string) {
-  return `<span class="line">${text ? `<span style="">${escape(text)}</span>` : ""}</span>`
 }
 
 async function request(code: string, language: string, item: Growing) {
@@ -167,12 +159,7 @@ export function toHtml(tokens: MarkdownToken[]) {
     line.space = undefined
   }
   end()
-  return wrap(lines)
-}
-
-function wrap(lines: string[]) {
-  const colours = "background-color:var(--color-background-stronger);color:var(--text-base)"
-  return `<pre class="shiki Vector" style="${colours}"><code>${lines.join("\n")}</code></pre>`
+  return wrapCode(lines)
 }
 
 function escape(text: string) {

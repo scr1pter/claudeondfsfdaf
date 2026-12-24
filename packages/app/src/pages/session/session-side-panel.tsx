@@ -5005,6 +5005,7 @@ export function SessionSidePanel(props: {
         id="review-panel"
         data-vector-review-panel
         data-vxs-panel={signature() ? panelStripKind(stripPanes()) : undefined}
+        data-vxs-pane={signature() && reviewOpen() ? panels.forTab(activeTab())?.id : undefined}
         // Signature names the panel after its open pane, as the boards do ("Changes"); a file tab keeps today's name.
         aria-label={language.t((signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles")}
         aria-hidden={!open()}

@@ -30,26 +30,29 @@ async function open(
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await input.before?.()
+  let made: object | undefined
   // The two requests that start a session.
   await page.route(/\/session(?:\?|$)/, (route) => {
     if (route.request().method() !== "POST") return route.fallback()
     const directory = new URL(route.request().url()).searchParams.get("directory") ?? setup.directory
     sent.created.push(directory)
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify({
-        id: "ses_new",
-        slug: "new",
-        projectID: "proj_vector",
-        directory,
-        title: "New session",
-        version: "dev",
-        time: { created: Date.now(), updated: Date.now() },
-      }),
-    })
+    made = {
+      id: "ses_new",
+      slug: "new",
+      projectID: "proj_vector",
+      directory,
+      title: "New session",
+      version: "dev",
+      time: { created: Date.now(), updated: Date.now() },
+    }
+    return route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: made })
   })
+  // The engine knows it from then on.
+  await page.route(/\/session\/ses_new(?:\?|$)/, (route) =>
+    made && route.request().method() === "GET"
+      ? route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: made })
+      : route.fallback(),
+  )
   await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) => {
     sent.prompts.push({ url: route.request().url(), body: route.request().postData() ?? "" })
     return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
@@ -273,7 +276,28 @@ test("with no repository chosen Enter in the picker takes only a marked row", as
 })
 
 test("a message that waited and is a command runs as one, with the access its chips showed", async ({ page }) => {
-  const sent = await open(page, { home: true })
+  const headers = { "access-control-allow-origin": "*" }
+  const told: string[] = []
+  // An engine that keeps each session's mode, as today's does.
+  const sent = await open(
+    page,
+    { home: true },
+    {
+      before: () =>
+        page.route(/\/experimental\/capabilities(?:\?|$)/, (route) =>
+          route.fulfill({ json: { permissionMode: true }, headers }),
+        ),
+    },
+  )
+  await page.route(/\/session\/ses_new\/mode(?:\?|$)/, (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback()
+    const mode = route.request().postDataJSON().mode
+    told.push(mode)
+    const time = { created: Date.now(), updated: Date.now() }
+    const session = { id: "ses_new", slug: "new", projectID: "proj_vector", title: "New session", version: "dev", time }
+    const metadata = { "vector.mode": { mode, by: "this window" } }
+    return route.fulfill({ json: { ...session, directory: `${HOME}/vector-codium`, metadata }, headers })
+  })
   const shells: string[] = []
   await page.route(/\/session\/[^/]+\/shell(?:\?|$)/, (route) => {
     shells.push(route.request().postData() ?? "")
@@ -294,6 +318,7 @@ test("a message that waited and is a command runs as one, with the access its ch
   expect(shells[0]).toContain("git status")
   expect(sent.prompts).toEqual([])
   expect(sent.created).toEqual([`${HOME}/vector-codium`])
+  expect(told).toEqual(["full"])
   await expect(page.locator('[data-chip="mode"]')).toHaveText(/Full access/)
   // For its own session only: another one in that repository still asks.
   const folders = await page.evaluate(() =>
