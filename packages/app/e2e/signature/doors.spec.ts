@@ -353,7 +353,8 @@ test("flag on: New session knows the session's repository while its server does 
   await expect(page).toHaveURL(/ses_p8/)
   await footer(page, "Settings").click()
   await expect(page).toHaveURL(/\/place\/settings/)
-  await verb(page, "New session").click()
+  // Settings has the whole window, so the shortcut stands in for the sidebar's button.
+  await page.keyboard.press(`${await mod(page)}+KeyT`)
   await expect(page).toHaveURL(/draftId=/)
   await expect(newSessionIn(page)).toHaveText("vector-codium")
 })
@@ -367,7 +368,8 @@ test("flag on: New session on a place opened by its address starts in the reposi
     {},
     { path: "/place/settings", setup, storage: { "vector.global.dat:server": JSON.stringify(server) } },
   )
-  await verb(page, "New session").click()
+  // Settings has the whole window, so the shortcut stands in for the sidebar's button.
+  await page.keyboard.press(`${await mod(page)}+KeyT`)
   await expect(page).toHaveURL(/draftId=/)
   await expect(newSessionIn(page)).toHaveText("vector-hands")
 })
@@ -376,7 +378,8 @@ test("flag on: New session on a place with no repository at all goes to the firs
   await open(page, {}, { storage: { "vector.global.dat:server": JSON.stringify({ projects: {}, lastProject: {} }) } })
   await page.goto("/place/settings")
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await verb(page, "New session").click()
+  // Settings has the whole window, so the shortcut stands in for the sidebar's button.
+  await page.keyboard.press(`${await mod(page)}+KeyT`)
   await expect(page).not.toHaveURL(/\/place\//)
   await expect(page.getByRole("region", { name: "New session" })).toBeVisible()
 })

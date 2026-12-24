@@ -14,6 +14,7 @@ import { useLiveItems } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { liveRequests } from "../frame/nav-order"
 import { useShellSidebar } from "../frame/stores"
+import { windowCovered } from "../frame/window-cover"
 import { shortcut } from "../sidebar/keys"
 import { Keyed } from "../sidebar/tree/keyed"
 import { liveTip } from "./live-model"
@@ -46,7 +47,7 @@ export function LiveOrbit(props: { size: number; spin?: boolean }) {
 export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
   const sidebar = useShellSidebar()
   return (
-    <Show when={sidebar.mode() !== "expanded"}>
+    <Show when={sidebar.mode() !== "expanded" || windowCovered()}>
       <LivePillButton anchor={props.anchor} />
     </Show>
   )

@@ -898,7 +898,7 @@ test.describe("what the review found", () => {
     await page.keyboard.press("F9")
     await pick(page, "build-box", "Delete")
     await expect(row(page, "build-box")).toHaveCount(0)
-    await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Close Settings" }).click()
+    await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Back to Vector" }).click()
     await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
     await expect.poll(() => new URL(page.url()).pathname).not.toMatch(/^\/server\//)
     await expect(page.getByText(/not in your server list/)).toHaveCount(0)
