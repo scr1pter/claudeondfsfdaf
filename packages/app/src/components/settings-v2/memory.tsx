@@ -61,7 +61,7 @@ import {
   type MemoryFilter,
   type MemoryTab,
 } from "./memory-model"
-import { createRows, onReturn } from "./memory-rows"
+import { createRows, listedAfter, onReturn } from "./memory-rows"
 import "./settings-memory.css"
 import "@/features/research/research.css"
 
@@ -127,13 +127,8 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       input.client.memory
         .list({ scope: input.scope, filter: input.filter, ...(input.query ? { query: input.query } : {}) })
         .then((result) => {
-          setUnread(false)
-          return result.data
-        })
-        // An engine that cannot be reached leaves what was listed, and any draft in it, on the page.
-        .catch(() => {
-          setUnread(true)
-          return info.value
+          setUnread(!result.data)
+          return listedAfter(result, info.value)
         }),
   )
   // What Vector put in use on its own, in this repository and about the user, newest first.
@@ -143,19 +138,11 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       if (!current) return false
       return { client: current, version: version() }
     },
-    (input, info) =>
-      input.client.memory
-        .list({ filter: "learned" })
-        .then((result) => result.data)
-        .catch(() => info.value),
+    (input, info) => input.client.memory.list({ filter: "learned" }).then((result) => listedAfter(result, info.value)),
   )
   const [settings, { mutate: setSettings }] = createResource(
     () => client() ?? false,
-    (current, info) =>
-      current.memory.settings
-        .get()
-        .then((result) => result.data)
-        .catch(() => info.value),
+    (current, info) => current.memory.settings.get().then((result) => listedAfter(result, info.value)),
   )
 
   const refresh = () => setVersion((value) => value + 1)
@@ -1117,13 +1104,12 @@ function AboutYou(props: {
     (input, info) =>
       input.client.memory
         .list({ scope: "personal", filter: "all" }, { throwOnError: false })
-        .catch(() => undefined)
         .then((result): { entries: readonly MemoryEntryView[]; status: number; failed: boolean } => ({
-          // An engine that cannot be reached leaves what was listed; one that refuses a guest leaves nothing.
-          entries: result?.data?.entries ?? (result?.response ? [] : (info.value?.entries ?? [])),
-          status: result?.response?.status ?? 0,
-          failed: !result?.data || result.error !== undefined,
-        })),
+          entries: listedAfter({ data: result.data?.entries, response: result.response }, info.value?.entries) ?? [],
+          status: result.response?.status ?? 0,
+          failed: result.error !== undefined || !result.data,
+        }))
+        .catch(() => ({ entries: info.value?.entries ?? [], status: 0, failed: true })),
   )
   // Read only once resolved, so a first read still loading suspends nothing around the page.
   const loaded = () => (list.state === "ready" || list.state === "refreshing" ? list.latest : undefined)
