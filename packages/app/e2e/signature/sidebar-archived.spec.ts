@@ -435,7 +435,8 @@ test("an archived session that works or waits is in Live, says so and can be una
     id: "per_rel",
     sessionID: RELEASE.id,
     permission: "bash",
-    patterns: ["pnpm lint"],
+    // The marker the engine puts before a command after computer use is not for the reader.
+    patterns: ["#after-screen pnpm lint"],
     always: [],
     metadata: {},
   }

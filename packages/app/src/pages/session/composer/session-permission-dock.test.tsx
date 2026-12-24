@@ -3,6 +3,7 @@ import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2"
 import { Hands } from "@vectordevai/schema/hands"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { dict } from "../../../i18n/en"
 import type { SessionPermissionDock } from "./session-permission-dock"
 import type { SessionQuestionDock } from "./session-question-dock"
@@ -348,6 +349,17 @@ describe("Hands permission dock", () => {
     expect(view.host.querySelector("pre")?.textContent).toContain(command)
     expect(view.host.textContent).toContain("src")
     expect(view.host.querySelector('[data-slot="permission-patterns"]')).toBeNull()
+  })
+
+  test("a command after computer use says why it asks, and never shows the engine's marker", () => {
+    const patterns = ["git push", `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git push`]
+    const reason = PermissionPolicy.AFTER_SCREEN_COMMAND_REASON
+    const ask = { ...app(), permission: "bash", patterns, always: [] }
+    const view = mount({ ...ask, metadata: { command: "git push", reason } })
+    expect(view.host.textContent).toContain(reason)
+    expect(view.host.textContent).not.toContain("#after-screen")
+    const bare = mount({ ...ask, metadata: {} })
+    expect([...bare.host.querySelectorAll("code")].map((code) => code.textContent)).toEqual(["git push"])
   })
 
   test("a browser action that asks every time shows what it would do in the engine's words", () => {

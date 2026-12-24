@@ -173,6 +173,20 @@ test.describe("the plan", () => {
     })
   })
 
+  test("a plan that grows while it is changed can start at once", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await expect(page.locator("[data-vxs-ask][data-armed]")).toHaveCount(1)
+    const before = (await plan(page).boundingBox())!
+    await plan(page).getByLabel("Add a site to sites to prefer").focus()
+    for (const name of ["one", "two", "three", "four", "five"]) {
+      await page.keyboard.insertText(`a-long-name-for-a-site-${name}.example.com`)
+      await page.keyboard.press("Enter")
+    }
+    await plan(page).getByRole("button", { name: "Start research" }).click()
+    expect((await plan(page).boundingBox())!.height).toBeGreaterThan(before.height)
+    await expect.poll(() => sent.length).toBe(1)
+  })
+
   test("a plan without a question cannot start, and says why", async ({ page }) => {
     const sent = await open(page, { phase: "plan" })
     await plan(page).getByLabel("Question", { exact: true }).fill(" ")
