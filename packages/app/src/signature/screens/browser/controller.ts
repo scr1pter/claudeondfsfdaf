@@ -34,6 +34,7 @@ import {
   isLocalBrowserUrl,
   type BrowserAutomationRun,
 } from "@/features/browser-agent/types"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { setOnboardingFlag } from "@/features/onboarding/onboarding-progress"
 import {
   openPanels,
@@ -161,8 +162,14 @@ export function createBrowserController(input: {
   /** The page on screen, which has no address yet while a new tab loads: what the Private switch is for. */
   const shown = createMemo(() => state.tabs.find((tab) => tab.active))
   /** Keeps where the page is, to open there next time. That page is a shared one, so a private one's is not kept. */
-  const remember = () => save(storageKey, shown()?.private ? undefined : shown()?.url)
-  createEffect(on(() => !!shown()?.private, remember, { defer: true }))
+  const remember = () => {
+    const tab = shown()
+    if (tab?.private) return save(storageKey, undefined)
+    // A blank tab says nothing of where the page was: at a new start there is one before the saved page opens.
+    if (tab?.url) save(storageKey, tab.url)
+  }
+  const hidden = createMemo(() => !!shown()?.private)
+  createEffect(on(hidden, remember, { defer: true }))
 
   const phase = createMemo(() => {
     const last = turn().tools.at(-1)
@@ -388,20 +395,21 @@ export function createBrowserController(input: {
   }
 
   // ---- Control ----
-  const abort = () =>
-    sessionID
-      ? sdk()
-          .client.session.abort({ sessionID })
-          .then((result) => {
-            if (!result.error) return true
-            failed("vxs.browser.stop.failed", result.error)
-            return false
-          })
-          .catch((error: unknown) => {
-            failed("vxs.browser.stop.failed", error)
-            return false
-          })
-      : Promise.resolve(false)
+  const abort = () => {
+    if (!sessionID) return Promise.resolve(false)
+    stopComputer(platform, sessionID)
+    return sdk()
+      .client.session.abort({ sessionID })
+      .then((result) => {
+        if (!result.error) return true
+        failed("vxs.browser.stop.failed", result.error)
+        return false
+      })
+      .catch((error: unknown) => {
+        failed("vxs.browser.stop.failed", error)
+        return false
+      })
+  }
 
   // The engine has no pause: taking over stops the run and keeps the page, and "Give back" starts Vector again from
   // the page as the user leaves it.

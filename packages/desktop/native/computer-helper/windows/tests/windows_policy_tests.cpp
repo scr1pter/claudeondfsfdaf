@@ -86,6 +86,53 @@ size_t run_windows_policy_tests() {
     require(rules.refusal(app) == L"terminal", "policy.renamed-signed-terminal");
   });
   test([] {
+    const auto rules = WindowsBlocklist::generated();
+    for (const auto& row : rules.entries()) {
+      if (row.list != L"never") continue;
+      for (const auto& binary : row.binaries) {
+        const auto name = binary.back() == L'*' ? binary.substr(0, binary.size() - 1) + L"Fixture" : binary;
+        const auto bare = name.ends_with(L".exe") ? name.substr(0, name.size() - 4) : name;
+        auto capitals = name;
+        for (auto& unit : capitals) if (unit >= L'a' && unit <= L'z') unit = static_cast<wchar_t>(unit - L'a' + L'A');
+        for (const auto& signed_name : {bare, bare + L".exe.mui", bare + L".mui", capitals}) {
+          auto app = fixture().owner.identity; app.binary = signed_name;
+          require(rules.refusal(app).has_value(), "policy.never-signed-name-in-any-form");
+        }
+        for (const auto& file : {name, capitals}) {
+          auto app = fixture().owner.identity; app.exe = L"C:\\Portable\\" + file;
+          require(rules.refusal(app).has_value(), "policy.never-file-under-another-signed-name");
+          app.verified = false; app.publisher = {}; app.binary = L"unverified-0123";
+          require(rules.refusal(app).has_value(), "policy.never-file-without-signed-name");
+          app = fixture().owner.identity; app.kind = WindowsAppKind::aumid; app.aumid = L"Fixture.Store_1234!App";
+          app.exe = L"C:\\Portable\\" + file;
+          require(rules.refusal(app).has_value(), "policy.never-file-of-store-app");
+        }
+      }
+    }
+  });
+  test([] {
+    const auto rules = WindowsBlocklist::generated(); auto app = fixture().owner.identity;
+    app.exe = L"C:\\KeePassXC\\fixture.exe";
+    require(!rules.refusal(app), "policy.folder-name-decides-nothing");
+    app.exe = L"C:\\Windows\\notepad.exe"; app.system = true;
+    require(rules.refusal(app) == L"security", "policy.file-name-never-makes-system-app-ordinary");
+    app = fixture().owner.identity; app.exe = L"C:\\Portable\\Code.exe";
+    require(rules.category(app) == L"general", "policy.signed-name-outranks-file-name");
+    require(rules.category(app, {L"", true}) == L"terminal", "policy.file-name-never-exempts-child-shell");
+    app.verified = false; app.publisher = {}; app.binary = L"unverified-0123";
+    require(rules.category(app) == L"developer" && rules.click_only(app), "policy.unread-name-judged-by-file-name");
+    require(rules.category(app, {L"", true}) == L"terminal", "policy.unread-name-never-exempts-child-shell");
+  });
+  test([] {
+    auto window = fixture(); auto& app = window.owner.identity;
+    app.exe = L"C:\\Portable\\Code.exe"; app.verified = false; app.publisher = {}; app.binary = L"unverified-0123";
+    window.owner.process.image.path = app.exe; window.owner.process.image.signature = SignatureState::unsigned_file;
+    window.physical_owner = window.owner;
+    refusal(window, session_for(window), L"blocked", WindowsPolicyOperation::type_text);
+    window.child_shell = std::nullopt;
+    refusal(window, session_for(window), L"unavailable");
+  });
+  test([] {
     const auto rules = WindowsBlocklist::generated(); auto app = fixture().owner.identity;
     app.system = true;
     require(rules.refusal(app) == L"security", "policy.unknown-system-default-deny");
