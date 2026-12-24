@@ -162,7 +162,9 @@ describe("steps", () => {
       done(`c${index}`, { action: "click", selector: "#pay" }),
       done(`r${index}`, { action: "click", ref: "ref_4" }),
     ]
-    const session = new Map(Array.from({ length: 50 }, (_, index) => [`msg_${index}`, parts(index)] as const))
+    const session = new Map<string, Part[]>(
+      Array.from({ length: 50 }, (_, index) => [`msg_${index}`, parts(index)] as const),
+    )
     const messages = [...session.keys()].map((id) => ({ id }))
     const read: string[] = []
     const partsOf = (id: string) => {
