@@ -555,6 +555,121 @@ test("the menu opens the dev servers and says what the browser keeps off", async
   await expect(page.getByRole("menu")).toHaveCount(0)
 })
 
+test("the menu is the board's, and Site permissions opens the site rules", async ({ page }) => {
+  await open(page)
+  await button(page, "More").click()
+  await expect(page.locator('[role="menu"] [role^="menuitem"]')).toHaveText([
+    "Add a screenshot of this device to the chat",
+    "Show the page in light",
+    "Dev servers1 running",
+    "Check changes in the browser after each edit",
+    "Browsing data…",
+    "Site permissions…",
+    "Open in system browser",
+  ])
+  await page.getByRole("menuitem", { name: "Site permissions…" }).click()
+  await expect(page.locator('[data-section="vxs.settings.browser.access"]')).toBeInViewport()
+})
+
+test("the page is shown in light with any device, and as it is again once Inspect is off", async ({ page }) => {
+  await open(page)
+  await button(page, "More").click()
+  const row = page.getByRole("menuitemcheckbox", { name: "Show the page in light" })
+  await expect(row).toHaveAttribute("aria-checked", "false")
+  expect((await device(page))?.light).toBeUndefined()
+  await row.press("Enter")
+  await expect(row).toHaveAttribute("aria-checked", "true")
+  await expect.poll(async () => (await device(page))?.light).toBe(true)
+  await page.keyboard.press("Escape")
+  await button(page, "Tablet 768").click()
+  await expect.poll(() => device(page)).toMatchObject({ width: 768, light: true })
+  await button(page, "Inspect").click()
+  await expect.poll(() => device(page)).toBeUndefined()
+})
+
+test("the keyboard keeps a place when Session usage or Open in a window takes its button away", async ({ page }) => {
+  await open(page)
+  await button(page, "Expand to full view").click()
+  await page.getByRole("button", { name: /^Session usage/ }).last().press("Enter")
+  await expect(page.getByRole("tab", { name: "Context", exact: true })).toBeFocused()
+  await page.getByRole("tab", { name: "Browser", exact: true }).click()
+  await button(page, "Open in a window").press("Enter")
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await expect(page.locator('[data-vxs-tool="panels"]')).toBeFocused()
+})
+
+test("checking changes after each edit is off until it is turned on, in the menu or with the dev servers", async ({
+  page,
+}) => {
+  await open(page)
+  const saves: unknown[] = []
+  await page.route(/\/global\/config(\?|$)/, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    saves.push(route.request().postDataJSON())
+    await route.fulfill({ json: route.request().postDataJSON() })
+  })
+  await button(page, "More").click()
+  const row = page.getByRole("menuitemcheckbox", { name: "Check changes in the browser after each edit" })
+  await expect(row).toHaveAttribute("aria-checked", "false")
+  await row.press("Enter")
+  // Other sessions are at work, so it asks first, with nothing of the page over the question.
+  const question = page.getByRole("alertdialog", { name: "Checks" })
+  await expect(question).toBeVisible()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect((await native(page)).shown).toBe(false)
+  expect(saves).toEqual([])
+  await question.getByRole("button", { name: "Save anyway" }).press("Enter")
+  await expect.poll(() => saves).toEqual([{ experimental: { browser_check: true } }])
+  await expect(button(page, "More")).toBeFocused()
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+  await button(page, "Dev servers").click()
+  const servers = page.locator("[data-vxs-browser-servers]")
+  await expect(servers.getByRole("switch")).toBeVisible()
+  await expect(servers).toContainText("Local servers never ask for permission.")
+})
+
+test("only a server started here can be restarted, and it starts again in a new terminal", async ({ page }) => {
+  await open(page, { stopped: true })
+  const calls: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    // Closing the terminal's tab asks once more for the same one.
+    if (request.method() === "DELETE" && /\/pty\/[^/]+$/.test(path) && calls.at(-1) !== "stop") calls.push("stop")
+    if (request.method() === "POST" && /\/pty$/.test(path)) calls.push("start")
+  })
+  await button(page, "Dev servers").click()
+  const servers = page.locator("[data-vxs-browser-servers]")
+  const restart = servers.getByRole("button", { name: "Restart vector-web" })
+  await expect(restart).toHaveAttribute("aria-disabled", "true")
+  await servers.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(restart).not.toHaveAttribute("aria-disabled", "true")
+  await restart.press("Enter")
+  await expect.poll(() => calls).toEqual(["start", "stop", "start"])
+  await expect(servers.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  await expect(restart).toBeFocused()
+})
+
+test("closing the drawer keeps the pick, its note and the frozen page", async ({ page }) => {
+  await open(page)
+  await pickPro(page)
+  await page.keyboard.type("Too tight")
+  await button(page, "Collapse the drawer").click()
+  await expect(note(page).getByRole("textbox")).toHaveValue("Too tight")
+  await expect.poll(async () => (await native(page)).shown).toBe(false)
+  await button(page, "Expand the drawer").click()
+  await expect(note(page).getByRole("textbox")).toHaveValue("Too tight")
+})
+
+test("an ask to open a site names it in the chat and in the sidebar", async ({ page }) => {
+  await open(page, { browser: "waiting" })
+  const ask = page.locator('[data-vxs-composer="ask"]')
+  await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
+  await expect(ask).toContainText("Allow always lasts until Vector quits. Local servers never ask.")
+  await expect(ask).not.toContainText("https://")
+  await expect(page.locator("#root")).toContainText("Wants to open vectordev.ai")
+})
+
 test("removing a pick's chip takes its picture and its mark on the page away", async ({ page }) => {
   await open(page)
   await pickPro(page)
@@ -606,7 +721,8 @@ test("a desktop without the element picker offers an area, drawn with the mouse"
   await page.mouse.move(box.x + 120, box.y + 100, { steps: 4 })
   await page.mouse.up()
   await expect(chips(page)).toHaveText(/area · 1\d\d × \d\d/)
-  await expect(note(page)).toBeVisible()
+  // Escape closes the note alone once the keyboard is in it.
+  await expect(note(page).getByRole("textbox")).toBeFocused()
   // A click that draws nothing picks nothing.
   await page.keyboard.press("Escape")
   await surface.click({ position: { x: 5, y: 5 } })
@@ -629,11 +745,24 @@ test("Vector's turn on the page has no picking, and its bar takes the page over"
   await expect(button(page, "Pick an element")).toBeDisabled()
   const bar = browser(page).locator('[data-vxs-part="inspect-status"]')
   await expect(bar.getByRole("status")).toHaveText("Vector is using this tab · Resizing to 375 × 812")
-  await bar.getByRole("button", { name: "Take over" }).click()
+  await bar.getByRole("button", { name: "Take over" }).press("Enter")
   await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await expect(bar.getByRole("button", { name: "Give back" })).toBeFocused()
+  await expect(page.locator("#root")).toContainText("You have control of the browser")
   await expect(button(page, "Pick an element")).toBeEnabled()
   await bar.getByRole("button", { name: "Give back" }).press("Enter")
   await expect.poll(() => prompts()).toMatchObject([[{ type: "text", text: "Continue from the page as it is now." }]])
+})
+
+test("the keyboard stays in Inspect's bar when the page is taken over and given back", async ({ page }) => {
+  const { prompts } = await open(page, { browser: "driving" })
+  const bar = browser(page).locator('[data-vxs-part="inspect-status"]')
+  await bar.getByRole("button", { name: "Take over" }).press("Enter")
+  const back = bar.getByRole("button", { name: "Give back" })
+  await expect(back).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  await expect.poll(() => bar.evaluate((el) => el.contains(document.activeElement))).toBe(true)
 })
 
 test("Inspect's bar shows Vector's tab again and stops the run", async ({ page }) => {
@@ -734,8 +863,9 @@ test("the server log is the output of the server started here, and empty without
   await drawer(page).getByRole("tab", { name: "Server log" }).click()
   await expect(drawer(page).getByText("No server output yet")).toBeVisible()
   await expect(drawer(page).getByRole("status")).toHaveText("Stopped")
-  await button(page, "Start vector-web").click()
+  await button(page, "Start vector-web").press("Enter")
   await expect(rows(page)).toHaveCount(4)
+  await expect(button(page, "Stop vector-web")).toBeFocused()
   await expect(rows(page).first()).toContainText("ready in 412 ms · http://localhost:4321")
   await expect(rows(page).last()).toContainText("12:41:04 page reload /codium")
   await button(page, "Clear").click()
