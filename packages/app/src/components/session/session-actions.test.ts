@@ -66,9 +66,12 @@ describe("session actions", () => {
 })
 
 describe("session header state", () => {
-  test("a running verification wins over a working agent", () => {
-    expect(sessionActivity({ testing: true, working: true })).toEqual({ status: "testing", label: "Testing" })
-    expect(sessionActivity({ testing: false, working: true })).toEqual({ status: "working", label: "Agent working" })
-    expect(sessionActivity({ testing: false, working: false })).toEqual({ status: "ready", label: "Ready" })
+  test("a question for the person wins over a running verification, and that over a working agent", () => {
+    const activity = (waiting: boolean, testing: boolean, working: boolean) =>
+      sessionActivity({ waiting, testing, working })
+    expect(activity(true, true, true)).toEqual({ status: "waiting", label: "Waiting for you" })
+    expect(activity(false, true, true)).toEqual({ status: "testing", label: "Testing" })
+    expect(activity(false, false, true)).toEqual({ status: "working", label: "Agent working" })
+    expect(activity(false, false, false)).toEqual({ status: "ready", label: "Ready" })
   })
 })

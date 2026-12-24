@@ -1,4 +1,5 @@
-// The search palette (U23, Search board). The door "palette" opens it: ⌘K, ⌘P, ⌘⇧P, /open and the sidebar's Search.
+// The search palette (U23, Search board). The door "palette" opens it: ⌘K, ⌘P, ⌘⇧P, /open and the sidebar's Search,
+// and with `scope: "live"` the "+N more" under Live.
 import { lazy, Suspense } from "solid-js"
 import { defineOverlay } from "../registry/overlays"
 
@@ -9,7 +10,7 @@ export default defineOverlay({
   id: "palette",
   component: (props) => (
     <Suspense>
-      <Palette close={props.close} />
+      <Palette scope={props.scope} close={props.close} />
     </Suspense>
   ),
 })

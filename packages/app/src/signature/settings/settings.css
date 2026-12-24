@@ -213,6 +213,12 @@ html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] >
   color: var(--vxs-text-2);
 }
 
+html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] > [data-part="server"] {
+  margin: 4px 0 0;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
 html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"] > [data-part="sections"] {
   margin-top: 8px;
 }

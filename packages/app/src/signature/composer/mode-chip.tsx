@@ -1,7 +1,7 @@
 // The access mode chip (Manual, Plan, Full access) and its menu. The state is `createComposerMode`'s: this file only
 // draws it.
 
-import { For } from "solid-js"
+import { For, Show } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import {
   VxsMenu,
@@ -18,8 +18,11 @@ export function ModeChip(props: {
   mode: ReturnType<typeof createComposerMode>
   /** The chevron waits for hover, focus or open (row step 3 and up). */
   quiet: boolean
+  /** Only its dot shows (a tight row). */
+  dot: boolean
 }) {
   const language = useLanguage()
+  const label = () => language.t("vxs.composer.mode.aria", { label: props.mode.meta().label })
   return (
     <VxsMenu placement="top-end" modal={false}>
       <VxsMenuTrigger
@@ -29,10 +32,14 @@ export function ModeChip(props: {
         data-chip="mode"
         data-action="prompt-mode"
         data-cc={props.quiet ? "" : undefined}
-        aria-label={language.t("vxs.composer.mode.aria", { label: props.mode.meta().label })}
+        data-dot={props.dot ? "" : undefined}
+        aria-label={label()}
+        title={props.dot ? label() : undefined}
       >
         <span data-slot="dot" aria-hidden="true" style={{ "--vxs-chip-dot": props.mode.meta().dot }} />
-        <span data-slot="label">{props.mode.meta().label}</span>
+        <Show when={!props.dot}>
+          <span data-slot="label">{props.mode.meta().label}</span>
+        </Show>
         <span data-slot="chevron" aria-hidden="true">
           <VxsIcon name="chevron-down" size={12} />
         </span>

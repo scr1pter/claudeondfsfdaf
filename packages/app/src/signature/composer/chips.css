@@ -175,9 +175,47 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"][data
   color: var(--vxs-glow-text);
   text-shadow: var(--vxs-glow-shadow);
 }
-/* Step 4: Speed shows only its dot while Normal. */
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="speed"][data-dot] {
+/* Step 4: Speed shows only its dot while Normal; in a tight row Mode does too. */
+html[data-shell="signature"] [data-component="vxs-chip"]:is([data-chip="speed"], [data-chip="mode"])[data-dot] {
   padding: 0 9px;
+}
+
+/* A tight row: narrower than the board's narrowest. The names end in an ellipsis and no chip lies over another. */
+html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] {
+  gap: 4px;
+}
+html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] [data-part="where"] {
+  flex: 0 1 auto;
+  min-width: 50px; /* the host, the gap and what is left of the name */
+}
+/* A long repository name gives way before the chips on the right run out of room (chip-fit.ts counts them). */
+html[data-shell="signature"] [data-component="vxs-chip-row"][data-tight] [data-part="how"] {
+  min-width: var(--vxs-chips-least);
+}
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight][data-step]
+  :is([data-component="vxs-tooltip-trigger"], [data-component="prompt-variant-control"], [data-component="vxs-chip"]) {
+  min-width: 24px;
+}
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight]
+  [data-component="vxs-chip"]:is([data-chip="project"], [data-chip="effort"]) {
+  padding: 0 3px;
+}
+/* The names also give way while a chevron shows on hover in a row that has no room left for it. */
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"]:is([data-tight], :has([data-chip="project"][data-cc]))
+  :is([data-component="vxs-tooltip-trigger"], [data-component="prompt-variant-control"]):has([data-chip="effort"]),
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"]:is([data-tight], :has([data-chip="project"][data-cc]))
+  [data-component="vxs-chip"][data-chip="effort"],
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight]
+  [data-component="vxs-tooltip-trigger"]:has([data-chip="project"]),
+html[data-shell="signature"]
+  [data-component="vxs-chip-row"][data-tight]
+  [data-component="vxs-chip"][data-chip="project"] {
+  flex: 0 1 auto;
 }
 
 html[data-shell="signature"] [data-component="vxs-chip-row"] [data-slot="preview"],
@@ -199,6 +237,12 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data
   color: var(--vxs-text-3);
   font: 400 11px/14px var(--vxs-font-ui);
   font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="low"] [data-slot="label"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-level="out"] [data-slot="label"] {
+  color: var(--vxs-failed);
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="track"] {
   stroke: var(--vxs-track);

@@ -335,7 +335,8 @@ export type VectorLocalAPI = {
 
 export type LocalMemoryAPI = {
   read: () => Promise<LocalMemoryState>
-  write: (content: string) => Promise<LocalMemoryState>
+  /** `expected` is the text the editor opened; a file that changed since is left alone (`conflict`). */
+  write: (content: string, expected?: string) => Promise<LocalMemoryState>
   clear: () => Promise<LocalMemoryState>
 }
 
@@ -585,6 +586,8 @@ export type BrowserAgentTab = {
   loading: boolean
   /** The user keeps this page from Vector (setShared). */
   private?: boolean
+  /** Who opened the page's site here: the agent only after its asks. Absent once an import took that back. */
+  by?: "agent" | "user"
 }
 
 export type BrowserAgentDialog = {
@@ -776,6 +779,8 @@ export type ParallelWorkspaceRecord = {
   targetBranch?: string
   /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
   skipsCommitCheck?: boolean
+  /** A merge left the agent's own folder on the disk. Only Remove deletes it. */
+  folderKept?: boolean
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string

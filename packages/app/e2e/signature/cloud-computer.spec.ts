@@ -5,6 +5,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import scenario, {
   CLOUD_ID,
@@ -822,6 +824,76 @@ test("with zero data retention and the web off, the cloud computer's row says wh
   await row.click({ force: true })
   await expect(page.locator('[data-chip="host"]')).toHaveAccessibleName("This Mac")
 })
+
+/** What the engine says of Vector Local from now on. `unread`: it answers with an error. */
+function vectorLocal(page: Page) {
+  const said = { now: "off" as "off" | "on" | "unread" }
+  const route = () =>
+    page.route(/\/local(?:\?|$)/, (route) => {
+      const headers = { "access-control-allow-origin": "*" }
+      if (said.now === "unread") return route.fulfill({ status: 500, json: {}, headers })
+      return route.fulfill({
+        headers,
+        json: {
+          policy: { ...LocalPolicy.OFF, enabled: said.now === "on" },
+          sources: LocalSources.SOURCES,
+          problems: [],
+          endpoints: [],
+          blocked: [],
+          log: { directory: "/home/you/.local/share/vector/local", retain_days: 30 },
+        },
+      })
+    })
+  return { route, said }
+}
+
+test("under Vector Local the cloud computer's row says why it cannot be picked", async ({ page }) => {
+  const local = vectorLocal(page)
+  local.said.now = "on"
+  const { host } = await draft(page, { before: local.route })
+  await host.click()
+  await expect(page.getByRole("menuitemradio", { name: "Cloud computer" })).toHaveAttribute("aria-disabled", "true")
+  await expect(page.getByRole("menu", { name: "Host" })).toContainText("Off in Vector Local")
+})
+
+for (const now of ["on", "unread"] as const)
+  test(`Vector Local ${now === "on" ? "turned on" : "that cannot be read"} after the cloud computer was chosen keeps the words here, at Send and at Start`, async ({
+    page,
+  }) => {
+    const local = vectorLocal(page)
+    const { sent, host, form } = await draft(page, { before: local.route })
+    const created: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/session(?:\?|$)/.test(request.url())) created.push(request.url())
+    })
+    const why =
+      now === "on"
+        ? "Vector Local is on, so nothing goes to your cloud computer."
+        : "Vector could not read Vector Local, so nothing goes to your cloud computer."
+    await host.click()
+    await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+    await messageBox(page).click()
+    await page.keyboard.type("Run the packaging dry run")
+
+    // The page does not know it yet: only the engine's own answer says it.
+    local.said.now = now
+    await page.keyboard.press("Enter")
+    await expect(page.getByText(why).first()).toBeVisible()
+    await expect(messageBox(page)).toHaveText("Run the packaging dry run")
+    expect(created).toEqual([])
+
+    local.said.now = "off"
+    await messageBox(page).click()
+    await page.keyboard.press("Enter")
+    await expect(form.getByRole("textbox").first()).toHaveValue("Run the packaging dry run")
+    await expect(page.getByText(why)).toHaveCount(0, { timeout: 15_000 })
+    local.said.now = now
+    await form.getByRole("button", { name: /^Start/ }).click()
+    await expect(page.getByText(why).first()).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(await calls(page, "start")).toEqual([])
+    expect(sent).toEqual([])
+  })
 
 test("a second window on the chat comes up with the pane, and hiding it there leaves the first alone", async ({
   page,

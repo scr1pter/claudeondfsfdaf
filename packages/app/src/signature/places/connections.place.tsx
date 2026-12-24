@@ -3,6 +3,9 @@ import { lazy, Suspense } from "solid-js"
 import { definePlace, type PlaceProps } from "../registry/places"
 
 const Screen = lazy(() => import("../screens/connections/connections"))
+const SettingsServerScope = lazy(() =>
+  import("../settings/server-scope").then((module) => ({ default: module.SettingsServerScope })),
+)
 
 export default definePlace({
   id: "connections",
@@ -10,7 +13,9 @@ export default definePlace({
   glyph: "connected",
   component: (props: PlaceProps) => (
     <Suspense>
-      <Screen {...props} />
+      <SettingsServerScope>
+        <Screen {...props} />
+      </SettingsServerScope>
     </Suspense>
   ),
   sidebarSelect: "more",

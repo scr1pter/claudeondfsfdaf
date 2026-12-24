@@ -877,6 +877,31 @@ describe("tool.terminal permissions", () => {
     ),
   )
 
+  ptyTest("a backslash at the end of a comment continues no line, and none a program reads, so each asks", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const shell = yield* tool.execute({ action: "open", ...shellLike(directory, RAW) }, context())
+        const asked: Ask[] = []
+        const typed = (id: string | undefined, text: string) =>
+          tool.execute({ action: "type", id, text, enter: true }, context(asked))
+        yield* typed(shell.metadata.id, "vercel --prod #\\")
+        // It may be more of the line before it, where `#` starts no comment (zsh), so it asks only as written.
+        yield* typed(shell.metadata.id, "echo two")
+        yield* typed(shell.metadata.id, "echo three")
+        const program = yield* tool.execute({ action: "open", ...bun(IDLE) }, context())
+        yield* typed(program.metadata.id, "one \\")
+        expect(asked.filter((ask) => ask.permission !== "terminal_input").map((ask) => ask.patterns)).toEqual([
+          ["vercel --prod"],
+          [`vercel/${path.basename(directory)}/production/shell deploy`],
+          ["echo two", "#unread echo two"],
+          ["echo three"],
+          ["one", "#unread one \\"],
+        ])
+      }),
+    ),
+  )
+
   ptyTest("a network command asks under Vector Local, every time", () =>
     project(({ directory }) =>
       Effect.gen(function* () {

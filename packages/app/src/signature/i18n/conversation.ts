@@ -1,5 +1,7 @@
 // The conversation's own copy, from the Chat and SessionTools boards.
 export const conversation = {
+  "vxs.work.waiting": "Waiting for {{model}} on this computer: it answers another request first",
+  "vxs.work.waiting.host": "Waiting for {{model}} on {{host}}: it answers another request first",
   "vxs.work.editing": "Editing {{target}}",
   "vxs.work.writing": "Writing {{target}}",
   "vxs.work.reading": "Reading {{target}}",

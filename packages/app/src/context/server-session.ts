@@ -200,6 +200,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
   const seen = new Set<string>()
   const infoSeen = new Set<string>()
   const infoRevisions = new Map<string, object>()
+  // For each read of a directory's open requests on its way, the requests an event spoke of since it began.
+  const hearing = new Set<Set<string>>()
+  const heard = (requestID: string) => hearing.forEach((ids) => ids.add(requestID))
   const pinned = new Map<string, number>()
   const generations = new Map<string, object>()
   const generation = (sessionID: string) => {
@@ -1072,6 +1075,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       }
       case "permission.asked": {
         const permission = event.properties as PermissionRequest
+        heard(permission.id)
         const permissions = data.permission[permission.sessionID]
         if (!permissions) {
           setData("permission", permission.sessionID, [permission])
@@ -1089,6 +1093,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       }
       case "permission.replied": {
         const props = event.properties as { sessionID: string; requestID: string }
+        heard(props.requestID)
         setData(
           "permission",
           props.sessionID,
@@ -1102,6 +1107,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       }
       case "question.asked": {
         const question = event.properties as QuestionRequest
+        heard(question.id)
         const questions = data.question[question.sessionID]
         if (!questions) {
           setData("question", question.sessionID, [question])
@@ -1120,6 +1126,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       case "question.replied":
       case "question.rejected": {
         const props = event.properties as { sessionID: string; requestID: string }
+        heard(props.requestID)
         setData(
           "question",
           props.sessionID,
@@ -1275,6 +1282,12 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       if (count && count > 1) pinned.set(sessionID, count - 1)
     },
     apply,
+    /** Collects the permission and question requests events speak of until `stop`: newer than a list asked for before. */
+    hear() {
+      const ids = new Set<string>()
+      hearing.add(ids)
+      return { ids, stop: () => void hearing.delete(ids) }
+    },
   }
 }
 

@@ -332,6 +332,57 @@ test.describe("the menu of an agent", () => {
     expect(await removed(page)).toEqual(["pw_packaging"])
   })
 
+  test("a merged agent has a menu only while its folder is still there, with Remove alone", async ({ page }) => {
+    await open(page)
+    const merge = (folderKept?: boolean) =>
+      page.evaluate((folderKept) => {
+        const fake = (window as unknown as { agentDashboard: Fake }).agentDashboard
+        fake.records = fake.records.map((item) =>
+          item.id === "pw_packaging"
+            ? { ...item, revision: item.revision + 1, status: "merged", mergeState: "merged", folderKept }
+            : item,
+        )
+      }, folderKept)
+    await merge()
+    await expect(card(page, "pw_packaging")).toHaveCount(1)
+    await expect(actions(page, "pw_packaging")).toHaveCount(0)
+    await merge(true)
+    await expect(actions(page, "pw_packaging")).toHaveCount(1)
+    await setFake(page, { ask: "1 file that git ignores is deleted too: big.db. Remove it again to go on." })
+    await card(page, "pw_packaging").hover()
+    await actions(page, "pw_packaging").click()
+    expect(await page.getByRole("menuitem").allInnerTexts()).toEqual(["Remove…"])
+    await page.getByRole("menuitem", { name: "Remove…" }).click()
+    const remove = question(page).getByRole("button", { name: "Remove", exact: true })
+    await remove.click()
+    await expect(question(page)).toContainText("deleted too: big.db.")
+    await page.waitForTimeout(500)
+    await remove.click()
+    await expect(card(page, "pw_packaging")).toHaveCount(0)
+  })
+
+  test("the dialog says the files stay only while someone else holds the folder", async ({ page }) => {
+    await open(page)
+    // The other member of the group: still at work there, or discarded.
+    const group = (other: { status: string; mergeState: string }) =>
+      page.evaluate((other) => {
+        const fake = (window as unknown as { agentDashboard: Fake }).agentDashboard
+        const folder = fake.records.find((item) => item.id === "pw_packaging")!.isolatedPath
+        fake.records = fake.records.map((item) => {
+          const next = { ...item, revision: item.revision + 1, teamId: "group" }
+          if (item.id === "pw_packaging") return { ...next, status: "merged", mergeState: "merged", folderKept: true }
+          return item.id === "pw_hands_review" ? { ...next, ...other, isolatedPath: folder } : item
+        })
+      }, other)
+    await group({ status: "complete", mergeState: "none" })
+    // The card moves to Done when the list is read again, and a menu opened before that closes with it.
+    await expect(card(page, "pw_packaging")).toHaveAccessibleName(/, Done$/)
+    await askRemove(page, "pw_packaging")
+    await expect(question(page)).toContainText("The files it worked on are shared, so they stay.")
+    await group({ status: "discarded", mergeState: "discarded" })
+    await expect(question(page)).toContainText("deletes its copy of the repository")
+  })
+
   test("files that would go are named in the dialog, and only a new press after that removes", async ({ page }) => {
     await open(page)
     await setFake(page, { ask: "1 file that git ignores is deleted too: run.log. Remove it again to go on." })
@@ -972,3 +1023,16 @@ for (const [sidebar, width] of [
     await expect(dashboard(page).getByRole("listitem").first()).toBeVisible()
     expect(await over()).toBe(0)
   })
+
+test("the sidebar's More menu keeps the row with the focus while the agents are read again", async ({ page }) => {
+  await open(page)
+  await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').press("Enter")
+  const menu = page.getByRole("menu", { name: "More" })
+  await expect(menu.getByRole("menuitem", { name: "Agent Dashboard" })).toBeFocused()
+  await page.keyboard.press("End")
+  const plugins = menu.getByRole("menuitem", { name: "Plugins" })
+  await expect(plugins).toBeFocused()
+  // The list is read every few seconds.
+  await page.waitForTimeout(8_000)
+  await expect(plugins).toBeFocused()
+})

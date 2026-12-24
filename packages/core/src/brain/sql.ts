@@ -109,7 +109,7 @@ export const BrainTombstoneTable = sqliteTable(
     repository_id: text().notNull(),
     norm_hash: text().notNull(),
     until: integer().notNull(),
-    // An entry's terms and their way round (BrainLexical.polarity), so a close rewording is refused too.
+    // An entry's terms and their way round (BrainLexical.polarity), each as a hash, so a close rewording is refused too.
     terms: text(),
     polarity: text(),
   },
