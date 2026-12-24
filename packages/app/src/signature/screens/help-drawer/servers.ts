@@ -22,9 +22,10 @@ export function followServer() {
     if (location.pathname === "/") return setShown(undefined)
     const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === search.draftId)
     if (draft) return setShown({ key: draft.server })
-    // The covered session went with its server.
+    // The covered session went with its server. A WSL one is also off the list while it restarts, and comes back.
     const last = untrack(shown)
-    if (last && !resolveRouteServer(global.servers.list(), last.key)) setShown(undefined)
+    if (!last || last.key?.startsWith("wsl:") || resolveRouteServer(global.servers.list(), last.key)) return
+    setShown(undefined)
   })
 }
 

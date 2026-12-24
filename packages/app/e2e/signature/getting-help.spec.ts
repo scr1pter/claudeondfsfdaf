@@ -228,6 +228,8 @@ test.describe("Getting started", () => {
       "terminal.toggle": "none",
       "settings.open": "mod+j",
       "file.open": "mod+i",
+      // The default of New session, given to another command.
+      "model.choose": "mod+n",
     }
     await open(page, { keys })
     await openStarting(page)
@@ -240,6 +242,7 @@ test.describe("Getting started", () => {
       /^Repository … › New workspace, or (?:⇧⌘U|Ctrl\+Shift\+U)$/,
     )
     await expect(place("Terminal")).toHaveText("Terminal in the header")
+    await expect(place("New session")).toHaveText("Sidebar › New session")
     await expect(place("Review changes")).toHaveText(/^Changes in the header, or (?:⇧⌘R|Ctrl\+Shift\+R)$/)
     await page.keyboard.press("Escape")
 
@@ -844,6 +847,31 @@ test.describe("the Help drawer", () => {
       await send("Where is the terminal?")
       await expect(help(page).getByRole("log")).toContainText("Answer 2")
       expect(asked).toHaveLength(2)
+    })
+
+    test("typing during the check does not free what was written beside its session", async ({ page }) => {
+      const { asked, engine, go, back } = await start(page)
+      await go()
+      await openHelp(page)
+      await field(page).fill("Where is Settings?")
+      await back()
+      const gate = Promise.withResolvers<void>()
+      engine.gate = gate.promise
+      const read = page.waitForRequest((request) => retention.test(request.url()))
+      await field(page).press("Enter")
+      await read
+      await field(page).pressSequentially("x")
+      await field(page).press("Backspace")
+      await expect(field(page)).toHaveValue("")
+      gate.resolve()
+      const elsewhere = help(page).getByRole("alert").filter({ hasText: "Empty the box to ask something else here." })
+      await expect(elsewhere).toBeVisible()
+      const again = page.waitForResponse((response) => retention.test(response.url()))
+      await field(page).press("Enter")
+      await again
+      await expect(help(page).getByRole("log")).not.toContainText("Thinking…")
+      await expect(elsewhere).toBeVisible()
+      expect(asked).toHaveLength(0)
     })
 
     test("its session counts no more once its server is removed", async ({ page }) => {

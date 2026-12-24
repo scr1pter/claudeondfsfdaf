@@ -43,8 +43,11 @@ export async function askHelp(input: {
   const turns = [...before, { role: "user" as const, content: question }]
   // A suggestion leaves the box alone: a question that was held may stand there.
   const typed = conversation.draft.trim() === question
+  // The box is empty now, and what is typed and erased meanwhile forgets whose session this was written beside.
+  const written = [...beside]
   setConversation({ turns, draft: typed ? "" : conversation.draft, busy: true, error: undefined })
   const held = await input.hold(typed)
+  if (held && typed) written.forEach((engine) => beside.add(engine))
   // A question that was never sent leaves the conversation, or the next one would take it along. It goes back to the
   // box, before whatever was typed since.
   if (held)
