@@ -126,6 +126,9 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The Panels menu and the header say the same number of changed files.
 - Remove in a Settings list takes away the one row it was pressed on, also with a double click.
 - With several hosts in the sidebar, a host's + starts, opens and clones on that host, and Mark all read on one host keeps the marks of the others.
+- The Live list also holds the runs of your cloud computer; each opens its conversation or the list of jobs.
+- A finished terminal of an agent says with which code it ended.
+- A key removed right after the start is gone from the model list at once. (both)
 
 ## Limits to name
 
