@@ -2,6 +2,7 @@
 // Run: bun test src/signature/settings/search-index.test.ts
 import { describe, expect, test } from "bun:test"
 import { signature } from "../i18n"
+import type { VxsKey } from "../registry/common"
 import { defineSettingsPage, type SettingsSearchEntry } from "../registry/settings-pages"
 import {
   filterSettingsRows,
