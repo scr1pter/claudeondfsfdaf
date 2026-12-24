@@ -262,9 +262,14 @@ test("a company lock keeps the jobs as they are, and the repository's own file i
   await expect(view(page).getByText("Triage model: gpu-box/coder-small")).toBeVisible()
 })
 
-// Usage and Vector Local have no page in the frame yet, so the door opens today's tab.
+test("View usage opens the Usage page", async ({ page }) => {
+  await open(page)
+  await button(page, "View usage").click()
+  await expect(page.getByRole("heading", { level: 1, name: "Usage & streak" })).toBeVisible()
+})
+
+// Vector Local has no page in the frame yet, so the door opens today's tab.
 for (const [name, tab] of [
-  ["View usage", "Usage"],
   ["Vector Local", "Vector Local"],
   ["Add server", "Vector Local"],
 ] as const) {

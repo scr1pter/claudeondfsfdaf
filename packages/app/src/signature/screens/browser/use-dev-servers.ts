@@ -7,6 +7,7 @@ import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useTerminal } from "@/context/terminal"
 import { probePreviewUrl } from "@/pages/session/preview-panel"
+import { held } from "@/utils/resource"
 import { showToast } from "@/utils/toast"
 import type { PanelContext } from "../../registry/context"
 import { beginningServer, setBeginningServer, setStartedServer, startedServer } from "./control-store"
@@ -19,7 +20,8 @@ export function createDevServers(input: {
   ctx: PanelContext
   /** The rows are on screen, so their dots must be right. */
   watch(): boolean
-  open(url: string): void
+  /** `keys`: the user asked for it just now, so the page may have the keyboard. */
+  open(url: string, keys: boolean): void
   /** The page may open here by itself once its server answers. */
   ready(): boolean
 }) {
@@ -49,7 +51,7 @@ export function createDevServers(input: {
       return { servers: devServers(text), manager: packageManager(text, names) }
     },
   )
-  const list = createMemo(() => project.latest?.servers ?? [])
+  const list = createMemo(() => held(project)?.servers ?? [])
   const key = (server: DevServer) => `${sdk().directory}\n${server.script}`
   const address = (server: DevServer) => `localhost:${server.port}`
 
@@ -62,7 +64,7 @@ export function createDevServers(input: {
         if (!begun) return
         if (up) {
           setBeginningServer(id, undefined)
-          if (begun.open && input.ready()) input.open(`http://${address(server)}`)
+          if (begun.open && input.ready()) input.open(`http://${address(server)}`, false)
           return
         }
         if (Date.now() - begun.at < SLOW_MS) return
@@ -91,7 +93,7 @@ export function createDevServers(input: {
     const tab = await terminal.run(
       {
         title: server.name,
-        command: project.latest?.manager ?? "npm",
+        command: held(project)?.manager ?? "npm",
         args: ["run", server.script],
         cwd: sdk().directory,
       },
@@ -144,7 +146,7 @@ export function createDevServers(input: {
               })
               .catch(() => failed())
           },
-          open: () => input.open(`http://${address(server)}`),
+          open: () => input.open(`http://${address(server)}`, true),
         }
       }),
     ),

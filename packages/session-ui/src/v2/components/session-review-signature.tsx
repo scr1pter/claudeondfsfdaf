@@ -42,15 +42,22 @@ export function ReviewGlyph(props: {
 /** Lines a fold bar opens on each side of itself at one click. */
 const STEP = 20
 
+const folded = new WeakMap<FileDiffMetadata, FileDiffMetadata>()
+
 /** One line of context around each change, as the board draws it. The engine sends whole files, so the fold
- * is made here; a partial patch has no other lines to fold and is left as it came. */
+ * is made here; a partial patch has no other lines to fold and is left as it came. The same diff gives the same
+ * answer: the viewer starts over, with its bars closed, for a new one. */
 export function signatureFileDiff(diff: FileDiffMetadata) {
   if (diff.isPartial) return diff
-  return parseDiffFromFile(
+  const known = folded.get(diff)
+  if (known) return known
+  const value = parseDiffFromFile(
     { name: diff.prevName ?? diff.name, contents: diff.deletionLines.join("") },
     { name: diff.name, contents: diff.additionLines.join("") },
     { context: 1 },
   )
+  folded.set(diff, value)
+  return value
 }
 
 export const signatureDiffOptions = {
@@ -181,8 +188,7 @@ export function signatureFoldBar(props: {
       const line = item.old ? item.line + before : item.line
       return line >= range.start && line <= range.end
     }
-    if (props.commented().some(hidden))
-      queueMicrotask(() => expand(hunk.lines))
+    if (props.commented().some(hidden)) queueMicrotask(() => expand(hunk.lines))
 
     const button = document.createElement("button")
     button.type = "button"

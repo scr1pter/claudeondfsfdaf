@@ -8,7 +8,7 @@ import { ProviderIcon } from "@vectordevai/ui/provider-icon"
 import { useMutation } from "@tanstack/solid-query"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
-import { type Accessor, batch, createMemo, For, Show } from "solid-js"
+import { type Accessor, batch, createMemo, For, onCleanup, Show } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { Link } from "@/components/link"
 import { useServerSDK } from "@/context/server-sdk"
@@ -37,6 +37,8 @@ import { enginePlace, listServer, probeServer } from "@/features/local/local-mod
 type Props = {
   back?: "providers" | "close"
   directory?: Accessor<string | undefined>
+  /** Where Back leads instead, for a caller with its own provider list. */
+  onBack?: () => void
   /**
    * Find servers: the engine's search of its own computer (loopback only), since the search runs where the engine
    * runs, not in this window. Without it the dialog asks the engine through the Local API (POST /local/detect).
@@ -59,8 +61,20 @@ type Search = {
   skipped: number
 }
 
-export function DialogCustomProvider(props: Props) {
+/**
+ * The form and requests of adding a custom provider, without a look: this dialog and the Signature shell's draw it.
+ *
+ * With `onFailure` the caller says itself what went wrong, and is told no more than whether the ID is taken: the
+ * engine's own words can repeat the key. A save that ends after the dialog was left then closes nothing either.
+ */
+export function createCustomProvider(
+  props: Props,
+  options: { onFailure?: (failure: { exists: boolean; left: boolean }) => void } = {},
+) {
   const dialog = useDialog()
+  const alive = { value: true }
+  onCleanup(() => (alive.value = false))
+  const saving = { from: undefined as typeof dialog.active }
   const serverSync = useServerSync()
   const serverSDK = useServerSDK()
   const language = useLanguage()
@@ -135,6 +149,7 @@ export function DialogCustomProvider(props: Props) {
   }
 
   const goBack = () => {
+    if (props.onBack) return props.onBack()
     if (props.back === "close") {
       dialog.close()
       return
@@ -219,6 +234,8 @@ export function DialogCustomProvider(props: Props) {
   }
 
   const saveMutation = useMutation(() => ({
+    // What was typed, the key with it, is not kept once the dialog is gone.
+    ...(options.onFailure ? { gcTime: 0 } : {}),
     mutationFn: async (result: NonNullable<ReturnType<typeof validate>>) => {
       const client = serverSDK().client
       // The server goes on the Vector Local list through the Local API, which asks first when that loosens it.
@@ -228,6 +245,7 @@ export function DialogCustomProvider(props: Props) {
         result,
         directory: props.directory?.(),
         updateConfig: (config) => serverSync().updateConfig(config),
+        takeBack: options.onFailure !== undefined,
         conflictMessage: language.t("provider.custom.error.providerID.exists"),
         list: async (server) => {
           const changed = await local.change(client, listServer(server))
@@ -238,7 +256,7 @@ export function DialogCustomProvider(props: Props) {
       return { ...result, listed: saved.listed, listing: outcome.listing }
     },
     onSuccess: (result) => {
-      dialog.close()
+      if (!options.onFailure || (alive.value && dialog.active === saving.from)) dialog.close()
       showToast({
         variant: "success",
         icon: "circle-check",
@@ -254,6 +272,11 @@ export function DialogCustomProvider(props: Props) {
     },
     onError: (err) => {
       const message = err instanceof Error ? err.message : String(err)
+      if (options.onFailure)
+        return options.onFailure({
+          exists: message === language.t("provider.custom.error.providerID.exists"),
+          left: !alive.value,
+        })
       showToast({ title: language.t("common.requestFailed"), description: message })
     },
   }))
@@ -264,8 +287,56 @@ export function DialogCustomProvider(props: Props) {
 
     const result = validate()
     if (!result) return
+    saving.from = dialog.active
     saveMutation.mutate(result)
   }
+
+  return {
+    form,
+    search,
+    place,
+    label,
+    find,
+    identifyTyped,
+    pickPreset,
+    chooseServer,
+    goBack,
+    addModel,
+    removeModel,
+    addHeader,
+    removeHeader,
+    setField,
+    setModel,
+    setHeader,
+    setModelFlag,
+    save,
+    saveMutation,
+  }
+}
+
+export function DialogCustomProvider(props: Props) {
+  const language = useLanguage()
+  const {
+    form,
+    search,
+    place,
+    label,
+    find,
+    identifyTyped,
+    pickPreset,
+    chooseServer,
+    goBack,
+    addModel,
+    removeModel,
+    addHeader,
+    removeHeader,
+    setField,
+    setModel,
+    setHeader,
+    setModelFlag,
+    save,
+    saveMutation,
+  } = createCustomProvider(props)
 
   return (
     <Dialog

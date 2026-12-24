@@ -8,6 +8,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { batch, createSignal, type Accessor } from "solid-js"
+import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
@@ -846,6 +847,8 @@ type PromptSubmitInput = {
   resetHistoryNavigation: () => void
   setMode: (mode: "normal" | "shell") => void
   setPopover: (popover: "at" | "slash" | null) => void
+  /** The new session asks before it acts, also in a folder where new sessions do not. */
+  askInSession?: Accessor<boolean>
   newSessionWorktree?: Accessor<string | undefined>
   /** The session exists, so the choice of where it starts is used up. */
   onNewSessionWorktreeReset?: (draftID: string | undefined) => void
@@ -1191,6 +1194,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),
       directory: destination.directory,
     }
+    // A draft moved to another repository keeps its id, and this composer, built again there, cannot see it.
+    const moved = () =>
+      sdk().client !== destination.client ||
+      params.id !== sessionID ||
+      search.draftId !== draftID ||
+      (!!from.draft &&
+        !sameRepository(
+          tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID),
+          { server: from.draft.server, directory: from.directory },
+        ))
     if (marked) {
       if (gate?.prompt === currentPrompt && !gate.settled) return
       const own = { prompt: currentPrompt, settled: false }
@@ -1217,7 +1230,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
       return
     }
-    if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
+    if (moved()) return
 
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
@@ -1369,6 +1382,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
+    // Slow answers and a dialog came between: what is open now may be another session, and it never gets this message.
+    if (moved()) return
     if (first && !first.take()) return
 
     if (!prepared) {
@@ -1421,7 +1436,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
 
-    let session = input.info()
+    let session = isNewSession ? undefined : input.info()
     if (!session && isNewSession) {
       const created = await client.session
         .create({
@@ -1453,6 +1468,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         seed(sessionDirectory, created)
         session = created
         if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
+        if (input.askInSession?.()) permission.disableAutoAccept(session.id, sessionDirectory)
         local.session.promote(sessionDirectory, session.id)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         if (from.draft) tabs.promoteDraft(from.draft.id, { server: from.draft.server, sessionId: session.id })

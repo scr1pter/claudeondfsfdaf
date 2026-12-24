@@ -26,10 +26,8 @@ export function BranchChip(props: { branch: string }) {
   const sync = useSync()
   const language = useLanguage()
   const search = createUniqueId()
-  const rowId = (key: string) => {
-    const at = keys().indexOf(key)
-    return at < 0 ? undefined : `${search}-row-${at}`
-  }
+  const list = createUniqueId()
+  const rowID = (key: string) => `${list}-${key.replace(/[^\w-]/g, (char) => `_${char.charCodeAt(0)}`)}`
   const [store, setStore] = createStore({
     open: false,
     search: "",
@@ -156,6 +154,7 @@ export function BranchChip(props: { branch: string }) {
         aria-label={language.t("vxs.header.branch.title")}
         data-vxs-header-surface
         data-vxs-branch-popover
+        id={list}
         onOpenAutoFocus={(event: Event) => {
           event.preventDefault()
           searchRef?.focus()
@@ -167,13 +166,18 @@ export function BranchChip(props: { branch: string }) {
             ref={(el) => (searchRef = el)}
             id={search}
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="dialog"
+            aria-expanded="true"
+            aria-controls={list}
+            aria-activedescendant={active() ? rowID(active()) : undefined}
             value={store.search}
             placeholder={placeholder()}
             spellcheck={false}
             autocorrect="off"
             autocomplete="off"
             autocapitalize="off"
-            aria-activedescendant={active() ? rowId(active()) : undefined}
             onInput={(event) => setStore({ search: event.currentTarget.value, active: "" })}
             onKeyDown={(event) => {
               if (event.altKey || event.metaKey) return
@@ -204,7 +208,7 @@ export function BranchChip(props: { branch: string }) {
                 type="button"
                 data-component="vxs-header-control"
                 data-vxs-part="branch-row"
-                id={rowId(branch.name)}
+                id={rowID(branch.name)}
                 data-option-key={branch.name}
                 data-active={active() === branch.name ? "" : undefined}
                 aria-current={branch.current ? "true" : "false"}
@@ -249,7 +253,7 @@ export function BranchChip(props: { branch: string }) {
           type="button"
           data-component="vxs-header-control"
           data-vxs-part="branch-create"
-          id={rowId(createRowKey)}
+          id={rowID(createRowKey)}
           data-option-key={createRowKey}
           data-active={active() === createRowKey ? "" : undefined}
           disabled={busy() || !!store.switching}
