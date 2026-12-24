@@ -1,5 +1,6 @@
 import { createEffect, For, on, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { oneClick, oneKey } from "@/utils/one-press"
 import {
   vercelApi,
   vercelErrorText,
@@ -319,7 +320,8 @@ export function VercelEnvironment(props: {
                           data-variant="danger"
                           type="button"
                           disabled={Boolean(state.busy)}
-                          onClick={() => confirm.request(`remove-${entry.id}`, () => void remove(entry))}
+                          onKeyDown={oneKey}
+                          onClick={oneClick(() => confirm.request(`remove-${entry.id}`, () => void remove(entry)))}
                         >
                           {confirm.armed(`remove-${entry.id}`) ? "Confirm remove?" : "Remove"}
                         </button>
@@ -430,7 +432,8 @@ export function VercelEnvironment(props: {
                     data-variant="primary"
                     type="button"
                     disabled={Boolean(state.busy)}
-                    onClick={() => confirm.request("apply", () => void apply())}
+                    onKeyDown={oneKey}
+                    onClick={oneClick(() => confirm.request("apply", () => void apply()))}
                   >
                     {state.busy === "apply"
                       ? "Applying…"
@@ -479,7 +482,8 @@ export function VercelEnvironment(props: {
                     data-variant="primary"
                     type="button"
                     disabled={Boolean(state.busy)}
-                    onClick={() => confirm.request("pull", () => void pull())}
+                    onKeyDown={oneKey}
+                    onClick={oneClick(() => confirm.request("pull", () => void pull()))}
                   >
                     {state.busy === "pull"
                       ? "Writing…"
