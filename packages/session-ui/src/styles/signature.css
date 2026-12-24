@@ -352,6 +352,18 @@ html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slo
   background: var(--vxs-row-pressed);
 }
 
+/* Nothing to open: words, not a control. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"][data-still]:is(:hover, :active) {
+  background: transparent;
+}
+html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slot="collapsible-trigger"][data-still] {
+  cursor: default;
+  user-select: text;
+}
+
 html[data-shell="signature"]
   [data-vxs-transcript]
   :is([data-component="tool-trigger"], [data-component="context-tool-group-trigger"]) {

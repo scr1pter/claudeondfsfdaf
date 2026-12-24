@@ -1,4 +1,17 @@
-import { createEffect, For, Match, on, onCleanup, onMount, Show, Switch, type Accessor, type JSX } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createUniqueId,
+  For,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  type Accessor,
+  type JSX,
+} from "solid-js"
 import { animate, type AnimationPlaybackControls } from "motion"
 import { useI18n } from "@vectordevai/ui/context/i18n"
 import { createStore } from "solid-js/store"
@@ -98,6 +111,10 @@ export function BasicTool(props: BasicToolProps) {
   const ready = () => state.ready
   const pending = () => props.status === "pending" || props.status === "running"
   const hasChildren = () => (props.defer ? "children" in props : props.children)
+  // Signature: only a row with something to open, or that leads somewhere, is a control.
+  const opens = createMemo(() => !props.hideDetails && !props.locked && !pending() && !!hasChildren())
+  const acts = () => opens() || (!!props.onTriggerClick && props.clickable !== false)
+  const contentId = createUniqueId()
   const dynamicTrigger = typeof props.trigger === "function" ? props.trigger(open) : undefined
 
   let cancelReady: (() => void) | undefined
@@ -272,7 +289,7 @@ export function BasicTool(props: BasicToolProps) {
       <Show when={vxs() && props.result}>
         <span data-slot="vxs-tool-result">{props.result}</span>
       </Show>
-      <Show when={hasChildren() && !props.hideDetails && !props.locked && !pending()}>
+      <Show when={opens()}>
         <Collapsible.Arrow />
       </Show>
     </div>
@@ -280,32 +297,57 @@ export function BasicTool(props: BasicToolProps) {
 
   return (
     <Collapsible open={open()} onOpenChange={handleOpenChange} class="tool-collapsible">
-      <Show
-        when={props.triggerAsLink || props.triggerHref}
-        fallback={
+      <Switch>
+        {/* One element for both, so what has the keyboard inside the row keeps it when the row becomes a control. */}
+        <Match when={vxs() && !props.triggerHref && !(props.triggerAsLink && props.clickable)}>
+          <div
+            data-slot="collapsible-trigger"
+            data-hide-details={props.hideDetails ? "true" : undefined}
+            data-still={acts() ? undefined : ""}
+            role={acts() ? "button" : undefined}
+            tabIndex={acts() ? 0 : undefined}
+            aria-expanded={opens() ? open() : undefined}
+            aria-controls={opens() && open() ? contentId : undefined}
+            onClick={(event) => {
+              if (typeof props.onTriggerClick === "function") props.onTriggerClick(event)
+              if (opens()) handleOpenChange(!open())
+            }}
+            onKeyDown={(event) => {
+              if (!acts() || event.target !== event.currentTarget) return
+              if (event.key !== "Enter" && event.key !== " ") return
+              event.preventDefault()
+              if (!event.repeat) event.currentTarget.click()
+            }}
+          >
+            {trigger()}
+          </div>
+        </Match>
+        <Match when={!props.triggerAsLink && !props.triggerHref}>
           <Collapsible.Trigger
             data-hide-details={props.hideDetails ? "true" : undefined}
             onClick={props.onTriggerClick}
           >
             {trigger()}
           </Collapsible.Trigger>
-        }
-      >
-        <Collapsible.Trigger
-          as="a"
-          href={props.triggerHref}
-          role={!props.triggerHref && props.clickable ? "button" : undefined}
-          tabIndex={!props.triggerHref && props.clickable ? 0 : undefined}
-          data-hide-details={props.hideDetails ? "true" : undefined}
-          onClick={props.onTriggerClick}
-          onKeyDown={props.onTriggerKeyDown}
-        >
-          {trigger()}
-        </Collapsible.Trigger>
-      </Show>
+        </Match>
+        <Match when={true}>
+          <Collapsible.Trigger
+            as="a"
+            href={props.triggerHref}
+            role={!props.triggerHref && props.clickable ? "button" : undefined}
+            tabIndex={!props.triggerHref && props.clickable ? 0 : undefined}
+            data-hide-details={props.hideDetails ? "true" : undefined}
+            onClick={props.onTriggerClick}
+            onKeyDown={props.onTriggerKeyDown}
+          >
+            {trigger()}
+          </Collapsible.Trigger>
+        </Match>
+      </Switch>
       <Show when={props.animated && hasChildren() && !props.hideDetails}>
         <div
           ref={contentRef}
+          id={vxs() ? contentId : undefined}
           data-slot="collapsible-content"
           data-animated
           style={{
@@ -317,7 +359,7 @@ export function BasicTool(props: BasicToolProps) {
         </div>
       </Show>
       <Show when={!props.animated && hasChildren() && !props.hideDetails}>
-        <Collapsible.Content>
+        <Collapsible.Content {...(vxs() ? { id: contentId } : {})}>
           <Show when={!props.defer || ready()}>{props.children}</Show>
         </Collapsible.Content>
       </Show>

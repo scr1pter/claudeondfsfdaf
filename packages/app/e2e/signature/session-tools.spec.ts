@@ -2,7 +2,7 @@
 // and by keyboard. With the flag off, today's editor and terminal strip are untouched.
 // Run: bunx playwright test e2e/signature/session-tools.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import scenario from "../tools/signature-scenarios/session-tools"
+import scenario, { command } from "../tools/signature-scenarios/session-tools"
 import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
@@ -13,6 +13,8 @@ type Setup = {
   on?: boolean
   busy?: boolean
   terminals?: boolean
+  failure?: boolean
+  command?: () => boolean
   events?: unknown[]
   shell?: (typed: string) => void
   platform?: string
@@ -21,6 +23,8 @@ async function open(page: Page, input: Setup = {}) {
   const setup = scenario({
     status: input.busy === false ? "idle" : "busy",
     terminals: input.terminals,
+    failure: input.failure,
+    command: input.command,
     shell: input.shell,
     platform: input.platform,
   })
@@ -102,6 +106,38 @@ test("beside the code a finished call is 36 px high, and its arrow comes for the
   await expect(arrow).toHaveCSS("opacity", "1")
   await shell.press("Enter")
   await expect(shell).toHaveAttribute("aria-expanded", "false")
+})
+
+test("a call that runs is no button, and becomes one in place once there is something to open", async ({ page }) => {
+  const events: unknown[] = []
+  let done = false
+  await openEditor(page, { events, command: () => done })
+  const row = page.locator('[data-timeline-part-id="prt_c_command"] [data-slot="collapsible-trigger"]').first()
+  await expect(row).toContainText("bun test evidence")
+  await expect(row).not.toHaveAttribute("role")
+  await expect(row).not.toHaveAttribute("tabindex")
+  await expect(row).not.toHaveAttribute("aria-expanded")
+  await row.hover()
+  await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+  await row.evaluate((node) => node.setAttribute("data-same", ""))
+  done = true
+  events.push({
+    directory: "/Users/you/vector",
+    payload: {
+      type: "message.part.updated",
+      properties: { sessionID: WARN_ID, part: command(true), time: Date.now() },
+    },
+  })
+  await expect(row).toHaveAttribute("role", "button")
+  await expect(row).toHaveAttribute("data-same", "")
+  await expect(row).toHaveAttribute("tabindex", "0")
+  await row.focus()
+  await page.keyboard.press("Space")
+  await expect(row).toHaveAttribute("aria-expanded", "true")
+  await expect(page.locator(`[id="${await row.getAttribute("aria-controls")}"]`)).toBeVisible()
+  await page.keyboard.press("Enter")
+  await expect(row).toHaveAttribute("aria-expanded", "false")
+  await expect(row).toBeFocused()
 })
 
 test("the header's switches: Vector Tab, follow, Explorer, agent column, and the way back", async ({ page }) => {
@@ -837,6 +873,42 @@ test("both column edges resize with the arrow keys and by dragging", async ({ pa
   await drag("Resize the Explorer", 40)
   await drag("Resize the agent column", -40)
   await expect.poll(widths).toEqual([left! + 40, right! + 40])
+})
+
+test("a failed command has its bar under the terminal: sent to the message box, or dismissed by keyboard", async ({
+  page,
+}) => {
+  await open(page, { busy: false, terminals: true, failure: true })
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  const bar = terminals(page).getByRole("group", { name: "Failed command" })
+  await expect(bar).toContainText("Exit code 3")
+  await settled(page)
+  expect((await bar.boundingBox())!.height).toBe(36)
+  // The terminal ends where the bar starts.
+  const [body, under] = await Promise.all([
+    terminals(page).locator('[data-vxs-part="terminal-body"]').boundingBox(),
+    bar.boundingBox(),
+  ])
+  expect(body!.y + body!.height).toBe(under!.y)
+  const send = bar.getByRole("button", { name: "Send to agent" })
+  expect((await send.boundingBox())!.height).toBe(24)
+  await send.click()
+  await expect(bar).toHaveCount(0)
+  await expect(page.locator('[data-slot="terminal-failure-chip"]')).toContainText("Exit code 3")
+})
+
+test("a failed command's bar is dismissed by keyboard, and the terminal has the keyboard again", async ({ page }) => {
+  await open(page, { busy: false, terminals: true, failure: true })
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  const bar = terminals(page).getByRole("group", { name: "Failed command" })
+  await expect(bar).toBeVisible()
+  await settled(page)
+  await bar.getByRole("button", { name: "Send to agent" }).focus()
+  await page.keyboard.press("Tab")
+  await expect(bar.getByRole("button", { name: "Dismiss" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(bar).toHaveCount(0)
+  await expect(terminals(page).locator("textarea")).toBeFocused()
 })
 
 test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", async ({ page }) => {
