@@ -34,6 +34,7 @@ import {
   blockedNotice,
   offWhy,
   checksFor,
+  cloudInLocal,
   configRoles,
   exportName,
   identityChanged,
@@ -737,5 +738,34 @@ describe("copy", () => {
         /\bprojects?\b/i,
       ])
         expect(text).not.toMatch(banned)
+  })
+})
+
+describe("cloudInLocal", () => {
+  const said = (data: unknown, code = 200) => cloudInLocal({ data, status: code })
+
+  test("Vector Local keeps the cloud computer off unless the owner allowed it", () => {
+    expect(said(status({ policy: { enabled: false } }))).toBe("open")
+    expect(said(status())).toBe("off")
+    const allow = [{ source: "cloud-computer", reason: "Night builds", added_at: 1, added_by: "app" as const }]
+    expect(said(status({ policy: { allow } }))).toBe("open")
+    // What the engine itself still keeps off: no web at all, an entry for another host, a policy not read yet.
+    expect(said(status({ policy: { allow, web: "none" } }))).toBe("off")
+    expect(said(status({ policy: { allow: [{ ...allow[0]!, hosts: ["example.com"] }] } }))).toBe("off")
+    expect(said(status({ policy: { allow, pending: true } }))).toBe("off")
+  })
+
+  test("an answer without a policy says that there is no Vector Local, and no more", () => {
+    expect(said(undefined, 404)).toBe("none")
+    expect(said({})).toBe("none")
+    expect(said(undefined)).toBe("none")
+    expect(said("<!doctype html>")).toBe("none")
+  })
+
+  test("what cannot be read is not taken for off", () => {
+    expect(said(undefined, 500)).toBe("unread")
+    expect(said(undefined, 502)).toBe("unread")
+    expect(cloudInLocal({})).toBe("unread")
+    expect(said({ policy: { enabled: "perhaps" } })).toBe("unread")
   })
 })

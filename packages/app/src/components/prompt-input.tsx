@@ -166,6 +166,7 @@ import {
 import type { Research } from "@vectordevai/schema/research"
 import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
 import { useServerSDK } from "@/context/server-sdk"
@@ -779,11 +780,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const suggest = createMemo(() => !hasUserPrompt())
 
-  // Vector Local as the engine holds it, for the pill, the Mode menu and the image check on send.
-  const localMode = useLocalStatus()
+  // Vector Local as this chat's engine holds it, for the pill, the Mode menu and the image check on send.
+  const serverSDK = useServerSDK()
+  const localMode = useLocalStatus({ sdk: serverSDK })
+  const cloudInLocal = useCloudInLocal()
   // Zero data retention as the engine holds it, for the chip, the banner and Send. A conversation that started under it
   // stays under it (its `vector.zdr` metadata) after it is turned off.
-  const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: useServerSDK() })
+  const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: serverSDK })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
   // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
   // the saved choice stands in, so the banner names it.
@@ -1466,9 +1469,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     cloudAsked = true
     const target = prompt.capture()
     const here = () => !computerDisposed && prompt.capture() === target
-    const shut = await cloudShut(() => {
+    const again = () => {
       if (here()) void whenCloudOpen(open)
-    })
+    }
+    const shut = (await cloudShut(again)) || (await cloudInLocal(serverSDK(), again))
     cloudAsked = false
     if (!shut && here()) open()
   }
