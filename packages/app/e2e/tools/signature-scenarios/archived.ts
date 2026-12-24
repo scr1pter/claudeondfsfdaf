@@ -101,6 +101,14 @@ export function archiveServer() {
       const info = sessions.get(id)!
       send("session.updated", info.directory, { sessionID: id, info: { ...info } })
     },
+    /** Its agent's update from just before it was archived, told only now. */
+    late: (id: string) => {
+      const info = sessions.get(id)!
+      send("session.updated", info.directory, {
+        sessionID: id,
+        info: { ...info, time: { ...info.time, archived: undefined } },
+      })
+    },
     /** What an agent of the vector repository says: its status, an approval or a question. Helpers are told of only here. */
     tell: (type: string, properties: { sessionID: string } & Record<string, unknown>) => {
       if (type === "question.asked") questions.push(properties)
