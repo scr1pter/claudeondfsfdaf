@@ -44,6 +44,7 @@ import { useSignature } from "@/signature/flag"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureHeader } from "@/signature/header"
+import { isBrowserShot } from "@/signature/screens/browser/steps"
 import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
@@ -2138,7 +2139,13 @@ export default function Page() {
     })
   }
 
-  const followupText = (item: FollowupDraft) => previewText(item.prompt) ?? `[${language.t("common.attachment")}]`
+  const followupText = (item: FollowupDraft) => {
+    const shots = signature() ? item.prompt.filter(isBrowserShot).length : 0
+    const text = previewText(shots ? item.prompt.filter((part) => !isBrowserShot(part)) : item.prompt)
+    if (text) return text
+    if (shots) return language.t(shots === 1 ? "vxs.browser.queued.shot" : "vxs.browser.queued.shots", { count: shots })
+    return `[${language.t("common.attachment")}]`
+  }
 
   const queueFollowup = (draft: FollowupDraft) => {
     const server = followupServer()

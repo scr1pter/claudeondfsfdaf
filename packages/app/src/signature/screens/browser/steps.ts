@@ -61,6 +61,7 @@ const PAST: Record<string, VxsKey> = {
 const PRESENT: Record<string, VxsKey> = {
   open_url: "vxs.browser.step.opening",
   open_tab: "vxs.browser.step.opening",
+  resize: "vxs.browser.step.resizing",
   click: "vxs.browser.step.clicking",
   type: "vxs.browser.step.typing",
 }
@@ -84,22 +85,38 @@ export function shortAddress(url: string) {
   return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`
 }
 
-/** The turn on screen: from the last prompt that is not a "Give back" to the end of the session. */
+/**
+ * Whether this message starts a turn of its own. A "Give back" does not, nor does one sent while Vector was still at
+ * work: the run takes it in and goes on.
+ */
+function startsTurn(
+  messages: readonly Message[],
+  index: number,
+  partsOf: (messageID: string) => readonly Part[],
+  carriesOn: (text: string) => boolean,
+) {
+  const message = messages[index]
+  if (message?.role !== "user") return false
+  if (partsOf(message.id).some((part) => part.type === "text" && carriesOn(part.text))) return false
+  const before = messages.slice(0, index).findLast((item) => item.role === "assistant")
+  if (before?.role !== "assistant") return true
+  if (before.time.completed) return before.time.completed <= message.time.created
+  // An answer that never ended and has another after it was cut off, not at work.
+  return messages.slice(index).some((item) => item.role === "assistant")
+}
+
+/** The turn on screen: from the prompt that started it to the end of the session. */
 export function currentTurn(
   messages: readonly Message[],
   partsOf: (messageID: string) => readonly Part[],
   carriesOn: (text: string) => boolean,
 ): BrowserTurn {
-  const users = messages.filter((message) => message.role === "user")
-  const first = users.findLast(
-    (message) => !partsOf(message.id).some((part) => part.type === "text" && carriesOn(part.text)),
-  )
-  const from = first ? messages.indexOf(first) : 0
+  const from = messages.findLastIndex((_, index) => startsTurn(messages, index, partsOf, carriesOn))
   return {
-    user: users.at(-1),
-    start: first?.time.created ?? 0,
+    user: messages.findLast((message) => message.role === "user"),
+    start: messages[from]?.time.created ?? 0,
     tools: messages
-      .slice(from)
+      .slice(Math.max(0, from))
       .flatMap((message) => partsOf(message.id))
       .filter((part): part is ToolPart => part.type === "tool"),
   }
@@ -226,14 +243,13 @@ export function stepsAround(
   carriesOn: (text: string) => boolean,
 ) {
   const at = messages.findIndex((message) => message.id === messageID)
-  const next = messages.findIndex(
-    (message, index) =>
-      index > at &&
-      message.role === "user" &&
-      !partsOf(message.id).some((part) => part.type === "text" && carriesOn(part.text)),
-  )
+  const next = messages.findIndex((_, index) => index > at && startsTurn(messages, index, partsOf, carriesOn))
   return browserSteps(currentTurn(next < 0 ? messages : messages.slice(0, next), partsOf, carriesOn))
 }
+
+/** A picture the browser gave the message, by the names it gives them (controller `attach`). */
+export const isBrowserShot = (part: { type: string; filename?: string }) =>
+  part.type === "image" && /^(screenshot|step-\d+)\.\w+$/.test(part.filename ?? "")
 
 /** What Vector is typing and where, for the sentence that says who is using the page. */
 export function typingNow(turn: BrowserTurn) {

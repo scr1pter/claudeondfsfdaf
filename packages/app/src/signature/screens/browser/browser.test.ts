@@ -274,6 +274,29 @@ describe("the turn", () => {
     expect(carried.user?.id).toBe("u3")
     expect(read(() => false).tools.map((part) => part.id)).toEqual(["two"])
   })
+
+  test("a message sent while Vector works joins the turn, and one sent after its end starts a new one", () => {
+    const answer = (id: string, completed?: number) =>
+      ({ id, sessionID: "ses", role: "assistant", time: { created: 2, completed } }) as Message
+    const calls: Record<string, Part[]> = {
+      a1: [done("one", { action: "observe" })],
+      a2: [done("two", { action: "observe" })],
+    }
+    const read = (...list: Message[]) => {
+      const turn = currentTurn(
+        list,
+        (id) => calls[id] ?? [],
+        () => false,
+      )
+      return [turn.start, ...turn.tools.map((part) => part.id)]
+    }
+    const [first, next] = [user("u1", 1), user("u2", 5)]
+    expect(read(first, answer("a1"), next)).toEqual([1, "one"])
+    expect(read(first, answer("a1", 8), next, answer("a2"))).toEqual([1, "one", "two"])
+    expect(read(first, answer("a1", 4), next, answer("a2"))).toEqual([5, "two"])
+    // Cut off without an end, as by a crash.
+    expect(read(first, answer("a1"), next, answer("a2"))).toEqual([5, "two"])
+  })
 })
 
 describe("dev servers", () => {

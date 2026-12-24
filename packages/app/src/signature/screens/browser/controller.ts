@@ -21,6 +21,7 @@ import {
 } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type { ImageAttachmentPart } from "@/context/prompt"
+import { useCommand } from "@/context/command"
 import { usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
@@ -62,8 +63,9 @@ import {
 import { addLink, LINK_WAITS, takeLinks } from "./link-queue"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
 import { addShot, takeShot } from "./shot-queue"
-import { otherChat } from "./to-chat"
+import { otherChat } from "./hand-over"
 import { createDevServers } from "./use-dev-servers"
+import type { ToChat } from "./to-chat"
 
 /** The engine's own words for the question it asks when it hands the page over (engine tool/browser.ts). */
 const HANDOFF = "Browser handoff"
@@ -108,6 +110,7 @@ export function createBrowserController(input: {
   const permission = usePermission()
   const settle = useSettleMode()
   const prompt = usePrompt()
+  const command = useCommand()
   const location = useLocation()
   const dialog = useDialog()
   const platform = usePlatform()
@@ -342,6 +345,8 @@ export function createBrowserController(input: {
     if (listing.again && !disposed) return list()
   }
 
+  /** The device Inspect shows the page as. */
+  let device: BrowserAgentInput["device"]
   const syncBounds = () => {
     const rect = viewport()?.getBoundingClientRect()
     if (!rect || blank() || !state.attached) return
@@ -352,6 +357,7 @@ export function createBrowserController(input: {
         contextId: input.contextId,
         command: "setBounds",
         bounds: { x: rect.x, y: rect.y, width: rect.width, height: Math.max(0, rect.height - state.cut) },
+        ...(device ? { device } : {}),
       })
       .catch(() => undefined)
   }
@@ -560,34 +566,60 @@ export function createBrowserController(input: {
       route: () => location.pathname,
       failed: () => failed("vxs.browser.send.failed"),
     })
-  const attach = (dataUrl: string, name = "screenshot", draft = prompt.capture()) => {
-    // The picture lies in the message box, so the full view's card shows it (board Browser B).
+  /** The page in front is private: Vector does not see it, and nothing of the browser goes into the message. */
+  const unshared = () =>
+    input.watching ? !!browserControl(input.sessionKey).held : state.tabs.some((tab) => tab.active && tab.private)
+  /** The one place where something of the browser enters the message. Whether it did. */
+  const give = (_way: ToChat, parts: readonly ImageAttachmentPart[], draft = prompt.capture()) => {
+    if (unshared()) return false
+    // It lies in the message box, so the full view's card shows it (board Browser B).
     if (browserRuns(input.sessionKey)) setRunCard(input.sessionKey, { minimized: false, tab: "chat" })
+    const other = chat()
+    if (other) parts.forEach(other.attach)
+    if (other) return true
+    draft.set([...draft.current(), ...parts], draft.cursor())
+    // Shell mode runs a line and carries no files.
+    command.trigger("prompt.mode.normal")
+    return true
+  }
+  /** Brings the user to the message, in the copy of the app that shows the chat. */
+  const write = () => {
+    const other = chat()
+    if (other) return other.focus()
+    command.trigger("input.focus")
+  }
+  /** `filename` without an ending gets the picture's own. */
+  const attach = (way: ToChat, dataUrl: string, filename = "screenshot", draft = prompt.capture()) => {
     const mime = dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png"
+    const ending = mime === "image/jpeg" ? "jpg" : (mime.split(/[/+]/)[1] ?? "png")
     const image: ImageAttachmentPart = {
       type: "image",
       id: uuid(),
-      filename: `${name}.${mime === "image/jpeg" ? "jpg" : (mime.split(/[/+]/)[1] ?? "png")}`,
+      filename: /\.[a-z]+$/.test(filename) ? filename : `${filename}.${ending}`,
       mime,
       dataUrl,
     }
-    const other = chat()
-    if (!other) return draft.set([...draft.current(), image], draft.cursor())
-    other.attach(image)
-    // The card is in view as it is; the main window may be behind this one.
-    if (surface() === "browser") other.focus()
+    if (!give(way, [image], draft)) return false
+    // The chat card is in view as it is; the main window may be behind this one.
+    if (surface() === "browser") write()
+    return true
   }
-  const screenshot = () => {
+  /** A picture of the page as it is now, or undefined once the user was told why there is none. */
+  const shoot = () =>
+    send({ command: "takeScreenshot" }).then(
+      (report) => {
+        // A view that has painted nothing yet comes back as a data URL with no picture in it.
+        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl)) return report.screenshotDataUrl
+        return void failed("vxs.browser.shot.failed", report?.error)
+      },
+      (error: unknown) => void failed("vxs.browser.shot.failed", error),
+    )
+  const screenshot = async (filename?: string) => {
+    if (unshared()) return
     // The session may change while the picture is made: it belongs to the message it was asked for.
     const draft = prompt.capture()
-    return send({ command: "takeScreenshot" })
-      .then((report) => {
-        // A view that has painted nothing yet comes back as a data URL with no picture in it.
-        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl))
-          return attach(report.screenshotDataUrl, undefined, draft)
-        failed("vxs.browser.shot.failed", report?.error)
-      })
-      .catch((error: unknown) => failed("vxs.browser.shot.failed", error))
+    const shot = await shoot()
+    if (shot) attach("screenshot", shot, filename, draft)
   }
 
   // ---- Life ----
@@ -800,6 +832,10 @@ export function createBrowserController(input: {
     forward: () => state.forward,
     loading: () => state.loading,
     setViewport,
+    setDevice: (next: BrowserAgentInput["device"]) => {
+      device = next
+      syncBounds()
+    },
     drivingFront,
     newTab: () => {
       if (open().length > 0) setState("blank", true)
@@ -851,9 +887,13 @@ export function createBrowserController(input: {
     },
     /** Back to the step the screenshots were opened from. */
     leaveFilm: () => (opener instanceof HTMLElement ? opener.focus({ preventScroll: true }) : undefined),
+    unshared,
+    give,
     attach,
+    write,
     otherChat: chat,
-    screenshot: () => void screenshot(),
+    shoot,
+    screenshot: (filename?: string) => void screenshot(filename),
     cover,
     /** Ends the page this far above its place's lower edge, for a toast to stand there. */
     cut: (by: number) => setState("cut", by),
