@@ -91,8 +91,8 @@ export type DrainEnv = {
   check(item: FollowupItem): Promise<boolean>
   /**
    * sendFollowupDraft with this message ID. What it asks first can take seconds: `running` says, right before the words
-   * leave, whether the queue still goes on, as another window may have paused it. False, too, once `stop` says that the
-   * conversation was stopped.
+   * leave, whether the queue still goes on with this item, as another window may have paused it or taken the item out.
+   * False, too, once `stop` says that the conversation was stopped.
    */
   send(item: FollowupItem, messageID: string, stop: AbortSignal, running: () => Promise<boolean>): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
@@ -206,7 +206,10 @@ export function createFollowupDrain(input: {
 
     input.onSending?.(session, head.id)
     try {
-      const sent = await env.send(head, messageID, stop, async () => !(await store.read(server, session))?.paused)
+      const sent = await env.send(head, messageID, stop, async () => {
+        const now = await store.read(server, session)
+        return !!now && !now.paused && now.items.some((item) => item.id === head.id)
+      })
       if (!sent) {
         await update(session, (current) => release(current, head.id) ?? KEEP)
         return "held"

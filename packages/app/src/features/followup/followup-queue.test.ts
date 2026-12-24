@@ -7,7 +7,7 @@ import { ComputerSendGate } from "@/features/computer/send-gate"
 import { ServerScope } from "@/utils/server-scope"
 import { isLocalSessionNotFoundError, sessionNotFoundError } from "@/utils/server-errors"
 import { stopWaits } from "@/utils/stop-signal"
-import { enqueue, pause, resume, type FollowupItem, type PauseReason } from "./followup-model"
+import { enqueue, pause, remove, resume, type FollowupItem, type PauseReason } from "./followup-model"
 import type { DrainEnv, FollowupDrain } from "./followup-queue"
 import { createFollowupStore, KEEP, memoryBackend, type FollowupLocks, type FollowupStore } from "./followup-store"
 
@@ -620,6 +620,33 @@ describe("follow-up drainer", () => {
     expect((await store.read(SERVER, SESSION))?.paused?.reason).toBe("budget")
     // Once that ending is seen, Send now accepts it.
     expect(await drain.send(SESSION, "item_2")).toBe(true)
+    drain.dispose()
+  })
+
+  test("a message taken out of the queue in another window while it waits does not go", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const asked = Promise.withResolvers<boolean>()
+    const reached = Promise.withResolvers<void>()
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        send: async (entry, id, _stop, running) => {
+          reached.resolve()
+          return (await asked.promise) && (await running()) && (await fake.send(entry, id))
+        },
+      }),
+    })
+    await add(store, queue.queuedItem(draft("first"), "item_1"))
+    await add(store, queue.queuedItem(draft("second"), "item_2"))
+    const sending = drain.attempt(SESSION)
+    await reached.promise
+    await store.update(SERVER, SESSION, (current) => remove(current, "item_1"))
+    asked.resolve(true)
+    expect(await sending).toBe("held")
+    expect(fake.prompts).toEqual([])
+    expect((await store.read(SERVER, SESSION))?.items.map((item) => item.id)).toEqual(["item_2"])
     drain.dispose()
   })
 
