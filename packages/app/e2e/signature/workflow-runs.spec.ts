@@ -359,6 +359,25 @@ test("a coordinated run takes its name, goal, routing and amounts, and opens the
   expect(created).toMatchObject({ name: "Focus pass", strategy: "quality", maxAgents: 5, maxConcurrency: 3 })
 })
 
+test("a run says which other models it uses, and keeps to the chosen one when asked", async ({ page }) => {
+  const launcher = await openRunLauncher(page)
+  const line = launcher.locator("[data-vxs-run-models]")
+  await expect(line).toContainText("your other connected models: DeepSeek")
+  await expect(line).toContainText("Claude Haiku 5.5 (Vector Codium), GPT-6 Luna (Vector Codium) and 2 more from Vector Codium")
+  await expect(launcher.getByRole("button", { name: "Model: Codium Auto" })).toHaveAttribute("title", /other connected/)
+  await launcher.getByRole("switch", { name: "Only this model" }).focus()
+  await page.keyboard.press("Space")
+  await expect(line).toContainText("Every agent of the run, and its planning, use Codium Auto.")
+  await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Reach every menu by keyboard.")
+  await launcher.getByRole("button", { name: "Start coordinated run" }).click()
+  await expect(page.getByRole("dialog", { name: "Coordinated runs" })).toBeVisible()
+  const [created] = await calls(page, "run.create")
+  expect(created).toMatchObject({ primaryModel: "vector/codium-auto" })
+  expect((created as { modelPool: { model: string }[] }).modelPool.map((item) => item.model)).toEqual([
+    "vector/codium-auto",
+  ])
+})
+
 test("the model chip opens the model list inside the launcher", async ({ page }) => {
   const launcher = await openLauncher(page)
   await launcher.getByRole("button", { name: "Model: Codium Auto" }).click()

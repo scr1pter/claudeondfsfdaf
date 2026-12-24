@@ -13,6 +13,8 @@ export const workflowReview = {
   "vxs.review.risk.medium": "Medium",
   "vxs.review.risk.high": "High",
   "vxs.review.riskOf": "{{level}} risk",
+  "vxs.review.status.running": "Working",
+  "vxs.review.status.waiting for approval": "Waiting for you",
   "vxs.review.status.queued": "Queued",
   "vxs.review.status.planning": "Planning",
   "vxs.review.status.editing": "Editing",

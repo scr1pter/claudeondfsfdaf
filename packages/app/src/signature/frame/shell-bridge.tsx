@@ -13,6 +13,7 @@ import type { ProgressStep } from "@/features/onboarding/onboarding"
 import type { PullRequests } from "@/features/pull-requests/pull-requests"
 import type { AgentTeam, ParallelWorkspaceRecord, SwarmRunRecord, TeamTopology } from "@/pages/layout-new"
 import type { CollaborationShape } from "@/pages/layout-collaboration"
+import type { RunModel } from "@/signature/screens/workflows/runs/model"
 import type { WorkspaceMode } from "@/utils/workspace-mode"
 
 /** One value a screen reads and writes; NewLayout keeps it. */
@@ -94,6 +95,10 @@ export type LauncherForm = {
   compareRuntimes: Accessor<AgentRuntime[]>
   /** Coordinated runs. */
   strategy: Field<"economy" | "balanced" | "quality">
+  /** The run uses the chosen model alone. Otherwise Vector plans and routes over `runModels` too. */
+  onlyModel: Field<boolean>
+  /** The other connected models a run may use beside the chosen one. */
+  runModels: Accessor<RunModel[]>
   maxAgents: Field<number>
   concurrency: Field<number>
   /** Working alone, in one shared copy, or in the main working tree. */
@@ -247,6 +252,8 @@ const empty: ShellBridge = {
     compare: field(false),
     compareRuntimes: () => [],
     strategy: field<"economy" | "balanced" | "quality">("balanced"),
+    onlyModel: field(false),
+    runModels: () => [],
     maxAgents: field(8),
     concurrency: field(4),
     sharing: field<TeamTopology>("isolated"),

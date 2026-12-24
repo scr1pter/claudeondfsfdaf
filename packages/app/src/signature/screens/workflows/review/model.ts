@@ -227,9 +227,11 @@ export function selectionGone(changes: Changes, keys: string[]) {
 }
 
 const WORKING = ["queued", "planning", "editing", "running commands", "testing"]
-type State = Pick<ParallelWorkspaceRecord, "status" | "mergeState">
+type State = Pick<ParallelWorkspaceRecord, "status" | "mergeState" | "live">
 
-export const isWorking = (record: State) => record.mergeState === "none" && WORKING.includes(record.status)
+/** Also when only its own chat is at work: the record then still has the state its last run ended with. */
+export const isWorking = (record: State) =>
+  record.mergeState === "none" && (!!record.live || WORKING.includes(record.status))
 export const isClosed = (record: State) => record.mergeState !== "none"
 
 /** What the checks said. A report without one that ran says "passed" too, and proves nothing. */

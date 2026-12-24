@@ -263,7 +263,7 @@ function Review(props: {
         <div>
           <div class="vxs-rv-title">
             <Dialog.Title title={props.record.name}>{t("vxs.review.title", { name: props.record.name })}</Dialog.Title>
-            <Status status={props.record.status} />
+            <Status status={closed() ? props.record.status : (props.record.live ?? props.record.status)} />
           </div>
           <Dialog.Description title={props.record.gitBranch}>
             {[
@@ -534,10 +534,10 @@ const noteText = (id: string) => {
   return note && "text" in note ? note.text : undefined
 }
 
-function Status(props: { status: Agent["status"] }) {
+function Status(props: { status: Agent["status"] | NonNullable<Agent["live"]> }) {
   const ctx = useFrameContext()
   const tone = () => {
-    if (props.status === "needs review") return "needs"
+    if (props.status === "needs review" || props.status === "waiting for approval") return "needs"
     if (props.status === "merged" || props.status === "complete") return "ready"
     if (props.status === "failed") return "failed"
     return props.status === "discarded" || props.status === "stopped" ? "quiet" : "running"

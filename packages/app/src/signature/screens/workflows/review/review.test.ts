@@ -353,6 +353,9 @@ describe("Merge all, Open PR and Discard", () => {
   test("an agent that works, is closed or is gone is left alone", async () => {
     const cases = [
       [{ status: "editing" }, "vxs.review.stillWorking"],
+      // Sent more work in its own chat: the record still says "needs review".
+      [{ live: "running" }, "vxs.review.stillWorking"],
+      [{ live: "waiting for approval" }, "vxs.review.stillWorking"],
       [merged, "vxs.review.alreadyClosed"],
       [{ id: "another" }, "vxs.review.missing"],
     ] as const

@@ -3,9 +3,10 @@ import { Popover } from "@kobalte/core/popover"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
-import { Show } from "solid-js"
+import { createMemo, Show } from "solid-js"
 import { useFrameContext } from "../../../frame/frame-context"
-import { Choices, LauncherModel, useLauncherModel } from "./parts"
+import { runModelNames } from "./model"
+import { Choices, LauncherModel, RunSwitch, useLauncherModel } from "./parts"
 
 export function LauncherRun(props: { mount: HTMLElement | undefined }) {
   const ctx = useFrameContext()
@@ -17,6 +18,17 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
   const amount = (field: HTMLInputElement, least: number, set: (value: number) => void) => {
     if (field.valueAsNumber >= least) set(field.valueAsNumber)
   }
+  const others = createMemo(() => runModelNames(form().runModels()))
+  const alone = () => form().onlyModel.get() || !form().runModels().length
+  const routed = () => {
+    if (form().onlyModel.get()) return ctx.t("vxs.launcher.run.only.on", { name: name() })
+    if (!others().more) return ctx.t("vxs.launcher.run.only.off", { names: others().names })
+    return ctx.t("vxs.launcher.run.only.offMore", {
+      names: others().names,
+      count: others().more,
+      providers: others().providers,
+    })
+  }
   const atOnce = () => Math.min(form().concurrency.get(), form().maxAgents.get())
   return (
     <>
@@ -25,7 +37,7 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
           model={model}
           name={name()}
           label={ctx.t("vxs.launcher.model", { name: name() })}
-          title={ctx.t("vxs.launcher.model.runTip")}
+          title={ctx.t(alone() ? "vxs.launcher.model.runTip" : "vxs.launcher.model.runTipMore")}
           mount={props.mount}
         />
         <Choices<"economy" | "balanced" | "quality">
@@ -93,6 +105,22 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
           </Popover.Portal>
         </VxsPopover>
       </div>
+      {/* Not on the board: which other models, and whose, get this work is said before the start. */}
+      <Show when={form().runModels().length}>
+        <div data-part="compare" data-vxs-run-models>
+          <div>
+            <div data-part="compare-title">{ctx.t("vxs.launcher.run.only")}</div>
+            <div data-part="compare-about" title={form().onlyModel.get() ? undefined : others().all}>
+              {routed()}
+            </div>
+          </div>
+          <RunSwitch
+            label={ctx.t("vxs.launcher.run.only")}
+            checked={form().onlyModel.get()}
+            onChange={() => form().onlyModel.set(!form().onlyModel.get())}
+          />
+        </div>
+      </Show>
       <Show
         when={model.current()?.provider.id === ModelPlanStatus.PROVIDER_ID}
         fallback={<p data-part="note">{ctx.t("vxs.launcher.run.usageKeys")}</p>}

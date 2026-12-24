@@ -147,6 +147,7 @@ import { provideShellBridge, type ShellBridge } from "@/signature/frame/shell-br
 import { useShellSidebar } from "@/signature/frame/stores"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
 import { parsePlacePath, placeHref } from "@/signature/registry/places"
+import { otherRunModels } from "@/signature/screens/workflows/runs/model"
 import { ExternalAgentTranscript, type ExternalAgentTurn } from "@/features/agents/external-agent-transcript"
 import { ExternalAgentComposer } from "@/features/agents/external-agent-composer"
 import {
@@ -281,6 +282,8 @@ export type ParallelWorkspaceRecord = {
   swarmRole?: "coordinator" | "worker"
   teamId?: string
   status: ParallelWorkspaceStatus
+  /** What its own chat is doing, when the record does not say so. Only the bridge's records carry it. */
+  live?: "running" | "waiting for approval"
   progress: number
   lastAction: string
   createdAt: string
@@ -717,6 +720,7 @@ export default function NewLayout(props: ParentProps) {
   const [swarmRuns, setSwarmRuns] = createSignal<SwarmRunRecord[]>([], { equals: samePolledRecords })
   const [swarmSelectedID, setSwarmSelectedID] = createSignal<string>()
   const [parallelLaunchMode, setParallelLaunchMode] = createSignal<"agent" | "swarm">("agent")
+  const [swarmOnlyModel, setSwarmOnlyModel] = createSignal(false)
   const [swarmStrategy, setSwarmStrategy] = createSignal<"economy" | "balanced" | "quality">("balanced")
   const [swarmMaxAgents, setSwarmMaxAgents] = createSignal(8)
   const [swarmConcurrency, setSwarmConcurrency] = createSignal(4)
@@ -1575,6 +1579,15 @@ export default function NewLayout(props: ParentProps) {
     if (serverSync().session.data.session_working(sessionID)) return "running"
     return record.status
   }
+
+  // An agent that was done can be sent more work in its own chat. That goes to the engine alone, so its record still
+  // says "needs review": what the redesign offers for it (merge, discard, pull request) must know better.
+  const bridgeRecords = createMemo<ParallelWorkspaceRecord[]>(() =>
+    parallelRecords().map((record) => {
+      const live = record.mergeState === "none" ? liveAgentStatus(record) : record.status
+      return live === "running" || live === "waiting for approval" ? { ...record, live } : record
+    }),
+  )
 
   const agentTabRecords = createMemo(() =>
     parallelRecords()
@@ -2604,12 +2617,18 @@ export default function NewLayout(props: ParentProps) {
         objective,
         primaryProvider: parallelProvider(),
         primaryModel: parallelModel(),
-        modelPool: parallelModelOptions().map((option) => ({
-          provider: option.providerID,
-          model: option.modelID,
-          label: `${option.providerName} ${option.modelName}`,
-          ...(option.codium ? { codium: option.codium } : {}),
-        })),
+        modelPool: parallelModelOptions()
+          .filter(
+            (option) =>
+              !swarmOnlyModel() ||
+              (option.providerID === parallelProvider() && option.modelID === parallelModel()),
+          )
+          .map((option) => ({
+            provider: option.providerID,
+            model: option.modelID,
+            label: `${option.providerName} ${option.modelName}`,
+            ...(option.codium ? { codium: option.codium } : {}),
+          })),
         strategy: swarmStrategy(),
         maxAgents: swarmMaxAgents(),
         maxConcurrency: swarmConcurrency(),
@@ -4481,7 +4500,7 @@ export default function NewLayout(props: ParentProps) {
   }
 
   provideShellBridge({
-    parallelRecords,
+    parallelRecords: bridgeRecords,
     swarmRuns,
     coordinatedRuns: () => ({ total: swarmRuns().length, running: swarmRuns().filter(isSwarmRunning).length }),
     workspaceItems: workspaceNavigationItems,
@@ -4502,7 +4521,16 @@ export default function NewLayout(props: ParentProps) {
         setSwarmSelectedID(undefined)
       },
       refresh: refreshParallelWorkspace,
-      stop: stopParallelWorkspace,
+      stop: async (id) => {
+        const working = bridgeRecords().find((record) => record.id === id)
+        await stopParallelWorkspace(id)
+        // The desktop stops only what it started itself: a turn sent in the agent's own chat is the engine's to stop.
+        if (!working?.live || !working.agentSessionId || isParallelWorkspaceRunning(working)) return
+        await serverSDK()
+          .createClient({ directory: working.isolatedPath, throwOnError: true })
+          .session.abort({ sessionID: working.agentSessionId })
+          .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error)))
+      },
       merge: (id, message) =>
         onWorkspace(id, (record) => mergeParallelWorkspace(record, false, message ? { message } : undefined)),
       mergeSelection: (id, selection) =>
@@ -4556,6 +4584,9 @@ export default function NewLayout(props: ParentProps) {
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
       compareRuntimes: readyComparisonRuntimes,
       strategy: { get: swarmStrategy, set: setSwarmStrategy },
+      onlyModel: { get: swarmOnlyModel, set: setSwarmOnlyModel },
+      runModels: () =>
+        otherRunModels(parallelModelOptions(), { providerID: parallelProvider(), modelID: parallelModel() }),
       maxAgents: { get: swarmMaxAgents, set: (value) => setSwarmMaxAgents(wholeAtLeast(String(value), 2)) },
       concurrency: { get: swarmConcurrency, set: (value) => setSwarmConcurrency(wholeAtLeast(String(value), 1)) },
       sharing: {

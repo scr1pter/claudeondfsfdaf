@@ -81,6 +81,23 @@ test("the sheet shows the agent it was opened for, and closes by Escape, by its 
   expect(await calls(page)).toEqual([])
 })
 
+test("an agent at work again in its own chat offers Stop alone, which stops that chat", async ({ page }) => {
+  // Its session is busy in this scenario, while its record still says "needs review".
+  const sheet = await openSheet(page, { agent: { agentSessionId: "ses_swarm2" } })
+  const aborted: string[] = []
+  await page.route(/\/session\/[^/]+\/abort/, (route) => {
+    aborted.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ json: true, headers: { "access-control-allow-origin": "*" } })
+  })
+  await expect(sheet.locator(".vxs-rv-status")).toHaveText("Working")
+  await expect(sheet.locator("[data-vector-merge-action]")).toHaveCount(0)
+  for (const name of ["Discard", "Open PR"]) await expect(button(sheet, name)).toHaveCount(0)
+  await expect(button(sheet, "Merge approved")).toHaveAttribute("aria-disabled", "true")
+  await sheet.getByRole("button", { name: /^Stop/ }).click()
+  await expect.poll(() => aborted).toEqual(["/session/ses_swarm2/abort"])
+  expect(await calls(page)).toEqual([`stop ${SWARM_AGENT}`])
+})
+
 test("Merge all asks once more, and a double click is not an answer", async ({ page }) => {
   const sheet = await openSheet(page)
   const merge = sheet.locator("[data-vector-merge-action]")
