@@ -679,7 +679,7 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-i
   color: #a9b7f2;
 }
 
-/* Vector Hands, or one of its apps: a chip with the hand, the name and a × (Commands board). */
+/* Hands, or one of its apps: a chip with the hand, the name and a × (Commands board). */
 html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-type="computer"] {
   display: inline-flex;
   align-items: center;
