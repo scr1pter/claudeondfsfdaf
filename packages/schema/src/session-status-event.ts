@@ -29,6 +29,9 @@ export const Info = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("busy"),
+    // The turn waits in Vector's line for a model server that answers other requests first. `host` is left out for a
+    // server on this computer.
+    waiting: optional(Schema.Struct({ model: Schema.String, host: optional(Schema.String) })),
   }),
 ]).annotate({ identifier: "SessionStatus" })
 export type Info = Schema.Schema.Type<typeof Info>

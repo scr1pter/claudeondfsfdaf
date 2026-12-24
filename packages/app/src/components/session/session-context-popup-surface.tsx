@@ -1,5 +1,5 @@
 import { Popover as Kobalte } from "@kobalte/core/popover"
-import { onCleanup, type JSX } from "solid-js"
+import { onCleanup, untrack, type JSX } from "solid-js"
 import { contextPopup } from "./session-context-popup-state"
 import "./session-context-popup.css"
 
@@ -36,7 +36,10 @@ export function ContextPopupSurface(props: { label: string; children: JSX.Elemen
           onOpenAutoFocus={(event) => {
             event.preventDefault()
             state.left = false
-            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+            // The library calls this in an effect. What a blur handler reads, such as the ring's hover card, must not
+            // run that effect again: it would give the focus back and close the pop-up.
+            const content = event.currentTarget
+            if (content instanceof HTMLElement) untrack(() => content.focus({ preventScroll: true }))
           }}
           onInteractOutside={(event) => {
             // The ring closes it itself: closed here first, its click would open it again.

@@ -3,7 +3,6 @@ import { Effect, Layer, Context, Schema } from "effect"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Snapshot } from "../snapshot"
-import { Storage } from "@/storage/storage"
 import { Session } from "./session"
 import { MessageV2 } from "./message-v2"
 import { SessionID, MessageID, PartID } from "./schema"
@@ -60,7 +59,6 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const sessions = yield* Session.Service
     const snap = yield* Snapshot.Service
-    const storage = yield* Storage.Service
     const events = yield* EventV2Bridge.Service
     const summary = yield* SessionSummary.Service
     const state = yield* SessionRunState.Service
@@ -120,19 +118,24 @@ const layer = Layer.effect(
       if (session.revert?.snapshot) yield* snap.restore(session.revert.snapshot)
       yield* snap.revert(patches)
       if (rev.snapshot) rev.diff = yield* snap.diff(rev.snapshot)
-      const range = all.filter((msg) => msg.info.id >= rev.messageID)
-      const diffs = yield* summary.computeDiff({ messages: range })
-      yield* storage.write(["session_diff", input.sessionID], diffs).pipe(Effect.ignore)
-      yield* events.publish(Session.Event.Diff, { sessionID: input.sessionID, diff: diffs })
+      // What is left counts: every request before the undo, and of one that is cut in the middle, the part before it.
+      const cut = rev
+      const kept = all.flatMap((msg) => {
+        if (msg.info.id < cut.messageID) return [msg]
+        const index = msg.info.id === cut.messageID ? msg.parts.findIndex((part) => part.id === cut.partID) : -1
+        return index > 0 ? [{ ...msg, parts: msg.parts.slice(0, index) }] : []
+      })
+      const from = cut.partID ? kept.findLastIndex((msg) => msg.info.role === "user") : kept.length
+      const left = [
+        ...SessionSummary.requests(kept.slice(0, from)),
+        ...(cut.partID ? [yield* summary.computeDiff({ messages: kept.slice(from) })] : []),
+      ]
       yield* sessions.setRevert({
         sessionID: input.sessionID,
         revert: rev,
-        summary: {
-          additions: diffs.reduce((sum, x) => sum + x.additions, 0),
-          deletions: diffs.reduce((sum, x) => sum + x.deletions, 0),
-          files: diffs.length,
-        },
+        summary: SessionSummary.counts(SessionSummary.total(left)),
       })
+      yield* SessionSummary.publish(sessions, events, { sessionID: input.sessionID, requests: left })
       // Files went back, so what the session read or wrote is seeded again from the messages that remain.
       FileState.forget(input.sessionID)
       yield* PlanSummary.sync(sessions, input.sessionID)
@@ -147,6 +150,10 @@ const layer = Layer.effect(
       if (!session.revert) return session
       if (session.revert.snapshot) yield* snap.restore(session.revert.snapshot)
       yield* sessions.clearRevert(input.sessionID)
+      yield* SessionSummary.publish(sessions, events, {
+        sessionID: input.sessionID,
+        requests: SessionSummary.requests(yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)),
+      })
       FileState.forget(input.sessionID)
       yield* PlanSummary.sync(sessions, input.sessionID)
       return yield* sessions.get(input.sessionID).pipe(Effect.orDie)
@@ -229,6 +236,14 @@ const layer = Layer.effect(
         }
       }
       yield* sessions.clearRevert(sessionID)
+      // The request that was cut keeps only what its remaining steps changed.
+      if (target && removeParts.length > 0)
+        yield* summary
+          .summarize({
+            sessionID,
+            messageID: target.info.role === "user" ? target.info.id : target.info.parentID,
+          })
+          .pipe(Effect.ignore)
       yield* PlanSummary.sync(sessions, sessionID)
     })
 
@@ -243,7 +258,6 @@ export const node = LayerNode.make({
     TaskIsolation.node,
     Session.node,
     Snapshot.node,
-    Storage.node,
     EventV2Bridge.node,
     SessionSummary.node,
     SessionRunState.node,
