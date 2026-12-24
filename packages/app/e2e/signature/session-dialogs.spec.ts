@@ -845,6 +845,47 @@ test("rename: the name is selected, and only a new one is sent", async ({ page }
   await expect.poll(() => requests.map((request) => request.body)).toEqual([{ title: "Stale evidence" }])
 })
 
+// Both presses start before the first is answered: no letter waits for the menu to be gone. With less motion the menu
+// is gone at once.
+for (const [how, motion] of [
+  ["Enter", "no-preference"],
+  ["a click", "no-preference"],
+  ["Enter", "reduce"],
+  ["a click", "reduce"],
+] as const)
+  test(`rename: letters typed right behind ${how} on the row are all in the new name, motion: ${motion}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: motion })
+    await open(page)
+    const requests = sent(page, ["PATCH", "POST"], /\/session\/ses_warn(\/|$)/)
+    await trigger(page).click()
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).hover()
+    const pick = how === "Enter" ? page.keyboard.press("Enter") : page.mouse.down().then(() => page.mouse.up())
+    if (how === "a click") await pick
+    // "P", "D" and the space are rows of the menu and a pick, to a menu that still listens.
+    await Promise.all([pick, page.keyboard.type("Pin Down it")])
+    await expect(dialog(page, "rename").getByRole("textbox")).toHaveValue("Pin Down it")
+    await expect(page.getByRole("dialog")).toHaveCount(1)
+    await page.keyboard.press("Enter")
+    await expect(dialog(page, "rename")).toHaveCount(0)
+    await expect(trigger(page)).toBeFocused()
+    expect(requests.map((request) => request.body)).toEqual([{ title: "Pin Down it" }])
+    await expect(page.locator('[data-component="prompt-input"]').first()).toHaveText("")
+  })
+
+test("a row acts once, and a menu on its way out opens no other row", async ({ page }) => {
+  await open(page)
+  await trigger(page).click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).hover()
+  await Promise.all([page.keyboard.press("Enter"), page.keyboard.press("d"), page.keyboard.press("Enter")])
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await trigger(page).click()
+  await expect(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible()
+})
+
 test("watch: the run's steps, its picture over the window, and the controls", async ({ page }) => {
   await open(page, { hands: "working", own: true })
   await page.locator('[data-vxs-tool="tasks"]').click()
