@@ -48,7 +48,7 @@ const states: BoardStates = {
     route: "session",
     // The tree's data (signature-scenarios/sidebar.ts) over the header's (branch, changed files, Codium usage). The open
     // session was started last here, so while it works Live lists it under the others.
-    scenario: "sidebar",
+    scenario: "conversation",
     scenarioOptions: { header: true, started: { ses_warn: 35 }, without: [SIM_ID] },
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample },
     // The board's version string and the old More lists are not drawn by the app yet; later units add masks.
@@ -56,7 +56,14 @@ const states: BoardStates = {
   },
   tweaks: {
     view: {
-      session: {},
+      // The board shows the conversation's start; the app opens at its end.
+      session: {
+        actions: [
+          { do: "click", selector: '[data-vxs-transcript] [data-component="text-part"]' },
+          { do: "press", key: "Home" },
+          { do: "hover", selector: '[data-vxs-composer="box"]' },
+        ],
+      },
       // U12: while the agent works the composer's own data is added (signature-scenarios/composer.ts): the turn's
       // start, the running task's step and a queued helper, as the board's work line and stop menu write them.
       running: { scenarioOptions: { composer: true, status: "busy" } },

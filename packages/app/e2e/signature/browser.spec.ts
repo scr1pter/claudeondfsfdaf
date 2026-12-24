@@ -14,6 +14,7 @@ type FakeDesktop = {
   agent(command: FakeCommand): void
   activity(tabs: number): void
   crash(): void
+  elsewhere(url: string, busy: boolean): void
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
 
@@ -145,6 +146,39 @@ test("the desktop is told that the user has the page, and that they have not whe
   await expect.poll(() => sent(page, "setHeld")).toMatchObject([{ held: true }, { held: false }])
 })
 
+test("the page the user took over stays in front while another session's Vector types in its own browser", async ({
+  page,
+}) => {
+  await open(page, { browser: "driving" })
+  await run(page).getByRole("button", { name: "Take over" }).click()
+  await expect.poll(() => sent(page, "setHeld")).toMatchObject([{ held: true }])
+  await browser(page).getByRole("button", { name: "Give back" }).focus()
+  const before = {
+    view: await view(page),
+    address: await browser(page).getByRole("textbox").first().inputValue(),
+    tabs: await browser(page).getByRole("tab").allTextContents(),
+    commands: await page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.sent.length),
+  }
+  await page.evaluate(() => {
+    const desktop = (window as unknown as { __browser: FakeDesktop }).__browser
+    Array.from({ length: 20 }).forEach((_, index) =>
+      desktop.elsewhere(`http://localhost:4400/form?step=${index}`, index % 2 === 0),
+    )
+  })
+  await page.waitForTimeout(500)
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await expect(browser(page).getByRole("button", { name: "Give back" })).toBeFocused()
+  expect(await view(page)).toEqual(before.view)
+  expect(await browser(page).getByRole("textbox").first().inputValue()).toBe(before.address)
+  expect(await browser(page).getByRole("tab").allTextContents()).toEqual(before.tabs)
+  // Nothing was asked of the desktop for it, so the hold on the keyboard stands (the desktop's part: "no other task's
+  // agent takes the keyboard while the user has a page", browser-agent-tabs.test.ts).
+  const sentNow = await page.evaluate(() =>
+    (window as unknown as { __browser: FakeDesktop }).__browser.sent.map((item) => item.command),
+  )
+  expect(sentNow.slice(before.commands).filter((command) => command !== "setBounds")).toEqual([])
+})
+
 test("Private pressed while a new tab loads is for the page on screen, not for the one before it", async ({ page }) => {
   await open(page, { browser: "idle" })
   await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
@@ -191,6 +225,63 @@ test("when only a private page is left, a blank tab is in front until the user p
   await expect.poll(async () => (await sent(page, "switchTab")).at(-1)).toMatchObject({ tabId: "tab_1" })
   await expect.poll(async () => (await view(page)).shown).toBe(true)
   await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true")
+})
+
+// The desktop with two private pages and none in front, as Vector leaves it when it closes its own.
+async function onlyPrivate(page: Page, state: "idle" | "driving") {
+  const opened = await open(page, { browser: state })
+  await agent(page, { command: "setShared", tabId: "tab_1", shared: false })
+  await agent(page, { command: "openTab", url: "http://localhost:4321/vectors" })
+  await agent(page, { command: "setShared", tabId: "tab_2", shared: false })
+  await agent(page, { command: "closeTab", tabId: "tab_10" })
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  return opened
+}
+
+test("an address entered with only private pages left opens in the panel", async ({ page }) => {
+  await onlyPrivate(page, "idle")
+  await browser(page).getByRole("textbox").first().fill("http://localhost:4321/codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent(page, "openTab")).toHaveLength(1)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.waitForTimeout(300)
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveCount(0)
+  await expect(browser(page).getByRole("textbox").first()).toHaveValue("http://localhost:4321/codium")
+})
+
+test("a page picked with none in front shows at once, and a later pick stays", async ({ page }) => {
+  await onlyPrivate(page, "idle")
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: FakeCommand): Promise<unknown> } }).api
+    const real = api.runBrowserAgent
+    // The first page answers late.
+    api.runBrowserAgent = (input) => {
+      const report = real(input)
+      if (input.command !== "switchTab" || input.tabId !== "tab_1") return report
+      return new Promise((resolve) => setTimeout(() => resolve(real({ command: "listTabs" })), 1_500))
+    }
+  })
+  await browser(page)
+    .getByRole("tab", { name: /Codium/ })
+    .click()
+  await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true", {
+    timeout: 1_200,
+  })
+  const other = browser(page)
+    .getByRole("tab", { name: /vectordev.ai|Browser/ })
+    .last()
+  await other.click()
+  await page.waitForTimeout(2_000)
+  await expect(other).toHaveAttribute("aria-selected", "true")
+  expect((await sent(page, "switchTab")).map((item) => item.tabId)).toEqual(["tab_1", "tab_2"])
+})
+
+test("with no page of Vector's there is none to show, and its run goes on", async ({ page }) => {
+  const { posts } = await onlyPrivate(page, "driving")
+  await expect(browser(page)).toHaveAttribute("data-phase", "driving")
+  await expect(run(page).getByRole("button", { name: "Show" })).toHaveCount(0)
+  expect(posts(/\/abort$/)).toHaveLength(0)
 })
 
 test("a page that crashed is said to have", async ({ page }) => {
@@ -591,6 +682,8 @@ test("a step's picture goes into the chat", async ({ page }) => {
 
 test("the drawer keeps its height and stays closed", async ({ page }) => {
   await open(page, { browser: "idle" })
+  // The menu that opened the panel gives the keyboard back to its button as it goes: a key before that lands there.
+  await expect(page.locator('button[data-vxs-tool="panels"], [data-vxs-tool="panels"] button')).toBeFocused()
   await steps(page).getByRole("separator").press("ArrowUp")
   await expect.poll(async () => (await steps(page).boundingBox())?.height).toBe(236)
   await steps(page)

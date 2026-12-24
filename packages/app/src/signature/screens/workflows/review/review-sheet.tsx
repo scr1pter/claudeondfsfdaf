@@ -465,9 +465,7 @@ function Review(props: {
       <ReviewNoteLine
         id={id()}
         fallback={
-          <Show
-            when={props.missing}
-          >
+          <Show when={props.missing}>
             <div class="vxs-rv-note" data-tone="warning" role="status">
               {t("vxs.review.missingNow")}
             </div>

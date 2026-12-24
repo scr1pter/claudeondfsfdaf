@@ -67,4 +67,26 @@ describe("PtyHold", () => {
       expect(state.ended).toBe(1)
     }),
   )
+
+  it.effect("letting go of a terminal from before a reload leaves the folder's new services up", () =>
+    Effect.gen(function* () {
+      const { map, ref, ends, state } = yield* fixture
+      const hold = (id: string) => PtyHold.whileRunning(map as never, ref, PtyID.make(id)).pipe(Effect.provide(map.get(ref)))
+      yield* hold("pty_before")
+      PtyHold.carry(ref)
+      yield* RcMap.invalidate(map.rcMap, ref)
+      yield* hold("pty_after")
+      expect(state).toEqual({ built: 2, ended: 0 })
+      // The earlier one ends: after a reload it is kept an hour, then its own services end and no others.
+      ends[0]({ exitCode: 0 })
+      yield* Effect.yieldNow
+      yield* TestClock.adjust("3 hours")
+      expect(yield* RcMap.has(map.rcMap, ref)).toBe(true)
+      expect(state).toEqual({ built: 2, ended: 1 })
+      ends[1]({ exitCode: 0 })
+      yield* Effect.yieldNow
+      yield* TestClock.adjust("61 minutes")
+      expect(state).toEqual({ built: 2, ended: 2 })
+    }),
+  )
 })

@@ -137,7 +137,9 @@ test("an agent whose helper still works in the background is not finished, and S
   await expect.poll(() => aborted).toContain("/session/ses_swarm2/abort")
 })
 
-test("the question before Merge all names the branch it goes into, and another checkout asks again", async ({ page }) => {
+test("the question before Merge all names the branch it goes into, and another checkout asks again", async ({
+  page,
+}) => {
   const sheet = await openSheet(page, { agent: { swarmRole: undefined } })
   const checkout = { current: "main", branches: [] }
   await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>

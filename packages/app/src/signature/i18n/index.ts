@@ -4,6 +4,7 @@ import { cloud } from "./cloud"
 import { codium } from "./codium"
 import { automations } from "./automations"
 import { composer } from "./composer"
+import { conversation } from "./conversation"
 import { editor } from "./editor"
 import { frame } from "./frame"
 import { header } from "./header"
@@ -14,6 +15,7 @@ import { sessionDialogs } from "./session-dialogs"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { connections } from "./connections"
 import { plan } from "./plan"
 import { agents } from "./agents"
 import { commands } from "./commands"
@@ -55,9 +57,11 @@ export const signature = {
   ...sidebar,
   ...header,
   ...composer,
+  ...conversation,
   ...panels,
   ...tree,
   ...sessionDialogs,
+  ...connections,
   ...plan,
   ...research,
   ...agentSession,

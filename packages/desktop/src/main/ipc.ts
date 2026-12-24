@@ -1020,7 +1020,8 @@ export function registerIpcHandlers(deps: Deps) {
     try {
       return readServerCredential(url) ?? null
     } catch {
-      return null
+      // The app tells this from "none saved"; what went wrong stays here.
+      throw new Error("The saved password could not be read.")
     }
   })
   handle("server-credential-set", (_event: IpcMainInvokeEvent, url: string, credential: ServerCredential) =>

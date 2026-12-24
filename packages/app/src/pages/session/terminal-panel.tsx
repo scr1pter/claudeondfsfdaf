@@ -44,6 +44,14 @@ export function TerminalPanel() {
   )
   const close = () => view().terminal.close()
   let root: HTMLDivElement | undefined
+  // The page has two places for the terminals, so another panel can still be there while this one is made. The one that
+  // takes its place leaves the focus with whatever has it. A terminal that had it is gone by now, and nothing has it.
+  const before = document.getElementById("terminal-panel")
+  const focused = document.activeElement
+  let resting =
+    signature() && before && opened() && focused && focused !== document.body && !before.contains(focused)
+      ? terminal.active()
+      : undefined
 
   const [store, setStore] = createStore({
     autoCreated: false,
@@ -124,8 +132,9 @@ export function TerminalPanel() {
   createEffect(
     on(
       () => [opened(), terminal.active()] as const,
-      ([next, id]) => {
-        if (!next || !id || quiet() === id) return
+      ([next, id], previous) => {
+        if (previous) resting = undefined
+        if (!next || !id || quiet() === id || resting === id) return
         const stop = focus(id)
         onCleanup(stop)
       },
@@ -333,7 +342,7 @@ export function TerminalPanel() {
                           >
                             <Terminal
                               pty={pty()}
-                              autoFocus={opened() && quiet() !== id}
+                              autoFocus={opened() && quiet() !== id && id !== resting}
                               readOnly={pty().exitCode !== undefined || pty().gone === true}
                               onConnect={() => {
                                 // A finished agent tab replays and closes. Its stored screen stays, since its PTY

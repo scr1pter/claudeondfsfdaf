@@ -162,13 +162,7 @@ export const discardAll = (bridge: Bridge, id: string, shown: Changes) =>
   )
 
 /** `keys` name the approved parts by their content (model.ts); every one must still be there. */
-export const mergeApproved = (
-  bridge: Bridge,
-  id: string,
-  selection: MergeSelection,
-  keys: string[],
-  into?: Target,
-) =>
+export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelection, keys: string[], into?: Target) =>
   perform(
     bridge,
     id,

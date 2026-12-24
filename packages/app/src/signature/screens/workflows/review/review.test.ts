@@ -180,6 +180,27 @@ describe("what is on screen", () => {
     expect(files(block(Array.from({ length: 300 }, () => "+z")))[0]!.preview).toBe(true)
   })
 
+  test("the same line reads the same in a worktree's block and in a managed copy's", () => {
+    const rows = (kind: string, line: string) => {
+      const [file] = files(`diff --${kind} a/n.ts b/n.ts\nnew file mode 100644\n--- /dev/null\n+++ b/n.ts\n@@\n${line}`)
+      return [file!.parts[0]!.rows.map((row) => row.newText), file!.preview]
+    }
+    expect(rows("git", "+import { a }")).toEqual([["import { a }"], false])
+    expect(rows("vector", "+ import { a }")).toEqual([["import { a }"], false])
+  })
+
+  test("an approval of a file that is not shown ends when its hash changes", () => {
+    const block = (hash: string) =>
+      files(
+        `diff --git a/x.png b/x.png\nnew file mode 100644\nBinary files /dev/null and b/x.png differ\nNot shown: 9 bytes, sha256 ${hash}`,
+        ["x.png"],
+      )
+    const approved = new Set(block("aa")[0]!.keys)
+    expect([block("aa").length, block("aa")[0]!.binary, block("aa")[0]!.whole]).toEqual([1, true, true])
+    expect(approvedSelection(block("aa"), approved).files).toEqual(["x.png"])
+    expect(approvedSelection(block("bb"), approved).files).toEqual([])
+  })
+
   test("a changed file the diff leaves out is listed, and approved whole", () => {
     const list = files(DIFF, ["src/a.ts", "src/new.ts", "art/logo.png"])
     expect(list.map((file) => [file.path, file.unseen])).toEqual([

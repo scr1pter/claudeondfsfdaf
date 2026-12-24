@@ -589,6 +589,12 @@ export default function Page() {
   })
   const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
+  // How wide that column is drawn: what the separator between it and the panel says it is.
+  const [chatWidth, setChatWidth] = createSignal<number>()
+  createResizeObserver(
+    () => (signature() && desktopReviewOpen() ? conversationColumn : undefined),
+    () => setChatWidth(conversationColumn?.offsetWidth),
+  )
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
@@ -615,26 +621,30 @@ export default function Page() {
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
   // The widest a resize makes the conversation column.
-  const chatMax = () => (typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH))
-  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen, which a narrow window
-  // makes less than what is stored.
+  const chatMax = () =>
+    typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)
+  // The default width means "never dragged" (openingWidth), so a resize stops one pixel past it.
+  const resizeChat = (width: number) => layout.session.resize(width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen: a narrow window makes
+  // that less than what is stored, and until the first resize the panel decides it.
   const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const shown = event.currentTarget.closest<HTMLElement>("[data-vector-session-conversation]")?.offsetWidth
-    const current = Math.min(layout.session.width(), shown || layout.session.width())
+    const stored = layout.session.width()
+    const current = openingWidth() === undefined ? Math.min(stored, shown || stored) : shown || stored
     const width = { ArrowLeft: current - 16, ArrowRight: current + 16, Home: 280, End: chatMax() }[event.key]
     if (width === undefined) return
     event.preventDefault()
     event.stopPropagation()
     size.touch()
-    layout.session.resize(Math.min(chatMax(), Math.max(280, width)))
+    resizeChat(Math.min(chatMax(), Math.max(280, width)))
   }
   const chatResize = () => ({
     "data-vxs-part": "chat-resize",
     tabindex: "0",
     "aria-valuemin": 280,
     "aria-valuemax": chatMax(),
-    "aria-valuenow": Math.min(chatMax(), layout.session.width()),
+    "aria-valuenow": Math.min(chatMax(), chatWidth() ?? layout.session.width()),
     onKeyDown: chatResizeKeys,
     role: "separator" as const,
     "aria-orientation": "vertical" as const,
@@ -1839,7 +1849,8 @@ export default function Page() {
   const onHistoryScroll = () => {
     // The scrollbar marks no gesture: leaving the top is what lets coming back to it ask again. With a message link in
     // the address the page scrolls by itself, which is not the person asking.
-    if (scroller && scroller.scrollTop >= 200 && autoScroll.userScrolled() && !location.hash) setHistoryFailed(undefined)
+    if (scroller && scroller.scrollTop >= 200 && autoScroll.userScrolled() && !location.hash)
+      setHistoryFailed(undefined)
     if (
       historyRequests.has(sessionOwnership.key()) ||
       historyLoading() ||
@@ -2362,7 +2373,7 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={openReviewPanel}
+                  onReviewChanges={(file) => (file ? focusReviewDiff(file) : openReviewPanel())}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}
@@ -2385,6 +2396,7 @@ export default function Page() {
                     if (root) scheduleScrollState(root)
                   }}
                   userMessages={visibleUserMessages()}
+                  older={timeline.history.more()}
                   setHistoryAnchor={(handlers) => {
                     captureHistoryAnchor = handlers.capture
                     restoreHistoryAnchor = handlers.restore
@@ -2468,8 +2480,8 @@ export default function Page() {
                   max={chatMax()}
                   onResize={(width) => {
                     size.touch()
-                    // The default width means "never dragged" (openingWidth), so a drag stops one pixel past it.
-                    layout.session.resize(signature() && width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+                    if (signature()) return resizeChat(width)
+                    layout.session.resize(width)
                   }}
                 />
               </div>

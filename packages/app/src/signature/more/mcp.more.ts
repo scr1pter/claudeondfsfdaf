@@ -1,4 +1,4 @@
-// More › MCP. Opens today's MCP dialog (it says "Open a repository first" by itself) until Connections takes it over.
+// More › MCP: the MCPs dialog over the Connections screen, through its door (frame/doors.ts).
 import { defineMoreRow } from "../registry/more"
 
 export default defineMoreRow({

@@ -1241,6 +1241,10 @@ export default function NewLayout(props: ParentProps) {
         coveredSessionID() ||
         parallelWorkspaceIDFromPath(location.pathname),
     )
+  // The Agent Dashboard over no task, as after a reload or from Home: it is about every agent of the open repository, or
+  // of all of them when none is open. Asked for no task, the desktop would answer with the agents that belong to none.
+  const dashboardAlone = () =>
+    onPlace() && !taskOpen() && !agentPlaceID() && parsePlacePath(location.pathname)?.id === "agent-dashboard"
   /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
   const placeRepository = () => taskRepository() ?? (taskOpen() ? undefined : server.projects.last())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
@@ -1367,11 +1371,22 @@ export default function NewLayout(props: ParentProps) {
     (last) => {
       const id = parallelWorkspaceIDFromRoute()
       if (!id) return undefined
-      return parallelRecords().find((record) => record.id === id) ?? (signature() && last?.id === id ? last : undefined)
+      const record = parallelRecords().find((item) => item.id === id)
+      if (!record) return signature() && last?.id === id ? last : undefined
+      // A worker of a coordinated run is listed under the run, and belongs to the run's task.
+      const run = signature() && swarmRuns().find((item) => item.id === record.swarmRunId)
+      return {
+        id,
+        sourcePath: record.sourcePath,
+        parentSessionId: (run && run.parentSessionId) || record.parentSessionId,
+      }
     },
   )
   const activeTaskScope = (): TaskScope => {
     const routedWorkspace = routedWorkspaceScope()
+    // The page of one agent is about that agent's task, also when Back leads to it from another task.
+    if (agentPlaceID() && routedWorkspace)
+      return { projectPath: routedWorkspace.sourcePath, taskId: routedWorkspace.parentSessionId }
     return {
       projectPath:
         routeContextProjectPath() ||
@@ -1561,7 +1576,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     // Opened from the sidebar or Search after its work was merged, its conversation is there to read.
-    if ((routeAgentScope() || agentPlaceID()) && openAgentWorkspace !== record.id) return
+    if ((routeAgentScope() || (signature() && parallelWorkspaceIDFromRoute())) && openAgentWorkspace !== record.id) return
     openAgentWorkspace = ""
     // Over a place the sheet closes and the place stays. An agent's own page closed with its work: the dashboard is next.
     if (onPlace()) {
@@ -1716,6 +1731,10 @@ export default function NewLayout(props: ParentProps) {
   ) => {
     const recordScope = scopeForParallelRecord(record)
     const folders = [recordScope.projectPath, ...(record.openedPath ? [record.openedPath] : [])]
+    if (dashboardAlone()) {
+      const repository = taskRepository()
+      return !repository || folders.some((folder) => sameFolder(folder, repository))
+    }
     if (scope.sourcePath && !folders.some((folder) => sameFolder(folder, scope.sourcePath))) return false
     return recordScope.taskId === scope.parentSessionId
   }
@@ -2217,15 +2236,24 @@ export default function NewLayout(props: ParentProps) {
     setBackgroundTaskRecords(records)
   }
 
+  // The desktop leaves out no task when none is named, not even as undefined, and no repository when that is missing.
+  const listScope = (scope: ReturnType<typeof activeWorkspaceScope>) =>
+    dashboardAlone() ? { sourcePath: taskRepository() } : scope
+
   const loadSwarmRuns = async (scope = activeWorkspaceScope()) => {
     const api = swarmApi()
     if (!api) return [] as SwarmRunRecord[]
-    const records = await api.list(scope).catch((error: unknown) => {
+    const alone = dashboardAlone()
+    const records = await api.list(listScope(scope)).catch((error: unknown) => {
       reportReload(error instanceof Error ? error.message : String(error))
       return [] as SwarmRunRecord[]
     })
     const current = activeWorkspaceScope()
-    if (current.sourcePath !== scope.sourcePath || current.parentSessionId !== scope.parentSessionId) {
+    if (
+      alone !== dashboardAlone() ||
+      current.sourcePath !== scope.sourcePath ||
+      current.parentSessionId !== scope.parentSessionId
+    ) {
       return [] as SwarmRunRecord[]
     }
     setSwarmRuns(records)
@@ -2299,7 +2327,8 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     reportReload("")
-    const records = await api.list(scope).catch((error: unknown) => {
+    const alone = dashboardAlone()
+    const records = await api.list(listScope(scope)).catch((error: unknown) => {
       reportReload(error instanceof Error ? error.message : String(error))
       return [] as ParallelWorkspaceRecord[]
     })
@@ -2308,12 +2337,14 @@ export default function NewLayout(props: ParentProps) {
     const allRecords = [...records, ...workers].filter((record) => parallelRecordMatchesScope(record, scope))
     const current = activeWorkspaceScope()
     if (current.sourcePath !== scope.sourcePath || current.parentSessionId !== scope.parentSessionId) return
+    if (alone !== dashboardAlone()) return
     rememberPlaces(allRecords)
     setParallelRecords(allRecords)
     setWorkspacesRead(true)
     for (const record of allRecords) server.projects.close(record.isolatedPath)
     if (isInternalProjectPath(lastProjectPath()) && scope.sourcePath) rememberProjectPath(scope.sourcePath)
-    reconcileAgentTabOrder(allRecords)
+    // The saved order is one task's; the agents of every task are not in it.
+    if (!alone) reconcileAgentTabOrder(allRecords)
     if (!swarmSelectedID() && !allRecords.some((record) => record.id === parallelSelectedID())) {
       setParallelSelectedID(allRecords[0]?.id)
     }
@@ -2323,7 +2354,7 @@ export default function NewLayout(props: ParentProps) {
   let loadedEngineeringScope = ""
   createEffect(() => {
     const scope = activeWorkspaceScope()
-    const key = taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
+    const key = `${taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })}${dashboardAlone() ? `\0${taskRepository() ?? ""}` : ""}`
     if (key === loadedEngineeringScope) return
     loadedEngineeringScope = key
     // Another task: what failed in the last one is not said here.
@@ -4116,7 +4147,7 @@ export default function NewLayout(props: ParentProps) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
       // Chat search only exists on task routes; elsewhere pages own mod+f. So does
       // a find scope (the Changes reader), whose diff has its own find bar, and an open file.
-      if (event.defaultPrevented || !taskRoute() || findCovered(event) || fileFindShown()) return
+      if ((signature() && event.defaultPrevented) || !taskRoute() || findCovered(event) || fileFindShown()) return
       if (
         [document.activeElement, event.target].some(
           (node) => node instanceof Element && node.closest("[data-find-scope]"),
