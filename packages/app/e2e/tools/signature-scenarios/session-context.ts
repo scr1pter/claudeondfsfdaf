@@ -24,10 +24,10 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   own?: "limited" | "unlimited" | "large" | "removed"
   /** The conversation was compacted this many minutes ago and nothing was sent since; with `status: "busy"` it still is. */
   compacted?: number
-  /** With `compacted`: what came after it. A prompt no reply has answered yet, or one with a reply of 30,000 tokens. */
-  after?: "prompt" | "reply"
+  /** With `compacted`: what came after it. A prompt no reply has answered yet, or one with a reply of 30,000 tokens or none said. */
+  after?: "prompt" | "reply" | "unsized"
   /** The configuration's own word on auto-compact. */
-  compaction?: { auto?: boolean; max_context?: number }
+  compaction?: { auto?: boolean; max_context?: number; reserved?: number }
   /** The session's title. */
   title?: string
   /** The latest request's own system prompt. */
@@ -180,10 +180,13 @@ function conversation(options: Options) {
     ...(options.after
       ? [user(count + 2, [part(count + 2, "text", { type: "text", text: "Go on with the next step." })])]
       : []),
-    ...(options.after === "reply"
+    ...(options.after === "reply" || options.after === "unsized"
       ? [
           assistant(count + 3, [part(count + 3, "text", { type: "text", text: "The next step is done." })], {
-            tokens: { input: 29_800, output: 200, reasoning: 0, cache: { read: 0, write: 0 } },
+            tokens:
+              options.after === "reply"
+                ? { input: 29_800, output: 200, reasoning: 0, cache: { read: 0, write: 0 } }
+                : { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
           }),
         ]
       : []),

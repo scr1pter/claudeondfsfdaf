@@ -12,10 +12,10 @@ export const context = {
   "vxs.context.autoOff": "Auto-compact is off.",
   "vxs.context.compacted": "The conversation was compacted.",
   "vxs.context.compactedEmpty": "Not measured since the compaction",
-  "vxs.context.compactedNow":
-    "Compacted just now. The summary keeps what this session needs. The next reply shows the new size.",
-  "vxs.context.compactedAgo":
-    "Compacted {{ago}}. The summary keeps what this session needs. The next reply shows the new size.",
+  "vxs.context.compactedNow": "Compacted just now. The summary keeps what this session needs.",
+  "vxs.context.compactedAgo": "Compacted {{ago}}. The summary keeps what this session needs.",
+  "vxs.context.compactedNext": "The next reply shows the new size.",
+  "vxs.context.compactedUnsized": "The replies since then came without their size.",
   "vxs.context.noLimit": "This model lists no context size",
   "vxs.context.unknownLimit": "Context size not known",
   "vxs.context.noLimitNote": "Percentages are of what is in use.",
@@ -40,6 +40,7 @@ export const context = {
   "vxs.context.compactNote": "Summarises the conversation so far to free space.",
   "vxs.context.compactBusy": "Available when the run is done.",
   "vxs.context.compactEmpty": "Nothing to summarise yet.",
+  "vxs.context.compactDone": "Nothing new to summarise yet.",
   "vxs.context.compactFailed": "Couldn’t compact the conversation. Try again.",
 
   "vxs.context.usage": "Usage",

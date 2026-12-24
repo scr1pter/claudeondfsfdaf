@@ -1105,8 +1105,8 @@ export function ContextToolGroup(props: {
       <Collapsible.Trigger>
         <div data-component="context-tool-group-trigger">
           <Show when={vxs()}>
-            <span data-slot="vxs-tool-glyph" data-pending={pending() ? "" : undefined}>
-              <Show when={pending()} fallback={<ToolGlyph name="search" />}>
+            <span data-slot="vxs-tool-glyph" data-pending={pending() && !nothing() ? "" : undefined}>
+              <Show when={pending() && !nothing()} fallback={<ToolGlyph name="search" />}>
                 <Orbit />
               </Show>
             </span>
@@ -1117,7 +1117,7 @@ export function ContextToolGroup(props: {
           >
             <span data-slot="context-tool-group-label" class="shrink-0">
               <ToolStatusTitle
-                active={pending()}
+                active={pending() && !nothing()}
                 activeText={i18n.t("ui.sessionTurn.status.gatheringContext")}
                 doneText={
                   only()?.title ?? (nothing() ? vxsCopy.notExplored : i18n.t("ui.sessionTurn.status.gatheredContext"))
@@ -1152,7 +1152,7 @@ export function ContextToolGroup(props: {
                   { key: "denied", count: only() ? 0 : refused().length, one: vxsCopy.denied, other: vxsCopy.denied },
                   // A count of nothing is hidden but still read out: beside a refused step only what counts is said.
                 ].filter((item) => item.count > 0 || (refused().length === 0 && item.key !== "denied"))}
-                fallback={only()?.subtitle ?? ""}
+                fallback={[only()?.subtitle, ...(only()?.args ?? [])].filter(Boolean).join(" ")}
               />
             </span>
           </span>
@@ -1596,6 +1596,23 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     return state.status === "completed" ? state.attachments : undefined
   }
   const taskBatch = createMemo(() => part().tool === "task" && taskBatchEntries(input(), partMetadata()))
+  // Signature: a refused step says so, and which one it was.
+  const refused = () => {
+    const by = vxs() && refusal(part().state)
+    if (!by) return
+    const info = getToolInfo(part().tool, input())
+    const batch = taskBatch() || []
+    return {
+      title: refusedTitle(part().tool, by),
+      subtitle:
+        batch
+          .map((item) => item.input.description)
+          .filter(Boolean)
+          .join(", ") ||
+        info.subtitle ||
+        info.title,
+    }
+  }
   const taskBatchError = createMemo(() => {
     const state = part().state
     return taskBatch() && state.status === "error" ? state.error : undefined
@@ -1628,7 +1645,10 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
           {/* A computer call's raw error is never shown; its renderer labels the step instead (INV-T5). */}
           <Match
             when={
-              !taskBatch() && part().tool !== Hands.ID && part().state.status === "error" && (part().state as any).error
+              (!taskBatch() || refused()) &&
+              part().tool !== Hands.ID &&
+              part().state.status === "error" &&
+              (part().state as any).error
             }
           >
             {(error) => {
@@ -1641,13 +1661,6 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                     </span>
                   </div>
                 )
-              }
-              // Signature: a refused step says so, and which one it was.
-              const refused = () => {
-                const by = vxs() && refusal(part().state)
-                if (!by) return
-                const info = getToolInfo(part().tool, input())
-                return { title: refusedTitle(part().tool, by), subtitle: info.subtitle || info.title }
               }
               return (
                 <ToolErrorCard

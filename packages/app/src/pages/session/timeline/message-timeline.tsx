@@ -74,10 +74,11 @@ import { handsLive } from "@/signature/screens/commands/hands-live"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { supportsImageInput } from "@/utils/task-intelligence"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
+import { refusal } from "@vectordevai/session-ui/signature/refused"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
 import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
-import { DeniedTurn } from "@/signature/session/denied-turn"
+import { deniedError, DeniedLine, DeniedTurn } from "@/signature/session/denied-turn"
 import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
@@ -225,7 +226,17 @@ export function MessageTimeline(props: {
   // completed and errored calls alike; parts outside the model fall back.
   const taskChip = (part: PartType | undefined) => {
     if (!backgroundTasks || part?.type !== "tool" || part.tool !== "task") return
+    if (refusedLaunch(part)) return
     return backgroundTasks.locate(part.id)
+  }
+  // Signature: a launch that was refused says so in a row of its own, as every refused step does, unless its phase has
+  // agents that did start.
+  const refusedLaunch = (part: PartType | undefined) => {
+    if (!vxs() || part?.type !== "tool" || part.tool !== "task" || !refusal(part.state)) return false
+    const agents = backgroundTasks?.locate(part.id)?.phase.agents ?? []
+    return getMsgParts(part.messageID)
+      .filter((item) => agents.some((agent) => agent.partID === item.id))
+      .every((item) => item.type === "tool" && refusal(item.state))
   }
   const { params, sessionKey } = useSessionKey()
   const ownerSessionKey = sessionKey()
@@ -853,7 +864,7 @@ export function MessageTimeline(props: {
       const row = input.row()
       if (row._tag !== "AssistantPart" || row.group.type !== "part") return false
       const location = backgroundTasks?.locate(row.group.ref.partID)
-      return !!location && !location.first
+      return !!location && !location.first && !refusedLaunch(getMsgPart(row.group.ref.messageID, row.group.ref.partID))
     }
     const tight = () => {
       if (!vxs()) return false
@@ -985,7 +996,11 @@ export function MessageTimeline(props: {
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
               <Show when={vxs() && endsTurn(assistantPartRow())}>
-                <DeniedTurn message={lastReply()} parts={getMsgParts(lastReply()?.id ?? "")} />
+                <DeniedTurn
+                  message={lastReply()}
+                  parts={getMsgParts(lastReply()?.id ?? "")}
+                  next={getMsgParts(props.userMessages.find((item) => item.id > row().userMessageID)?.id ?? "")}
+                />
               </Show>
             </div>
           </TimelineRowFrame>
@@ -1073,7 +1088,12 @@ export function MessageTimeline(props: {
                           </Card>
                         }
                       >
-                        <TurnErrorCard text={errorRow().text} label="Error" />
+                        <Show
+                          when={deniedError(errorRow().text)}
+                          fallback={<TurnErrorCard text={errorRow().text} label="Error" />}
+                        >
+                          <DeniedLine text={language.t("vxs.composer.denied.step")} />
+                        </Show>
                       </Show>
                     }
                   >

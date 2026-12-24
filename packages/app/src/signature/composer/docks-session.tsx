@@ -196,11 +196,11 @@ export function SignatureAsk(props: {
 }
 
 /**
- * Whether an ask that comes up may take the focus to `button`, its first one. Only from nobody, or from the transcript,
- * where a person reads: not from a control in use, from code, the terminal or a page. And not while that button is out
- * of sight, as it is with the editor's agent column closed: there an Enter would answer what nobody sees. A question,
- * whose first button only picks an answer, may also take it from the message area around it, with an empty message box.
- * The region around the docks says every ask to a screen reader, whoever has the focus.
+ * Whether an ask that comes up may take the focus to `button`, its first one. Never from anything in use: a control,
+ * code, the terminal, a page. And not while that button is out of sight, as it is with the editor's agent column
+ * closed: there an Enter would answer what nobody sees. A permission ask takes it only from nobody: Space turns the
+ * transcript's page, and on Deny it would deny. A question, whose first button only picks an answer, also takes it from
+ * the transcript and from an empty message box. The region around the docks says every ask to a screen reader.
  */
 export function focusFree(button: Element | null | undefined) {
   const rect = button?.getBoundingClientRect()
@@ -210,14 +210,13 @@ export function focusFree(button: Element | null | undefined) {
   if (!button.contains(top) && !top?.closest("#vector-launch")) return false
   const active = document.activeElement
   if (!active || active === document.body) return true
+  if (button.matches(ANSWERS.permission)) return false
   if (active.matches("[data-vector-session-conversation] .scroll-view__viewport")) return true
-  if (button.matches(ANSWERS.permission) || !active.closest('[data-component="session-prompt-dock"]')) return false
-  if (active.closest("[data-vxs-ask]") || active.matches("input, textarea, select")) return false
   // Attached files are a draft too.
   return (
-    !active.matches('[data-component="prompt-input"]') ||
-    (!active.textContent?.trim() &&
-      !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]'))
+    active.matches('[data-component="prompt-input"]') &&
+    !active.textContent?.trim() &&
+    !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]')
   )
 }
 

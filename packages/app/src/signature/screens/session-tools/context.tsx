@@ -9,7 +9,7 @@ import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { CodiumUsage } from "@vectordevai/core/codium-usage"
 import { Billing } from "@vectordevai/schema/billing"
-import type { Message } from "@vectordevai/sdk/v2/client"
+import type { AssistantMessage, Message } from "@vectordevai/sdk/v2/client"
 import {
   createEffect,
   createMemo,
@@ -174,36 +174,48 @@ export function ContextPane() {
   const compacted = createMemo(() => {
     const summary = reading.messages().findLast(isSummary)
     const measured = context()?.message.id
-    return summary && (!measured || summary.id > measured) ? summary.time.completed : undefined
+    return summary && (!measured || summary.id > measured) ? summary : undefined
   })
 
   const title = () => {
-    if (!context()) return language.t(compacted() === undefined ? "vxs.context.empty" : "vxs.context.compactedEmpty")
+    if (!context()) return language.t(compacted() ? "vxs.context.compactedEmpty" : "vxs.context.empty")
     if (!context()?.model) return language.t("vxs.context.unknownLimit")
     if (usage() === null) return language.t("vxs.context.noLimit")
     return language.t("vxs.context.used", { percent: percent(usage()) })
   }
   const subtitle = () => {
-    const at = compacted()
-    if (at !== undefined)
-      return now() - at < 60_000
-        ? language.t("vxs.context.compactedNow")
-        : language.t("vxs.context.compactedAgo", { ago: getRelativeTime(new Date(at).toISOString(), language.t) })
+    const summary = compacted()
+    if (summary) {
+      const at = summary.time.completed ?? now()
+      const unsized = replies(summary.id).some((message) => message.time.completed && !message.error)
+      return [
+        now() - at < 60_000
+          ? language.t("vxs.context.compactedNow")
+          : language.t("vxs.context.compactedAgo", { ago: getRelativeTime(new Date(at).toISOString(), language.t) }),
+        language.t(unsized ? "vxs.context.compactedUnsized" : "vxs.context.compactedNext"),
+      ].join(" ")
+    }
     if (!context()) return language.t(reading.unsized() ? "vxs.context.unsizedNote" : "vxs.context.emptyNote")
     if (usage() === null) return language.t("vxs.context.noLimitNote")
     if (sync().data.config.compaction?.auto === false) return language.t("vxs.context.autoOff")
-    // For a larger model the engine compacts at 200,000 tokens or where the long-context price starts, and the
-    // configuration can name a size of its own (engine/src/session/overflow.ts).
-    return language.t(
-      (context()?.limit ?? 0) > 200_000 || sync().data.config.compaction?.max_context
-        ? "vxs.context.autoEarly"
-        : "vxs.context.auto",
-    )
+    return language.t(early() ? "vxs.context.autoEarly" : "vxs.context.auto")
+  }
+  // For a larger model the engine compacts at 200,000 tokens or where the long-context price starts, unless the
+  // configuration names a size (0: the whole window) or a reserve of its own (engine/src/session/overflow.ts).
+  const early = () => {
+    const limit = context()?.limit ?? 0
+    const config = sync().data.config.compaction
+    if ((config?.reserved ?? 0) > limit / 5) return true
+    return config?.max_context === undefined
+      ? config?.reserved === undefined && limit > 200_000
+      : config.max_context > 0
   }
 
   const ask = () => asked()[reading.info()?.id ?? ""]
   const replies = (after: string) =>
-    reading.messages().filter((message) => message.role === "assistant" && message.id > after)
+    reading
+      .messages()
+      .filter((message): message is AssistantMessage => message.role === "assistant" && message.id > after)
   const compacting = createMemo(() => {
     const open = ask()
     // Once its summary began the session itself says how it goes: the request ends only with the whole run.
@@ -235,7 +247,7 @@ export function ContextPane() {
   const opened = Date.now()
   const news = () => {
     if (failed()) return language.t("vxs.context.compactFailed")
-    return (compacted() ?? 0) > opened ? language.t("vxs.context.compacted") : ""
+    return (compacted()?.time.completed ?? 0) > opened ? language.t("vxs.context.compacted") : ""
   }
 
   const restore = () => {
@@ -367,7 +379,9 @@ export function ContextPane() {
                     ? "vxs.context.compactEmpty"
                     : failed()
                       ? "vxs.context.compactFailed"
-                      : "vxs.context.compactNote",
+                      : isSummary(reading.messages().at(-1))
+                        ? "vxs.context.compactDone"
+                        : "vxs.context.compactNote",
               )}
             </span>
           </div>

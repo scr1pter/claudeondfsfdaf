@@ -13,12 +13,26 @@ const denied = new PermissionV1.RejectedError().message
 const read = { filePath: "packages/app/main.py" }
 
 /** The open session with one turn of these steps, and a reply after it if the turn went on. */
-async function open(page: Page, steps: Step[], input: { on?: boolean; reply?: string; busy?: boolean } = {}) {
+async function open(
+  page: Page,
+  steps: Step[],
+  input: {
+    on?: boolean
+    reply?: string
+    busy?: boolean
+    /** The turn ended with this error. */
+    error?: string
+    /** The context was full too: the engine compacts on its own and lets the model go on. */
+    compacted?: boolean
+  } = {},
+) {
   const setup = scenario({ status: input.busy ? "busy" : "idle" })
   const [user, assistant] = (setup.mock.pageMessages(WARN_ID, 100) as { items: Item[] }).items as [Item, Item]
   const time = { start: 1, end: 2 }
   const turn = {
-    info: assistant.info,
+    info: input.error
+      ? { ...assistant.info, error: { name: "UnknownError", data: { message: input.error } } }
+      : assistant.info,
     parts: steps.map(([tool, state, error], index) => ({
       id: `prt_b_${index}`,
       sessionID: WARN_ID,
@@ -35,7 +49,14 @@ async function open(page: Page, steps: Step[], input: { on?: boolean; reply?: st
     info: { ...assistant.info, id: "msg_1002_assistant" },
     parts: [{ id: "prt_c_text", sessionID: WARN_ID, messageID: "msg_1002_assistant", type: "text", text: input.reply }],
   }
-  setup.mock.pageMessages = (id) => ({ items: id === WARN_ID ? [user, turn, ...(input.reply ? [reply] : [])] : [] })
+  const compaction = {
+    info: { ...user.info, id: "msg_1003_user" },
+    parts: [{ id: "prt_d", sessionID: WARN_ID, messageID: "msg_1003_user", type: "compaction", auto: true }],
+  }
+  setup.mock.pageMessages = (id) => ({
+    items:
+      id === WARN_ID ? [user, turn, ...(input.reply ? [reply] : []), ...(input.compacted ? [compaction] : [])] : [],
+  })
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -131,6 +152,70 @@ test("a turn that went on after the denial, or still works, does not say that it
   await expect(page.getByText("I can answer that without the file.")).toBeVisible()
   await expect(app.group).toContainText("Not read: you denied it")
   await expect(app.ending).toHaveCount(0)
+})
+
+test("a denial that also filled the context is followed by a compaction, and Vector goes on", async ({ page }) => {
+  const app = await open(page, [["bash", { command: "pnpm install" }, denied]], { compacted: true })
+  await expect(page.getByText("Session compacted")).toBeVisible()
+  await expect(app.failed).toContainText("Not run: you denied it")
+  await expect(app.ending).toHaveCount(0)
+})
+
+test("while the turn works on after a rule's refusal, the row does not say that the file is being read", async ({
+  page,
+}) => {
+  const app = await open(page, [["read", read, 'A permission rule denies read "x". Do not retry it.']], { busy: true })
+  await expect(app.group).toContainText("Not read: a permission rule denies it")
+  await expect(app.group).not.toContainText("Exploring")
+  await expect(app.group.locator("[data-pending]")).toHaveCount(0)
+})
+
+test("a denied question whether to go on repeating itself ends the turn with the same line, not an error", async ({
+  page,
+}) => {
+  const app = await open(page, [["bash", { command: "pnpm test" }, "Tool execution aborted"]], { error: denied })
+  await expect(app.ending).toHaveText("You denied a step · Vector stopped this turn")
+  await expect(page.locator("body")).not.toContainText("The user rejected")
+})
+
+test("a denied subagent, and a batch of them, say so with their names", async ({ page }) => {
+  const task = { subagent_type: "general", prompt: "x" }
+  const app = await open(page, [
+    ["task", { ...task, description: "Review the diff" }, denied],
+    [
+      "task",
+      {
+        tasks: [
+          { ...task, description: "Check the docs" },
+          { ...task, description: "Check the tests" },
+        ],
+      },
+      denied,
+    ],
+  ])
+  await expect(app.failed.nth(0)).toContainText("Not run: you denied it")
+  await expect(app.failed.nth(0)).toContainText("Review the diff")
+  await expect(app.failed.nth(1)).toContainText("Check the docs, Check the tests")
+  await expect(page.locator(".vector-task-chip")).toHaveCount(0)
+  await expect(page.locator("body")).not.toContainText("The user rejected")
+})
+
+test("beside a subagent that did start, the chip stays and stands for both", async ({ page }) => {
+  const task = { subagent_type: "general", prompt: "x" }
+  const app = await open(page, [
+    ["task", { ...task, description: "Review the diff" }, denied],
+    ["task", { ...task, description: "Check the docs" }],
+  ])
+  await expect(page.locator(".vector-task-chip")).toHaveCount(1)
+  await expect(page.locator(".vector-task-chip")).toContainText("Review the diff, Check the docs")
+  await expect(app.failed).toHaveCount(0)
+  await expect(app.ending).toHaveText("You denied a step · Vector stopped this turn")
+})
+
+test("a denied search names what it was for before it is unfolded", async ({ page }) => {
+  const app = await open(page, [["glob", { pattern: "**/*.py" }, denied]])
+  await expect(app.group).toContainText("Not searched: you denied it")
+  await expect(app.group).toContainText("pattern=**/*.py")
 })
 
 test("while the turn still works, nothing says that it stopped", async ({ page }) => {
