@@ -27,6 +27,7 @@ import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { cameInFront, createPromptSubmissionState, inFront, ownWords, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
@@ -65,12 +66,8 @@ import { readSignatureMirror } from "@/signature/flag"
 import { messageSent } from "@/signature/frame/sent"
 import { fromToast, MESSAGE_BOX, TASKS_PANE } from "@/signature/frame/toast-focus"
 
-type PendingPrompt = {
-  abort: AbortController
-  cleanup: VoidFunction
-}
-
-const pending = new Map<string, PendingPrompt>()
+// Sessions whose first message waits for its worktree: the engine has nothing to stop there yet.
+const pending = new Set<string>()
 
 export function resolveSubmissionAgent(input: {
   planMode: boolean
@@ -185,6 +182,8 @@ type FollowupSendInput = {
   messageID?: string
   optimisticBusy?: boolean
   before?: () => Promise<boolean> | boolean
+  /** Its conversation was stopped since it was sent, so it does not go (stop-signal.ts). */
+  stop?: AbortSignal
 }
 
 const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
@@ -217,6 +216,7 @@ const attachments = (prompt: Prompt, context: readonly unknown[]) => {
 // Task preparation and the judge policy for older engines can each add one hidden instruction after the typed text.
 const SYNTHETIC_SLOTS = 2
 
+/** Resolves false when `before` held it back or it was stopped: nothing went out, and its echo is gone. */
 export async function sendFollowupDraft(input: FollowupSendInput) {
   requireResearch(input.draft.agent === RESEARCH, input.sync.data.agent)
   await requireLocalEngine(input.client)
@@ -284,7 +284,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
   if (input.draft.shell) {
     setBusy()
     try {
-      if (!(await wait())) {
+      if (!(await wait()) || input.stop?.aborted) {
         setIdle()
         return false
       }
@@ -311,16 +311,16 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       throw new ComputerSendGate.Refusal("computer.mention.command", "local")
     setBusy()
     try {
-      if (!(await wait())) {
-        setIdle()
-        return false
-      }
-
+      const ready = await wait()
       // A command starts a run like a chat message does, so it gets the same per-run cap.
       const budget = promptRunBudget({
         configured: input.sync.data.config.budget?.run,
         policy: await cachedSpendPolicy(),
       })
+      if (!ready || input.stop?.aborted) {
+        setIdle()
+        return false
+      }
       const args = tail.join(" ")
       const pasted = within(input.draft.pasted ?? [], text.length - args.length, args.length)
       await input.client.session.command({
@@ -395,11 +395,14 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       parts: baseParts.optimisticParts,
     })
 
-  const remove = () =>
-    input.sync.session.optimistic.remove({
-      directory: input.draft.sessionDirectory,
-      sessionID: input.draft.sessionID,
-      messageID,
+  const takeBack = () =>
+    batch(() => {
+      setIdle()
+      input.sync.session.optimistic.remove({
+        directory: input.draft.sessionDirectory,
+        sessionID: input.draft.sessionID,
+        messageID,
+      })
     })
 
   // With no worktree to wait for, the mention is checked before the session is marked busy or the message echoed, so a
@@ -413,10 +416,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
   try {
     if (!(await wait())) {
-      batch(() => {
-        setIdle()
-        remove()
-      })
+      takeBack()
       return false
     }
 
@@ -437,6 +437,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       configured: input.sync.data.config.budget?.run,
       policy: await cachedSpendPolicy(),
     })
+    // The file map of a large repository takes seconds.
+    if (input.stop?.aborted) {
+      takeBack()
+      return false
+    }
     await input.client.session.promptAsync({
       sessionID: input.draft.sessionID,
       agent,
@@ -455,10 +460,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     })
     return true
   } catch (err) {
-    batch(() => {
-      setIdle()
-      remove()
-    })
+    takeBack()
     throw err
   }
 }
@@ -837,6 +839,14 @@ type Sending = {
   same: (prompt: Prompt, mode: "normal" | "shell") => boolean
   /** Whether it waits to hear what zero data retention allows. */
   waiting: boolean
+  /** It is the Plan pane's own message, whose words stand in no box. */
+  prepared: boolean
+  /** Its place among the messages of its session, once it has one. */
+  slot: { key: string | undefined }
+  /** Puts what was taken from its draft back, as its words stay in their box. */
+  back: () => void
+  /** Aborted once its session is stopped. */
+  stop?: AbortSignal
 }
 
 /**
@@ -912,9 +922,6 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 
 // The last question before the words leave, by session, until it has its answer.
 const lastAsked = new Map<string, Promise<boolean>>()
-
-// How often Stop was pressed in each session, which takes back a message that still waits for that answer.
-const stops = new Map<string, number>()
 
 // The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
 const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
@@ -1082,6 +1089,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const notSent = (why: string | undefined) => {
     showToast({ title: language.t("prompt.zdr.unknown.title"), description: why, variant: "error" })
   }
+  const dropped = (own: Sending) => notSent(own.prepared ? undefined : language.t("prompt.zdr.dropped.description"))
   /** A message no longer waits to hear what zero data retention allows: it goes on, or it was given up. */
   const heard = (own: Sending) => {
     own.waiting = false
@@ -1094,12 +1102,22 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     [...onWay.values()]
       .filter((own) => own.waiting && which(own))
       .forEach((own) => {
-        const composed = zdrWait() === own
         release(own)
         heard(own)
-        notSent(composed ? language.t("prompt.zdr.dropped.description") : undefined)
+        dropped(own)
       })
   onCleanup(() => stopWaiting(() => true))
+  // The same for whatever else a message waits for, once its session is stopped, wherever that was pressed and whether
+  // this composer is still there. One whose words have left the box is taken back where it is sent.
+  const giveUp = (own: Sending) => {
+    if (!newest(own)) return
+    release(own)
+    heard(own)
+    releaseSlot(own.slot)
+    setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== own.lane)))
+    own.back()
+    dropped(own)
+  }
 
   // This composer can stay while the page goes from one box to another.
   createEffect(() => {
@@ -1232,7 +1250,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     stopWaiting((own) => own.here())
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
-    stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
+    stopWaits(sessionID)
     // Read before anything is awaited: another session can be open by the time a plan has closed.
     const target = stopTarget(sessionID)
     const todos = serverSync().session
@@ -1252,14 +1270,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     todos.set("todo", sessionID, [])
 
-    const key = pendingKey(sessionID)
-    const queued = pending.get(key)
-    if (queued) {
-      queued.abort.abort()
-      queued.cleanup()
-      pending.delete(key)
-      return Promise.resolve()
-    }
+    if (pending.has(pendingKey(sessionID))) return Promise.resolve()
     if (scope === "all") return stopAll(target)
     const stopped = await target.client.session
       .abort({
@@ -1484,21 +1495,42 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const send = (event: Event, options?: { alternate?: boolean; prepared?: PlanMessage }) => {
     event.preventDefault()
     // The composer's own message on its way does not hold back a plan's button.
-    if (!options?.prepared && sending()) return Promise.resolve(undefined)
+    if (!options?.prepared && sending()) {
+      const before = onWay.get(place())
+      const mode = planMode.enabled() ? "normal" : input.mode()
+      // The same words are the same send, and an emptied box asks for nothing. Others wait for this one to go.
+      if (before && prompt.dirty() && !before.same(prompt.current(), mode)) notSent(language.t("vxs.unsent.before"))
+      return Promise.resolve(undefined)
+    }
     // Or it went, and this page is about to be the session's.
     if (firstSending() || started.has(prompt.capture())) return Promise.resolve(undefined)
     const key = firstSendKey()
     const first = key ? firstSend(key) : undefined
-    const slot = { key: undefined as string | undefined }
-    const own: Sending = { lane: "", here: () => false, same: () => false, waiting: false }
-    return submit(options, first, slot, own).finally(() => {
+    const own: Sending = {
+      lane: "",
+      here: () => false,
+      same: () => false,
+      waiting: false,
+      prepared: !!options?.prepared,
+      slot: { key: undefined },
+      back: () => undefined,
+    }
+    const stopped = () => giveUp(own)
+    const watch = (sessionID: string) => {
+      own.stop = stopSignal(sessionID)
+      own.stop.addEventListener("abort", stopped)
+    }
+    const sessionID = options?.prepared?.sessionID ?? params.id
+    if (sessionID) watch(sessionID)
+    return submit(options, first, own, watch).finally(() => {
+      own.stop?.removeEventListener("abort", stopped)
       first?.release()
-      releaseSlot(slot)
+      releaseSlot(own.slot)
       release(own)
     })
   }
 
-  const releaseSlot = (slot: { key: string | undefined }) => {
+  const releaseSlot = (slot: Sending["slot"]) => {
     const key = slot.key
     if (!key) return
     slot.key = undefined
@@ -1508,8 +1540,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const submit = async (
     options: { alternate?: boolean; prepared?: PlanMessage } | undefined,
     first: ReturnType<typeof firstSend> | undefined,
-    slot: { key: string | undefined },
     own: Sending,
+    /** The session it goes to is there, which can be stopped from now on. */
+    watch: (sessionID: string) => void,
     /** Sent before, and started over once what it waited for was there: `models` once those were. */
     waited?: { models: boolean },
   ): Promise<boolean | undefined | { sending: Promise<boolean> }> => {
@@ -1593,6 +1626,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),
       directory: destination.directory,
     }
+    const route = params.serverKey ? `server/${params.serverKey}` : base64Encode(destination.directory)
+    const page = sessionID && `/${route}/session/${sessionID}`
     const draftTab = () => tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
     const elsewhere = () => sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID
     // "Use {model}" can be clicked after another session was opened: it is not that one's model to change.
@@ -1618,6 +1653,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           : rebased()
             ? "Its repository changed before it was sent. It is still in the message box."
             : "You went to another page before it was sent. It is still in its message box.",
+        ...(page && !prepared
+          ? { actions: [{ label: language.t("followup.toast.openSession"), onClick: () => navigate(page) }] }
+          : {}),
       })
       return true
     }
@@ -1641,7 +1679,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const zdrGate = mode === "shell" ? undefined : input.zdrGate
     const kept = () =>
       same(target.current(), currentPrompt) && (planMode.enabled() || !!prepared || input.mode() !== "shell")
-    const dropped = () => notSent(prepared ? undefined : language.t("prompt.zdr.dropped.description"))
     const unread = () => notSent(prepared ? ZDR_UNKNOWN : language.t("prompt.zdr.unknown.description"))
     if (zdrGate && !zdrGate.open()) {
       own.waiting = true
@@ -1651,9 +1688,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (!newest(own)) return
       heard(own)
       if (strayed(true)) return
-      if (!kept()) return void dropped()
+      if (!kept()) return void dropped(own)
       if (!known) return void unread()
-      return submit(options, first, slot, own, waited ?? { models: false })
+      return submit(options, first, own, watch, waited ?? { models: false })
     }
     if (marked) {
       const refusal = await ComputerSendGate.check({
@@ -1674,7 +1711,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     if (sessionID) {
       const key = sessionSendKey(destination.scope, sessionID, !!prepared)
       if (sessionSends().has(key)) return
-      slot.key = key
+      own.slot.key = key
       setSessionSends((keys) => new Set([...keys, key]))
     }
     try {
@@ -1684,7 +1721,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
       return
     }
-    if (strayed() || !newest(own)) return
+    if (!newest(own) || strayed()) return
 
     // Nothing is sent with a model the project's own settings may have closed: its list comes first.
     if (!waited?.models && !sync().data.provider_ready) {
@@ -1693,9 +1730,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (before && same(before, currentPrompt)) return
       setModelWaits((current) => ({ ...current, [waiting]: currentPrompt }))
       // Here a corrected message may take the place of this one, so the session is free until the models are known.
-      releaseSlot(slot)
+      releaseSlot(own.slot)
       await serverSync().providersSettled?.(destination.directory)
-      if (modelWaits()[waiting] !== currentPrompt) return
+      if (!newest(own) || modelWaits()[waiting] !== currentPrompt) return
       setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== waiting)))
       // Of a composer that left and came back, the words stand in the box.
       if (strayed() || left.gone) return
@@ -1713,7 +1750,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         return
       }
       // The mode, the comments and the worktree may have changed meanwhile, so everything is read again.
-      return submit(options, first, slot, own, { models: true })
+      return submit(options, first, own, watch, { models: true })
     }
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
@@ -1849,11 +1886,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     // The last question before the words leave. What went before it took time, and the settings may have changed since.
     const allowed = async () => {
-      if (zdrGate && !(await zdrGate.now())) {
-        unread()
-        return false
-      }
-      return !refused()
+      const known = !zdrGate || (await zdrGate.now())
+      // Stopped meanwhile, which the person was told.
+      if (own.stop?.aborted) return false
+      if (!known) unread()
+      return known && !refused()
     }
     if (refused()) return
     // The engine refuses the model the message really goes to: a command's own, else the routed one. The quick lane
@@ -1879,15 +1916,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
+    // A newer Enter may have taken over, or a Stop.
+    if (!newest(own)) return
     // Slow answers and a dialog came between: what is open now may be another session, and it never gets this message.
     if (strayed(true)) return
-    // A newer Enter may have taken over, and what zero data retention allows may have changed or be on its way again,
-    // which starts this over. Nothing is created before this.
-    if (!newest(own)) return
+    // What zero data retention allows may have changed or be on its way again, which starts this over. Nothing is
+    // created before this.
     if (zdrGate && !zdrGate.open()) {
-      if (!kept()) return void dropped()
-      releaseSlot(slot)
-      return submit(options, first, slot, own, waited ?? { models: false })
+      if (!kept()) return void dropped(own)
+      releaseSlot(own.slot)
+      return submit(options, first, own, watch, waited ?? { models: false })
     }
     if (refused()) return
     if (first && input.elsewhere?.()) {
@@ -1957,6 +1995,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         session = created
         // Read before the page changes, which starts the new session's box as a message box.
         shellBox = input.mode() === "shell"
+        watch(created.id)
         openSession(created, sessionDirectory, from.draft, shows, upgraded)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
       }
@@ -2098,22 +2137,25 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
-    // What follows can take seconds. Stop takes the message back meanwhile, and so does an undo, which it would make final.
+    const stop = stopSignal(session.id)
+    // An undo that came from elsewhere, as another window: a message sent after it would make it final.
     const rolled = () => (isNewSession ? undefined : input.info()?.revert?.messageID)
-    const before = { stops: stops.get(session.id), rolled: rolled() }
-    const takenBack = () => stops.get(session.id) !== before.stops || (!!rolled() && rolled() !== before.rolled)
+    const before = rolled()
+    const undone = () => !!rolled() && rolled() !== before
+    // The words never left their box. Those of a first message go on to the session that was made for it.
+    own.back = () => {
+      restorePastes(target, "", marks)
+      follow(mode === "shell")
+    }
     // Queued or sent, now or later: from here on the engine asks as the mode on the box says. A plan's button and a typed
     // message can both be here: the engine is told for one after the other, and they go out in that order.
     const taken = await permission.settle(session.id, sessionDirectory, client)
     // What follows asks the page for its queue, its plan and its comments, and they are those of the session open now: a
     // message whose page is gone stays in its box. A first message left its page itself, and goes to its own session.
     const astray = () => !isNewSession && strayed(true)
-    // The words never left their box. Those of a first message go on to the session that was made for it.
-    if (!taken || astray()) {
-      restorePastes(target, "", marks)
-      follow(mode === "shell")
-      return
-    }
+    // Stopped meanwhile: that was said, and another message can be on its way from this box by now.
+    if (!newest(own)) return
+    if (!taken || astray()) return void own.back()
 
     // Shell and slash commands bypass sendFollowupDraft, so recheck their destination after asynchronous setup too.
     const reachable = async () => {
@@ -2122,7 +2164,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         await requireLocalEngine(client)
         return true
       } catch (error) {
-        showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
+        if (newest(own)) showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
         return false
       }
     }
@@ -2136,17 +2178,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })
     lastAsked.set(session.id, answer)
-    const goes = async () => {
-      if (!(await answer) || astray()) return false
-      if (!takenBack()) return true
-      dropped()
-      return false
-    }
-    // The words are still in their box, and those of a first message go on to the session that was made for it.
-    if (!(await goes())) {
-      restorePastes(target, "", marks)
-      follow(mode === "shell")
-      return
+    const free = await answer
+    // Stopped meanwhile: that was said, and another message can be on its way from this box by now.
+    if (!newest(own)) return
+    if (!free || astray()) return void own.back()
+    if (undone()) {
+      own.back()
+      return void dropped(own)
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
@@ -2251,12 +2289,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
     const messageID = Identifier.ascending("message")
 
-    const removeOptimisticMessage = () => {
-      sync().session.optimistic.remove({
-        directory: sessionDirectory,
-        sessionID: session.id,
-        messageID,
-      })
+    /** The words are back in the box, with their comments: nothing went out. */
+    const restoreMessage = () => {
+      restoreInput()
+      restoreCommentItems(submission.target(), commentItems)
     }
 
     for (const item of commentItems) submission.target().context.remove(item.key)
@@ -2270,30 +2306,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         sync().set("session_status", session.id, { type: "busy" })
       }
 
-      const controller = new AbortController()
-      const cleanup = () => {
-        if (sessionDirectory === projectDirectory) {
-          sync().set("session_status", session.id, { type: "idle" })
-        }
-        removeOptimisticMessage()
-        restoreInput()
-        restoreCommentItems(submission.target(), commentItems)
-      }
+      pending.add(pendingKey(session.id))
 
-      pending.set(pendingKey(session.id), { abort: controller, cleanup })
-
-      const abortWait = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
-        if (controller.signal.aborted) {
-          resolve({ status: "failed", message: "aborted" })
-          return
-        }
-        controller.signal.addEventListener(
-          "abort",
-          () => {
-            resolve({ status: "failed", message: "aborted" })
-          },
-          { once: true },
-        )
+      const stopWait = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
+        const stopped = () => resolve({ status: "failed", message: "aborted" })
+        if (stop.aborted) return stopped()
+        stop.addEventListener("abort", stopped, { once: true })
       })
 
       const timeoutMs = 5 * 60 * 1000
@@ -2307,21 +2325,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         }, timeoutMs)
       })
 
-      const result = await Promise.race([
-        WorktreeState.wait(sdk().scope, sessionDirectory),
-        abortWait,
-        timeout,
-      ]).finally(() => {
-        if (timer.id === undefined) return
-        clearTimeout(timer.id)
-      })
+      const result = await Promise.race([WorktreeState.wait(sdk().scope, sessionDirectory), stopWait, timeout]).finally(
+        () => {
+          if (timer.id === undefined) return
+          clearTimeout(timer.id)
+        },
+      )
       pending.delete(pendingKey(session.id))
-      if (controller.signal.aborted) return false
+      if (stop.aborted) return false
       if (result.status === "failed") throw new Error(result.message)
       // The worktree can take minutes.
-      if (await allowed()) return true
-      cleanup()
-      return false
+      return allowed()
     }
 
     const sending = sendFollowupDraft({
@@ -2334,8 +2348,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       messageID,
       optimisticBusy: sessionDirectory === projectDirectory && !steering,
       before: waitForWorktree,
+      stop,
     }).then(
       (sent) => {
+        if (!sent) restoreMessage()
+        if (!sent && stop.aborted) dropped(own)
         // A steer joins the run at its next step boundary, which a foreground subagent holds until it finishes its own
         // step (5.I.1).
         if (!sent || !hold) return sent
@@ -2350,9 +2367,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       },
       (err) => {
         pending.delete(pendingKey(session.id))
-        if (sessionDirectory === projectDirectory && !steering) {
-          sync().set("session_status", session.id, { type: "idle" })
-        }
         const refused = zdrRefusal(err)
         if (err instanceof ComputerSendGate.Refusal) refuseComputer(err)
         // Zero data retention refused it before anything was saved or sent.
@@ -2363,9 +2377,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             title: language.t("prompt.toast.promptSendFailed.title"),
             description: errorMessage(err),
           })
-        removeOptimisticMessage()
-        restoreInput()
-        restoreCommentItems(submission.target(), commentItems)
+        restoreMessage()
         return false
       },
     )
