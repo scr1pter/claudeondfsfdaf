@@ -99,6 +99,9 @@ class FakeContents {
     return 1
   }
   focus() {}
+  isFocused() {
+    return false
+  }
   close() {}
   selectAll() {
     this.edits.push("selectAll")

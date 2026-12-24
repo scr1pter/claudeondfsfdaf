@@ -104,6 +104,21 @@ export function SettingsShell(props: { rest: string }) {
     }),
   )
 
+  // A button that opens another page goes with its own page: the keyboard goes on in the new one.
+  createEffect(
+    on(
+      page,
+      () => {
+        const frame = requestAnimationFrame(() => {
+          if (document.activeElement && document.activeElement !== document.body) return
+          content()?.focus({ preventScroll: true })
+        })
+        onCleanup(() => cancelAnimationFrame(frame))
+      },
+      { defer: true },
+    ),
+  )
+
   return (
     <section
       data-vxs-settings="root"

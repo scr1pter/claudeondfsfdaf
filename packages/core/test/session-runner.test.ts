@@ -65,7 +65,7 @@ import { ReferenceGuidance } from "@vectordevai/core/reference/guidance"
 import { ModelV2 } from "@vectordevai/core/model"
 import { Location } from "@vectordevai/core/location"
 import { ProviderV2 } from "@vectordevai/core/provider"
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream, Tracer } from "effect"
 import { asc, eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
 
@@ -1032,6 +1032,58 @@ describe("SessionRunnerLLM", () => {
       expect(yield* PlanHold.refusal(db, sessionID)).toBeUndefined()
       yield* session.resume(sessionID)
       expect(requests).toHaveLength(1)
+    }),
+  )
+
+  // It is asked before every turn, and the parts of a message hold its files and images.
+  it.effect("reads no message's parts for a conversation that never went to the plan agent", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const { db } = yield* Database.Service
+      yield* Effect.forEach(["msg_1", "msg_2"], (id, created) =>
+        Effect.gen(function* () {
+          yield* db
+            .insert(MessageTable)
+            .values({
+              id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              time_created: created,
+              data: {
+                role: "user",
+                agent: "build",
+                time: { created },
+                model: { providerID: "p", modelID: "m" },
+              } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+          yield* db
+            .insert(PartTable)
+            .values({
+              id: SessionV1.PartID.make(`prt_${id}`),
+              message_id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              data: { type: "file", mime: "image/png", url: `data:image/png;base64,${"A".repeat(1000)}` } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+        }),
+      )
+      const queries: string[] = []
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options)
+          const attribute = span.attribute.bind(span)
+          span.attribute = (key, value) => {
+            if (key === "db.query.text") queries.push(String(value))
+            attribute(key, value)
+          }
+          return span
+        },
+      })
+      expect(yield* PlanHold.refusal(db, sessionID).pipe(Effect.withTracer(tracer))).toBeUndefined()
+      expect(queries.length).toBeGreaterThan(0)
+      expect(queries.filter((query) => query.includes('from "part"'))).toEqual([])
     }),
   )
 

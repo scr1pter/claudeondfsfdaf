@@ -93,8 +93,9 @@ export const controls = [
   { problem: "extra", role: "link", name: "CI · build", reason: "Opens the run on GitHub, as it does today." },
   { problem: "extra", role: "link", name: "CI · test", reason: "Opens the run on GitHub, as it does today." },
   {
-    problem: "different",
-    name: "Not reviewed",
+    problem: "missing",
+    role: "button",
+    name: "Not reviewed Branch scope-evidence vs main Codium Auto nothing was sent Automation “Nightly branch review” · Vector Local was on, so cloud models were refused 15h ago",
     reason: "A run that sent nothing and names no pull request or changes has nothing to open, so it is a plain row.",
   },
   ...["running", "estimate"].map((state) => ({
@@ -103,7 +104,15 @@ export const controls = [
     state: `state=${state}`,
     reason: "Signing out ends the review that is under way, so today's app turns it off too.",
   })),
-  ...["#2184", "#2179", "Your changes"].map((name) => ({
+  ...[
+    "Blocking Pull request #2184 a1c4e02 Codium Auto Vector Codium Codium 2m 04s 1 blocking 1 concern 2 nits Vectorscope · Review again: 1 fixed · 1 still open · 3 new 4m ago",
+    "Clean Your changes 3 files coder-large your model server gpu-box your network no charge (local model) 3m 40s no findings vector review --uncommitted, in the terminal 52m ago",
+    "Findings Pull request #2184 9f8e7d6 Codium Auto Vector Codium Codium 1m 52s 1 concern 1 nit Vectorscope 2h ago",
+    "Clean Pull request #2179 51d0b7a Codium Auto Vector Codium Codium 1m 10s no findings Vectorscope yesterday",
+    "Incomplete Your changes 2 files coder-small this computer local no charge (local model) 10m 00s 1 nit /vectorscope in “Recheck keyboard focus across menu reads” · Stopped at the 10-minute time limit; 1 file not reviewed yesterday",
+    "Open pull request #2184",
+    "Open pull request #2179",
+  ].map((name) => ({
     problem: "different",
     name,
     state: "state=running",

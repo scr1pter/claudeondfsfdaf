@@ -11,6 +11,7 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     updateMcpLocal: () => Effect.void,
     removeMcpLocal: () => Effect.void,
     storedMcp: () => Effect.succeed({}),
+    ownMcp: () => Effect.succeed({}),
     invalidate: () => Effect.void,
     directories: () => Effect.succeed([]),
     loaded: () => Effect.succeed({ files: [], directories: [] }),

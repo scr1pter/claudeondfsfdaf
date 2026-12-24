@@ -129,6 +129,13 @@ const cardMessages = [
         text: "I asked VectorScope to review the login changes.",
       },
       {
+        id: "prt_card_html",
+        sessionID: ROOT.id,
+        messageID: "msg_card",
+        type: "text",
+        text: '<form><button>Press this</button></form><a href="https://example.test/" style="position:fixed;inset:0">x</a>',
+      },
+      {
         id: "prt_card_tool",
         sessionID: ROOT.id,
         messageID: "msg_card",

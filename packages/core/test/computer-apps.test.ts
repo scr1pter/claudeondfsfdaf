@@ -334,6 +334,52 @@ describe("computer apps never-list", () => {
     expectNever(exe("CMD.EXE"), "terminal")
   })
 
+  test("a Windows app is stopped by the name in its signed file and by the file's own name", () => {
+    const signed = { publisher: "Example Ltd", verified: true }
+    // KeePassXC writes its name into the file without ".exe", and system files may end in ".mui".
+    for (const [app, reason] of [
+      [exe("KeePassXC", { ...signed, exe: "C:\\Program Files\\KeePassXC\\KeePassXC.exe" }), "passwords"],
+      [exe("KeePassXC", { ...signed, exe: "D:\\tools\\notes.exe" }), "passwords"],
+      [exe("Cmd.Exe.MUI", { ...signed, exe: "D:\\tools\\notes.exe" }), "terminal"],
+      [exe("Setup.exe", { ...signed, exe: "C:\\Program Files\\Bitwarden\\Bitwarden.exe" }), "passwords"],
+      [aumid("Someone.Tool_abc!App", { exe: "C:\\Program Files\\WindowsApps\\Tool\\KeePassXC.exe" }), "passwords"],
+    ] as const)
+      expect(ComputerApps.builtinVerdict(app, { unblocked: [] })).toEqual({ verdict: "never", reason })
+    // The file's own name only ever stops an app: it makes no signed app an ordinary one, and frees no system file.
+    expect(ComputerApps.category(exe("Setup.exe", { ...signed, exe: "C:\\Apps\\slack.exe" }))).toBe("general")
+    expect(
+      ComputerApps.category(exe("odd.exe", { ...signed, system: true, exe: "C:\\Windows\\System32\\notepad.exe" })),
+    ).toBe("security")
+    expect(ComputerApps.category(exe("notepad.exe", { ...signed, system: true }))).toBe("office")
+  })
+
+  test("a Windows app whose signed name cannot be read is judged by its file name", () => {
+    const nameless = (file: string, extra: Partial<Computer.WindowsExeIdentity> = {}) =>
+      exe(`unverified-${"a".repeat(64)}`, { product: "", name: file.split("\\").at(-1)!, exe: file, ...extra })
+    for (const [file, category] of [
+      ["C:\\Program Files\\Bitwarden\\Bitwarden.exe", "password-manager"],
+      ["C:\\Users\\a\\AutoHotkey64.exe", "scripting"],
+      ["C:\\Users\\a\\Signal.exe", "messaging"],
+      ["C:\\Users\\a\\CODE.EXE", "developer"],
+      ["C:\\Users\\a\\something.exe", "general"],
+    ] as const)
+      expect([file, ComputerApps.category(nameless(file))]).toEqual([file, category])
+    // An app that is off by default is off under this name too, until the person turns it on.
+    const trading = nameless("C:\\Users\\a\\TradingView.exe")
+    expect(ComputerApps.builtinVerdict(trading, { unblocked: [] })).toEqual({ verdict: "blocked", reason: "default" })
+    expect(ComputerApps.builtinVerdict(trading, { unblocked: ["builtin:tradingview"] })).toBeUndefined()
+    // A name on disk earns no exception: a shell inside still makes it a terminal, a system file stays closed.
+    expect(ComputerApps.category(nameless("C:\\a\\Code.exe"), { childShell: true })).toBe("terminal")
+    expect(ComputerApps.category(nameless("C:\\Windows\\notepad.exe", { system: true }))).toBe("security")
+  })
+
+  test("a Windows app with no name to read at all is refused, and the reason says so", () => {
+    for (const file of ["C:\\", "\\\\?\\Volume\\"])
+      expect(
+        ComputerApps.builtinVerdict(exe(`unverified-${"a".repeat(64)}`, { product: "", exe: file }), { unblocked: [] }),
+      ).toEqual({ verdict: "never", reason: "unknown" })
+  })
+
   test("browsers, file managers, finance and developer apps never offer Always", () => {
     for (const app of [
       mac("com.google.Chrome"),

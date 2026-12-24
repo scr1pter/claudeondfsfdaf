@@ -9,6 +9,7 @@ import {
   ROLES,
   configRoles,
   enginePlace,
+  outOfReach,
   refusal,
   roleModels,
   rolesPatch,
@@ -167,10 +168,7 @@ export function useLocalReach(props: { status: LocalStatus; reader: LocalStatusR
   const policy = () => props.status.policy
   const pin = () => policy().pins?.[LocalPolicy.origin(props.origin) ?? props.origin]
   const many = () => LocalPolicy.matchesMany(props.origin)
-  const kept = () =>
-    policy().enabled &&
-    policy().web === "none" &&
-    LocalPolicy.hostClass(URL.canParse(props.origin) ? new URL(props.origin).hostname : props.origin) === "internet"
+  const kept = () => outOfReach(policy(), props.origin)
   // Compared by value: a change elsewhere on the page does not ask every server again, another engine or pin does.
   const question = createMemo(
     () => {

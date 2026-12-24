@@ -1,5 +1,5 @@
 import { makeEventListener } from "@solid-primitives/event-listener"
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js"
 import { Portal } from "solid-js/web"
 import { Icon } from "@vectordevai/ui/icon"
 import { PreviewReport } from "@vectordevai/core/preview-report"
@@ -24,6 +24,10 @@ type PreviewInspectProps = {
   url: string
   /** The place in Preview's toolbar for the two buttons. */
   tools?: HTMLElement
+  /** The new design's own picture for the button. */
+  icon?: () => JSX.Element
+  /** The chat to send to where the message the user sees is in another copy of the app. */
+  chat?: () => { attach(part: ReturnType<typeof previewAttachment>): void; focus(): void } | undefined
 }
 
 /**
@@ -56,9 +60,17 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
   const state = { message: prompt.capture(), fromButton: false }
 
   const attach = (part: ReturnType<typeof previewAttachment>, message = prompt.capture()) => {
+    const other = props.chat?.()
+    if (other) return other.attach(part)
     message.set([...message.current(), part], message.cursor())
     // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
     command.trigger("prompt.mode.normal")
+  }
+
+  const write = () => {
+    const other = props.chat?.()
+    if (other) return other.focus()
+    command.trigger("input.focus")
   }
 
   const stop = () => void props.api.previewInspect({ contextId: props.contextId, command: "stopPick" })
@@ -91,7 +103,7 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
     if (picking() === "off") return
     setPicking("off")
     setTarget(undefined)
-    if (reason === "picked") return command.trigger("input.focus")
+    if (reason === "picked") return write()
     // The strip took the button's focus. A keyboard that has gone elsewhere since, such as to the message, stays there.
     const focused = document.activeElement
     if (state.fromButton && (!focused || focused === document.body || props.tools?.contains(focused)))
@@ -272,7 +284,7 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
               class={`${BUTTON} grid size-7 place-items-center`}
               onClick={() => toggle(true)}
             >
-              <PickIcon />
+              {props.icon?.() ?? <PickIcon />}
             </button>
           </Portal>
         )}
@@ -347,7 +359,7 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
             void send(issues()).then((done) => {
               if (!done) return
               setOpen(false)
-              command.trigger("input.focus")
+              write()
             })
           }
           onClear={() => void props.api.previewInspect({ contextId: props.contextId, command: "clearIssues" })}

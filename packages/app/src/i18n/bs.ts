@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Predloženo",
   "command.category.view": "Prikaz",
@@ -435,8 +436,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Samo glavni worktree se prikazuje u bočnoj traci",
 
   "toast.permissions.autoaccept.on.title": "Automatsko prihvatanje dozvola",
-  "toast.permissions.autoaccept.on.description":
-    "Zahtjevi za dozvole se automatski odobravaju. Promjene Vector Cloud računa, osjetljive radnje u pregledniku, korištenje računara i ponovljeni pozivi alata i dalje traže dozvolu.",
+  "toast.permissions.autoaccept.on.description": `Zahtjevi za dozvole se automatski odobravaju. Promjene Vector Cloud računa, osjetljive radnje u pregledniku, ${Hands.NAME} i ponovljeni pozivi alata i dalje traže dozvolu.`,
   "toast.permissions.autoaccept.off.title": "Zaustavljeno automatsko prihvatanje dozvola",
   "toast.permissions.autoaccept.off.description": "Zahtjevi za dozvole će zahtijevati odobrenje",
   "toast.permissions.mode.failed.title": "Vector nije mogao promijeniti način rada",

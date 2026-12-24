@@ -152,6 +152,19 @@ test("resolves directory autocomplete from the current browser root", async () =
   expect(directories).toEqual(["/repo", "/repo/src"])
 })
 
+test("an answer that is not a list finds nothing instead of failing", async () => {
+  const sdk = {
+    client: {
+      find: { files: () => Promise.resolve({ data: {} }) },
+      file: { list: () => Promise.resolve({ data: {} }) },
+    },
+  } as unknown as Parameters<typeof createDirectorySearch>[0]["sdk"]
+  const search = createDirectorySearch({ sdk, home: () => "/home/luke", base: () => "/repo" })
+
+  expect(await search("components")).toEqual([])
+  expect(await search("/repo/src")).toEqual([])
+})
+
 test("identifies the next directory level to preload", () => {
   expect(
     preloadTreeDirectories("src/", [
