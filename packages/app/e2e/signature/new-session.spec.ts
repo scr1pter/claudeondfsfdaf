@@ -4,7 +4,7 @@
 // terminal, a small window and a long project name.
 // Run: bunx playwright test e2e/signature/new-session.spec.ts (CI only).
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import base, { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { HOME, LONG, type NewSessionOptions } from "../tools/signature-scenarios/new-session"
 import { seedSignature } from "./flag"
@@ -757,6 +757,20 @@ for (const noResearch of [false, true])
     expect(sent.prompts).toEqual([])
   })
 
+test("the speed picked for a new session holds for its second message too", async ({ page }) => {
+  const sent = await open(page)
+  await page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="speed"]').click()
+  await page.getByRole("menuitemradio", { name: /^Fast/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("Where is the release script?")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(JSON.parse(sent.prompts[0]!.body).executionMode).toBe("fast")
+  await expect(page).toHaveURL(/ses_new/)
+  await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  await expect(page.locator('[data-component="vxs-chip"][data-chip="speed"]')).toHaveText(/Fast/)
+})
+
 test("Enter sends the first message and the draft becomes the session", async ({ page }) => {
   const sent = await open(page)
   await page.keyboard.press("Enter")
@@ -930,6 +944,30 @@ test("the first run shows the card, and every button in it leads somewhere", asy
   await expect(editor(page)).toBeVisible()
 })
 
+for (const [name, reason] of [
+  ["Vector Local", "off-in-local"],
+  ["zero data retention", "not-zdr"],
+]) {
+  test(`with every connected model kept off by ${name}, the model chip and Send open the picker`, async ({ page }) => {
+    const unavailable = [{ id: "anthropic", reason, message: "anthropic: off" }]
+    const answer = {
+      json: { all: [], connected: [], default: {}, unavailable },
+      headers: { "access-control-allow-origin": "*" },
+    }
+    await open(page, {}, { before: () => page.route(/\/provider(?:\?|$)/, (route) => route.fulfill(answer)) })
+    const models = page.getByRole("dialog", { name: "Choose model", exact: true })
+    await chip(page, "model").click()
+    await expect(models).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(models).toHaveCount(0)
+    await editor(page).click()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(models).toBeVisible()
+    await expect(editor(page)).toHaveText("Explain the release script")
+  })
+}
+
 test("a sign-in that fails in the browser says why; an account without models leads to a key", async ({ page }) => {
   await page.addInitScript(() => {
     const listeners = new Set<(status: unknown) => void>()
@@ -1053,6 +1091,80 @@ test("the branch menu switches the branch or starts in a new worktree", async ({
   await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
   await expect.poll(() => switched).toEqual(["scope-evidence"])
   await expect(toast(page).filter({ hasText: "scope-evidence" })).toBeVisible()
+})
+
+test("a new worktree from a draft in another worktree: its list, its switch and its start are that worktree's", async ({
+  page,
+}) => {
+  const opened = `${HOME}/trees/one`
+  const draft = { type: "draft", draftID: "in-a-worktree", server: "http://127.0.0.1:4096", directory: opened }
+  const headers = { "access-control-allow-origin": "*" }
+  const branch = { name: "release-notes" }
+  const switched: string[] = []
+  const made: string[] = []
+  const folder = async (route: Route) =>
+    new URL(route.request().url()).searchParams.get("directory") ??
+    decodeURIComponent((await route.request().headerValue("x-vector-directory")) ?? "")
+  /** Answers a read about the opened worktree; the scenario answers for the repository's own folder. */
+  const inWorktree = (path: RegExp, answer: () => unknown) =>
+    page.route(path, async (route) =>
+      route.request().method() === "GET" && (await folder(route)) === opened
+        ? route.fulfill({ json: answer(), headers })
+        : route.fallback(),
+    )
+  const project = {
+    id: "proj_vector",
+    worktree: `${HOME}/vector`,
+    vcs: "git",
+    time: { created: 1, updated: 1 },
+    sandboxes: [opened],
+  }
+  await open(
+    page,
+    {},
+    {
+      path: `/new-session?draftId=${draft.draftID}`,
+      storage: { "vector.window.browser.dat:tabs": JSON.stringify([draft]) },
+      before: async () => {
+        await inWorktree(/\/project\/current(?:\?|$)/, () => project)
+        await page.route(/\/project(?:\?|$)/, (route) =>
+          route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+            ? route.fulfill({ json: [project], headers })
+            : route.fallback(),
+        )
+        await inWorktree(/\/vcs(?:\?|$)/, () => ({ branch: branch.name, default_branch: "main" }))
+        await inWorktree(/\/vcs\/branches(?:\?|$)/, () => ({
+          branches: ["main", "scope-evidence", "release-notes"].map((name) => ({
+            name,
+            current: name === branch.name,
+          })),
+        }))
+        await page.route(/\/vcs\/switch(?:\?|$)/, async (route) => {
+          if (route.request().method() !== "POST") return route.fallback()
+          switched.push(await folder(route))
+          return route.fulfill({ json: { branch: route.request().postDataJSON().branch }, headers })
+        })
+        await page.route(/\/experimental\/worktree(?:\?|$)/, async (route) => {
+          if (route.request().method() !== "POST") return route.fallback()
+          made.push(await folder(route))
+          return route.fulfill({ json: { name: "two", branch: "two", directory: `${HOME}/trees/two` }, headers })
+        })
+      },
+    },
+  )
+  await expect(chip(page, "branch")).toHaveText("release-notes")
+  await chip(page, "branch").click()
+  const menu = page.getByRole("menu")
+  await menu.getByRole("menuitemradio", { name: "New worktree…" }).click()
+  await expect(chip(page, "branch")).toHaveText("New worktree")
+  await chip(page, "branch").click()
+  await expect(menu.getByRole("menuitemradio", { name: "release-notes" })).toHaveAttribute("aria-checked", "true")
+  await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
+  await expect.poll(() => switched).toEqual([opened])
+  await editor(page).click()
+  await page.keyboard.type("Rename the sync helpers")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => made).toEqual([opened])
 })
 
 test("a message waits for the branch that is being switched to, and stays when the switch fails", async ({ page }) => {

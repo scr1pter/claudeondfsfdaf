@@ -331,6 +331,45 @@ test("flag on: the stop menu takes the keyboard, Escape hands focus back and a p
   await expect(menu).toHaveCount(0)
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: Escape for a word being composed, or held on from a list, stops no turn`, async ({
+    page,
+  }) => {
+    const setup = scenario({ status: "busy" })
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const stops: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/abort")) stops.push(request.url())
+    })
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    await expect(page.locator('[data-action="prompt-submit"]').first()).toHaveAccessibleName("Stop")
+    await editor.click()
+    const session = await page.context().newCDPSession(page)
+    await session.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+    await expect(editor).toHaveText("にほ")
+    await page.keyboard.press("Escape")
+    await session.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 })
+    await expect(editor).toHaveText("")
+
+    await page.keyboard.type("/")
+    const list = page.getByText("/compact", { exact: true }).first()
+    await expect(list).toBeVisible()
+    await page.keyboard.down("Escape")
+    await expect(list).toHaveCount(0)
+    await page.keyboard.down("Escape")
+    await page.keyboard.up("Escape")
+    await page.keyboard.press("Backspace")
+    await expect(editor).toHaveText("")
+    expect(stops).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect.poll(() => stops.length).toBe(1)
+  })
+
 test("flag on: the work line says how long, which model, how many tasks and the running task's step", async ({
   page,
 }) => {
@@ -614,6 +653,37 @@ for (const on of [true, false])
   })
 
 for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: Enter sends a message with an address, a path or a name no list knows`, async ({
+    page,
+  }) => {
+    const setup = searchScenario()
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/prompt_async")) sent.push(request.postData() ?? "")
+    })
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    // The search finds a file whatever is asked, so a list that opened in the address would put it there.
+    await editor.click()
+    for (const text of ["clone git@model-evidence.ts", "/usr/local/bin", "see @zzzz"]) {
+      await page.keyboard.type(text)
+      if (text !== "clone git@model-evidence.ts")
+        await expect(
+          page.getByText(/^No (results|commands match|matching results|matching commands)$/).first(),
+        ).toBeVisible()
+      await page.keyboard.press("Enter")
+      await expect.poll(() => sent.at(-1) ?? "").toContain(JSON.stringify(text).slice(1, -1))
+      await expect(editor).toHaveText("")
+    }
+    expect(sent).toHaveLength(3)
+  })
+
+for (const on of [true, false])
   test(`flag ${on ? "on" : "off"}: words typed after a press on a file's name in the message are kept`, async ({
     page,
   }) => {
@@ -720,6 +790,31 @@ test("flag on: a click on a file in the text puts the letters typed next beside 
   await expect(chip).toHaveText(file)
 })
 
+test("flag on: after Stop the dictation pill says that it is transcribing, and stands still", async ({ page }) => {
+  await open(page)
+  // The desktop's own recorder with a silent microphone. Its question about the speech model is never answered.
+  await page.evaluate(() => {
+    MediaDevices.prototype.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
+    Object.assign(window, { api: { vectorLocal: { status: () => new Promise(() => {}) } } })
+  })
+  const box = page.locator('[data-vxs-composer="box"]')
+  await box.getByRole("button", { name: "Dictate prompt" }).click()
+  const recording = box.getByRole("group", { name: /^Dictating, 0:0[1-9]$/ })
+  await expect(recording).toBeVisible()
+  await expect(recording.getByRole("status")).toHaveText("")
+  await recording.getByRole("button", { name: "Stop dictation" }).click()
+  const pill = box.getByRole("group", { name: "Transcribing", exact: true })
+  await expect(pill).toBeVisible()
+  await expect(pill.getByRole("status")).toHaveText("Transcribing")
+  await expect(pill).toHaveText("Transcribing")
+  await expect(pill.getByRole("button", { name: "Stop dictation" })).toBeDisabled()
+  const looks = await pill.evaluate((el) => ({
+    height: (el as HTMLElement).offsetHeight,
+    wave: getComputedStyle(el.querySelector('[data-slot="wave"] > span')!).animationName,
+  }))
+  expect(looks).toEqual({ height: 28, wave: "none" })
+})
+
 test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
   await open(page, {}, searchScenario())
   const editor = page.locator('[data-component="prompt-input"]')
@@ -789,8 +884,12 @@ test("flag on: a comment's chip opens its file by keyboard, and Remove stays bes
   await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
   await page.keyboard.press("Enter")
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
-  await chip.getByRole("button", { name: "Remove" }).click()
+  await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
+  await page.keyboard.press("Tab")
+  await expect(chip.getByRole("button", { name: "Remove" })).toBeFocused()
+  await page.keyboard.press("Enter")
   await expect(chip).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
 })
 
 test("flag on: Deep research puts its Depth and Sources chips in the box, each a menu", async ({ page }) => {

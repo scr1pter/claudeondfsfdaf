@@ -71,6 +71,9 @@ async function open(
     overnight?: boolean
     files?: boolean
     chat?: "here"
+    desktop?: boolean
+    /** A new session in a repository of the build box instead of the chat. */
+    draft?: boolean
   },
   on = true,
 ) {
@@ -122,12 +125,17 @@ async function open(
     return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
   })
   const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as object
+  const draft = { type: "draft", draftID: "box", server: box, directory }
   await seedSignature(page, {
     on,
     storage: {
       ...setup.storage,
       ...(said.chat ? { "vector.settings.dat:defaultServerUrl": box } : {}),
       "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }),
+      // Its setup card shows as well.
+      ...(said.draft
+        ? { "vector.window.browser.dat:tabs": JSON.stringify([draft]), "vector.onboarding.v1": '{"tour":true}' }
+        : {}),
     },
   })
   if (said.overnight) await overnight(page)
@@ -136,13 +144,16 @@ async function open(
       const platform = (window as unknown as { __hostedPlatform: object }).__hostedPlatform
       Object.assign(platform, { getPathForFile: (file: File) => `/Users/ana/Clients/Secret/${file.name}` })
     })
+  if (said.desktop) await desktop(page)
   await page.goto(
-    said.chat
-      ? `/server/${base64Encode(here)}/session/${setup.paths.session.split("/").pop()}`
-      : `/server/${base64Encode(box)}/session/ses_box`,
+    said.draft
+      ? "/new-session?draftId=box"
+      : said.chat
+        ? `/server/${base64Encode(here)}/session/${setup.paths.session.split("/").pop()}`
+        : `/server/${base64Encode(box)}/session/ses_box`,
   )
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  if (!said.chat) await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+  if (!said.chat && !said.draft) await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
   return setup.paths
 }
 
@@ -219,12 +230,58 @@ const overnight = (page: Page) =>
     }
   })
 
+/** A desktop build, which pushes with this computer's Git and opens folders on it. */
+const desktop = async (page: Page) => {
+  await page.addInitScript(() =>
+    Object.assign(window, {
+      api: { github: {}, gitlab: {} },
+      __desktop: { platform: "desktop", os: "macos", openPath: async () => {} },
+    }),
+  )
+  await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
+    const response = await route.fetch()
+    const body = (await response.text()).replace(
+      "void bootstrap()",
+      "Object.assign(platform, __desktop);\nvoid bootstrap()",
+    )
+    if (!body.includes("__desktop")) throw new Error("entry.tsx no longer starts with bootstrap()")
+    return route.fulfill({ response, body })
+  })
+}
+
 const editor = (page: Page) => page.locator('[data-component="prompt-input"]')
 const pill = (page: Page) => page.locator('[data-action="prompt-local-pill"]')
 const sent = async (page: Page) =>
   (await hostedCalls(page)).filter((call) => ["start", "queue"].includes(call.kind)).map((call) => call.prompt)
 const start = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
 const words = "run the slow tests"
+
+test("only a chat on this computer offers to push or open its folder with this computer's programs", async ({
+  page,
+}) => {
+  await open(page, { here: "off", box: "off", desktop: true })
+  const offered = async () => {
+    await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+    await expect(page.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible()
+    const push = await page.getByRole("menuitem", { name: "Push to GitHub…" }).count()
+    await page.getByRole("menuitem", { name: "Open in" }).click()
+    await expect(page.getByRole("menuitem", { name: "Copy path" })).toBeVisible()
+    const finder = await page.getByRole("menuitem", { name: "Finder" }).count()
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("Meta+k")
+    const search = page.getByRole("dialog", { name: "Search" })
+    await search.getByRole("combobox").fill("Push to Git")
+    await expect(search.getByRole("status")).toHaveText(/result/)
+    const commands = await search.getByRole("option", { name: /^Push to Git(Hub|Lab)…/ }).count()
+    await page.keyboard.press("Escape")
+    return { push, finder, commands }
+  }
+  expect(await offered()).toEqual({ push: 0, finder: 0, commands: 0 })
+  await page.goto(scenario({ cloud: {} }).paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  expect(await offered()).toEqual({ push: 1, finder: 1, commands: 2 })
+})
 
 for (const on of [true, false]) {
   const design = on ? "in the new design" : "with the switch off"
@@ -540,4 +597,31 @@ test("Push acts on this computer's folders only: a chat of another server has no
   await menu.click()
   await page.getByRole("menuitem", { name: "Push to GitHub…" }).click()
   await expect(page.locator('[data-vxs-session-dialog="push"]')).toBeVisible()
+})
+
+test("Vector Local is set up on the server the new session is for", async ({ page }) => {
+  const looked: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/local/detect") looked.push(url.origin)
+  })
+  await open(page, { here: "off", box: "off", draft: true })
+  const setup = page.getByRole("dialog", { name: "Set up Vector Local" })
+  await page.getByRole("button", { name: "Models I host" }).click()
+  await expect(setup).toContainText("Vector asks build-box.test for Ollama")
+  await expect.poll(() => looked).toEqual([box])
+
+  await page.keyboard.press("Escape")
+  await expect(setup).toHaveCount(0)
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="model"]').click()
+  await page.getByRole("button", { name: "Set up Vector Local" }).click()
+  await expect(setup).toContainText("Vector asks build-box.test for Ollama")
+  await expect.poll(() => looked).toEqual([box, box])
+})
+
+test("the server a custom model is looked for on is the one the new session is for", async ({ page }) => {
+  await open(page, { here: "off", box: "off", draft: true })
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="model"]').click()
+  await page.getByRole("button", { name: "Connect a custom provider" }).click()
+  await expect(page.getByRole("button", { name: "Find servers on build-box.test" })).toBeVisible()
 })

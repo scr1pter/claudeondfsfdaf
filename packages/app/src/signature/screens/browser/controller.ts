@@ -25,6 +25,7 @@ import { usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { useSettleMode } from "@/context/settle-mode"
 import { useSync } from "@/context/sync"
 import {
   browserAgentApi,
@@ -95,6 +96,7 @@ export function createBrowserController(input: {
   const sdk = useSDK()
   const sync = useSync()
   const permission = usePermission()
+  const settle = useSettleMode()
   const prompt = usePrompt()
   const location = useLocation()
   const dialog = useDialog()
@@ -484,10 +486,13 @@ export function createBrowserController(input: {
     if (sessionID && !handoff() && !(await permission.settle(sessionID, sdk().directory))) return setGiving(false)
     const question = handoff()
     const user = turn().user
+    const client = sdk().client
+    // An answer goes to a run that has its mode; without a question a new one starts.
+    if (!question && sessionID && user && !(await settle(sessionID))) return setGiving(false)
     const answer = question
-      ? sdk().client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
+      ? client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
       : sessionID && user
-        ? sdk().client.session.promptAsync({
+        ? client.session.promptAsync({
             sessionID,
             agent: user.agent,
             model: { providerID: user.model.providerID, modelID: user.model.modelID },

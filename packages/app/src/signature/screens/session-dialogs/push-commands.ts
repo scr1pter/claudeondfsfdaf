@@ -1,5 +1,6 @@
 // Push to GitHub… and Push to GitLab… in the ⌘K palette, for the open session. The menu has the board's GitHub row;
-// GitLab, which no board draws a row for, is here, and only in the desktop app, which does the pushing.
+// GitLab, which no board draws a row for, is here, and only in the desktop app, which does the pushing, and for a
+// session on this computer.
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"

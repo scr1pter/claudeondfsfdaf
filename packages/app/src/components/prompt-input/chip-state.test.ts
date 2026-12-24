@@ -8,6 +8,7 @@ import {
   composerModeTarget,
   createComposerMode,
   createEffort,
+  createSpeed,
   draftBlank,
   effortFill,
   effortIndex,
@@ -187,6 +188,28 @@ describe("speed", () => {
     const base = { sessionID: undefined, messages: [], remembered: undefined }
     expect(chosenSpeed({ ...base, picked: "fast", hosted: true })).toBe("normal")
     expect(chosenSpeed({ ...base, picked: "fast", hosted: false })).toBe("fast")
+  })
+
+  test("the pick for a new session holds in the session its first message makes, until another pick", () => {
+    const open = (sessionID?: string) =>
+      createSpeed({
+        sessionID: () => sessionID,
+        directory: () => "/repo",
+        hosted: () => false,
+        research: () => true,
+        messages: () => [],
+        shell: () => false,
+        storage: () => undefined,
+      })
+    const draft = open()
+    draft.set("quick")
+    draft.begin("ses_first")
+    // The session's page has a composer of its own.
+    expect(open("ses_first").value()).toBe("quick")
+    expect(open("ses_other").value()).toBe("normal")
+    expect(open().value()).toBe("normal")
+    open("ses_first").set("normal")
+    expect(open("ses_first").value()).toBe("normal")
   })
 })
 

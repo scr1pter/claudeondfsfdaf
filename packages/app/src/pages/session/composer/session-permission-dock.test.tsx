@@ -5,6 +5,7 @@ import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/s
 import { Hands } from "@vectordevai/schema/hands"
 import { dict } from "../../../i18n/en"
 import type { SessionPermissionDock } from "./session-permission-dock"
+import type { SessionQuestionDock } from "./session-question-dock"
 import type { createSessionComposerController } from "./session-composer-state"
 
 // Bun does not run Vite's Solid JSX transform. Compile these real UI components with the same installed
@@ -30,6 +31,8 @@ const t = (key: string, params?: Record<string, string | number | boolean>) =>
 mock.module("@/context/language", () => ({ useLanguage: () => ({ t }) }))
 
 let Dock: typeof SessionPermissionDock
+let QuestionDock: typeof SessionQuestionDock
+let query: typeof import("@tanstack/solid-query")
 let createController: typeof createSessionComposerController
 let contexts: ReturnType<typeof controllerContexts>
 const cleanups: (() => void)[] = []
@@ -39,7 +42,7 @@ beforeAll(async () => {
     name: "permission dock Solid DOM fixture",
     setup(build) {
       build.onLoad(
-        { filter: /(?:session-permission-dock|dock-prompt|dock-surface|button|icon)\.tsx$/ },
+        { filter: /(?:session-permission-dock|session-question-dock|dock-prompt|dock-surface|button|icon)\.tsx$/ },
         async (args) => ({
           contents:
             babel.transformSync(await Bun.file(args.path).text(), {
@@ -57,6 +60,7 @@ beforeAll(async () => {
   })
   mock.module("@solidjs/router", () => ({ useParams: () => ({ id: "session" }) }))
   mock.module("@/context/sdk", () => ({ useSDK: () => () => contexts.sdk }))
+  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({ scope: "server" }) }))
   mock.module("@/context/sync", () => ({ useSync: () => () => contexts.sync }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => contexts.server }))
   mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
@@ -64,6 +68,8 @@ beforeAll(async () => {
   // The dock takes a workflow's plan from today's dialog file, which also opens the new design's dialog.
   mock.module("@/signature/screens/workflows/dialogs/workflow", () => ({ WorkflowDialog: () => null }))
   Dock = (await import("./session-permission-dock")).SessionPermissionDock
+  QuestionDock = (await import("./session-question-dock")).SessionQuestionDock
+  query = await import("@tanstack/solid-query")
   createController = (await import("./session-composer-state")).createSessionComposerController
 })
 
@@ -594,5 +600,49 @@ describe("Hands permission controller", () => {
     await Promise.resolve()
     expect(view.legacy).toHaveBeenCalledWith({ sessionID: "session", permissionID: "mcp", response: "once" })
     expect(view.modern).not.toHaveBeenCalled()
+  })
+})
+
+describe("question dock", () => {
+  test("Enter and Escape that end a word of an input method leave the own answer open", () => {
+    contexts = controllerContexts()
+    const reject = mock(() => Promise.resolve({ data: true }))
+    Object.assign(contexts.sdk.client, { question: { reject } })
+    const host = document.createElement("div")
+    document.body.append(host)
+    const request: QuestionRequest = {
+      id: "question",
+      sessionID: "session",
+      questions: [{ header: "Name", question: "What is it called?", options: [{ label: "Vector", description: "" }] }],
+    }
+    cleanups.push(
+      web.render(
+        () =>
+          solid.createComponent(query.QueryClientProvider, {
+            client: new query.QueryClient(),
+            get children() {
+              return solid.createComponent(QuestionDock, { request, onSubmit: () => undefined })
+            },
+          }),
+        host,
+      ),
+    )
+    const field = () => host.querySelector("textarea")
+    host.querySelector<HTMLButtonElement>('[data-custom="true"]')!.click()
+    vi.advanceTimersByTime(1)
+    field()!.value = "にほん"
+    field()!.dispatchEvent(new InputEvent("input", { bubbles: true }))
+    // Safari has ended the word by then and marks its key with the code 229.
+    for (const mark of [{ isComposing: true }, { keyCode: 229 }])
+      for (const value of ["Enter", "Escape"]) {
+        const event = new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...mark })
+        field()!.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement).toBe(field())
+      }
+    expect(reject).not.toHaveBeenCalled()
+    key(field()!, "Enter")
+    expect(field()).toBeNull()
+    expect(host.querySelector('[data-custom="true"]')?.textContent).toContain("にほん")
   })
 })

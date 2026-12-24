@@ -130,6 +130,7 @@ import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
 import { same } from "@/components/prompt-input/submission-state"
+import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
   cloudDraft,
   cloudSession,
@@ -150,7 +151,7 @@ import {
   type SlashRow,
 } from "@/signature/commands/slash-model"
 import { registerComposerActions } from "@/signature/commands/composer-actions"
-import { OFF_STATE, lacksSize, offInLocal } from "@/features/local/local-model"
+import { OFF_STATE, lacksSize, modelsKeptOff, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
@@ -578,7 +579,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .current()
         .map((part) => ("content" in part ? part.content : ""))
         .join(""),
-    images: () => imageAttachments().length,
+    // A picture beside a terminal command waits for the next message.
+    images: () => (store.mode === "shell" ? 0 : imageAttachments().length),
     comments: commentCount,
     queues: (text) =>
       queues(props.shouldQueue, {
@@ -961,10 +963,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const applyHistoryPrompt = (entry: PromptHistoryEntry, position: "start" | "end") => {
-    const p = entry.prompt
+    // A command takes the place of the words only: the pictures and the comments wait for the next message.
+    const command = store.mode === "shell"
+    const p = command ? [...entry.prompt.filter((part) => part.type !== "image"), ...imageAttachments()] : entry.prompt
     const length = position === "start" ? 0 : promptLength(p)
     setStore("applyingHistory", true)
-    applyHistoryComments(entry.comments)
+    if (!command) applyHistoryComments(entry.comments)
     prompt.set(p, length)
     requestAnimationFrame(() => {
       editorRef.focus()
@@ -1123,6 +1127,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
+  /** Takes a tile or a chip out of the box, with the button that was pressed: by keyboard, the words have it next. */
+  const removing = (run: () => void) => {
+    const keyboard = document.activeElement?.matches(":focus-visible")
+    run()
+    if (keyboard) restoreFocus()
+  }
+  const removeItem = (item: ReturnType<typeof contextItems>[number]) =>
+    removing(() => {
+      if (item.commentID) comments.remove(item.path, item.commentID)
+      prompt.context.remove(item.key)
+    })
+
   const handleFocus = () => {
     if (!restoreEndOnFocus) return
     restoreEndOnFocus = false
@@ -1140,7 +1156,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const renderEditorWithCursor = (parts: Prompt) => {
     const cursor = currentCursor()
     renderEditor(parts)
-    if (cursor !== null) setCursorPosition(editorRef, cursor)
+    // Written in the other copy of the app, in front of this one: the caret is where it was left there.
+    const there = document.hasFocus() ? undefined : prompt.cursor()
+    if (cursor !== null) setCursorPosition(editorRef, there ?? cursor)
   }
 
   createEffect(() => {
@@ -1398,6 +1416,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const {
+    grouped: atGrouped,
     flat: atFlat,
     active: atActive,
     setActive: setAtActive,
@@ -1841,6 +1860,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const {
+    grouped: slashGrouped,
     flat: slashFlat,
     active: slashActive,
     setActive: setSlashActive,
@@ -1887,6 +1907,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       element?.scrollIntoView({ block: "nearest", behavior: "smooth" })
     })
   }
+  const foundNothing = () =>
+    store.popover === "at"
+      ? atFlat().length === 0 && !atGrouped.loading
+      : slashFlat().length === 0 && !slashGrouped.loading
   const selectPopoverActive = () => {
     if (store.popover === "at") {
       const items = atFlat()
@@ -1973,16 +1997,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const shellMode = store.mode === "shell"
 
     if (!shellMode) {
-      const atMatch = rawText.substring(0, cursorPosition).match(/@(\S*)$/)
+      const mention = typedMention(rawText.substring(0, cursorPosition))
       const slashMatch = rawText.match(/^\/(\S*)$/)
 
-      if (atMatch) {
+      if (mention) {
         if (store.popover !== "at") {
           mentionLookup?.open()
           void readHandsRefusal()
         }
-        mentionLookup?.query(atMatch[1])
-        atOnInput(atMatch[1])
+        mentionLookup?.query(mention.query)
+        atOnInput(mention.query)
         setStore("popover", "at")
       } else if (slashMatch) {
         if (signature() && store.popover !== "slash") {
@@ -2028,13 +2052,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .map((p) => ("content" in p ? p.content : ""))
         .join("")
       const textBeforeCursor = rawText.substring(0, cursorPosition)
-      const atMatch = textBeforeCursor.match(/@(\S*)$/)
+      const mention = typedMention(textBeforeCursor)
       const pill = createPill(part)
       const gap = document.createTextNode(" ")
 
-      if (atMatch) {
-        const start = atMatch.index ?? cursorPosition - atMatch[0].length
-        setRangeEdge(editorRef, range, "start", start)
+      if (mention) {
+        setRangeEdge(editorRef, range, "start", mention.start)
         setRangeEdge(editorRef, range, "end", cursorPosition)
       }
 
@@ -2199,7 +2222,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     <PromptRemember
       attachments={imageAttachments()}
       onMode={(id, remember) => updateAttachment(id, { remember })}
-      onRemove={removeAttachment}
+      onRemove={(id) => removing(() => removeAttachment(id))}
       paste={pasted() ? { name: pasted()!.name, busy: pasted()!.busy } : undefined}
       onPasteKeep={() => void keepPasted()}
       onPasteDismiss={() => setPasted(undefined)}
@@ -2324,6 +2347,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       helpers,
       foreground,
       executionMode: () => (quickHands() ? "normal" : speed.value()),
+      onBegin: speed.begin,
       researchDepth,
       researchScope,
       llmJudge: settings.general.llmJudge,
@@ -2539,6 +2563,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
 
     if (event.key === "Escape") {
+      // The input method takes it, to drop the word being composed.
+      if (isImeComposing(event)) return
       if (store.popover) {
         closePopover()
         event.preventDefault()
@@ -2554,7 +2580,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       }
 
       if (working()) {
-        void abort()
+        // Held down, it has closed a list or left the terminal already.
+        if (!event.repeat) void abort()
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2597,9 +2624,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         event.preventDefault()
         return
       }
+      // A list that found nothing has no row for Enter, which then sends the message.
+      if (event.key === "Enter" && foundNothing()) closePopover()
       const nav = event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Enter"
       const ctrlNav = ctrl && (event.key === "n" || event.key === "p")
-      if (nav || ctrlNav) {
+      if (store.popover && (nav || ctrlNav)) {
         if (store.popover === "at") {
           // The rows of the letters before are not what was typed.
           if (event.key !== "Enter" || listed.typed === listed.shown) atOnKeyDown(event)
@@ -2641,7 +2670,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .map((part) => ("content" in part ? part.content : ""))
         .join("")
       const direction = event.key === "ArrowUp" ? "up" : "down"
-      if (!canNavigateHistoryAtCursor(direction, textContent, cursorPosition, store.historyIndex >= 0)) return
+      // Beside a command they stay in the box, and the comments on a plan always do.
+      const beside =
+        store.mode !== "shell" &&
+        (imageAttachments().length > 0 ||
+          prompt.context.items().some((item) => !!item.comment?.trim() && item.plan === undefined))
+      if (!canNavigateHistoryAtCursor(direction, textContent, cursorPosition, store.historyIndex >= 0, beside)) return
       if (navigateHistory(direction)) {
         event.preventDefault()
       }
@@ -2652,18 +2686,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault()
       if (event.repeat) return
-      if (
-        working() &&
-        prompt
-          .current()
-          .map((part) => ("content" in part ? part.content : ""))
-          .join("")
-          .trim().length === 0 &&
-        imageAttachments().length === 0 &&
-        commentCount() === 0
-      ) {
-        return
-      }
+      if (send.stopping()) return
       // Alt+Enter (Option+Enter) queues a message that would steer, or steers one that would queue.
       void submitDraft(event, { alternate: event.altKey })
     }
@@ -2895,22 +2918,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     return !!item.commentID && item.commentID === active?.id && item.path === active?.file
                   }}
                   onOpen={openComment}
-                  onRemove={(item) => {
-                    if (item.commentID) comments.remove(item.path, item.commentID)
-                    prompt.context.remove(item.key)
-                  }}
+                  onRemove={removeItem}
                 />
                 <SignatureAttachments
                   attachments={imageAttachments().filter((item) => !documentKind(item))}
                   onOpen={(attachment) =>
                     dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
                   }
-                  onRemove={removeAttachment}
+                  onRemove={(id) => removing(() => removeAttachment(id))}
                 />
                 <SignatureDocuments
                   attachments={imageAttachments()}
                   onMode={(id, remember) => updateAttachment(id, { remember })}
-                  onRemove={removeAttachment}
+                  onRemove={(id) => removing(() => removeAttachment(id))}
                   paste={pasted() ? { ...pasted()!, lines: pasted()!.text.split(/\r?\n/).length } : undefined}
                   onPasteKeep={() => void keepPasted()}
                   onPasteDismiss={() => setPasted(undefined)}
@@ -3009,7 +3029,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             mic={
               micAvailable() && !listening() && !transcribing() ? { onStart: () => void startVoiceInput() } : undefined
             }
-            dictation={listening() || transcribing() ? { onStop: () => dictation?.stop() } : undefined}
+            dictation={
+              listening() || transcribing()
+                ? { transcribing: transcribing(), onStop: () => dictation?.stop() }
+                : undefined
+            }
             stop={
               send.stopping() && helpers().count > 0
                 ? { helpers: helpers().count, onStop: (scope) => void abort(scope) }
@@ -3030,7 +3054,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 ? currentModelName()
                 : language.t("vxs.composer.model.choose"),
               missing: !props.controls.model.selection.current(),
-              onConnect: needsModel() ? props.connect : undefined,
+              onConnect: needsModel() && !modelsKeptOff(sync().data.provider.unavailable) ? props.connect : undefined,
               title: modelChipTitle(),
               note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
@@ -3084,10 +3108,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   return !!item.commentID && item.commentID === active?.id && item.path === active?.file
                 }}
                 openComment={openComment}
-                remove={(item) => {
-                  if (item.commentID) comments.remove(item.path, item.commentID)
-                  prompt.context.remove(item.key)
-                }}
+                remove={removeItem}
                 t={(key) => language.t(key as Parameters<typeof language.t>[0])}
               />
               <PromptImageAttachments
@@ -3095,7 +3116,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 onOpen={(attachment) =>
                   dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
                 }
-                onRemove={removeAttachment}
+                onRemove={(id) => removing(() => removeAttachment(id))}
                 removeLabel={language.t("prompt.attachment.remove")}
               />
               {rememberChips()}
@@ -3510,10 +3531,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 return !!item.commentID && item.commentID === active?.id && item.path === active?.file
               }}
               openComment={openComment}
-              remove={(item) => {
-                if (item.commentID) comments.remove(item.path, item.commentID)
-                prompt.context.remove(item.key)
-              }}
+              remove={removeItem}
               t={(key) => language.t(key as Parameters<typeof language.t>[0])}
             />
             <PromptImageAttachments
@@ -3521,7 +3539,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               onOpen={(attachment) =>
                 dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
               }
-              onRemove={removeAttachment}
+              onRemove={(id) => removing(() => removeAttachment(id))}
               removeLabel={language.t("prompt.attachment.remove")}
             />
             {rememberChips()}

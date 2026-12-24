@@ -6,8 +6,8 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useSDK } from "@/context/sdk"
 import { usePlatform } from "@/context/platform"
 import { formatServerError } from "@/utils/server-errors"
-import { usePermission } from "@/context/permission"
 import { useSync } from "@/context/sync"
+import { useSettleMode } from "@/context/settle-mode"
 import { cachedSpendPolicy, promptRunBudget, spendLimitsApi } from "@/features/economics/spend-limits-api"
 import { BUDGET_STOP_CONTINUE_PROMPT, budgetStopCopy, type BudgetStopNotice } from "./budget-stop-copy"
 
@@ -18,7 +18,7 @@ import { BUDGET_STOP_CONTINUE_PROMPT, budgetStopCopy, type BudgetStopNotice } fr
 export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; openParent?: () => void }) {
   const sdk = useSDK()
   const sync = useSync()
-  const permission = usePermission()
+  const settle = useSettleMode()
   const platform = usePlatform()
   const dialog = useDialog()
   const copy = () => budgetStopCopy(props.stop.error, { subagent: props.openParent !== undefined })
@@ -27,22 +27,25 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
   const resume = async () => {
     if (state.busy || state.continued) return
     setState({ busy: true, error: "" })
-    if (!(await permission.settle(props.sessionID, sdk().directory))) {
-      setState("busy", false)
-      return
-    }
+    // Another conversation can be open by the time the engine has the mode.
+    const sessionID = props.sessionID
+    const stop = props.stop
+    const client = sdk().client
+    const configured = sync().data.config.budget?.run
+    const capUsd = copy().capUsd
+    if (!(await settle(sessionID))) return setState("busy", false)
     // Built on the configured limits so the new run keeps its step limits and
     // warn threshold, and a loop continuation keeps the interactive cap.
     const budget = promptRunBudget({
-      configured: sync().data.config.budget?.run,
+      configured,
       policy: await cachedSpendPolicy(),
-      capUsd: copy().capUsd,
+      capUsd,
     })
-    const sent = await sdk()
-      .client.session.promptAsync({
-        sessionID: props.sessionID,
-        agent: props.stop.agent,
-        model: { providerID: props.stop.providerID, modelID: props.stop.modelID },
+    const sent = await client.session
+      .promptAsync({
+        sessionID,
+        agent: stop.agent,
+        model: { providerID: stop.providerID, modelID: stop.modelID },
         parts: [{ type: "text", text: BUDGET_STOP_CONTINUE_PROMPT }],
         ...(budget ? { budget } : {}),
       })

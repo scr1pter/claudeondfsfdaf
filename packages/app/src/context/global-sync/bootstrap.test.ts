@@ -335,6 +335,8 @@ describe("coveredByBootstrap", () => {
   test("a stream that opens later, or again, does", () => {
     expect(coveredByBootstrap({ connected: false, booting: false, bootedAt: now - 5_000, now })).toBe(false)
     expect(coveredByBootstrap({ connected: true, booting: true, bootedAt: 0, now })).toBe(false)
+    // Lost again right after it was caught up: that load knows nothing of the second gap.
+    expect(coveredByBootstrap({ connected: true, booting: false, bootedAt: now - 1_000, now })).toBe(false)
   })
 })
 

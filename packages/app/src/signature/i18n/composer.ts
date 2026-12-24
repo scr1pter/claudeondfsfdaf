@@ -58,6 +58,7 @@ export const composer = {
   "vxs.composer.dictation.start": "Dictate prompt",
   "vxs.composer.dictation.stop": "Stop dictation",
   "vxs.composer.dictation.aria": "Dictating, {{time}}",
+  "vxs.composer.dictation.transcribing": "Transcribing",
   "vxs.composer.popover.commands": "Commands",
   "vxs.composer.popover.mentions": "Agents and files",
   "vxs.composer.popover.noResults": "No results",

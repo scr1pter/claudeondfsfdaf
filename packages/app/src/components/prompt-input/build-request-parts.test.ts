@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Hands } from "@vectordevai/schema/hands"
 import { selectionFromLines, type SelectedLineRange } from "@/context/file/types"
 import type { Prompt } from "@/context/prompt"
-import { buildRequestParts, withSyntheticText } from "./build-request-parts"
+import { buildRequestParts, typedMention, withSyntheticText } from "./build-request-parts"
 
 describe("buildRequestParts", () => {
   test("plain text mentions do not create computer markers without a pill", () => {
@@ -756,5 +756,28 @@ describe("buildRequestParts", () => {
     const ids = sent.map((part) => part.id)
     expect(ids).toEqual([...ids].sort())
     expect(withSyntheticText(built, [])).toBe(built.requestParts)
+  })
+})
+
+describe("typedMention", () => {
+  test("is an @ at the start of a word, with what stands behind it", () => {
+    expect(typedMention("@")).toEqual({ query: "", start: 0 })
+    expect(typedMention("see @src/a.ts")).toEqual({ query: "src/a.ts", start: 4 })
+    expect(typedMention("two\n(@types/react@18")).toEqual({ query: "types/react@18", start: 5 })
+    expect(typedMention("ask sam@example.com about @model")).toEqual({ query: "model", start: 26 })
+    expect(typedMention("看看@模型")).toEqual({ query: "模型", start: 2 })
+    expect(typedMention("see @src/a.ts now")).toBeUndefined()
+  })
+
+  test("is none inside an address, a version or a page's path", () => {
+    for (const text of [
+      "clone git@github.com:acme/app.git",
+      "write to sam@example.com",
+      "pin react@18.2.0",
+      "read https://example.com/@sam/post",
+      "first.last+list@",
+      "josé@example.com",
+    ])
+      expect(typedMention(text), text).toBeUndefined()
   })
 })
