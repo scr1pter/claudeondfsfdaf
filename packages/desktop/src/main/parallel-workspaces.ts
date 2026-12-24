@@ -45,7 +45,7 @@ import {
 import { getStore } from "./store"
 import { engineFailure } from "./engine-failure"
 import { createStoreCache } from "./store-cache"
-import { createPullRequest, publishedRef } from "./github"
+import { createPullRequest, publishedBaseRef, publishedRef } from "./github"
 import { checkPost } from "./posting-check"
 import {
   externalModelValue,
@@ -3143,7 +3143,9 @@ async function createCheckpoint(record: ParallelWorkspaceRecord) {
   if (await gitRoot(record.sourcePath)) {
     // HEAD-relative diff captures staged AND unstaged main-project changes;
     // the plain worktree diff used before silently missed staged work.
-    const diff = await runGit(["diff", "--no-ext-diff", "--binary", "HEAD", "--"], record.sourcePath, { allowFailure: true })
+    const diff = await runGit(["diff", "--no-ext-diff", "--binary", "HEAD", "--"], record.sourcePath, {
+      allowFailure: true,
+    })
     await writeFile(checkpointPath, diff.stdout || "# Main workspace had no git diff before merge.\n", "utf8")
     await writeFile(
       join(checkpointDir, "README.md"),
@@ -3216,9 +3218,8 @@ async function cleanupIsolation(record: ParallelWorkspaceRecord) {
     }).catch(() => undefined)
     if (record.gitBranch) {
       await runGit(["branch", "-D", record.gitBranch], record.sourcePath, { allowFailure: true }).catch(() => undefined)
-      await runGit(["update-ref", "-d", publishedRef(record.gitBranch)], record.sourcePath, {
-        allowFailure: true,
-      }).catch(() => undefined)
+      for (const ref of [publishedRef(record.gitBranch), publishedBaseRef(record.gitBranch)])
+        await runGit(["update-ref", "-d", ref], record.sourcePath, { allowFailure: true }).catch(() => undefined)
     }
   }
   await rm(dirname(record.isolatedPath), { recursive: true, force: true }).catch(() => undefined)
@@ -3316,7 +3317,7 @@ async function undoUnfinishedMerge(id: string, careful = false) {
     ? manifest.indexed.filter((file): file is string => typeof file === "string")
     : []
   const ours = careful ? await stillFromMerge(record, files) : files
-  const restored = await restoreBeforeMerge(record.sourcePath, checkpoint, ours)
+  const { restored, stuck } = await restoreBeforeMerge(record.sourcePath, checkpoint, ours)
   // `git apply --3way` staged the patch too. Before it ran, the index matched these files (it refuses otherwise), so
   // staging them as restored puts the index back as well.
   const staged = indexed.filter((file) => !careful || restored.includes(file))
@@ -3325,6 +3326,8 @@ async function undoUnfinishedMerge(id: string, careful = false) {
       allowFailure: true,
       input: staged.map((file) => `${file}\0`).join(""),
     })
+  if (stuck.length)
+    throw new Error(`files that are not from this merge are now where ${stuck.slice(0, 8).join(", ")} belongs`)
   const one = restored.length === 1
   const detail = manifest
     ? `Vector undid an unfinished merge into ${record.sourcePath}, putting ${restored.length} file${one ? "" : "s"} back as ${one ? "it was" : "they were"} before it began.${restored.length ? ` What ${one ? "it" : "they"} held instead is in ${join(checkpoint, "rolled-back")}.` : ""}`
@@ -3354,7 +3357,7 @@ async function stillFromMerge(record: ParallelWorkspaceRecord, files: string[]) 
 }
 
 // Puts files back as the merge found them: the copy the merge saved, or no file when there was none. Returns those that
-// had to change. All are taken away before any comes back, because a folder may stand where a file was.
+// had to change, and those another file stands in the way of. All are taken away before any comes back, because a folder may stand where a file was.
 async function restoreBeforeMerge(sourcePath: string, checkpoint: string, files: string[]) {
   const saved = (file: string) => join(checkpoint, "overwritten", file)
   const found = await Promise.all(
@@ -3368,20 +3371,21 @@ async function restoreBeforeMerge(sourcePath: string, checkpoint: string, files:
     }),
   )
   const changed = found.filter((item) => !item.same)
+  const stuck = new Set<string>()
   for (const { file } of changed.toSorted((a, b) => b.file.length - a.file.length)) {
     // backupBeforeOverwrite keeps its copy in `overwritten/` beside the path it is given.
     await backupBeforeOverwrite(join(checkpoint, "rolled-back", "state"), sourcePath, file)
     const target = join(sourcePath, file)
     const info = await lstat(target).catch(() => undefined)
     // A folder in a file's place goes only when nothing but the merge's own files was in it.
-    if (info?.isDirectory()) await rmdir(target)
+    if (info?.isDirectory()) await removeEmptyFolder(target).catch(() => stuck.add(file))
     if (info && !info.isDirectory()) await rm(target, { force: true })
   }
-  for (const { file } of changed.filter((item) => item.existed)) {
+  for (const { file } of changed.filter((item) => item.existed && !stuck.has(item.file))) {
     await mkdir(dirname(join(sourcePath, file)), { recursive: true })
     await cp(saved(file), join(sourcePath, file), { recursive: true, force: true, verbatimSymlinks: true })
   }
-  return changed.map((item) => item.file)
+  return { restored: changed.map((item) => item.file).filter((file) => !stuck.has(file)), stuck: [...stuck] }
 }
 
 async function mergeGitWorktree(
@@ -3460,10 +3464,26 @@ function newFiles(record: ParallelWorkspaceRecord, untracked: string[]) {
 
 // So that a file can take the place of a folder, or a folder that of a file.
 async function deletedFirst(folder: string, files: string[]) {
-  const present = await Promise.all(
-    files.map(async (file) => Boolean(await lstat(join(folder, file)).catch(() => undefined))),
-  )
+  const present = await Promise.all(files.map((file) => isEntry(join(folder, file))))
   return [...files.filter((_, index) => !present[index]), ...files.filter((_, index) => present[index])]
+}
+
+// Whether a file or link is there. A folder in its place means that the file itself is gone.
+async function isEntry(path: string) {
+  const info = await lstat(path).catch(() => undefined)
+  return Boolean(info && !info.isDirectory())
+}
+
+// A folder that stands there instead has files of its own, which nobody asked to delete.
+async function removeEntry(path: string) {
+  if (await isEntry(path)) await rm(path, { force: true })
+}
+
+// Fails when any file is left in the folder.
+async function removeEmptyFolder(path: string): Promise<void> {
+  for (const inner of await readdir(path, { withFileTypes: true }))
+    if (inner.isDirectory()) await removeEmptyFolder(join(path, inner.name))
+  await rmdir(path)
 }
 
 async function copyEntry(from: string, to: string) {
@@ -3472,7 +3492,7 @@ async function copyEntry(from: string, to: string) {
   const there = await lstat(to).catch(() => undefined)
   if (there?.isSymbolicLink()) await rm(to, { force: true })
   // A folder the agent replaced with a file is empty by now, or holds something the review did not name.
-  if (there?.isDirectory() && !(await lstat(from)).isDirectory()) await rmdir(to)
+  if (there?.isDirectory() && !(await lstat(from)).isDirectory()) await removeEmptyFolder(to)
   await cp(from, to, { recursive: true, force: true, verbatimSymlinks: true })
 }
 
@@ -3495,8 +3515,8 @@ async function mergeCopy(record: ParallelWorkspaceRecord, force: boolean, checkp
   for (const file of await deletedFirst(record.isolatedPath, record.changedFiles)) {
     const from = join(record.isolatedPath, file)
     const to = join(record.sourcePath, file)
-    if (!(await lstat(from).catch(() => undefined))) {
-      await rm(to, { force: true, recursive: true })
+    if (!(await isEntry(from))) {
+      await removeEntry(to)
       continue
     }
     await copyEntry(from, to)
@@ -3639,10 +3659,8 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
           ),
           ...(await builtFiles(record.isolatedPath)),
         ]
-  const reviewed = new Set(record.changedFiles)
-  const candidates = files.filter(
-    (file) => file && !file.endsWith("/") && !reviewed.has(file) && !isInternalWorkspaceFile(file),
-  )
+  // What was merged is the same in the repository by now, so it is passed over below.
+  const candidates = files.filter((file) => file && !file.endsWith("/") && !isInternalWorkspaceFile(file))
   const kept: string[] = []
   const lost: string[] = []
   for (const folder of files.filter((file) => file.endsWith("/") && !GENERATED.has(basename(file)))) {
@@ -3703,10 +3721,11 @@ function requireReviewed(record: ParallelWorkspaceRecord, expected?: ExpectedMer
 // A merge writes into whatever is checked out. So another branch than the one the agent started on is a question, and
 // a branch the person agreed to must still be the one.
 async function requireBranch(record: ParallelWorkspaceRecord, expected?: ExpectedMerge) {
-  const agreed = expected?.branch ?? askedBranches.get(record.id) ?? record.sourceBranch
+  const agreed = expected?.branch ?? record.sourceBranch
   if (agreed === undefined || !(await gitRoot(record.sourcePath))) return
   const current = (await checkedOutBranch(record.sourcePath)) ?? ""
   if (current === agreed) return
+  if (expected?.branch === undefined && askedBranches.get(record.id) === current) return
   askedBranches.set(record.id, current)
   throw new Error(
     `This work was to go into ${agreed || "no branch"}, but your repository is on ${current || "no branch"} now. Nothing was merged. Switch back to ${agreed || "it"}, or merge again to put it into ${current || "what is checked out"}.`,
@@ -4005,10 +4024,20 @@ async function reviewedTree(record: ParallelWorkspaceRecord, commit: string) {
     runGit(args, record.isolatedPath, { input, env: { GIT_INDEX_FILE: join(folder, "index") } })
   try {
     await git(["read-tree", commit])
-    await git(
-      ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"],
-      record.changedFiles.map((file) => `${file}\0`).join(""),
+    // A file taken out of git can still be on the disk, with contents the review does not show.
+    const [deleted, untracked] = await Promise.all([
+      runGit(
+        ["diff", "--name-only", "--no-renames", "--diff-filter=D", "--ignore-submodules=none", "-z", commit, "--"],
+        record.isolatedPath,
+      ),
+      changedPaths(record.isolatedPath, commit).then((paths) => new Set(paths.untracked)),
+    ])
+    const gone = new Set(deleted.stdout.split("\0").filter((file) => file && !untracked.has(file)))
+    const [out, rest] = [true, false].map((is) =>
+      record.changedFiles.flatMap((file) => (gone.has(file) === is ? [`${file}\0`] : [])).join(""),
     )
+    await git(["update-index", "--force-remove", "-z", "--stdin"], out)
+    await git(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], rest)
     return (await git(["write-tree"])).stdout.trim()
   } finally {
     await rm(folder, { recursive: true, force: true })
@@ -4143,8 +4172,8 @@ async function mergeSelectedCopyChanges(
   for (const file of await deletedFirst(record.isolatedPath, files)) {
     const from = join(record.isolatedPath, file)
     const to = join(record.sourcePath, file)
-    if (!(await lstat(from).catch(() => undefined))) {
-      await rm(to, { force: true, recursive: true })
+    if (!(await isEntry(from))) {
+      await removeEntry(to)
       nextBaseline[file] = "missing"
       continue
     }
@@ -4278,7 +4307,6 @@ export async function removeParallelWorkspaceRecord(id: string) {
     record.mergeState === "none" &&
     !inRepositoryItself(record) &&
     !sharing(record).length &&
-    (["needs review", "complete"].includes(record.status) || record.teamId) &&
     // What a group's last member holds is everyone's, and its own list of files may be older than their work.
     (record.teamId ? await refreshParallelWorkspace(id) : record).changedFilesCount > 0
   ) {
