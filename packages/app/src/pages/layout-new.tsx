@@ -2222,7 +2222,7 @@ export default function NewLayout(props: ParentProps) {
 
   const loadSwarmRuns = async (scope = activeWorkspaceScope()) => {
     const api = swarmApi()
-    if (!api) return [] as SwarmRunRecord[]
+    if (!api?.list) return [] as SwarmRunRecord[]
     const alone = dashboardAlone()
     const records = await api.list(listScope(scope)).catch((error: unknown) => {
       reportReload(error instanceof Error ? error.message : String(error))
@@ -2301,7 +2301,7 @@ export default function NewLayout(props: ParentProps) {
   const [workspacesRead, setWorkspacesRead] = createSignal(false)
   const loadParallelWorkspaces = async (scope = activeWorkspaceScope()) => {
     const api = parallelApi()
-    if (!api) {
+    if (!api?.list) {
       setWorkspacesRead(true)
       reportReload(PARALLEL_CONNECTION_MESSAGE)
       return
@@ -2391,6 +2391,10 @@ export default function NewLayout(props: ParentProps) {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
+      return false
+    }
+    if (!api.refresh) {
+      fail(PARALLEL_CONNECTION_MESSAGE)
       return false
     }
     const scope = activeWorkspaceScope()
