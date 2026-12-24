@@ -220,31 +220,48 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
   const chosen = () => scope() ?? props.scope
   const waiting = createMemo(() => approvableImports(imported()?.entries ?? []))
   let picker: HTMLInputElement | undefined
+  // What was imported, and what was said about it, belong to the server and repository it went to.
+  createEffect(
+    on(
+      brain.place,
+      () => {
+        setImported(undefined)
+        setNote("")
+      },
+      { defer: true },
+    ),
+  )
 
   const download = async (format: "markdown" | "json") => {
+    const here = brain.place()
+    const scope = chosen()
     const result = await brain
       .client()
-      ?.memory.export({ scope: chosen(), format })
+      ?.memory.export({ scope, format })
       .catch(() => undefined)
+    if (brain.place() !== here) return
     const body: unknown = result?.data
     if (body === undefined || body === null || result?.error) {
       setNote(t("vxs.brain.transfer.failed"))
       return
     }
-    const name = exportName(chosen(), format)
+    const name = exportName(scope, format)
     save(name, typeof body === "string" ? body : JSON.stringify(body, null, 2), format)
     setNote(t("vxs.brain.transfer.exported", { name }))
   }
   const read = async (file: File | undefined) => {
     const client = brain.client()
+    const here = brain.place()
     if (!file || !client) return
     // A character takes at most 4 bytes, so a larger file is too long before a byte of it is read.
     const text = file.size > IMPORT_CHARS * 4 ? undefined : await file.text().catch(() => "")
+    if (brain.place() !== here) return
     if (text === undefined || text.length > IMPORT_CHARS) return setNote(t("vxs.brain.transfer.long"))
     if (!text) return setNote(t("vxs.brain.transfer.unread"))
     setBusy(true)
     const result = await client.memory.import({ text }).catch((error: unknown) => ({ error, data: undefined }))
     setBusy(false)
+    if (brain.place() !== here) return
     setImported(result.data)
     if (result.error || !result.data) return setNote(errorMessage(result.error))
     setNote(importNotice(result.data))
@@ -253,6 +270,7 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
   }
   const approveAll = async () => {
     const client = brain.client()
+    const here = brain.place()
     const items = waiting()
     if (!client || items.length === 0) return
     setBusy(true)
@@ -275,6 +293,7 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
       Promise.resolve<boolean[]>([]),
     )
     setBusy(false)
+    if (brain.place() !== here) return
     setImported(undefined)
     const approved = results.filter(Boolean).length
     setNote(
