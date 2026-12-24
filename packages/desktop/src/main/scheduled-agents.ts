@@ -163,7 +163,8 @@ export function slotHere(slot: string, offset: number | undefined) {
 }
 
 // Node reads the computer's time zone once and keeps it, however long Vector stays open, while its windows follow the
-// computer. Taking TZ out of the environment makes Node read the zone again, also when TZ is not in it.
+// computer. Taking TZ out of the environment makes Node read the zone again, also when TZ is not in it. On Windows Node
+// then takes the zone Chromium keeps, which follows the computer once a window is open.
 function rereadZone() {
   if (!process.env.TZ) delete process.env.TZ
 }

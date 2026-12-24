@@ -101,9 +101,13 @@ export function AutomationForm(props: {
   // Ticked when the screen was left. Whether GitHub Actions can take it has to be read again first.
   const [unticked, setUnticked] = createSignal(props.draft?.github ?? false)
   createEffect(() => {
-    if (!form.githubAvailable() || !unticked()) return
-    form.setGithub({ enabled: true })
-    setUnticked(false)
+    if (!form.githubAvailable()) return
+    // After the hook's own effects: one of them takes the tick away whenever this changes.
+    queueMicrotask(() => {
+      if (!form.githubAvailable() || !unticked()) return
+      form.setGithub({ enabled: true })
+      setUnticked(false)
+    })
   })
 
   const draft = (): AutomationDraft => ({
@@ -115,7 +119,7 @@ export function AutomationForm(props: {
     time: time(),
     moment: moment(),
     github: form.github.enabled || unticked(),
-    unsure: form.github.pending || unsure,
+    unsure: form.github.pending || !!form.github.error || unsure,
     gone: gone(),
   })
   const untouched = JSON.stringify(draft())
@@ -190,7 +194,7 @@ export function AutomationForm(props: {
       .map((repository) => props.ctx.t("vxs.automations.form.gone", { name: repository.name }))
     return [
       ...lost,
-      ...(unsure ? [props.ctx.t("vxs.automations.github.unsure")] : []),
+      ...(unsure && !form.github.url ? [props.ctx.t("vxs.automations.github.unsure")] : []),
       ...(unticked() ? [props.ctx.t("vxs.automations.github.unticked")] : []),
       plan(),
     ].join(" ")

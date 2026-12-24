@@ -506,6 +506,12 @@ test("a half-written automation is there again after a look elsewhere, until Cre
       }),
     ],
   ])
+  // The next one, written on the same screen, is kept like the first.
+  await button(page, "New automation").click()
+  await task(page).fill("The next one")
+  await elsewhere()
+  await expect(task(page)).toHaveValue("The next one")
+  await button(page.locator('[data-vxs-auto="form"]'), "Cancel").click()
   await elsewhere()
   await expect(button(page, "New automation")).toBeVisible()
 
@@ -535,9 +541,15 @@ for (const [says, makes] of [
     await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
     await create(page).click()
     await expect(create(page)).toHaveAttribute("aria-disabled", "true")
-    await leave(page)
-    await back(page)
-    await expect(button(page, "New automation")).toBeVisible()
+    // Twice there and back, and a form opened by hand meanwhile.
+    for (const _ of [1, 2]) {
+      await leave(page)
+      await back(page)
+      await expect(button(page, "New automation")).toBeVisible()
+    }
+    await button(page, "New automation").click()
+    await expect(task(page)).toHaveValue("")
+    await button(page.locator('[data-vxs-auto="form"]'), "Cancel").click()
     await page.evaluate(() => (window as unknown as { answer: () => void }).answer())
     if (makes) {
       await expect(page.locator("[data-automation]")).toHaveCount(1)
@@ -994,7 +1006,31 @@ test("the tick for GitHub Actions is there again, and one that was being sent is
   await expect(actions).toBeChecked()
   await expect(create(page)).toHaveAccessibleDescription(new RegExp(unsure))
 
+  // So does one whose answer was no clear one.
+  await page.evaluate(() => {
+    const self = window as unknown as Fake & { githubHeld?: Promise<void> }
+    self.githubHeld = Promise.reject(new Error("No answer"))
+    self.githubHeld.catch(() => {})
+  })
+  await page.getByLabel("Name (optional)").fill("Site check")
+  await create(page).click()
+  await expect(page.getByText("The schedule result may be uncertain.", { exact: false })).toBeVisible()
+  await leave(page)
+  await back(page)
+  await expect(summary(page)).toContainText(unsure)
+  // Once a pull request is there, its link says it all.
+  await page.evaluate(() => void delete (window as unknown as { githubHeld?: Promise<void> }).githubHeld)
+  await expect(actions).toBeChecked()
+  await create(page).click()
+  await expect(page.getByRole("link", { name: "Open schedule update pull request" })).toBeVisible()
+  await expect(summary(page)).not.toContainText(unsure)
+  await button(page.locator('[data-vxs-auto="form"]'), "Cancel").click()
+
   // GitHub Actions cannot take it any more: the form says that the tick is gone.
+  await button(page, "New automation").click()
+  await task(page).fill("Check the site")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await actions.check()
   await leave(page)
   await page.evaluate(() => {
     const api = (window as unknown as Fake).api!.githubAgents as { status: () => Promise<unknown> }

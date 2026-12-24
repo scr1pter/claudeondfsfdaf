@@ -1,5 +1,6 @@
 // A half-written automation, kept for as long as the window is open: the sidebar stays beside the form, and one click
 // there leaves the screen. Only Create and Cancel end it.
+import { createSignal } from "solid-js"
 import type { Recurrence } from "@/features/scheduled/schedule-model"
 
 export type AutomationDraft = {
@@ -20,19 +21,29 @@ export type AutomationDraft = {
   gone: string[]
 }
 
-type Kept = AutomationDraft & {
+type Kept = {
+  draft: AutomationDraft
+  /** The form holds words of the person's own. */
   written: boolean
-  /** Create was pressed, and the scheduler had not answered: whether it made the automation. */
-  sent?: Promise<boolean>
+  /** Create was pressed, and the scheduler has not answered yet. */
+  sending: boolean
 }
 
-const kept: { draft?: Kept } = {}
+const [kept, setKept] = createSignal<Kept>()
 
-export const keepDraft = (draft?: Kept) => void (kept.draft = draft)
+/** `sent`: whether the scheduler made it, when Create was pressed and the screen was left before the answer. */
+export function keepDraft(draft: AutomationDraft, written: boolean, sent?: Promise<boolean>) {
+  const mine = { draft, written, sending: !!sent }
+  setKept(mine)
+  void sent?.then((made) => {
+    if (kept() === mine) setKept(made ? undefined : { ...mine, sending: false })
+  })
+}
 
-/** The draft goes to the form that opens with it; leaving that one keeps it again. */
+/** The draft goes to the form that opens with it; leaving that one keeps it again. One still being sent stays. */
 export function takeDraft() {
-  const draft = kept.draft
-  keepDraft(undefined)
-  return draft
+  const value = kept()
+  if (!value || value.sending) return undefined
+  setKept(undefined)
+  return value
 }

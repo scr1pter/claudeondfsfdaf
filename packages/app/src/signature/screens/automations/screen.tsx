@@ -4,7 +4,7 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useGlobal } from "@/context/global"
 import { ServerConnection } from "@/context/server"
@@ -38,9 +38,7 @@ export function AutomationsScreen() {
   const home = useHomeServer()
   const sources = useAutomationSources({ home, open: () => true })
   const supported = Boolean(automationsApi())
-  const draft = supported ? takeDraft() : undefined
-  // Create was pressed just before the screen was left: it opens again only when nothing was made.
-  const opens = !!draft && !draft.sent
+  const left = supported ? takeDraft() : undefined
   const [state, setState] = createStore<{
     form: boolean
     /** The form holds words of the person's own. */
@@ -53,8 +51,14 @@ export function AutomationsScreen() {
     confirm?: string
     /** What the pill says about the automation just created, and the ones there were before: its card is the new one. */
     created?: { words: string; before: string[] }
-  }>({ form: opens, written: opens && draft.written, draft })
-  void draft?.sent?.then((made) => made || state.form || setState({ form: true, written: draft.written }))
+  }>({ form: !!left, written: left?.written ?? false, draft: left?.draft })
+  // Create was pressed just before the screen was left, and is refused only now: the words are there again. With another
+  // form open they wait for the next time the screen opens.
+  createEffect(() => {
+    if (!supported || untrack(() => state.form)) return
+    const refused = takeDraft()
+    if (refused) setState({ form: true, written: refused.written, draft: refused.draft, fill: undefined })
+  })
 
   const list = () => sharedAutomations()
   const records = createMemo(() => sortAutomations(list()?.records() ?? []))
@@ -110,14 +114,13 @@ export function AutomationsScreen() {
     setState({ form: false, fill: undefined })
     focusNew()
   }
-  let sent: Promise<boolean> | undefined
+  let sending: Promise<boolean> | undefined
   const create = async (input: AutomationInput) => {
     const before = records().map((record) => record.id)
-    sent = list()?.create(input)
-    if (!(await sent)) {
-      sent = undefined
-      return false
-    }
+    sending = list()?.create(input)
+    const made = await sending
+    sending = undefined
+    if (!made) return false
     setState({
       form: false,
       fill: undefined,
@@ -127,8 +130,8 @@ export function AutomationsScreen() {
       },
     })
     focusNew()
-    const made = records().find((record) => !before.includes(record.id))
-    root?.querySelector(`[data-automation="${made?.id}"]`)?.scrollIntoView({ block: "nearest" })
+    const newest = records().find((record) => !before.includes(record.id))
+    root?.querySelector(`[data-automation="${newest?.id}"]`)?.scrollIntoView({ block: "nearest" })
     return true
   }
 
@@ -256,7 +259,7 @@ export function AutomationsScreen() {
                   onCancel={closeForm}
                   onCreate={create}
                   // Cancel and Create take the form away themselves; anything else that does leaves it to come back.
-                  onLeave={(draft) => state.form && keepDraft({ ...draft, written: state.written, sent })}
+                  onLeave={(draft) => state.form && keepDraft(draft, state.written, sending)}
                 />
               </Show>
 
