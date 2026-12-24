@@ -10,6 +10,7 @@ import {
   createResource,
   createRoot,
   createSignal,
+  ErrorBoundary,
   onCleanup,
   Show,
   startTransition,
@@ -160,36 +161,61 @@ test("what the page that is left shows during a move is not what the next page s
   app.dispose()
 })
 
-test("a page made during a move shows its own value, also when something changed before it was there", async () => {
+/** A panel for the plan of page one, which page two does not have. Its memo cannot be read without the plan. */
+function panel(data: { id: () => string; answer: (id: string) => string | undefined }, open: () => boolean) {
+  const box = document.createElement("p")
+  insert(
+    box,
+    createComponent(ErrorBoundary, {
+      fallback: (error: Error) => `Error page: ${error.message}`,
+      get children() {
+        return createComponent(Show, {
+          get when() {
+            return open() ? { title: "Plan" } : undefined
+          },
+          fallback: "No plan",
+          children: (plan: () => { title: string }) => {
+            const line = createMemo(() => `${plan().title} ${data.answer("one") ?? "idle"}`)
+            return createMemo(() => line()) as unknown as Element
+          },
+        })
+      },
+    }),
+  )
+  return box
+}
+
+test("a part that the move closes hears what comes meanwhile, and is not read again for the next page", async () => {
+  const app = show((data) => panel(data, () => data.id() === "one"))
+  await tick()
+  const moved = startTransition(() => app.setID("two"))
+  await tick()
+  app.setAnswers("one", "busy")
+  await tick()
+  expect(app.extra.textContent).toBe("Plan busy")
+  app.page.resolve()
+  await moved
+  await tick()
+  expect(app.extra.textContent).toBe("No plan")
+  app.dispose()
+})
+
+test("a part that a second move closes is not read again for the first", async () => {
   const app = show((data) => {
-    const words = createMemo(() => `${data.id()}: ${data.answer("both") === undefined ? "none" : data.id()}`)
-    const box = document.createElement("p")
-    insert(
-      box,
-      createComponent(Show, {
-        get when() {
-          return data.id()
-        },
-        keyed: true,
-        children: () => {
-          const text = document.createElement("b")
-          insert(text, () => words())
-          return text
-        },
-      }),
-    )
-    return box
+    const [open, setOpen] = createSignal(true)
+    return { box: panel(data, open), setOpen }
   })
   await tick()
   const moved = startTransition(() => app.setID("two"))
   await tick()
-  app.setAnswers("both", "yes")
+  void startTransition(() => app.extra.setOpen(false))
   await tick()
-  expect(app.extra.textContent).toBe("one: one")
+  app.setAnswers("one", "busy")
+  await tick()
   app.page.resolve()
   await moved
   await tick()
-  expect(app.extra.textContent).toBe("two: two")
+  expect(app.extra.box.textContent).toBe("No plan")
   app.dispose()
 })
 

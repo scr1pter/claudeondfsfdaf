@@ -1,5 +1,5 @@
 diff --git a/dist/dev.cjs b/dist/dev.cjs
-index 7104749..ee16acc 100644
+index 7104749..96d1431 100644
 --- a/dist/dev.cjs
 +++ b/dist/dev.cjs
 @@ -721,19 +721,32 @@ function writeSignal(node, value, isComp) {
@@ -30,8 +30,8 @@ index 7104749..ee16acc 100644
    }
 +  const transition = Transition;
 +  queueMicrotask(() => {
-+    // Disposed since: it reads nothing any more.
-+    if (!node.sources || !node.sources.length) return;
++    // Gone since, or already by the transition itself, whose pages still stand until it ends; or run again since.
++    if (!node.sources || !node.sources.length || transition.disposed.has(node) || node.updatedAt !== time) return;
 +    runUpdates(() => {
 +      // The transition has ended since.
 +      if (Transition !== transition) return updateComputation(node);
@@ -75,7 +75,7 @@ index 7104749..ee16acc 100644
  }
  function reset(node, top) {
 diff --git a/dist/dev.js b/dist/dev.js
-index ea5e4bc..8b41021 100644
+index ea5e4bc..4ec5d90 100644
 --- a/dist/dev.js
 +++ b/dist/dev.js
 @@ -719,19 +719,32 @@ function writeSignal(node, value, isComp) {
@@ -106,8 +106,8 @@ index ea5e4bc..8b41021 100644
    }
 +  const transition = Transition;
 +  queueMicrotask(() => {
-+    // Disposed since: it reads nothing any more.
-+    if (!node.sources || !node.sources.length) return;
++    // Gone since, or already by the transition itself, whose pages still stand until it ends; or run again since.
++    if (!node.sources || !node.sources.length || transition.disposed.has(node) || node.updatedAt !== time) return;
 +    runUpdates(() => {
 +      // The transition has ended since.
 +      if (Transition !== transition) return updateComputation(node);
@@ -151,7 +151,7 @@ index ea5e4bc..8b41021 100644
  }
  function reset(node, top) {
 diff --git a/dist/solid.cjs b/dist/solid.cjs
-index 7c133a2..b0ff705 100644
+index 7c133a2..5d94dfa 100644
 --- a/dist/solid.cjs
 +++ b/dist/solid.cjs
 @@ -674,19 +674,32 @@ function writeSignal(node, value, isComp) {
@@ -182,8 +182,8 @@ index 7c133a2..b0ff705 100644
    }
 +  const transition = Transition;
 +  queueMicrotask(() => {
-+    // Disposed since: it reads nothing any more.
-+    if (!node.sources || !node.sources.length) return;
++    // Gone since, or already by the transition itself, whose pages still stand until it ends; or run again since.
++    if (!node.sources || !node.sources.length || transition.disposed.has(node) || node.updatedAt !== time) return;
 +    runUpdates(() => {
 +      // The transition has ended since.
 +      if (Transition !== transition) return updateComputation(node);
@@ -227,7 +227,7 @@ index 7c133a2..b0ff705 100644
  function reset(node, top) {
    if (!top) {
 diff --git a/dist/solid.js b/dist/solid.js
-index 656fd26..8462d1b 100644
+index 656fd26..4a3bc0f 100644
 --- a/dist/solid.js
 +++ b/dist/solid.js
 @@ -672,19 +672,32 @@ function writeSignal(node, value, isComp) {
@@ -258,8 +258,8 @@ index 656fd26..8462d1b 100644
    }
 +  const transition = Transition;
 +  queueMicrotask(() => {
-+    // Disposed since: it reads nothing any more.
-+    if (!node.sources || !node.sources.length) return;
++    // Gone since, or already by the transition itself, whose pages still stand until it ends; or run again since.
++    if (!node.sources || !node.sources.length || transition.disposed.has(node) || node.updatedAt !== time) return;
 +    runUpdates(() => {
 +      // The transition has ended since.
 +      if (Transition !== transition) return updateComputation(node);
