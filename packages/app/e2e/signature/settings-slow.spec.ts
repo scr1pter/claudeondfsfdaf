@@ -60,3 +60,30 @@ test("opening the third-party notices keeps the page while the file loads", asyn
   await expect(title(page)).toBeVisible()
   await expect(read).toBeFocused()
 })
+
+// Audit 4: 143.
+test("Usage says whose counts it shows when the server is on another machine", async ({ page }) => {
+  const away = "http://build-box.local:4096"
+  const setup = scenario({ settings: "usage" })
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  // The other machine answers as the stand-in engine does.
+  await page.route(`${away}/**`, (route) =>
+    route.fetch({ url: route.request().url().replace(away, "http://127.0.0.1:4096") }).then(
+      (response) => route.fulfill({ response }),
+      () => route.abort(),
+    ),
+  )
+  await seedSignature(page, {
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:server": JSON.stringify({ list: [{ type: "http", http: { url: away } }] }),
+      "vector.settings.dat:defaultServerUrl": away,
+    },
+  })
+  await page.goto("/")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator("[data-vxs-sidebar]").waitFor()
+  await page.keyboard.press("F9")
+  await expect(page.locator('[data-vxs-settings="content"]')).toContainText("Counted on this server.")
+})
