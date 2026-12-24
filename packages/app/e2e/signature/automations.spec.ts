@@ -906,7 +906,7 @@ const notWritable = (page: Page) =>
     '[data-vxs-auto="root"]:not([data-closing]):not(:has([data-vxs-auto="new"])) > [data-vxs-auto="body"][inert]',
   )
 
-test("Close waits for a slow engine and still ends in the session", async ({ page }) => {
+test("Close shows the session at once, however slow the engine is", async ({ page }) => {
   await open(page, { path: "session" })
   const from = page.url()
   await row(page).click()
@@ -916,11 +916,8 @@ test("Close waits for a slow engine and still ends in the session", async ({ pag
     await route.fallback()
   })
   await button(page, "Close automations").click()
-  // Not an empty stage while it waits.
-  await expect(root(page)).toBeHidden()
-  await expect(root(page)).toBeVisible()
-  // Nor one to write in: it would be lost.
-  await expect(notWritable(page)).toBeVisible()
+  // The app still holds the session it came from: it is there before the engine's first answer, not an empty stage.
+  await expect(page.locator("[data-vxs-prompt]")).toBeVisible({ timeout: 800 })
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(from)
 })

@@ -202,7 +202,7 @@ test("⇧⌘W in an installed agent's view opens the launcher over its task", as
 test("⌘O on the new-session page keeps the draft and its text", async ({ page }) => {
   await open(page)
   // The picker lists folders as soon as it opens, and the shared fake has no answer for that.
-  await page.route(/\/find\/file(?:\?|$)/, (route) =>
+  await page.route(/\/file(?:\?|$)/, (route) =>
     route.fulfill({ json: [], headers: { "access-control-allow-origin": "*" } }),
   )
   await page.goto("/")
@@ -212,10 +212,16 @@ test("⌘O on the new-session page keeps the draft and its text", async ({ page 
   await box.click()
   await page.keyboard.type("Keep this")
   await page.keyboard.press("ControlOrMeta+O")
-  // The page's own picker, which moves this draft; the shell's ("Open a folder…") would start another one.
-  const picker = page.getByRole("dialog", { name: "Open repository" })
+  const picker = page.getByRole("dialog", { name: "Open a folder" })
   await expect(picker).toBeVisible()
   await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  await expect(page.getByText("Keep this")).toBeVisible()
+  expect(new URL(page.url()).searchParams.get("draftId")).toBe(draft)
+  // The page's own command, which moves this draft to the folder; the shell's would start another draft.
+  await page.keyboard.press("ControlOrMeta+O")
+  await picker.getByLabel("Folder", { exact: true }).fill("/home/user/fresh")
+  await picker.getByRole("button", { name: "Open", exact: true }).click()
   await expect(picker).toHaveCount(0)
   await expect(page.getByText("Keep this")).toBeVisible()
   expect(new URL(page.url()).searchParams.get("draftId")).toBe(draft)
