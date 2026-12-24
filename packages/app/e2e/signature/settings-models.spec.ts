@@ -405,3 +405,17 @@ test("with the switch off, today's app has none of it", async ({ page }) => {
   await page.keyboard.press("F9")
   await expect(page.locator("[data-vxs-models]")).toHaveCount(0)
 })
+
+test("the page draws at once however slow the engine is to answer", async ({ page }) => {
+  const setup = scenario({ settings: "models" })
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator("[data-vxs-sidebar]").waitFor()
+  // From here the engine takes every question and answers none.
+  await page.route(/(?:127\.0\.0\.1|localhost):4096\//, () => {})
+  await page.keyboard.press("F9")
+  await expect(page.locator('[data-vxs-settings="content"] h1')).toBeVisible()
+})
