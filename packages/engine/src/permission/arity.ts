@@ -9,9 +9,9 @@ export function prefix(tokens: string[]) {
 
 /**
  * What "Allow always" saves for a command: its name with any arguments, for the few commands below. It counts only while
- * all they name lies in the folder (tool/shell.ts). Any other command
- * is saved as written (undefined here). The dictionary further down names commands for people to read; it says nothing
- * about what their options do, so it has no part in this.
+ * all they name lies in the folder (tool/shell.ts). Any other command is saved as written (undefined here). The
+ * dictionary further down names commands for people to read; it says nothing about what their options do, so it has no
+ * part in this.
  */
 export function always(tokens: string[], ps = false) {
   const name = [tokens.slice(0, 1), tokens.slice(0, 2)].map((words) => words.join(" ")).find((words) => ANY.has(words))

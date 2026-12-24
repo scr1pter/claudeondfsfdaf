@@ -20,10 +20,10 @@ export const TIMED_OUT =
   "No one answered this permission request in time, so it was declined. Do not retry it or work around it; continue without it and say so in your report."
 
 export interface Interface {
-  /** Resolves with the person's answer, or `undefined` when a rule allowed the request without a prompt. */
   /**
-   * `written` are the rules of the settings, the agent and the session where `ruleset` holds more than those: in Manual
-   * it also has a question for each file, which names no file the person named.
+   * Resolves with the person's answer, or `undefined` when a rule allowed the request without a prompt. `written` are
+   * the rules of the settings, the agent and the session where `ruleset` holds more than those: in Manual it also has a
+   * question for each file, which names no file the person named.
    */
   readonly ask: (
     input: PermissionV1.AskInput & { readonly written?: PermissionV1.Ruleset },
