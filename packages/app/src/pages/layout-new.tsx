@@ -1609,11 +1609,11 @@ export default function NewLayout(props: ParentProps) {
   }
   /**
    * The folder Vectorscope shows, reviews and writes its fixes to: the task's own, which for one in a worktree is not
-   * the repository. None over a draft for another server, whose folder the server in use does not have.
+   * the repository. None over a task of another server, whose folder the server in use does not have.
    */
   const reviewFolder = () => {
     if (!signature()) return activeWorkspaceScope().sourcePath
-    if (draftElsewhere()) return ""
+    if (otherServer()) return ""
     const directory = taskDirectory()
     if (isUsableProjectPath(directory) && !isInternalProjectPath(directory)) return directory
     return activeWorkspaceScope().sourcePath
