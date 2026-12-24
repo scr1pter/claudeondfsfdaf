@@ -23,6 +23,7 @@ import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualIt
 import { Card } from "@vectordevai/ui/card"
 import { ComputerRunCard } from "@vectordevai/session-ui/computer-tool"
 import { BrowserGroup } from "@/signature/screens/browser/browser-group"
+import { browserControl } from "@/signature/screens/browser/control-store"
 import {
   ContextToolGroup,
   copyPartID,
@@ -1144,8 +1145,10 @@ export function MessageTimeline(props: {
               <Show
                 when={
                   !vxs() ||
-                  !lastAssistantGroupKey().get(thinkingRow().userMessageID)?.startsWith("computer:") ||
-                  !handsLive(computerState?.state(), sessionID(), language.t)
+                  // The person has the browser's page: the row of its steps says so, and nothing is being thought.
+                  (browserControl(sessionKey()).takenOver !== thinkingRow().userMessageID &&
+                    (!lastAssistantGroupKey().get(thinkingRow().userMessageID)?.startsWith("computer:") ||
+                      !handsLive(computerState?.state(), sessionID(), language.t)))
                 }
               >
                 <TimelineThinkingRow
