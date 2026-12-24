@@ -406,22 +406,23 @@ export function createBrowserController(input: {
   }
 
   // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
-  // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.
-  const follow = async (url: string) => {
-    // One that cannot open here opens in the default browser, so nothing is said of it.
-    if (!(await mine(true)) || disposed) return platform.openLink(url)
+  // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser, or
+  // wherever its asker says.
+  const follow = async (link: ReturnType<typeof takeLinks>[number]) => {
+    // One that cannot open here goes elsewhere, so nothing is said of it.
+    if (!(await mine(true)) || disposed) return link.elsewhere()
     batch(() => {
       setState("covers", "film", false)
       setState("film", -1)
     })
     const before = open().map((tab) => tab.id)
     // Not waited for: a site that hangs must not hold the next link.
-    void go(url, true, false, { own: true }).then((report) => {
+    void go(link.url, true, false, { own: true }).then((report) => {
       if (report?.ok) return
       // Its tab is there and in front, on a page that did not load: said here, not opened a second time.
       if (report?.tabs?.some((tab) => tab.url && !before.includes(tab.id)))
         return failed("vxs.browser.openFailed", report.error)
-      platform.openLink(url)
+      link.elsewhere()
     })
   }
   // One after the other: a second click must not open its page while the first is still stopping the run.
@@ -429,7 +430,7 @@ export function createBrowserController(input: {
   createEffect(() => {
     // Until the desktop has said which pages are open, a link would replace the one in front.
     if (!api || !(state.attached || state.blank)) return
-    takeLinks(input.contextId).forEach((url) => (line = line.then(() => follow(url))))
+    takeLinks(input.contextId).forEach((link) => (line = line.then(() => follow(link))))
   })
 
   const [giving, setGiving] = createSignal(false)
