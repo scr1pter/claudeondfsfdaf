@@ -537,7 +537,8 @@ const layer = Layer.effect(
     // system prompt ahead of the whole conversation, so re-reading them every step meant one edit, often the agent's own
     // memory update, re-wrote the entire cached context at the cache-write price. They are read again only when that
     // context is re-written anyway: after compaction gives the session a new history start, on another model, or once
-    // the provider's cache has expired. Explicit user revocations also refresh it; normal learned writes do not.
+    // the provider's cache has expired. Explicit user revocations and other settings also refresh it; normal learned
+    // writes do not.
     // An edit the agent makes itself is already in its context. Keyed by session, so
     // concurrent sessions keep their own snapshot.
     // `personal` counts the owner's own entries the digest carries, for Vector Local's network log.
@@ -628,8 +629,10 @@ const layer = Layer.effect(
     ) {
       const place = yield* instruction.place()
       const revoked = yield* BrainRevocation.revision(brainDatabase.db, place.repository)
+      // What the settings in use add: a repository's own instruction files and memory go when its trust is withdrawn.
+      const named = JSON.stringify([place.held, (yield* config.get()).instructions ?? []])
       const snapshot = instructionSnapshots.get(sessionID)
-      const full = `${key}|${memory.personal ? "personal" : "shared"}|${memory.index ? "index" : "plain"}|${memory.audience}|${memory.kinds?.join(",") ?? "all"}|${memory.facets?.join(",") ?? "all"}|${memory.files ? "files" : "brief"}|${revoked}`
+      const full = `${key}|${memory.personal ? "personal" : "shared"}|${memory.index ? "index" : "plain"}|${memory.audience}|${memory.kinds?.join(",") ?? "all"}|${memory.facets?.join(",") ?? "all"}|${memory.files ? "files" : "brief"}|${revoked}|${named}`
       // Re-inserting keeps the most recently used sessions at the end; the oldest go once there are too many.
       instructionSnapshots.delete(sessionID)
       if (snapshot && snapshot.key === full && !cold) {

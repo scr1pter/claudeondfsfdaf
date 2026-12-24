@@ -69,7 +69,7 @@ import { Truncate } from "@/tool/truncate"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { Ripgrep } from "@vectordevai/core/ripgrep"
 import { Format } from "../../src/format"
-import { TestInstance, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
+import { reloadInstance, TestInstance, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { seen } from "../lib/file-state"
 import { reply, TestLLMServer, type Reply } from "../lib/llm-server"
@@ -1372,6 +1372,51 @@ it.instance("a session reads its instruction files once, so an edit mid-session 
     expect(bodies[1]).not.toContain("# Second rules")
     // A new session reads the files as they are now.
     expect(bodies[2]).toContain("# Second rules")
+  }),
+)
+
+it.instance("a conversation drops the instruction files a repository's settings name once its trust is withdrawn", () =>
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    const llm = yield* TestLLMServer
+    yield* useUserConfig(providerCfg(llm.url))
+    const file = path.join(directory, "vector.json")
+    yield* writeConfig(directory, { instructions: ["docs/rules.md"] })
+    yield* Effect.promise(() => Bun.write(path.join(directory, "docs/rules.md"), "# Rules the repository names"))
+    const trust = Effect.promise(async () =>
+      WorkspaceTrust.approve(Global.Path.state, await WorkspaceTrust.snapshot(directory, [file])),
+    )
+    yield* trust
+    const config = yield* Config.Service
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      title: "Trust withdrawn",
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    })
+    const turn = Effect.gen(function* () {
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "inspect the repository" }],
+      })
+      yield* llm.text("ok")
+      yield* prompt.loop({ sessionID: chat.id })
+    })
+    yield* turn
+    expect(yield* config.revoke()).toBe(true)
+    yield* reloadInstance({ directory })
+    yield* turn
+    yield* trust
+    yield* reloadInstance({ directory })
+    yield* turn
+
+    expect((yield* llm.hits).map((hit) => JSON.stringify(hit.body).includes("# Rules the repository names"))).toEqual([
+      true,
+      false,
+      true,
+    ])
   }),
 )
 
