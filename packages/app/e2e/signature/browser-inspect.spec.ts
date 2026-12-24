@@ -6,6 +6,7 @@ import { expect, test, type Page, type Request, type WebSocketRoute } from "@pla
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
 import { inspectLogs } from "../tools/signature-scenarios/browser-inspect-page"
+import { TO_CHAT } from "../../src/signature/screens/browser/to-chat"
 import { seedSignature } from "./flag"
 
 type FakeDesktop = {
@@ -310,6 +311,98 @@ test("a private tab gives the chat nothing until it is shared again", async ({ p
   await browser(page).locator('[data-slot="shared"]').click()
   await expect(button(page, "Pick an element")).toBeEnabled()
   await expect(send).toBeEnabled()
+})
+
+/** Opens every place that has a way into the chat, one after the other. */
+async function tour(page: Page, visit: () => Promise<void>) {
+  const pick = button(page, "Pick an element")
+  await visit()
+  await button(page, "More").click()
+  await expect(page.getByRole("menu")).toBeVisible()
+  await visit()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  if (await pick.isEnabled()) {
+    await pick.click()
+    await expect(browser(page).locator('[data-slot="palette"]')).toBeVisible()
+    await visit()
+    await pick.click()
+  }
+  await button(page, "Inspect").click()
+  const steps = browser(page).locator('[data-vxs-part="browser-steps"]')
+  await expect(steps).toBeVisible()
+  await visit()
+  await steps
+    .getByRole("button", { name: /^Step \d+:/ })
+    .first()
+    .click()
+  await expect(page.locator("[data-vxs-browser-film]")).toBeVisible()
+  await visit()
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-vxs-browser-film]")).toHaveCount(0)
+  await turnOn(page)
+}
+
+test("no way into the chat works on a private tab, by button or by keys", async ({ page }) => {
+  await open(page)
+  const names = Object.keys(TO_CHAT)
+  const keys = Object.values(TO_CHAT).flatMap((way) => ("keys" in way ? [way.keys] : []))
+  const inChat = chips(page).or(page.locator('[data-vxs-composer="box"] [data-slot="attachments"] [data-slot="tile"]'))
+  const pick = button(page, "Pick an element")
+  const press = async () => {
+    for (const key of keys) await page.keyboard.press(key.replace("mod", "Meta").replace("alt", "Alt").replace("shift", "Shift"))
+  }
+  const ways = () =>
+    page.locator("[data-to-chat]").evaluateAll((all) =>
+      all.map((item) => ({
+        way: item.getAttribute("data-to-chat")!,
+        off: item.matches(":disabled, [aria-disabled=true]"),
+        why: item.getAttribute("title") || item.parentElement?.closest("[title]")?.getAttribute("title"),
+      })),
+    )
+
+  // Shared, every way of the list is somewhere here, and its keys work.
+  const seen = new Set<string>()
+  await tour(page, async () => (await ways()).forEach((item) => seen.add(item.way)))
+  expect([...seen].sort()).toEqual([...names].sort())
+  await press()
+  await expect(pick).toHaveAttribute("aria-pressed", "true")
+
+  // Picking ends as the tab becomes private, and Area goes with it.
+  await browser(page).locator('[data-slot="shared"]').click()
+  await expect(pick).toHaveAttribute("aria-pressed", "false")
+  await expect(page.locator('[data-to-chat="area"]')).toHaveCount(0)
+  await tour(page, async () => {
+    const found = await ways()
+    expect(found.length).toBeGreaterThan(0)
+    found.forEach((item) =>
+      expect(item).toEqual({
+        way: item.way,
+        off: true,
+        why: "This tab is private, so Vector does not see it. Share it to use this.",
+      }),
+    )
+    // Even a button that should have been off adds nothing: the message has a guard of its own.
+    await page.locator('[data-to-chat]:not([role="menuitem"])').evaluateAll((all) =>
+      all.forEach((item) => {
+        if (!(item instanceof HTMLButtonElement)) return
+        item.disabled = false
+        item.click()
+        item.disabled = true
+      }),
+    )
+    if (await page.locator("[data-vxs-browser-film]").count()) return
+    await press()
+    await page.waitForTimeout(200)
+    await expect(inChat).toHaveCount(0)
+    await expect(page.locator("#fake-native-view[data-picking]")).toHaveCount(0)
+  })
+  await expect(inChat).toHaveCount(0)
+
+  // Shared again, the same button does add one.
+  await browser(page).locator('[data-slot="shared"]').click()
+  await rows(page).first().getByRole("button", { name: "Send to chat" }).click({ force: true })
+  await expect(inChat).toHaveCount(1)
 })
 
 test("while another session has the site open the page stays at full size, and the readout says so", async ({ page }) => {

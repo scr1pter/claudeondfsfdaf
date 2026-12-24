@@ -58,8 +58,7 @@ export function BrowserFilm(props: { browser: BrowserController }) {
                   data-hover
                   {...toChat(props.browser, "film")}
                   onClick={() => {
-                    props.browser.attach("film", shown().shot)
-                    props.browser.closeFilm()
+                    if (props.browser.attach("film", shown().shot)) props.browser.closeFilm()
                   }}
                 >
                   {t("vxs.browser.steps.send")}

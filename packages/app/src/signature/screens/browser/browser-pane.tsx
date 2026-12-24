@@ -614,6 +614,7 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
           {...toChat(props.browser, "screenshot", {
             disabled: !url() || !props.browser.desktop || props.browser.phase() === "driving",
           })}
+          title=""
           onSelect={() => props.browser.screenshot(props.inspect.framed() ? deviceShot() : undefined)}
         >
           {t(props.inspect.framed() ? "vxs.inspect.shot" : "vxs.browser.menu.shot")}
