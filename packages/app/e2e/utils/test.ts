@@ -9,7 +9,7 @@
 // saved settings itself, as e2e/signature does with signature/flag.ts, keeps what it wrote.
 
 import { test as base, type BrowserContext } from "@playwright/test"
-import { SETTINGS_KEY, SIGNATURE_MIRROR_KEY } from "../signature/flag"
+import { ONBOARDING_KEY, SETTINGS_KEY, SIGNATURE_MIRROR_KEY } from "../signature/flag"
 
 export * from "@playwright/test"
 
@@ -38,7 +38,7 @@ export const test = base.extend<DesignOptions>({
 export async function openIn(context: BrowserContext, design: Design | undefined) {
   if (!design) return
   await context.addInitScript(
-    ({ settingsKey, mirrorKey, on }) => {
+    ({ settingsKey, mirrorKey, onboardingKey, on }) => {
       const read = Storage.prototype.getItem
       const settings = (storage: Storage) => {
         try {
@@ -54,10 +54,23 @@ export async function openIn(context: BrowserContext, design: Design | undefined
         if (key === settingsKey) return JSON.stringify(settings(this)) ?? value
         // The app removes the mirror in the old design, so a missing one follows the settings, not `on`.
         if (key === mirrorKey) return value ?? (settings(this)?.shell.signature ? "1" : "0")
+        // The new design's quick tour opens over the first finished reply. A spec about it says so in its own flags.
+        if (key === onboardingKey && settings(this)?.shell.signature) {
+          try {
+            return JSON.stringify({ "tour-signature": true, ...JSON.parse(value ?? "{}") })
+          } catch {
+            return value
+          }
+        }
         return value
       }
     },
-    { settingsKey: SETTINGS_KEY, mirrorKey: SIGNATURE_MIRROR_KEY, on: design === "new" },
+    {
+      settingsKey: SETTINGS_KEY,
+      mirrorKey: SIGNATURE_MIRROR_KEY,
+      onboardingKey: ONBOARDING_KEY,
+      on: design === "new",
+    },
   )
 }
 

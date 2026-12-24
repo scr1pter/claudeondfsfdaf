@@ -325,25 +325,8 @@ export function useServerHosts(input: {
     }),
   )
 
-  const ids = createMemo(
-    () =>
-      new Set(
-        keys().flatMap((key) =>
-          global
-            .ensureServerCtx(connection(key)!)
-            .projects.list()
-            .flatMap(checkouts)
-            .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions.map((item) => item.id) ?? []),
-        ),
-      ),
-    undefined,
-    { equals: (a, b) => a.size === b.size && [...a].every((id) => b.has(id)) },
-  )
-
   return {
     hosts,
-    /** Whether another host lists this session id too. */
-    twin: (id: string) => ids().has(id),
     /**
      * "Show N more" of another server's repository: reads its older sessions, all at once as the current server's are.
      * Undefined when the group is not one of these; false when the read failed.

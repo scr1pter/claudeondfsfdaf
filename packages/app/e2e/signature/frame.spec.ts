@@ -2,6 +2,7 @@
 // same x; header row 1 is 44 tall with left padding 20, 26 or 78. With the flag off, the old frame is untouched.
 // Run: bunx playwright test e2e/signature/frame.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import scenario, { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
@@ -73,6 +74,78 @@ test("flag on: ⌘B toggles expanded and hidden, and the choice persists", async
     .toBe("hidden")
   await page.getByRole("button", { name: "Show sidebar" }).first().click()
   await expect(page.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
+})
+
+test("flag on: a closed dialog gives the keyboard back to what opened it, or to the message box", async ({ page }) => {
+  await open(page, { on: true })
+  // The folder dialog's search: the engine answers a list, here an empty one.
+  await page.route(/\/find\/file(?:\?|$)/, (route) =>
+    route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: [] }),
+  )
+  const composer = page.locator('[data-component="prompt-input"]')
+  await composer.click()
+  await page.keyboard.type("/share")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(composer).toBeFocused()
+
+  // What opened this one is gone before it closes.
+  const opener = page.locator('[aria-label^="New session on "]').first()
+  await opener.focus()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: "Open a folder…" }).press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await opener.evaluate((element) => element.remove())
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(composer).toBeFocused()
+})
+
+test("flag on: a closed dialog gives the keyboard back on a place too", async ({ page }) => {
+  await open(page, { on: true })
+  await page.goto("/place/settings/providers")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const more = page.getByRole("button", { name: "Show more providers" })
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(more).toBeFocused()
+
+  // A place has no message box: with the opener gone, the page itself takes the keyboard.
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.locator('[data-u37="more"]').evaluate((element) => element.remove())
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
+})
+
+test("flag on: an Escape held down closes a dialog and leaves the run alone", async ({ page }) => {
+  await open(page, { on: true })
+  const stops: string[] = []
+  page.on("request", (request) => {
+    if (/\/abort(\?|$)/.test(request.url())) stops.push(request.url())
+  })
+  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_recheck`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const composer = page.locator('[data-component="prompt-input"]')
+  await composer.click()
+  await page.keyboard.type("/share")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.down("Escape")
+  await expect(composer).toBeFocused()
+  for (const _ of Array(5)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(composer).toBeFocused()
+  expect(stops).toEqual([])
+  // A press of its own still stops the run.
+  await page.keyboard.press("Escape")
+  await expect.poll(() => stops.length).toBe(1)
 })
 
 test("flag off: the old frame is unchanged", async ({ page }) => {

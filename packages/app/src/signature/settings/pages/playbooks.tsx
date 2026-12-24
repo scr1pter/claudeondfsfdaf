@@ -32,7 +32,7 @@ export default function PlaybooksPage() {
 export function WorkflowSections() {
   const language = useLanguage()
   const serverSync = useServerSync()
-  const work = useRunningWork()
+  const work = useRunningWork({ settled: true })
   const question = useStopWorkQuestion()
   // Saving reloads the engine, so it asks first while something is working, as today's page does.
   const confirm = (title: string, apply: () => void) => {

@@ -11,7 +11,8 @@ import { showToast } from "@/utils/toast"
 import { ownerFromStatus } from "./subagent-limits"
 import { commandRoots, runningWork, type RunningWork } from "./subagent-switches"
 
-export function useRunningWork() {
+/** `settled`: owner() is unknown while the check runs, instead of holding the whole page back until it answers. */
+export function useRunningWork(options?: { settled?: boolean }) {
   const serverSync = useServerSync()
   const serverSDK = useServerSDK()
   const language = useLanguage()
@@ -30,7 +31,10 @@ export function useRunningWork() {
         }))
         .catch(() => ({ sdk, owner: false, provedOwner: false })),
   )
-  const owner = () => ownerCheck()?.owner
+  const owner = () => {
+    if (!options?.settled) return ownerCheck()?.owner
+    return ownerCheck.state === "ready" || ownerCheck.state === "refreshing" ? ownerCheck.latest?.owner : undefined
+  }
   // Saving reloads every folder, which stops its background commands too (5.H). They run while their conversation is
   // idle, so the statuses miss them: an engine with backgroundShells is asked for each recent conversation's commands.
   const runningCommands = async () => {

@@ -233,3 +233,18 @@ export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess |
     ...(access === "read" || read !== undefined ? { "browser:read": reading } : {}),
   }
 }
+
+/**
+ * Where a repository's dev server was started from here: the Browser pane remembers it by the folder its task runs in,
+ * which is an agent's own workspace rather than the repository.
+ */
+export const startedUnder = (
+  directories: (string | undefined)[],
+  script: string,
+  terminal: (key: string) => string | undefined,
+) =>
+  directories.flatMap((directory) => {
+    const key = `${directory}\n${script}`
+    const id = directory ? terminal(key) : undefined
+    return directory && id ? [{ directory, key, terminal: id }] : []
+  })[0]
