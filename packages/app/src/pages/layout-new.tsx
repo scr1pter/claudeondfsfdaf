@@ -119,9 +119,12 @@ import {
   useServer,
   validatedRouteProjectPath,
   serverName,
+  resolveRouteServer,
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
 import { useTabs } from "@/context/tabs"
+import { carryPrompt } from "@/context/prompt"
+import { promoteDraftChoice } from "@/context/local"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -1317,14 +1320,24 @@ export default function NewLayout(props: ParentProps) {
     globalThis.localStorage?.setItem(LAST_ACTIVE_PROJECT_KEY, path)
   }
 
+  // The server of the task on screen, or of the one a place covers: its address or its draft names it. `serverSDK()` is
+  // only the one selected in the app.
+  const taskServer = () => {
+    const path = onPlace() ? fullscreenReturnPath() : location.pathname
+    const draftID = activeDraftID()
+    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+    const key = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1]) ?? (draft ? draft.server : server.key)
+    const connection = resolveRouteServer(global.servers.list(), key)
+    return connection ? global.ensureServerCtx(connection) : undefined
+  }
+
   const resolveTaskWorkspace = async () => {
     const requestedSessionID = activeTaskSessionID() || coveredSessionID() || ""
+    const sync = taskServer()?.sync
     const lineage = requestedSessionID
-      ? await serverSync()
-          .session.lineage.resolve(requestedSessionID)
-          .catch(() => undefined)
+      ? await sync?.session.lineage.resolve(requestedSessionID).catch(() => undefined)
       : undefined
-    const parentSessionId = lineage?.root.id ?? serverSync().session.get(requestedSessionID)?.id
+    const parentSessionId = lineage?.root.id ?? sync?.session.get(requestedSessionID)?.id
     const candidates = [
       routeContextProjectPath(),
       coveredWorkspace()?.repository,
@@ -1356,19 +1369,28 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
-  const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) =>
-    materializeParallelWorkspaceParent({
+  const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
+    const target = taskServer()
+    const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
+    return materializeParallelWorkspaceParent({
       scope,
       draftID: activeDraftID(),
       createSession: async (sourcePath) => {
-        const session = await serverSDK()
+        const session = await target?.sdk
           .createClient({ directory: sourcePath, throwOnError: true })
           .session.create()
           .then((result) => result.data ?? undefined)
-        if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
+        if (!target || !session) throw new Error("Vector could not create the parent task for this agent workspace.")
+        // The draft was not sent. Its copy is deleted once it is this session.
+        if (draft?.type === "draft") {
+          const { movePastes } = await import("@/components/prompt-input/submit")
+          const carried = await carryPrompt(tabs, draft, session, target.sdk.scope)
+          movePastes(carried.from, carried.to)
+          promoteDraftChoice(draft.draftID, session.directory, session.id)
+        }
         return session
       },
-      rememberSession: (session) => serverSync().session.remember(session),
+      rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
         const draft = tabs.draft(draftID)
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
@@ -1377,6 +1399,7 @@ export default function NewLayout(props: ParentProps) {
         else launchedDraft = signature()
       },
     })
+  }
 
   createEffect(() => {
     const path = routeContextProjectPath() || routeProjectPath() || routeSessionDirectory() || activeDraftDirectory()
@@ -2873,14 +2896,9 @@ export default function NewLayout(props: ParentProps) {
     return `Separate agents run only on this computer; this session is on ${connection ? serverName(connection) : (key ?? "another server")}.`
   }
   let launchingAgents = false
-  /** The redesign's Launch: once at a time, never for another server's session, and a late failure is still said. */
+  /** The redesign's Launch: once at a time, and a late failure is still said. */
   const launchFromSignature = async () => {
     if (launchingAgents) return
-    const elsewhere = launchElsewhere()
-    if (elsewhere) {
-      setParallelError(elsewhere)
-      return
-    }
     launchingAgents = true
     await submitParallelLaunch().finally(() => (launchingAgents = false))
     // It closes before the agent starts, and nothing else shows why that failed.
@@ -2888,7 +2906,15 @@ export default function NewLayout(props: ParentProps) {
     showToast({ variant: "error", title: "The agent did not start as asked", description: parallelError() })
     setParallelError("")
   }
-  const submitParallelLaunch = () => (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
+  /** Never for another server's session. */
+  const submitParallelLaunch = async () => {
+    const elsewhere = launchElsewhere()
+    if (elsewhere) {
+      setParallelError(elsewhere)
+      return
+    }
+    await (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
+  }
 
   const openParallelWorkspace = async (record: ParallelWorkspaceRecord, view: ParallelWorkspaceView = "chat") => {
     setToolsOpen(false)

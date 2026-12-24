@@ -541,6 +541,12 @@ export function restorePastes(draft: object, text: string, marked: readonly stri
   drafts.set(draft, newest([...known, ...found.filter((item) => !known.includes(item))]))
 }
 
+/** What a draft held stands in another one now, and what was pasted into it with it. */
+export function movePastes(from: object, to: object) {
+  restorePastes(to, "", drafts.get(from))
+  drafts.delete(from)
+}
+
 /** What a sent text part says the user pasted into it (BrainSchema.PASTED), as text. */
 export function pastedIn(part: { text: string; metadata?: Record<string, unknown> }) {
   const spans = part.metadata?.[BrainSchema.PASTED]
@@ -1677,8 +1683,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           target.reset()
         }
         if (!submission.carry()) return false
-        restorePastes(there, "", drafts.get(target))
-        drafts.delete(target)
+        movePastes(target, there)
         return true
       }
       if (!shown.get(target)?.length) return void pass(false)
