@@ -1376,6 +1376,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     const draftTab = () => tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
     const elsewhere = () => sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID
+    // "Use {model}" can be clicked after another session was opened: it is not that one's model to change.
+    const zdrNow = () => {
+      const zdr = input.zdr?.()
+      return zdr && { ...zdr, use: (model: ZdrChoice) => (elsewhere() ? undefined : zdr.use(model)) }
+    }
     // A draft moved to another repository keeps its id, and this composer, built again there, cannot see it.
     const rebased = () =>
       !!from.draft && !sameRepository(draftTab(), { server: from.draft.server, directory: from.directory })
@@ -1467,7 +1472,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const selectedVariant = local.model.variant.current()
     // Under zero data retention the picker lists only Ready models, so a choice none of them resolves (an old
     // conversation's free model, or nothing Ready yet) gets the composer's reason, not the connect flow.
-    const unresolved = currentModel || mode === "shell" ? undefined : input.zdr?.()
+    const unresolved = currentModel || mode === "shell" ? undefined : zdrNow()
     const unresolvedHeld = unresolved?.refusal()
     if (unresolved && unresolvedHeld) {
       showZdrRefusal(unresolvedHeld, unresolved)
@@ -1588,7 +1593,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const researchScope = agent === RESEARCH ? input.researchScope?.() : undefined
 
     // A shell command asks no model. Anything else to a model zero data retention refuses stays in the composer.
-    const zdr = mode === "shell" ? undefined : input.zdr?.()
+    const zdr = mode === "shell" ? undefined : zdrNow()
     const held = zdr?.refusal(model)
     if (held) {
       showZdrRefusal(held, zdr, model)
@@ -2036,7 +2041,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const refused = zdrRefusal(err)
         if (err instanceof ComputerSendGate.Refusal) refuseComputer(err)
         // Zero data retention refused it before anything was saved or sent.
-        else if (refused) showZdrRefusal(refused, input.zdr?.(), model)
+        else if (refused) showZdrRefusal(refused, zdrNow(), model)
         // A prompt the engine refused is also the session's error, which the notifications show.
         else if (showSessionErrorOnce("reply", session.id, errorMessage(err)))
           showToast({

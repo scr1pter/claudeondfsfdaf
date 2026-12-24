@@ -3990,10 +3990,10 @@ describe("zero data retention refusals", () => {
     modelID: name.toLowerCase(),
     name,
   }))
-  const submitWith = (refusal: string | undefined) =>
+  const submitWith = (refusal: string | undefined, sessionID?: string) =>
     createPromptSubmit({
       prompt,
-      info: () => undefined,
+      info: () => (sessionID ? { id: sessionID } : undefined),
       imageAttachments: () => [],
       commentCount: () => 0,
       autoAccept: () => false,
@@ -4108,6 +4108,23 @@ describe("zero data retention refusals", () => {
     ])
     expect(toasts.some((toast) => toast.title === "prompt.toast.promptSendFailed.title")).toBe(false)
   })
+
+  for (const by of ["the composer", "the engine"])
+    test(`"Use" in the banner of ${by} changes no model of a session opened since`, async () => {
+      params = { id: "session-1" }
+      if (by === "the engine")
+        promptError = new Error(MESSAGE, { cause: { body: { message: MESSAGE, kind: "ZeroDataRetention" } } })
+      const sending = submitWith(by === "the engine" ? undefined : MESSAGE, "session-1").handleSubmit(event())
+      await sending
+      params.id = "session-2"
+      await settle()
+      const use = banner()[0]!.actions![0]!.onClick as () => void
+      use()
+      expect(used).toEqual([])
+      params.id = "session-1"
+      use()
+      expect(used).toHaveLength(1)
+    })
 
   test("any other refusal still reads as a send failure", async () => {
     promptError = new Error("The engine refused the message", {
