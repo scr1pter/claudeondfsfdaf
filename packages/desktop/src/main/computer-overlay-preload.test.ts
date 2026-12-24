@@ -155,6 +155,7 @@ test("every field main sends goes through the preload to the page", async () => 
   const ask = { requestID: "per_1", directory: "/r", title: "Why? ".repeat(40), canAlways: false, shownAt: 1 }
   await overlay.show(working)
   await overlay.update({ ...working, phase: "paused", pause: "input" })
+  await overlay.update({ ...working, phase: "paused", pause: "button", problem: "input_check" })
   // A step under the banner sends it to the bottom, where a tall one keeps its buttons in the last row.
   overlay.step({ x: 600, y: 20 })
   for (const kind of Computer.AskKind.literals)

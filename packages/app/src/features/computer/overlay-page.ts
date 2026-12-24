@@ -158,6 +158,7 @@ export function bannerView(state: Computer.ComputerState, skin?: Computer.Appear
       reduceMotion: state.reduceMotion,
     }
   const ask = state.phase === "asking" || state.phase === "handoff" || state.phase === "paused" ? state.ask : undefined
+  const buttons = ask ? ASK_BUTTONS[ask.kind](ask.requestID) : controls(state)
   return {
     type: "banner",
     // Signature draws a wait on two lines, as a question, because its reason is what the person looks for.
@@ -165,14 +166,14 @@ export function bannerView(state: Computer.ComputerState, skin?: Computer.Appear
     line: statusLine(state, ask),
     key: keyHint(state),
     waiting: state.queue.length ? ComputerMainCopy.queued({ count: state.queue.length }) : "",
+    // Only beside Resume itself: another button may stand in its place, such as the mouse and keyboard check.
     ...(skin === "signature" &&
-    !ask &&
-    state.phase === "paused" &&
-    (state.pause === "input" || state.pause === "button")
+    (state.pause === "input" || state.pause === "button") &&
+    buttons.some((button) => button.action === "resume")
       ? { hint: ComputerMainCopy.resumeWhenDone() }
       : {}),
     // Stop is in every active phase and is never bound to a request, armed or click-only (INV-R1).
-    buttons: [...(ask ? ASK_BUTTONS[ask.kind](ask.requestID) : controls(state)), STOP],
+    buttons: [...buttons, STOP],
     reduceMotion: state.reduceMotion,
   }
 }

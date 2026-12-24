@@ -432,6 +432,23 @@ describe("the Signature skin", () => {
           expect(view, `${phase} ${pause}`).toEqual(phase === "waiting" ? { ...classic!, tone: "ask" } : classic)
         }
   })
+
+  test("the hint says Resume only where the banner offers Resume, whatever has to be done first", () => {
+    const paused = (pause: Computer.PauseReason, problem: Computer.ComputerState["problem"]) =>
+      ComputerOverlayPage.bannerView(state({ phase: "paused", pause, problem }), "signature")!
+    for (const pause of ["input", "button"] as const) {
+      expect(paused(pause, "input_check")).toEqual(
+        ComputerOverlayPage.bannerView(state({ phase: "paused", pause, problem: "input_check" }))!,
+      )
+      for (const problem of [undefined, "helper_restart", "input_check", "stop_shortcut"] as const) {
+        const view = paused(pause, problem)
+        const resume = view.buttons.some((button) => button.action === "resume")
+        expect(view.hint, `${pause} ${problem}`).toBe(resume ? "Resume when you’re done" : undefined)
+      }
+    }
+    expect(paused("button", "helper_restart").hint).toBe("Resume when you’re done")
+    expect(paused("button", "input_check").buttons.map((button) => button.action)).toEqual(["check-input", "stop"])
+  })
 })
 
 test("the Signature banner narrows only where its words fit", () => {
