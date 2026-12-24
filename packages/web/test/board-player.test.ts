@@ -98,6 +98,26 @@ describe("board player", () => {
     player.destroy()
   })
 
+  test("goes on under a mouse that passes over it, and stops when it is pressed", async () => {
+    const { player, part, element, count } = await demo([
+      { at: 60, press: "Add" },
+      { at: 300, press: "Add" },
+    ])
+    player.visible(true)
+    const mouse = (name: string, screenX: number) =>
+      part("view").dispatchEvent(new PointerEvent(name, { pointerType: "mouse", screenX, bubbles: true }))
+    mouse("pointermove", 10)
+    mouse("pointermove", 40)
+    await wait(100)
+    expect("telling" in element.dataset).toBe(true)
+    expect(count()).toBe("1")
+    mouse("pointerdown", 40)
+    expect("telling" in element.dataset).toBe(false)
+    await wait(300)
+    expect(count()).toBe("1")
+    player.destroy()
+  })
+
   test("goes to a named state when its tab is pressed", async () => {
     const { player, element, count } = await demo([])
     const [one, nine] = Array.from(element.querySelectorAll<HTMLElement>("[data-part=tab]"))

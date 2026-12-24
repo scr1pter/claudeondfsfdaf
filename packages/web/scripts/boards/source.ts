@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { boardModule, compileBoard, type CompileOptions } from "./compile"
+import { siteDecisions } from "./decisions"
 import { siteWords } from "./words"
 
 /** The design boards: the pictures of the app everything else in Vector is built from. The site only reads them. */
@@ -13,7 +14,7 @@ export const readBoard = (name: string) => readFile(boardFile(name), "utf8")
 
 /** Every window on the site is the same size. Chat is drawn in a smaller one, so it grows to it. */
 export const siteOptions: CompileOptions = {
-  words: (source, name) => siteLayout(siteFonts(siteWords(source, name))),
+  words: (source, name) => siteLayout(siteFonts(siteDecisions(siteWords(source, name)))),
   window: { width: 1520, height: 900 },
 }
 

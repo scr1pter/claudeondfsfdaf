@@ -25,6 +25,9 @@ const INSIDE = [
   /[\w.]+@[\w-]+\.(?:com|ai|dev)\b/,
 ]
 
+/** What waits until after the release, a new session's old headline, and a plan in the account row. None is on sale. */
+const LATER = [/on-call/i, /simulator/i, /Give Vector one/, /Account: You,/, /"Codium Max"/, /in Codium Max/]
+
 const sources: Record<string, string> = Object.fromEntries(
   await Promise.all(boardNames.map(async (name) => [name, await readBoard(name)] as const)),
 )
@@ -59,6 +62,25 @@ describe("sample words", () => {
       ).toEqual([])
     })
   }
+
+  test("Artifacts is the fourth row of every sidebar, and nothing that comes later is shown", async () => {
+    for (const name of boardNames) {
+      const board = await siteBoard(name)
+      const rows =
+        JSON.stringify(board.tree).match(/"New session"\]|"Search"\]|"Automations"\]|"Artifacts"\]|"Vectorscope"\]/g) ??
+        []
+      expect([name, ...rows.slice(0, 5)]).toEqual([
+        name,
+        ...["New session", "Search", "Automations", "Artifacts", "Vectorscope"].map((row) => `"${row}"]`),
+      ])
+      // The board's own notes on where its code came from are not words on the screen.
+      const text = boardText(board).replace(/^\s*\/\/.*$/gm, "")
+      expect([
+        name,
+        ...LATER.flatMap((rule) => text.match(new RegExp(`.{0,40}${rule.source}.{0,20}`, rule.flags)) ?? []),
+      ]).toEqual([name])
+    }
+  })
 
   test("every swap is still needed", () => {
     const used = (find: string | RegExp, text: string) =>

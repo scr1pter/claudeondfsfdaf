@@ -9,7 +9,9 @@ const boards = {
   Changes: () => import("virtual:board/Changes"),
   Chat: () => import("virtual:board/Chat"),
   Commands: () => import("virtual:board/Commands"),
+  Models: () => import("virtual:board/Models"),
   Plan: () => import("virtual:board/Plan"),
+  Research: () => import("virtual:board/Research"),
   "Vectorscope-Review": () => import("virtual:board/Vectorscope-Review"),
 }
 

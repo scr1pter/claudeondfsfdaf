@@ -4,7 +4,8 @@ import type { DemoConfig, Scene, Step } from "./scenes"
 import type { Board, Values } from "./types"
 
 // Plays a board in the page: it lies over its picture at the same scale, tells its story once, and is a person's the
-// moment they point at it, focus it or tap it. BoardDemo.astro draws the parts this looks for.
+// moment they press it, focus it or drag it. A mouse that only passes over it, or rests on it, does not stop the story:
+// most visitors' pointers lie where the first demo is. BoardDemo.astro draws the parts this looks for.
 
 /** How long the pointer takes to reach a control before it presses, and how long each typed letter takes. */
 const REACH = 620
@@ -27,22 +28,6 @@ type Beat =
   | { at: number; aim: string }
   | { at: number; letter: string; into: string }
   | { at: number; home: true }
-
-/**
- * The mouse, on the screen. A page that scrolls under a still mouse also sends pointer events, and that is not a person
- * pointing: only a move from one place on the screen to another is. The window hears of a move before the demo does.
- */
-const mouse = { x: NaN, y: NaN, moved: false }
-window.addEventListener(
-  "pointermove",
-  (event) => {
-    if (event.pointerType !== "mouse") return
-    mouse.moved = !Number.isNaN(mouse.x) && (event.screenX !== mouse.x || event.screenY !== mouse.y)
-    mouse.x = event.screenX
-    mouse.y = event.screenY
-  },
-  { passive: true, capture: true },
-)
 
 export function createPlayer(element: HTMLElement, config: DemoConfig, board: Board) {
   const part = <T extends HTMLElement>(name: string) => element.querySelector<T>(`[data-part="${name}"]`)
@@ -278,7 +263,8 @@ export function createPlayer(element: HTMLElement, config: DemoConfig, board: Bo
     hands(false)
   }
 
-  on(view, "pointermove", (event) => event.pointerType === "mouse" && mouse.moved && take())
+  // Two fingers sideways on a trackpad drag a cropped window. Up and down they scroll the page.
+  on(view, "wheel", (event) => cropped && Math.abs(event.deltaX) > Math.abs(event.deltaY) && take(), { passive: true })
   on(
     view,
     "pointerdown",

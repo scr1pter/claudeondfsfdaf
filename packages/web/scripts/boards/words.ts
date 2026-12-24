@@ -245,6 +245,129 @@ const only: Record<string, Swap[]> = {
     ["Have the review agent mention stale evidence", "Have the review agent mention stale counts"],
     ["a line about stale evidence", "a line about stale counts"],
   ],
+  Research: [
+    // What a shop asks before it writes its returns page. The sites it reads are made up, so nobody is quoted.
+    ["Draft the Codium FAQ for vectordev.ai.", "Draft the returns page for market-site."],
+    ["what people actually ask before they choose a plan.", "what people actually ask before they buy."],
+    ["then draft the FAQ from the report", "then draft the page from the report"],
+    ["Next I can draft the FAQ page from it.", "Next I can draft the returns page from it."],
+    ["Draft the Codium FAQ", "Draft the returns page"],
+    ["What people ask about Codium", "What people ask about returns"],
+    [
+      "Most questions are about what the monthly percentage means, which models each plan includes, and what happens when Codium runs out.",
+      "Most questions are about how many days people have, who pays to send an item back, and when the money arrives.",
+    ],
+    ["What do people ask before choosing a Codium plan?", "What do people ask about returns before they buy?"],
+    ["Which limits confuse people most?", "Which rules confuse people most?"],
+    ["What do they compare plans on?", "What do they compare shops on?"],
+    ["['vectordev.ai', 'github.com']", "['sellers.example', 'forum.example']"],
+    // The pages the researchers have open.
+    ["a GitHub discussion, Does unused Codium", "a forum thread, Does unused Codium"],
+    ["Does unused Codium carry over to next month?", "Can I still send an item back after a month?"],
+    [
+      "I’m on Pro and had a good share left on renewal day. Did it roll into the new month, or reset?",
+      "I opened the box late and the thirty days had passed. Do most shops still take it back, or not?",
+    ],
+    ["the Codium plans page on vectordev.ai", "the return policies page on sellers.example"],
+    [/(line-height: 18px; font-weight: 600; color: #ECEBEF">)Vector</, "$1Sellers<"],
+    [">Codium plans<", ">Return policies<"],
+    ["Coding models included in one plan.", "How small shops word their rules."],
+    [/(font-weight: 600; color: #ECEBEF">)Plus</, "$1Clothes<"],
+    [/(font-weight: 600; color: #ECEBEF">)Pro</, "$1Books<"],
+    [/(font-weight: 600; color: #ECEBEF">)Max</, "$1Food<"],
+    [/(font-weight: 600; color: #ECEBEF">)Ultra</, "$1Gifts<"],
+    ["How the percentage works", "What to put in your own"],
+    // What they found.
+    ["host: 'github.com'", "host: 'forum.example'"],
+    ["host: 'vectordev.ai'", "host: 'sellers.example'"],
+    ["domain: 'github.com'", "domain: 'forum.example'"],
+    ["domain: 'vectordev.ai'", "domain: 'sellers.example'"],
+    [
+      "Asks whether a share left on renewal day moves to the next month.",
+      "Asks whether shops take an item back after thirty days.",
+    ],
+    ["Replies ask where to see what is left before renewal.", "Replies say to write to the shop before the last day."],
+    ["title: 'Codium plans'", "title: 'Return policies'"],
+    ["Lists the models included in each plan.", "Lists the rules most small shops use."],
+    ["Says the percentage renews on the plan date.", "Says to put the number of days first."],
+    ["What does the Codium percentage count?", "When do the thirty days start?"],
+    ["Reads “64% left” as 64 requests left.", "Counts the days from the order."],
+    ["Asks what one percent covers on a long run.", "Asks whether they start when the parcel arrives."],
+    ["Choosing a Codium plan", "Choosing a return policy"],
+    ["Compares plans by the models they include first.", "Compares shops by who pays for the label first."],
+    ["Ran out of Codium a week before renewal", "Missed the last day by a weekend"],
+    ["Ran out in the last week before renewal.", "Missed the last day over a holiday weekend."],
+    ["Asks whether Vector warns before it runs out.", "Asks whether shops send a reminder first."],
+    ["Max and Ultra: what is the difference?", "Refund or store credit: what is the difference?"],
+    ["Asks whether Ultra adds models or only a larger share.", "Asks whether store credit can run out."],
+    ["A reply asks the same about Max.", "A reply asks the same about gift cards."],
+    ["Codium runs out faster on long runs", "Refunds take longer after the holidays"],
+    ["Long runs with many tool calls use more of the month.", "Refunds asked for in January take longer to arrive."],
+    ["Switching plans in the middle of a month", "Swapping an item for another size"],
+    ["Asks what happens to the share left when switching plans.", "Asks what happens when the new size costs more."],
+    ["title: 'Where to see what is left'", "title: 'When the money arrives'"],
+    ["Shows where Settings › Usage lists what is left.", "Shows where to put the refund date on an order."],
+    ["Codium in the changelog", "Return labels, explained"],
+    ["Notes when Codium plans and percentages shipped.", "Explains who pays for the label, and when."],
+    ["Plan limits, explained", "Return windows, explained"],
+    ["Explains that the percentage is a share of the month.", "Explains that the days count from delivery."],
+    ["Which models are in Plus?", "Which items cannot go back?"],
+    ["Asks which models are in Plus.", "Asks which items cannot go back."],
+    ["Asks whether free models count against Codium.", "Asks whether sale items can."],
+    // The report on it.
+    [
+      "Before choosing a plan, people mostly ask what the monthly percentage means, which models each plan includes, and what happens when Codium runs out.",
+      "Before they buy, people mostly ask how many days they have, who pays to send an item back, and when the money arrives.",
+    ],
+    [
+      "People often read the percentage as a count of requests rather than a share of the month. Questions about running out gather in the last week before renewal.",
+      "People often count the days from the order rather than from delivery. Questions about a missed last day gather around weekends and holidays.",
+    ],
+    [
+      "Which models each plan includes comes first, then whether Max and Ultra differ beyond a larger share of the month.",
+      "Who pays for the return label comes first, then whether a refund comes as money or as store credit.",
+    ],
+    [
+      "Whether unused Codium carries over, what happens when they switch plans mid-month, and where to see what is left.",
+      "Whether an item can go back after a month, what happens when they swap sizes, and when the money arrives.",
+    ],
+  ],
+  Models: [
+    // The design leaves most names out. These are models from the site's own list (vectordev.ai/models/api.json), with
+    // the sizes it gives, on 23 December 2026. The three on this computer are ones LM Studio serves.
+    [
+      "{ id: 'api-sonnet', name: 'Claude Sonnet 5.5', ctx: '200k', effort: true }",
+      "{ id: 'api-sonnet', name: 'Claude Sonnet 5.5', ctx: '1M', effort: true }",
+    ],
+    [
+      "[132, 108, 120, 96, 112, 124, 100, 136, 92, 116, 104].forEach((w, i) => add('api', 'api', { id: 'api-' + (i + 2), skel: w, n: i + 2 }));",
+      "[['GPT-6.1 Sol', '1M'], ['Gemini 3.8 Flash', '1M'], ['Mistral Medium 3.5', '262k'], ['DeepSeek V4.1 Flash', '1M'], ['Claude Opus 5.5', '1M'], ['GPT-6 Luna', '1M'], ['Grok 4.7', '500k'], ['DeepSeek V4 Pro', '1M']].forEach((d, i) => add('api', 'api', { id: 'api-' + (i + 2), name: d[0], ctx: d[1], effort: true }));",
+    ],
+    [
+      "[[112, true], [96, false], [124, true], [104, false], [88, false]]\n      .forEach((d, i) => add('free', 'free', { id: 'free-' + (i + 2), skel: d[0], n: i + 2, train: d[1] }));",
+      "[['Gemma 4 31B', '262k'], ['Gemma 4 26B', '262k']]\n      .forEach((d, i) => add('free', 'free', { id: 'free-' + (i + 2), name: d[0], ctx: d[1] }));",
+    ],
+    [
+      "name: 'coder-large', ctx: '128k', server: 'gpu-box'",
+      "name: 'Qwen3 Coder 30B', ctx: '262k', server: 'this computer'",
+    ],
+    [
+      "name: 'coder-medium', ctx: '64k', server: 'gpu-box'",
+      "name: 'GPT OSS 20B', ctx: '131k', server: 'this computer'",
+    ],
+    [
+      "name: 'coder-small', ctx: '32k', server: 'this computer'",
+      "name: 'Qwen3 30B', ctx: '262k', server: 'this computer'",
+    ],
+    ["gpu-box:8000", "localhost:1234"],
+    ["tag: 'gpu-box'", "tag: 'this computer'"],
+    ["'Your API key'", "'Your API keys'"],
+    // Someone with an account and keys of their own, who has set up no provider by hand.
+    ["free: account === 'free', out: account === 'keys'", "free: account !== 'codium', out: false"],
+    [/items\.push\(mkItem\(\{ isPlan: true, label: 'Sign in to Vector[^\n]*/, "pushSec(items, 'free');"],
+    ["['custom', 'local'].forEach((sec) => pushSec(items, sec));", "pushSec(items, 'local');"],
+    ["['api', 'custom', 'local']", "['api', 'free', 'local']"],
+  ],
 }
 
 const shared: Swap[] = [

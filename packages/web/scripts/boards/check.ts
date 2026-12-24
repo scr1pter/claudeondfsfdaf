@@ -31,6 +31,13 @@ const STATES: Record<string, Record<string, unknown[]>> = {
     tab: ["skills", "memory", "insights", "documents", "document", "backup", "chat", "consent"],
     guard: [true],
   },
+  Research: { view: ["plan", "running", "report"] },
+  Models: {
+    view: ["picker", "search", "training", "manage", "sent"],
+    account: ["free", "keys"],
+    local: [true],
+    limit: [true],
+  },
 }
 
 const args = process.argv.slice(2)

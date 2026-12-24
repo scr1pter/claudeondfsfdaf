@@ -256,26 +256,75 @@ export const boards: Record<BoardName, BoardScenes> = {
     focus: { chat: { x: 580, y: 0, width: 480, height: 900 } },
   },
   Brain: {
-    about: "What Vector remembers and the skills it has learned, each waiting for your review.",
+    about:
+      "What Vector remembers about a repository: two new entries waiting for your review, and what it already uses.",
     states: {
-      skills: { props: { tab: "skills" } },
       memory: { props: { tab: "memory" } },
-      insights: { props: { tab: "insights" } },
       documents: { props: { tab: "documents" } },
+      document: { props: { tab: "document" } },
+      skills: { props: { tab: "skills" } },
+      insights: { props: { tab: "insights" } },
       chat: { props: { tab: "chat" } },
     },
     stories: {
-      // Two things it learned, approved one after the other.
-      learn: {
-        from: "skills",
+      // Something it learned is kept, then what it read in a document.
+      remember: {
+        from: "memory",
         steps: [
           { at: 1800, press: "Approve" },
-          { at: 3600, press: "[role=tablist] >> Memory" },
-          { at: 5200, press: "Approve" },
-          { at: 7000, press: "Workflow insights" },
+          { at: 4000, press: "[role=tablist] >> Documents" },
+          { at: 6200, press: "Store returns v3.pdf" },
         ],
       },
     },
     focus: { page: { x: 690, y: 60, width: 480, height: 840 } },
+  },
+  Research: {
+    about:
+      "Deep research beside the chat: three researchers read web pages, and each source lists the notes taken from it.",
+    states: {
+      plan: { props: { view: "plan" } },
+      running: { props: { view: "running" } },
+      report: { props: { view: "report" } },
+    },
+    stories: {
+      // Start the plan, look over a researcher's shoulder, then follow a claim of the report to its source.
+      report: {
+        from: "plan",
+        focus: "plan",
+        steps: [
+          { at: 1800, press: "Start research" },
+          { at: 2600, look: 866 },
+          { at: 4600, press: "Researcher 2" },
+          { at: 7000, show: "report" },
+          { at: 9800, press: "aside >> Citation 3" },
+        ],
+      },
+    },
+    focus: {
+      side: { x: 866, y: 44, width: 470, height: 856 },
+      plan: { x: 585, y: 44, width: 470, height: 856 },
+    },
+  },
+  Models: {
+    about:
+      "The model picker: models from several companies on your own keys, free models, and models on your computer.",
+    states: {
+      picker: { props: { account: "keys", view: "picker" } },
+      local: { props: { account: "keys", view: "picker", local: true } },
+      sent: { props: { account: "keys", view: "sent" } },
+    },
+    stories: {
+      // From a company's model to one on this computer, and what was sent where.
+      private: {
+        from: "picker",
+        steps: [
+          { at: 2200, press: "Vector Local" },
+          { at: 4200, press: "Qwen3 Coder 30B" },
+          { at: 6200, show: "sent" },
+        ],
+      },
+    },
+    focus: { chat: { x: 840, y: 44, width: 480, height: 856 } },
   },
 }
