@@ -6,7 +6,7 @@ import { Collapsible } from "@vectordevai/ui/collapsible"
 import type { IconProps } from "@vectordevai/ui/icon"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
-import { Orbit, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
+import { Orbit, StoppedGlyph, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
 
 export type TriggerTitle = {
   title: string
@@ -45,6 +45,8 @@ export interface BasicToolProps {
   clickable?: boolean
   /** Signature only: the right-aligned result, such as "passed · 41s". */
   result?: string
+  /** Signature only: the user stopped this call, so the stop square takes the glyph's place. */
+  stopped?: boolean
 }
 
 const SPRING = { type: "spring" as const, visualDuration: 0.35, bounce: 0 }
@@ -197,9 +199,14 @@ export function BasicTool(props: BasicToolProps) {
       <div data-slot="basic-tool-tool-trigger-content">
         <Show when={vxs()}>
           <span data-slot="vxs-tool-glyph" data-pending={pending() ? "" : undefined}>
-            <Show when={pending()} fallback={<ToolGlyph name={toolGlyphName(props.icon)} />}>
-              <Orbit />
-            </Show>
+            <Switch fallback={<ToolGlyph name={toolGlyphName(props.icon)} />}>
+              <Match when={pending()}>
+                <Orbit />
+              </Match>
+              <Match when={props.stopped}>
+                <StoppedGlyph />
+              </Match>
+            </Switch>
           </span>
         </Show>
         <div data-slot="basic-tool-tool-info">
@@ -215,9 +222,10 @@ export function BasicTool(props: BasicToolProps) {
                         [title().titleClass ?? ""]: !!title().titleClass,
                       }}
                     >
-                      <TextShimmer text={title().title} active={pending()} />
+                      <TextShimmer text={title().title} active={pending() && !vxs()} />
                     </span>
-                    <Show when={!pending()}>
+                    {/* Signature names what a running call works on; the legacy row waits for the result. */}
+                    <Show when={!pending() || vxs()}>
                       <Show when={title().subtitle}>
                         <span
                           data-slot="basic-tool-tool-subtitle"

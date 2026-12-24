@@ -2,6 +2,7 @@ import type { FreeModelsLimitNotice } from "@vectordevai/core/free-model-choice"
 import type { BudgetStopNotice } from "@/components/budget-stop-copy"
 import type { SnapshotFileDiff } from "@vectordevai/sdk/v2"
 import type { PartGroup } from "@vectordevai/session-ui/message-part"
+import type { SessionReview } from "@/features/vectorscope/session-reviews-model"
 import { Data, Equal } from "effect"
 
 export type SummaryDiff = SnapshotFileDiff & { file: string }
@@ -45,6 +46,12 @@ export namespace TimelineRow {
     codium?: "credits" | "sign-in" | "unavailable"
     budgetStop?: BudgetStopNotice
   }> {}
+  /** Signature: a Vectorscope review started from this conversation, where it started. */
+  export class Review extends Data.TaggedClass("Review")<
+    {
+      userMessageID: string
+    } & SessionReview
+  > {}
   export class Retry extends Data.TaggedClass("Retry")<{
     userMessageID: string
   }> {}
@@ -59,6 +66,7 @@ export namespace TimelineRow {
     | DiffSummary
     | MemoryUsed
     | Error
+    | Review
     | Retry
 
   export const key = (row: TimelineRow) => {
@@ -81,6 +89,8 @@ export namespace TimelineRow {
         return `memory-used:${row.userMessageID}`
       case "Error":
         return `error:${row.userMessageID}`
+      case "Review":
+        return `review:${row.runID}`
       case "Retry":
         return `retry:${row.userMessageID}`
     }
