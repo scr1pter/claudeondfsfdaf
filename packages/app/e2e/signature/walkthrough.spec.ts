@@ -251,11 +251,13 @@ test("a toast over the message box does not keep it away", async ({ page }) => {
   await installDoorFixtures(page, { toast: true })
   const session = await open(page)
   await page.evaluate(() =>
-    ["First", "Second", "Third"].forEach((title) =>
-      (globalThis as unknown as { showVxsToast: (options: { title: string }) => void }).showVxsToast({ title }),
-    ),
+    (globalThis as unknown as { showVxsToast: (options: { title: string }) => void }).showVxsToast({ title: "First" }),
   )
-  // Held under the pointer, they stay for the whole test.
+  // A toast stands clear of the box by itself, so this one is put over it. Held under the pointer, it stays for the
+  // whole test.
+  await page.addStyleTag({
+    content: 'html [data-vxs="toast-region"][data-vxs] { top: auto !important; bottom: 40px !important }',
+  })
   await page.locator('[data-vxs="toast-region"]').getByRole("status").first().hover()
   const covered = () =>
     page.evaluate(() => {

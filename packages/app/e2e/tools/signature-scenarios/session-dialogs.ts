@@ -76,6 +76,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   pluginError?: string
   /** Filled in by the scenario: the agent of the open conversation writes this, as one more message of its answer. */
   live?: {
+    /** An engine error of no session, from the repository in this folder. */
+    fail?: (directory: string, message: string) => void
     say?: (text: string, id?: string) => void
     /** An undo, made in another window, takes back this message and what follows it. */
     undo?: (id: string) => void
@@ -432,18 +434,16 @@ export default function scenario(options: Options = {}): Scenario {
   if (options.undone)
     Object.assign(inner.mock.sessions.find((row) => row.id === WARN_ID)!, { revert: { messageID: options.undone } })
   // Engine events, each said once: a reconnecting stream does not repeat them.
-  const events: unknown[] = options.pluginError
-    ? [
-        {
-          directory: open.directory,
-          payload: {
-            id: "evt_plugin",
-            type: "session.error",
-            properties: { error: { name: "UnknownError", data: { message: options.pluginError } } },
-          },
-        },
-      ]
-    : []
+  const failed = (directory: string, message: string) => ({
+    directory,
+    payload: {
+      id: `evt_plugin_${directory}`,
+      type: "session.error",
+      properties: { error: { name: "UnknownError", data: { message } } },
+    },
+  })
+  const events: unknown[] = options.pluginError ? [failed(open.directory, options.pluginError)] : []
+  if (options.live) options.live.fail = (directory, message) => events.push(failed(directory, message))
   let last: Item | undefined
   if (options.live)
     options.live.undo = (id) => {

@@ -2,6 +2,7 @@ import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { createSignal, For, Show, type JSX } from "solid-js"
 import { usePlatform } from "@/context/platform"
+import { oneClick } from "@/utils/one-press"
 import { Page } from "@/components/settings-v2/parts/page"
 import { BeforeAfter } from "./before-after"
 import {
@@ -144,7 +145,7 @@ function Loading(props: { when: unknown; error: unknown; label: string; children
 }
 
 /** A merge with the person's own GitHub sign-in, asked twice so it never happens on one stray click. */
-function MergeButton(props: { label: string; busy: boolean; onMerge: () => void }) {
+export function MergeButton(props: { label: string; busy: boolean; onMerge: () => void }) {
   const [sure, setSure] = createSignal(false)
   return (
     <Show
@@ -158,10 +159,10 @@ function MergeButton(props: { label: string; busy: boolean; onMerge: () => void 
       <ButtonV2
         variant="contrast"
         disabled={props.busy}
-        onClick={() => {
+        onClick={oneClick(() => {
           setSure(false)
           props.onMerge()
-        }}
+        })}
       >
         Merge with my GitHub sign-in
       </ButtonV2>

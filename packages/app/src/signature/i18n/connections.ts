@@ -2,6 +2,7 @@
 // a line the board has no place for says what today's screens say.
 export const connections = {
   "vxs.connections.title": "Connected tools",
+  "vxs.connections.repository.on": "{{repository}} on {{server}}",
   "vxs.connections.subtitle": "{{repository}} · {{count}} tools",
   "vxs.connections.subtitle.one": "{{repository}} · 1 tool",
   "vxs.connections.count": "{{count}} tools",

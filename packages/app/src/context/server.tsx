@@ -1,5 +1,15 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
-import { type Accessor, batch, createEffect, createMemo, createSignal } from "solid-js"
+import {
+  type Accessor,
+  batch,
+  createContext,
+  createEffect,
+  createMemo,
+  createSignal,
+  mergeProps,
+  type ParentProps,
+  useContext,
+} from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
 import { usePlatform } from "@/context/platform"
 import { createServerCredentials } from "@/context/server-credentials"
@@ -353,7 +363,7 @@ export function resolveRouteServer(servers: readonly ServerConnection.Any[], key
   return servers.find((server) => ServerConnection.key(server) === key)
 }
 
-export const { use: useServer, provider: ServerProvider } = createSimpleContext({
+const server = createSimpleContext({
   name: "Server",
   gate: true,
   init: (props: {
@@ -511,6 +521,10 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       get key() {
         return state.active
       },
+      /** The window's own server, also where `key` is another one (PointedServerProvider). */
+      get windowKey() {
+        return state.active
+      },
       get name() {
         return serverName(current())
       },
@@ -536,3 +550,33 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
     }
   },
 })
+
+export const ServerProvider = server.provider
+
+const Pointed = createContext<ReturnType<typeof server.use>>()
+
+/** The servers, and the one in use: the window's, or the one that PointedServerProvider names. */
+export const useServer = () => useContext(Pointed) ?? server.use()
+
+/** The server in use for what is inside: another one than the window's, or (undefined) the window's own again. */
+export function PointedServerProvider(props: ParentProps<{ server: ServerConnection.Any | undefined }>) {
+  const base = server.use()
+  const key = () => (props.server ? ServerConnection.key(props.server) : base.key)
+  const pointed = mergeProps(base, {
+    isLocal: () => ServerConnection.local(props.server ?? base.current),
+    get key() {
+      return key()
+    },
+    get name() {
+      return serverName(props.server ?? base.current)
+    },
+    get current() {
+      return props.server ?? base.current
+    },
+    scope: (other?: ServerConnection.Key) => base.scope(other ?? key()),
+    get projects() {
+      return { ...base.projects.forServer(key()), forServer: base.projects.forServer }
+    },
+  })
+  return <Pointed.Provider value={pointed}>{props.children}</Pointed.Provider>
+}

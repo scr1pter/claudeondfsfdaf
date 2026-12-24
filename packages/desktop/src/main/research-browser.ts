@@ -6,7 +6,7 @@ import { ResearchRate } from "@vectordevai/core/research/rate"
 import { ResearchReader } from "@vectordevai/core/research/reader"
 import { ResearchRobots } from "@vectordevai/core/research/robots"
 import { ResearchSearch } from "@vectordevai/core/research/search"
-import { queueTurn, runInWorld } from "./browser-agent"
+import { isLeaving, queueTurn, runInWorld } from "./browser-agent"
 import { isCredentialField } from "./browser-credential-field"
 import { CredentialFocusChangedError, sendGuardedCharacters } from "./browser-credential-input"
 import {
@@ -502,6 +502,12 @@ async function open(key: string, input: ResearchInput, run: Run): Promise<Browse
     await proxy.stop()
     await pool.release(slot)
     return { error: NEEDS_GUARD }
+  }
+  // Asked for while Vector quits: no window opens any more.
+  if (isLeaving()) {
+    await proxy.stop()
+    await pool.release(slot)
+    return { error: "Vector is quitting." }
   }
   const view = new WebContentsView({
     webPreferences: {

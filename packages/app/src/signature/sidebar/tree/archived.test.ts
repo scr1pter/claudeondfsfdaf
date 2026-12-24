@@ -86,6 +86,12 @@ describe("a read folder", () => {
     expect(patch.deleted).toBeUndefined()
   })
 
+  test("a folder the engine writes another way is the same folder", () => {
+    const before = kept(session("deleted", { archived: 5, directory: "C:\\repo" }), session("older", { directory: "C:\\repo" }))
+    expect(Object.keys(mergeFolder(before, "C:/repo/", [session("older")], none))).toEqual(["deleted", "older"])
+    expect(Object.keys(mergeOlder(before, "C:/repo/", [], none))).toEqual(["older"])
+  })
+
   test("what an event said while the answer was on its way wins", () => {
     const before = kept(session("back"), session("now", { archived: 9 }))
     const patch = mergeFolder(before, "/a", [session("back", { archived: 5 })], new Set(["back", "now"]))

@@ -138,6 +138,23 @@ describe("the project's chevron", () => {
   test("is not counted in a row without a project", () => {
     expect(chipFit({ text: research, composer: 200 }).project).toBeUndefined()
   })
+
+  test("a row narrower than its chips is tight, and none that a board draws is", () => {
+    const least = whereWidth(TW.vector) - 16 + 12 + chipWidths(5, text(), 72).how
+    expect(chipFit({ text: text(), project: TW.vector, composer: least + 1 }).tight).toBeUndefined()
+    expect(chipFit({ text: text(), project: TW.vector, composer: least - 1 }).tight).toBe(148)
+    expect(chipFit({ text: text(), project: TW.vector, composer: 216 })).toEqual({
+      step: 5,
+      branch: false,
+      model: undefined,
+      project: "quiet",
+      tight: 148, // the glyph and the ring 26 each, three chips of 24, four gaps and one chevron
+    })
+    expect(chipFit({ text: { ...text(), ring: undefined }, project: TW.vector, composer: 216 }).tight).toBe(120)
+    expect(chipFit({ text: { ...text(), effort: undefined, speed: undefined }, composer: 80 }).tight).toBe(96)
+    for (const composer of [720, 536, 465, 417, 363])
+      expect(chipFit({ text: text(), project: TW.vector, composer }).tight).toBeUndefined()
+  })
 })
 
 describe("what the row leaves out", () => {

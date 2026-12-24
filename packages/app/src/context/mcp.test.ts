@@ -39,8 +39,16 @@ const opened: string[] = []
 const asked: { name: string; url: string; state: string }[] = []
 const started = { authorizationUrl: "https://auth.example.com/authorize?state=s1", oauthState: "s1" }
 // `unopened` is what the engine reports when it cannot open the sign-in page in a browser.
-const contexts: { server: object; statuses: Record<string, McpStatus>; pasted?: string; unopened?: Event[] } = {
+const contexts: {
+  server: object
+  selected: object
+  statuses: Record<string, McpStatus>
+  pasted?: string
+  unopened?: Event[]
+} = {
+  // The one of the chat on screen, and the one selected in the app.
   server: {},
+  selected: {},
   statuses: {},
 }
 const engine = createVectorClient({
@@ -107,7 +115,15 @@ beforeAll(async () => {
     }),
   }))
   const server = await import("@/context/server")
-  mock.module("@/context/server", () => ({ ...server, useServer: () => contexts.server }))
+  mock.module("@/context/server", () => ({
+    ...server,
+    useServer: () => ({
+      get current() {
+        return contexts.selected
+      },
+    }),
+  }))
+  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({ server: contexts.server }) }))
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ openLink: (url: string) => opened.push(url) }) }))
   mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({}) }))
   mock.module("@/components/dialog-mcp-sign-in", () => ({
@@ -195,12 +211,13 @@ describe("useMcpToggle", () => {
   const LOCAL = { type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } }
   const WSL = { type: "sidecar", variant: "wsl", distro: "Ubuntu", http: { url: "http://127.0.0.1:4097" } }
   const REMOTE = { type: "http", http: { url: "https://build-box.example.com" } }
-  const reset = (server: object, pasted?: string) => {
+  const reset = (server: object, pasted?: string, selected = server) => {
     requests.length = 0
     callbacks.length = 0
     opened.length = 0
     asked.length = 0
-    contexts.server = { current: server }
+    contexts.server = server
+    contexts.selected = selected
     contexts.statuses = { x: { status: "needs_auth" } }
     contexts.pasted = pasted
     contexts.unopened = undefined
@@ -217,6 +234,21 @@ describe("useMcpToggle", () => {
       expect(asked).toEqual([{ name: "x", url: started.authorizationUrl, state: "s1" }])
       expect(requests).toEqual(["POST /mcp/x/auth", "POST /mcp/x/auth/callback"])
       expect(callbacks).toEqual([{ code: "abc" }])
+    } finally {
+      view.dispose()
+    }
+  })
+
+  test("asks where the engine of the chat is, not the one selected in the app", async () => {
+    const view = mount()
+    try {
+      reset(REMOTE, "abc", LOCAL)
+      await view.toggle.mutateAsync("x")
+      expect(requests).toEqual(["POST /mcp/x/auth", "POST /mcp/x/auth/callback"])
+      reset(LOCAL, "abc", REMOTE)
+      await view.toggle.mutateAsync("x")
+      expect(requests).toEqual(["POST /mcp/x/auth/authenticate"])
+      expect(asked).toEqual([])
     } finally {
       view.dispose()
     }

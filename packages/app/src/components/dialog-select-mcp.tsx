@@ -3,6 +3,7 @@ import { Dialog } from "@vectordevai/ui/dialog"
 import { List } from "@vectordevai/ui/list"
 import { Switch } from "@vectordevai/ui/switch"
 import { useLanguage } from "@/context/language"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { MCP_STATUS_LABELS, useMcpServers } from "./use-mcp-servers"
 
@@ -192,13 +193,14 @@ export const DialogSelectMcp: Component = () => {
                       type="button"
                       class="text-11-regular text-text-weaker transition-colors hover:text-[#e6787d] disabled:opacity-50"
                       disabled={mcp.remove.isPending}
-                      onClick={() => {
+                      onKeyDown={oneKey}
+                      onClick={oneClick(() => {
                         if (!confirmingRemove()) {
                           setConfirmingRemove(true)
                           return
                         }
                         mcp.remove.mutate(i.name, { onSuccess: () => setConfirmingRemove(false) })
-                      }}
+                      })}
                     >
                       {confirmingRemove() ? "Remove server?" : "Remove"}
                     </button>

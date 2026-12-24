@@ -25,7 +25,7 @@ beforeAll(async () => {
   Bun.plugin({
     name: "settings select row Solid DOM fixture",
     setup(build) {
-      build.onLoad({ filter: /(?:parts\/page|select-v2)\.tsx$/ }, async (args) => ({
+      build.onLoad({ filter: /(?:parts[\\/]page|select-v2)\.tsx$/ }, async (args) => ({
         contents:
           babel.transformSync(await Bun.file(args.path).text(), {
             filename: args.path,

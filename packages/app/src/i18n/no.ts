@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 type Keys = keyof typeof en
 
@@ -436,8 +437,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Kun hoved-worktree vises i sidefeltet",
 
   "toast.permissions.autoaccept.on.title": "Aksepterer tillatelser automatisk",
-  "toast.permissions.autoaccept.on.description":
-    "Forespørsler om tillatelse godkjennes automatisk. Endringer i Vector Cloud-kontoer, sensitive nettleserhandlinger, datamaskinbruk og gjentatte verktøykall spør fortsatt.",
+  "toast.permissions.autoaccept.on.description": `Forespørsler om tillatelse godkjennes automatisk. Endringer i Vector Cloud-kontoer, sensitive nettleserhandlinger, ${Hands.NAME} og gjentatte verktøykall spør fortsatt.`,
   "toast.permissions.autoaccept.off.title": "Stoppet automatisk akseptering av tillatelser",
   "toast.permissions.autoaccept.off.description": "Forespørsler om tillatelse vil kreve godkjenning",
   "toast.permissions.mode.failed.title": "Vector kunne ikke endre modusen",
