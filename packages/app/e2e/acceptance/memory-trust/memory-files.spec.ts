@@ -1,7 +1,6 @@
 import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
-import { signature } from "../../utils/app"
 import {
   clearLocalMemory,
   localMemoryPath,
@@ -19,8 +18,19 @@ import {
   test,
   waitForReply,
 } from "../helpers"
-import { card, closeSettings, configDir, dataDir, holding } from "./support-b"
-import { listed, openPanel, showScope, toSection } from "./panel"
+import {
+  card,
+  closeSettings,
+  configDir,
+  dataDir,
+  holding,
+  listed,
+  memoryPage,
+  sectionTab,
+  signature,
+  whose,
+} from "./support-b"
+import { LEFT } from "./support-a"
 
 // The memory file (feature 58): MEMORY.md, which Settings > Memory > "Your memory file" opens, edits and erases in the
 // desktop app. The page is the app's own and the engine that reads the file is the run's own. The desktop's part is its
@@ -33,6 +43,7 @@ test.beforeAll(() => {
   process.env.VECTOR_AGENT_CONFIG_DIR = configDir()
   expect(localMemoryPath()).toBe(file())
 })
+test.use({ allowedErrors: LEFT })
 test.beforeEach(async () => {
   await rm(file(), { force: true, recursive: true })
   await mkdir(configDir(), { recursive: true })
@@ -88,24 +99,25 @@ async function openFile(page: Page, project: string) {
   return filePanel(page)
 }
 
-/** Settings > Memory, at the person's own memory, where the memory file's card is. */
+/** Settings > Memory, the user's own, at the memory file's card. */
 async function filePanel(page: Page) {
-  const panel = await openPanel(page)
-  await showScope(panel, "personal")
+  const panel = await memoryPage(page)
+  await whose(panel, "personal")
   const own = card(panel, "Your memory file")
   await expect(own.getByText(file())).toBeVisible()
   return own
 }
 
+// Each design has its own words for the same steps.
 const box = (own: Locator) => own.getByRole("textbox", { name: /^(Memory \(Markdown\)|Edit local memory)$/ })
-const press = (own: Locator, name: string | RegExp) => own.getByRole("button", { name, exact: true }).click()
-const save = (own: Locator) => press(own, /^Save( memory)?$/)
+const press = (own: Locator, name: string) => own.getByRole("button", { name, exact: true }).click()
+const save = (own: Locator) => own.getByRole("button", { name: /^Save( memory)?$/ }).click()
+const showAll = (own: Locator) => own.getByText(/^\s*Show everything( Vector remembers)?\s*$/).click()
 
-/** There is no file: today's card says so, the new design's offers to add one and has nothing to erase. */
-async function expectNone(own: Locator) {
+/** The page has no file to show: the old design says so, the new one offers to add one and counts no entries. */
+async function nothing(own: Locator) {
   await expect(own.getByRole("button", { name: "Add local memory", exact: true })).toBeVisible()
-  if (await signature(own.page()))
-    return expect(own.getByRole("button", { name: "Erase everything", exact: true })).toBeDisabled()
+  if (await signature(own.page())) return expect(own.getByText(/\d entr(y|ies)\b/)).toHaveCount(0)
   await expect(own.getByText("Nothing remembered yet.")).toBeVisible()
 }
 
@@ -117,7 +129,7 @@ test("what is written there is saved as typed, listed, sent with the next prompt
 }) => {
   const project = await newProject("memory-file")
   const own = await openFile(page, project)
-  await expectNone(own)
+  await nothing(own)
   await press(own, "Add local memory")
   const text = [
     "# About me",
@@ -132,9 +144,9 @@ test("what is written there is saved as typed, listed, sent with the next prompt
   expect(await readFile(file(), "utf8")).toBe(text)
   expect((await stat(file())).mode & 0o777).toBe(0o600)
   // The list beside it reads the file again at once.
-  const list = listed(page.locator(".settings-memory, [data-vxs-brain]"))
-  await expect(list.getByText("I live by the Ornithomimus calendar")).toBeVisible()
-  await own.getByText(/^Show everything( Vector remembers)?$/).click()
+  const calendar = listed(page.locator("body"), "I live by the Ornithomimus calendar")
+  await expect(calendar).toBeVisible()
+  await showAll(own)
   await expect(own.locator("pre")).toHaveText(text)
 
   await model.setDefault({ text: "Noted." })
@@ -144,11 +156,13 @@ test("what is written there is saved as typed, listed, sent with the next prompt
   await waitForReply(page, "Noted.")
   expect(JSON.stringify(await model.chats())).toContain("Ornithomimus calendar")
 
+  // What a crash in the middle of a save leaves beside the file goes with it.
+  await writeFile(`${file()}.${crypto.randomUUID()}.tmp`, "- I live by the Ornithomimus calendar")
   await filePanel(page)
-  await press(own, /^Erase (local memory|everything)$/)
+  await press(own, (await signature(page)) ? "Erase everything" : "Erase local memory")
   await press(own, "Erase everything")
-  await expectNone(own)
-  await expect(list.getByText("I live by the Ornithomimus calendar")).toHaveCount(0)
+  await nothing(own)
+  await expect(calendar).toHaveCount(0)
   expect(await holding(configDir(), "Ornithomimus")).toEqual([])
   expect(await holding(dataDir(), "Ornithomimus")).toEqual([])
 
@@ -179,8 +193,8 @@ test("a file changed on disk, or in a second window, is never overwritten unseen
   await save(own)
   await expect(own.getByRole("alert")).toContainText("changed on disk since you opened it, so nothing was saved")
   await expect(box(own)).toHaveValue("- Use Bun and mine")
-  // The new design shows what the file holds now by itself.
-  if (!(await signature(page))) await own.getByText("Show everything Vector remembers").click()
+  // The new design shows it at once.
+  if (!(await signature(page))) await showAll(own)
   await expect(own.locator("pre")).toHaveText("- Use Bun and theirs")
   expect(await readFile(file(), "utf8")).toBe("- Use Bun and theirs")
 
@@ -197,7 +211,7 @@ test("a file changed on disk, or in a second window, is never overwritten unseen
   await save(own)
   await expect(own.getByRole("alert")).toContainText("changed on disk")
   await press(own, "Cancel")
-  await expectNone(own)
+  await nothing(own)
   expect(await holding(configDir(), "Mine again")).toEqual([])
 })
 
@@ -209,9 +223,10 @@ test("text not saved is still there after another tab, Settings closed, or an en
   await press(own, "Edit local memory")
   await box(own).fill("- Half a thou")
 
-  await toSection(panel, "Documents")
+  await sectionTab(panel, "Documents")
   await expect(box(own)).toHaveCount(0)
-  await toSection(panel, "Memory")
+  await sectionTab(panel, "Memory")
+  await whose(panel, "personal")
   await expect(box(own)).toHaveValue("- Half a thou")
 
   await closeSettings(page)

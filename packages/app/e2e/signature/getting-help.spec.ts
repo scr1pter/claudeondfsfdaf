@@ -806,12 +806,14 @@ test.describe("the Help drawer", () => {
     await box.fill("Where is Settings?")
     await box.press("Enter")
     await expect(panel).toContainText(
-      "Your question was not sent. Vector could not check whether zero data retention is on",
+      "Vector can't tell whether zero data retention is on. The help assistant stays off until it can",
     )
     await expect(box).toHaveValue("Where is Settings?")
+    expect(asked).toHaveLength(0)
     engine.says = "on"
     await box.press("Enter")
     await expect(panel).toContainText("off while zero data retention is on, because")
+    await expect(box).toHaveValue("Where is Settings?")
     expect(asked).toHaveLength(0)
     // The one that is sent takes along none that was held.
     engine.says = "off"

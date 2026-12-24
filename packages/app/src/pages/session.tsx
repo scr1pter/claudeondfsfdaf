@@ -2348,8 +2348,9 @@ export default function Page() {
 
   const halt = (sessionID: string, from: Origin) => {
     // As Stop does, also between two runs: a queued message sent now would make the undo final.
-    void followups.pause(from.server, sessionID, "aborted")
-    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
+    const working = from.target.data.session_working(sessionID)
+    void followups.pause(from.server, sessionID, "aborted", working)
+    if (!working) return Promise.resolve()
     stopComputer(platform, sessionID)
     return from.client.session.abort({ sessionID }).catch(() => {})
   }
@@ -2553,7 +2554,7 @@ export default function Page() {
         return {
           items: followupDock(),
           sending: followups.sending(followupServer(), sessionID),
-          paused: paused ? pausedText(paused.reason, language.t) : undefined,
+          paused: paused && (paused.idle ? "" : pausedText(paused.reason, language.t)),
           onSend: (id) => void sendFollowup(id),
           onDelete: removeFollowup,
           onResume: () => void resumeFollowups(sessionID),
@@ -2615,7 +2616,7 @@ export default function Page() {
               const id = params.id
               if (!id) return
               // Stop pauses the session's queue until Resume or a message sent from it (I7).
-              void followups.pause(followupServer(), id, "aborted")
+              void followups.pause(followupServer(), id, "aborted", sync().data.session_working(id))
             }}
           />
         }

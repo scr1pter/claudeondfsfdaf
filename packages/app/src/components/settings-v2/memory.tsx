@@ -78,6 +78,9 @@ import "@/features/research/research.css"
 
 type Scope = "repository" | "personal"
 
+/** The sections that show what the owner set for memory. */
+const SETTINGS_TABS: readonly MemoryTab[] = ["memory", "about", "skills", "workflow"]
+
 export const PRIVATE =
   "Kept from guests and from models that may train on prompts: it was learned from a private document, or it names someone or something from what you typed."
 
@@ -100,21 +103,36 @@ export function takeMemoryTab() {
 // are read (and changed in their files); what Vector learned is listed with where it came from, and can be searched,
 // edited, pinned, approved, put away or forgotten. It replaces the Local memory card in General and the old rules page.
 export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirectory?: string; tab?: MemoryTab }) {
+  const server = useServer()
+  const [tab, setTab] = createSignal<MemoryTab>(props.tab ?? requested() ?? "memory")
+  setRequested(undefined)
+  // Another server or repository has a memory of its own, so its page starts empty: a list stays on screen while it
+  // cannot be read again, and must not when it is another place's that cannot.
+  const place = () =>
+    [server.current && ServerConnection.key(server.current), props.sessionDirectory ?? props.repositoryPath].join("\n")
+  return (
+    <Show when={place()} keyed>
+      <MemoryPage directory={props.sessionDirectory ?? props.repositoryPath} tab={tab()} onTab={setTab} />
+    </Show>
+  )
+}
+
+function MemoryPage(props: { directory?: string; tab: MemoryTab; onTab: (tab: MemoryTab) => void }) {
   const global = useGlobal()
   const server = useServer()
   const platform = usePlatform()
   // Backup (WP A45) is the desktop's: its main process holds the vault key and runs the nightly backup.
   const tabs = (): readonly { value: MemoryTab; label: string }[] =>
     platform.vault ? [...MEMORY_TABS, BACKUP_TAB] : MEMORY_TABS
-  const directory = () => props.sessionDirectory ?? props.repositoryPath
-  const [tab, setTab] = createSignal<MemoryTab>(props.tab ?? requested() ?? "memory")
-  setRequested(undefined)
+  const directory = () => props.directory
+  const tab = () => props.tab
   const [scope, setScope] = createSignal<Scope>(directory() ? "repository" : "personal")
   const [filter, setFilter] = createSignal<MemoryFilter>("active")
   const [query, setQuery] = createSignal("")
   const [search, setSearch] = createSignal("")
   const [version, setVersion] = createSignal(0)
   const [unread, setUnread] = createSignal(false)
+  const [unset, setUnset] = createSignal(false)
   const [notice, setNotice] = createSignal("")
   const [error, setError] = createSignal("")
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -157,10 +175,18 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
     (input, info: ResourceFetcherInfo<MemoryList | undefined>) =>
       input.client.memory.list({ filter: "learned" }).then((result) => listedAfter(result, info.value)),
   )
+  // Read again with the lists: another window may have turned learning off since.
   const [settings, { mutate: setSettings }] = createResource(
-    () => client() ?? false,
-    (current, info: ResourceFetcherInfo<MemorySettings | undefined>) =>
-      current.memory.settings.get().then((result) => listedAfter(result, info.value)),
+    () => {
+      const current = client()
+      if (!current) return false
+      return { client: current, version: version() }
+    },
+    (input, info: ResourceFetcherInfo<MemorySettings | undefined>) =>
+      input.client.memory.settings.get().then((result) => {
+        setUnset(!result.data && result.response?.status !== 401 && result.response?.status !== 403)
+        return listedAfter(result, info.value)
+      }),
   )
 
   const refresh = () => setVersion((value) => value + 1)
@@ -219,7 +245,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
               aria-selected={tab() === item.value}
               classList={{ "is-active": tab() === item.value }}
               data-tab={item.value}
-              onClick={() => setTab(item.value)}
+              onClick={() => props.onTab(item.value)}
             >
               {item.label}
             </button>
@@ -227,8 +253,25 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
         </For>
       </div>
 
+      {/* Without the owner's settings these tabs show no switch at all: a default could say that Vector learns when it
+          was told not to. */}
+      <Show when={unset() && !settings.latest && SETTINGS_TABS.includes(tab())}>
+        <div class="settings-v2-card settings-v2-card--wide">
+          <div class="settings-v2-card-body">
+            <p class="settings-memory-error" role="alert">
+              Memory is not available.
+            </p>
+            <div class="settings-v2-action-grid">
+              <ButtonV2 variant="outline" onClick={refresh}>
+                Try again
+              </ButtonV2>
+            </div>
+          </div>
+        </div>
+      </Show>
+
       <Show when={tab() === "documents"}>
-        <SettingsMemoryDocuments client={client} repository={!!directory()} onModel={() => setTab("model")} />
+        <SettingsMemoryDocuments client={client} repository={!!directory()} onModel={() => props.onTab("model")} />
       </Show>
 
       <Show when={tab() === "research"}>
@@ -278,7 +321,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
           directory={directory()}
           settings={settings.latest}
           onSettings={(next) => setSettings(next)}
-          onReview={() => setTab("documents")}
+          onReview={() => props.onTab("documents")}
         />
         <div class="settings-v2-card settings-v2-card--wide">
           <div class="settings-v2-card-head">
@@ -309,16 +352,23 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
                 </div>
               </div>
               <div class="settings-v2-row-control settings-v2-row-control--compact">
-                <Switch
-                  checked={settings.latest?.learning ?? true}
-                  onChange={(learning) => {
-                    setSettings((current) => current && { ...current, learning })
-                    void act(
-                      (current) => current.memory.settings.update({ learning }),
-                      learning ? "Vector will learn as it works." : "Vector will not add to its memory.",
-                    )
-                  }}
-                />
+                <Show when={settings.latest}>
+                  {(kept) => (
+                    <Switch
+                      checked={kept().learning}
+                      onChange={(learning) => {
+                        const before = kept()
+                        setSettings({ ...before, learning })
+                        void act(
+                          (current) => current.memory.settings.update({ learning }),
+                          learning ? "Vector will learn as it works." : "Vector will not add to its memory.",
+                        ).then((saved) => {
+                          if (!saved) setSettings(before)
+                        })
+                      }}
+                    />
+                  )}
+                </Show>
               </div>
             </div>
             <Show when={list.latest?.held}>
@@ -1200,7 +1250,7 @@ function AboutYou(props: {
         </div>
         <div class="settings-v2-card-body">
           {/* The owner's setting: a guest is told whose this is and can change none of it. */}
-          <Show when={loaded() && !guest()}>
+          <Show when={loaded() && !guest() && props.settings}>
             <div class="settings-v2-row-modern">
               <div class="settings-v2-row-copy">
                 <div class="settings-v2-row-title">Let a model help Vector learn</div>
@@ -1277,7 +1327,7 @@ function AboutYou(props: {
                     <h3 class="settings-v2-card-title">{group().label}</h3>
                     <p class="settings-v2-card-description">{group().description}</p>
                   </div>
-                  <Show when={facet}>
+                  <Show when={props.settings && facet}>
                     {(value) => (
                       <div class="settings-v2-row-control settings-v2-row-control--compact">
                         <Switch

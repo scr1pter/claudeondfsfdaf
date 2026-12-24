@@ -389,6 +389,18 @@ describe("cloud workspace projections", () => {
       ]),
     ).toEqual([{ id: "per_123", sessionID: "ses_123", permission: "bash", patterns: ["bun test"] }])
     expect(
+      readCloudPermissions([
+        {
+          id: "per_123",
+          sessionID: "ses_123",
+          permission: "bash",
+          patterns: ["bun test", "touch f"],
+          always: [],
+          metadata: { exact: "bun test && touch f > g" },
+        },
+      ]),
+    ).toEqual([{ id: "per_123", sessionID: "ses_123", permission: "bash", patterns: ["bun test && touch f > g"] }])
+    expect(
       readCloudQuestions([
         {
           id: "que_123",

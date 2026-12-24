@@ -9,6 +9,7 @@ import { PermissionV2 } from "@vectordevai/core/permission"
 import { holdbackSpelling } from "@vectordevai/core/review/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { ShellID } from "@/tool/shell/id"
 import { UNREAD } from "@/tool/shell/unread"
 import { TaskPlace } from "@/task/place"
 
@@ -21,8 +22,14 @@ export const TIMED_OUT =
   "No one answered this permission request in time, so it was declined. Do not retry it or work around it; continue without it and say so in your report."
 
 export interface Interface {
-  /** Resolves with the person's answer, or `undefined` when a rule allowed the request without a prompt. */
-  readonly ask: (input: PermissionV1.AskInput) => Effect.Effect<Answer | undefined, PermissionV1.Error>
+  /**
+   * Resolves with the person's answer, or `undefined` when a rule allowed the request without a prompt. `written` are
+   * the rules of the settings, the agent and the session where `ruleset` holds more than those: in Manual it also has a
+   * question for each file, which names no file the person named.
+   */
+  readonly ask: (
+    input: PermissionV1.AskInput & { readonly written?: PermissionV1.Ruleset },
+  ) => Effect.Effect<Answer | undefined, PermissionV1.Error>
   readonly reply: (
     input: PermissionV1.ReplyInput,
   ) => Effect.Effect<void, PermissionV1.NotFoundError | PermissionV2.ConfirmationRequiredError>
@@ -84,6 +91,31 @@ export function evaluate(permission: string, pattern: string, ...rulesets: Permi
   return rule
 }
 
+// Which patterns of one permission the folder's "always" answers allow. A search asks for thousands of files, and an
+// answer may have saved as many, so a name saved as it stands is looked up rather than compared with each. A command
+// line that gives input to one of its commands, or that a changed shell reads (metadata.fed, shell.ts), is answered by
+// none: they were for the command without it.
+function answered(
+  request: Pick<PermissionV1.Request, "permission" | "patterns" | "metadata">,
+  approved: PermissionV1.Ruleset,
+) {
+  if (request.metadata?.fed) return () => false
+  const rules = approved.filter((rule) => Wildcard.match(request.permission, rule.permission))
+  const line = request.permission === ShellID.ToolID ? PermissionPolicy.whole(request) : undefined
+  // In a saved rule `*` and `?` stand for any characters, so none is the text of a line that has one.
+  if (line) return () => !/[*?]/.test(line) && rules.some((rule) => rule.pattern === line)
+  // Spelled as Wildcard.match compares them, but for a command, where a backslash is no slash.
+  const spelled = (text: string) => {
+    if (request.permission === ShellID.ToolID) return text
+    const name = text.replaceAll("\\", "/")
+    return process.platform === "win32" ? name.toLowerCase() : name
+  }
+  const names = new Set(rules.filter((rule) => !/[*?]/.test(rule.pattern)).map((rule) => spelled(rule.pattern)))
+  const wide = rules.filter((rule) => /[*?]/.test(rule.pattern))
+  return (pattern: string) =>
+    names.has(spelled(pattern)) || evaluate(request.permission, pattern, wide).action === "allow"
+}
+
 export class Service extends Context.Service<Service, Interface>()("@vector/Permission") {}
 
 const layer = Layer.effect(
@@ -126,16 +158,20 @@ const layer = Layer.effect(
     )
 
     const ask = Effect.fn("Permission.ask")(
-      function* (input: PermissionV1.AskInput) {
+      function* (input: Parameters<Interface["ask"]>[0]) {
         const { approved, pending } = yield* InstanceState.get(state)
-        const { ruleset, ...request } = input
+        const { ruleset, written, ...request } = input
         let needsAsk = PermissionPolicy.requiresApproval(request.permission, request.always, request.patterns)
+        const asking: { pattern: string; named: boolean }[] = []
+        const allowed = answered(request, approved)
+        // The rules for a file by name, which count here also where a later one asks for every file.
+        const names = (written ?? ruleset).filter((rule) => rule.pattern !== "*")
 
         for (const pattern of request.patterns) {
           // Approvals are shared by every session in the instance and come last, so on their own they would override a
           // session's deny (plan mode, a review session). They may only turn an ask into an allow.
           const own = current(request.permission, pattern, ruleset)
-          const rule = own.action === "deny" ? own : evaluate(request.permission, pattern, [own], approved)
+          const rule = own.action === "ask" && allowed(pattern) ? { ...own, action: "allow" as const } : own
           yield* Effect.logInfo("evaluated", { permission: request.permission, pattern, action: rule })
           if (rule.action === "deny") {
             return yield* new PermissionV1.DeniedError({
@@ -146,6 +182,8 @@ const layer = Layer.effect(
           }
           if (rule.action === "allow") continue
           needsAsk = true
+          const name = evaluate(request.permission, pattern, names)
+          asking.push({ pattern, named: name.action === "ask" && name.pattern !== "*" })
         }
 
         if (!needsAsk) return undefined
@@ -155,11 +193,27 @@ const layer = Layer.effect(
           id,
           sessionID: request.sessionID,
           permission: request.permission,
-          patterns: request.patterns,
+          // A search reads many files at once: the question names those that need an answer, not the ones a rule allows.
+          // One about a link names the link too, which is the name the person knows.
+          patterns:
+            request.permission === "read" && asking.length > 0 && !PermissionPolicy.readLink(request)
+              ? asking.map((item) => item.pattern)
+              : request.patterns,
           // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer: a window
           // that loads then would show no request of the folder, and the agent would wait for good.
           metadata: JSON.parse(JSON.stringify(request.metadata ?? {})),
-          always: request.always,
+          // Where a rule asks for one of the files by name (`.env`, a folder in the user's config), "Allow always" is
+          // for the files of this question and not for any file (`*`). Such a file is saved only when the question is
+          // about it alone, and a name with a wildcard of its own never is.
+          always: asking.some((item) => item.named)
+            ? request.always.flatMap((item) =>
+                item === "*"
+                  ? asking
+                      .filter((file) => (asking.length === 1 || !file.named) && !/[*?]/.test(file.pattern))
+                      .map((file) => file.pattern)
+                  : [item],
+              )
+            : request.always,
           tool: request.tool,
         }
         yield* Effect.logInfo("asking", { id, permission: info.permission, patterns: info.patterns })
@@ -245,10 +299,7 @@ const layer = Layer.effect(
       for (const [id, item] of pending.entries()) {
         if (item.info.sessionID !== existing.info.sessionID) continue
         if (PermissionPolicy.requiresApproval(item.info.permission, item.info.always, item.info.patterns)) continue
-        const ok = item.info.patterns.every(
-          (pattern) => evaluate(item.info.permission, pattern, approved).action === "allow",
-        )
-        if (!ok) continue
+        if (!item.info.patterns.every(answered(item.info, approved))) continue
         pending.delete(id)
         yield* events.publish(Event.Replied, {
           sessionID: item.info.sessionID,
@@ -283,9 +334,10 @@ const layer = Layer.effect(
       function* (input: PermissionV1.AskInput) {
         if (PermissionPolicy.requiresApproval(input.permission, input.always, input.patterns)) return false
         const data = yield* InstanceState.get(state)
+        const allowed = answered(input, data.approved)
         return input.patterns.every((pattern) => {
           const own = current(input.permission, pattern, input.ruleset)
-          return own.action !== "deny" && evaluate(input.permission, pattern, [own], data.approved).action === "allow"
+          return own.action === "allow" || (own.action === "ask" && allowed(pattern))
         })
       },
       (effect, input) => TaskPlace.atHome(input.sessionID)(effect),
