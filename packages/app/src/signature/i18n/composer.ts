@@ -10,6 +10,9 @@ export const composer = {
   "vxs.composer.host.cloud": "Cloud computer",
   "vxs.composer.host.cloud.gone":
     "Your cloud computer cannot be reached here now. Choose this computer under “Run on”, or try again later.",
+  "vxs.composer.host.cloud.left": "This session is not on the cloud computer",
+  "vxs.composer.host.cloud.left.about":
+    "The Editor and agents work on the computer the repository is on. To give the cloud computer a job, start it with /cloud.",
   "vxs.composer.host.cloud.shell":
     "A terminal command runs on this computer. Choose it under “Run on”, or say in words what the cloud computer should do.",
   "vxs.composer.host.move": "Run a job on Cloud computer…",

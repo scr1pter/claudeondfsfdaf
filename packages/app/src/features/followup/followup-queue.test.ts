@@ -173,6 +173,7 @@ function engine(
   const send = (entry: FollowupDraft, messageID?: string) =>
     sendFollowupDraft({
       client: client as unknown as SendInput["client"],
+      scope: ServerScope.local,
       computer: options.computer,
       sync: sync as unknown as SendInput["sync"],
       serverSync: serverSync as unknown as SendInput["serverSync"],
@@ -181,7 +182,7 @@ function engine(
       optimisticBusy: true,
     })
   // What the app's drainer sends with: `sendQueued`, which reads the session's status itself.
-  const sendQueued = (item: FollowupItem, messageID: string, scope?: SendInput["scope"]) =>
+  const sendQueued = (item: FollowupItem, messageID: string, scope = ServerScope.local) =>
     queue.sendQueued({
       client: client as unknown as SendInput["client"],
       scope,

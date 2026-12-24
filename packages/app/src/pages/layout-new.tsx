@@ -1402,22 +1402,33 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
+  // The drafts a session is being made of: Editor pressed again, or a launch, waits for the same one.
+  const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
     const target = taskServer()
     const draftID = activeDraftID()
     const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
-    return materializeParallelWorkspaceParent({
+    const under = draft && materializing.get(draft.draftID)
+    if (under) return under
+    const made = materializeParallelWorkspaceParent({
       scope,
       draftID: draft?.draftID,
       createSession: async (sourcePath) => {
-        const session = await target?.sdk
-          .createClient({ directory: sourcePath, throwOnError: true })
-          .session.create()
-          .then((result) => result.data ?? undefined)
-        if (!target || !draft || !session)
-          throw new Error("Vector could not create the parent task for this agent workspace.")
-        const { carryDraft } = await import("@/components/prompt-input/carry-draft")
-        await carryDraft(tabs, draft, session, target.sdk.scope)
+        const { draftSession } = await import("@/components/prompt-input/carry-draft")
+        const session =
+          target &&
+          draft &&
+          (await draftSession({
+            tabs,
+            draft,
+            scope: target.sdk.scope,
+            create: () =>
+              target.sdk
+                .createClient({ directory: sourcePath, throwOnError: true })
+                .session.create()
+                .then((result) => result.data ?? undefined),
+          }))
+        if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
       },
       rememberSession: (session) => target?.sync.session.remember(session),
@@ -1429,6 +1440,9 @@ export default function NewLayout(props: ParentProps) {
         else launchedDraft = signature()
       },
     })
+    if (!draft) return made
+    materializing.set(draft.draftID, made)
+    return made.finally(() => materializing.delete(draft.draftID))
   }
 
   createEffect(() => {

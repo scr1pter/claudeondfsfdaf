@@ -18,7 +18,16 @@ const words = "Explain the release script"
 /** `selected`: the server chosen in the app. `at`: the server of the draft, or of the session, on screen. */
 async function open(
   page: Page,
-  input: { selected: Server; at: Server; on: boolean; session?: boolean; model?: string },
+  input: {
+    selected: Server
+    at: Server
+    on: boolean
+    session?: boolean
+    model?: string
+    /** The answer to the request that makes a session waits for this, or the first read of the made one does. */
+    making?: Promise<void>
+    reading?: Promise<void>
+  },
 ) {
   const runs = scenario({ runs: "none" })
   const setup = { ...runs, mock: { ...runs.mock, ...(input.model ? { directoryConfig: { model: input.model } } : {}) } }
@@ -54,10 +63,16 @@ async function open(
     return route.fulfill({ json: answers[path] ?? [], headers })
   })
   for (const [name, url] of Object.entries(servers) as [Server, string][]) {
-    await page.route(`${url}/session{,?*}`, (route) => {
+    await page.route(`${url}/session{,?*}`, async (route) => {
       if (route.request().method() !== "POST") return route.fallback()
       made.push(name)
+      await input.making
       return route.fulfill({ json: session("ses_made", "New session"), headers })
+    })
+    await page.route(`${url}/session/ses_made/message{,?*}`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback()
+      await input.reading
+      return route.fulfill({ json: [], headers })
     })
     // Each server knows only the session that was made on it.
     await page.route(`${url}/session/ses_made{,?*}`, (route) =>
@@ -135,6 +150,66 @@ for (const on of [true, false]) {
     })
   }
 
+  test(`${design}, while the Editor makes the session, Enter and a second click make no other one`, async ({
+    page,
+  }) => {
+    const gate = Promise.withResolvers<void>()
+    const made = await open(page, { selected: "here", at: "here", on, making: gate.promise })
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (/\/session\/[^/]+\/(message|prompt_async)/.test(request.url()) && request.method() === "POST")
+        sent.push(request.url())
+    })
+    await box(page).click()
+    await page.keyboard.type("Explain the")
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    await expect.poll(() => made.length).toBe(1)
+    await box(page).click()
+    // Typed meanwhile, it goes along; sent meanwhile, it would run in a session of its own.
+    await page.keyboard.type(" release script")
+    await page.keyboard.press("Enter")
+    await mode(page).getByRole("button", { name: "Agent" }).click()
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    gate.resolve()
+    await expect(page).toHaveURL(/ses_made/)
+    await expect(box(page)).toHaveText(words)
+    await expect(page.getByText("Editor couldn't start")).toHaveCount(0)
+    expect(made).toEqual(["here"])
+    expect(sent).toEqual([])
+  })
+
+  test(`${design}, what is typed until the made session is on screen goes along`, async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    const made = await open(page, { selected: "here", at: "here", on, reading: gate.promise })
+    await box(page).click()
+    await page.keyboard.type("Explain the")
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    await expect.poll(() => made.length).toBe(1)
+    await page.waitForTimeout(300)
+    await box(page).click()
+    await page.keyboard.type(" release script")
+    gate.resolve()
+    await expect(page).toHaveURL(/ses_made/)
+    await expect(box(page)).toHaveText(words)
+    await page.reload()
+    await expect(box(page)).toHaveText(words, { timeout: 30_000 })
+  })
+
+  test(`${design}, a message on its way keeps the Editor from making a second session`, async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    const made = await open(page, { selected: "here", at: "here", on, making: gate.promise })
+    await box(page).click()
+    await page.keyboard.type(words)
+    await page.keyboard.press("Enter")
+    await expect.poll(() => made.length).toBe(1)
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    await expect(page.getByText("Your message is still being sent.")).toBeVisible()
+    gate.resolve()
+    await expect(page).toHaveURL(/ses_made/)
+    expect(made).toEqual(["here"])
+    await expect(box(page)).toHaveText("")
+  })
+
   test(`${design}, an agent launched from a draft keeps its words`, async ({ page }) => {
     const made = await open(page, { selected: "here", at: "here", on })
     await box(page).click()
@@ -173,21 +248,22 @@ for (const on of [true, false]) {
   })
 }
 
-test("a terminal command in a draft is not a message in the session the Editor makes, and the history has it", async ({
-  page,
-}) => {
-  await open(page, { selected: "here", at: "here", on: true })
-  await box(page).click()
-  await page.keyboard.type("!")
-  await page.keyboard.type("rm -rf dist")
-  await mode(page).getByRole("button", { name: "Editor" }).click()
-  await expect(page).toHaveURL(/ses_made/)
-  await expect(box(page)).toHaveText("")
-  await box(page).click()
-  await page.keyboard.type("!")
-  await page.keyboard.press("ArrowUp")
-  await expect(box(page)).toHaveText("rm -rf dist")
-})
+for (const on of [true, false])
+  test(`${on ? "in the new design" : "with the switch off"}, a terminal command in a draft is not a message in the session the Editor makes, and the history has it`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on })
+    await box(page).click()
+    await page.keyboard.type("!")
+    await page.keyboard.type("rm -rf dist")
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    await expect(page).toHaveURL(/ses_made/)
+    await expect(box(page)).toHaveText("")
+    await box(page).focus()
+    await page.keyboard.type("!")
+    await page.keyboard.press("ArrowUp")
+    await expect(box(page)).toHaveText("rm -rf dist")
+  })
 
 test("a draft's model goes with it into the session the Editor makes", async ({ page }) => {
   // The repository's settings name a model, which a session without a choice of its own takes.

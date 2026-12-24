@@ -2,27 +2,39 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import { createTabPromptState } from "@/context/prompt"
 import type { DraftTab, useTabs } from "@/context/tabs"
 import type { ServerScope } from "@/utils/server-scope"
-import { handDraft, movePastes } from "./submit"
+import { movePastes, takeDraft } from "./submit"
 
 /**
- * The Editor or an agent's launch makes a session of a draft that was not sent: what stands in its box goes into the
- * session's, with the model, the agent and the access that were chosen for it. Before the draft is promoted, which deletes
- * its copies.
+ * The Editor or an agent's launch makes a session of a draft that was not sent. What stands in the draft's box goes into
+ * the session's, with the model, the agent and the access that were chosen for it.
  */
-export async function carryDraft(
-  tabs: ReturnType<typeof useTabs>,
-  draft: DraftTab,
-  session: { id: string; directory: string },
-  scope: ServerScope,
-) {
-  handDraft(draft.draftID, session)
-  const from = createTabPromptState(tabs, draft, scope, { draftID: draft.draftID })
-  const to = createTabPromptState(tabs, { type: "session", server: draft.server, sessionId: session.id }, scope, {
-    dir: base64Encode(session.directory),
-    id: session.id,
-  })
-  await Promise.all([from.ready.promise, to.ready.promise])
-  from.context.items().forEach(to.context.add)
-  to.set(from.current(), from.cursor())
-  movePastes(from.capture(), to.capture())
+export async function draftSession<T extends { id: string; directory: string }>(input: {
+  tabs: ReturnType<typeof useTabs>
+  draft: DraftTab
+  scope: ServerScope
+  create: () => Promise<T | undefined>
+}) {
+  const taken = takeDraft(input.draft.draftID)
+  if (!taken) throw new Error("Your message is still being sent. Try again when its session is open.")
+  const carry = async (session: T | undefined) => {
+    if (!session) return undefined
+    if (taken.give) {
+      taken.give(session)
+      return session
+    }
+    // The draft is not on screen. Its copies go when it becomes the session, so its words go over now.
+    const from = createTabPromptState(input.tabs, input.draft, input.scope, { draftID: input.draft.draftID })
+    const to = createTabPromptState(
+      input.tabs,
+      { type: "session", server: input.draft.server, sessionId: session.id },
+      input.scope,
+      { dir: base64Encode(session.directory), id: session.id },
+    )
+    await Promise.all([from.ready.promise, to.ready.promise])
+    from.context.items().forEach(to.context.add)
+    to.set(from.current(), from.cursor())
+    movePastes(from.capture(), to.capture())
+    return session
+  }
+  return input.create().then(carry).finally(taken.release)
 }
