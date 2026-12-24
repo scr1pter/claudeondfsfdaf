@@ -218,8 +218,12 @@ describe("with the new design", () => {
     system("darwin")
     theme.shouldUseDarkColors = false
     const win = open()
+    // The new design is dark on a light system too: until the page has said its mode, nothing white shows.
     say(win, { signature: true, translucent: false })
-    expect(taken(win)).toContainEqual(["color", "#FFFFFF"])
+    expect(taken(win)).toContainEqual(["color", "#161519"])
+    expect(open("next").options).toMatchObject({ backgroundColor: "#161519" })
+    main.setTitlebar(win as never, { mode: "light" })
+    expect(taken(win)).toEqual([["color", "#FFFFFF"]])
     main.setTitlebar(win as never, { mode: "dark" })
     expect(taken(win)).toEqual([["color", "#161519"]])
     main.setBackgroundColor("#abcdef")

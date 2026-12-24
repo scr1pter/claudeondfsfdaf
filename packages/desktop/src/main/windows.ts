@@ -76,7 +76,7 @@ const materials = createWindowMaterials({
     // Windows alone has forced colours; elsewhere Electron does not say.
     forcedColors: process.platform === "win32" ? nativeTheme.inForcedColorsMode : false,
   }),
-  dark: (win) => ((win && titlebarThemes.get(win)?.mode) ?? tone()) === "dark",
+  dark: (win) => (win && titlebarThemes.get(win)?.mode) !== "light",
   background: () => backgroundColor ?? defaultBackgroundColor(),
   updateTitlebar: (win) => updateTitlebar(win),
   read: () => getStore().get(WINDOW_DESIGN_KEY),

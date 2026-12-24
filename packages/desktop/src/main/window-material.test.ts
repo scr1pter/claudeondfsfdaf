@@ -133,7 +133,7 @@ function fakeWindow(calls: unknown[][]) {
 
 function setup(input: { platform?: string; release?: string; stored?: unknown } = {}) {
   const system = { reducedTransparency: false, highContrast: false, forcedColors: false, dark: true }
-  const store = { value: input.stored, writes: [] as (WindowDesign | undefined)[] }
+  const store = { value: input.stored, writes: [] as (WindowDesign | undefined)[], full: false }
   const materials = createWindowMaterials({
     platform: input.platform ?? "darwin",
     release: input.release ?? "10.0.22631",
@@ -144,6 +144,7 @@ function setup(input: { platform?: string; release?: string; stored?: unknown } 
     updateTitlebar: () => void calls.push(["titlebar"]),
     read: () => store.value,
     write(design) {
+      if (store.full) throw new Error("ENOSPC")
       store.value = design
       store.writes.push(design)
     },
@@ -283,6 +284,15 @@ describe("the switch at run time", () => {
     expect(store.writes).toEqual([on, solid, undefined])
   })
 
+  test("a choice that cannot be stored still reaches the window and its page", () => {
+    const { materials, store, open, taken } = setup()
+    const { win } = open()
+    store.full = true
+    expect(() => materials.set(win, on)).toThrow("ENOSPC")
+    // Without this answer the page would stay opaque for good, over a window that is see-through already.
+    expect(taken().at(-1)).toEqual(["send", "window-material", "vibrancy"])
+  })
+
   test("a full-screen Mac window moves its traffic lights once it is out of full screen", () => {
     const { materials, open, taken } = setup()
     const { win, state, emit } = open()
@@ -417,6 +427,36 @@ describe("a native view in the window", () => {
       ["color", "#00000000"],
       ["send", "window-material", "vibrancy"],
     ])
+  })
+
+  test("nothing that happens while a view makes room for the next one makes the sidebar blink", () => {
+    const { materials, open, taken } = setup({ stored: on })
+    const { win, emit } = open()
+    materials.set(win, on)
+    const events = {
+      focus: () => emit("window:focus"),
+      "full screen": () => emit("window:leave-full-screen"),
+      system: () => materials.refreshAll(),
+      theme: () => materials.refresh(win),
+      page: () => materials.set(win, on),
+    }
+    for (const [name, event] of Object.entries(events)) {
+      setNativeView(view, win)
+      taken()
+      setNativeView(view, undefined)
+      jest.advanceTimersByTime(100)
+      event()
+      setNativeView(other, win)
+      jest.advanceTimersByTime(1_000)
+      const changed = taken().filter((call) => call[0] !== "send" || call[2] !== "solid")
+      expect({ name, changed }).toEqual({ name, changed: [] })
+      // With no other view it comes back, in its own time.
+      setNativeView(other, undefined)
+      event()
+      expect(taken().filter((call) => call[0] === "vibrancy")).toEqual([])
+      jest.advanceTimersByTime(200)
+      expect(taken()).toContainEqual(["send", "window-material", "vibrancy"])
+    }
   })
 
   test("a view that takes the place of another keeps the window solid throughout", () => {
