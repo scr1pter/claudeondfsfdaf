@@ -4,6 +4,7 @@ import { VxsDialog, VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signa
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { createEffect, createSignal, For, onCleanup, Show, Suspense, type JSX } from "solid-js"
 import { OffInLocal } from "@/features/local/off-in-local"
+import { oneClick, oneKey } from "@/utils/one-press"
 import type { McpSource, Translate } from "./connections-model"
 import { ChevronDown, Drawing } from "./glyphs"
 import { keepFocus } from "./keep-focus"
@@ -302,11 +303,12 @@ export function RemoveButton(props: {
       aria-disabled={props.pending ? "true" : undefined}
       aria-label={props.confirming ? undefined : props.t("vxs.connections.remove.label", { name: props.name })}
       title={props.confirming ? props.t("vxs.connections.remove.tip", { name: props.name }) : undefined}
-      onClick={() => {
+      onKeyDown={oneKey}
+      onClick={oneClick(() => {
         if (props.pending) return
         if (props.confirming) return props.onRemove()
         props.onAsk()
-      }}
+      })}
     >
       {props.confirming ? props.question : props.t("vxs.connections.remove")}
     </button>

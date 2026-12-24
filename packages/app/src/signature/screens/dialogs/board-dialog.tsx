@@ -3,7 +3,9 @@
 // the alertdialog role, the element that takes the focus first, and the footer's line inside its 52 px. It is open for
 // as long as it is mounted.
 import { Dialog } from "@kobalte/core/dialog"
+import { useLayersAbove } from "@vectordevai/ui/context/dialog"
 import type { JSX, ParentProps } from "solid-js"
+import { openSignatureOverlays } from "../../frame/overlays"
 import { hideBrowserPages, returnFocus, suspendShortcuts } from "./borrow"
 
 export function BoardDialog(
@@ -14,6 +16,8 @@ export function BoardDialog(
     role?: "alertdialog"
     /** What takes the focus first, from the dialog itself; without it, the first control. */
     focus?: (panel: HTMLElement | undefined) => HTMLElement | undefined
+    /** Counts as an open dialog, so what opens by itself waits, and stays as it is under one that cannot wait. */
+    stays?: boolean
     onKeyDown?: (event: KeyboardEvent) => void
     onClose(): void
   }>,
@@ -22,12 +26,17 @@ export function BoardDialog(
   returnFocus(() => panel)
   suspendShortcuts()
   hideBrowserPages()
+  if (props.stays) useLayersAbove({ panel: () => panel })
+  // An overlay opened later, such as a sign-in, stands on the recipe's lower layer; this one goes down to it, and the
+  // later one is drawn over it.
+  const opened = openSignatureOverlays().length
+  const over = () => (openSignatureOverlays().length > opened ? undefined : "")
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
       <Dialog.Portal>
-        <Dialog.Overlay data-vxs="scrim" data-vxs-over-stage />
-        <div data-vxs="dialog-frame" data-vxs-over-stage>
+        <Dialog.Overlay data-vxs="scrim" data-vxs-over-stage={over()} />
+        <div data-vxs="dialog-frame" data-vxs-over-stage={over()}>
           {/* The two marks keep chat search and the message box from answering keys pressed in here. */}
           <Dialog.Content
             ref={panel}

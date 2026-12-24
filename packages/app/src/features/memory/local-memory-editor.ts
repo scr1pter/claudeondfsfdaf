@@ -92,7 +92,7 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
   const save = async () => {
     const bridge = api()
     const content = draft().trim()
-    if (!bridge || !content || busy()) return
+    if (!bridge || !content || busy() || !editing()) return
     setBusy(true)
     setError("")
     const next = await bridge.write(content, opened()).catch((cause: unknown) => {

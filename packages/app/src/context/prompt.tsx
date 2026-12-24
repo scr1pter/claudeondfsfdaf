@@ -349,8 +349,10 @@ export const { use: usePrompt, provider: PromptProvider } = createSimpleContext(
     }
 
     const owner = getOwner()
-    const serverKey = () =>
-      params.serverKey ? requireServerKey(params.serverKey) : ServerConnection.key(serverSDK().server)
+    // A memo, so a page that was left keeps its own server: a message on its way still asks it for its session's box.
+    const serverKey = createMemo(() =>
+      params.serverKey ? requireServerKey(params.serverKey) : ServerConnection.key(serverSDK().server),
+    )
     const scope = () =>
       search.draftId ? { draftID: search.draftId } : { dir: base64Encode(sdk().directory), id: params.id }
     const load = (scope: Scope) => {

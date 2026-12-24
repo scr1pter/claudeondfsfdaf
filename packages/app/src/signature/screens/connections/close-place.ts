@@ -34,7 +34,7 @@ export function createPlaceClose(ctx: FrameContext, id: string, escape: () => bo
     setClosing(true)
     step()
   }
-  // After the histories have seen the page arrive, in effects of their own, as in places/leave.ts.
+  // After the histories have seen the page arrive, in effects of their own: a step taken before would count it as new.
   createEffect(
     on(ctx.pathname, () => queueMicrotask(() => closing() && parsePlacePath(ctx.pathname())?.id === id && step()), {
       defer: true,

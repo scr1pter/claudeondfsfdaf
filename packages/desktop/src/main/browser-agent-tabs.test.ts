@@ -2,7 +2,8 @@ import { describe, expect, jest, mock, spyOn, test } from "bun:test"
 import type { BrowserAgentInput } from "../preload/types"
 import { parseBrowserAgentInput } from "./browser-bridge-input"
 import { hasNativeView } from "./native-views"
-import { drawn } from "./browser-page"
+import { AUTOMATION_SETTLE_MS } from "./browser-navigation-policy"
+import { drawn, fieldValue } from "./browser-page"
 
 // The agent browser's hosting, tabs, request log, settling and navigation rules, against a stand-in for Electron's
 // windows, views, pages and sessions. What only a real Electron run shows (a page painting and being captured in the
@@ -735,7 +736,9 @@ describe("tabs", () => {
     expect(form.webContents.inputs).toEqual([])
     await run({ contextId: "ses_mine", command: "setShared", shared: true }, mine.event)
     expect(await run({ contextId: "ses_other", command: "press", key: "F2" })).toMatchObject({ ok: true })
-    expect(focused).toHaveLength(1)
+    expect(form.webContents.inputs.map((input) => input.type)).toEqual(["keyDown", "keyUp"])
+    // Its keys go to its own page; the keyboard stays where the user has it.
+    expect(focused).toEqual([])
     await run({ contextId: "ses_mine", command: "closeBrowser" }, mine.event)
     await run({ contextId: "ses_other", command: "closeBrowser" }, other.event)
   })
@@ -845,6 +848,35 @@ describe("tabs", () => {
     }) as never
     return asked
   }
+
+  test("Vector's keys go to the page and the keyboard stays where the user types", async () => {
+    const { event } = panel()
+    const contextId = "ses_own_keys"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/form" })
+    const form = latest().webContents
+    const focused = { count: 0 }
+    form.focus = () => void focused.count++
+    const told = () =>
+      form.debugger.sent
+        .filter((item) => item.method === "Emulation.setFocusEmulationEnabled")
+        .map((item) => (item.params as { enabled: boolean }).enabled)
+    typable(form)
+    const asks = form.executeJavaScriptInIsolatedWorld.bind(form)
+    form.executeJavaScriptInIsolatedWorld = (async (world: number, scripts: { code: string }[]) =>
+      scripts[0]!.code.startsWith(`(${fieldValue.toString()})`) ? "ok" : asks(world, scripts)) as never
+    expect(await run({ contextId, command: "typeRef", ref: "ref_1", text: "ok" })).toMatchObject({ ok: true })
+    expect((await run({ contextId, command: "press", key: "a" })).ok).toBe(true)
+    expect(form.inputs.filter((input) => input.type === "char").map((input) => input.keyCode)).toEqual(["o", "k", "a"])
+    expect(focused.count).toBe(0)
+    // The page behaves as one that has the keyboard, and is told so once.
+    expect(told()).toEqual([true])
+    // Once the user is in it, it hears of its real focus again: their input counts when Vector's last key is through.
+    await Bun.sleep(AUTOMATION_SETTLE_MS + 20)
+    form.emit("input-event", {}, { type: "mouseDown" })
+    expect(told()).toEqual([true, false])
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
 
   test("a command whose call ends while it types presses no further key and writes nothing", async () => {
     const { event } = panel()
@@ -1386,6 +1418,36 @@ describe("tabs", () => {
     own.window.emit("close")
     expect(page.page.isDestroyed()).toBe(true)
     expect(await run({ ...id, command: "listTabs" })).toMatchObject({ tabs: [] })
+  })
+
+  test("a main window that closes leaves its pages to the ones still open, and closes them when it is the last", async () => {
+    const first = panel()
+    const second = panel()
+    const id = { contextId: "ses_two_windows" }
+    agent.setActivityTargets(() => [first.window, second.window].filter((window) => !window.destroyed) as never[])
+    await run({ ...id, command: "attach", bounds: BOUNDS }, first.event)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/form" }, first.event)
+    const page = latest()
+    const here = (window: FakeWindow) =>
+      window.sent.filter((item) => item.channel === "browser-agent-activity").at(-1)?.payload
+    expect(here(first.window)).toMatchObject({ shown: true, here: true })
+    // The other window opens the same session: each hears whether the page is with it.
+    await run({ ...id, command: "attach", bounds: BOUNDS }, second.event)
+    expect(second.window.children.has(page)).toBe(true)
+    expect(here(first.window)).toMatchObject({ shown: true, here: false })
+    expect(here(second.window)).toMatchObject({ shown: true, here: true })
+    const close = (window: FakeWindow) => {
+      window.destroyed = true
+      window.emit("closed")
+    }
+    close(second.window)
+    expect(page.webContents.destroyed).toBe(false)
+    expect(park()!.children.has(page)).toBe(true)
+    await run({ ...id, command: "attach", bounds: BOUNDS }, first.event)
+    expect(first.window.children.has(page)).toBe(true)
+    close(first.window)
+    expect(page.page.isDestroyed()).toBe(true)
+    agent.setActivityTargets(() => [])
   })
 
   test("closing the browser's own window hands its tabs back as they are", async () => {
@@ -2662,6 +2724,19 @@ describe("the agent browser's activity and lifetime", () => {
     )
     expect(opened).toMatchObject({ ok: true, url: "http://localhost:3000/next" })
     await run({ contextId: "ses_stopped", command: "closeBrowser" })
+  })
+
+  test("a page the user keeps private stays open out of sight, however long", async () => {
+    const { event } = panel()
+    await run({ contextId: "ses_kept", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_kept", command: "openUrl", url: "http://localhost:3000/notes" }, event)
+    await run({ contextId: "ses_kept", command: "setShared", shared: false }, event)
+    await run({ contextId: "ses_kept", command: "detach" }, event)
+    const later = Date.now() + agent.IDLE_CLOSE_MS + 1
+    expect(agent.closeIdleContexts(later)).not.toContain("ses_kept")
+    expect((await run({ contextId: "ses_kept", command: "listTabs" }, event)).tabs).toMatchObject([{ private: true }])
+    await run({ contextId: "ses_kept", command: "setShared", shared: true }, event)
+    expect(agent.closeIdleContexts(later + agent.IDLE_CLOSE_MS)).toContain("ses_kept")
   })
 
   test("a browser idle past IDLE_CLOSE_MS that no Preview shows is closed; one a Preview shows stays", async () => {

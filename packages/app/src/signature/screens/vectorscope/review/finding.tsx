@@ -98,9 +98,12 @@ export function FindingCard(props: {
     })
   let card: HTMLElement | undefined
   // The card changes its shape, so the button that was pressed is gone: the keyboard goes on from the one in its place.
-  // Under an evidence filter the whole card goes, and that filter is what is left of it.
+  // Under an evidence filter the whole card goes, and that filter is what is left of it. A person who has gone on to
+  // something else by then stays there.
   const follow = (part: string) =>
     requestAnimationFrame(() => {
+      const at = document.activeElement
+      if (at && at !== document.body && !card?.contains(at) && !at.closest('[role="menu"]')) return
       const next = card?.isConnected
         ? card.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`)
         : document.querySelector<HTMLElement>(
