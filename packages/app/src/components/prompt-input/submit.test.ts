@@ -3174,14 +3174,15 @@ describe("a message sent before the engine has said what zero data retention all
   const waits: { prompt: Prompt; answer: (known: boolean) => void }[] = []
   let open = false
   let refusal: string | undefined
-  const submit = (mode: "normal" | "shell" = "normal") =>
+  let composerMode: "normal" | "shell" = "normal"
+  const submit = () =>
     createPromptSubmit({
       prompt,
       info: () => undefined,
       imageAttachments: () => [],
       commentCount: () => 0,
       autoAccept: () => false,
-      mode: () => mode,
+      mode: () => composerMode,
       working: () => false,
       editor: () => undefined,
       queueScroll: () => undefined,
@@ -3215,6 +3216,7 @@ describe("a message sent before the engine has said what zero data retention all
     waits.length = 0
     open = false
     refusal = undefined
+    composerMode = "normal"
     promptValue = typed("Summarize the report")
   })
 
@@ -3305,7 +3307,27 @@ describe("a message sent before the engine has said what zero data retention all
     nothingLeft()
 
     promptValue = defaultPrompt
-    await submit("shell").handleSubmit(event())
+    composerMode = "shell"
+    await submit().handleSubmit(event())
     expect(sentShell).toHaveLength(1)
+  })
+
+  test("never runs as a shell command when the composer was switched to one meanwhile", async () => {
+    void submit().handleSubmit(event())
+    await settle()
+    composerMode = "shell"
+    await answer(true)
+    nothingLeft()
+    expect(sentShell).toHaveLength(0)
+    expect(toasts).toEqual([])
+
+    // Plan Mode runs no shell command, so there the same draft is still a message.
+    planEnabled = true
+    open = false
+    void submit().handleSubmit(event())
+    await settle()
+    await answer(true)
+    expect(sentPrompts).toHaveLength(1)
+    expect(sentShell).toHaveLength(0)
   })
 })

@@ -1065,7 +1065,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     // A shell command asks no model. Anything else waits until what zero data retention allows is known, then starts
     // over with the model and settings as they are by then. Another Enter on the same draft is the same send. A draft
-    // edited meanwhile, or left for another conversation, is not sent.
+    // edited meanwhile, turned into a shell command or left for another conversation, is not sent.
     if (mode !== "shell" && input.zdrGate && !input.zdrGate.open()) {
       if (waiting === currentPrompt) return
       waiting = currentPrompt
@@ -1075,6 +1075,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       waiting = undefined
       if (sdk().client !== from.client || params.id !== from.sessionID || search.draftId !== from.draftID) return
       if (target.current() !== currentPrompt) return
+      if (!planMode.enabled() && input.mode() === "shell") return
       if (known) return handleSubmit(event, options)
       showToast({
         title: language.t("prompt.zdr.unknown.title"),

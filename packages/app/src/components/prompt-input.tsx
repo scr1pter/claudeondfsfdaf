@@ -728,9 +728,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return refusalOf(zdr.status(), zdrSticky(), key)
   })
   // The message whose send waits for the engine to say what zero data retention allows: the composer says so until then,
-  // unless the draft changed, which keeps it here.
+  // unless the draft changed or became a shell command, which keeps it here.
   const [zdrWaiting, setZdrWaiting] = createSignal<Prompt>()
-  const zdrWaits = () => zdr.answer() === "reading" && zdrWaiting() === prompt.current()
+  const zdrWaits = () => {
+    if (store.mode === "shell" && !planMode.enabled()) return false
+    return zdr.answer() === "reading" && zdrWaiting() === prompt.current()
+  }
   const openZdrSettings = async () => {
     const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
     void dialog.show(() => <DialogSettings section="zdr" />)
