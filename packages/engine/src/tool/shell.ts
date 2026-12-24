@@ -256,6 +256,18 @@ const CHANGES = new Set(
   ].flatMap((words) => words.split(" ")),
 )
 
+// A first word that is a command and its argument: PowerShell has functions named `cd..`, `cd\` and `cd~`, and cmd ends
+// the name of a command of its own at such a character (`cd..`, `cd/d x`, `rd/s/q x`).
+function glued(word: string, kind: ShellID.Kind) {
+  if (kind === "bash") return
+  if (kind !== "cmd") return /^cd(?:\.\.|[\\/~])$/i.test(word) ? { name: "cd", rest: word.slice(2) } : undefined
+  const match = /^([a-z]+)([^\w-].*)$/is.exec(cmdWord(unquote(word)))
+  const name = match?.[1].toLowerCase()
+  // `copy.cmd` is a program.
+  if (!match || !name || !(CWD.has(name) || CMD_FILES.has(name)) || /^\.(?:exe|com|bat|cmd)$/i.test(match[2])) return
+  return { name, rest: match[2] }
+}
+
 // A statement the scan cannot fully read is approved only as written, behind a prefix no allow rule matches (see
 // shell/unread.ts), so the read-only agents refuse it and anyone else is asked.
 function unread(scan: Scan, text: string) {
@@ -275,13 +287,15 @@ function asWritten(scan: Scan, text: string) {
 function plain(line: string, kind: ShellID.Kind = "bash") {
   if (/[^ -~]|[$`\\]/.test(line)) return false
   if (kind === "cmd" ? /['%;]/.test(line) : kind !== "bash" && /[@%:]/.test(line)) return false
-  // cmd also reads `cd..` and `cd/d x` as `cd`.
-  const name = kind === "cmd" ? /[ ./]/ : " "
+  const name = (part: string) => {
+    const word = part.split(" ")[0]
+    return glued(word, kind)?.name ?? (kind === "cmd" ? word.split(/[./]/)[0] : word).toLowerCase()
+  }
   return line
     .replace(kind === "bash" || kind === "cmd" ? /'[^']*'|"[^"!]*"/g : STRINGS, ",")
     .split(/\|\||&&|[|;]/)
     .map((part) => part.trim())
-    .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(part.split(name)[0].toLowerCase()))
+    .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(name(part)))
 }
 
 // PowerShell joins a string to the text around it, and shellWord does not, so there only a string that is a whole word
@@ -1602,8 +1616,12 @@ export const ShellPermission = Effect.gen(function* () {
     const shellKind = ShellID.toKind(Shell.name(shell))
     const win = ps || shellKind === "cmd"
     const list = commands(root).map((node) => {
-      const command = parts(node)
-      const tokens = command.map((item) => item.text)
+      const words = parts(node)
+      const tokens = words.map((item) => item.text)
+      const joined = tokens[0] === undefined ? undefined : glued(tokens[0], shellKind)
+      const command = joined
+        ? [joined.name, joined.rest].map((text) => ({ type: "word", text })).concat(words.slice(1))
+        : words
       // PowerShell runs `Microsoft.PowerShell.Management\Get-Content` and its alias `gc` as Get-Content, cmd runs
       // `ty^pe` as `type`, and bash runs `c''at` as `cat`.
       const name = ps ? tokens[0]?.toLowerCase().replace(/^[\w.]+\\/, "") : tokens[0]
@@ -1611,13 +1629,16 @@ export const ShellPermission = Effect.gen(function* () {
         node,
         command,
         tokens,
-        cmd: ps
-          ? name && (PS_ALIASES.get(name) ?? name)
-          : name === undefined
-            ? name
-            : shellKind === "cmd"
-              ? cmdWord(unquote(name)).toLowerCase()
-              : bashWord(name),
+        joined: joined !== undefined,
+        cmd:
+          joined?.name ??
+          (ps
+            ? name && (PS_ALIASES.get(name) ?? name)
+            : name === undefined
+              ? name
+              : shellKind === "cmd"
+                ? cmdWord(unquote(name)).toLowerCase()
+                : bashWord(name)),
       }
     })
     // `cat .env`, `ssh -i server.pem` or `source .env` name the same files the read tool asks for, so they ask under
@@ -1632,7 +1653,7 @@ export const ShellPermission = Effect.gen(function* () {
     const places = { all: new Set([cwd]), last: cwd, lost: false }
     for (const item of list) {
       if (!item.cmd || !CWD.has(item.cmd)) continue
-      if (item.tokens.length === 1 && item.cmd !== "popd") places.lost = true
+      if (item.command.length === 1 && item.cmd !== "popd") places.lost = true
       for (const arg of pathArgs(item.command, ps, shellKind === "cmd")) {
         const next = [yield* argPath(arg, cwd, ps, shell), yield* argPath(arg, places.last, ps, shell)]
         for (const folder of next) if (folder) places.all.add(folder)
@@ -1771,6 +1792,7 @@ export const ShellPermission = Effect.gen(function* () {
 
     for (const item of list) {
       const tokens = item.tokens
+      const args = item.command.slice(1).map((arg) => arg.text)
       const cmd = item.cmd
       // `git diff` prints any two files once one of them lies outside the work tree (`git diff /dev/null ~/.ssh/id_rsa`),
       // --no-index or not, so its arguments are paths as much as cat's. A revision resolves inside the workspace.
@@ -1788,7 +1810,8 @@ export const ShellPermission = Effect.gen(function* () {
         }
       }
 
-      if (tokens.length && (!cmd || !CWD.has(cmd))) {
+      // A file named as such a word would run in its place, so that one is asked for as a command too.
+      if (tokens.length && (item.joined || !cmd || !CWD.has(cmd))) {
         scan.patterns.add(source(item.node))
         const always = input.joined ? undefined : BashArity.always(tokens, ps)
         if (always) scan.always.add(always)
@@ -1816,7 +1839,7 @@ export const ShellPermission = Effect.gen(function* () {
         const found = ps
           ? psWrites(cmd, psArguments(item.node))
           : shellKind === "cmd"
-            ? cmdWrites(cmd, tokens.slice(1))
+            ? cmdWrites(cmd, args)
             : writes(cmd, tokens.slice(1))
         for (const write of found) {
           const resolved = yield* targetPath(write.target, cwd, ps, shell)
@@ -1842,7 +1865,7 @@ export const ShellPermission = Effect.gen(function* () {
         const mutates = ps
           ? psMutationTargets(mutationCommand, psArguments(item.node))
           : shellKind === "cmd"
-            ? cmdMutationTargets(mutationCommand, tokens.slice(1))
+            ? cmdMutationTargets(mutationCommand, args)
             : mutationTargets(mutationCommand, tokens.slice(1))
         for (const target of mutates) {
           const resolved = yield* targetPath(target, cwd, ps, shell)
