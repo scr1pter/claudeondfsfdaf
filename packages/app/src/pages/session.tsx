@@ -62,6 +62,7 @@ import { DEFAULT_SESSION_WIDTH, useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
 import { useNotification } from "@/context/notification"
 import { PermissionProvider } from "@/context/permission"
+import { useSettleMode } from "@/context/settle-mode"
 import { PromptProvider, usePrompt } from "@/context/prompt"
 import { usePlatform } from "@/context/platform"
 import { SDKProvider, useSDK } from "@/context/sdk"
@@ -517,6 +518,7 @@ export default function Page() {
   const dialog = useDialog()
   const language = useLanguage()
   const sdk = useSDK()
+  const settle = useSettleMode()
   const serverSDK = useServerSDK()
   const settings = useSettings()
   const servers = useGlobal().servers
@@ -2194,14 +2196,21 @@ export default function Page() {
     }))
   })
 
-  // Send now and Retry: the item goes out at once (steering a running turn), and the queue resumes.
-  const sendFollowup = (id: string) => {
+  // Send now and Retry: the item goes out at once (steering a running turn), and the queue resumes. An item can have
+  // been queued before the engine knew modes, so it is told here too.
+  const sendFollowup = async (id: string) => {
     const sessionID = params.id
     if (!sessionID) return
     const owner = sessionOwnership.capture()
-    void followups.send(followupServer(), sessionID, id).then((sent) => {
-      if (sent) owner.run(resumeScroll)
-    })
+    const server = followupServer()
+    if (!(await settle(sessionID))) return
+    if (await followups.send(server, sessionID, id)) owner.run(resumeScroll)
+  }
+
+  const resumeFollowups = async (sessionID: string) => {
+    const server = followupServer()
+    const run = lastRun()?.id
+    if (await settle(sessionID)) await followups.resume(server, sessionID, run)
   }
 
   const removeFollowup = (id: string) => {
@@ -2407,9 +2416,9 @@ export default function Page() {
           items: followupDock(),
           sending: followups.sending(followupServer(), sessionID),
           paused: paused ? pausedText(paused.reason, language.t) : undefined,
-          onSend: sendFollowup,
+          onSend: (id) => void sendFollowup(id),
           onDelete: removeFollowup,
-          onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
+          onResume: () => void resumeFollowups(sessionID),
         }
       },
       revert: () =>
