@@ -20,13 +20,13 @@ export { conversation }
 /** An engine to ask; undefined for one that cannot be asked. */
 type Engine = VectorClient | undefined
 
-// The engines beside whose session the text in the box was written, or that held it. They are asked wherever it is sent
-// from, until it goes out or the box is empty.
-const beside = new Set<Engine>()
+// The engines beside whose session the text in the box was written. They are asked wherever it is sent from, until it
+// goes out or the box is empty. One that cannot be asked has no session to write beside.
+const beside = new Set<VectorClient>()
 
 export function setHelpDraft(text: string, engines: Engine[]) {
   if (!text.trim()) beside.clear()
-  if (text.trim()) engines.forEach((engine) => beside.add(engine))
+  if (text.trim()) engines.forEach((engine) => engine && beside.add(engine))
   setConversation("draft", text)
 }
 
@@ -34,7 +34,7 @@ export async function askHelp(input: {
   question: string
   context: string
   /** Asked right before the question goes out: why it is held, in words, or undefined to send it. */
-  hold: () => Promise<string | undefined>
+  hold: (typed: boolean) => Promise<string | undefined>
   noAnswer: string
 }) {
   const question = input.question.trim()
@@ -44,7 +44,7 @@ export async function askHelp(input: {
   // A suggestion leaves the box alone: a question that was held may stand there.
   const typed = conversation.draft.trim() === question
   setConversation({ turns, draft: typed ? "" : conversation.draft, busy: true, error: undefined })
-  const held = await input.hold()
+  const held = await input.hold(typed)
   // A question that was never sent leaves the conversation, or the next one would take it along. It goes back to the
   // box, before whatever was typed since.
   if (held)
@@ -67,19 +67,24 @@ export async function askHelp(input: {
 /**
  * Holds a question while zero data retention is on, or while an engine does not say (`unread`), which counts as on: the
  * assistant is a model no agreement covers. `engines` are those of servers.ts. Each is read at the moment of every
- * question, and all again when another one came on screen meanwhile.
+ * question, and all again when another one came on screen meanwhile. `elsewhere` is said when only the servers that the
+ * question was written beside hold it.
  */
-export const retentionHold = (engines: () => Engine[], unread: string) => {
-  const hold = async (): Promise<string | undefined> => {
-    const asked = [...new Set([...engines(), ...beside])]
-    const answers = await Promise.all(
-      asked.map(async (engine) => ({ engine, held: engine ? await engineHold(engine, unread) : unread })),
+export const retentionHold = (engines: () => Engine[], words: { unread: string; elsewhere: string }) => {
+  const hold = async (typed: boolean): Promise<string | undefined> => {
+    const shown = engines()
+    const answers = new Map(
+      await Promise.all(
+        [...new Set([...shown, ...(typed ? beside : [])])].map(
+          async (engine) => [engine, engine ? await engineHold(engine, words.unread) : words.unread] as const,
+        ),
+      ),
     )
-    const held = answers.filter((answer) => answer.held)
-    held.forEach((answer) => beside.add(answer.engine))
-    if (held.length > 0) return held.find((answer) => answer.held === ZDR_REFUSAL)?.held ?? unread
-    if (!engines().every((engine) => asked.includes(engine))) return hold()
-    // A held question can still stand there while a suggestion goes out.
+    const held = shown.map((engine) => answers.get(engine)).filter((answer) => answer !== undefined)
+    if (held.length > 0) return held.includes(ZDR_REFUSAL) ? ZDR_REFUSAL : words.unread
+    if ([...answers.values()].some(Boolean)) return words.elsewhere
+    if (!engines().every((engine) => answers.has(engine))) return hold(typed)
+    // Another question can stand there by now, or while a suggestion goes out.
     if (!conversation.draft.trim()) beside.clear()
     return undefined
   }

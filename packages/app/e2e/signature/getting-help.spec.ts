@@ -196,30 +196,29 @@ test.describe("Getting started", () => {
     await openStarting(page)
     const place = (name: string) =>
       starting(page).getByRole("list", { name: "Where things are" }).getByRole("listitem").filter({ hasText: name })
-    await expect(place("Browser, artifacts and context")).toContainText("The Panels button next to Terminal")
+    await expect(place("Browser, plan and artifacts")).toContainText("The Panels button next to Terminal")
     const words = await place("Several agents at once").locator('[data-part="place"]').innerText()
     expect(words).toMatch(/^Repository … › New workspace, or (?:⇧⌘W|Ctrl\+Shift\+W)$/)
     await page.keyboard.press("Escape")
     const panels = page.locator('[data-vxs-tool="panels"]')
     await panels.click()
     const menu = page.getByRole("menu")
-    for (const pane of ["Browser", "Artifacts", "Context"])
+    for (const pane of ["Browser", "Plan", "Artifacts"])
       await expect(menu.getByRole("menuitemradio", { name: new RegExp(`^${pane}`) })).toBeVisible()
-    await expect(menu.getByRole("menuitemradio", { name: /^(?:Plan|Sources)/ })).toHaveCount(0)
     await page.keyboard.press("Escape")
     // The menu hands the focus back as it goes.
     await expect(menu).toHaveCount(0)
     await expect(panels).toBeFocused()
 
     const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+    await page.keyboard.press(words.endsWith("⇧⌘W") ? "Meta+Shift+KeyW" : "Control+Shift+KeyW")
+    await expect(launcher).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(launcher).toHaveCount(0)
     const repository = page.locator('[data-vxs-part="tree-project"]').first()
     await repository.hover()
     await repository.locator("[aria-haspopup]").click()
     await page.getByRole("menuitem", { name: "New workspace…" }).click()
-    await expect(launcher).toBeVisible()
-    await page.keyboard.press("Escape")
-    await expect(launcher).toHaveCount(0)
-    await page.keyboard.press(words.endsWith("⇧⌘W") ? "Meta+Shift+KeyW" : "Control+Shift+KeyW")
     await expect(launcher).toBeVisible()
   })
 
@@ -233,16 +232,22 @@ test.describe("Getting started", () => {
     await open(page, { keys })
     await openStarting(page)
     const place = (name: string) =>
-      starting(page).getByRole("listitem").filter({ hasText: name }).locator('[data-part="place"]')
+      starting(page)
+        .getByRole("listitem")
+        .filter({ has: page.locator('[data-part="what"]').getByText(name, { exact: true }) })
+        .locator('[data-part="place"]')
     await expect(place("Several agents at once")).toHaveText(
       /^Repository … › New workspace, or (?:⇧⌘U|Ctrl\+Shift\+U)$/,
     )
-    await expect(place("Terminal").last()).toHaveText("Terminal in the header")
+    await expect(place("Terminal")).toHaveText("Terminal in the header")
     await expect(place("Review changes")).toHaveText(/^Changes in the header, or (?:⇧⌘R|Ctrl\+Shift\+R)$/)
     await page.keyboard.press("Escape")
 
     await openHelp(page)
     await help(page).getByRole("tab", { name: "Documentation" }).click()
+    await help(page)
+      .getByRole("button", { name: /^Settings/ })
+      .click()
     await expect(help(page)).toContainText(/The gear at the foot of the sidebar, or (?:⌘J|Ctrl\+J)/)
     await page.keyboard.press("Escape")
 
@@ -729,17 +734,17 @@ test.describe("the Help drawer", () => {
 
   test.describe("two servers, the other one with zero data retention on", () => {
     // The app's own server is at the other of the two addresses.
-    const other = { url: "http://localhost:4096", name: "Build server" }
-    const isOther = (url: string) => url.startsWith(other.url)
+    const loopback = { url: "http://localhost:4096", name: "Build server" }
     const retention = /\/zdr(?:\?|$)/
-    const start = async (page: Page) => {
-      const engine = { gate: Promise.resolve() }
+    const start = async (page: Page, other = loopback) => {
+      const isOther = (url: string) => url.startsWith(other.url)
+      const engine = { gate: Promise.resolve(), on: true }
       const asked = await noteQuestions(page)
       await open(page, {
         other,
         zdr: async (route) => {
-          const on = isOther(route.request().url())
-          if (!on) await engine.gate
+          const on = engine.on && isOther(route.request().url())
+          if (!isOther(route.request().url())) await engine.gate
           await route.fulfill({ json: status(on), headers: CORS })
         },
       })
@@ -779,7 +784,9 @@ test.describe("the Help drawer", () => {
       await field(page).fill("")
       const gate = Promise.withResolvers<void>()
       engine.gate = gate.promise
-      const read = page.waitForRequest((request) => retention.test(request.url()) && !isOther(request.url()))
+      const read = page.waitForRequest(
+        (request) => retention.test(request.url()) && !request.url().startsWith(loopback.url),
+      )
       await send("Where is the terminal?")
       await read
       await expect(help(page).getByRole("alert")).toHaveCount(0)
@@ -823,12 +830,45 @@ test.describe("the Help drawer", () => {
       await field(page).fill("Where is Settings?")
       await back()
       await field(page).press("Enter")
-      await held(page)
+      await expect(help(page).getByRole("alert")).toContainText("Empty the box to ask something else here.")
       await expect(field(page)).toHaveValue("Where is Settings?")
       expect(asked).toHaveLength(0)
-      // Emptied, the box has nothing of that session any more.
+      // A suggestion has nothing of that session, and goes out beside the text.
+      await help(page).getByRole("button", { name: "Where is the code editor?" }).click()
+      await expect(help(page).getByRole("log")).toContainText("Answer 1")
+      await expect(field(page)).toHaveValue("Where is Settings?")
+      await field(page).press("Enter")
+      await expect(help(page).getByRole("alert")).toContainText("Empty the box to ask something else here.")
+      expect(asked).toHaveLength(1)
       await field(page).fill("")
       await send("Where is the terminal?")
+      await expect(help(page).getByRole("log")).toContainText("Answer 2")
+      expect(asked).toHaveLength(2)
+    })
+
+    test("its session counts no more once its server is removed", async ({ page }) => {
+      // Only a remote server can be left from the sidebar. The fake engine answers for any name on this port.
+      const remote = { url: "https://build-server.test:4096", name: "Build server" }
+      const { asked, engine, go, send } = await start(page, remote)
+      engine.on = false
+      await go()
+      await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Settings", exact: true }).click()
+      await expect(page).toHaveURL(/\/place\/settings/)
+      const host = page.locator('[data-vxs-part="tree-host"]').filter({ hasText: remote.name })
+      await host.locator('[data-vxs-part="tree-host-head"]').hover()
+      await host.locator('[data-component="vxs-tree-view"]').click()
+      await page.getByRole("menuitem", { name: "Disconnect" }).click()
+      const servers = page.getByRole("dialog")
+      const options = servers.locator('[data-slot="list-item"]').filter({ hasText: remote.name }).getByRole("button")
+      await options.press("Enter")
+      // By key: the mouse cannot reach this menu here, it lies under the server list.
+      await page.locator('[role="menuitem"]', { hasText: "Delete" }).press("Enter")
+      await expect(host).toHaveCount(0)
+      await page.keyboard.press("Escape")
+      await expect(servers).toHaveCount(0)
+      await expect(page).toHaveURL(/\/place\/settings/)
+      await openHelp(page)
+      await send("Where is Settings?")
       await expect(help(page).getByRole("log")).toContainText("Answer 1")
       expect(asked).toHaveLength(1)
     })

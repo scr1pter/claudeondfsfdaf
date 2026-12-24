@@ -93,6 +93,8 @@ export const gettingHelp = {
   "vxs.help.noAnswer": "The help assistant returned nothing.",
   "vxs.help.unread":
     "Your question was not sent. Vector could not check whether zero data retention is on, and the help assistant is off while it is.",
+  "vxs.help.elsewhere":
+    "Your question was not sent. It was written beside a session of another server, where zero data retention is on or could not be checked. Empty the box to ask something else here.",
   "vxs.help.field": "Ask about Vector",
   "vxs.help.placeholder": "Ask about Vector…",
   "vxs.help.ask": "Ask",

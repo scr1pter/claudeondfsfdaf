@@ -1,7 +1,7 @@
 // The servers whose zero data retention counts for a help question: the one the app is connected to, and that of the
 // session or draft on screen, which the sidebar opens without connecting to it.
 import { useLocation, useParams, useSearchParams } from "@solidjs/router"
-import { createEffect, createSignal } from "solid-js"
+import { createEffect, createSignal, untrack } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { resolveRouteServer, useServer, type ServerConnection } from "@/context/server"
 import { useTabs } from "@/context/tabs"
@@ -16,11 +16,15 @@ export function followServer() {
   const params = useParams<{ serverKey?: string }>()
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
+  const global = useGlobal()
   createEffect(() => {
     if (params.serverKey) return setShown({ key: decode64(params.serverKey) })
     if (location.pathname === "/") return setShown(undefined)
     const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === search.draftId)
-    if (draft) setShown({ key: draft.server })
+    if (draft) return setShown({ key: draft.server })
+    // The covered session went with its server.
+    const last = untrack(shown)
+    if (last && !resolveRouteServer(global.servers.list(), last.key)) setShown(undefined)
   })
 }
 

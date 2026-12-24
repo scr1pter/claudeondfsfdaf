@@ -55,7 +55,10 @@ function HelpDrawer(props: OverlayProps) {
     void askHelp({
       question,
       context: contextFor(question, docs()),
-      hold: retentionHold(engines, ctx.t("vxs.help.unread")),
+      hold: retentionHold(engines, {
+        unread: ctx.t("vxs.help.unread"),
+        elsewhere: ctx.t("vxs.help.elsewhere"),
+      }),
       noAnswer: ctx.t("vxs.help.noAnswer"),
     })
     // The suggestion that was pressed is gone, and the send button is off until the answer is there.
