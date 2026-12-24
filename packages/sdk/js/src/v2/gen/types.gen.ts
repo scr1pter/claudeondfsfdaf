@@ -2908,6 +2908,7 @@ export type ProjectTrustStatus = {
   settings: boolean
   approvable: boolean
   revoked?: boolean
+  changed?: boolean
 }
 
 export type EffectHttpApiErrorForbidden = {
