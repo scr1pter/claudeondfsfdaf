@@ -1,3 +1,4 @@
+import { useDialogContext } from "@kobalte/core/dialog"
 import { Show, type Component } from "solid-js"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { List } from "@vectordevai/ui/list"
@@ -18,6 +19,8 @@ export const DialogFork: Component = () => {
 
 function ForkSession() {
   const language = useLanguage()
+  // Its own way to close, so that it never closes another dialog opened meanwhile.
+  const dialog = useDialogContext()
   const session = createForkSession()
 
   return (
@@ -29,7 +32,7 @@ function ForkSession() {
         key={(x) => x.id}
         items={session.messages}
         filterKeys={["text"]}
-        onSelect={(item) => void session.fork(item)}
+        onSelect={(item) => void session.fork(item, dialog.close)}
       >
         {(item) => (
           <div class="w-full flex items-center gap-2">

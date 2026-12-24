@@ -1,5 +1,12 @@
 # Owner action: Vector model catalog and provider artwork
 
+## Codium lists match the pricing page (23 December 2026)
+
+The Codium lineup below is superseded: Kimi is no longer offered, and Terra, Grok, Astra, Fable, Opus and Sonnet are on
+the lists (`../build/codium-tiers-v3-changes.md` §9). The public model catalog is unchanged: it still describes Kimi,
+which people can use with their own key, and it has no OpenRouter entry for GPT-6.1 Terra yet. Terra needs one before it
+can be served.
+
 ## Codium restoration merged (4 November 2026)
 
 On 4 November the owner asked for the four restored Codium models to reach main. The Codium lineup is GPT-6.1 Sol,

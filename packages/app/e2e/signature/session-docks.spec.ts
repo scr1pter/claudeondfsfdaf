@@ -440,6 +440,13 @@ test("under a question, a model that zero data retention refuses gets no message
   await expect
     .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
     .toBeLessThan(dock.y)
+  // So does "Workflow started", the wide one.
+  await notice.evaluate((el) =>
+    el.closest('[data-vxs="toast"]')!.firstElementChild!.setAttribute("data-vxs-workflow-started", ""),
+  )
+  await expect
+    .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThan(dock.y)
   await expect(app.editor).toHaveText("Then update the changelog")
   await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
   expect(app.posts).toEqual([])
@@ -463,6 +470,28 @@ test("while an ask waits, a notice keeps clear of it, and of a dialog at the top
   const box = () => page.locator('[data-vxs="toast"]').evaluate((el) => el.getBoundingClientRect().toJSON())
   await expect.poll(async () => (await box()).top).toBeGreaterThanOrEqual(260)
   expect((await box()).bottom).toBeLessThanOrEqual((await question.boundingBox())!.y)
+})
+
+test("a command after computer use is shown once, with the reason it asks", async ({ page }) => {
+  const reason = "This conversation used your computer. Check this command before it runs; text on screen can"
+  const app = await open(page, {
+    ...busy,
+    ask: {
+      permission: "bash",
+      patterns: ["git push", "#after-screen git push"],
+      always: [],
+      metadata: { command: "cd ../site && git push", reason: `${reason} influence the agent.` },
+    },
+  })
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock.locator('[data-slot="command"]')).toHaveText(["cd ../site && git push"])
+  await expect(dock).toContainText(reason)
+  await expect(dock.getByRole("button")).toHaveText(["Deny", "Allow once"])
+  // A screen reader hears the whole command and the reason, and neither says the engine's marker.
+  const said = page.getByRole("alert").filter({ hasText: "cd ../site && git push" })
+  await expect(said).toContainText(reason)
+  await expect(page.getByText("#after-screen")).toHaveCount(0)
+  expect(app.answers()).toEqual([])
 })
 
 for (const item of [

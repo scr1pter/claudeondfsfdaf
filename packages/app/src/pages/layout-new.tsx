@@ -57,9 +57,9 @@ import { setNavigate } from "@/utils/notification-click"
 import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
-import { useProviders } from "@/hooks/use-providers"
+import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
-import { useModels } from "@/context/models"
+import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { DialogSelectMcp } from "@/components/dialog-select-mcp"
 import { DialogSelectPlugins } from "@/components/dialog-select-plugins"
@@ -773,13 +773,22 @@ export default function NewLayout(props: ParentProps) {
   const [parallelCompareRuntimes, setParallelCompareRuntimes] = createSignal(false)
   const [externalAgentStatuses, setExternalAgentStatuses] = createSignal<ExternalAgent.Detection[]>([])
   const [externalAgentsChecking, setExternalAgentsChecking] = createSignal(false)
+  // An agent's copy and its session are on this computer, whichever server is open.
+  const agentEngine = createMemo(() => {
+    const local =
+      server.list.find(ServerConnection.builtin) ??
+      (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item)))
+    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
+    const context = global.ensureServerCtx(local)
+    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
+  })
   // Claude Code, Codex and Cursor make their own connections, which Vector Local does not see, so they do not start
   // while it is on (desktop main refuses them too). Their tiles stay, labelled Off in Vector Local.
-  const localReader = useLocalStatus()
+  const localReader = useLocalStatus({ sdk: () => agentEngine().sdk })
   const externalOffInLocal = () => localReader.status()?.policy.enabled === true
   // They also send the prompt and files to providers Vector has no agreement for, so they do not start while zero data
   // retention is on or cannot be read (desktop main asks the engine again before every start).
-  const zdrReader = useZdrStatus()
+  const zdrReader = useZdrStatus({ server: () => agentEngine().connection })
   const externalOffInZdr = () =>
     hostLocallyZdr({ enabled: zdrReader.status()?.enabled, failed: zdrReader.failure() !== undefined })
   const [parallelFilter, setParallelFilter] = createSignal("")
@@ -835,11 +844,19 @@ export default function NewLayout(props: ParentProps) {
         }),
     ]
   }
+  // What the launcher starts works on this computer, so it takes the models connected there, whichever server is
+  // open. Today's app takes the open server's.
+  const launchProviders = createMemo(() =>
+    signature() && agentEngine().key !== server.key
+      ? connectedProviders(agentEngine().sync.data.provider)
+      : byokProviders.connected(),
+  )
+  const launchModels = createMemo(() => listedModels(launchProviders()))
   const parallelModelState: ModelSelectorModelState = {
-    list: byokModels.list,
+    list: launchModels,
     visible: byokModels.visible,
     current: () =>
-      byokModels.list().find((item) => item.provider.id === parallelProvider() && item.id === parallelModel()),
+      launchModels().find((item) => item.provider.id === parallelProvider() && item.id === parallelModel()),
     set: (key) => {
       if (!key) return
       setParallelProvider(key.providerID)
@@ -895,8 +912,8 @@ export default function NewLayout(props: ParentProps) {
     },
     live: () => launchLiveModels(),
   })
-  const parallelModelOptions = createMemo(() =>
-    byokProviders.connected().flatMap((provider) =>
+  const modelOptions = (providers: ReturnType<typeof connectedProviders>) =>
+    providers.flatMap((provider) =>
       Object.values(provider.models).map((model) => ({
         providerID: provider.id,
         providerName: provider.name || provider.id,
@@ -909,8 +926,8 @@ export default function NewLayout(props: ParentProps) {
           auto: ModelPlanStatus.isAuto(model),
         },
       })),
-    ),
-  )
+    )
+  const parallelModelOptions = createMemo(() => modelOptions(launchProviders()))
   createEffect(() => {
     const options = parallelModelOptions()
     if (options.length === 0) return
@@ -1127,15 +1144,6 @@ export default function NewLayout(props: ParentProps) {
     parallelLauncherWasOpen = open
   })
 
-  // An agent's copy and its session are on this computer, whichever server is open.
-  const agentEngine = createMemo(() => {
-    const local =
-      server.list.find(ServerConnection.builtin) ??
-      (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item)))
-    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
-    const context = global.ensureServerCtx(local)
-    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
-  })
   const routeProjectPath = () => projectPathFromWorkspaceRoute(location.pathname)
   const routeSessionDirectory = () => {
     const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
@@ -3752,10 +3760,12 @@ export default function NewLayout(props: ParentProps) {
       showToast({ variant: "error", title: "Selective merge blocked", description: merged.error })
       return
     }
-    showToast({
-      title: merged.status === "merged" ? "Review merged" : "Approved changes merged",
-      description: merged.finalSummary || merged.lastAction,
-    })
+    // The new design's review sheet says it itself, in the place this notice would cover.
+    if (!signature() || !surfaces.review.open() || parallelSelectedID() !== record.id)
+      showToast({
+        title: merged.status === "merged" ? "Review merged" : "Approved changes merged",
+        description: merged.finalSummary || merged.lastAction,
+      })
     logParallelTimeline(
       "Selective review merged",
       "success",
@@ -4260,13 +4270,12 @@ export default function NewLayout(props: ParentProps) {
       const model = byokProviders.connected().find((item) => item.id === key.providerID)?.models[key.modelID]
       return !!model && !!hostedServer(byokProviders.hosted(), key) && lacksSize(model)
     }
+    const options = modelOptions(byokProviders.connected())
     // The model a new session takes: the last one used that is still connected.
     const recent = byokModels.recent
       .list()
-      .find((item) =>
-        parallelModelOptions().some((o) => o.providerID === item.providerID && o.modelID === item.modelID),
-      )
-    return modelReady(recent, parallelModelOptions(), unsized)
+      .find((item) => options.some((o) => o.providerID === item.providerID && o.modelID === item.modelID))
+    return modelReady(recent, options, unsized)
   }
   const onboardingProviderVerified = () => Boolean(onboardingFlags().providerVerified)
   const onboardingProviderDone = () => onboardingProviderVerified() || onboardingProviderConnected()
@@ -5347,6 +5356,7 @@ export default function NewLayout(props: ParentProps) {
       branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
     },
     launcher: {
+      server: () => agentEngine().connection,
       mode: {
         get: parallelLaunchMode,
         set: (value) => {
@@ -5360,6 +5370,7 @@ export default function NewLayout(props: ParentProps) {
       runtimeLabel: parallelRuntimeLabel,
       runtimeReady: parallelRuntimeReady,
       hosts: hostLocallyRows,
+      hostsOff: { status: localReader.status, client: localReader.client, zdr: externalOffInZdr },
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,

@@ -47,6 +47,7 @@ import { browserControl } from "@/signature/screens/browser/control-store"
 import { isBrowserTool, plain, rowCall } from "@/signature/screens/browser/steps"
 import { PlanDock } from "@/signature/screens/plan/plan-dock"
 import { shownPlan } from "@/signature/screens/plan/plan-shown"
+import { commandPermissionScope, shownPatterns } from "./terminal-permission-scope"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -161,7 +162,9 @@ export function SessionComposerRegion(props: {
     if (site) return `${language.t("notification.permission.title")}: ${language.t("vxs.browser.ask.site", { site })}`
     const key = `settings.permissions.tool.${request.permission}.description`
     const tool = language.t(key as Parameters<typeof language.t>[0])
-    const what = request.permission === "bash" ? request.patterns.join(", ") : tool === key ? "" : tool
+    const scope = commandPermissionScope(request)
+    const command = [scope?.command ?? shownPatterns(request).join(", "), scope?.reason].filter(Boolean).join(". ")
+    const what = request.permission === "bash" ? command : tool === key ? "" : tool
     return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
   }
   const questioned = () =>

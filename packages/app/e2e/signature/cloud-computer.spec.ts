@@ -562,6 +562,7 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
   await page.evaluate(() =>
     (window as unknown as { showVxsToast(input: Record<string, unknown>): void }).showVxsToast({
       title: "Saved",
+      description: "The files are on this computer. ".repeat(6),
       dismissLabel: "Close",
       duration: 60_000,
     }),
