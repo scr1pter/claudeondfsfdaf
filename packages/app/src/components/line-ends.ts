@@ -56,9 +56,10 @@ export function withLineEnds(text: string, ends: LineEnds) {
   return lines.map((line, index) => (index === lines.length - 1 ? line : line + (each[index] ?? ends.most))).join("")
 }
 
-/** A new version of a whole text, from someone who writes "\n" only: a line that is still there keeps its end. */
-export function keepLineEnds(before: string, after: string) {
-  const ends = lineEnds(before)
+/** A new version of a whole text, from someone who writes "\n" only: a line that is still there keeps its end. A text
+ * without any gets `most`. */
+export function keepLineEnds(before: string, after: string, most?: string) {
+  const ends = lineEnds(before, most)
   const text = lineFeeds(after)
   if (!ends.each) return withLineEnds(text, ends)
   const last = ends.each.length

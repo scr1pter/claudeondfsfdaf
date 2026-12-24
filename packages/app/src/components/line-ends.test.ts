@@ -57,6 +57,8 @@ describe("line ends", () => {
     expect(keepLineEnds(mixed, "a\nc\nd\ne\n")).toBe("a\nc\r\nd\ne\n")
     expect(keepLineEnds("a\nb\r\nc", "a\nb\nc\nd")).toBe("a\nb\r\nc\nd")
     expect(keepLineEnds("a\r\nb\r\n", "a\nx\nb\n")).toBe("a\r\nx\r\nb\r\n")
+    // A piece of one line has no end of its own: the file says which.
+    expect(keepLineEnds("a", "a\nb", "\r\n")).toBe("a\r\nb")
   })
 
   test("a place counts the file's own ends", () => {

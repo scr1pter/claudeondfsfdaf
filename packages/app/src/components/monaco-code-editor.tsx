@@ -158,8 +158,6 @@ type Written = {
   ends: LineEnds
   /** The ends at each version of the text, so undo gives the lines it brings back the ends they had. */
   past: Map<number, LineEnds>
-  /** How many ends `past` holds. */
-  size: number
   /** The last version the ends were brought up to. */
   version: number
 }
@@ -171,18 +169,19 @@ const written = new WeakMap<monaco.editor.ITextModel, Written>()
 const plain = (model: monaco.editor.ITextModel) => model.getValue(monaco.editor.EndOfLinePreference.LF)
 
 function keepEnds(model: monaco.editor.ITextModel, state: Written, ends: LineEnds) {
-  if (ends.each && ends.each !== state.ends.each) state.size += ends.each.length
-  if (state.size > PAST_ENDS) {
-    const versions = [...state.past]
-    versions.forEach(([version, old], index) => {
-      if (state.size <= PAST_ENDS) return
-      state.past.delete(version)
-      // Versions that differ within their lines only share one list.
-      if (old.each && old.each !== versions[index + 1]?.[1].each) state.size -= old.each.length
-    })
-  }
   state.ends = ends
+  // Put in again, a version is the newest.
+  state.past.delete(model.getAlternativeVersionId())
   state.past.set(model.getAlternativeVersionId(), ends)
+  if (!ends.each) return
+  // Versions that differ within their lines only share one list.
+  const lists = [...new Set([...state.past.values()].map((old) => old.each))].filter((each) => each !== undefined)
+  const all = lists.reduce((sum, each) => sum + each.length, 0)
+  if (all <= PAST_ENDS) return
+  const oldest = lists.find((each) => each !== ends.each)
+  state.past.forEach((old, version) => {
+    if (oldest && old.each === oldest) state.past.delete(version)
+  })
 }
 
 /** The model stands for this text from outside, and has it already. */
@@ -194,7 +193,7 @@ function given(model: monaco.editor.ITextModel, text: string) {
 }
 
 function track(model: monaco.editor.ITextModel, text: string) {
-  const state: Written = { ends: lineEnds(text), past: new Map(), size: 0, version: model.getVersionId() }
+  const state: Written = { ends: lineEnds(text), past: new Map(), version: model.getVersionId() }
   written.set(model, state)
   keepEnds(model, state, state.ends)
   model.onDidChangeContent((event) => follow(model, event))
@@ -207,7 +206,6 @@ function follow(model: monaco.editor.ITextModel, event: monaco.editor.IModelCont
   state.version = event.versionId
   if (event.isFlush) {
     state.past.clear()
-    state.size = 0
     return keepEnds(model, state, state.ends)
   }
   const before = event.isUndoing || event.isRedoing ? state.past.get(model.getAlternativeVersionId()) : undefined
