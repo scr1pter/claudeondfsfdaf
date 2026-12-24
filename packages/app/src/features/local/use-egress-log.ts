@@ -1,5 +1,6 @@
 import type { EgressEvent, LocalSource, VectorClient } from "@vectordevai/sdk/v2/client"
 import { createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import { held } from "@/utils/resource"
 import { message } from "./allow-dialog"
 import { exportName, logRows, refusal, type LogFilter } from "./local-model"
 
@@ -27,12 +28,13 @@ export function useEgressLog(props: {
         .then((result) => ({ data: result.data, status: result.response?.status, error: result.error }))
         .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause })),
   )
-  const guest = () => events.latest?.status === 401 || events.latest?.status === 403
-  const kept = createMemo<readonly EgressEvent[]>((last) => events.latest?.data ?? last, [])
-  const all = (): readonly EgressEvent[] => (props.keep ? kept() : (events.latest?.data ?? []))
+  const latest = () => held(events)
+  const guest = () => latest()?.status === 401 || latest()?.status === 403
+  const kept = createMemo<readonly EgressEvent[]>((last) => latest()?.data ?? last, [])
+  const all = (): readonly EgressEvent[] => (props.keep ? kept() : (latest()?.data ?? []))
   const failure = () => {
-    const latest = events.latest
-    return latest && !latest.data && !guest() ? message(refusal(latest.error)) : undefined
+    const answer = latest()
+    return answer && !answer.data && !guest() ? message(refusal(answer.error)) : undefined
   }
   const rows = createMemo(() => logRows(all(), { filter: filter(), sources: props.sources }))
   const refresh = () => setVersion((value) => value + 1)
