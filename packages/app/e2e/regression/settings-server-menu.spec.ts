@@ -4,6 +4,9 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
+// Today's full-screen Settings; the new design's Servers page has e2e/signature/settings-servers.spec.ts.
+test.use({ design: "old" })
+
 const directory = "C:/Vector/SettingsServerMenu"
 const sessionID = "ses_settings_server_menu"
 const project = { id: "project-settings-server-menu", worktree: directory, vcs: "git", name: "Server menu" }
