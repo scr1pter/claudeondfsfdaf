@@ -1741,7 +1741,10 @@ export default function NewLayout(props: ParentProps) {
     const handleDelegateParallel = (event: Event) => {
       const missions = (event as CustomEvent<{ missions?: string[] }>).detail?.missions
       if (!missions?.length) return
-      setParallelPrompt(missions.join("\n---\n"))
+      // After what is written there already, and a task that is there is not added again.
+      const written = parallelPrompt().trim()
+      const tasks = written.split("\n---\n")
+      setParallelPrompt([written, ...missions.filter((task) => !tasks.includes(task))].filter(Boolean).join("\n---\n"))
       openParallelWorkspaces()
       surfaces.launcher.show()
     }
