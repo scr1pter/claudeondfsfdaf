@@ -272,6 +272,37 @@ for (const on of [true, false])
     await expect(box(page)).toHaveText("rm -rf dist")
   })
 
+// Terminal mode counts as it is when the session arrives, not as it was when Editor was pressed.
+for (const back of [false, true])
+  test(`a message typed after terminal mode was left goes into the session the Editor makes, ${back ? "on the draft opened again" : "with its page left"}`, async ({
+    page,
+  }) => {
+    const made = Promise.withResolvers<void>()
+    const asked = await open(page, { selected: "here", at: "here", on: true, making: made.promise })
+    const sidebar = page.locator("[data-vxs-sidebar]")
+    await box(page).click()
+    await page.keyboard.type("!")
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    await expect.poll(() => asked).toEqual(["here"])
+    const leave = async () => {
+      await sidebar.getByRole("button", { name: "Settings", exact: true }).click()
+      await expect(page).toHaveURL(/\/place\/settings/)
+    }
+    if (back) {
+      await leave()
+      await sidebar.getByRole("button", { name: "Back", exact: true }).click()
+      await expect(page).toHaveURL(/new-session/)
+    }
+    await box(page).focus()
+    await page.keyboard.press("Escape")
+    await page.keyboard.type(words)
+    await expect(box(page)).toHaveText(words)
+    if (!back) await leave()
+    made.resolve()
+    await expect(page).toHaveURL(/ses_made/)
+    await expect(box(page)).toHaveText(words)
+  })
+
 test("a draft's model goes with it into the session the Editor makes", async ({ page }) => {
   // The repository's settings name a model, which a session without a choice of its own takes.
   await open(page, { selected: "here", at: "here", on: true, model: "vector-plan/claude-haiku-5-5" })

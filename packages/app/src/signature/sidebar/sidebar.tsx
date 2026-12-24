@@ -22,7 +22,7 @@ export function SignatureSidebar() {
   const language = useLanguage()
   useCatchUp()
   // Read once and for as long as the sidebar is there, in every mode: the rail and back would start from nothing.
-  const tree = useTree({ cloud: useCloudHost(), archived: () => sidebar.mode() === "expanded" })
+  const tree = useTree({ cloud: useCloudHost(), archived: () => sidebar.mode() === "expanded", reads: true })
   provideTreeOrder(tree)
 
   // One element that stays, with the handle always in place inside it: a node the DOM moves loses its pointer
