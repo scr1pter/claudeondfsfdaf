@@ -118,6 +118,21 @@ export function projectTrustFolders(sessionDirectory?: string, repositoryPath?: 
 }
 
 /**
+ * The answers that are about these folders on this server. While a page reads again it still has the last ones, which
+ * after a switch of server or repository are another's: nothing may be trusted through them.
+ */
+export function currentTrustEntries<T extends ProjectTrustFolder & { scope: string }>(
+  entries: readonly T[] | undefined,
+  scope: string | undefined,
+  folders: readonly ProjectTrustFolder[],
+) {
+  const current = (entries ?? []).filter(
+    (entry) => entry.scope === scope && folders.some((folder) => folder.path === entry.path),
+  )
+  return current.length > 0 ? current : undefined
+}
+
+/**
  * Folders the engine resolves to one trust workspace, such as a session in a subfolder of its repository, share one
  * approval, so each workspace is shown once.
  */
