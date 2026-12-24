@@ -15,6 +15,7 @@ import { RequestOwner } from "@vectordevai/server/request-owner"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { Git } from "@/git"
+import { join } from "@/util/bom"
 import { PrivateAccess } from "@/tool/private-access"
 import { ForbiddenError } from "@vectordevai/protocol/errors"
 
@@ -48,10 +49,14 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       )
     })
 
-    const findText = Effect.fn("FileHttpApi.findText")(function* (ctx: { query: { pattern: string } }) {
+    const findText = Effect.fn("FileHttpApi.findText")(function* (ctx: { query: { pattern: string; limit?: number } }) {
       yield* read(".", true)
       return (yield* ripgrep
-        .grep({ cwd: (yield* InstanceState.context).directory, pattern: ctx.query.pattern, limit: 10 })
+        .grep({
+          cwd: (yield* InstanceState.context).directory,
+          pattern: ctx.query.pattern,
+          limit: ctx.query.limit ?? 10,
+        })
         .pipe(
           Effect.orDie,
           Effect.tap(() => read(".", true)),
@@ -185,8 +190,14 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
         })
       }
       const fs = yield* FSUtil.Service
+      // The content route reads without the byte order mark, so its reader cannot send it back; losing it changes how
+      // Windows programs read the file.
+      const marked = yield* fs.readFile(target).pipe(
+        Effect.map((bytes) => bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf),
+        Effect.orElseSucceed(() => false),
+      )
       yield* fs
-        .writeWithDirs(target, ctx.payload.content)
+        .writeWithDirs(target, marked ? join(ctx.payload.content, true) : ctx.payload.content)
         .pipe(Effect.mapError((error) => new InvalidRequestError({ message: `${error}`, field: "path" })))
       return {
         path: ctx.payload.path,

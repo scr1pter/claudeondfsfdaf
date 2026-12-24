@@ -31,6 +31,11 @@ html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-transcript] > .
   mask-image: linear-gradient(180deg, transparent 0, #000 24px);
 }
 
+/* The narrow conversation draws the re-check note without the room above and below it. */
+html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-transcript] [data-component="vxs-note"] {
+  padding-block: 0;
+}
+
 /* The hint wraps in the narrow message box, which grows with it. */
 html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-composer="box"] [data-slot="scroll"] {
   display: grid;
@@ -190,7 +195,8 @@ html[data-shell="signature"] [data-vxs-header][data-kind="editor"] {
 }
 
 @container vxs-editor-header (max-width: 640px) {
-  html[data-shell="signature"] [data-vxs-part="editor-following"] {
+  html[data-shell="signature"] [data-vxs-part="editor-following"]:not(:has(> button)),
+  html[data-shell="signature"] [data-vxs-part="editor-following"] > button > [data-slot="text"] {
     display: none;
   }
 }
@@ -200,7 +206,7 @@ html[data-shell="signature"] [data-vxs-part="editor-following"] {
   min-width: 0;
 }
 
-html[data-shell="signature"] [data-vxs-part="editor-following"] > span {
+html[data-shell="signature"] [data-vxs-part="editor-following"] > :is(span, button) {
   height: 22px;
   max-width: 260px;
   margin-right: 2px;
