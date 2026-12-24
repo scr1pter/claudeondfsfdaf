@@ -30,8 +30,17 @@ type FakeDesktop = {
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
-async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?: number; pane?: string } = {}) {
+async function open(
+  page: Page,
+  input: BrowserOptions & {
+    on?: boolean
+    sidebar?: number
+    pane?: string
+    capabilities?: Record<string, unknown>
+  } = {},
+) {
   const setup = scenario(input)
+  if (input.capabilities) setup.mock.capabilities = { ...setup.mock.capabilities, ...input.capabilities }
   const requests: Request[] = []
   page.on("request", (request) => requests.push(request))
   await page.setViewportSize({ width: 1520, height: 900 })
@@ -129,6 +138,34 @@ test("taking over stops the run once and keeps the page; giving back sends Vecto
     model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
     parts: [{ type: "text", text: "Continue from the page as it is now." }],
   })
+})
+
+test("giving back sends Vector on in the mode the message box shows", async ({ page }) => {
+  // Nobody has sent from this conversation's message box yet, so the engine knows no mode for it.
+  const { posts } = await open(page, { browser: "driving", capabilities: { permissionMode: true } })
+  const refuse = { mode: true }
+  await page.route(/\/session\/[^/]+\/mode(?:\?|$)/, (route) =>
+    refuse.mode
+      ? route.fulfill({
+          status: 403,
+          headers: { "access-control-allow-origin": "*" },
+          json: { name: "ForbiddenError", data: { message: "No" } },
+        })
+      : route.fallback(),
+  )
+  await run(page).getByRole("button", { name: "Take over" }).click()
+  const back = run(page).getByRole("button", { name: "Give back" })
+  await back.click()
+  await expect(page.getByText("Vector could not change the mode")).toBeVisible()
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  expect(posts(/\/prompt_async$/)).toHaveLength(0)
+  refuse.mode = false
+  await back.click()
+  const sent = () => posts(/\/(?:mode|prompt_async)$/)
+  await expect
+    .poll(() => sent().map((request) => new URL(request.url()).pathname.split("/").at(-1)))
+    .toEqual(["mode", "mode", "prompt_async"])
+  expect(sent()[1]!.postDataJSON()).toMatchObject({ mode: "manual" })
 })
 
 test("picking another tab while Vector drives takes the page over first", async ({ page }) => {
