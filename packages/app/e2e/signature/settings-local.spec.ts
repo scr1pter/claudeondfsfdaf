@@ -9,7 +9,7 @@ import { seedSignature } from "./flag"
 
 type Local = NonNullable<Parameters<typeof scenario>[0]>["local"]
 
-async function open(page: Page, local: Local = {}, input: { width?: number; sidebar?: number } = {}) {
+async function open(page: Page, local: Local = {}, input: { width?: number } = {}) {
   const asked: LocalRequest[] = []
   const setup = scenario({ local, asked })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
@@ -18,7 +18,7 @@ async function open(page: Page, local: Local = {}, input: { width?: number; side
     on: true,
     storage: {
       ...setup.storage,
-      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await page.goto(setup.paths.session)
@@ -71,6 +71,7 @@ test("Web access: a stricter choice applies at once, a looser one asks", async (
   await expect(root(page).getByText("Web access is None.")).toBeVisible()
   await expect(root(page).getByText("Local · no web")).toBeVisible()
   await pick(page, /^Web access None/, "Ask")
+  await expect(page.getByRole("alertdialog")).toContainText("It lets more requests through: Web access becomes Ask.")
   await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click()
   await expect(root(page).getByText("Web access is Ask.")).toBeVisible()
   expect(asked("local").map((body) => body.confirm === true)).toEqual([false, false, true])
@@ -83,6 +84,8 @@ test("a server is added after the question, says it is not encrypted first, and 
   await button(page, "Add server").click()
   const address = root(page).getByRole("textbox", { name: "Server address" })
   await expect(address).toBeFocused()
+  // The field's border shows the focus; no second ring is drawn inside it.
+  await expect(address).toHaveCSS("outline-style", "none")
   await address.fill("http://lab:9000")
   // Once for gpu-box on the list, once for the address in the field.
   await expect(root(page).getByText(PLAIN)).toHaveCount(2)
@@ -94,6 +97,13 @@ test("a server is added after the question, says it is not encrypted first, and 
   await button(page, "Remove lab").click()
   await expect(root(page).getByText("http://lab:9000", { exact: true })).toHaveCount(0)
   expect(asked("local").at(-1)).toMatchObject({ endpoints: { remove: ["http://lab:9000"] } })
+})
+
+test("what is off is named without other makers' agents or the word team", async ({ page }) => {
+  await open(page)
+  await expect(root(page).getByText("External agents make their own connections", { exact: false })).toBeVisible()
+  await expect(root(page).getByText("Your organization’s members and shared config")).toBeVisible()
+  await expect(root(page).getByText(/\bteams?\b/i)).toHaveCount(0)
 })
 
 test("a server that gives no answer Vector knows says so, and no more", async ({ page }) => {
@@ -130,12 +140,12 @@ test("what is wrong with a server is text on the page: listed, found and in the 
 
 test("no server is asked while Vector Local is off, until its button is pressed", async ({ page }) => {
   const asked = await open(page, { off: true })
-  await expect(root(page).getByText("Not asked yet")).toHaveCount(2)
+  await expect(root(page).getByText("Not checked yet")).toHaveCount(2)
   await expect(root(page).getByText("Reachable")).toHaveCount(0)
   expect(asked("probe")).toEqual([])
   await button(page, "Check gpu-box").click()
   await expect(row(page, GPU)).toContainText("3 models · Reachable")
-  await expect(row(page, MAC)).toContainText("Not asked yet")
+  await expect(row(page, MAC)).toContainText("Not checked yet")
   expect(asked("probe")).toEqual([{ url: GPU }])
 })
 
@@ -279,6 +289,34 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   await expect(root(page).getByText("Model calls: none yet")).toBeVisible()
 })
 
+test("the network log says what the last Clear did, and nothing of the one before", async ({ page }) => {
+  await open(page)
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  const clear = async () => {
+    await log.getByRole("button", { name: "Clear" }).click()
+    await page
+      .getByRole("alertdialog", { name: "Erase the network log?" })
+      .getByRole("button", { name: "Erase" })
+      .click()
+  }
+  const failing = { value: true }
+  await page.route(/\/local\/egress$/, (route) =>
+    failing.value && route.request().method() === "DELETE" ? route.abort() : route.fallback(),
+  )
+  await clear()
+  await expect(log.getByRole("alert")).toBeVisible()
+  await expect(log.getByRole("row")).toHaveCount(7)
+  failing.value = false
+  await clear()
+  await expect(log.getByText("The network log is erased.")).toBeVisible()
+  await expect(log.getByRole("alert")).toHaveCount(0)
+  failing.value = true
+  await clear()
+  await expect(log.getByRole("alert")).toBeVisible()
+  await expect(log.getByText("The network log is erased.")).toHaveCount(0)
+})
+
 test("a log erased in another window leaves the keyboard in the dialog", async ({ page }) => {
   await open(page)
   await root(page).getByRole("button", { name: "Open", exact: true }).click()
@@ -376,9 +414,13 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   expect(asked("servers")).toHaveLength(0)
   await next.click()
   await expect(setup.getByRole("cell", { name: "coder-large" })).toBeVisible()
+  await expect(setup.getByRole("row").last()).toContainText("embed-small")
+  await expect(setup.getByRole("row").last()).toContainText("Embeddings only")
   expect(asked("servers").map((body) => body.url)).toEqual(["http://gpu-box:8000/v1", "http://localhost:8080/v1"])
   await next.click()
-  await expect(setup.getByRole("button", { name: /^Main agent coder-large/ })).toBeVisible()
+  // The roles that are set already stay chosen, not the largest model the setup picks the first time.
+  await expect(setup.getByRole("button", { name: /^Main agent coder-medium/ })).toBeVisible()
+  await expect(setup.getByRole("button", { name: /^Vectorscope Same as/ })).toBeVisible()
   await next.click()
   expect(asked("check")).toHaveLength(0)
   await setup.getByRole("button", { name: "Check models" }).click()
@@ -386,7 +428,7 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   await next.click()
   await setup.getByRole("radio", { name: /^None/ }).check({ force: true })
   await next.click()
-  await expect(setup.getByText("coder-large on gpu-box")).toBeVisible()
+  await expect(setup.getByText("coder-medium on gpu-box")).toBeVisible()
   await expect(setup.getByText("gpu-box, This computer")).toBeVisible()
   expect(asked("local")).toHaveLength(0)
   expect(asked("config")).toHaveLength(0)
@@ -394,7 +436,7 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   await expect(setup).toHaveCount(0)
   await expect(root(page).getByRole("switch", { name: "Vector Local" })).toBeChecked()
   expect(asked("local")).toEqual([{ enabled: true, web: "none", by: "app" }])
-  expect(asked("config")[0]).toMatchObject({ model: "gpu-box/coder-large" })
+  expect(asked("config")[0]).toMatchObject({ model: "gpu-box/coder-medium" })
 })
 
 test("the setup finished without turning it on saves the roles alone", async ({ page }) => {
@@ -473,9 +515,9 @@ test("a guest is told whose settings these are and sees none", async ({ page }) 
   await expect(root(page).getByRole("switch")).toHaveCount(0)
 })
 
-for (const sidebar of [228, 460]) {
-  test(`the page fits with the sidebar at ${sidebar} px`, async ({ page }) => {
-    await open(page, {}, { sidebar, width: 1000 })
+for (const width of [772, 540]) {
+  test(`the page fits in a window of ${width} px`, async ({ page }) => {
+    await open(page, {}, { width })
     await button(page, "Add server").click()
     await button(page, "Show more roles").click()
     await button(page, "What Vector Local covers").click()
@@ -488,6 +530,6 @@ for (const sidebar of [228, 460]) {
         .map((item) => `${item.getAttribute("data-part") ?? item.tagName} ${item.textContent?.slice(0, 40)}`)
     })
     expect(overflow).toEqual([])
-    await page.screenshot({ path: test.info().outputPath(`local-${sidebar}.png`) })
+    await page.screenshot({ path: test.info().outputPath(`local-${width}.png`) })
   })
 }

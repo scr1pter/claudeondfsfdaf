@@ -8,11 +8,14 @@ import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
-async function open(page: Page, input: { on?: boolean; width?: number; viewport?: number } = {}) {
+async function open(
+  page: Page,
+  input: { on?: boolean; width?: number; viewport?: number; storage?: Record<string, string> } = {},
+) {
   const setup = treeScenario()
   await page.setViewportSize({ width: input.viewport ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { on: input.on ?? true, storage: setup.storage })
+  await seedSignature(page, { on: input.on ?? true, storage: { ...setup.storage, ...input.storage } })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -53,6 +56,34 @@ test("a drag changes the width live, between 228 and 460, and stores it on relea
   await expect.poll(async () => (await stored(page)).width).toBe(228)
   await page.reload()
   await expectColumns(page, 228)
+})
+
+test("in a narrow sidebar Update is its glyph alone, and the account keeps its name", async ({ page }) => {
+  // A web build has no updater. The app's platform object inherits this one, which installs nothing.
+  await page.addInitScript(() => {
+    const state = { status: "ready", version: "2.0.1" }
+    Object.defineProperty(Object.prototype, "updater", {
+      value: { state: () => state, check: async () => state, install: async () => {} },
+      writable: true,
+      configurable: true,
+    })
+  })
+  await open(page, {
+    storage: { "vector.signature.sample.v1": JSON.stringify({ account: { name: "You", plan: "Max" } }) },
+  })
+  const update = page.locator("[data-vector-update]")
+  const name = page.locator('[data-component="vxs-account-chip"] [data-slot="name"]')
+  await expect(update.getByText("Update", { exact: true })).toBeVisible()
+  await handle(page).focus()
+  await page.keyboard.press("Home")
+  await expectColumns(page, 228)
+  await expect(update.getByText("Update", { exact: true })).toBeHidden()
+  await expect(update).toHaveAccessibleName(/2\.0\.1/)
+  const fits = () =>
+    name.evaluate(
+      (element) => element.getBoundingClientRect().right <= element.parentElement!.getBoundingClientRect().right,
+    )
+  await expect.poll(fits).toBe(true)
 })
 
 test("dragging on snaps to the rail and then hides, and pulling back undoes both", async ({ page }) => {

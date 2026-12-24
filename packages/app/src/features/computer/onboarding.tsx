@@ -38,7 +38,12 @@ function ComputerOnboardingDialog(
     finishing: false,
   })
   const t = (key: Parameters<typeof language.t>[0], params?: Record<string, string>) =>
-    language.t(key, { name: Hands.NAME, mention: Hands.MENTION, ...params })
+    language.t(key, {
+      name: Hands.NAME,
+      mention: Hands.MENTION,
+      shortcut: props.controller.stopKey(store.state),
+      ...params,
+    })
   const platform = () => props.controller.platform(store.state)
   const blocked = () => props.controller.blocked(store.state)
   const ready = () => props.controller.ready(store.state)

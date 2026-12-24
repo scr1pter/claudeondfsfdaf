@@ -41,6 +41,7 @@ test("nothing is turned on or started by opening the question, and Not now, Clos
   await open(page)
   await ask(page)
   const dialog = setup(page, "Let Vector use your apps")
+  await expect(dialog).toContainText("Press ⌘⇧Esc or Stop at any time.")
   await expect(dialog).toContainText("It never uses terminals, Vector itself, password managers or security settings")
   // No button holds the focus, so a second Enter does not answer the question.
   await expect(dialog).toBeFocused()
@@ -319,6 +320,34 @@ test("taking over, and another conversation's run, change the row's words", asyn
 test("a stopped run says so and how long it took", async ({ page }) => {
   await open(page, { run: "stopped" })
   await expect(run(page).getByRole("button", { name: /^Vector Hands/ })).toHaveText(/Vector Hands\s*Stopped\s*1m 48s/)
+})
+
+test("the header says Paused while this conversation's run waits for the person", async ({ page }) => {
+  await open(page, { status: "busy", run: "screen" })
+  const status = page.locator('[data-vxs-part="header-status"]')
+  await expect(status).toHaveText("Agent working")
+  await pushState(page, computerState("paused"))
+  await expect(status).toHaveText("Paused")
+  await pushState(page, { ...computerState("paused"), phase: "handoff", pause: undefined })
+  await expect(status).toHaveText("Paused")
+  // Another conversation's pause is not this one's.
+  const other = computerState("paused")
+  await pushState(page, { ...other, holder: { ...other.holder!, sessionID: "ses_other" as never } })
+  await expect(status).toHaveText("Agent working")
+})
+
+test("the header says Stopped after a stopped run, with no dot, until the person writes again", async ({ page }) => {
+  await open(page, { run: "stopped" })
+  const status = page.locator('[data-vxs-part="header-status"]')
+  await expect(status).toHaveText("Stopped")
+  await expect(status.locator('[data-vxs-part="header-status-dot"]')).toHaveCount(0)
+  // The desktop forgets the run; the conversation does not.
+  await pushState(page, { ...computerState("stopped"), phase: "ready", holder: undefined })
+  await expect(status).toHaveText("Stopped")
+  await editor(page).click()
+  await page.keyboard.type("thanks")
+  await page.keyboard.press("Enter")
+  await expect(status).not.toHaveText("Stopped")
 })
 
 for (const way of ["mouse", "keyboard"] as const)

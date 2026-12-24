@@ -48,6 +48,9 @@ export function useServerWords() {
   return { models, place, name }
 }
 
+/** An embedding model answers with vectors, so no role can use it. The same rule as Default models. */
+const embeds = (model: { id: string; tools?: boolean }) => model.tools !== true && /embed/i.test(model.id)
+
 /** Whether a typed address would send prompts in plain text over the network, which Vector says before it is added. */
 export function plainText(address: string) {
   if (!URL.canParse(address)) return false
@@ -69,6 +72,7 @@ export function LocalSetup(props: {
   const setup = useLocalSetup({
     reader: props.reader,
     confirm: props.confirm,
+    keepRoles: true,
     // Turning it on finishes the setup: the page underneath shows it on, and anything that still waits.
     onDone: (status) => {
       props.onDone(status)
@@ -253,7 +257,11 @@ export function LocalSetup(props: {
                 <span role="columnheader">{ctx.t("vxs.settings.local.setup.tools")}</span>
                 <span role="columnheader">{ctx.t("vxs.settings.local.setup.images")}</span>
               </div>
-              <For each={state.added.flatMap((item) => item.server.models)}>
+              <For
+                each={state.added
+                  .flatMap((item) => item.server.models)
+                  .toSorted((a, b) => Number(embeds(a)) - Number(embeds(b)))}
+              >
                 {(model) => {
                   const facts = modelFacts(model)
                   const context = finite(model.context)
@@ -266,7 +274,9 @@ export function LocalSetup(props: {
                       <span role="cell" title={facts.context}>
                         {context ? `${Math.round(context / 1024)}k` : "—"}
                       </span>
-                      <span role="cell">{facts.tools}</span>
+                      <span role="cell">
+                        {embeds(model) ? ctx.t("vxs.settings.local.setup.embeddings") : facts.tools}
+                      </span>
                       <span role="cell">
                         {ctx.t(model.vision ? "vxs.settings.local.setup.yes" : "vxs.settings.local.setup.no")}
                       </span>
@@ -297,7 +307,12 @@ export function LocalSetup(props: {
                       value={state.roles[role.id] ?? ""}
                       disabled={setup.roleKept(role.id)}
                       options={[
-                        { value: "", label: ctx.t("vxs.settings.local.roles.same") },
+                        {
+                          value: "",
+                          label: ctx.t(
+                            role.id === "small" ? "vxs.settings.local.roles.picked" : "vxs.settings.local.roles.same",
+                          ),
+                        },
                         ...setup.models().map((model) => {
                           const server = serverOf(model.key)
                           return {

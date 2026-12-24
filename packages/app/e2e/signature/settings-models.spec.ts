@@ -13,7 +13,7 @@ const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 async function open(
   page: Page,
   input: ModelsOptions & {
-    sidebar?: number
+    width?: number
     on?: boolean
     capabilities?: Record<string, unknown>
     failing?: boolean
@@ -21,14 +21,14 @@ async function open(
 ) {
   const setup = scenario({ ...input, settings: "models" })
   if (input.capabilities) setup.mock.capabilities = input.capabilities
-  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
     on: input.on ?? true,
     storage: {
       ...setup.storage,
       ...modelsSample(settingsSample("general").storage ?? {}),
-      [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+      [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await page.goto(setup.paths.session)
@@ -407,9 +407,9 @@ test("a review.json that could not be read is not said to set nothing", async ({
   await expect(review(page)).toContainText("vector sets none.")
 })
 
-for (const sidebar of [228, 383, 460]) {
-  test(`the page fits beside a ${sidebar} px sidebar`, async ({ page }) => {
-    await open(page, { sidebar })
+for (const width of [1132, 977, 900]) {
+  test(`the page fits in a window of ${width} px`, async ({ page }) => {
+    await open(page, { width })
     await card(page, "Custom provider").click()
     for (const width of [1360, 900]) {
       await page.setViewportSize({ width, height: 860 })

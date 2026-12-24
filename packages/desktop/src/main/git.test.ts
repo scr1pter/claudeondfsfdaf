@@ -8,8 +8,11 @@ import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { commitStaged, GIT_MISSING, gitCommand, gitEnvironment, execGit, stageAll } from "./git"
 import { git, plantCommondir, plantGit, plantInside, plantLinkedBin, repository, temporary } from "./git.fixture"
 
-const local = (enabled: boolean) =>
-  Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
+const local = (enabled: boolean) => {
+  // The person allows git and GitHub: without that no push or pull request starts (local-git.test.ts).
+  const allow = ["github", "git-remote"].map((source) => ({ source, reason: "a test" }))
+  Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true, allow } }) : LocalPolicy.OFF)
+}
 const PATH = process.env.PATH
 const SYSTEM = ["/usr/bin", "/bin"].join(delimiter)
 beforeEach(() => void local(false))

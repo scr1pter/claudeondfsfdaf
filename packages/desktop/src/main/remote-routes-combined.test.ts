@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { createPasskeyApprovals } from "./remote-passkey"
 import {
   createRemoteRoutes,
@@ -45,6 +46,12 @@ function setup(
   const engine = async (request: EngineRequest) => {
     requests.push(request)
     if (request.path === "/project") return { status: 200, body: PROJECTS }
+    if (request.path === "/session" && request.method === "POST") return { status: 200, body: { id: "ses_new" } }
+    if (request.path === "/session/ses_new/mode")
+      return {
+        status: 200,
+        body: { id: "ses_new", metadata: { [PermissionMode.KEY]: { mode: "manual", by: PermissionMode.STARTED } } },
+      }
     return (await answer(request)) ?? { status: 200, body: { ok: true } }
   }
   // As remote-link.ts wires them: the holds read the same engine the routes send to.

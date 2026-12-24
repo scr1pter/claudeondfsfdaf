@@ -77,7 +77,12 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
     finishing: false,
   })
   const t = (key: Key, params?: Record<string, string>) =>
-    language.t(key, { name: Hands.NAME, mention: Hands.MENTION, ...params })
+    language.t(key, {
+      name: Hands.NAME,
+      mention: Hands.MENTION,
+      shortcut: props.controller.stopKey(store.state),
+      ...params,
+    })
   const step = () => store.state.step
   const windows = () => props.controller.platform(store.state) === "windows"
   const blocked = () => props.controller.blocked(store.state)

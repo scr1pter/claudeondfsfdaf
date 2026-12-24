@@ -315,6 +315,7 @@ export const SOURCES: readonly Source[] = [
       "packages/engine/src/cli/vector-account.ts",
       "packages/engine/src/cli/cmd/github.app.ts",
       "packages/desktop/src/main/vector-account.ts",
+      "packages/desktop/src/main/vector-account-runtime.ts",
     ],
   },
   {
@@ -620,6 +621,9 @@ export const SOURCES: readonly Source[] = [
       "packages/engine/src/cli/cmd/review.ts",
       "packages/desktop/src/main/github-pr.ts",
       "packages/desktop/src/main/github-api.ts",
+      "packages/desktop/src/main/github-auth.ts",
+      "packages/desktop/src/main/github-clone.ts",
+      "packages/desktop/src/main/github.ts",
       "packages/core/src/git.ts",
     ],
     note: "GitHub Enterprise on your network can be listed instead",
@@ -632,7 +636,7 @@ export const SOURCES: readonly Source[] = [
     why: "Merge requests on GitLab",
     local: "allow-with-reason",
     where: ["desktop"],
-    callSites: ["packages/desktop/src/main/gitlab.ts"],
+    callSites: ["packages/desktop/src/main/gitlab.ts", "packages/desktop/src/main/gitlab-auth.ts"],
   },
   {
     id: "vector-cloud",
@@ -644,9 +648,10 @@ export const SOURCES: readonly Source[] = [
     where: ["desktop"],
     // The Vector Cloud requests Vector makes itself go through cloudFetch: the providers' APIs, Vector's connection
     // service (sign-ins and their tokens) and a release's own address. Two paths do not: the Vercel CLI that a publish
-    // runs is a program of its own, which Vector Local does not see, and the window that checks a release in a browser
-    // has a session of its own, whose requests Vector Local decides as unlabelled.
+    // runs is a program of its own, which Vector Local does not see, so publish.ts asks once before it starts, and the
+    // window that checks a release in a browser has a session of its own, whose requests are decided as unlabelled.
     callSites: [
+      "packages/desktop/src/main/publish.ts",
       "packages/desktop/src/main/cloud-fetch.ts",
       "packages/desktop/src/main/cloud-vercel-api.ts",
       "packages/desktop/src/main/cloud-supabase-api.ts",
@@ -667,6 +672,7 @@ export const SOURCES: readonly Source[] = [
       "packages/engine/src/review/source.ts",
       "packages/desktop/src/main/vault-github.ts",
       "packages/desktop/src/main/everywhere-git.ts",
+      "packages/desktop/src/main/git.ts",
     ],
     note: "Decided on the remote's host before git starts",
   },

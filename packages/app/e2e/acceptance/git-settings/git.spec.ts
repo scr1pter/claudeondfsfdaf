@@ -3,6 +3,7 @@ import { readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { expect, newProject, newSession, openProject, pickMode, sendPrompt, test, waitForReply } from "../helpers"
+import { signature } from "../../utils/app"
 import { engineJSON, git, openSessionID, toast } from "./support"
 
 // Feature 72: git in a session. The session header's branch chip lists the project's branches, switches to one and
@@ -14,7 +15,19 @@ type FileDiff = { file: string; additions: number; deletions: number; status?: s
 type Branches = { current?: string; branches: { name: string; current: boolean }[] }
 
 function picker(page: Page) {
-  return page.locator("[data-vector-branch-picker]")
+  return page.locator('[data-vector-branch-picker], [data-vxs-part="branch-chip"]')
+}
+
+/** The branches the open picker lists, or the one of that name: radios of a menu, or rows in the new design. */
+function listed(page: Page, name?: string) {
+  const rows = page.getByRole("menuitemradio").or(page.locator('[data-vxs-part="branch-row"]'))
+  return name ? rows.filter({ hasText: new RegExp(`^${name}$`) }) : rows
+}
+
+/** The branch the checkout is on is marked in the open picker. */
+async function expectCurrent(page: Page, name: string, current: boolean) {
+  const mark = (await signature(page)) ? "aria-current" : "aria-checked"
+  await expect(listed(page, name)).toHaveAttribute(mark, `${current}`)
 }
 
 function review(page: Page) {
@@ -49,17 +62,19 @@ test("the branch chip lists the branches, switches to one and creates one; git a
 
   // The list: both branches, main checked.
   await picker(page).click()
-  const search = page.getByRole("textbox", { name: "Branch name" })
+  const search = page
+    .getByRole("textbox", { name: "Branch name" })
+    .or(page.getByRole("combobox", { name: "Switch to or create a branch" }))
   await expect(search).toBeVisible()
   await expect(search).toHaveAttribute("placeholder", "Switch to or create a branch")
-  await expect(page.getByRole("menuitemradio", { name: "main" })).toHaveAttribute("aria-checked", "true")
-  await expect(page.getByRole("menuitemradio", { name: "release-notes" })).toHaveAttribute("aria-checked", "false")
+  await expectCurrent(page, "main", true)
+  await expectCurrent(page, "release-notes", false)
   // Typing filters it.
   await search.fill("release")
-  await expect(page.getByRole("menuitemradio")).toHaveText(["release-notes"])
+  await expect(listed(page)).toHaveText(["release-notes"])
 
   // Switch.
-  await page.getByRole("menuitemradio", { name: "release-notes" }).click()
+  await listed(page, "release-notes").click()
   await expect(toast(page, "Switched to release-notes")).toBeVisible()
   await expect(picker(page)).toHaveAttribute("aria-label", "Branch release-notes. Switch branch")
   expect(await head(project)).toBe("release-notes")
@@ -69,8 +84,11 @@ test("the branch chip lists the branches, switches to one and creates one; git a
   const base = git(project, "rev-parse", "HEAD")
   await picker(page).click()
   await search.fill("acceptance-topic")
-  await expect(page.getByRole("menuitemradio")).toHaveCount(0)
-  const create = page.getByRole("menuitem", { name: /Create branch\s*acceptance-topic/ })
+  await expect(listed(page)).toHaveCount(0)
+  // The new design's button keeps its words, and says what it will create in its note.
+  const create = page
+    .getByRole("menuitem", { name: /Create branch\s*acceptance-topic/ })
+    .or(page.getByTitle("Create acceptance-topic from the current commit and switch to it"))
   await expect(create).toBeVisible()
   await create.click()
   await expect(toast(page, "Created acceptance-topic")).toBeVisible()
@@ -193,8 +211,10 @@ test("a folder without git offers Create Git repository, which makes it a git re
   await expect(picker(page)).toHaveCount(0)
 
   await page.getByRole("button", { name: "Toggle review" }).click()
-  const empty = review(page).locator('[data-slot="session-review-v2-empty-no-git"]')
-  await expect(empty).toContainText("No tracked changes")
+  const empty = review(page)
+    .locator('[data-slot="session-review-v2-empty-no-git"]')
+    .or(page.locator('#review-panel [data-vxs="empty"]').filter({ hasText: "Create a Git repository" }))
+  await expect(empty).toContainText(/No tracked changes|Track, review, and undo changes in this folder/)
   await empty.getByRole("button", { name: "Create Git repository" }).click()
   await expect(empty).toHaveCount(0)
   expect(existsSync(path.join(project, ".git"))).toBe(true)
@@ -217,11 +237,17 @@ test("a folder without git runs its session there, also after Local repository i
   await openProject(page, project)
   await newSession(page)
 
-  // Run session in: the folder is the local one from the start, and choosing it again keeps it.
+  // Run session in: the folder is the local one from the start, and choosing it again keeps it. The new design has the
+  // choice in the menu of the branch. This folder has none, so there is nothing to choose, also after the test above
+  // has made another folder a repository without a commit.
   const menu = page.getByRole("button", { name: "Local", exact: true }).and(page.locator("[aria-haspopup]"))
-  await menu.click()
-  await page.getByRole("menuitem", { name: "Local repository", exact: true }).click()
-  await expect(menu).toBeVisible()
+  const now = await signature(page)
+  if (now) await expect(page.locator('[data-chip="branch"]')).toHaveCount(0)
+  if (!now) {
+    await menu.click()
+    await page.getByRole("menuitem", { name: "Local repository", exact: true }).click()
+    await expect(menu).toBeVisible()
+  }
   await model.text("Working in the folder.")
   await sendPrompt(page, "Work in this folder")
   await waitForReply(page, "Working in the folder.")

@@ -95,7 +95,7 @@ export const settingsGeneral = {
   "vxs.settings.browser.clear": "Clear browsing data…",
   "vxs.settings.browser.clear.confirm": "Confirm clear browsing data",
   "vxs.settings.browser.clear.text":
-    "The cookies, site storage and cache of Vector's browser are removed, so you are signed out of sites there. Pages it has open load again. The browser you use is not touched.",
+    "Clear cookies, saved sign-ins and cached pages from Vector's browser on this computer? You will need to sign in to sites again.",
   "vxs.settings.browser.clear.yes": "Clear",
   "vxs.settings.browser.clear.no": "Cancel",
   "vxs.settings.browser.clear.failed": "Could not clear the browsing data",

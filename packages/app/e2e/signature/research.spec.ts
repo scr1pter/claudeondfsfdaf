@@ -195,6 +195,14 @@ test.describe("the plan", () => {
     expect(sent).toEqual([])
   })
 
+  test("the ring goes round a whole field of the plan, and round nothing inside it", async ({ page }) => {
+    await open(page, { phase: "plan" })
+    const input = page.locator('[data-vxs-research="plan"]').getByRole("textbox", { name: /^Add a site/ })
+    await input.focus()
+    await expect(input).toHaveCSS("outline-style", "none")
+    await expect(input.locator("xpath=..")).toHaveCSS("outline-style", "solid")
+  })
+
   test("Reply to the plan takes the keyboard and sends plain words", async ({ page }) => {
     const sent = await open(page, { phase: "plan" })
     await plan(page).getByRole("button", { name: "Reply to the plan" }).click()
@@ -333,6 +341,18 @@ test.describe("the plan", () => {
     expect(await queued(page)).toHaveLength(20)
   })
 
+  test("a note to the plan stands in the chat, and asks for another look only while the new plan waits", async ({
+    page,
+  }) => {
+    const words = page.getByText("Updated the plan with your note. Check it once more, then start.")
+    await open(page, { phase: "plan", note: 'Skip "arxiv.org"' })
+    await expect(page.locator('[data-vxs-research="reply"] [data-slot="note"]')).toHaveText('Skip "arxiv.org"')
+    await expect(words).toBeVisible()
+    await open(page, { phase: "running", note: 'Skip "arxiv.org"' })
+    await expect(page.locator('[data-vxs-research="reply"]')).toBeVisible()
+    await expect(words).toHaveCount(0)
+  })
+
   test("a closed plan says nothing was searched", async ({ page }) => {
     await open(page, { phase: "plan", answer: "cancel" })
     await expect(page.getByText("Research plan closed. Nothing was searched.")).toBeVisible()
@@ -349,6 +369,14 @@ test.describe("the run", () => {
     await expect(rows.nth(1)).toContainText("Reading github.com · Which limits confuse people most?")
     await expect(rows.nth(3)).toContainText("Searching · What do they ask after buying?")
     await expect(rows.nth(4)).toContainText("Checks the notes when the researchers finish")
+  })
+
+  test("the Sources tab turns while the run works", async ({ page }) => {
+    const chip = page.locator('[data-vxs-part="panel-strip"]').getByRole("tab", { name: "Sources" })
+    await open(page, { phase: "running" })
+    await openSources(page)
+    await expect(chip.locator('[data-vxs-part="pane-badge"]')).toBeVisible()
+    await expect(chip.locator('[data-pane="sources"]')).toBeHidden()
   })
 
   test("Stop researcher ends that researcher only, and its chip stays and says so", async ({ page }) => {
@@ -445,6 +473,8 @@ test.describe("the run", () => {
     await expect(page.locator('[data-vxs-research="row"]').last()).toContainText("Stopped with the run")
     await openSources(page)
     await expect(sources(page).getByRole("heading", { name: "Research run · stopped" })).toBeVisible()
+    // The tab has its globe back.
+    await expect(page.locator('[data-vxs-part="panel-strip"] [data-pane="sources"]')).toBeVisible()
     await expect(sources(page).getByText("9 searches", { exact: true })).toBeVisible()
     await expect(sources(page).getByRole("button", { name: "Stop researcher" })).toHaveCount(0)
   })
@@ -631,9 +661,10 @@ test.describe("the report", () => {
     // A press sooner than 0.4 s after the first is a double click (the test below).
     await page.waitForTimeout(500)
     await card(page).getByRole("button", { name: "Forget" }).click()
-    await expect(artifacts(page).getByText("Nothing to look at yet")).toBeVisible()
-    await expect(tab).toBeVisible()
-    await expect(tab.getByRole("img")).toHaveCount(0)
+    // The pane had nothing but this report, so it closes, as on the board.
+    await expect(page.getByText("You forgot this research. Its report, sources and notes are gone.")).toBeVisible()
+    await expect(page.getByText("Forgot this research", { exact: true })).toBeVisible()
+    await expect(tab).toBeHidden()
     await page.locator('[data-vxs-tool="panels"]').click()
     const row = page.getByRole("menuitemradio", { name: /^Artifacts/ })
     await expect(row).toBeVisible()

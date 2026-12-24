@@ -11,6 +11,7 @@ import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordev
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { useLanguage } from "@/context/language"
 import type { StopScope } from "@/features/background-tasks/stop-helpers"
+import { passToBox } from "./keep-keyboard"
 
 /** What the button at the end does: send, queue behind the running turn, stop the turn, or run a terminal command. */
 export type SendKind = "send" | "queue" | "stop" | "run"
@@ -62,6 +63,10 @@ export function SignatureComposerBox(props: {
   }
   return (
     <DockShellForm
+      ref={(form: HTMLFormElement) => {
+        // The first message opens its session, which has a box of its own: the person goes on in that one.
+        onCleanup(() => form.contains(document.activeElement) && passToBox(document.activeElement ?? undefined))
+      }}
       data-component={props.name}
       data-vxs-composer="box"
       data-layout={props.stacked ? "stacked" : "inline"}
@@ -125,6 +130,11 @@ export function SignatureComposerBox(props: {
             aria-busy={props.send.busy || undefined}
             tabIndex={props.send.tabIndex}
             aria-label={sendLabel()}
+            onClick={(event) => {
+              // By keyboard. The button turns off or into Stop now, so the words have the focus next, and a second
+              // Enter neither sends nor stops. A click that a key made counts no presses.
+              if (event.detail === 0 && event.currentTarget === document.activeElement) passToBox(event.currentTarget)
+            }}
           >
             <Show when={props.send.kind === "stop"}>
               <span data-slot="square" aria-hidden="true" />

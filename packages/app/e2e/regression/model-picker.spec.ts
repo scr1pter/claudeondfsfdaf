@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { modelPicker, modelRow, modelSearch, modelSections, signature } from "../utils/app"
+import { listedModels, modelPicker, modelSearch, modelSections, signature } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 // The model picker as people see it: the composer's list over several providers and the free models (a dialog in the
@@ -164,6 +164,15 @@ async function expectEvenRows(picker: Locator) {
   expect(new Set(heights).size).toBe(1)
   expect(heights[0]).toBeGreaterThanOrEqual(32)
   expect(heights[0]).toBeLessThanOrEqual(36)
+}
+
+/** The new design's rows, headers and buttons: each is one even line of 28px. */
+async function expectEvenLines(lines: Locator) {
+  const heights = await lines.evaluateAll((items) =>
+    items.flatMap((item) => (item instanceof HTMLElement ? [item.offsetHeight] : [])),
+  )
+  expect(heights.length).toBeGreaterThan(0)
+  expect(new Set(heights)).toEqual(new Set([28]))
 }
 
 const top = async (locator: Locator) => (await locator.boundingBox())?.y
@@ -362,10 +371,18 @@ test.describe("the new design", () => {
   test("the composer's picker over several providers, a search and the free models", async ({ page }) => {
     const picker = await openDialog(page)
     const row = (key: string) => picker.locator(`[data-option-key="${key}"]`)
+    const lines = picker.locator('[data-slot="head"], [data-slot="row"], [data-slot="more"], [data-slot="action"]')
+    // One quiet search field on top, focused, with no title bar above it.
     await expect(modelSearch(page)).toBeFocused()
+    expect(await top(modelSearch(page))).toBeLessThan((await top(picker.locator('[data-slot="caption"]').first())) ?? 0)
     await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Current", "Recently used"])
     await expect(row("current:anthropic:claude-opus-5")).toHaveAttribute("aria-pressed", "true")
+    await expect(row("current:anthropic:claude-opus-5").getByText("1M", { exact: true })).toBeVisible()
     await expect(picker.locator('[data-option-key^="recent:"]')).toHaveCount(2)
+    // Each of the three on top has a mark.
+    await expect(
+      picker.locator(':is([data-option-key^="current:"], [data-option-key^="recent:"]) > [data-slot="glyph"] svg'),
+    ).toHaveCount(3)
     await expect(row("recent:vector:poolside/laguna-s-2.1:free")).toContainText("May train on your prompts")
     // Each section says how many models it has, the recent ones included.
     await expect(modelSections(page).locator('[data-slot="name"]')).toHaveText([
@@ -373,8 +390,10 @@ test.describe("the new design", () => {
       "Your API key",
     ])
     await expect(modelSections(page).locator('[data-slot="meta"]')).toHaveText(["3", "10"])
-    for (const text of ["Provided by Vector", "No-training policy", "Your OpenRouter account", "2026"])
+    for (const text of ["New", "Provided by Vector", "No-training policy", "Your OpenRouter account", "2026"])
       await expect(picker).not.toContainText(text)
+    await expect(row("action:connect-provider")).toHaveText("Connect a provider…")
+    await expectEvenLines(lines)
     // The current model stands in its section too, checked in both places.
     await expect(row("anthropic:claude-opus-5")).toHaveAttribute("aria-pressed", "true")
 
@@ -387,7 +406,13 @@ test.describe("the new design", () => {
     await expect(row("vector:qwen/qwen3-coder:free")).toBeVisible()
     expect(await bottom(picker)).toBe(before)
     await expect(modelSearch(page)).toBeFocused()
+    // The count is the rows that open.
+    await expect
+      .poll(async () => (await listedModels(page)).find((item) => item.label === "Free models inside of Vector")?.rows)
+      .toHaveLength(3)
+    await expectEvenLines(lines)
     await expect(row("vector:qwen/qwen3-coder:free").locator('[data-slot="name"]')).toHaveText("Qwen3 Coder")
+    await expect(row("vector:qwen/qwen3-coder:free").getByText("262k", { exact: true })).toBeVisible()
     await expect(row("vector:qwen/qwen3-coder:free")).not.toContainText("May train on your prompts")
     const gemma = row("vector:google/gemma-4-31b-it:free")
     const region = gemma.getByText("US only", { exact: true })
@@ -407,9 +432,17 @@ test.describe("the new design", () => {
     await expect(row("openai:gpt-6-astra")).toBeVisible()
     await expect(modelSections(page)).toHaveCount(0)
     await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Your API key"])
+    await modelSearch(page).fill("")
+    await expect(free).toHaveAttribute("aria-expanded", "true")
 
     // The free copy on the user's own OpenRouter account is named "(free)" to tell it from Vector's, on the chip too.
     await modelSearch(page).fill("qwen3 coder")
+    await expect
+      .poll(() => listedModels(page))
+      .toEqual([
+        { label: "Free models inside of Vector", rows: ["vector:qwen/qwen3-coder:free"] },
+        { label: "Your API key", rows: ["openrouter:qwen/qwen3-coder:free"] },
+      ])
     await expect(row("vector:qwen/qwen3-coder:free")).toHaveAttribute("title", /Provided by Vector/)
     const own = row("openrouter:qwen/qwen3-coder:free")
     await expect(own.locator('[data-slot="name"]')).toHaveText("Qwen3 Coder (free)")
@@ -422,10 +455,58 @@ test.describe("the new design", () => {
     await expect(row("current:openrouter:qwen/qwen3-coder:free").locator('[data-slot="name"]')).toHaveText(
       "Qwen3 Coder (free)",
     )
+    await expect(row("current:openrouter:qwen/qwen3-coder:free")).toHaveAttribute("data-active", "")
+    await page.keyboard.press("Escape")
+    await expect(picker).toHaveCount(0)
     // Vector's copy reads as the plain name. The picker remembers the free models open from before.
+    await chip.click()
     await expect(free).toHaveAttribute("aria-expanded", "true")
     await row("vector:qwen/qwen3-coder:free").click()
     await expect(chip).toHaveText("Qwen3 Coder")
+  })
+
+  test("opening a section moves nothing above it in the list, and the picker keeps to its size and the screen", async ({
+    page,
+  }) => {
+    const picker = await openDialog(page)
+    await picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((item) => item.finished)))
+    // Where each part of the list stands in it, whatever is scrolled, down to the part with the key `last`.
+    const places = (last: string) =>
+      picker.locator('[data-slot="list"]').evaluate((list, last) => {
+        const parts = [...list.querySelectorAll('[data-slot="caption"], [data-option-key]')]
+        const edge = list.getBoundingClientRect().top - list.scrollTop
+        return parts
+          .slice(0, parts.findIndex((part) => part.getAttribute("data-option-key") === last) + 1)
+          .map((part) => `${part.textContent} ${Math.round(part.getBoundingClientRect().top - edge)}`)
+      }, last)
+    const expectOnScreen = async () => {
+      const box = (await picker.boundingBox())!
+      expect(box.height).toBeLessThanOrEqual(520)
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+      expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+    }
+    await expectOnScreen()
+    const free = modelSections(page, "Free models inside of Vector")
+    const above = await places("section:free")
+    // Two captions, three models and the header itself.
+    expect(above).toHaveLength(6)
+    await free.click()
+    await expect(free).toHaveAttribute("aria-expanded", "true")
+    await expect(picker.locator('[data-option-key="vector:google/gemma-4-31b-it:free"]')).toBeVisible()
+    expect(await places("section:free")).toEqual(above)
+    // The list did not scroll away from the header that was pressed.
+    expect(await picker.locator('[data-slot="list"]').evaluate((list) => list.scrollTop)).toBe(0)
+    await expectOnScreen()
+    // The rest of a section, in a list that is longer than the picker by now.
+    const more = await places("more:key")
+    expect(more.length).toBeGreaterThan(above.length)
+    await picker.getByRole("button", { name: "Show 5 more", exact: true }).click()
+    await expect(picker.locator('[data-option-key="openrouter:maker/paid"]')).toBeAttached()
+    const rest = await places("more:key")
+    expect(rest.slice(0, more.length - 1)).toEqual(more.slice(0, -1))
+    await expectOnScreen()
   })
 })
 
@@ -521,22 +602,25 @@ test("an external agent's own models in the popover", async ({ page }, testInfo)
     .getByRole("button", { name: "Claude Code model: Sonnet (latest)", exact: true })
   await expect(chip).toBeVisible()
   await chip.click()
-  const picker = modelPicker(page)
-  await expect(picker).toBeVisible()
   if (await signature(page)) {
-    // The runtime's own list never closes, so its name is a caption, and there is no provider to connect.
-    await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Current", "Claude Code"])
-    await expect(picker.locator('[data-option-key^="current:"]')).toContainText("Sonnet (latest)")
-    await expect(modelSections(page)).toHaveCount(0)
-    await expect(picker.getByText("Connect a provider…")).toHaveCount(0)
-    expect(await contrast(picker.locator('[data-slot="caption"]').last())).toBeGreaterThanOrEqual(4.5)
-    await expect(modelSearch(page)).toBeFocused()
+    // The new design has a small menu here: this agent's own models and nothing else, the one in use checked.
+    const menu = page.getByRole("menu", { name: "This agent’s models", exact: true })
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole("menuitemradio", { checked: true })).toHaveText(["Sonnet (latest)"])
+    // The list never closes, so its name is a caption, and there is no provider to connect.
+    await expect(menu.getByRole("button")).toHaveCount(0)
+    await expect(menu.getByText(/Connect (a )?provider/)).toHaveCount(0)
+    expect(await contrast(menu.getByText("This agent’s models", { exact: true }))).toBeGreaterThanOrEqual(4.5)
+    await expectEvenLines(menu.getByRole("menuitemradio"))
+    await shot(page, menu, testInfo.outputPath("runtime-popover.png"))
+    // Typing goes to the model of that name.
     await page.keyboard.type("opus")
-    await expect(picker.locator('[data-option-key^="current:"]')).toHaveCount(0)
-    await expect(modelRow(page, "Opus (latest), Claude Code")).toHaveAttribute("data-active", "")
+    await expect(menu.getByRole("menuitemradio", { name: "Opus (latest)", exact: true })).toBeFocused()
+    await shot(page, menu, testInfo.outputPath("runtime-popover-search.png"))
     return
   }
-  await expect(page.locator(".vector-model-popover")).toBeVisible()
+  const picker = modelPicker(page)
+  await expect(picker).toBeVisible()
   await expect(picker.locator('[data-model-section="recent"]')).toContainText("Sonnet (latest)")
   // The runtime's own list never closes, so its name is a caption, and there is no provider to connect.
   await expect(picker.locator('[data-model-section="provider"] [data-slot="menu-v2-group-label"]')).toHaveText(

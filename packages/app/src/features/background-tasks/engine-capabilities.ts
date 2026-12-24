@@ -4,8 +4,9 @@ import type { ServerScope } from "@/utils/server-scope"
 
 /*
  * What the connected engine can do, from `GET /experimental/capabilities` (I30). The desktop uses each feature only
- * behind its flag: a missing flag, a non-JSON answer or an HTML page (an engine older than the route, or a web server
- * in front of it) means "unsupported", so a new desktop on an older engine hides what that engine lacks.
+ * behind its flag: a missing flag, a 404, a non-JSON answer or an HTML page (an engine older than the route, or a web
+ * server in front of it) means "unsupported", so a new desktop on an older engine hides what that engine lacks. Any
+ * other failure says nothing about the engine: what it can do is not known until it answers.
  */
 
 export const FLAGS = [
@@ -37,14 +38,20 @@ export const FLAGS = [
 export type EngineFlag = (typeof FLAGS)[number]
 /**
  * The flags, and `answered` when an engine reported them. Without it something else answered (an error status, a web
- * page), so a flag that reads off only means that nothing is known of it.
+ * page), so a flag that reads off only means that nothing is known of it. `failed` when that says nothing about the
+ * engine either: an error status other than 404, or silence.
  */
-export type EngineCapabilities = Readonly<Record<EngineFlag, boolean>> & { readonly answered?: true }
+export type EngineCapabilities = Readonly<Record<EngineFlag, boolean>> & {
+  readonly answered?: true
+  readonly failed?: true
+}
 
 /** Every flag off: what an engine without the route, or one that answered with something else, reads as. */
 export const NO_CAPABILITIES: EngineCapabilities = Object.freeze(
   Object.fromEntries(FLAGS.map((flag) => [flag, false])) as Record<EngineFlag, boolean>,
 )
+
+const FAILED: EngineCapabilities = Object.freeze({ ...NO_CAPABILITIES, failed: true })
 
 /** A flag is on only when the engine sent `true` for it; anything else, or an answer that is not an object, is off. */
 export function parseCapabilities(data: unknown): EngineCapabilities {
@@ -64,7 +71,8 @@ const DEADLINE_MS = 30_000
 
 /**
  * Reads the flags once. Any answer the engine gave (a 404, an error status, HTML, text or JSON that is not an object)
- * is final and reads as every flag off, and so does silence until the deadline: a message waits for the flags. Only a
+ * is final and reads as every flag off, and so does silence until the deadline: a message waits for the flags. An error
+ * status other than 404 and silence are `failed`, so that nobody takes them for an engine without the route. Only a
  * failure with no answer at all (the network) throws, so the query retries it instead of hiding features until the next
  * reconnect.
  */
@@ -77,12 +85,15 @@ export async function readEngineCapabilities(
     .get(undefined, { throwOnError: false, signal: signal ? AbortSignal.any([signal, deadline]) : deadline })
     .catch((error: unknown) => {
       if (deadline.aborted) return undefined
-      if (error instanceof Error && HTML_ANSWER.test(error.message)) return undefined
-      throw error
+      if (!(error instanceof Error) || !HTML_ANSWER.test(error.message)) throw error
+      // A web server in front of the engine answers with a page too when it cannot reach the engine.
+      const status = (error.cause as { status?: number } | undefined)?.status ?? 404
+      return { data: undefined, error, response: { ok: status < 300, status } }
     })
-  if (!result || (!result.response && deadline.aborted)) return NO_CAPABILITIES
+  if (!result || (!result.response && deadline.aborted)) return FAILED
   if (!result.response) throw result.error instanceof Error ? result.error : new Error("Cannot reach the engine")
-  if (!result.response.ok) return NO_CAPABILITIES
+  if (result.response.status === 404) return NO_CAPABILITIES
+  if (!result.response.ok) return FAILED
   const flags = parseCapabilities(result.data)
   return reportsCapabilities(result.data) ? { ...flags, answered: true } : flags
 }
@@ -101,12 +112,16 @@ export function capabilitiesChanged(type: string, reconnect: boolean) {
   return (type === "server.connected" && reconnect) || type === "global.disposed" || type === "server.instance.disposed"
 }
 
+/** How long after a failed read, and the query's own tries, the engine is asked again. */
+const ASK_AGAIN_MS = 10_000
+
 /** The server-sync query: one copy per server, refetched after a reconnect or a settings reload (server-sync.tsx). */
 export const engineCapabilitiesQuery = (scope: ServerScope, client: CapabilitiesClient) =>
   queryOptions<EngineCapabilities>({
     queryKey: [scope, "capabilities"] as const,
     queryFn: ({ signal }) => readEngineCapabilities(client, signal),
     staleTime: Infinity,
+    refetchInterval: (query) => (query.state.status === "error" || query.state.data?.failed ? ASK_AGAIN_MS : false),
     // Most engines run on this computer, so the network being down says nothing about reaching one.
     networkMode: "always",
   })

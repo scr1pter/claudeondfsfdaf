@@ -7,7 +7,7 @@ import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { usageConfig } from "../tools/signature-scenarios/settings-usage"
 import { seedSignature } from "./flag"
 
-type Options = NonNullable<Parameters<typeof scenario>[0]> & { width?: number; sidebar?: number }
+type Options = NonNullable<Parameters<typeof scenario>[0]> & { width?: number }
 
 const root = (page: Page) => page.locator('[data-vxs-settings="root"]')
 const button = (page: Page, name: string) => root(page).getByRole("button", { name, exact: true })
@@ -35,7 +35,7 @@ async function open(page: Page, options: Options) {
     on: true,
     storage: {
       ...setup.storage,
-      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: options.sidebar ?? 383 }),
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await show(page, setup.paths.session)
@@ -459,11 +459,11 @@ test("without them on this server, Vectorscope says who has these settings", asy
   await expect(root(page).getByRole("switch")).toHaveCount(0)
 })
 
-for (const sidebar of [228, 460])
-  test(`the pages fit with the sidebar at ${sidebar} px`, async ({ page }) => {
+for (const width of [1052, 820])
+  test(`the pages fit in a window of ${width} px`, async ({ page }) => {
     for (const options of [{ settings: "usage", usage: "mixed" as const }, { settings: "subagents" }, reviewable]) {
       await page.unrouteAll({ behavior: "ignoreErrors" })
-      await open(page, { ...options, sidebar, width: 1280 })
+      await open(page, { ...options, width })
       // Nothing reaches past the page's column, whether or not anything would scroll to show it.
       const overflow = await root(page).evaluate((node) => {
         const column = node.querySelector('[data-part="column"]')!.getBoundingClientRect()
@@ -476,6 +476,6 @@ for (const sidebar of [228, 460])
         )
       })
       expect(overflow).toEqual([])
-      await page.screenshot({ path: test.info().outputPath(`${options.settings}-${sidebar}.png`) })
+      await page.screenshot({ path: test.info().outputPath(`${options.settings}-${width}.png`) })
     }
   })

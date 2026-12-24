@@ -150,6 +150,10 @@ test("searching the shortcuts keeps the rows that match", async ({ page }) => {
   await content(page).getByRole("searchbox").fill("sidebar")
   await expect(key(page, "sidebar.toggle")).toBeVisible()
   await expect(key(page, "settings.open")).toHaveCount(0)
+  // The name of a group finds all of it.
+  await content(page).getByRole("searchbox").fill("General")
+  await expect(key(page, "sidebar.toggle")).toBeVisible()
+  await expect(key(page, "settings.open")).toBeVisible()
   await content(page).getByRole("searchbox").fill("zzzzqqq")
   await expect(content(page).getByRole("status")).toHaveText("No shortcuts found")
 })

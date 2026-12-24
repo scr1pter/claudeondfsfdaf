@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import { devNull } from "node:os"
 import { basename, delimiter, dirname, join, matchesGlob, relative } from "node:path"
 import { app } from "electron"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
 
@@ -59,7 +60,7 @@ export type PublishTargetId = "vercel"
 export const VERCEL_CLI_VERSION = "59.26.0"
 
 const noNode = () =>
-  `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found outside your project. ${policyNow().enabled ? "While Vector Local is on, Vector does not use the npx in pnpm's folder, because commands can write the Node.js it starts there. " : ""}Install Node.js 18 or later from nodejs.org, then publish again.`
+  `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found outside your repository. ${policyNow().enabled ? "While Vector Local is on, Vector does not use the npx in pnpm's folder, because commands can write the Node.js it starts there. " : ""}Install Node.js 18 or later from nodejs.org, then publish again.`
 
 export type PublishTarget = {
   id: PublishTargetId
@@ -219,6 +220,15 @@ export async function runVercel(input: {
     const ready = combined.slice(0, combined.length - held)
     if (ready) input.onOutput?.(ready)
   }
+  // The CLI is a program of its own that Vector Local does not see, so what it uploads is decided before it starts.
+  policyNow()
+  const asked = Egress.recording()
+    ? Egress.decide({ source: "vector-cloud", url: "https://api.vercel.com/", method: "POST" })
+    : undefined
+  if (asked && asked.decision !== "allow") {
+    const blocked = `Vector Local blocked the Vercel CLI. ${asked.reason}`
+    return { ok: false, code: null, signal: null, log: blocked, blocked }
+  }
   const launch = shimmedCommand(input.command[0], [...input.command.slice(1), ...input.args])
   const result = await runProcess({
     command: launch.command,
@@ -230,7 +240,7 @@ export async function runVercel(input: {
     onOutput: (text) => flush(text, false),
   })
   flush("", true)
-  return { ...result, log: scrub(result.log) }
+  return { ...result, log: scrub(result.log), blocked: undefined }
 }
 
 export async function detectPublishTargets(): Promise<PublishTarget[]> {
@@ -850,6 +860,7 @@ async function deployAndCheck(
       checks: preflight.checks,
     }
   }
+  if (run.blocked) return { ...failure(input, emit, run.blocked, "deploy_failed"), log, checks: preflight.checks }
   const url = extractDeployUrl(run.log)
   if (!url) {
     const classified = classifyCliFailure(run.log, run.code, context.link.projectName)
