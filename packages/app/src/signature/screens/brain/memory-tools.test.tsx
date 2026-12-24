@@ -189,3 +189,16 @@ test("Cancel and Escape wait for a save under way, so a refused one still has it
   button("Cancel").click()
   expect(area()).toBeNull()
 })
+
+test("Escape closes the memory file's editor only while nothing was changed in it", async () => {
+  disk("- Use Bun")
+  open(loaded.tools!.MemoryFile)
+  await settle()
+  button("Edit local memory").click()
+  type("- Use pnpm")
+  press("Escape")
+  expect(area()?.value).toBe("- Use pnpm")
+  type("- Use Bun")
+  press("Escape")
+  expect(area()).toBeNull()
+})

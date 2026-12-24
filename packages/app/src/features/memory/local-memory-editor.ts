@@ -93,6 +93,11 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
     void refresh()
   }
 
+  /** For a key pressed without thinking, such as Escape: closes the text only while nothing in it was changed. */
+  const dismiss = () => {
+    if (draft() === opened()) cancelEdit()
+  }
+
   /** The panel is closing: text the person changed and did not save waits for the next panel. */
   const leave = () => {
     left = editing() && draft() !== opened() ? { draft: draft(), opened: opened() } : undefined
@@ -167,6 +172,7 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
     refresh,
     edit,
     cancelEdit,
+    dismiss,
     leave,
     resume,
     save,

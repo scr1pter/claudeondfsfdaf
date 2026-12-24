@@ -196,7 +196,7 @@ function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor>;
   let root: HTMLDivElement | undefined
   useReturn(() => root)
   return (
-    <div ref={root} data-brain="editor" onKeyDown={(event) => escape(event, props.editor.cancelEdit)}>
+    <div ref={root} data-brain="editor" onKeyDown={(event) => escape(event, props.editor.dismiss)}>
       <textarea
         ref={(element) => onMount(() => props.focus && element.focus())}
         aria-label={t("vxs.brain.file.edit")}
