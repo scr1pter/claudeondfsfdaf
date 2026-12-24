@@ -1633,9 +1633,16 @@ describe("work nobody has looked at yet", () => {
     expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
     await removeParallelWorkspaceRecord(a.id)
     expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
+    // While another member's merge still cleans up, the folder is not one that was kept.
+    const kept = () => listParallelWorkspaces().find((item) => item.id === b.id)?.folderKept
+    expect(kept()).toBe(true)
+    patchRecord(c.id, { cleanupPending: true })
+    expect((await refreshParallelWorkspace(b.id)).folderKept).toBeUndefined()
+    patchRecord(c.id, { cleanupPending: undefined })
+    expect(kept()).toBe(true)
     // Cem is still listed, but a discarded agent has nothing in the folder to come back for.
     const question = await removalQuestion(b.id)
-    expect(question).toContain("big.db")
+    expect(question).toStartWith("1 file in its folder is not the same in the repository, and is deleted too: big.db.")
     expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
     await removeParallelWorkspaceRecord(b.id, { question })
     expect(await exists(a.isolatedPath)).toBe(false)

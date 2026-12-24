@@ -426,10 +426,12 @@ function workspaceBilling(record: ParallelWorkspaceRecord): ParallelWorkspaceRec
   return { ...record, billing: "codium" }
 }
 
-// A run's own members are left out: their folders go with the run.
-function withKeptFolder(record: ParallelWorkspaceRecord): ParallelWorkspaceRecord {
+// A run's own members are left out: their folders are the run's to delete, or named in its summary.
+function withKeptFolder(record: ParallelWorkspaceRecord, records: ParallelWorkspaceRecord[]): ParallelWorkspaceRecord {
   if (record.mergeState !== "merged" || record.cleanupPending || record.swarmRunId || inRepositoryItself(record))
     return record
+  // A merge closes its whole group before it deletes the folder they shared.
+  if (records.some((item) => item.cleanupPending && item.isolatedPath === record.isolatedPath)) return record
   return existsSync(record.isolatedPath) ? { ...record, folderKept: true } : record
 }
 
@@ -1752,7 +1754,7 @@ export async function refreshParallelWorkspace(id: string) {
   if (!record) throw new Error("Parallel workspace was not found.")
   // Merged/discarded workspaces had their isolated checkout cleaned up; a
   // refresh would re-diff a missing directory and wipe the recorded history.
-  if (record.mergeState !== "none") return withKeptFolder(record)
+  if (record.mergeState !== "none") return withKeptFolder(record, readRecords())
   if (!(await stat(record.isolatedPath).catch(() => undefined))) return record
   const { changedFiles, diff } =
     record.isolation === "git-worktree" ? await gitDiff(record) : await fallbackDiff(record)
@@ -1835,15 +1837,14 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
           .catch(() => undefined)
           .then(() => releaseSharedTeamMarker(record)),
     )
-  if (!scope) return next.map(workspaceBilling).map(withKeptFolder)
+  if (!scope) return next.map((record) => withKeptFolder(workspaceBilling(record), next))
   return next
     .filter((record) => {
       if (scope.sourcePath && !inProject(record, scope.sourcePath)) return false
       if ("parentSessionId" in scope && record.parentSessionId !== scope.parentSessionId) return false
       return true
     })
-    .map(workspaceBilling)
-    .map(withKeptFolder)
+    .map((record) => withKeptFolder(workspaceBilling(record), next))
 }
 
 // Cloud actions an agent takes from its isolated workspace belong to the
@@ -4686,7 +4687,10 @@ async function askBeforeRemoving(record: ParallelWorkspaceRecord) {
   return {
     keep: false,
     seen: rest.seen,
-    text: `${files.length === 1 ? "1 file that git ignores is" : `${files.length} files that git ignores are`} deleted too: ${names(files)}. Remove it again to go on.`,
+    // What a merge left behind is no longer told apart from what changed in the repository since.
+    text: merged
+      ? `${files.length === 1 ? "1 file in its folder is not the same in the repository, and is" : `${files.length} files in its folder are not the same in the repository, and are`} deleted too: ${names(files)}. Remove it again to go on.`
+      : `${files.length === 1 ? "1 file that git ignores is" : `${files.length} files that git ignores are`} deleted too: ${names(files)}. Remove it again to go on.`,
   }
 }
 
