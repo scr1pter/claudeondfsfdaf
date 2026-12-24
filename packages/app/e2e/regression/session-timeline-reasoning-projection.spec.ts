@@ -87,8 +87,8 @@ for (const profile of profiles)
       await expect(page.locator(`[data-timeline-part-id="${reasoningID}"]`)).toHaveCount(profile.body ? 1 : 0)
       if (!profile.summaries && profile.reasoning.trim()) {
         const heading = page.getByText("Inspecting stability", { exact: true })
-      if (profile.thinking) await expect(heading).toBeVisible()
-      if (!profile.thinking) await expect(heading).toHaveCount(0)
+        if (profile.thinking) await expect(heading).toBeVisible()
+        if (!profile.thinking) await expect(heading).toHaveCount(0)
       }
       if (profile.other) {
         await expect(
