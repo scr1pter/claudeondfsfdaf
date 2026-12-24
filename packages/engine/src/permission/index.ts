@@ -194,8 +194,11 @@ const layer = Layer.effect(
           sessionID: request.sessionID,
           permission: request.permission,
           // A search reads many files at once: the question names those that need an answer, not the ones a rule allows.
+          // One about a link names the link too, which is the name the person knows.
           patterns:
-            request.permission === "read" && asking.length > 0 ? asking.map((item) => item.pattern) : request.patterns,
+            request.permission === "read" && asking.length > 0 && !PermissionPolicy.readLink(request)
+              ? asking.map((item) => item.pattern)
+              : request.patterns,
           // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer: a window
           // that loads then would show no request of the folder, and the agent would wait for good.
           metadata: JSON.parse(JSON.stringify(request.metadata ?? {})),
