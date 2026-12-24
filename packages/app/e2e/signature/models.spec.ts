@@ -713,10 +713,13 @@ for (const width of [228, 460])
   }) => {
     await open(page, {}, { width: 900, height: 620, sidebar: width })
     const picker = await openPicker(page)
+    // It is placed once its height is known, a frame or two after it appears.
+    await expect.poll(async () => (await picker.boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(0)
     const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
     expect(at.left).toBeGreaterThanOrEqual(0)
     expect(at.right).toBeLessThanOrEqual(900)
     expect(at.top).toBeGreaterThanOrEqual(0)
+    expect(at.bottom).toBeLessThanOrEqual(620)
     // Nothing lies over it: the sidebar stands higher than a menu does.
     const covered = await picker.evaluate((el, x) => !el.contains(document.elementFromPoint(x + 2, 200)), at.left)
     expect(covered).toBe(false)
@@ -875,13 +878,17 @@ test("flag on: picking the agent in use again keeps it and the person's model", 
 test("flag on: an agent added while the picker is open leaves the picker and the model as they are", async ({
   page,
 }) => {
-  const list = [...agents]
-  await open(page, {}, { agents: list })
+  await open(page, {}, { agents })
   await pickSpecialist(page)
   await openAndRead(page)
   await pickHaiku(page)
   await openAndRead(page)
-  list.push({ name: "third", mode: "primary" })
+  await page.route(/\/agent(?:\?|$)/, (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: [...agents, { name: "third", mode: "primary", permission: [], options: {} }],
+    }),
+  )
   const directory = models().mock.directory
   const read = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/agent"))
   const event = { directory, payload: { type: "server.instance.disposed", properties: { directory } } }
