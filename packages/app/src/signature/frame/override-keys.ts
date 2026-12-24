@@ -5,20 +5,41 @@ import { commandKeymap, type CommandOption } from "@/context/command"
 /** `replaces`: today's command that this one stands in for; what the person recorded for that one counts here too. */
 export type OverrideOption = CommandOption & { replaces?: string }
 
-/** `own`: the person's shortcuts by command id. */
+/** What the person recorded for this command, or for the one it stands in for. */
+export const recordedKeys = (option: { id: string; replaces?: string }, own: Readonly<Record<string, string>>) =>
+  own[option.id] ?? (option.replaces ? own[option.replaces] : undefined)
+
+/**
+ * `own`: the person's shortcuts by command id. They go first by the same rule as every other command's (`first` in
+ * commandKeymap). A key they gave to one of today's commands is in no default's hands any more: it is left out here, and
+ * the keydown goes on to that command.
+ */
 export function overrideKeymap(defaults: readonly OverrideOption[], own: Readonly<Record<string, string>> = {}) {
-  const taken = commandKeymap(Object.entries(own).map(([id, keybind]) => ({ id, title: id, keybind })))
-  // Keys the person gave to any command, one of today's included, are no default's any more. Left out here, before
-  // the map is made, because the map keeps the first command of each key.
-  const free = (combo: string) =>
-    [...commandKeymap([{ id: "default", title: "", keybind: combo }]).keys()].every((keys) => !taken.has(keys))
-  return commandKeymap(
-    defaults.map((option) => ({
-      ...option,
-      keybind:
-        own[option.id] ??
-        (option.replaces ? own[option.replaces] : undefined) ??
-        option.keybind?.split(",").filter(free).join(","),
-    })),
+  const recorded = (option: OverrideOption) => recordedKeys(option, own)
+  const todays = new Set<CommandOption>(Object.entries(own).map(([id, keybind]) => ({ id, title: id, keybind })))
+  const keymap = commandKeymap(
+    [...defaults.map((option) => ({ ...option, keybind: recorded(option) ?? option.keybind })), ...todays],
+    (option) => todays.has(option) || recorded(option) !== undefined,
   )
+  return new Map([...keymap].filter(([, option]) => !todays.has(option)))
+}
+
+/**
+ * Whether what has the focus uses this key itself, so that no default may take it: Ctrl with one key belongs to the shell
+ * in a terminal, and the code editor has its own Edit with Vector, indent, move, copy and select. A finished terminal
+ * and a file that is only watched use none of them.
+ */
+export function keyStays(event: KeyboardEvent) {
+  if (!(event.target instanceof Element)) return false
+  if (event.target.closest('[data-component="terminal"]:not([data-read-only])'))
+    return event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
+  if (!event.target.closest(".monaco-editor") || event.target.closest("[data-read-only]")) return false
+  if (event.ctrlKey || event.metaKey) {
+    if (event.altKey) return false
+    if (event.shiftKey) return event.key.toLowerCase() === "l"
+    if (event.key.toLowerCase() === "k") return event.target.closest("[data-inline-edit]") !== null
+    // By what is typed and by place: Dvorak has "[" at the minus key.
+    return ["[", "]"].includes(event.key) || ["BracketLeft", "BracketRight"].includes(event.code)
+  }
+  return event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")
 }

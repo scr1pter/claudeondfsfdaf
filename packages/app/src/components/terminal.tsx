@@ -15,6 +15,8 @@ import { useServerSDK } from "@/context/server-sdk"
 import { terminalFontFamily, useSettings } from "@/context/settings"
 import type { LocalPTY } from "@/context/terminal"
 import { SEND_FAILURE_ID } from "@/features/terminal-failure/terminal-failure-model"
+import { useSignature } from "@/signature/flag"
+import { terminalLook } from "@/signature/screens/session-tools/terminal-look"
 import { disposeIfDisposable, getHoveredLinkText, setOptionIfSupported } from "@/utils/runtime-adapters"
 import { terminalWriter } from "@/utils/terminal-writer"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
@@ -71,6 +73,20 @@ const DEFAULT_TERMINAL_COLORS: Record<"light" | "dark", TerminalColors> = {
 const debugTerminal = (...values: unknown[]) => {
   if (!import.meta.env.DEV) return
   console.debug("[terminal]", ...values)
+}
+
+/** The renderer makes a row exactly as tall as its letters; this gives them room above and below. */
+const setRowHeight = (term: Term, height: number) => {
+  const renderer = term.renderer
+  if (!renderer) return
+  const measure = Reflect.get(renderer, "measureFont")
+  if (typeof measure !== "function") return
+  Reflect.set(renderer, "measureFont", () => {
+    const natural: ReturnType<typeof renderer.getMetrics> = Reflect.apply(measure, renderer, [])
+    const space = Math.max(0, height - natural.height)
+    return { ...natural, height: natural.height + space, baseline: natural.baseline + Math.floor(space / 2) }
+  })
+  renderer.remeasureFont()
 }
 
 const useTerminalUiBindings = (input: {
@@ -286,7 +302,8 @@ export const Terminal = (props: TerminalProps) => {
     }
   }
 
-  const terminalColors = createMemo(getTerminalColors)
+  const signature = useSignature()
+  const terminalColors = createMemo(() => (signature() ? terminalLook.colors : getTerminalColors()))
 
   const scheduleFit = () => {
     if (disposed) return
@@ -391,7 +408,7 @@ export const Terminal = (props: TerminalProps) => {
         cursorStyle: "bar",
         cols: restoreSize?.cols,
         rows: restoreSize?.rows,
-        fontSize: 14,
+        fontSize: signature() ? terminalLook.fontSize : 14,
         fontFamily: terminalFontFamily(settings.appearance.terminalFont()),
         allowTransparency: false,
         convertEol: false,
@@ -438,6 +455,7 @@ export const Terminal = (props: TerminalProps) => {
       serializeAddon = serializer
 
       t.open(container)
+      if (signature()) setRowHeight(t, terminalLook.rowHeight)
       useTerminalUiBindings({
         container,
         term: t,
@@ -734,6 +752,7 @@ export const Terminal = (props: TerminalProps) => {
     <div
       ref={container}
       data-component="terminal"
+      data-read-only={local.readOnly ? "" : undefined}
       data-prevent-autofocus
       tabIndex={-1}
       style={{ "background-color": terminalColors().background }}

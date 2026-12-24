@@ -12,8 +12,11 @@
 import { expect, test, type Page } from "@playwright/test"
 import { PreviewReport } from "@vectordevai/core/preview-report"
 import composer from "../tools/signature-scenarios/composer"
+import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import scenario from "../tools/signature-scenarios/header"
+import searchScenario from "../tools/signature-scenarios/search"
 import { installScenario, NOW, type Scenario, type ScenarioOptions } from "../tools/signature-scenarios/base"
+import { editorBox, openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: ScenarioOptions = {}, setup: Scenario = scenario(options)) {
@@ -301,6 +304,17 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   await expect(page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')).toBeFocused()
 })
 
+test("flag on: a message sent from the code editor while an ask is open waits in the same queue", async ({ page }) => {
+  await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
+  await openEditor(page)
+  const editor = editorBox(page)
+  await editor.fill("While you wait, check the labels too")
+  await editor.press("Enter")
+  await expect(editor).toHaveText("")
+  // The conversation stays beside the code, with its queue.
+  await expect(page.locator('[data-slot="text"]', { hasText: "While you wait, check the labels too" })).toBeVisible()
+})
+
 test("flag on: a message sent while an ask is open waits in the follow-up queue above the box", async ({ page }) => {
   await open(page, {}, composer({ status: "busy", permission: true }))
   const box = page.locator('[data-vxs-composer="box"]')
@@ -346,7 +360,12 @@ test("flag on: an attached picture is a 48 px tile with its name and its own Rem
   })
   const tile = box.locator('[data-slot="tile"]')
   await expect(tile).toHaveCount(1)
-  await expect(tile.getByRole("img", { name: "panel.png" })).toBeVisible()
+  const picture = tile.getByRole("button", { name: "Open panel.png" })
+  await picture.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
   await expect(tile.locator('[data-slot="name"]')).toHaveText("panel.png")
   expect(await tile.evaluate((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height])).toEqual([
     48, 48,
@@ -419,6 +438,58 @@ test("flag on: a failed command and a page's errors are chips that open what wil
   await expect(command).toHaveCount(0)
   await expect(errors).toHaveCount(0)
   await expect(box.locator('[data-slot="tile"]')).toHaveCount(1)
+})
+
+test("flag on: the @ list tells a screen reader which row is active, and that nothing matches", async ({ page }) => {
+  // Its file search answers.
+  await open(page, {}, searchScenario())
+  const editor = page.locator('[data-component="prompt-input"]')
+  await editor.click()
+  await page.keyboard.type("@model")
+  const list = page.getByRole("listbox", { name: "Agents and files" })
+  const selected = list.locator('[role="option"][aria-selected="true"]')
+  await expect(list.getByRole("option")).toHaveCount(3)
+  await expect(selected).toHaveCount(1)
+  const named = async () => (await editor.getAttribute("aria-activedescendant")) ?? ""
+  const first = await named()
+  expect(first).not.toBe("")
+  expect(first).toBe(await selected.getAttribute("id"))
+  await page.keyboard.press("ArrowDown")
+  await expect.poll(named).not.toBe(first)
+  await expect.poll(async () => (await named()) === (await selected.getAttribute("id"))).toBe(true)
+  await page.keyboard.type("zzzz")
+  await expect(list).toContainText("No results")
+  await expect(page.locator('[data-slot="editor"] [role="status"]')).toHaveText("No results")
+  expect(await editor.getAttribute("aria-activedescendant")).toBeNull()
+})
+
+test("flag on: a comment's chip opens its file by keyboard, and Remove stays beside it", async ({ page }) => {
+  const setup = searchScenario()
+  const path = "packages/core/src/review/model-evidence.ts"
+  const selection = { startLine: 12, startChar: 0, endLine: 14, endChar: 0 }
+  const comment = { type: "file", path, selection, comment: "Say when", commentID: "c1", commentOrigin: "file" }
+  // The draft is kept under the address's own form of the folder (context/prompt.tsx, utils/persist.ts).
+  const folder = base64Encode(setup.directory)
+  const store = `vector.workspace.${folder.slice(0, 12)}.${checksum(folder)}.dat`
+  await open(page, {}, {
+    ...setup,
+    storage: {
+      ...setup.storage,
+      [`${store}:session:${setup.sessionID}:prompt`]: JSON.stringify({
+        prompt: [{ type: "text", content: "", start: 0, end: 0 }],
+        cursor: 0,
+        context: { items: [{ key: "c1", ...comment }] },
+      }),
+    },
+  })
+  const chip = page.locator('[data-vxs-composer="box"] [data-slot="chip"]')
+  await expect(chip).toContainText("Say when")
+  await expect(chip).not.toHaveAttribute("data-active")
+  await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+  await chip.getByRole("button", { name: "Remove" }).click()
+  await expect(chip).toHaveCount(0)
 })
 
 test("flag on: Deep research puts its Depth and Sources chips in the box, each a menu", async ({ page }) => {

@@ -2603,6 +2603,7 @@ export type ConfigWithLocks = {
     batch_tool?: boolean
     openTelemetry?: boolean
     primary_tools?: Array<string>
+    browser_check?: boolean
     continue_loop_on_deny?: boolean
     mcp_timeout?: number
     policies?: Array<ConfigV2ExperimentalPolicy>
@@ -2805,6 +2806,7 @@ export type Config = {
     batch_tool?: boolean
     openTelemetry?: boolean
     primary_tools?: Array<string>
+    browser_check?: boolean
     continue_loop_on_deny?: boolean
     mcp_timeout?: number
     policies?: Array<ConfigV2ExperimentalPolicy>

@@ -1293,6 +1293,65 @@ describe("server session", () => {
     expect(ctx.store.data.message.active?.map((message) => message.id)).toEqual(["message"])
     expect(ctx.store.data.session_status["session-0"]).toBeUndefined()
   })
+
+  const archive = (store: ReturnType<typeof createServerSession>, archived = 5) =>
+    store.apply({
+      type: "session.updated",
+      properties: { info: { ...session("child", "root"), time: { created: 1, updated: archived, archived } } },
+    })
+
+  test("an open archived session keeps its messages, older pages and status at every update", async () => {
+    const page = response([{ info: userMessage("message"), parts: [textPart("message")] }], "older")
+    const store = createServerSession(messageClient(page), { retry: retryImmediately })
+    store.pin("child")
+    await store.sync("child")
+    archive(store)
+    expect(store.data.message.child?.map((message) => message.id)).toEqual(["message"])
+    expect(store.data.part.message?.map((part) => part.id)).toEqual(["part"])
+    expect(store.history.more("child")).toBe(true)
+    store.apply({ type: "session.status", properties: { sessionID: "child", status: { type: "busy" } } })
+    // A rename or an agent step, still archived.
+    archive(store)
+    archive(store, 6)
+    expect(store.data.session_working("child")).toBe(true)
+    expect(store.data.message.child?.map((message) => message.id)).toEqual(["message"])
+    expect(store.history.more("child")).toBe(true)
+    // Closed and idle, it is let go like any other.
+    store.apply({ type: "session.status", properties: { sessionID: "child", status: { type: "idle" } } })
+    store.unpin("child")
+    archive(store, 7)
+    expect(store.data.message.child).toBeUndefined()
+    expect(store.history.more("child")).toBe(false)
+  })
+
+  test("an open permission and question survive archive and unarchive", () => {
+    const { store } = setup({})
+    store.remember(session("child", "root"))
+    const ask = { id: "ask", sessionID: "child" }
+    store.apply({ type: "permission.asked", properties: { ...ask, permission: "bash", patterns: [], metadata: {} } })
+    store.apply({ type: "question.asked", properties: { ...ask, questions: [] } })
+    archive(store)
+    store.apply({ type: "session.updated", properties: { info: session("child", "root"), unarchived: true } })
+    expect(store.data.permission.child?.map((item) => item.id)).toEqual(["ask"])
+    expect(store.data.question.child?.map((item) => item.id)).toEqual(["ask"])
+    // Answered, nothing holds it any longer.
+    store.apply({ type: "permission.replied", properties: { sessionID: "child", requestID: "ask" } })
+    store.apply({ type: "question.replied", properties: { sessionID: "child", requestID: "ask" } })
+    archive(store)
+    expect(store.data.permission.child).toBeUndefined()
+    expect(store.data.question.child).toBeUndefined()
+  })
+
+  test("a closed idle session is let go when it is archived", () => {
+    const { store } = setup({})
+    store.remember(session("child", "root"))
+    store.apply({ type: "message.updated", properties: { info: userMessage("message") } })
+    store.apply({ type: "session.status", properties: { sessionID: "child", status: { type: "idle" } } })
+    archive(store)
+    expect(store.data.message.child).toBeUndefined()
+    expect(store.data.session_status.child).toBeUndefined()
+    expect(store.get("child")?.time.archived).toBe(5)
+  })
 })
 
 describe("computer screenshots deleted by desktop main (D23)", () => {

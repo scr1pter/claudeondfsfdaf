@@ -49,6 +49,11 @@ export type State = {
   path: Path
   session: Session[]
   sessionTotal: number
+  /**
+   * Root sessions `sessionTotal` still counts though they were archived while the list held them (event-reducer.ts).
+   * Only the new sidebar takes them off; today's keeps its count.
+   */
+  sessionTotalArchived?: number
   session_status: {
     [sessionID: string]: SessionStatus
   }

@@ -108,7 +108,7 @@ function ContextPreview(props: PreviewPanelProps) {
     return report
   }
 
-  const applyUrl = (next: string, allowExternal = false) => {
+  const applyUrl = (next: string, allowExternal = false, focus = false) => {
     setLoading(true)
     setUrl(next)
     setDraftUrl(next)
@@ -118,7 +118,7 @@ function ContextPreview(props: PreviewPanelProps) {
       // Local convenience only.
     }
     requestAnimationFrame(syncBrowserBounds)
-    void runBrowserCommand({ command: "openUrl", url: next, allowExternal })
+    void runBrowserCommand({ command: "openUrl", url: next, allowExternal, focus })
       .catch(() => undefined)
       .finally(() => setLoading(false))
   }
@@ -285,7 +285,7 @@ function ContextPreview(props: PreviewPanelProps) {
           class="mx-1 flex h-8 min-w-0 flex-1 items-center rounded-[9px] border border-[color:var(--vx-line)] bg-black/25 px-2.5 transition focus-within:border-[rgba(147,116,236,0.5)] focus-within:bg-black/35 focus-within:ring-2 focus-within:ring-[rgba(147,116,236,0.16)]"
           onSubmit={(event) => {
             event.preventDefault()
-            applyUrl(resolveBrowserAddress(draftUrl()), true)
+            applyUrl(resolveBrowserAddress(draftUrl()), true, true)
             event.currentTarget.querySelector("input")?.blur()
           }}
         >

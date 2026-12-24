@@ -32,9 +32,22 @@ const draftOf = (path: string) =>
  * applyPath with the Signature shell on. Home is a new session there and a sent draft is its session, so neither is a
  * page to come back to: the page they led to takes their place, and Back and Forward pass over them. A "/" the window
  * started from stays, since Back to it opens a new session. `drafts` are the drafts that still exist, or undefined
- * while they have not been read.
+ * while they have not been read. `sentTo` is the session of a draft that was sent while another page lay over it: that
+ * session never was on screen, so it takes the draft's place here.
  */
-export function followPath(state: TitlebarHistory, current: string, drafts?: readonly string[]): TitlebarHistory {
+export function followPath(
+  given: TitlebarHistory,
+  current: string,
+  drafts?: readonly string[],
+  sentTo?: (draftID: string) => string | undefined,
+): TitlebarHistory {
+  const session = (path: string) => {
+    const draft = draftOf(path)
+    return draft && drafts && !drafts.includes(draft) ? sentTo?.(draft) : undefined
+  }
+  const state = given.stack.some(session)
+    ? { ...given, stack: given.stack.map((path) => session(path) ?? path) }
+    : given
   const passed = (path: string) => {
     const draft = draftOf(path)
     return path === "/" || (!!draft && !!drafts && !drafts.includes(draft))
@@ -54,8 +67,7 @@ export function followPath(state: TitlebarHistory, current: string, drafts?: rea
     .filter(
       (item, at, list) =>
         item.index === next.index ||
-        (list[at + 1]?.path !== item.path &&
-          !(list[at - 1]?.path === item.path && list[at - 1]?.index === next.index)),
+        (list[at + 1]?.path !== item.path && !(list[at - 1]?.path === item.path && list[at - 1]?.index === next.index)),
     )
   if (next === state && kept.length === state.stack.length) return state
   return {

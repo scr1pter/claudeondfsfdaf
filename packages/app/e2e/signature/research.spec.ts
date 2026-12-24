@@ -12,12 +12,13 @@ import scenario, {
   researcherID,
   type ResearchOptions,
 } from "../tools/signature-scenarios/research"
+import { editorBox, openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 type Sent = { path: string; body: unknown }
 
 async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }, chat?: number, zdr?: ZdrStatus) {
-  const setup = scenario(options)
+  const setup = withReadme(scenario(options))
   const sent: Sent[] = []
   await page.setViewportSize(size)
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
@@ -239,6 +240,22 @@ test.describe("the plan", () => {
     await expect.poll(() => queued(page)).toEqual([long])
     await expect(plan(page)).toBeVisible()
     expect(sent).toEqual([])
+  })
+
+  test("the code editor's message box answers the plan, and queues what the plan cannot carry", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await expect(plan(page)).toBeVisible()
+    await openEditor(page)
+    const editor = editorBox(page)
+    const long = "Cover renewals as well. ".repeat(100).trim()
+    await editor.fill(long)
+    await editor.press("Enter")
+    await expect.poll(() => queued(page)).toEqual([long])
+    await expect(editor).toHaveText("")
+    expect(sent).toEqual([])
+    await editor.fill("Skip the third part")
+    await editor.press("Enter")
+    await expect.poll(() => sent).toEqual(reply("Skip the third part"))
   })
 
   test("a shell command waits in the queue while the plan waits", async ({ page }) => {

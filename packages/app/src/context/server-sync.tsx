@@ -9,6 +9,7 @@ import type {
   ProviderAuthResponse,
 } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
+import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import {
   type Accessor,
@@ -40,6 +41,7 @@ import {
   loadReferencesQuery,
 } from "./global-sync/bootstrap"
 import { createChildStoreManager } from "./global-sync/child-store"
+import { askingHelpers } from "./global-sync/asking-helpers"
 import { applyDirectoryEvent, applyGlobalEvent } from "./global-sync/event-reducer"
 import { estimateRootSessionTotal, loadRootSessionsWithFallback } from "./global-sync/session-load"
 import { trimSessions } from "./global-sync/session-trim"
@@ -280,6 +282,32 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
   })
 
+  // Lists a helper that waits for an answer, also when this window opened after it was started.
+  const looked = new Set<string>()
+  createEffect(() => {
+    const found = askingHelpers(session.data)
+    untrack(() => {
+      found.helpers.forEach((helper) => {
+        looked.add(helper.id)
+        const child = children.children[directoryKey(helper.directory)]
+        if (!child) return
+        const at = Binary.search(child[0].session, helper.id, (item) => item.id)
+        if (at.found) return
+        child[1](
+          "session",
+          produce((draft) => void draft.splice(at.index, 0, helper)),
+        )
+      })
+      // Once each: the server may no longer have it.
+      found.unknown
+        .filter((id) => !looked.has(id))
+        .forEach((id) => {
+          looked.add(id)
+          void session.resolve(id).catch(() => {})
+        })
+    })
+  })
+
   async function loadSessions(directory: string, options?: { limit?: number }) {
     const key = directoryKey(directory)
     const pending = sessionLoads.get(key)
@@ -296,6 +324,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       const next = trimSessions(store.session, {
         limit: retainedLimit,
         permission: session.data.permission,
+        question: session.data.question,
       })
       if (next.length !== store.session.length) {
         setStore("session", reconcile(next, { key: "id" }))
@@ -324,6 +353,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
               const next = trimSessions([...nonArchived, ...childSessions], {
                 limit,
                 permission: session.data.permission,
+                question: session.data.question,
               })
               batch(() => {
                 next.forEach(session.remember)
@@ -335,6 +365,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                     limited: x.limited,
                   }),
                 )
+                setStore("sessionTotalArchived", 0)
                 setStore("session", reconcile(next, { key: "id" }))
               })
               sessionMeta.set(key, { limit })
@@ -411,6 +442,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const key = directoryKey(directory)
     const event = e.details
     const recent = bootingRoot || Date.now() - bootedAt < 1500
+    const updated = event.type === "session.updated" ? event.properties.info.id : undefined
+    // Read before the session store writes the event into the objects the list holds too.
+    const wasActive =
+      !!updated && !!children.children[key]?.[0].session.some((item) => item.id === updated && !item.time.archived)
 
     session.apply(event)
 
@@ -463,6 +498,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       retainedLimit: sessionMeta.get(key)?.limit,
       sessionContent: false,
       permission: session.data.permission,
+      question: session.data.question,
+      wasActive,
       vcsCache: children.vcsCache.get(key),
       loadLsp: () => {
         void queryClient.fetchQuery(queryOptionsApi.lsp(key))
@@ -608,6 +645,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     capabilities: () => capabilitiesQuery.data ?? NO_CAPABILITIES,
     /** Whether the engine has answered for its flags, or failed to for good; until then they all read off. */
     capabilitiesRead: () => !capabilitiesQuery.isPending,
+    /** The same, telling a failed read from an answer, for what must not take a missing answer for "off". */
+    capabilitiesState: () => {
+      if (capabilitiesQuery.isPending || capabilitiesQuery.isFetching) return "unread" as const
+      return capabilitiesQuery.isError ? ("failed" as const) : ("read" as const)
+    },
+    rereadCapabilities: () => capabilitiesQuery.refetch(),
     mcp: {
       add: async (
         directory: string,

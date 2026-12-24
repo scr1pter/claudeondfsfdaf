@@ -98,7 +98,8 @@ export function useEverywhereTab(offered: Accessor<boolean>) {
     })
 }
 
-export const SettingsEverywhereV2: Component<{ offered: boolean }> = (props) => {
+/** Everything the page reads and does; today's page and the Signature one only draw it. */
+export function useEverywhere(props: { offered: boolean }) {
   const platform = usePlatform()
   const sdk = useServerSDK()
   const serverSync = useServerSync()
@@ -294,6 +295,62 @@ export const SettingsEverywhereV2: Component<{ offered: boolean }> = (props) => 
       problem: setProblem,
     }).finally(() => setContinuing(false))
   }
+  return {
+    ours,
+    preferences,
+    view,
+    writable,
+    editable,
+    saving,
+    save,
+    folder,
+    setFolder,
+    pickFolder,
+    problem,
+    line,
+    settings,
+    checks,
+    trustOf,
+    trusting,
+    approve,
+    jobs,
+    readJobs,
+    running,
+    open,
+    continuing,
+    continueJob,
+    page,
+  }
+}
+
+export const SettingsEverywhereV2: Component<{ offered: boolean }> = (props) => {
+  const platform = usePlatform()
+  const {
+    ours,
+    preferences,
+    view,
+    writable,
+    editable,
+    saving,
+    save,
+    folder,
+    setFolder,
+    pickFolder,
+    problem,
+    line,
+    settings,
+    checks,
+    trustOf,
+    trusting,
+    approve,
+    jobs,
+    readJobs,
+    running,
+    open,
+    continuing,
+    continueJob,
+    page,
+  } = useEverywhere(props)
 
   return (
     <div class="settings-v2-content-root">

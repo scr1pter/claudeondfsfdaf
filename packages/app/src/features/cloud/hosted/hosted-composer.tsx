@@ -566,8 +566,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
 // ── "Run on my cloud computer" ─────────────────────────────────────────────────────────────────────────────────────
 
 /** The composer's button: shown only when the cloud computer is listed and in the plan. */
-export function HostedRunButton(props: { computer: HostedComputer; prompt: () => string; class?: string }) {
-  const dialog = useDialog()
+export function HostedRunButton(props: { computer: HostedComputer; onRun(): void; class?: string }) {
   return (
     <Show when={props.computer.shown()}>
       <button
@@ -576,9 +575,7 @@ export function HostedRunButton(props: { computer: HostedComputer; prompt: () =>
         class={`hosted-run-button ${props.class ?? ""}`}
         title={COMPOSER_ACTION}
         aria-label={COMPOSER_ACTION}
-        onClick={() =>
-          dialog.show(() => <DialogRunOnCloudComputer computer={props.computer} prompt={props.prompt()} />)
-        }
+        onClick={() => props.onRun()}
       >
         <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
           <path
@@ -601,6 +598,8 @@ type Mode = "now" | "morning"
 export function DialogRunOnCloudComputer(props: {
   computer: HostedComputer
   prompt: string
+  /** Asked at Start: true, once the person has been told, when nothing may be sent. `again` is Start pressed again. */
+  shut?: (again: () => void) => Promise<boolean>
   /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
   onStarted?: (cut: boolean) => void
 }) {
@@ -635,15 +634,22 @@ export function DialogRunOnCloudComputer(props: {
 
   const title = () => cleanTitle(prompt().split("\n")[0]?.slice(0, LIMITS.title))
   const deliverBy = () => deliverByFromTime(deliverAt(), Date.now())
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
 
   const start = async () => {
-    if (busy()) return
+    if (busy() || closed) return
     setProblem(undefined)
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
     setBusy(true)
     const chat = props.computer.sessionID()
     try {
+      if (await props.shut?.(() => void start())) return
+      // Closed while it was asked: nothing starts.
+      if (closed) return
       if (mode() === "now") {
         const answer = await props.computer.request({
           kind: "start",

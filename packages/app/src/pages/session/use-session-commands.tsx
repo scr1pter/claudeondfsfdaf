@@ -1,4 +1,7 @@
+import { createMediaQuery } from "@solid-primitives/media"
+import { createEffect } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
+import { onCleanup } from "solid-js"
 import { useCommand, type CommandOption } from "@/context/command"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { previewSelectedLines } from "@vectordevai/session-ui/pierre/selection-bridge"
@@ -13,6 +16,7 @@ import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTerminal } from "@/context/terminal"
 import { showToast } from "@/utils/toast"
+import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { extractPromptFromParts } from "@/utils/prompt"
@@ -20,6 +24,7 @@ import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useTabs } from "@/context/tabs"
 import { openDoor } from "@/signature/frame/doors"
+import { registerSessionFiles } from "@/signature/screens/palette/session-files"
 import { requireServerKey } from "@/utils/session-route"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
@@ -56,6 +61,7 @@ const withCategory = (category: string) => {
 
 export const useSessionCommands = (actions: SessionCommandContext) => {
   const command = useCommand()
+  const signature = useSignature()
   const dialog = useDialog()
   const file = useFile()
   const language = useLanguage()
@@ -163,11 +169,39 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     return permission.isAutoAcceptingDirectory(sdk().directory)
   }
   const openFile = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-file"),
-      (x) => dialog.show(() => <x.DialogSelectFile onOpenFile={showAllFiles} />),
-    )
+    openDoor("palette", {}, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-file"),
+        (x) => dialog.show(() => <x.DialogSelectFile onOpenFile={showAllFiles} />),
+      )
+    })
   }
+  // The Signature palette stands in the frame, outside this session: its files come from here.
+  onCleanup(
+    registerSessionFiles({
+      recent: () => {
+        const active = tabState.activeFileTab()
+        const open = tabState.openedTabs().filter((tab) => tab !== active)
+        return [...(active ? [active] : []), ...open].flatMap((tab) => file.pathFromTab(tab) ?? [])
+      },
+      root: async () => {
+        if (!file.tree.state("")?.loaded) await file.tree.list("")
+        return file.tree
+          .children("")
+          .filter((node) => node.type === "file")
+          .map((node) => node.path)
+      },
+      search: (query) => file.searchFiles(query),
+      open: (path) => {
+        const tab = file.tab(path)
+        void tabs().open(tab)
+        void file.load(path)
+        if (!view().reviewPanel.opened()) view().reviewPanel.open()
+        layout.fileTree.setTab("all")
+        tabs().setActive(tab)
+      },
+    }),
+  )
 
   const closeTab = () => {
     const tab = closableTab()
@@ -206,12 +240,22 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     void tabs().open("codespace")
     tabs().setActive("codespace")
     announceWorkspaceMode("editor")
-    if (alreadyOpen) return
+    // Signature's editor fills the window: it needs no notice saying that it opened.
+    if (alreadyOpen || signature()) return
     showToast({
       title: "Vector Codespace opened",
       description: "The synced editor is open. Pick a file in Codespace to inspect or review code.",
     })
   }
+
+  // Each session remembers whether its Editor is open. In the redesign the sidebar's Agent and Editor switch says what
+  // the session on screen shows, also when it was reached by Back or a reload.
+  const wide = createMediaQuery("(min-width: 768px)")
+  createEffect(() => {
+    if (!settings.shell.signature()) return
+    sessionKey()
+    announceWorkspaceMode(wide() && view().reviewPanel.opened() && tabs().active() === "codespace" ? "editor" : "agent")
+  })
 
   const closeCodespace = () => {
     view().reviewPanel.close()
@@ -395,8 +439,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const sessionID = params.id
     if (!sessionID) return
     // null clears the archive time. The updated session goes back into the session list.
-    const updated = await sdk().client.session.update({ sessionID, time: { archived: null } })
-    if (updated.data) sync().session.remember(updated.data)
+    const updated = await sdk()
+      .client.session.update({ sessionID, time: { archived: null } })
+      .catch((error: unknown) => {
+        if (!settings.shell.signature()) throw error
+        showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
+      })
+    if (updated?.data) sync().session.remember(updated.data)
   }
 
   const sessionCmds = () => [

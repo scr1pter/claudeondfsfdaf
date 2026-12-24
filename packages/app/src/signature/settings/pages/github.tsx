@@ -226,7 +226,10 @@ export default function GithubPage() {
           <Setup setup={setup} name={name()} reveal={page.change} />
         </Show>
 
-        <Show when={bindable() && status()}>{(current) => <Activity cwd={repository()} status={current()} />}</Show>
+        {/* As today: whatever the step, a signed-in account keeps Unbind, its runs and the workflow's schedules. */}
+        <Show when={status()?.signedIn && status()?.options?.mode && status()}>
+          {(current) => <Activity cwd={repository()} status={current()} quiet={!bindable()} />}
+        </Show>
 
         <Show when={view().kind === "ready" && status()?.workflow === "current" && status()}>
           {(current) => (
@@ -539,11 +542,16 @@ function proposals(text: string) {
 /** Runs looked through, newest first, for returned proposals when the page opens. */
 const LOOKED = 5
 
-function Activity(props: { cwd?: string; status: AgentsStatus }) {
+function Activity(props: { cwd?: string; status: AgentsStatus; quiet: boolean }) {
   const language = useLanguage()
   const list = useAgentsBindings(props)
   const state = () => list.state
-  const shown = () => !state().retired && props.status.listed.agents && props.status.options?.mode === "codium"
+  // Before the repository is ready the board draws no bindings or runs: they show there only when there are some.
+  const shown = () =>
+    !state().retired &&
+    props.status.listed.agents &&
+    props.status.options?.mode === "codium" &&
+    (!props.quiet || !!state().bindings.length || !!state().runs.length || !!state().error)
   const schedules = () =>
     props.status.options?.mode === "own-key" || (props.status.listed.agents && props.status.listed.scheduled)
       ? (props.status.options?.schedules ?? [])

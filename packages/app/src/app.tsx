@@ -55,7 +55,7 @@ import { usePlatform } from "@/context/platform"
 import { PromptProvider } from "@/context/prompt"
 import { resolveRouteServer, ServerConnection, ServerProvider, serverName, useServer } from "@/context/server"
 import { SettingsProvider, useSettings } from "@/context/settings"
-import { TabsProvider, tabHref, useTabs, type DraftTab } from "@/context/tabs"
+import { TabsProvider, useTabs, type DraftTab } from "@/context/tabs"
 import { SDKProvider, useSDK } from "@/context/sdk"
 import { WslServersProvider } from "@/wsl/context"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -121,6 +121,11 @@ const TargetSessionRoute = () => {
   const global = useGlobal()
   const language = useLanguage()
   const conn = createMemo(() => resolveRouteServer(global.servers.list(), requireServerKey(params.serverKey)))
+  // The key, not the connection: a new password or name for the server leaves the open chat alone.
+  const key = createMemo(() => {
+    const target = conn()
+    return target && ServerConnection.key(target)
+  })
 
   return (
     // Owns the server-identity remount. Session changes must NOT remount this
@@ -128,7 +133,7 @@ const TargetSessionRoute = () => {
     // re-resolves reactively instead); both rely on this key for server changes.
     // A link to a server that is not in the user's list never connects to it; it says so instead.
     <Show
-      when={conn()}
+      when={key()}
       keyed
       fallback={
         <div class="flex h-full items-center justify-center p-6 text-center text-14-regular text-text-weak">
@@ -136,13 +141,11 @@ const TargetSessionRoute = () => {
         </div>
       }
     >
-      {(target) => (
-        <ServerSDKProvider server={() => target}>
-          <ServerSyncProvider server={() => target}>
-            <TargetSessionRouteContent />
-          </ServerSyncProvider>
-        </ServerSDKProvider>
-      )}
+      <ServerSDKProvider server={conn}>
+        <ServerSyncProvider server={conn}>
+          <TargetSessionRouteContent />
+        </ServerSyncProvider>
+      </ServerSDKProvider>
     </Show>
   )
 }
@@ -173,10 +176,7 @@ function DraftRoute() {
   const tabs = useTabs()
   const signature = useSignature()
   // Back to a draft that was sent from a place over it: its session, not Home.
-  const gone = () => {
-    const session = signature() ? tabs.promotedTo(search.draftId) : undefined
-    return session ? tabHref(session) : "/"
-  }
+  const gone = () => (signature() ? tabs.sentTo(search.draftId) : undefined) ?? "/"
   return (
     <Show when={tabs.ready()}>
       <Show
@@ -594,6 +594,7 @@ function NewAppLayout(props: ParentProps) {
       <ServerScopedProviders>
         <NewLayout>{props.children}</NewLayout>
         <LaunchReadyProbe />
+        <ComputerSetupRequests />
       </ServerScopedProviders>
     </SelectedServerProviders>
   )
@@ -635,24 +636,33 @@ function ComputerMotionMirror() {
 }
 
 // A banner button or a notification opens its fix in Vector's own window; a run it belongs to waits for the person.
+// It stands with the layout: a dialog lives under whoever opens it, and the pages of Settings need the router, the
+// commands and the server's contexts.
+// Another server mounts it again: the notice is still on screen, is not said twice, and opens Settings of the new one.
+const setupNotice: { shortcut: boolean; open?: () => void } = { shortcut: false }
 function ComputerSetupRequests() {
   const computer = usePlatform().computer
   if (!computer?.supported) return null
   const dialog = useDialog()
   const language = useLanguage()
-  const openShortcut = () => void openComputerShortcut(dialog)
+  const openShortcut = () => openComputerShortcut(dialog)
+  setupNotice.open = openShortcut
   onCleanup(
-    listenForSetup(computer, {
-      checkInput: () => void openComputerInputCheck(dialog, computer),
-      openShortcut,
-      shortcutTaken: () =>
-        showToast({
-          title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
-          description: language.t("computer.stopShortcut.taken"),
-          persistent: true,
-          actions: [{ label: language.t("computer.action.changeShortcut"), onClick: openShortcut }],
-        }),
-    }),
+    listenForSetup(
+      computer,
+      {
+        checkInput: () => void openComputerInputCheck(dialog, computer),
+        openShortcut,
+        shortcutTaken: () =>
+          showToast({
+            title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
+            description: language.t("computer.stopShortcut.taken"),
+            persistent: true,
+            actions: [{ label: language.t("computer.action.changeShortcut"), onClick: () => setupNotice.open?.() }],
+          }),
+      },
+      setupNotice,
+    ),
   )
   return null
 }
@@ -880,7 +890,6 @@ export function AppInterface(props: {
           <SignatureStores />
           <LaunchSettingsMirror />
           <ComputerMotionMirror />
-          <ComputerSetupRequests />
           <ConnectionGate disableHealthCheck={props.disableHealthCheck}>
             <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
               <Dynamic

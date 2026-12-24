@@ -100,6 +100,24 @@ async function setup() {
 const code = (answer: { body: unknown }) => (answer.body as { error?: { code?: string } }).error?.code
 
 describe("route allowlist", () => {
+  test("a computer-use question reaches the phone without what stands on the screen", async () => {
+    const { ask, pending } = await setup()
+    pending.push({
+      id: "per_2",
+      sessionID: "ses_1",
+      permission: "computer_sensitive",
+      patterns: ["com.apple.Notes:delete"],
+      metadata: { action: "click", targetName: "Delete sk-proj-abcdefghijklmnop1234", target: { appName: "Notes" } },
+    })
+    pending.push({ id: "per_3", sessionID: "ses_1", permission: "bash", patterns: ["ls"], metadata: { command: "ls" } })
+    const answer = await ask({ method: "GET", path: "/permission", directory: "/repo" })
+    expect(answer.body).toEqual([
+      pending[0],
+      { id: "per_2", sessionID: "ses_1", permission: "computer_sensitive", patterns: ["com.apple.Notes:delete"], metadata: {} },
+      pending[2],
+    ])
+  })
+
   test("paired phones can read bounded tasks and explicitly stop helpers, with no extra control fields", async () => {
     const { ask, calls } = await setup()
     expect((await ask({ method: "GET", path: "/experimental/session/ses_1/tasks", directory: "/repo", query: { shells: "true", limit: "100" } })).status).toBe(200)

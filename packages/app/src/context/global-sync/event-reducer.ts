@@ -122,6 +122,9 @@ export function applyDirectoryEvent(input: {
   retainedLimit?: number
   sessionContent?: boolean
   permission?: State["permission"]
+  question?: State["question"]
+  /** For `session.updated`: the list held the session, not archived, before the session store applied this event. */
+  wasActive?: boolean
 }) {
   const event = input.event
   if (input.sessionContent === false && SESSION_CONTENT_EVENTS.has(event.type)) return
@@ -142,7 +145,11 @@ export function applyDirectoryEvent(input: {
       }
       const next = input.store.session.slice()
       next.splice(result.index, 0, info)
-      const trimmed = trimSessions(next, { limit, permission: input.permission ?? input.store.permission })
+      const trimmed = trimSessions(next, {
+        limit,
+        permission: input.permission ?? input.store.permission,
+        question: input.question ?? input.store.question,
+      })
       input.setStore("session", reconcile(trimmed, { key: "id" }))
       cleanupDroppedSessionCaches(input.store, input.setStore, trimmed, input.setSessionTodo)
       if (!info.parentID) input.setStore("sessionTotal", (value) => value + 1)
@@ -163,7 +170,12 @@ export function applyDirectoryEvent(input: {
       }
       if (info.time.archived) {
         // Off the list already when this app archived it: its own request can answer before the event comes.
-        if (result.found && input.store.session[result.index]!.time.archived === info.time.archived) break
+        if (result.found && input.store.session[result.index]!.time.archived === info.time.archived) {
+          // The list and the session store share their session objects, so the list can say archived already when this
+          // is the event that archives the session. The total below has not been told of it then.
+          if (input.wasActive && !info.parentID) input.setStore("sessionTotalArchived", (value) => (value ?? 0) + 1)
+          break
+        }
         if (result.found) {
           input.setStore(
             "session",
@@ -187,7 +199,11 @@ export function applyDirectoryEvent(input: {
       }
       const next = input.store.session.slice()
       next.splice(result.index, 0, info)
-      const trimmed = trimSessions(next, { limit, permission: input.permission ?? input.store.permission })
+      const trimmed = trimSessions(next, {
+        limit,
+        permission: input.permission ?? input.store.permission,
+        question: input.question ?? input.store.question,
+      })
       input.setStore("session", reconcile(trimmed, { key: "id" }))
       cleanupDroppedSessionCaches(input.store, input.setStore, trimmed, input.setSessionTodo)
       break

@@ -139,7 +139,7 @@ const isKnown = (effect: Effect, known: Known) =>
 export type Verdict = { verdict: "works" | "dead" | "unsure"; why: string }
 
 export type WantedControl = {
-  problem: "missing" | "extra" | "different" | "dead" | "unsure"
+  problem: "missing" | "extra" | "different" | "dead" | "focus" | "unsure"
   name: string
   /** Any role when left out. */
   role?: string
@@ -168,6 +168,10 @@ type Probe = {
   siblings(index: number): Key[]
   focus(index: number): boolean
   at(index: number): boolean
+  silent(index: number): boolean
+  mute(index: number): boolean
+  lit(): string
+  nowhere(): boolean
   stop(index: number): boolean
   composite(index: number): { members: number; focused: boolean } | null
   enter(index: number): boolean
@@ -1268,6 +1272,23 @@ export function pageProbe() {
     return { effects, opened, crashed: broke }
   }
 
+  /** The menu or list an element is a member of; a list without a role counts when a field says it steers it. */
+  const groupOf = (element: Element) => {
+    const group = element.parentElement?.closest(COMPOSITE)
+    if (group) return group
+    return ancestors(element).find(
+      (near) =>
+        !!near.id &&
+        all().some(
+          (item) =>
+            (item.localName === "input" || item.localName === "textarea" || item.getAttribute("role") === "combobox") &&
+            [item.getAttribute("aria-controls"), item.getAttribute("aria-owns")].some((ids) =>
+              ids?.split(/\s+/).includes(near.id),
+            ),
+        ),
+    )
+  }
+
   const probe: Probe = {
     collect,
     areas: () => quietAreas,
@@ -1452,12 +1473,35 @@ export function pageProbe() {
       if (now === element) return true
       const pointed = now.getAttribute("aria-activedescendant")
       if (pointed) return element.id === pointed
-      return element.hasAttribute("data-highlighted") && !!layerOf(element) && holds(layerOf(element)!, now)
+      const layer = layerOf(element)
+      if (!element.hasAttribute("data-highlighted") || !layer) return false
+      return holds(layer, now) || (!!layer.id && !!now.getAttribute("aria-controls")?.split(/\s+/).includes(layer.id))
+    },
+    // Lit for the eye, while the focus stays in a field that does not say so: a screen reader hears nothing.
+    silent: (index) => {
+      const now = active()
+      const field =
+        now instanceof HTMLInputElement ||
+        now instanceof HTMLTextAreaElement ||
+        (now instanceof HTMLElement && now.isContentEditable)
+      return field && now !== items[index]!.element && !now.getAttribute("aria-activedescendant")
+    },
+    // The field itself, while it leads a list.
+    mute: (index) => active() === items[index]!.element && !active()!.getAttribute("aria-activedescendant"),
+    lit: () =>
+      all()
+        .filter(
+          (element) => element.matches("[data-active]:not([data-active=false]),[data-highlighted]") && drawn(element),
+        )
+        .map(pathOf)
+        .join("\n"),
+    nowhere: () => {
+      const now = active()
+      return !now || now === document.body || now === document.documentElement || !now.checkVisibility()
     },
     stop: (index) => (items[index]!.element as HTMLElement).tabIndex >= 0,
     composite: (index) => {
-      const element = items[index]!.element
-      const group = element.parentElement?.closest(COMPOSITE)
+      const group = groupOf(items[index]!.element)
       if (!group) return null
       const now = active()
       const owner = now && (now.getAttribute("aria-controls") ?? now.getAttribute("aria-owns"))
@@ -1468,7 +1512,7 @@ export function pageProbe() {
       }
     },
     enter: (index) => {
-      const group = items[index]!.element.parentElement?.closest(COMPOSITE)
+      const group = groupOf(items[index]!.element)
       const stop =
         group &&
         [group, ...Array.from(group.querySelectorAll("*"))].find(
@@ -2002,7 +2046,15 @@ async function list(stage: Stage, region: Rect): Promise<Listing> {
 type How = "mouse" | "keyboard"
 type Use = { control: Listed; how: How; key?: string; decoy?: boolean; patience?: number; known: Known }
 type Outcome =
-  | { effects: Effect[]; opened: Control[]; errors: string[]; crashed: boolean; layerOutside: boolean; siblings: Key[] }
+  | {
+      effects: Effect[]
+      opened: Control[]
+      errors: string[]
+      crashed: boolean
+      layerOutside: boolean
+      siblings: Key[]
+      focus?: string
+    }
   | { blocked: string; sure: boolean }
 
 const requestText = (method: string, address: string) => {
@@ -2387,13 +2439,42 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
         ),
       )
     }
+    /** Whether the keyboard still has a place after the use. */
+    const place = async (run: Awaited<ReturnType<typeof record>>, silent: boolean) => {
+      if ("blocked" in outcome || run.crashed) return
+      // A page that was loaded anew starts on nothing, as every page does.
+      if (run.effects.some((item) => item.kind === "route" && item.text.startsWith("loads "))) return
+      const nowhere = () => page.evaluate(() => window.__controls!.nowhere()).catch(() => false)
+      // A closing menu can hold the focus while it fades, and hand it back after that.
+      const adrift = (await nowhere()) && (await page.waitForTimeout(500).then(nowhere))
+      const said = [
+        silent &&
+          "the arrow keys light a row, but the field that keeps the focus does not say so (aria-activedescendant)",
+        adrift && "after its key was pressed the focus is on nothing, so the next Tab starts at the top of the window",
+      ].filter((item) => !!item)
+      if (said.length) outcome = { ...outcome, focus: said.join("; ") }
+    }
     const way = await reach(page, index, control.role)
     if (!way.reached)
       return void (outcome = {
         blocked: "the keyboard cannot get to it: neither Tab nor the arrow keys land on it",
         sure: true,
       })
-    if (way.chose) return done(way.chose)
+    if (way.chose) {
+      done(way.chose)
+      return input.decoy ? undefined : place(way.chose, false)
+    }
+    // A search field can lead a list and keep the focus: Space then types into the field and says nothing of the row.
+    const leads = await page.evaluate(() => {
+      const now = document.activeElement
+      return (
+        now instanceof HTMLTextAreaElement ||
+        (now instanceof HTMLInputElement && /^(text|search|email|url|tel|password|number)$/.test(now.type)) ||
+        (now instanceof HTMLElement && now.isContentEditable)
+      )
+    })
+    if (leads && !typed && input.key === "Space")
+      return void (outcome = { blocked: "Space only types into the field that leads its list", sure: true })
     if (input.decoy) {
       await page.evaluate((input) => window.__controls!.decoy(input), index)
       await page.evaluate((input) => window.__controls!.focus(input), index)
@@ -2404,15 +2485,23 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       index,
     )
     await rest(async () => {})
-    done(
-      await record(
-        page,
-        index,
-        () => (typed ? type() : page.keyboard.press(input.key ?? "Enter")),
-        patience,
-        input.known,
-      ),
+    const silent = await page.evaluate((input) => window.__controls!.silent(input), index)
+    const run = await record(
+      page,
+      index,
+      () => (typed ? type() : page.keyboard.press(input.key ?? "Enter")),
+      patience,
+      input.known,
     )
+    done(run)
+    if (input.decoy) return
+    // A list under a field that marks a row for the eye alone.
+    const lit = () => page.evaluate(() => window.__controls!.lit()).catch(() => "")
+    const was = typed ? await lit() : ""
+    if (typed) await page.keyboard.press("ArrowDown")
+    if (typed) await page.waitForTimeout(100)
+    const rows = typed && (await lit()) !== was
+    await place(run, silent || (rows && (await page.evaluate((input) => window.__controls!.mute(input), index))))
   })
   return outcome
 }
@@ -2427,7 +2516,7 @@ export function keysFor(role: string): string[] {
   return ["Enter", "Space"]
 }
 
-export type Result = Verdict & { control: Listed; how: How; effects: string[]; from?: string }
+export type Result = Verdict & { control: Listed; how: How; effects: string[]; from?: string; focus?: string }
 export type Problem = {
   problem: WantedControl["problem"]
   control: Control
@@ -2475,7 +2564,10 @@ export type CheckInput = {
   /** Only the controls whose name contains one of these; the lists are not compared then. */
   names?: string[]
   listOnly?: boolean
-  progress?: (text: string) => void
+  /** Controls used before, in another state or on another board, and where. They are listed, not used again. */
+  before?: Map<string, string>
+  /** Called after every use. */
+  progress?: (done: number, all: number) => void
 }
 
 const LONG_LIST = 40
@@ -2542,6 +2634,18 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   if (!app.controls.length && !board?.controls.length)
     throw nothing("no control in this region, on the board or in the app")
   if (input.names?.length && !chosen.length) throw nothing(`no control with ${input.names.join(" or ")} in its name`)
+  // The same control: its role, name and state, what it is in the code, and what brought it up.
+  const sameAs = (item: { control: Listed; from?: string }) =>
+    [
+      item.control.role,
+      item.control.name,
+      item.control.kind,
+      item.control.path.replace(/:\d+/g, ""),
+      item.control.chosen,
+      item.from ?? "",
+    ].join("|")
+  if (input.listOnly && input.before)
+    for (const control of chosen) if (!control.disabled) input.before.set(sameAs({ control }), input.id)
   if (!input.listOnly) {
     const [quiet, anywhere] = await Promise.all([quietRun(input.app), inertRun(input.app)])
     const closing = new Map<string, Promise<Effect[]>>()
@@ -2554,8 +2658,19 @@ export async function checkControls(input: CheckInput): Promise<Report> {
     const followed = new Map<string, string[]>()
     const surroundings = new Map<string, Promise<boolean>>()
     const progress = { done: 0, all: 0 }
+    const screens: string[] = []
     const deeper = new Map<string, { control: Control; count: number }[]>()
-    let wave = chosen.map((control) => ({ control, from: undefined as string | undefined }))
+    const again = new Map<string, number>()
+    const first = <T extends { control: Listed; from?: string }>(list: T[]) =>
+      input.before
+        ? list.filter((item) => {
+            const place = input.before!.get(sameAs(item))
+            if (place === undefined || place === input.id || item.control.disabled) return true
+            again.set(place, (again.get(place) ?? 0) + 1)
+            return false
+          })
+        : list
+    let wave = first(chosen.map((control) => ({ control, from: undefined as string | undefined })))
     for (let depth = 0; wave.length; depth++) {
       const tasks = wave
         .filter((item) => !item.control.disabled)
@@ -2572,10 +2687,13 @@ export async function checkControls(input: CheckInput): Promise<Report> {
             surroundings,
           )),
         }
-        if (++progress.done % 20 === 0) input.progress?.(`${progress.done} of ${progress.all} uses`)
+        input.progress?.(++progress.done, progress.all)
         return result
       })
       const next: typeof wave = []
+      if (input.before)
+        for (const item of wave)
+          if (!item.control.disabled && !input.before.has(sameAs(item))) input.before.set(sameAs(item), input.id)
       for (const item of done) {
         results.push({
           control: item.control,
@@ -2584,9 +2702,14 @@ export async function checkControls(input: CheckInput): Promise<Report> {
           why: item.why,
           effects: item.effects,
           from: item.from,
+          focus: item.focus,
         })
         if (item.how !== "mouse" || !item.opened.length) continue
         const opener = label(item.control)
+        if (item.moved) {
+          screens.push(opener)
+          continue
+        }
         const names = [
           item.control.kind || item.control.path,
           ...item.opened.map((control) => `${control.role}|${control.name}`).sort(),
@@ -2598,8 +2721,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
         }
         if (item.opened.length > LONG_LIST) {
           const text = `it brings up ${item.opened.length} controls, a screen of its own: check that screen's own board`
-          if (item.moved) notes.push(`${opener}: ${text}.`)
-          else problems.push({ problem: "unsure", control: item.control, why: text })
+          problems.push({ problem: "unsure", control: item.control, why: text })
           continue
         }
         // Twenty equal rows have twenty equal menus. One is used; a second one too when its button has another name.
@@ -2635,8 +2757,13 @@ export async function checkControls(input: CheckInput): Promise<Report> {
             `${opener} brings up ${fresh.length} controls that this board state does not draw: used, not compared.`,
           )
       }
-      wave = next
+      wave = first(next)
     }
+    for (const [place, count] of again) notes.push(`${count} controls were used in ${place}: not again here.`)
+    if (screens.length)
+      notes.push(
+        `${screens.length} controls go to another address. The screens there were not followed, check them on their own boards: ${screens.join(", ")}`,
+      )
     for (const [from, list] of deeper)
       problems.push({
         problem: "unsure",
@@ -2688,6 +2815,14 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       if (same) problems.push({ problem: verdict, control, how: "mouse and keyboard", why: bad[0]!.why + where })
       else for (const item of bad) problems.push({ problem: verdict, control, how: item.how, why: item.why + where })
     }
+  for (const item of results)
+    if (item.focus)
+      problems.push({
+        problem: "focus",
+        control: item.control,
+        how: "keyboard",
+        why: item.focus + (item.from ? ` (in what ${item.from} opens)` : ""),
+      })
   const wanted = input.wanted ?? []
   const used = new Set<WantedControl>()
   for (const problem of problems) {
@@ -2807,7 +2942,7 @@ async function settle(
   how: How,
   known: Known,
   surroundings: Map<string, Promise<boolean>>,
-): Promise<Verdict & { effects: string[]; opened: Control[]; moved: boolean; steps: Step[] }> {
+): Promise<Verdict & { effects: string[]; opened: Control[]; moved: boolean; steps: Step[]; focus?: string }> {
   const attempt = async (steps: Step[], key: string | undefined, patience?: number) => {
     const target = { ...control, steps }
     const outcome = await use(stage, { control: target, how, key, patience, known }).catch(
@@ -2866,6 +3001,7 @@ async function settle(
     moved: !("blocked" in run.outcome) && run.outcome.effects.some((item) => item.kind === "route"),
     opened: "blocked" in run.outcome || run.verdict.verdict !== "works" ? [] : run.outcome.opened,
     steps,
+    focus: "blocked" in run.outcome ? undefined : run.outcome.focus,
   })
   const steps: Step[] = control.layer ? control.steps : [...control.steps, { do: "escape", key: keyOf(control) }]
   const keys = how === "keyboard" ? keysFor(control.role) : [undefined]
@@ -2924,7 +3060,7 @@ export function printReport(report: Report, all = false) {
     const place = rect.width ? ` at ${Math.round(rect.x)},${Math.round(rect.y)}` : ""
     return `${label(problem.control)}${place}${problem.how ? `, ${problem.how}` : ""}: ${problem.why}`
   }
-  for (const kind of ["missing", "extra", "different", "dead", "unsure"] as const)
+  for (const kind of ["missing", "extra", "different", "dead", "focus", "unsure"] as const)
     for (const problem of report.problems.filter((item) => item.problem === kind && !item.wanted))
       lines.push(`  ${kind === "unsure" ? "NOT JUDGED" : kind.toUpperCase()}  ${row(problem)}`)
   const wanted = report.problems.filter((item) => item.wanted)
@@ -2947,6 +3083,36 @@ export function printReport(report: Report, all = false) {
       `  Used ${report.results.length / 2} controls: by mouse ${count("works", "mouse")} work, ${count("dead", "mouse")} dead, ${count("unsure", "mouse")} not judged; by keyboard ${count("works", "keyboard")} work, ${count("dead", "keyboard")} dead, ${count("unsure", "keyboard")} not judged. ${report.disabled} disabled, not used.`,
     )
   return lines.join("\n")
+}
+
+/** The wanted differences of a board, from its states file. */
+export async function wantedControls(board: string) {
+  const wanted = ((await import(`./signature-states/${board}.ts`)) as { controls?: WantedControl[] }).controls ?? []
+  const silent = wanted.find((item) => !item.reason?.trim())
+  if (silent) throw new Error(`the wanted difference "${silent.name}" in signature-states/${board}.ts has no reason`)
+  return wanted
+}
+
+/** A state on both sides, drawn as signature-run.ts draws it. */
+export async function boardStages(browser: Browser, board: string, state: State, baseURL: string, out: string) {
+  // Loaded here: it needs Bun, and the Chrome tests of this file run in Node.
+  const { shootBoards } = await import("./board-shot")
+  const request = {
+    board,
+    out: join(out, "board.png"),
+    props: state.props,
+    clip: "window" as const,
+    masks: state.masks,
+    // Some boards let their message box fall below the window (see board-shot.ts).
+    dock: true,
+  }
+  // The app gets the sidebar width the board drew on this machine, as in signature-run.ts.
+  const [shot] = await shootBoards(
+    [request],
+    handing(browser, async () => {}),
+  )
+  const drawn: Stage = { open: async (visit) => void (await shootBoards([request], handing(browser, visit))) }
+  return { board: drawn, app: appStage(browser, withSidebarWidth(state, shot!.sidebar), baseURL) }
 }
 
 async function main(argv: string[]) {
@@ -2979,7 +3145,7 @@ async function main(argv: string[]) {
     depth: Number(values("--depth")[0] ?? 1),
     names: values("--name"),
     listOnly: argv.includes("--list"),
-    progress: (text: string) => console.error(text),
+    progress: (done: number, all: number) => done % 20 === 0 && console.error(`${done} of ${all} uses`),
   }
   if (!Number.isInteger(options.jobs) || options.jobs < 1 || !Number.isInteger(options.depth) || options.depth < 0)
     throw new Error("--jobs and --depth take whole numbers")
@@ -3003,7 +3169,6 @@ async function main(argv: string[]) {
         }),
       )
     } else {
-      const { shootBoards } = await import("./board-shot")
       const baseURL = values("--url")[0] ?? DEFAULT_URL
       const alive = await fetch(baseURL).then(
         (response) => response.ok,
@@ -3011,9 +3176,7 @@ async function main(argv: string[]) {
       )
       if (!alive) throw new Error(`no dev server at ${baseURL} (HOW-TO.md, "Prove it", has the command)`)
       const def = await loadBoardStates(name!)
-      const wanted = ((await import(`./signature-states/${name}.ts`)) as { controls?: WantedControl[] }).controls ?? []
-      const silent = wanted.find((item) => !item.reason?.trim())
-      if (silent) throw new Error(`the wanted difference "${silent.name}" in signature-states/${name}.ts has no reason`)
+      const wanted = await wantedControls(name!)
       const asked = values("--state")
       const states = asked.includes("all")
         ? expandStates(def)
@@ -3021,26 +3184,11 @@ async function main(argv: string[]) {
           ? asked.map((text) => stateFor(def, parseStateId(text.includes(":") ? text : `${name}:${text}`).props))
           : [stateFor(def)]
       for (const state of states) {
-        const request = {
-          board: name!,
-          out: join(out, "board.png"),
-          props: state.props,
-          clip: "window" as const,
-          masks: state.masks,
-          dock: true,
-        }
-        // Docked: some boards let their message box fall below the window (see board-shot.ts).
-        // The app gets the sidebar width the board drew on this machine, as in signature-run.ts.
-        const [shot] = await shootBoards(
-          [request],
-          handing(browser, async () => {}),
-        )
-        const board: Stage = { open: async (visit) => void (await shootBoards([request], handing(browser, visit))) }
+        const stages = await boardStages(browser, name!, state, baseURL, out)
         add(
           await checkControls({
             id: state.id,
-            board,
-            app: appStage(browser, withSidebarWidth(state, shot!.sidebar), baseURL),
+            ...stages,
             region: region(state.viewport),
             wanted,
             ...options,

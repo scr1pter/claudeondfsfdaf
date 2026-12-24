@@ -1,0 +1,18 @@
+/* Settings › Vectorscope (U42B). */
+html[data-shell="signature"] [data-vxs-review] [data-part="unavailable"] {
+  padding-top: 24px;
+}
+
+html[data-shell="signature"] [data-vxs-review] [data-part="state"]:not(:empty) {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-review] [data-part="error"] {
+  margin: 0 0 8px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-review] button[data-vxs-settings="select"] {
+  max-width: 280px;
+}

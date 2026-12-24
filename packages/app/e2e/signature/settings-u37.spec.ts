@@ -3,10 +3,11 @@
 // Needs a development server (the board's sample data).
 // Run: bunx playwright test e2e/signature/settings-u37.spec.ts
 import { expect, test, type Page } from "@playwright/test"
+import accountScenario from "../tools/signature-scenarios/account"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/settings-general"
 import { settingsSample } from "../tools/signature-scenarios/settings"
-import { signatureStorage } from "./flag"
+import { seedSignature, signatureStorage } from "./flag"
 
 type Json = Record<string, unknown>
 
@@ -158,16 +159,12 @@ test("General: Restore default settings works by keyboard and by mouse", async (
   const restore = page.getByRole("button", { name: "Restore default settings" })
   await mousePick(page, "Follow-up behavior", "Queue")
   const confirm = page.getByRole("group", { name: "Confirm restore" })
-  await restore.focus()
-  await page.keyboard.press("Enter")
-  await confirm.getByRole("button", { name: "Cancel" }).focus()
-  await page.keyboard.press("Enter")
+  await restore.press("Enter")
+  await confirm.getByRole("button", { name: "Cancel" }).press("Enter")
   await expect(confirm).toHaveCount(0)
   await expect(select(page, "Follow-up behavior")).toContainText("Queue")
-  await restore.focus()
-  await page.keyboard.press("Enter")
-  await confirm.getByRole("button", { name: "Restore", exact: true }).focus()
-  await page.keyboard.press("Enter")
+  await restore.press("Enter")
+  await confirm.getByRole("button", { name: "Restore", exact: true }).press("Enter")
   await expect(select(page, "Follow-up behavior")).toContainText("Steer")
   await mousePick(page, "Follow-up behavior", "Queue")
   // Crash diagnostics are kept outside the settings store and go back to off with the rest.
@@ -211,7 +208,7 @@ test("Providers: disconnect removes the saved key, and every Connect opens today
   await expect(page.getByText("Removed your saved", { exact: false })).toBeVisible()
 })
 
-test("Appearance: Frame and Translucent sidebar change the window and survive a reload", async ({ page }) => {
+test("Appearance: every row changes the window and survive a reload", async ({ page }) => {
   const app = await open(page, "appearance")
   const root = page.locator("html")
   const frame = (name: string) => page.getByRole("button", { name, exact: true })
@@ -233,6 +230,29 @@ test("Appearance: Frame and Translucent sidebar change the window and survive a 
   await toggle(page, "Translucent sidebar").focus()
   await page.keyboard.press("Space")
   await expect(root).not.toHaveAttribute("data-vxs-glass", "off")
+
+  const density = (name: string) => page.getByRole("button", { name, exact: true })
+  await density("Compact").click()
+  await expect(density("Compact")).toHaveAttribute("aria-pressed", "true")
+  await mousePick(page, "When the sidebar is hidden", "Show a slim rail")
+  await app.reload()
+  await expect(density("Compact")).toHaveAttribute("aria-pressed", "true")
+  await expect(select(page, "When the sidebar is hidden")).toContainText("Show a slim rail")
+  await density("Comfortable").focus()
+  await page.keyboard.press("Enter")
+  await expect(density("Comfortable")).toHaveAttribute("aria-pressed", "true")
+  await keyboardPick(page, "When the sidebar is hidden", "Hide completely")
+
+  const tabs = toggle(page, "Show open sessions as tabs")
+  const strip = page.getByRole("navigation", { name: "Open sessions" })
+  await expect(strip).toHaveCount(0)
+  await tabs.press("Space")
+  await expect(strip.getByRole("button", { name: /^Close / })).not.toHaveCount(0)
+  await app.reload()
+  await expect(tabs).toBeChecked()
+  await expect(strip).toBeVisible()
+  await tabs.locator("xpath=..").click()
+  await expect(strip).toHaveCount(0)
 })
 
 test("Browser: each choice is a permission rule that survives a reload", async ({ page }) => {
@@ -326,10 +346,111 @@ test("Browser: the profile rows ask before clearing, and links open where chosen
   // open in the desktop app, goes to the default browser.
   expect(await clickTranscriptLink(page, false)).toEqual([])
   expect(await clickTranscriptLink(page, false, "web-results-link")).toEqual(["default browser"])
-  expect(await clickTranscriptLink(page, true)).toEqual(["https://docs.example.com/page"])
+  // Ctrl picks Vector for one click, so the click is taken. Settings covers the session here and there is no side panel
+  // to show the page in, so it opens elsewhere and never behind the user's back (browser.spec.ts has it with a panel).
+  expect(await clickTranscriptLink(page, true)).toEqual(["default browser"])
   await mousePick(page, "Open external links in", "Vector")
   await app.reload()
   await expect(select(page, "Open external links in")).toContainText("Vector")
-  expect(await clickTranscriptLink(page, false)).toEqual(["https://docs.example.com/page"])
+  // Now a plain click is taken too, which was left alone above.
+  expect(await clickTranscriptLink(page, false)).toEqual(["default browser"])
   await keyboardPick(page, "Open external links in", "Your default browser")
+
+  const check = toggle(page, "Check changes in the browser after each edit")
+  await expect(check).not.toBeChecked()
+  await check.press("Space")
+  await expect.poll(() => app.engine.patches.at(-1)).toEqual({ experimental: { browser_check: true } })
+  await app.reload()
+  await expect(check).toBeChecked()
+  await check.locator("xpath=..").click()
+  await expect.poll(() => app.engine.patches.at(-1)).toEqual({ experimental: { browser_check: false } })
+})
+
+test("Browser: the repository's dev server is listed, and only one Vector started offers Stop", async ({ page }) => {
+  await open(page, "browser")
+  const servers = page.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("localhost:4321 · pnpm dev")
+  await expect(servers).toContainText("Running")
+  // The sample stands in for a server Vector started; after Stop the row is no longer Vector's to stop.
+  const stop = servers.getByRole("button", { name: "Stop vectordev.ai web" })
+  await stop.focus()
+  await page.keyboard.press("Enter")
+  await expect(stop).toHaveCount(0)
+})
+
+/** Settings › Account with the organizations this account belongs to; what the app asks to switch to is kept. */
+async function account(
+  page: Page,
+  orgs: { orgID: string; orgName: string; accountID: string; active: boolean }[],
+  fails = false,
+) {
+  const switched: Json[] = []
+  const setup = accountScenario({ settings: "account" })
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { storage: setup.storage })
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "*",
+    "access-control-allow-headers": "*",
+  }
+  const answer = (body: unknown) => ({
+    status: 200,
+    headers,
+    contentType: "application/json",
+    body: JSON.stringify(body),
+  })
+  await page.route(/\/experimental\/console\/orgs(?:\?|$)/, (route) => route.fulfill(answer({ enabled: true, orgs })))
+  await page.route(/\/experimental\/console\/switch(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fulfill(answer(true))
+    const body = route.request().postDataJSON() as { orgID: string | null }
+    switched.push(body)
+    if (fails) return route.fulfill({ ...answer({}), status: 500 })
+    orgs.forEach((org) => (org.active = org.orgID === body.orgID))
+    return route.fulfill(answer(true))
+  })
+  const show = async () => {
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await page.locator("[data-vxs-sidebar]").waitFor()
+    await page.keyboard.press("F9")
+    await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeVisible()
+  }
+  await page.goto(setup.paths.session)
+  await show()
+  return { switched, show }
+}
+
+test("an account in no organization sees no Organization part", async ({ page }) => {
+  await account(page, [])
+  await expect(page.getByRole("heading", { name: "Delete account" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Organization" })).toHaveCount(0)
+  await expect(page.getByText("Settings from")).toHaveCount(0)
+})
+
+test("an account in an organization chooses whose settings it uses", async ({ page }) => {
+  const { switched, show } = await account(page, [
+    { orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true },
+    { orgID: "org_2", orgName: "Globex", accountID: "acc_1", active: false },
+  ])
+  const select = page.getByRole("button", { name: /^Settings from/ })
+  await expect(select).toContainText("Acme")
+  await select.click()
+  await page.getByRole("menuitemradio", { name: "Personal" }).click()
+  await expect(select).toContainText("Personal")
+  await select.press("Enter")
+  await page.getByRole("menuitemradio", { name: "Globex" }).press("Enter")
+  await expect(select).toContainText("Globex")
+  expect(switched.map((body) => body.orgID)).toEqual([null, "org_2"])
+  await page.reload()
+  await show()
+  await expect(page.getByRole("button", { name: /^Settings from/ })).toContainText("Globex")
+})
+
+test("a switch the server does not confirm says so and keeps what was active", async ({ page }) => {
+  await account(page, [{ orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true }], true)
+  const select = page.getByRole("button", { name: /^Settings from/ })
+  await select.click()
+  await page.getByRole("menuitemradio", { name: "Personal" }).click()
+  await expect(page.getByRole("alert").filter({ hasText: "Vector could not confirm the switch." })).toBeVisible()
+  await expect(select).toContainText("Acme")
 })

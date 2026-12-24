@@ -6,6 +6,7 @@ import { browserAgentApi } from "@/features/browser-agent/types"
 import { usePlatform } from "@/context/platform"
 import { linkTarget, useShellLinks } from "../frame/link-store"
 import { defineFeed } from "../registry/feeds"
+import { openInBrowser } from "../screens/browser/open-link"
 
 export default defineFeed({
   id: "open-links",
@@ -14,9 +15,16 @@ export default defineFeed({
     const links = useShellLinks()
     const params = useParams()
     const click = (event: MouseEvent) => {
-      const api = browserAgentApi()
       const session = params.id
-      if (!api || !session || event.defaultPrevented || event.button !== 0 || event.shiftKey || event.altKey) return
+      if (
+        !browserAgentApi() ||
+        !session ||
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return
       const link = (event.target as Element).closest<HTMLAnchorElement>('[data-component="session-turn"] a[href]')
       if (!link || !/^https?:$/.test(link.protocol)) return
       const modifier = platform.os === "macos" ? event.metaKey : event.ctrlKey
@@ -27,14 +35,10 @@ export default defineFeed({
       event.preventDefault()
       event.stopPropagation()
       if (target === "system") return platform.openLink(link.href)
-      ctx.openPanel("preview")
-      // A command that fails answers `ok: false` (eight tabs open, say): the link still opens somewhere.
-      void api
-        .runBrowserAgent({ contextId: session, command: "openTab", url: link.href, allowExternal: true })
-        .then((report) => {
-          if (report?.ok === false) platform.openLink(link.href)
-        })
-        .catch(() => platform.openLink(link.href))
+      // The browser takes the page over from Vector first and opens the link in front. Where it has no room, below
+      // 768 px, and when the page cannot be opened, the link goes to the default browser.
+      const href = link.href
+      openInBrowser(ctx, session, href, () => platform.openLink(href))
     }
     document.addEventListener("click", click, true)
     onCleanup(() => document.removeEventListener("click", click, true))

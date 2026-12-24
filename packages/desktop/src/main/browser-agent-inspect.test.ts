@@ -483,6 +483,25 @@ describe("picking an element in Preview", () => {
     await reload
   })
 
+  test("the agent ending a pick leaves the keyboard in the private page the user went to in another window", async () => {
+    const view = await preview()
+    const secret = await preview()
+    await secret.run({ command: "setShared", shared: false })
+    const ends = async (into: boolean) => {
+      await view.inspect({ command: "pick" })
+      secret.contents.focused = into
+      view.window.focused = 0
+      view.contents.focused = false
+      await view.agent({ command: "openUrl", url: "http://localhost:3000/next", settle: false })
+      expect(view.of("stopped").at(-1)).toMatchObject({ reason: "agent" })
+      return view.window.focused
+    }
+    // What they type there would go into the message box, which the agent reads.
+    expect(await ends(true)).toBe(0)
+    expect(await ends(false)).toBe(1)
+    await secret.run({ command: "closeBrowser" })
+  })
+
   test("a page that loads again gets the picker again, and one that does not take it ends picking", async () => {
     const view = await preview()
     await view.inspect({ command: "pick" })

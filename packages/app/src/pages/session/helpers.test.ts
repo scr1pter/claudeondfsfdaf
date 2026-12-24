@@ -11,6 +11,7 @@ import {
   shouldFocusTerminalOnKeyDown,
   shouldShowFileTree,
   userTyping,
+  repositoryPath,
 } from "./helpers"
 
 describe("shouldShowFileTree", () => {
@@ -265,5 +266,20 @@ describe("userTyping", () => {
       area.remove()
       button.remove()
     }
+  })
+})
+
+describe("repositoryPath", () => {
+  test("finds a file on Windows whatever the case of the drive letter", () => {
+    expect(repositoryPath("C:\\repo", "c:\\repo\\src\\a.ts")).toBe("src/a.ts")
+    expect(repositoryPath("c:/repo/", "C:/repo/src/a.ts")).toBe("src/a.ts")
+    expect(repositoryPath("C:/repo", "D:/repo/src/a.ts")).toBe("D:/repo/src/a.ts")
+  })
+
+  test("keeps paths outside the repository, and relative ones, as they are", () => {
+    expect(repositoryPath("/repo", "/repo/a.ts")).toBe("a.ts")
+    expect(repositoryPath("/repo", "/repo")).toBe("")
+    expect(repositoryPath("/repo", "/repository/a.ts")).toBe("/repository/a.ts")
+    expect(repositoryPath("/repo", "src/a.ts")).toBe("src/a.ts")
   })
 })

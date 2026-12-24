@@ -4,7 +4,11 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createResource, createSignal, onCleanup, Show } from "solid-js"
-import { CODE_REVIEW_DESCRIPTION, CODE_REVIEW_TITLE, codeReviewOffered } from "@/components/settings-v2/code-review-model"
+import {
+  CODE_REVIEW_DESCRIPTION,
+  CODE_REVIEW_TITLE,
+  codeReviewOffered,
+} from "@/components/settings-v2/code-review-model"
 import {
   SECOND_OPINION_DESCRIPTION,
   SECOND_OPINION_TITLE,
@@ -21,15 +25,12 @@ import { observeTelemetryPreference, setTelemetryEnabled, telemetryEnabled } fro
 import { onCodiumChange } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
+import { useShellLinks } from "../../frame/link-store"
+import { useShellAppearance, useShellDensity, useShellSidebar } from "../../frame/stores"
+import { useShellSessionTabs } from "../../frame/tabs-store"
+import { useShellWindowFrame } from "../../frame/window-store"
 import { defineSettingsPage } from "../../registry/settings-pages"
-import {
-  SettingsNote,
-  SettingsPage,
-  SettingsRow,
-  SettingsSection,
-  SettingsSelect,
-  SettingsSwitch,
-} from "../parts"
+import { SettingsNote, SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
 import { settingsEntry } from "../search-index"
 
 const announce = (title: string) => showVxsToast({ title, variant: "pill", duration: 2400 })
@@ -158,6 +159,21 @@ function LocalData() {
   const ctx = useFrameContext()
   const settings = useSettings()
   const [asking, setAsking] = createSignal(false)
+  const view = useShellWindowFrame()
+  const appearance = useShellAppearance()
+  const rows = useShellDensity()
+  const sidebar = useShellSidebar()
+  const strip = useShellSessionTabs()
+  const links = useShellLinks()
+  // The window's own preferences (Appearance, Links) are kept apart from today's settings, so they are reset here.
+  const resetShell = () => {
+    view.setFrame("flush")
+    appearance.setTranslucent(true)
+    rows.setDensity("default")
+    sidebar.setCollapsed("hidden")
+    strip.setShown(false)
+    links.setTarget("system")
+  }
   return (
     <SettingsSection title="vxs.settings.general.data" description={ctx.t("vxs.settings.general.data.text")}>
       <div data-u37="actions">
@@ -177,6 +193,7 @@ function LocalData() {
                 onClick={() => {
                   setAsking(false)
                   settings.resetAll()
+                  resetShell()
                   // Kept outside the settings store, as the app reads it before that loads; off is its default.
                   if (!setTelemetryEnabled(false)) return void announce(ctx.t("vxs.settings.general.crash.failed"))
                   announce(ctx.t("vxs.settings.general.data.restored"))
@@ -207,6 +224,8 @@ function Verified() {
   const [plan, { refetch }] = createResource(
     () => (platform.vectorAccount?.codium ? true : false),
     () => platform.vectorAccount?.codium?.().catch(() => undefined),
+    // Read as `latest` with a first value: an unresolved read would blank the whole page while the network answers.
+    { initialValue: undefined },
   )
   onCleanup(onCodiumChange(() => void refetch()))
   return (
@@ -229,10 +248,7 @@ function Verified() {
         )}
       </SettingsRow>
       <Show when={settings.general.llmJudge()}>
-        <SettingsRow
-          title={ctx.t("vxs.settings.general.scope")}
-          description={ctx.t("vxs.settings.general.scope.text")}
-        >
+        <SettingsRow title={ctx.t("vxs.settings.general.scope")} description={ctx.t("vxs.settings.general.scope.text")}>
           {(row) => (
             <SettingsSelect
               {...row}
@@ -246,7 +262,7 @@ function Verified() {
             />
           )}
         </SettingsRow>
-        <Show when={secondOpinionOffered(plan())}>
+        <Show when={secondOpinionOffered(plan.latest)}>
           <SettingsRow title={SECOND_OPINION_TITLE} description={SECOND_OPINION_DESCRIPTION}>
             {(row) => (
               <SettingsSwitch
@@ -267,7 +283,11 @@ function Verified() {
       >
         <SettingsRow title={CODE_REVIEW_TITLE} description={CODE_REVIEW_DESCRIPTION}>
           {(row) => (
-            <SettingsSwitch {...row} checked={settings.general.codeReview()} onChange={settings.general.setCodeReview} />
+            <SettingsSwitch
+              {...row}
+              checked={settings.general.codeReview()}
+              onChange={settings.general.setCodeReview}
+            />
           )}
         </SettingsRow>
       </Show>
@@ -307,6 +327,7 @@ function Background() {
   const [mode, { mutate }] = createResource(
     () => desktop,
     () => Promise.resolve(platform.getBackgroundMode?.()).catch(() => "auto" as const),
+    { initialValue: undefined },
   )
   return (
     <Show when={mode.latest}>

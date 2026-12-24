@@ -78,6 +78,13 @@ let capabilities: () => Promise<unknown> = async () => ({ data: capable })
 const capabilityCalls: string[] = []
 // Runs as session creation starts, so a test can change the route while the session is being created.
 let beforeCreate: (() => void) | undefined
+// The repository's folder of every new worktree, and what making one waits for.
+const createdWorktrees: string[] = []
+let worktreeGate: Promise<void> | undefined
+let sessionError: Error | undefined
+// The server of the draft's tab; undefined once the tab is gone.
+let draftServer: string | undefined = "project-server"
+let serverScope = "local"
 const granted: Computer.PermissionsView = {
   rows: [
     { id: "screen", status: "granted", pane: "untrusted:screen" },
@@ -127,6 +134,7 @@ const clientFor = (directory: string) => {
     session: {
       create: async (input?: { title?: string }) => {
         beforeCreate?.()
+        if (sessionError) throw sessionError
         createdSessions.push(directory)
         return {
           data: {
@@ -176,7 +184,11 @@ const clientFor = (directory: string) => {
       },
     },
     worktree: {
-      create: async () => ({ data: { directory: `${directory}/new` } }),
+      create: async () => {
+        createdWorktrees.push(directory)
+        await worktreeGate
+        return { data: { directory: `${directory}/new-${createdWorktrees.length}` } }
+      },
     },
   }
 }
@@ -242,7 +254,10 @@ beforeAll(async () => {
 
   mock.module("@/context/tabs", () => ({
     useTabs: () => ({
-      draft: () => ({ server: "project-server" }),
+      draft: () => {
+        if (!draftServer) throw new Error("Draft not found")
+        return { server: draftServer }
+      },
       promoteDraft: (draftID: string, session: { server: string; sessionId: string }) => {
         promotedDrafts.push({ draftID, ...session })
       },
@@ -264,7 +279,7 @@ beforeAll(async () => {
   mock.module("@/context/sdk", () => ({
     useSDK: () => {
       const sdk = {
-        scope: "local",
+        scope: serverScope,
         directory: "/repo/main",
         client: rootClient,
         url: "http://localhost:4096",
@@ -401,6 +416,11 @@ beforeEach(() => {
   commands = []
   sentCommands.length = 0
   beforeCreate = undefined
+  createdWorktrees.length = 0
+  worktreeGate = undefined
+  sessionError = undefined
+  draftServer = "project-server"
+  serverScope = "local"
   promptValue = defaultPrompt
   statusSets.length = 0
   stops.length = 0
@@ -1951,6 +1971,173 @@ describe("included model data notice", () => {
         /handle your data|retention|train/i.test(`${toast.title ?? ""} ${toast.description ?? ""}`),
       ),
     ).toEqual([])
+  })
+})
+
+describe("the first send of a draft", () => {
+  const used: Array<string | undefined> = []
+  const made: Array<{ directory: string; from: { draft?: { id: string; server: string }; directory: string } }> = []
+  const enter = { preventDefault: () => undefined } as unknown as Event
+  const composer = (over: Partial<Parameters<typeof createPromptSubmit>[0]> = {}) =>
+    createPromptSubmit({
+      prompt,
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => selected,
+      onNewSessionWorktreeReset: (draftID) => {
+        used.push(draftID)
+        selected = "main"
+      },
+      onNewSessionWorktreeMade: (directory, from) => {
+        made.push({ directory, from })
+        selected = directory
+      },
+      ...over,
+    })
+  const until = async (done: () => boolean) => {
+    for (let turn = 0; turn < 50 && !done(); turn++) await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(done()).toBe(true)
+  }
+
+  beforeEach(() => {
+    used.length = 0
+    made.length = 0
+    selected = "create"
+  })
+
+  test("a second Enter while its worktree is being made sends nothing, here or from the draft opened again", async () => {
+    search = { draftId: "draft-twice" }
+    const gate = Promise.withResolvers<void>()
+    worktreeGate = gate.promise
+    const submit = composer()
+    const first = submit.handleSubmit(enter)
+    await until(() => createdWorktrees.length === 1)
+    expect(submit.sending()).toBe(true)
+    // The choice was read when the send began.
+    selected = "main"
+    await submit.handleSubmit(enter)
+    const again = composer()
+    expect(again.sending()).toBe(true)
+    await again.handleSubmit(enter)
+    expect(createdSessions).toEqual([])
+
+    search.draftId = "draft-other"
+    expect(submit.sending()).toBe(false)
+    search.draftId = "draft-twice"
+
+    gate.resolve()
+    await first
+    expect(createdWorktrees).toEqual(["/repo/main"])
+    expect(createdSessions).toEqual(["/repo/main/new-1"])
+    expect(promotedDrafts.map((item) => item.draftID)).toEqual(["draft-twice"])
+    expect(used).toEqual(["draft-twice"])
+    expect(made).toEqual([])
+    expect(submit.sending()).toBe(false)
+  })
+
+  test("a draft moved to another server, or closed, during the send stays with the send that is under way", async () => {
+    search = { draftId: "draft-moved" }
+    const gate = Promise.withResolvers<void>()
+    worktreeGate = gate.promise
+    const first = composer().handleSubmit(enter)
+    await until(() => createdWorktrees.length === 1)
+    const scope = serverScope
+    serverScope = "server-b"
+    draftServer = "server-b"
+    const moved = composer()
+    expect(moved.sending()).toBe(true)
+    await moved.handleSubmit(enter)
+    serverScope = scope
+    draftServer = undefined
+    gate.resolve()
+    await first
+    expect(createdSessions).toEqual(["/repo/main/new-1"])
+    expect(promotedDrafts).toEqual([{ draftID: "draft-moved", server: "project-server", sessionId: "session-1" }])
+  })
+
+  test("a send that began before a failed one ended does not start again with the old choice", async () => {
+    search = { draftId: "draft-stale" }
+    currentModel = {
+      id: "poolside/laguna-s-2.1:free",
+      provider: { id: "vector" },
+      freeModel: { source: "shared", dataPolicy: "may-train" },
+    } as typeof currentModel
+    availableModels = [currentModel!]
+    sessionError = new Error("no session")
+    const answers: Array<(yes: boolean) => void> = []
+    const submit = composer({ confirmFreeModelTraining: () => new Promise((resolve) => answers.push(resolve)) })
+    const sends = [submit.handleSubmit(enter), submit.handleSubmit(enter)]
+    await until(() => answers.length === 2)
+    answers[0]!(true)
+    await sends[0]
+    sessionError = undefined
+    answers[1]!(true)
+    await sends[1]
+    expect(createdWorktrees).toEqual(["/repo/main"])
+    expect(createdSessions).toEqual([])
+  })
+
+  test("two sends that wait for the same answer make one session", async () => {
+    search = { draftId: "draft-consent" }
+    selected = "main"
+    currentModel = {
+      id: "poolside/laguna-s-2.1:free",
+      provider: { id: "vector" },
+      freeModel: { source: "shared", dataPolicy: "may-train" },
+    } as typeof currentModel
+    availableModels = [currentModel!]
+    const answers: Array<(yes: boolean) => void> = []
+    const submit = composer({ confirmFreeModelTraining: () => new Promise((resolve) => answers.push(resolve)) })
+    const sends = [submit.handleSubmit(enter), submit.handleSubmit(enter)]
+    await until(() => answers.length === 2)
+    answers[0]!(true)
+    await sends[0]
+    answers[1]!(true)
+    await sends[1]
+    expect(createdSessions).toEqual(["/repo/main"])
+  })
+
+  test("when the session cannot be made, the next send starts in the worktree that was", async () => {
+    search = { draftId: "draft-failed" }
+    sessionError = new Error("no session")
+    const submit = composer()
+    await submit.handleSubmit(enter)
+    expect(createdSessions).toEqual([])
+    expect(used).toEqual([])
+    // Told where it was sent from, so a draft that is elsewhere by now does not take it.
+    expect(made).toEqual([
+      {
+        directory: "/repo/main/new-1",
+        from: { draft: { id: "draft-failed", server: "project-server" }, directory: "/repo/main" },
+      },
+    ])
+    expect(submit.sending()).toBe(false)
+
+    sessionError = undefined
+    await submit.handleSubmit(enter)
+    expect(createdWorktrees).toEqual(["/repo/main"])
+    expect(createdSessions).toEqual(["/repo/main/new-1"])
+    expect(used).toEqual(["draft-failed"])
+  })
+
+  test("a chosen worktree is kept when the session cannot be made in it", async () => {
+    selected = "/repo/worktree-a"
+    sessionError = new Error("no session")
+    const submit = composer()
+    await submit.handleSubmit(enter)
+    expect(used).toEqual([])
+    expect(selected).toBe("/repo/worktree-a")
   })
 })
 

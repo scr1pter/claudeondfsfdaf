@@ -125,7 +125,7 @@ test("flag on: the Panels menu lists the panes with the boards' glyphs and works
   await page.keyboard.press("Enter")
   const menu = page.locator("[data-vxs-panels-menu]")
   const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
-  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Context/, /^Show side panel/])
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Artifacts/, /^Context/, /^Show side panel/])
   expect((await box(page, "[data-vxs-panels-menu]")).width).toBe(252)
   // Browser and Context are the boards' own drawings (FRAME 4.6), not the icon set's.
   await expect(menu.getByRole("menuitemradio", { name: "Browser" }).locator('svg rect[rx="2.5"]')).toHaveCount(1)

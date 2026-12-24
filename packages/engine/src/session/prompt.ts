@@ -193,6 +193,10 @@ const VECTORSCOPE = "vectorscope."
 // VS-34 (holdback "secrets"): a review session whose stored rules are holdback's, read as session/tools.ts reads them.
 const holdsReviewBack = (session: { readonly internal?: string; readonly permission?: readonly PermissionV1.Rule[] }) =>
   session.internal?.startsWith(VECTORSCOPE) === true && holdsBack(session.permission)
+
+const CHECK_IN_BROWSER =
+  "The user turned on checking changes in the browser. After you edit files that a web page is built from, and before you say the work is done, open the page on the repository's local development server with the browser tool, read the page and its console for errors, and fix what your change caused. If you cannot start or reach a server, or may not open the site, say that the change was not checked in the browser."
+
 // Agents whose output leaves the machine or reaches the web: research workers and the research judge.
 const OUTWARD_AGENTS = new Set(["researcher", "research-judge"])
 
@@ -3611,6 +3615,19 @@ const layer = Layer.effect(
               : []),
             ...sessionSystem(env.session, instructions, mcpInstructions, skills, lastUser.executionMode),
           ]
+          // Settings › Browser › Checks. Off, nothing is added. The browser tool keeps its own permissions, so
+          // "Vector can use the browser" (which takes the tool away) and the site list still hold.
+          if (
+            !session.parentID &&
+            !session.internal &&
+            stepAgent.name !== "quick" &&
+            // Only an agent that can change a page has anything to check: not planning, and not research.
+            stepAgent.name !== "plan" &&
+            offered.includes("browser") &&
+            ["edit", "write", "apply_patch"].some((tool) => offered.includes(tool)) &&
+            (yield* config.get()).experimental?.browser_check
+          )
+            system.push(CHECK_IN_BROWSER)
           const format = lastUser.format ?? { type: "text" as const }
           const computerRequested = lastUserMsg?.parts.some(
             (part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]),

@@ -117,10 +117,37 @@ test("a row that shows its buttons under the pointer, and something that opens",
     id: "traps",
     app: fileStage(browser, file("traps")),
     region,
-    names: ["In row", "Filled alive"],
+    names: ["In row", "Full alive"],
   })
   expect(report.results).toHaveLength(6)
-  expect(working(report)).toEqual(["Filled alive, keyboard", "Filled alive, mouse", "In row alive, mouse"])
+  expect(working(report)).toEqual(["Full alive, keyboard", "Full alive, mouse", "In row alive, mouse"])
+})
+
+test("rows led by a search field", async ({ browser }) => {
+  const report = await checkControls({
+    id: "traps",
+    app: fileStage(browser, file("traps")),
+    region,
+    names: ["Led alive", "Led dead"],
+  })
+  expect(report.results).toHaveLength(4)
+  expect(working(report)).toEqual(["Led alive, keyboard", "Led alive, mouse"])
+})
+
+test("a control that takes the focus away with it, and a list that does not say which row is active", async ({
+  browser,
+}) => {
+  const report = await checkControls({
+    id: "traps",
+    app: fileStage(browser, file("traps")),
+    region,
+    names: ["Leaves", "Stays", "Finder", "Mute filter", "Find a row"],
+  })
+  const focus = report.problems.filter((item) => item.problem === "focus")
+  expect(focus.map((item) => item.control.name).sort()).toEqual(["Leaves", "Mute filter", "Quiet field", "Quiet row"])
+  expect(focus.find((item) => item.control.name === "Leaves")!.why).toContain("the focus is on nothing")
+  expect(focus.find((item) => item.control.name === "Quiet row")!.why).toContain("aria-activedescendant")
+  expect(exitCode([report])).toBe(1)
 })
 
 test("two menus with equal items, one of them dead", async ({ browser }) => {

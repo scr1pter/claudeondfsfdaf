@@ -17,6 +17,8 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
+import type { NewSessionWorktreeMade } from "@/components/prompt-input/submit"
+import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { createPromptInputController, createPromptProjectControls } from "@/pages/session/composer"
 import { localDirectory } from "@/pages/session/helpers"
@@ -68,17 +70,23 @@ export default function NewSessionPage() {
     onDone: () => inputRef?.focus(),
   })
 
-  // A draft can say where it starts, such as "create" for a new workspace of its repository (Signature).
-  const [store, setStore] = createStore<{ worktree?: string }>({
-    worktree: signature()
-      ? tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === searchParams.draftId)
-          ?.worktree
-      : undefined,
-  })
+  // Where each draft starts: two drafts of one repository share this page. A draft can also bring its own answer, such
+  // as "create" for a new workspace of its repository, or the worktree a failed first send left behind.
+  const [store, setStore] = createStore<{ worktree: Record<string, string | undefined> }>({ worktree: {} })
+  const draftTab = (draftID: string | undefined) =>
+    tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
+  const chosenWorktree = () => store.worktree[searchParams.draftId ?? ""] ?? draftTab(searchParams.draftId)?.worktree
+  // The draft keeps the choice too: it is there again after another page or a restart. The page's own copy answers
+  // until the tab has it.
+  const chooseWorktree = (value: string | undefined, draftID = searchParams.draftId) => {
+    setStore("worktree", draftID ?? "", value)
+    if (draftID) tabs.updateDraft(draftID, { worktree: value })
+  }
 
   const projectRoot = createMemo(() => localDirectory(sync().project, sdk().directory))
   const newSessionWorktree = createMemo(() => {
-    if (store.worktree) return store.worktree
+    const chosen = chosenWorktree()
+    if (chosen) return chosen
     if (sdk().directory !== projectRoot()) return sdk().directory
     return "main"
   })
@@ -92,7 +100,11 @@ export default function NewSessionPage() {
   const deleteWorkspace = async (workspace: string) => {
     const root = projectRoot()
     if (!(await workspaceActions.remove(root, workspace))) return
-    if (store.worktree === workspace) setStore("worktree", undefined)
+    // Every draft keeps its own choice, so each that was to start in the workspace starts in the repository again.
+    if (chosenWorktree() === workspace) chooseWorktree(undefined)
+    tabs.store
+      .filter((tab): tab is DraftTab => tab.type === "draft" && tab.worktree === workspace)
+      .forEach((tab) => chooseWorktree(undefined, tab.draftID))
     // The draft itself was opened in the workspace that is gone.
     if (sdk().directory === workspace) projectControls().select(root)
   }
@@ -133,7 +145,14 @@ export default function NewSessionPage() {
   )
 
   const changeWorktree = (value: string) =>
-    setStore("worktree", value === "main" && projectRoot() !== sdk().directory ? projectRoot() : value)
+    chooseWorktree(value === "main" && projectRoot() !== sdk().directory ? projectRoot() : value)
+
+  // Not for a draft that was moved meanwhile: its next message belongs in the repository it is in now.
+  const worktreeMade: NewSessionWorktreeMade = (directory, from) => {
+    if (!from.draft) return chooseWorktree(directory)
+    const place = { server: from.draft.server, directory: from.directory }
+    if (sameRepository(draftTab(from.draft.id), place)) chooseWorktree(directory, from.draft.id)
+  }
 
   // Today's composer block. The Signature screen (seam 8) shares all of the state above and builds its own chips.
   const composer = () => (
@@ -153,7 +172,8 @@ export default function NewSessionPage() {
             inputRef = el
           }}
           newSessionWorktree={newSessionWorktree()}
-          onNewSessionWorktreeReset={() => setStore("worktree", undefined)}
+          onNewSessionWorktreeReset={(draftID) => chooseWorktree(undefined, draftID)}
+          onNewSessionWorktreeMade={worktreeMade}
           onSubmit={() => comments.clear()}
           autoSubmit={autoSubmit()}
           onAutoSubmit={() => setAutoSubmit(undefined)}
@@ -233,12 +253,9 @@ export default function NewSessionPage() {
           known={projectControls().available}
           ready={!!(prompt.ready() || promptReady())}
           worktree={newSessionWorktree()}
-          onWorktree={(value) => {
-            // What the draft asked for is answered: choosing another repository later does not bring it back.
-            if (searchParams.draftId) tabs.updateDraft(searchParams.draftId, { worktree: undefined })
-            if (value) return changeWorktree(value)
-            setStore("worktree", undefined)
-          }}
+          onWorktree={(value) => (value ? changeWorktree(value) : chooseWorktree(undefined))}
+          onWorktreeUsed={(draftID) => chooseWorktree(undefined, draftID)}
+          onWorktreeMade={worktreeMade}
           root={projectRoot()}
           branch={selectedBranch()}
           ref={(el) => {

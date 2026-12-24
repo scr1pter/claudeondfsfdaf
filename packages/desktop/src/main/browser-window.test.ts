@@ -31,7 +31,10 @@ class FakeWindow {
     this.on(event, fn)
   }
   removeListener(event: string, fn: Listener) {
-    this.listeners.set(event, (this.listeners.get(event) ?? []).filter((item) => item !== fn))
+    this.listeners.set(
+      event,
+      (this.listeners.get(event) ?? []).filter((item) => item !== fn),
+    )
   }
   close() {
     this.destroyed = true
@@ -44,7 +47,12 @@ class FakeWindow {
 class FakeView {
   bounds?: unknown
   visible = true
+  readonly listeners = new Map<string, Listener[]>()
   readonly webContents = {
+    reloads: 0,
+    reload: () => void this.webContents.reloads++,
+    on: (event: string, fn: Listener) => void this.listeners.set(event, [...(this.listeners.get(event) ?? []), fn]),
+    emit: (event: string, ...input: unknown[]) => (this.listeners.get(event) ?? []).forEach((fn) => fn(...input)),
     closed: false,
     focused: 0,
     scripts: [] as string[],
@@ -159,7 +167,13 @@ test("a page that loads again leaves nothing floating, and what is added under a
 
 test("only a session of the app opens as a window or a card", () => {
   const from = opener()
-  for (const route of ["https://example.com/", "//example.com/session/ses_1", "/a/../session/ses_1", "/x/session/a?b=1", ""])
+  for (const route of [
+    "https://example.com/",
+    "//example.com/session/ses_1",
+    "/a/../session/ses_1",
+    "/x/session/a?b=1",
+    "",
+  ])
     expect(() => browser.openBrowserWindow(from.event, { contextId: "ses_3", route })).toThrow("its own sessions")
   expect(() => browser.openBrowserWindow(from.event, { contextId: "  ", route: ROUTE })).toThrow("active Vector task")
   expect(made).toHaveLength(0)
@@ -217,4 +231,51 @@ test("the step pill lies over the page and under the card, and takes its words a
   await browser.placeStepPill(from.event)
   expect(from.window.children).toEqual([card])
   expect(pill.webContents.closed).toBe(true)
+})
+
+test("a chat card whose page crashes loads again, and one that keeps crashing goes away", () => {
+  const from = opener()
+  const bounds = { x: 0, y: 0, width: 380, height: 540 }
+  browser.placeChatCard(from.event, { route: ROUTE, bounds })
+  const card = from.window.children[0]!
+  card.webContents.emit("render-process-gone", {}, { reason: "clean-exit" })
+  expect(card.webContents.reloads).toBe(0)
+  for (const _ of [1, 2, 3]) card.webContents.emit("render-process-gone", {}, { reason: "crashed" })
+  expect(card.webContents.reloads).toBe(3)
+  expect(from.window.children).toContain(card)
+  card.webContents.emit("render-process-gone", {}, { reason: "oom" })
+  expect(card.webContents.reloads).toBe(3)
+  expect(from.window.children).toEqual([])
+  // The window is told, so its page goes back beside the chat instead of floating with none.
+  expect(from.window.sent.at(-1)).toEqual({ channel: "browser-window", payload: { contextId: "ses_1", open: false } })
+})
+
+test("the chat card is among the pages that hear what every window hears, while it is there", () => {
+  const from = opener()
+  expect(browser.getChatCards()).toEqual([])
+  browser.placeChatCard(from.event, { route: ROUTE, bounds: { x: 0, y: 0, width: 380, height: 540 } })
+  const [card] = browser.getChatCards()
+  expect(card!.webContents).toBe(from.window.children[0]!.webContents as never)
+  expect(card!.isDestroyed()).toBe(false)
+  browser.placeChatCard(from.event, { route: ROUTE })
+  expect(browser.getChatCards()).toEqual([])
+})
+
+test("crashes far apart do not add up to a card that keeps crashing", () => {
+  const from = opener()
+  const clock = { now: 0 }
+  const real = Date.now
+  Date.now = () => clock.now
+  try {
+    browser.placeChatCard(from.event, { route: ROUTE, bounds: { x: 0, y: 0, width: 380, height: 540 } })
+    const card = from.window.children[0]!
+    for (const _ of [1, 2, 3, 4, 5]) {
+      clock.now += 10 * 60_000
+      card.webContents.emit("render-process-gone", {}, { reason: "crashed" })
+    }
+    expect(card.webContents.reloads).toBe(5)
+    expect(from.window.children).toContain(card)
+  } finally {
+    Date.now = real
+  }
 })
