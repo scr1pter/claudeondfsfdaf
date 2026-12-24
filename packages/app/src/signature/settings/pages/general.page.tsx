@@ -372,7 +372,12 @@ export default defineSettingsPage({
     { section: "vxs.settings.general.crash", keywords: ["crash", "diagnostics", "privacy"] },
     { section: "vxs.settings.general.usage", keywords: ["usage", "counts", "analytics"] },
     { section: "vxs.settings.general.data", keywords: ["restore", "defaults", "reset"] },
-    { section: "vxs.settings.general.verified", keywords: ["judge", "routing", "second", "opinion", "review"] },
+    { section: "vxs.settings.general.verified", keywords: ["judge", "second", "opinion", "review"] },
+    {
+      section: "vxs.settings.general.verified",
+      row: "vxs.settings.general.routing",
+      keywords: ["routing", "judge", "model"],
+    },
     { section: "vxs.settings.general.terminal", keywords: ["shell", "terminal"] },
     { section: "vxs.settings.general.background", keywords: ["background", "tray", "window", "close"] },
   ],

@@ -1882,6 +1882,9 @@ async function prepare(context: BrowserContext, base?: string) {
     const sent = new Set<string>()
     asked.set(page, sent)
     page.on("request", (request) => sent.add(requestText(request.method(), request.url())))
+    // The browser is told to hand over its file choosers with the first listener, which takes a moment: a listener that
+    // comes with the use itself can miss the one it opens.
+    page.on("filechooser", () => {})
     const blank: string[] = []
     empty.set(page, blank)
     page.on("response", async (response) => {

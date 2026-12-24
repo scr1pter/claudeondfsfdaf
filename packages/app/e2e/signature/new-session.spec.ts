@@ -496,6 +496,29 @@ test("a message corrected while it waits goes out once with a second Enter, as i
   expect(sent.prompts[0]!.body).toContain("Explain the release script")
 })
 
+test("a new session left before its message could go says where the message is", async ({ page }) => {
+  const sent = await open(page, {}, { path: "/" })
+  const engine = await slow(page, "vector-codium")
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Say where I am")
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  const draft = page.url()
+  await page.locator("[data-vxs-sidebar]").getByText("Release 1.99.114 checklist").click()
+  await expect(page).not.toHaveURL(draft)
+  await expect(
+    page.getByText("You went to another page before it was sent. It is still in its message box."),
+  ).toHaveCount(1)
+  engine.release()
+  await page.waitForTimeout(500)
+  expect(sent.prompts).toEqual([])
+  await page.goBack()
+  await expect(page).toHaveURL(draft)
+  await expect(editor(page)).toHaveText("Say where I am")
+})
+
 test("a message sent at once waits for the model the repository's own config names", async ({ page }) => {
   const sent = await open(page, { home: true })
   const engine = await slow(page, "/fresh")

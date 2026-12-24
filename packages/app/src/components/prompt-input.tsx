@@ -123,11 +123,12 @@ import {
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
+import { same } from "@/components/prompt-input/submission-state"
 import {
-  askInCloudSession,
   cloudDraft,
+  cloudSession,
   setCloudDraft,
-  takeCloudSession,
+  setCloudSession,
   type CloudPlace,
 } from "@/signature/composer/cloud-place"
 import { SignatureZdrCard, zdrNote } from "@/signature/composer/zdr"
@@ -143,7 +144,7 @@ import {
   type SlashRow,
 } from "@/signature/commands/slash-model"
 import { registerComposerActions } from "@/signature/commands/composer-actions"
-import { OFF_STATE, offInLocal } from "@/features/local/local-model"
+import { OFF_STATE, lacksSize, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
@@ -179,6 +180,7 @@ import { replyText, usePlanQuestion } from "@/features/research/use-plan-questio
 import { useServerSDK } from "@/context/server-sdk"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
+import { ContextSizeNote, DialogContextSize } from "@/features/local/context-size"
 import { readyNow, refusalOf } from "@/components/settings-v2/zdr-model"
 import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import "@/features/research/research.css"
@@ -835,6 +837,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // or the Vector Local list) Fast is hidden, and a research cap is a step count only when the engine counts the
   // model's steps as having no per-token price.
   const hosted = createMemo(() => props.controls.model.selection.hosted())
+  // A model on a model server with no context size gets no message (the quick lane aside): the note says so and leads
+  // to the field, and so does sending.
+  const lacking = (key?: { providerID: string; modelID: string }) => {
+    const selection = props.controls.model.selection
+    const model = key
+      ? selection.list().find((item) => item.provider.id === key.providerID && item.id === key.modelID)
+      : selection.current()
+    return model && selection.hosted(key) && lacksSize(model) ? model : undefined
+  }
+  const askSize = (model = lacking()) => {
+    if (!model) return
+    const client = sdk().client
+    void dialog.show(() => (
+      <DialogContextSize
+        client={client}
+        model={{ providerID: model.provider.id, modelID: model.id, name: model.name }}
+      />
+    ))
+  }
   const sessionTitle = (id: string) => sync().data.session.find((item) => item.id === id)?.title
   // The speed (Normal, Quick, Fast, Deep research) is per session; see createSpeed for what is remembered.
   const speed = createSpeed({
@@ -845,6 +866,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     messages: (id) => sync().data.message?.[id] ?? [],
     shell: () => store.mode === "shell",
   })
+  // Quick answers with a hidden agent, which runs without a context size.
+  const unsized = createMemo(() => (store.mode !== "shell" && speed.value() !== "quick" ? lacking() : undefined))
   const [researchDepth, setResearchDepth] = createSignal<Depth>("auto")
   const [researchScope, setResearchScope] = createSignal<Research.Scope>("web+brain")
   const researchCap = createMemo(() =>
@@ -1484,17 +1507,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   /** Only a draft that went out whole goes. Its attachments were not part of the job. */
   const cloudTook = (target: ReturnType<typeof prompt.capture>, own: Prompt, kept: boolean) => {
-    if (kept || target.current() !== own) return
+    if (kept || !same(target.current(), own)) return
     target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
   }
 
-  const openCloud = (text: string, started?: (cut: boolean) => void) => {
+  /** Done once the form is open, or was refused. `text` is read as the form opens. */
+  const openCloud = async (text: () => string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
-    void whenCloudOpen(() => {
+    await whenCloudOpen(() => {
       const held = zdrHeld()
       if (held) return void showZdrRefusal(held, zdrSend())
-      showCloud(text, started)
+      showCloud(text(), started)
     })
   }
 
@@ -1508,25 +1532,62 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const retention = zdr.status()
       return (retention?.enabled || zdrSticky()) && !retention?.web ? language.t("vxs.commands.cloud.zdr") : undefined
     },
-    chosen: () =>
-      signature() &&
-      !props.controls.session.id &&
-      cloudDraft(search.draftId) &&
-      cloudPlace.shown() &&
-      !cloudPlace.blocked(),
+    chosen: () => signature() && !props.controls.session.id && cloudDraft(search.draftId),
     choose: (cloud) => {
-      if (props.controls.session.id) return cloud ? openCloud(delegationPromptText()) : undefined
+      if (props.controls.session.id) return cloud ? void openCloud(delegationPromptText) : undefined
       if (search.draftId) setCloudDraft(search.draftId, cloud)
     },
   }
+  // Each composer reads the plan anew. One that never answers holds nothing up for good.
+  const [planLate, setPlanLate] = createSignal(false)
+  const planLimit = setTimeout(() => setPlanLate(true), 10_000)
+  onCleanup(() => clearTimeout(planLimit))
+  const planRead = () => cloudComputer.shown() || cloudComputer.settled() || planLate()
+  const cloudGone = () =>
+    cloudPlace.shown() ? false : !!showToast({ title: language.t("vxs.composer.host.cloud.gone"), variant: "error" })
+  // Send of a draft for the cloud computer. It never runs here, whatever is not known or not allowed.
+  const [cloudWaits, setCloudWaits] = createSignal(false)
+  const sendToCloud = () => {
+    // The job is a task in words; as one, a terminal command would come out as a message.
+    if (store.mode === "shell")
+      return void showToast({ title: language.t("vxs.composer.host.cloud.shell"), variant: "error" })
+    if (!planRead()) return void setCloudWaits(true)
+    if (cloudGone()) return
+    const note = slashNotes().cloud
+    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    // Asked before the conversation is made, so a refusal leaves no empty one behind.
+    void whenCloudOpen(() => {
+      if (!cloudPlace.chosen() || send.blank()) return
+      void submission.openUnsent?.((sessionID) => setCloudSession(sessionID, true))
+    })
+  }
+  createEffect(() => {
+    if (!cloudWaits() || (cloudPlace.chosen() && !planRead())) return
+    untrack(() => {
+      setCloudWaits(false)
+      if (cloudPlace.chosen() && !send.blank()) sendToCloud()
+    })
+  })
   // The conversation such a draft made: its words stand in the box, and nothing goes out before Start in the form.
+  let cloudOpening = false
   createEffect(() => {
     const sessionID = props.controls.session.id
-    if (!sessionID || !cloudComputer.settled() || !prompt.ready() || !takeCloudSession(sessionID)) return
-    untrack(() => {
+    if (!sessionID || !cloudSession(sessionID) || !planRead() || !prompt.ready() || cloudOpening) return
+    untrack(async () => {
+      cloudOpening = true
       const target = prompt.capture()
-      const own = target.current()
-      openCloud(delegationPromptText(), (cut) => cloudTook(target, own, cut))
+      const words = { sent: target.current() }
+      if (!cloudGone())
+        await openCloud(
+          () => {
+            words.sent = target.current()
+            return delegationPromptText()
+          },
+          (cut) => cloudTook(target, words.sent, cut),
+        )
+      cloudOpening = false
+      // Left meanwhile, the form is still to open when the conversation is.
+      if (!computerDisposed && prompt.capture() === target) setCloudSession(sessionID, false)
     })
   })
 
@@ -1562,7 +1623,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const target = prompt.capture()
       const own = target.current()
       if (!text) setDraft(rest)
-      return openCloud(text, (cut) => cloudTook(target, own, cut || !text))
+      return void openCloud(
+        () => text,
+        (cut) => cloudTook(target, own, cut || !text),
+      )
     }
     // A command that takes no words was the whole draft, a title of several words included.
     setDraft(row.text === "stays" ? [...DEFAULT_PROMPT, ...rest.filter((part) => part.type === "image")] : rest)
@@ -1641,7 +1705,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           access.set("plan")
           restoreFocus()
         },
-        openCloud: (text) => openCloud(text ?? delegationPromptText()),
+        openCloud: (text) => void openCloud(() => text ?? delegationPromptText()),
         insertCommand: (trigger) => {
           normal()
           setDraft(releadPrompt(prompt.current(), { lead: `/${trigger} ` }))
@@ -2173,6 +2237,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       openComputerSetup: setupComputer,
       switchModel: () => command.trigger("model.choose"),
       zdr: zdrSend,
+      elsewhere: cloudPlace.chosen,
+      unsized: (key) => {
+        const model = lacking(key)
+        if (!model) return false
+        askSize(model)
+        return true
+      },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
         return freeModelTrainingGate({
@@ -2209,7 +2280,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  const sending = () => waitingFirst() || (!!props.keptSettings && !props.needs) || submission.sending?.() === true
+  const sending = () =>
+    waitingFirst() ||
+    cloudWaits() ||
+    cloudSession(props.controls.session.id) ||
+    (!!props.keptSettings && !props.needs) ||
+    submission.sending?.() === true
   const chips = {
     controls: () => props.controls,
     shell: () => store.mode === "shell",
@@ -2224,6 +2300,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setDepth: setResearchDepth,
     scope: researchScope,
     setScope: setResearchScope,
+    cloud: cloudPlace.chosen,
   }
   const composerGone = { value: false }
   onCleanup(() => {
@@ -2234,13 +2311,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const needs = props.needs
     if (props.keptSettings && !needs) return event.preventDefault()
     if (!needs && waitingFirst()) return event.preventDefault()
+    if (cloudWaits() || cloudSession(props.controls.session.id)) return event.preventDefault()
     if (!needs && cloudPlace.chosen() && !send.blank()) {
       event.preventDefault()
-      // The job is a task in words; as one, a terminal command would come out as a message.
-      if (store.mode === "shell")
-        return void showToast({ title: language.t("vxs.composer.host.cloud.shell"), variant: "error" })
-      // Asked before the conversation is made, so a refusal leaves no empty one behind.
-      return whenCloudOpen(() => void submission.openUnsent?.(askInCloudSession))
+      return sendToCloud()
     }
     const before = needs || send.blank() ? undefined : props.before?.()
     if (before) {
@@ -2374,8 +2448,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       }
 
       if (working()) {
-        // An Escape held down since it closed a dialog, which gave the keyboard back to this box, does not stop the run.
-        if (!signature() || !event.repeat) void abort()
+        void abort()
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2561,8 +2634,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // The menu reports the agent in use as chosen again whenever its list is built anew, as when the providers are read.
   // That took the focus, which closed an open model picker, and put the agent's own model over the person's.
   const selectAgent = (value: string | undefined) => {
-    // The menu reports its current agent again each time it is given a fresh list. Nobody picked anything then, and
-    // taking the focus would close whatever is open, such as the model list.
     if (value === props.controls.agents.current) return
     // Nothing is named when the person picks the agent in use again: it stays, with the model they gave it.
     if (value !== undefined || !signature()) props.controls.agents.select(value)
@@ -3655,6 +3726,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </Show>
         )}
       </Show>
+      <Show when={unsized()}>{(model) => <ContextSizeNote model={model().name} onSet={() => askSize(model())} />}</Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
         {(label) => (
           <div data-component="free-model-training-notice" class="px-3 pt-2 text-12-regular" role="note">

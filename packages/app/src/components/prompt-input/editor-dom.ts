@@ -121,7 +121,7 @@ export function setCursorPosition(parent: HTMLElement, position: number) {
 
 /**
  * A press on a pill's name puts the caret into the name, where the browser drops what is typed: it goes beside the pill
- * instead, on the nearer side. `typing`: words are about to replace a selection inside one name, so that goes as well.
+ * instead: behind it, or in front from its very start. `typing`: words are about to replace a selection inside one name, so that goes as well.
  */
 export function leavePill(parent: HTMLElement, typing = false) {
   const selection = window.getSelection()
@@ -136,7 +136,7 @@ export function leavePill(parent: HTMLElement, typing = false) {
   before.selectNodeContents(pill)
   before.setEnd(range.endContainer, range.endOffset)
   const beside = document.createRange()
-  if (getTextLength(before.cloneContents()) * 2 < getTextLength(pill)) beside.setStartBefore(pill)
+  if (getTextLength(before.cloneContents()) === 0) beside.setStartBefore(pill)
   else beside.setStartAfter(pill)
   beside.collapse(true)
   selection.removeAllRanges()

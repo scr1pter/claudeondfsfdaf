@@ -12,6 +12,11 @@ const MAX_KEPT = 8_000_000
 const LATER = "<!--colours-->"
 // Empty for code that never gets colours: asked again, it would hold up the worker again.
 const kept = new Map<string, string>()
+// Code that is still being written: each step would wait for the worker again. It is shown at once instead, with the
+// colours its lines had, and its new lines have none until the worker, asked once at a time, has answered.
+type Growing = { language: string; begins: string; lines: string[]; asking: boolean; failed: boolean }
+const MAX_GROWING = 20
+const growing: Growing[] = []
 const asked = new Map<string, { answer: Promise<string | undefined>; late: boolean }>()
 const count = { id: 0, size: 0 }
 const [late, setLate] = createSignal(0)
@@ -45,23 +50,25 @@ function keep(key: string, html: string) {
   }
 }
 
-colourElsewhere(async (code, language) => {
+colourElsewhere(async (code, language, begin) => {
   if (code.length > MAX_COLOURED) return undefined
   const key = `${language}\n${code}`
   const before = kept.get(key)
   if (before !== undefined) return before || undefined
-  const ask = asked.get(key) ?? { answer: request(code, language), late: false }
+  const same = asked.get(key)
+  const grows = same
+    ? undefined
+    : growing.findLast((item) => item.language === language && code.startsWith(item.begins))
+  if (grows) {
+    if (grows.failed) return undefined
+    grows.begins = wholeLines(code)
+    if (!grows.lines.length) grows.lines = linesOf(begin()).slice(0, -1)
+    if (!grows.asking) asked.set(key, { answer: request(code, language, grows), late: true })
+    return LATER + uncoloured(code, grows.lines)
+  }
+  const ask = same ?? { answer: request(code, language, follow(code, language)), late: false }
   asked.set(key, ask)
-  const later =
-    LATER +
-    toHtml(
-      [
-        ...code.split("\n").flatMap((line): MarkdownToken[] => [
-          ["\n", ""],
-          [line, ""],
-        ]),
-      ].slice(1),
-    )
+  const later = LATER + uncoloured(code)
   if (ask.late) return later
   const wait = Promise.withResolvers<string>()
   const timer = setTimeout(() => {
@@ -71,7 +78,32 @@ colourElsewhere(async (code, language) => {
   return Promise.race([ask.answer, wait.promise]).finally(() => clearTimeout(timer))
 })
 
-async function request(code: string, language: string) {
+function follow(code: string, language: string) {
+  const item: Growing = { language, begins: wholeLines(code), lines: [], asking: false, failed: false }
+  growing.push(item)
+  if (growing.length > MAX_GROWING) growing.shift()
+  return item
+}
+
+/** The last line may still change, and its colours with it. */
+function wholeLines(code: string) {
+  return code.slice(0, code.lastIndexOf("\n") + 1) || code
+}
+
+function linesOf(html = "") {
+  return /<code>([^]*)<\/code>/.exec(html)?.[1]?.split("\n") ?? []
+}
+
+function uncoloured(code: string, coloured: string[] = []) {
+  return wrap(code.split("\n").map((line, index) => coloured[index] ?? toLine(line)))
+}
+
+function toLine(text: string) {
+  return `<span class="line">${text ? `<span style="">${escape(text)}</span>` : ""}</span>`
+}
+
+async function request(code: string, language: string, item: Growing) {
+  item.asking = true
   const html = await highlightStreamingCode(`finished:${++count.id}`, code, language, true).then(
     (result) => toHtml(result.stable),
     () => undefined,
@@ -79,6 +111,9 @@ async function request(code: string, language: string) {
   const key = `${language}\n${code}`
   // Whatever its size: a message drawn again for its late colours asks for all of its code again.
   keep(key, html ?? "")
+  item.asking = false
+  item.failed = !html
+  item.lines = linesOf(html).slice(0, -1)
   const ask = asked.get(key)
   asked.delete(key)
   if (html && ask?.late) setLate((value) => value + 1)
@@ -120,6 +155,10 @@ export function toHtml(tokens: MarkdownToken[]) {
     line.space = undefined
   }
   end()
+  return wrap(lines)
+}
+
+function wrap(lines: string[]) {
   const colours = "background-color:var(--color-background-stronger);color:var(--text-base)"
   return `<pre class="shiki Vector" style="${colours}"><code>${lines.join("\n")}</code></pre>`
 }

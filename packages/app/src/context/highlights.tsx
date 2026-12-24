@@ -8,6 +8,7 @@ import { persisted } from "@/utils/persist"
 import { afterFirstRun, mayFetch, type DesktopLocal } from "@/utils/desktop-local"
 import { DialogReleaseNotes } from "@/components/dialog-release-notes"
 import { fixedReportHighlight, loadReleaseHighlights } from "@/context/highlights-model"
+import { openDoor } from "@/signature/frame/doors"
 
 const CHANGELOG_URL = "https://vectordev.ai/changelog.json"
 
@@ -85,8 +86,11 @@ export const { use: useHighlights, provider: HighlightsProvider } = createSimple
 
           timer = setTimeout(() => {
             timer = undefined
-            markSeen()
-            dialog.show(() => <DialogReleaseNotes highlights={highlights} />)
+            // The redesign's notes may wait for what is open first, so they say themselves when they show.
+            openDoor("release-notes", { highlights, onShow: markSeen }, () => {
+              markSeen()
+              dialog.show(() => <DialogReleaseNotes highlights={highlights} />)
+            })
           }, 500)
         })
         .catch(() => undefined)

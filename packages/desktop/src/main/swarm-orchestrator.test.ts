@@ -48,13 +48,20 @@ const {
   discardSwarmRun,
   getSwarmRun,
   listSwarmRuns,
+  mergeSwarmRun,
   mergeSwarmRunSelection,
   resumeSwarmRun,
   stopSwarmRun,
   stopSwarmTask,
 } = await import("./swarm-orchestrator")
-const { createParallelWorkspace, getParallelWorkspace, mergeParallelWorkspace, refreshParallelWorkspace, runGit } =
-  await import("./parallel-workspaces")
+const {
+  createParallelWorkspace,
+  getParallelWorkspace,
+  mergeParallelWorkspace,
+  refreshParallelWorkspace,
+  runGit,
+  useWorkspaceEngine,
+} = await import("./parallel-workspaces")
 // These tests stop a merge part-way by making a folder read-only. That stops a write only on POSIX, and not for root.
 const writeCanFail = process.platform !== "win32" && process.getuid?.() !== 0
 const inspectTask = {
@@ -111,6 +118,7 @@ describe("swarm lifecycle", () => {
         return new Response("Unexpected request", { status: 404 })
       },
     })
+    useWorkspaceEngine(async () => ({ url: server.url.href, username: null, password: null }))
   })
 
   afterEach(async () => {
@@ -854,7 +862,7 @@ describe("swarm lifecycle", () => {
     await runGit(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "base"], staging)
     const aggregate = await stagingWorker("aggregate")
     await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
-    patchRun({ coordinatorWorkspaceId: aggregate.id })
+    patchRun({ coordinatorWorkspaceId: aggregate.id, diff: (await refreshParallelWorkspace(aggregate.id)).diff })
     const blocked = await mergeSwarmRunSelection(run.id, { hunkIds: ["hunk-of-an-older-diff"] })
 
     expect(blocked.status).toBe("needs review")
@@ -865,6 +873,43 @@ describe("swarm lifecycle", () => {
     const merged = await mergeSwarmRunSelection(run.id, { files: ["f.txt"] })
     expect(merged.status).toBe("merged")
     expect(merged.error).toBeUndefined()
+    expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
+  })
+
+  test("a run goes into the branch the review named at the first press, and into no other", async () => {
+    for (const merge of [
+      (id: string, branch: string) => mergeSwarmRun(id, false, { branch }),
+      (id: string, branch: string) => mergeSwarmRunSelection(id, { files: ["f.txt"] }, false, { branch }),
+    ]) {
+      const run = await seed("needs review")
+      const staging = join(directory, "staging", "repo")
+      await rm(join(staging, ".git"), { recursive: true, force: true })
+      await writeFile(join(staging, "f.txt"), "one\n")
+      await runGit(["init", "-q", "-b", "main"], staging)
+      await runGit(["add", "."], staging)
+      await runGit(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "base"], staging)
+      const aggregate = await stagingWorker("aggregate")
+      await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
+      await runGit(["checkout", "-q", "-b", "other"], staging)
+      patchRun({ coordinatorWorkspaceId: aggregate.id, diff: (await refreshParallelWorkspace(aggregate.id)).diff })
+      await expect(merge(run.id, "main")).rejects.toThrow("other")
+      expect(await Bun.file(join(staging, "f.txt")).text()).toBe("one\n")
+      expect((await merge(run.id, "other")).status).toBe("merged")
+      expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
+    }
+  })
+
+  test("a run whose combined work is being merged cannot be discarded, nor told to be", async () => {
+    const run = await seed("needs review")
+    const staging = join(directory, "staging", "repo")
+    await writeFile(join(staging, "f.txt"), "one\n")
+    const aggregate = await stagingWorker("aggregate")
+    await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
+    patchRun({ coordinatorWorkspaceId: aggregate.id })
+    const merging = mergeParallelWorkspace(aggregate.id)
+    await expect(discardSwarmRun(run.id)).rejects.toThrow("being merged right now")
+    expect((await merging).status).toBe("merged")
+    expect(getSwarmRun(run.id)?.status).toBe("needs review")
     expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
   })
 
@@ -931,6 +976,20 @@ describe("swarm lifecycle", () => {
     expect(resumed.tasks[0]?.status).toBe("complete")
     expect(resumed.tasks[0]?.summary).toBe("Mapped the API")
   })
+
+  test("a finished worker whose run is still letting go is merged, not refused as still working", async () => {
+    const run = await seed("interrupted", [inspectTask])
+    workers()
+    const answer = route
+    // A slow engine keeps the run busy with its last requests after it has written its result.
+    route = async (url) => {
+      await Bun.sleep(400)
+      return answer(url)
+    }
+    await resumeSwarmRun(run.id, { url: server.url.toString(), directory })
+    const done = await settled(run.id)
+    expect(done.tasks.map((task) => [task.status, task.error])).toEqual([["complete", undefined]])
+  }, 30_000)
 
   test("stopping an executing worker interrupts its session before the scheduler finishes", async () => {
     const run = await seed("interrupted", [inspectTask])

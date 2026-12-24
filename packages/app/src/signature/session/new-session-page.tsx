@@ -30,6 +30,7 @@ import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHomes, useHo
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
+import { lacksSize, modelReady } from "@/features/local/local-model"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -228,17 +229,28 @@ export function SignatureNewSessionPage(props: {
     const state = unread()
     if (!state) return undefined
     const own = ++turn.last
-    if (state === "loading") return new Promise<boolean>((resolve) => waits.add(resolve)).then((ok) => told(ok, own))
+    const draft = search.draftId
+    if (state === "loading")
+      return new Promise<boolean>((resolve) => waits.add(resolve)).then((ok) => told(ok, own, draft))
     // It failed before this Send: read once more. A browser that says it is offline holds the request back, so not for
     // ever. The state follows the answer a turn later.
     return Promise.race([props.controls.reload?.(), new Promise((resolve) => setTimeout(resolve, 15_000))])
       .then(() => new Promise((resolve) => setTimeout(resolve)))
-      .then(() => told(unread() !== "failed", own))
+      .then(() => told(unread() !== "failed", own, draft))
   }
   const left = { gone: false }
   onCleanup(() => (left.gone = true))
   const reason = () => language.t(props.controls.agents.failed ? "vxs.new.unread.agents" : "vxs.new.unread.models")
-  const told = (read: boolean, own: number) => {
+  const told = (read: boolean, own: number, draft: string | undefined) => {
+    // Left for another page while its draft is still there. The draft's own page, built again, keeps the words in sight.
+    if (left.gone && own === turn.last && draft && draft !== search.draftId) {
+      if (tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draft))
+        showToast({
+          title: language.t("prompt.toast.promptSendFailed.title"),
+          description: "You went to another page before it was sent. It is still in its message box.",
+        })
+      return false
+    }
     if (read || left.gone || own !== turn.last) return read
     showToast({ title: language.t("vxs.new.waiting.title"), description: reason() })
     return false
@@ -315,7 +327,12 @@ export function SignatureNewSessionPage(props: {
       card={
         <SetupCard
           steps={setupSteps({
-            model: sync().data.provider_loaded && local.model.list().length > 0,
+            model:
+              sync().data.provider_loaded &&
+              modelReady(local.model.current(), local.model.list(), (item) => {
+                const key = { providerID: item.provider.id, modelID: item.id }
+                return !!local.model.hosted(key) && lacksSize(item)
+              }),
             project: !!project(),
           })}
           modelsRead={sync().data.provider_loaded && !props.controls.model.loading}

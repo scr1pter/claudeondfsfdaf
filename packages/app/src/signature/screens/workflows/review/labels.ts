@@ -10,3 +10,9 @@ export function approvedLabel(t: FrameContext["t"], count: ReturnType<typeof app
         : "vxs.review.approved.files"
   return t(key, { count: count.approved, total: count.total })
 }
+
+/** Where a merge goes, said before it happens. `path` is the repository's folder. */
+export function intoLabel(t: FrameContext["t"], path: string, branch?: string) {
+  const repository = path.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
+  return branch ? t("vxs.review.into", { branch, repository }) : t("vxs.review.intoNoBranch", { repository })
+}

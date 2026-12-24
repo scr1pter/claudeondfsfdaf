@@ -71,6 +71,8 @@ export const SettingsNotificationsV2: Component = () => {
   )
   onCleanup(onCodiumChange(() => void refetch()))
   const times = QUIET_TIMES.map((time) => ({ value: time, label: timeLabel(time) }))
+  // Without the other end's time: from and until the same time is no range.
+  const timesBut = (other: string) => times.filter((time) => time.value !== other)
   const quiet = () => settings.notifications.quietHours()
   const { sounds, categories, choose } = useSoundChoices()
 
@@ -156,13 +158,13 @@ export const SettingsNotificationsV2: Component = () => {
                     <>
                       <SelectRow
                         title="From"
-                        options={times}
+                        options={timesBut(hours().end)}
                         value={hours().start}
                         onChange={(start) => settings.notifications.setQuietHours({ ...hours(), start })}
                       />
                       <SelectRow
                         title="Until"
-                        options={times}
+                        options={timesBut(hours().start)}
                         value={hours().end}
                         onChange={(end) => settings.notifications.setQuietHours({ ...hours(), end })}
                       />

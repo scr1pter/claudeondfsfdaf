@@ -9,7 +9,7 @@ type ReportBugApi = {
 
 // Desktop routes through the main process; the web build has no window.api and
 // can reach the endpoint directly since it is served from the same origin.
-async function submitReport(input: {
+export async function submitReport(input: {
   message: string
   email?: string
 }): Promise<{ delivered: boolean; tracked?: boolean; error?: string }> {

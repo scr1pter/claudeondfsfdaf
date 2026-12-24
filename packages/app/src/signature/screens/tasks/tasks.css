@@ -334,7 +334,7 @@ html[data-shell="signature"] .vxs-tasks-card {
   scroll-margin-block: 8px;
 }
 html[data-shell="signature"] .vxs-tasks-card:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--vxs-focus);
+  box-shadow: inset 0 0 0 var(--vxs-focus-width) var(--vxs-focus);
 }
 html[data-shell="signature"] .vxs-tasks-card[data-finished] {
   padding: 10px 12px;
