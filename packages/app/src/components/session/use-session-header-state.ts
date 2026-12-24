@@ -48,7 +48,7 @@ export function useSessionHeaderState() {
     return getFilename(projectDirectory())
   })
   const session = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
-  const branch = createMemo(() => sync().data.vcs?.branch || "main")
+  const branch = createMemo(() => sync().data.vcs?.branch)
   const changedFiles = useChangedFiles(() => params.id)
   const working = createMemo(() => (params.id ? sync().data.session_working(params.id) : false))
   const testing = createMemo(() => {
@@ -92,10 +92,8 @@ export function useSessionHeaderState() {
     project,
     name,
     session,
-    /** The checkout's branch, "main" when the repository reports none. */
+    /** The checkout's branch: none in a folder without Git, or on a commit no branch is checked out for. */
     branch,
-    /** True when the repository reports a branch (the chip opens the picker only then). */
-    hasBranch: () => !!sync().data.vcs?.branch,
     changedFiles,
     working,
     testing,

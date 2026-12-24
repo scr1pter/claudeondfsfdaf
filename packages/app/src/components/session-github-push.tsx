@@ -10,6 +10,7 @@ import { Match, Show, Switch, type ComponentProps } from "solid-js"
 
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
+import { OffInLocal } from "@/features/local/off-in-local"
 import { useSignature } from "@/signature/flag"
 import { GithubPushDialog } from "@/signature/screens/session-dialogs/github-push"
 import { GithubDeviceSignIn, GithubRepoOptions, type GithubPublishResult } from "./github-connect"
@@ -117,6 +118,9 @@ function GithubPush(props: { projectPath: string }) {
       description={dialogDescription()}
       class="w-full max-w-[560px] mx-auto [&_[data-slot=dialog-body]]:min-h-0 [&_[data-slot=dialog-body]]:overflow-y-auto [&_[data-slot=dialog-body]]:overscroll-contain"
     >
+      <div class="px-6 empty:hidden">
+        <OffInLocal source={["github", "git-remote"]} named />
+      </div>
       <Switch>
         <Match when={mode() === "checking"}>
           <div class="flex items-center justify-center gap-3 p-10">

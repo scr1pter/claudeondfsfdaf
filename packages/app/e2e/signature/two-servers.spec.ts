@@ -45,6 +45,17 @@ const counters = {
   blocked: {},
 }
 
+/** What an engine says of the computer it runs on, asked which model would fit. */
+const recommendation = {
+  hardware: { summary: "32 GB of unified memory", kind: "unified", total: 32e9, usable: 21e9 },
+  tier: "32",
+  summary: "Runs one 30B model",
+  label: "Vector's suggestion",
+  date: "2026-10-23",
+  roles: {},
+  alternatives: [],
+}
+
 /** What an engine under zero data retention answers. */
 const retention = {
   enabled: true,
@@ -119,15 +130,7 @@ async function open(
       "/mcp": {},
       "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
       "/local/egress/summary": counters,
-      "/local/recommend": {
-        hardware: { summary: "64 GB of memory", kind: "cpu", total: 64, usable: 48 },
-        tier: "cpu",
-        summary: "",
-        label: "",
-        date: "",
-        roles: {},
-        alternatives: [],
-      },
+      "/local/recommend": recommendation,
       "/experimental/capabilities": { backgroundSubagents: false, zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
       // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time. The
@@ -243,22 +246,26 @@ const overnight = (page: Page) =>
     }
   })
 
-/** A desktop build, which pushes with this computer's Git and opens folders on it. */
+/**
+ * A desktop build, which pushes with this computer's Git and opens folders on it. Only its own engine may push: an
+ * address of this computer can be a tunnel to another one.
+ */
 const desktop = async (page: Page) => {
+  // The packed app takes both by itself: e2e/vite.config.ts.
   await page.addInitScript(() =>
     Object.assign(window, {
       api: { github: {}, gitlab: {} },
-      __desktop: { platform: "desktop", os: "macos", openPath: async () => {} },
+      __platform: { platform: "desktop", os: "macos", openPath: async () => {} },
+      __ownEngine: { type: "sidecar", variant: "base" },
     }),
   )
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
     const response = await route.fetch()
-    // The engine is the app's own there, not an address on this computer, which can be a tunnel.
     const body = (await response.text())
-      .replace("void bootstrap()", "Object.assign(platform, __desktop);\nvoid bootstrap()")
-      .replace("servers: [server]", 'servers: [{ ...server, type: "sidecar", variant: "base" }]')
-    if (!body.includes("__desktop") || !body.includes('"sidecar"'))
-      throw new Error("entry.tsx no longer starts with bootstrap() and one server")
+      .replace("void bootstrap()", "Object.assign(platform, __platform);\nvoid bootstrap()")
+      .replace(/const server = \{\s*type: "http",/, "$& ...window.__ownEngine,")
+    if (!body.includes("__ownEngine")) throw new Error("entry.tsx no longer declares its server object")
+    if (!body.includes("__platform")) throw new Error("entry.tsx no longer starts with bootstrap()")
     return route.fulfill({ response, body })
   })
 }
@@ -273,28 +280,31 @@ const words = "run the slow tests"
 test("only a chat on this computer offers to push or open its folder with this computer's programs", async ({
   page,
 }) => {
-  const paths = await open(page, { here: "off", box: "off", desktop: true })
-  const offered = async () => {
+  await open(page, { here: "off", box: "off", desktop: true })
+  const offered = async (programs: number) => {
     await page.locator('[data-vxs-part="session-menu-trigger"]').click()
     await expect(page.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible()
     const push = await page.getByRole("menuitem", { name: "Push to GitHub…" }).count()
     await page.getByRole("menuitem", { name: "Open in" }).click()
     await expect(page.getByRole("menuitem", { name: "Copy path" })).toBeVisible()
-    const finder = await page.getByRole("menuitem", { name: "Finder" }).count()
+    // The computer is asked which programs it has; the menu shows them when it has answered.
+    await expect(page.getByRole("menuitem", { name: "Finder" })).toHaveCount(programs)
     await page.keyboard.press("Escape")
     await page.keyboard.press("Escape")
+    await expect(page.getByRole("menu")).toHaveCount(0)
     await page.keyboard.press("Meta+k")
     const search = page.getByRole("dialog", { name: "Search" })
     await search.getByRole("combobox").fill("Push to Git")
     await expect(search.getByRole("status")).toHaveText(/result/)
     const commands = await search.getByRole("option", { name: /^Push to Git(Hub|Lab)…/ }).count()
     await page.keyboard.press("Escape")
-    return { push, finder, commands }
+    return { push, commands }
   }
-  expect(await offered()).toEqual({ push: 0, finder: 0, commands: 0 })
-  await page.goto(`/server/${base64Encode("sidecar")}/session/${paths.session.split("/").pop()}`)
+  expect(await offered(0)).toEqual({ push: 0, commands: 0 })
+  const own = scenario({ cloud: {} }).paths.session.split("/").pop()
+  await page.goto(`/server/${base64Encode("sidecar")}/session/${own}`)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  expect(await offered()).toEqual({ push: 1, finder: 1, commands: 2 })
+  expect(await offered(1)).toEqual({ push: 1, commands: 2 })
 })
 
 for (const on of [true, false]) {
@@ -579,7 +589,9 @@ for (const on of [true, false]) {
 
   test(`${design}, only this computer's own engine is asked how many pages a PDF here has`, async ({ page }) => {
     const own = await open(page, { here: "off", box: "off", files: true }, on)
-    // The desktop app's own engine is not an address of the list; the web build's entry is told it has one.
+    // The desktop app's own engine is not an address of the list; the web build's entry is told it has one. The packed
+    // app has it from e2e/vite.config.ts, which reads this.
+    await page.addInitScript(() => Object.assign(window, { __ownEngine: { type: "sidecar", variant: "base" } }))
     await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
       const response = await route.fetch()
       const body = (await response.text())

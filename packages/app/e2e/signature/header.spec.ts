@@ -3,7 +3,7 @@
 // Run: bunx playwright test e2e/signature/header.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
-import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import base, { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import panels from "../tools/signature-scenarios/panels"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
 import { installSseTransport } from "../utils/sse-transport"
@@ -250,6 +250,31 @@ test("flag on: the pop-up of the context stays open over the ring's hover card, 
     await ring.blur()
     await expect(card).toHaveCount(0)
   }
+})
+
+test("flag on: the ring's hover card shows its labels whole beside a long value", async ({ page }) => {
+  const setup = base()
+  const messages = setup.mock.pageMessages
+  setup.mock.pageMessages = (id, limit, before) => {
+    const loaded = messages(id, limit, before) as { items: { info: Record<string, unknown>; parts: unknown[] }[] }
+    return {
+      ...loaded,
+      items: loaded.items.map((item) =>
+        item.info.role === "assistant"
+          ? { ...item, info: { ...item.info, providerID: "openai", modelID: "gpt-5" } }
+          : item,
+      ),
+    }
+  }
+  await open(page, { setup })
+  await page.getByRole("button", { name: "View context usage", exact: true }).hover()
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+  await expect(card).toContainText("Cost unknown")
+  expect(
+    await card
+      .locator('[data-vxs-part="tip-label"]')
+      .evaluateAll((labels) => labels.filter((label) => label.scrollWidth > label.clientWidth).length),
+  ).toBe(0)
 })
 
 test("flag on: the session menu takes the keyboard and gives focus back", async ({ page }) => {

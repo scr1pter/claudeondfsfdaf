@@ -161,6 +161,22 @@ test("flag on: a click picks the model, closes the picker and hands the focus to
   await expect(row).toHaveAccessibleName(/current model$/)
 })
 
+test("flag on: a key pressed right after the one that opened the picker is the search's already", async ({ page }) => {
+  await open(page)
+  const picker = pickerOf(page)
+  await chipOf(page).focus()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowDown")
+  await expect.poll(() => active(picker)).toBe("recent:vector-plan:claude-sonnet-5-5")
+  await page.keyboard.press("Escape")
+  await expect(editorOf(page)).toBeFocused()
+
+  await chipOf(page).focus()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("g")
+  await expect(searchOf(picker)).toHaveValue("g")
+})
+
 test("flag on: the arrow keys go through sections, rows, Show more and the footer; Enter does what a click does", async ({
   page,
 }) => {
@@ -256,6 +272,58 @@ test("flag on: sections open and close by click, and stay as they were left", as
   await openPicker(page)
   await expect(headOf(picker, "key")).toHaveAttribute("aria-expanded", "true")
   await expect(headOf(picker, "codium")).toHaveAttribute("aria-expanded", "false")
+})
+
+test("flag on: a click right after Escape opens the picker again, and it stays", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  await settled(picker)
+  // Before the next frame, in which Escape gives the focus to the message box. A slow computer takes long to draw it.
+  await page.evaluate(() => {
+    const seen = new MutationObserver(() => {
+      if (document.querySelector('[data-vxs-picker="popover"]')) return
+      seen.disconnect()
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-chip="model"]')!.click())
+    })
+    seen.observe(document.body, { childList: true, subtree: true })
+  })
+  await page.keyboard.press("Escape")
+  await expect(searchOf(picker)).toBeFocused()
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await expect(searchOf(picker)).toBeFocused()
+})
+
+test("flag on: the search finds a model by the name its row shows, here and in Manage models", async ({ page }) => {
+  // The provider calls it "Free Models Router".
+  await open(page, { account: "free" })
+  const picker = await openPicker(page)
+  await searchOf(picker).fill("Auto")
+  await expect(picker.locator('[data-slot="row"]')).toHaveText(/^Auto \(free\)/)
+  await searchOf(picker).fill("")
+  await picker.locator('[data-option-key="action:manage-models"]').click()
+  const manage = page.getByRole("dialog", { name: "Manage models", exact: true })
+  await searchOf(manage).fill("Auto")
+  await expect(manage.getByRole("switch", { name: "Show Auto (free) in the model picker" })).toBeVisible()
+})
+
+test("flag on: closed by the mouse the picker leaves no focus ring on its chip, closed by a key it does", async ({
+  page,
+}) => {
+  await open(page)
+  await editorOf(page).click()
+  await page.keyboard.type("Hi")
+  const picker = await openPicker(page)
+  await chipOf(page).click()
+  await expect(picker).toHaveCount(0)
+  await expect(chipOf(page)).toBeFocused()
+  const ring = () => chipOf(page).evaluate((el) => el.matches(":focus-visible"))
+  expect(await ring()).toBe(false)
+  await page.keyboard.press("Enter")
+  await expect(searchOf(picker)).toBeFocused()
+  await chipOf(page).press("Enter")
+  await expect(picker).toHaveCount(0)
+  await expect(chipOf(page)).toBeFocused()
+  expect(await ring()).toBe(true)
 })
 
 // Escape gives the focus back to the message box a few frames later, which must not shut a picker opened by then.
@@ -920,6 +988,10 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
   await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
   await expect(page.locator('[data-chip="mode"]')).toHaveText(/Full access/)
   const row = page.locator('[data-component="vxs-chip-row"]')
+  // Deep research keeps its name at every step, or the narrowest window has room for the model's name too.
+  await page.locator('[data-action="prompt-execution-mode"]').click()
+  await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
+  await expect(page.getByRole("button", { name: "Speed: Deep research" })).toBeVisible()
   const label = chipOf(page).locator('[data-slot="label"]')
   await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
   const steps = new Set<number>()

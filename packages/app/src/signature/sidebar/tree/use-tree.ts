@@ -688,7 +688,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
   // A pin of another server stands among this one's, in the order they were pinned in.
   const everyPin = createMemo(() =>
     pinnedSessions(pinned.keys(), [
-      { key: home(), names: pinNames(server.key, true) },
+      { key: home(), names: pinNames(home(), true) },
       ...servers.keys().map((key) => ({ key, names: pinNames(key, false) })),
     ]),
   )

@@ -16,7 +16,7 @@ import { policyNow } from "./local-policy"
  * and never takes it for a git that found nothing.
  */
 
-export const GIT_MISSING = "Git was not found on this computer outside your project. Install Git, then try again."
+export const GIT_MISSING = "Git was not found on this computer outside your repository. Install Git, then try again."
 
 export type GitOptions = {
   cwd: string
@@ -29,6 +29,8 @@ export type GitOptions = {
   signal?: AbortSignal
   /** The git to start, where the caller has found one outside every folder an agent may write (stillOutside). */
   file?: string
+  /** The caller has asked Vector Local about the address itself, so it is not asked and logged a second time. */
+  decided?: boolean
 }
 
 export type GitResult = {
@@ -38,10 +40,16 @@ export type GitResult = {
   // Null when git never started, was stopped, or printed more than fits.
   code: number | null
   error?: ExecFileException
+  /** Why Vector Local kept the command from starting, for the person. It is in stderr too. */
+  blocked?: string
 }
+
+/** What a command answers that Vector Local kept from starting. */
+export const held = (blocked: string): GitResult => ({ stdout: "", stderr: blocked, failed: true, code: null, blocked })
 
 // What cannot be taken back, or sends what the folder holds, reads whether Vector Local is on once more.
 const WRITES = new Set(["add", "update-index", "commit", "push"])
+const CONNECTS = new Set(["fetch", "pull", "push", "clone", "ls-remote"])
 
 /**
  * How to start a git command in `cwd`: the git, or undefined where there is none outside the repository, with its
@@ -67,8 +75,49 @@ export function gitCommand(
   }
 }
 
+/**
+ * Why Vector Local blocks a git command before it starts, or undefined when it may run. git is a child process that the
+ * backstop guard never sees, so one that connects is decided on every address it would reach, by the engine's own rule
+ * (core git.ts). While only zero data retention is on, the requests are logged and every command runs. Rejects with
+ * GitGuard.Refused for a repository in which git may not start at all.
+ */
+export async function connectRefusal(args: readonly string[], options: Pick<GitOptions, "cwd" | "env" | "file">) {
+  if (CONNECTS.has(args[GitGuard.subcommandAt(args)] ?? "")) policyNow()
+  if (!Egress.recording()) return undefined
+  // Loaded only now: most people run neither mode, and this file loads as the app starts.
+  const [{ refusal }, { Effect }] = await Promise.all([import("@vectordevai/core/git"), import("effect")])
+  return Effect.runPromise(refusal(args, (query) => Effect.promise(() => remotes(query, args, options)))).catch(
+    (error: unknown) => {
+      if (error instanceof GitGuard.Refused) throw error
+      // Where it goes is not known, so it is decided as an address no rule allows.
+      const decided = Egress.decide({ source: "git-remote", url: "unknown" })
+      if (decided.decision === "allow") return undefined
+      return "Vector Local blocked a git request, because Vector could not read where it would go."
+    },
+  )
+}
+
+/**
+ * What git answers about its remotes. Rejects when git did not run, took too long or failed: an answer that is missing
+ * would read as a remote on this computer, which nothing blocks. Only a setting that is not there (`git config` exits
+ * with 1), and the remotes of the folder a clone starts in, which is no repository, are truly empty.
+ */
+async function remotes(
+  query: readonly string[],
+  args: readonly string[],
+  options: Pick<GitOptions, "cwd" | "env" | "file">,
+) {
+  const answer = await execGit(query, { ...options, timeoutMs: 10_000 })
+  if (!answer.failed) return answer.stdout
+  if (answer.code === 1 && query.includes("config")) return ""
+  if (answer.code !== null && args[0] === "clone" && query.join(" ") === "remote") return ""
+  throw answer.error ?? new Error(answer.stderr)
+}
+
 /** Runs a git command and says how it went, whatever git answers. Rejects only with GitGuard.Refused. */
-export function execGit(args: readonly string[], options: GitOptions) {
+export async function execGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
+  const blocked = options.decided ? undefined : await connectRefusal(args, options)
+  if (blocked) return held(blocked)
   return new Promise<GitResult>((resolve, reject) => {
     const command = gitCommand(args, options.cwd, options.env, options.file)
     if (command.refused !== undefined) return reject(new GitGuard.Refused(command.refused))

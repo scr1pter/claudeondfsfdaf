@@ -1,0 +1,544 @@
+// A session whose chat is slow to arrive (U53): a click always gets its page. The session shows itself after a moment,
+// with its title and its message box, and its messages come in when they arrive. No other page waits for them.
+// Run: bunx playwright test e2e/signature/slow-chat.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { installScenario, minutes, projects, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
+import { planMessages } from "../tools/signature-scenarios/plan"
+import scenario from "../tools/signature-scenarios/sidebar"
+import { seedSignature } from "./flag"
+
+const LOADING = "Loading this conversation…"
+const FAILED = "Vector could not load this conversation."
+const LAST = "The last thing that was asked"
+// One in the open session's repository, which keeps the page, and one in another, which makes a new one.
+const TARGETS = [
+  { where: "in the same repository", id: "ses_packaging", title: "Give the packaging dry-run a Windows-sized limit" },
+  { where: "in another repository", id: "ses_p8", title: "Fix Codium P8 CI" },
+]
+
+// One the sidebar lists whatever is open, and whose messages come at once.
+const READY = { id: "ses_installer", title: "Shorten Windows installer progress copy" }
+
+function questions(sessionID: string, count = 40) {
+  return Array.from({ length: count }, (_, index) => {
+    const id = `msg_${String(index).padStart(3, "0")}`
+    return {
+      info: {
+        id,
+        sessionID,
+        role: "user",
+        time: { created: minutes(200 - index) },
+        summary: { diffs: [] },
+        agent: "build",
+        model: { providerID: "codium", modelID: "auto" },
+      },
+      parts: [
+        {
+          id: `prt_${id}`,
+          sessionID,
+          messageID: id,
+          type: "text",
+          text: index === count - 1 ? LAST : `Question ${index}`,
+        },
+      ],
+    }
+  })
+}
+
+/** A conversation with another model than the one the app used last, which ends with a question of the agent. */
+const OWN = { providerID: "vector-plan", modelID: "kimi-k3-1-pro" }
+const ASKED = "I changed two files. Shall I go on and change the other three files too?"
+function asking(sessionID: string) {
+  const [question] = questions(sessionID, 1)
+  const root = projects[0]!.directory
+  const answer = {
+    id: "msg_answer",
+    sessionID,
+    role: "assistant",
+    parentID: question!.info.id,
+    ...OWN,
+    mode: "build",
+    agent: "build",
+    path: { cwd: root, root },
+    cost: 0,
+    tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: minutes(100), completed: minutes(99) },
+  }
+  return [
+    { ...question!, info: { ...question!.info, model: OWN } },
+    { info: answer, parts: [{ id: "prt_answer", sessionID, messageID: answer.id, type: "text", text: ASKED }] },
+  ]
+}
+
+/** A finished plan that waits for its answer, as the plan's own scenario has it. */
+const waitingPlan = (sessionID: string): unknown[] =>
+  JSON.parse(JSON.stringify(planMessages({ state: "ready" })).replaceAll(WARN_ID, sessionID))
+
+/**
+ * Opens the Warn session. The messages of `held` wait for `answer`; while `fails` is on they are refused instead.
+ * `sent` has the messages sent there and `others` the commands; `tell` is an event of the engine.
+ */
+async function open(page: Page, held: string, items: unknown[] = questions(held)) {
+  const setup = scenario()
+  const news: { payload: { type: string; properties: unknown } }[] = []
+  const events = setup.mock.events
+  setup.mock.events = () => [...(events?.() ?? []), ...news.splice(0)]
+  setup.mock.eventRetry = 100
+  const read = { asked: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>(), fails: false }
+  const pageMessages = setup.mock.pageMessages
+  setup.mock.pageMessages = (id, limit, before) => (id === held ? { items } : pageMessages(id, limit, before))
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(new RegExp(`/session/${held}/message(?:\\?|$)`), async (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    read.asked.resolve()
+    await read.answer.promise
+    if (!read.fails) return route.fallback()
+    await route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: {} })
+  })
+  const sent: { agent: string; model: unknown; parts: { text?: string }[] }[] = []
+  await page.route(new RegExp(`/session/${held}/prompt_async(?:\\?|$)`), async (route) => {
+    if (route.request().method() === "POST") sent.push(route.request().postDataJSON())
+    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
+  })
+  const others: { command?: string; agent?: string; model?: unknown }[] = []
+  await page.route(new RegExp(`/session/${held}/(?:shell|command)(?:\\?|$)`), async (route) => {
+    if (route.request().method() === "POST") others.push(route.request().postDataJSON())
+    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
+  })
+  await seedSignature(page, { on: true, storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page.locator("[data-vxs-header]").getByText(WARN_TITLE)).toBeVisible()
+  const tell = (type: string, properties: unknown) => void news.push({ payload: { type, properties } })
+  return { setup, read, sent, others, tell }
+}
+
+const row = (page: Page, id: string) =>
+  page
+    .locator(`:is([data-vxs-part="tree-host"], [data-vxs-part="live"]) [data-vxs-key="${id}"]`)
+    .locator('[data-component="vxs-tree-row"]')
+const title = (page: Page) => page.locator("[data-vxs-header]").first()
+const back = (page: Page) => page.getByRole("button", { name: "Back", exact: true })
+const loading = (page: Page) => page.getByRole("status", { name: LOADING })
+const box = (page: Page) => page.locator('[data-component="prompt-input"]')
+const question = (page: Page, text: string) =>
+  page.locator('[data-slot="user-message-text"]').getByText(text, { exact: true })
+
+/** Notes in which frames the last question was painted, and how far from the bottom the chat stood in each. */
+async function watch(page: Page) {
+  await page.evaluate((last) => {
+    const seen: number[] = []
+    Object.assign(window, { seen })
+    const look = () => {
+      const node = [...document.querySelectorAll('[data-slot="user-message-text"]')].find(
+        (item) => item.textContent === last,
+      )
+      const scroller = document.querySelector<HTMLElement>("[data-vxs-transcript] .scroll-view__viewport")
+      if (scroller?.querySelector('[data-slot="user-message-text"]'))
+        seen.push(node ? Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop) : -1)
+      next()
+    }
+    // A row is measured inside the frame, after its callbacks; the task after it reads what was painted.
+    const next = () => requestAnimationFrame(() => setTimeout(look))
+    next()
+  }, LAST)
+  return () => page.evaluate(() => (window as unknown as { seen: number[] }).seen)
+}
+
+for (const target of TARGETS)
+  test.describe(`a session ${target.where} whose chat does not arrive`, () => {
+    test("keeps no other page waiting", async ({ page }) => {
+      const { read } = await open(page, target.id)
+      // At once, before the session's own page shows.
+      await row(page, target.id).click()
+      await read.asked.promise
+      await page.getByRole("button", { name: "Automations", exact: true }).click()
+      await expect(page.getByRole("heading", { name: "Automations" })).toBeVisible()
+      await row(page, READY.id).click()
+      await expect(title(page)).toContainText(READY.title)
+      await expect(loading(page)).toHaveCount(0)
+    })
+
+    test("can be left and come back to", async ({ page }) => {
+      await open(page, target.id)
+      await row(page, target.id).click()
+      await expect(loading(page)).toBeVisible()
+      await page.getByRole("button", { name: "Automations", exact: true }).click()
+      await expect(page.getByRole("heading", { name: "Automations" })).toBeVisible()
+      await back(page).click()
+      await expect(title(page)).toContainText(target.title)
+      await expect(loading(page)).toBeVisible()
+      await row(page, READY.id).click()
+      await expect(title(page)).toContainText(READY.title)
+      await expect(loading(page)).toHaveCount(0)
+    })
+
+    test("shows its page, and its messages stand at the bottom once they come", async ({ page }) => {
+      const { read } = await open(page, target.id)
+      const seen = await watch(page)
+      await row(page, target.id).click()
+      await expect(loading(page)).toBeVisible()
+      await expect(title(page)).toContainText(target.title)
+      await box(page).click()
+      await page.keyboard.type("Written meanwhile")
+      const before = (await seen()).length
+      read.answer.resolve()
+      await expect(question(page, LAST)).toBeVisible()
+      await expect(loading(page)).toHaveCount(0)
+      await expect(box(page)).toHaveText("Written meanwhile")
+      await expect(box(page)).toBeFocused()
+      await expect.poll(async () => (await seen()).length - before).toBeGreaterThan(20)
+      // In every frame it was painted in, not only in the end.
+      expect([...new Set((await seen()).slice(before))]).toEqual([0])
+    })
+
+    test("says when it cannot be read, keeps what was written, and tries again", async ({ page }) => {
+      const { read } = await open(page, target.id)
+      read.fails = true
+      await row(page, target.id).click()
+      await expect(loading(page)).toBeVisible()
+      await box(page).click()
+      await page.keyboard.type("Written meanwhile")
+      read.answer.resolve()
+      await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+      await expect(title(page)).toContainText(target.title)
+      await expect(box(page)).toHaveText("Written meanwhile")
+      await expect(box(page)).toBeFocused()
+      // Another page opens as ever, and the failed one is read again when it is opened again.
+      await row(page, READY.id).click()
+      await expect(title(page)).toContainText(READY.title)
+      await expect(page.getByText(FAILED)).toHaveCount(0)
+      await back(page).click()
+      await expect(title(page)).toContainText(target.title)
+      await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+      read.fails = false
+      await page.getByRole("button", { name: "Try again", exact: true }).click()
+      await expect(question(page, LAST)).toBeVisible()
+      await expect(page.getByText(FAILED)).toHaveCount(0)
+      await expect(box(page)).toHaveText("Written meanwhile")
+    })
+  })
+
+test("a read that is refused at once is said too, coming from a session that still loads", async ({ page }) => {
+  await open(page, TARGETS[0]!.id)
+  await page.route(new RegExp(`/session/${READY.id}/message(?:\\?|$)`), (route) =>
+    route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: {} }),
+  )
+  await row(page, TARGETS[0]!.id).click()
+  await expect(loading(page)).toBeVisible()
+  await row(page, READY.id).click()
+  await expect(title(page)).toContainText(READY.title)
+  await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+})
+
+test("a chat that could not be read comes by itself once the connection is back", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  read.fails = true
+  read.answer.resolve()
+  await row(page, target.id).click()
+  await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+  const engine = { away: true, refused: 0 }
+  await page.route(/\/global\/health(?:\?|$)/, (route) => {
+    if (!engine.away) return route.fallback()
+    engine.refused++
+    return route.abort("connectionrefused")
+  })
+  // The app looks every ten seconds, and counts a server as away once its two retries are refused as well.
+  await expect.poll(() => engine.refused, { timeout: 25_000 }).toBeGreaterThan(2)
+  await page.waitForTimeout(300)
+  await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+  read.fails = false
+  engine.away = false
+  await expect(question(page, LAST)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText(FAILED)).toHaveCount(0)
+})
+
+for (const [what, status, json, words] of [
+  [
+    "its engine's words",
+    500,
+    { name: "UnknownError", data: { message: "The file is damaged." } },
+    "The file is damaged.",
+  ],
+  [
+    "a wrong setting",
+    400,
+    {
+      name: "ConfigInvalidError",
+      data: { path: "/work/vector.json", issues: [{ message: "Expected a number", path: ["steps"] }] },
+    },
+    "Expected a number",
+  ],
+  ["no such session", 404, { _tag: "SessionNotFoundError", sessionID: TARGETS[0]!.id, message: "Gone" }, undefined],
+] as const)
+  test(`a session that failed with ${what} and is well again shows its chat, not the error of before`, async ({
+    page,
+  }) => {
+    const target = TARGETS[0]!
+    const { read } = await open(page, target.id)
+    const engine = { ill: true }
+    await page.route(new RegExp(`/session/${target.id}(?:/message)?(?:\\?|$)`), (route) =>
+      engine.ill && route.request().resourceType() !== "document"
+        ? route.fulfill({ status, headers: { "access-control-allow-origin": "*" }, json })
+        : route.fallback(),
+    )
+    read.answer.resolve()
+    await row(page, target.id).click()
+    const wrong = words
+      ? page.getByRole("textbox", { name: "Error Details" })
+      : page.getByText("This session cannot be found")
+    await expect(wrong).toBeVisible()
+    if (words) await expect(wrong).toHaveValue(new RegExp(words))
+    await row(page, READY.id).click()
+    await expect(title(page)).toContainText(READY.title)
+    engine.ill = false
+    await back(page).click()
+    await expect(title(page)).toContainText(target.title)
+    await expect(question(page, LAST)).toBeVisible()
+    await expect(wrong).toHaveCount(0)
+  })
+
+test("one message that comes by itself is not taken for the conversation", async ({ page }) => {
+  const target = TARGETS[0]!
+  const items = questions(target.id)
+  const { read, tell } = await open(page, target.id, items)
+  read.fails = true
+  await row(page, target.id).click()
+  await expect(loading(page)).toBeVisible()
+  // From another window, while the chat is still being read.
+  const [any] = questions(target.id, 1)
+  const other = {
+    info: { ...any!.info, id: "msg_other", time: { created: minutes(1) } },
+    parts: [{ ...any!.parts[0]!, id: "prt_other", messageID: "msg_other", text: "From another window" }],
+  }
+  items.push(other)
+  tell("message.updated", { info: other.info })
+  tell("message.part.updated", { part: other.parts[0] })
+  await page.waitForTimeout(1_000)
+  await expect(loading(page)).toBeVisible()
+  await expect(question(page, "From another window")).toHaveCount(0)
+  read.answer.resolve()
+  await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+  read.fails = false
+  await page.getByRole("button", { name: "Try again", exact: true }).click()
+  await expect(question(page, LAST)).toBeVisible()
+  await expect(question(page, "From another window")).toBeVisible()
+})
+
+test.describe("a message sent before the chat arrived", () => {
+  const target = TARGETS[0]!
+
+  async function send(page: Page, text: string, items?: unknown[]) {
+    const opened = await open(page, target.id, items)
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+    // Pressed twice it is still one message.
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(500)
+    expect(opened.sent).toEqual([])
+    await expect(box(page)).toHaveText(text)
+    return opened
+  }
+
+  test("goes out once with what the chat brings: its model, and what a short answer answers", async ({ page }) => {
+    const { read, sent } = await send(page, "ok", asking(target.id))
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]).toMatchObject({ agent: "build", model: OWN })
+    expect(sent[0]!.parts[0]!.text).toBe("ok")
+    await expect(box(page)).toHaveText("")
+    await expect(box(page)).toBeFocused()
+    const at = async (locator: Locator) => (await locator.boundingBox())!.y
+    expect(await at(question(page, "ok"))).toBeGreaterThan(await at(page.getByText(ASKED)))
+    await page.waitForTimeout(500)
+    expect(sent).toHaveLength(1)
+  })
+
+  test("stays in the box when the chat cannot be read, and Try again keeps the keyboard", async ({ page }) => {
+    const { read, sent } = await send(page, "Sent early", asking(target.id)).then((opened) => {
+      opened.read.fails = true
+      return opened
+    })
+    read.answer.resolve()
+    await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+    await expect(box(page)).toHaveText("Sent early")
+    const again = page.getByRole("button", { name: "Try again", exact: true })
+    await again.focus()
+    read.answer = Promise.withResolvers<void>()
+    await page.keyboard.press("Enter")
+    // Read again, refused again: the button is there all the while and has the keyboard.
+    await expect(again).toHaveAttribute("aria-disabled", "true")
+    await expect(again).toBeFocused()
+    read.answer.resolve()
+    await expect(again).toHaveAttribute("aria-disabled", "false")
+    await expect(again).toBeFocused()
+    expect(sent).toEqual([])
+    read.fails = false
+    await page.keyboard.press("Enter")
+    await expect(page.getByText(ASKED)).toBeVisible()
+    // It was not sent behind anybody's back.
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await box(page).click()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]).toMatchObject({ agent: "build", model: OWN })
+  })
+
+  test("is not sent when its words change meanwhile, and says so", async ({ page }) => {
+    const { read, sent } = await send(page, "Sent early", asking(target.id))
+    await page.keyboard.type(" or late")
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("Sent early or late")
+  })
+
+  for (const change of [
+    {
+      what: "words that become a command",
+      text: "delete the old logs",
+      keys: ["Home", "!"],
+      left: "delete the old logs",
+    },
+    { what: "a command that becomes words", text: "!ls -la", keys: ["Escape"], left: "ls -la" },
+  ])
+    test(`is not sent as something else: ${change.what}`, async ({ page }) => {
+      const { read, sent, others } = await open(page, target.id, asking(target.id))
+      await row(page, target.id).click()
+      await expect(loading(page)).toBeVisible()
+      await box(page).click()
+      await page.keyboard.type(change.text)
+      await page.keyboard.press("Enter")
+      for (const key of change.keys) await page.keyboard.press(key)
+      await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+      read.answer.resolve()
+      await expect(page.getByText(ASKED)).toBeVisible()
+      await page.waitForTimeout(500)
+      expect([...sent, ...others]).toEqual([])
+      await expect(box(page)).toHaveText(change.left)
+    })
+
+  test("does not go out with Full access that was given after Send", async ({ page }) => {
+    const { read, sent } = await open(page, target.id, asking(target.id))
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Sent early")
+    await page.keyboard.press("Enter")
+    await page.getByRole("button", { name: "Mode: Manual", exact: true }).click()
+    await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("Sent early")
+  })
+
+  test("goes out in Plan mode when that was chosen after Send: it allows less", async ({ page }) => {
+    const { read, sent } = await open(page, target.id, asking(target.id))
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Sent early")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Shift+Tab")
+    await expect(page.getByRole("button", { name: "Mode: Plan", exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect.poll(() => sent.map((message) => message.agent)).toEqual(["plan"])
+  })
+
+  test("an answer to a plan that waits goes out in Plan mode, which comes with the chat", async ({ page }) => {
+    const { read, sent } = await open(page, target.id, waitingPlan(target.id))
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Yes, but keep the old names")
+    await page.keyboard.press("Enter")
+    read.answer.resolve()
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]).toMatchObject({ agent: "plan" })
+    expect(sent[0]!.parts[0]!.text).toContain("Yes, but keep the old names")
+    await expect(page.getByText("Your message was not sent", { exact: true })).toHaveCount(0)
+  })
+
+  test("a command goes out as a command", async ({ page }) => {
+    const { read, sent, others } = await open(page, target.id, asking(target.id))
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("!ls -la")
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    expect(others).toEqual([])
+    read.answer.resolve()
+    await expect.poll(() => others.length).toBe(1)
+    expect(others[0]).toMatchObject({ command: "ls -la", agent: "build", model: OWN })
+    expect(sent).toEqual([])
+  })
+
+  test("goes with a session that is deleted meanwhile, and no notice names a box that is gone", async ({ page }) => {
+    const { read, sent, tell, setup } = await send(page, "Sent early", asking(target.id))
+    const info = setup.mock.sessions.find((session) => session.id === target.id)
+    tell("session.deleted", { sessionID: target.id, info })
+    await expect(loading(page)).toHaveCount(0)
+    read.answer.resolve()
+    await page.waitForTimeout(500)
+    await expect(page.getByText("Your message was not sent", { exact: true })).toHaveCount(0)
+    expect(sent).toEqual([])
+  })
+
+  test("is not sent when the person leaves meanwhile, says so, and waits in its box", async ({ page }) => {
+    const { read, sent } = await send(page, "Sent early", asking(target.id))
+    await row(page, READY.id).click()
+    await expect(title(page)).toContainText(READY.title)
+    await expect(page.getByText("It is still in its message box.", { exact: false })).toBeVisible()
+    await expect(box(page)).toHaveText("")
+    read.answer.resolve()
+    await back(page).click()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await expect(box(page)).toHaveText("Sent early")
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+  })
+})
+
+test("a chat that is quick to read never shows its page without it", async ({ page }) => {
+  const target = TARGETS[0]!
+  // Answered inside the page, so a busy machine cannot make it slow.
+  await page.addInitScript(
+    ({ path, body }) => {
+      const ask = window.fetch
+      const answer: typeof fetch = Object.assign(
+        (input: RequestInfo | URL, init?: RequestInit) =>
+          new URL(input instanceof Request ? input.url : String(input), location.href).pathname === path
+            ? Promise.resolve(new Response(body, { headers: { "content-type": "application/json" } }))
+            : ask(input, init),
+        ask,
+      )
+      window.fetch = answer
+    },
+    { path: `/session/${target.id}/message`, body: JSON.stringify(questions(target.id)) },
+  )
+  await open(page, target.id)
+  await page.evaluate(() => {
+    const drawn = { place: 0 }
+    Object.assign(window, { drawn })
+    new MutationObserver(() => {
+      if (document.querySelector('[data-component="vxs-chat-place"]')) drawn.place++
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  await row(page, target.id).click()
+  await expect(question(page, LAST)).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { drawn: { place: number } }).drawn.place)).toBe(0)
+})

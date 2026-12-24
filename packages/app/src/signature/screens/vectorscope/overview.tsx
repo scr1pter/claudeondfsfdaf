@@ -11,7 +11,7 @@ import { estimateText, reviewSpendText } from "@/features/pull-requests/ai-revie
 import type { PullRequest } from "@/features/pull-requests/pull-requests"
 import type { VxsKey } from "../../i18n"
 import { automaticReviews, secretsUrl } from "./automatic"
-import { CreatePullRequest } from "./create"
+import { NewPullRequest } from "./create"
 import { ChevronRight, Diamond, External, FileIcon, Lens, ModelServer, Orbit, Pull, Refresh, Rules } from "./icons"
 import { AutomaticWords, ChangesSummary, useWaiting } from "./list"
 import { authorOf, createClock, Decision, Diff, refocus, SendsChip, useTargetWords, VerdictChip } from "./parts"
@@ -53,19 +53,7 @@ export function VectorscopeOverview(props: OverviewProps) {
         <p>{line().join(" · ")}</p>
       </div>
 
-      <Show when={model().createOpen() && !signedOut()}>
-        <CreatePullRequest state={props.state} defaultBranch={props.defaultBranch} />
-      </Show>
-      <Show when={!model().createOpen() && model().createdUrl()}>
-        {(url) => (
-          <div data-vxs-part="vs-created" role="status">
-            <span>{language.t("vxs.vectorscope.create.done")}</span>
-            <a href={url()} target="_blank" rel="noopener noreferrer">
-              {language.t("vxs.vectorscope.create.done.open")}
-            </a>
-          </div>
-        )}
-      </Show>
+      <NewPullRequest state={props.state} defaultBranch={props.defaultBranch} off={signedOut()} />
 
       <div data-vxs-part="vs-cards">
         <Show when={props.state.props.onChanges}>

@@ -4,7 +4,7 @@ import { useSDK } from "@/context/sdk"
 import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useTabs } from "@/context/tabs"
-import { applyReviewFix, askAgent, askAgentPrompt, type ReviewFindingView } from "@/features/pull-requests/ai-review"
+import { applyReviewFix, askAgentPrompt, type ReviewFindingView } from "@/features/pull-requests/ai-review"
 import {
   canFixInWorkspace,
   createFindingActions,
@@ -12,6 +12,7 @@ import {
   REMEMBER,
   type FindingActions,
 } from "@/features/pull-requests/finding-actions"
+import { requestComposerPrompt } from "@/utils/composer-handoff"
 import { Persist, persisted } from "@/utils/persist"
 import { showToast } from "@/utils/toast"
 import type { SessionReview } from "./session-reviews-model"
@@ -81,13 +82,15 @@ export function createSessionFindings(input: {
       open.set(runID, actions)
       return actions
     },
-    /** Hands the finding to the agent of this conversation, or starts a new one while its message box holds a draft. */
-    ask: (finding: ReviewFindingView) =>
-      askAgent(askAgentPrompt(undefined, finding), (prompt) =>
-        tabs.newDraft({ server: ServerConnection.key(serverSDK().server), directory: sdk().directory }, prompt, {
-          send: true,
-        }),
-      ),
+    /**
+     * Puts the finding in the message box of this conversation, or of a new one while this one's holds a draft. The
+     * person reads it there and sends it.
+     */
+    ask: (finding: ReviewFindingView) => {
+      const text = askAgentPrompt(undefined, finding)
+      if (requestComposerPrompt({ text, send: false })) return
+      tabs.newDraft({ server: ServerConnection.key(serverSDK().server), directory: sdk().directory }, text)
+    },
     canFix: canFixInWorkspace,
     fix: (finding: ReviewFindingView) => fixInWorkspace(undefined, finding),
     /** Whether every finding of a long review shows. */

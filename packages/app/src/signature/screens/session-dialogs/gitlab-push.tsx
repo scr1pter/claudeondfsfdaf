@@ -26,7 +26,7 @@ export function GitlabPushDialog(props: { projectPath: string }) {
     >
       <div data-part="off-in-local">
         <Suspense>
-          <OffInLocal source="gitlab" named />
+          <OffInLocal source={["gitlab", "git-remote"]} named />
         </Suspense>
       </div>
       <Switch>

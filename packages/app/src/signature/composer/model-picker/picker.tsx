@@ -49,7 +49,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const zdr = useNotZdr(directory, { wait: false })
   const [own, setOwn] = createSignal(false)
   const [trigger, setTrigger] = createSignal<HTMLElement>()
-  const [content, setContent] = createSignal<HTMLElement>()
+  const [surface, setSurface] = createSignal<HTMLElement>()
   // Kobalte places a popover on whole pixels; the chip can start between two, and the picker's edge follows the chip's.
   const [nudge, setNudge] = createSignal(0)
   // Above the box, as on the board, unless that leaves few rows and there is more room under the chip.
@@ -64,6 +64,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
     if (value) after.run = undefined
     setOwn(value)
     props.onOpenChange?.(value)
+    // Kobalte gives the search the focus in a timer after the list is drawn, and the next key can come before that.
+    if (value) surface()?.querySelector("input")?.focus({ preventScroll: true })
   }
   const leave = (run: () => void) => {
     after.run = run
@@ -116,8 +118,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
       </Popover.Trigger>
       <Popover.Portal mount={props.portalMount}>
         <VxsPopoverContent
+          ref={setSurface}
           portal={false}
-          ref={setContent}
           data-vxs-picker="popover"
           // A dialog of today's takes Escape before anything in it: this leaves the key to a picker opened from there.
           data-dialog-keys="capture"
@@ -129,7 +131,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             "z-index": props.overlayZIndex ?? (layer() > LAYER ? layer() + 1 : undefined),
           }}
           onCloseAutoFocus={() => {
-            // The focus is back on the trigger first, so whatever comes next has a place to return it to.
+            // The focus is back on the trigger first, so whatever comes next has a place to return it to. A picker that
+            // was opened again meanwhile keeps the focus: without it, it would close at once.
             const run = after.run
             after.run = undefined
             if (!run) return
@@ -144,7 +147,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
           onFocusOutside={(event: Event) => {
             if (!after.returning) return
             event.preventDefault()
-            requestAnimationFrame(() => content()?.querySelector("input")?.focus())
+            requestAnimationFrame(() => surface()?.querySelector("input")?.focus())
           }}
         >
           <ModelPickerBody

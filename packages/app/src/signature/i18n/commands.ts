@@ -13,7 +13,7 @@ export const commands = {
   "vxs.commands.vectorscope.words": "Review uncommitted changes with Vectorscope",
   "vxs.commands.review.words": "Review the current changes",
   "vxs.commands.workflow.words": "Run a saved workflow",
-  "vxs.commands.compact.words": "Summarize the session to reduce context size",
+  "vxs.commands.compact.words": "Summarize the conversation to free context",
   "vxs.commands.fork.words": "Create a new session from a previous message",
   "vxs.commands.share.words": "Review the public copy, publish, copy its link, or unshare",
   "vxs.commands.undo.words": "Restore the files and conversation to before the last request",

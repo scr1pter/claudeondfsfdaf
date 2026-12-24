@@ -2653,6 +2653,7 @@ const layer = Layer.effect(
           })
           if (next.research) userResearch = mergeConfig(userResearch, { research: next.research })
           result = mergeConfigConcatArrays(result, omit(next, ["local", ...userOnly]))
+          claimCommands(next.command, false)
         }
 
         for (const [name, mode] of Object.entries(result.mode ?? {})) {

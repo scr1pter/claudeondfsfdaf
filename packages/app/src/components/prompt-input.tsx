@@ -38,6 +38,7 @@ import { KeybindV2 } from "@vectordevai/ui/v2/keybind-v2"
 import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { IconButton } from "@vectordevai/ui/icon-button"
+import { Spinner } from "@vectordevai/ui/spinner"
 import { Select } from "@vectordevai/ui/select"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useCommand } from "@/context/command"
@@ -86,6 +87,7 @@ import {
   rememberPaste,
   restorePastes,
   showZdrRefusal,
+  followBox,
   terminalBox,
   type FollowupDraft,
   type ForegroundHold,
@@ -333,6 +335,11 @@ export interface PromptInputProps {
   reading?: "loading" | "failed" | "ready"
   /** A message that waited for `before` stays, because it or its model, agent or access is another one now. */
   onChanged?: () => void
+  /**
+   * The conversation while it is read for the first time; false when it cannot be read, and nothing is sent. The
+   * session's model and agent come with it, so a message waits for it and then goes out as if it had been here.
+   */
+  chat?: () => Promise<boolean> | undefined
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
   /**
@@ -645,11 +652,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   let dictation: DictationHandle | undefined
   let dictationStarting = false
   let voiceDisposed = false
-  const appendTranscript = (text: string) => {
-    const next = appendPromptText(prompt.current(), text)
+  const appendTranscript = (box: ReturnType<typeof prompt.capture>, text: string) => {
+    const next = appendPromptText(box.current(), text)
     if (!next) return
-    prompt.set(next.prompt, next.cursor)
+    box.set(next.prompt, next.cursor)
+    if (voiceDisposed || prompt.capture() !== box) return
     requestAnimationFrame(() => {
+      if (voiceDisposed || prompt.capture() !== box) return
       editorRef?.focus()
       if (editorRef) setCursorPosition(editorRef, next.cursor)
     })
@@ -675,6 +684,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
     if (dictationStarting) return
     dictationStarting = true
+    // The words are for the box they were spoken for, wherever the page is by the time they are read.
+    const spoken = followBox(prompt.capture())
     try {
       const handle = await startDictation({
         hold: () => zdr.holdNow(zdrStarted),
@@ -688,15 +699,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         onFinal: (text) => {
           dictation = undefined
           setRecordingLevel(0)
-          if (!voiceDisposed) appendTranscript(text)
+          appendTranscript(spoken.take(), text)
         },
         onError: (message) => {
           dictation = undefined
           setRecordingLevel(0)
-          if (!voiceDisposed) showToast({ title: "Dictation", description: message })
+          spoken.take()
+          // Also after the page was left: what was said is gone, and nothing else would say so.
+          showToast({ title: "Dictation", description: message })
         },
       })
-      if (voiceDisposed) {
+      // Left before the microphone was on: nothing was said yet.
+      if (voiceDisposed || prompt.capture() !== spoken.box()) {
         handle?.cancel()
         return
       }
@@ -709,9 +723,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
   }
 
+  // The microphone does not go along to another box; what was said until then still comes to its own.
+  createEffect(
+    on(
+      () => prompt.capture(),
+      () => dictation?.stop(),
+      { defer: true },
+    ),
+  )
   onCleanup(() => {
     voiceDisposed = true
-    dictation?.cancel()
+    dictation?.stop()
     dictation = undefined
   })
 
@@ -2358,11 +2380,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     toggleAccepting: (next) => {
       const id = props.controls.session.id
       if (id) return void permission[next ? "enableAutoAccept" : "disableAutoAccept"](id, sdk().directory)
+      if (accepting() === next) return
       setAcceptOnce(undefined)
       if (permission.isAutoAcceptingDirectory(sdk().directory) !== next)
         permission.toggleAutoAcceptDirectory(sdk().directory)
     },
     asks: permission.manualAsks,
+    pending: () => {
+      const id = props.controls.session.id
+      return id ? permission.modePending(id, sdk().directory) : undefined
+    },
   })
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
@@ -2510,7 +2537,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
+  // What waits for `props.chat`: the words, and whether they were a command and what they were allowed to do.
+  const [early, setEarly] = createSignal<{ words: Prompt; shell: boolean; access: ComposerMode; sessionID?: string }>()
   const sending = () =>
+    !!early() ||
     waitingFirst() ||
     !!cloudWaits() ||
     cloudSession(props.controls.session.id) ||
@@ -2541,6 +2571,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const composerGone = { value: false }
   onCleanup(() => {
     composerGone.value = true
+    const own = early()
+    // A session that was deleted took its message box along.
+    if (own && !(own.sessionID && serverSync().session.deleted(own.sessionID)))
+      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
     if (left.settings) props.onSettingsLeft?.(left.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
@@ -2551,6 +2585,23 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!needs && cloudPlace.chosen() && !send.blank()) {
       event.preventDefault()
       return sendToCloud()
+    }
+    const chat = needs || early() || send.blank() ? undefined : props.chat?.()
+    if (early()) return event.preventDefault()
+    if (chat) {
+      event.preventDefault()
+      const own = {
+        words: prompt.current(),
+        shell: chips.shell(),
+        access: chips.access(),
+        sessionID: props.controls.session.id,
+      }
+      setEarly(own)
+      return chat.then((came) => {
+        if (composerGone.value || early() !== own) return
+        setEarly(undefined)
+        if (came) return handleSubmit(event, options)
+      })
     }
     const before = needs || send.blank() ? undefined : props.before?.()
     if (before) {
@@ -2571,6 +2622,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     event.preventDefault()
     if (!send.blank()) needs.open(keepSettings(chips))
   }
+
+  createEffect(() => {
+    const own = early()
+    if (!own) return
+    // Not the agent and the model: those are what the chat brings. It can bring Plan mode too, with a plan that waits
+    // for its answer, so only a mode that allows more than the one at Send counts.
+    const allows = ["plan", "manual", "full"].indexOf(chips.access()) - ["plan", "manual", "full"].indexOf(own.access)
+    if (prompt.current() === own.words && chips.shell() === own.shell && allows <= 0) return
+    setEarly(undefined)
+    showToast({
+      title: language.t("vxs.chatPlace.unsent"),
+      description: language.t("vxs.chatPlace.unsent.changed"),
+    })
+  })
 
   // The message goes out as it was, to what the chips showed when Send was pressed. Any change ends the wait and frees
   // Send for what is in the box now.
@@ -3317,8 +3382,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       variant="ghost-muted"
                       size="normal"
                       class="max-w-[150px] justify-start"
+                      title={access.busy()}
+                      aria-busy={access.busy() ? "true" : undefined}
                     >
-                      <span class="size-1.5 shrink-0 rounded-full" style={{ background: access.meta().dot }} />
+                      <Show
+                        when={access.busy()}
+                        fallback={
+                          <span class="size-1.5 shrink-0 rounded-full" style={{ background: access.meta().dot }} />
+                        }
+                      >
+                        <Spinner class="size-3 shrink-0" />
+                      </Show>
                       <span class="truncate">{access.meta().label}</span>
                       <span class="-ml-0.5 -mr-1 flex shrink-0">
                         <Icon name="chevron-down" size="small" />

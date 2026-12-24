@@ -12,8 +12,21 @@ export const KEY = "vector.mode"
 export const Mode = Schema.Literals(["manual", "full"])
 export type Mode = typeof Mode.Type
 
-/** `by` is the SHA-256 of the key of the window that set Manual: only that window can loosen it. */
-const Mark = Schema.Struct({ mode: Mode, by: Schema.String })
+/**
+ * `by` of a conversation that was started in Manual with nobody's key, as this computer does for a paired phone. The
+ * first window that says a mode takes it over. No key's SHA-256 can be this, and it stands only beside "manual".
+ */
+export const STARTED = "started"
+
+/**
+ * `by` is the SHA-256 of the key of the window that set the mode: only that window can loosen Manual. Full access is
+ * always some window's choice, so one that names no window cannot be read.
+ */
+const Mark = Schema.Struct({ mode: Mode, by: Schema.String }).check(
+  Schema.makeFilter((mark) => mark.mode === "manual" || (mark.by !== "" && mark.by !== STARTED), {
+    expected: "Full access set by a window",
+  }),
+)
 export type Mark = typeof Mark.Type
 
 /** A mark nobody can read is Manual, and nobody's to loosen. */
@@ -33,12 +46,16 @@ export function read(node: Node | undefined): Mark | undefined {
   return mark._tag === "Some" ? mark.value : LOCKED
 }
 
-/** Whether the sessions above this one no longer matter: it has its own mark, or it is one of Vector's own runs. */
-export function decides(node: Node) {
-  return read(node) !== undefined || (node.internal ?? undefined) !== undefined
+/** Whether a session is one of Vector's own runs, which takes no mode from the conversation above it. */
+export function separate(node: Node) {
+  return (node.internal ?? undefined) !== undefined
 }
 
-/** The mode of a session, from itself and the sessions above it, nearest first. */
+/**
+ * The mode of a session, from itself and the sessions above it, nearest first. The highest mark counts: the mode is
+ * chosen for a whole conversation, so the latest choice reaches a helper that has a mark of its own too.
+ */
 export function of(lineage: readonly Node[]) {
-  return read(lineage.find(decides))
+  const end = lineage.findIndex(separate)
+  return (end === -1 ? lineage : lineage.slice(0, end + 1)).map(read).findLast((mark) => mark !== undefined)
 }

@@ -191,8 +191,7 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
                   onCloseFile={props.onCloseFile}
                   onOpenFile={props.onOpenFile}
                   readFile={readFile}
-                  // The Signature reader marks a commented line by the row under it, which a block's buttons have too.
-                  blocks={signature() ? undefined : props.blocks}
+                  blocks={props.blocks}
                   onLineComment={props.onLineComment}
                   onLineCommentUpdate={props.onLineCommentUpdate}
                   onLineCommentDelete={props.onLineCommentDelete}

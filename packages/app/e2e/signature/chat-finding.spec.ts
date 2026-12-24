@@ -104,16 +104,22 @@ test("what a review cannot vouch for is not offered: no fix without the lines it
   await expect(cards(page).getByText("Double-checked")).toHaveCount(0)
 })
 
-test("Ask the agent sends the finding to this conversation", async ({ page }) => {
+test("Ask the agent puts the finding in this conversation's message box, and the person sends it", async ({ page }) => {
   await open(page)
-  const sent = page.waitForRequest(
-    (request) => request.method() === "POST" && request.url().includes(`/session/${WARN_ID}/prompt_async`),
-  )
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (request.method() !== "POST" || !request.url().includes(`/session/${WARN_ID}/prompt_async`)) return
+    const body = request.postDataJSON() as { parts: { text?: string }[] }
+    sent.push(body.parts.map((part) => part.text ?? "").join(""))
+  })
   await button(page, "Ask the agent").click()
-  const body = (await sent).postDataJSON() as { parts: { text?: string }[] }
-  const text = body.parts.map((part) => part.text ?? "").join("")
-  expect(text).toContain("Vectorscope found a problem in the uncommitted changes in this checkout.")
-  expect(text).toContain(`concern · bug · ${AI_REVIEW}:147`)
+  const box = page.locator('[data-component="prompt-input"]')
+  await expect(box).toBeFocused()
+  await expect(box).toContainText("Vectorscope found a problem in the uncommitted changes in this checkout.")
+  expect(sent).toEqual([])
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  await expect.poll(() => sent).toHaveLength(1)
+  expect(sent[0]).toContain(`concern · bug · ${AI_REVIEW}:147`)
 })
 
 test("Fix in a new workspace hands the finding to the launcher", async ({ page }) => {

@@ -914,7 +914,8 @@ export function MessageTimeline(props: {
           }
           open={toolOpen[row().group.key] === true}
           onOpenChange={(value) => setToolOpen(row().group.key, value)}
-          onOpenCall={(id) => setToolOpen(id, true)}
+          callOpen={(id) => toolOpen[id] === true}
+          onCallOpenChange={setToolOpen}
           onSizeChange={onSizeChange}
           call={(part) => (
             <Show when={messageByID().get(part.messageID)}>
@@ -1121,7 +1122,9 @@ export function MessageTimeline(props: {
                   <MessageDivider
                     label={language.t(
                       turnDividerRow().label === "interrupted"
-                        ? "ui.message.interrupted"
+                        ? vxs()
+                          ? "vxs.chat.stopped"
+                          : "ui.message.interrupted"
                         : vxs()
                           ? "vxs.chat.compacted"
                           : "ui.messagePart.compaction",

@@ -50,7 +50,7 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const id = createUniqueId()
-  const page = useComputerSettings(props.computer)
+  const page = useComputerSettings(props.computer, { browse: true })
   const store = page.store
   // The board's apostrophes are curly; the words themselves are today's.
   const t = (...args: Parameters<typeof page.t>) => page.t(...args).replaceAll("'", "’")
@@ -523,7 +523,10 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                               kind="secondary"
                               size={24}
                               disabled={page.busy() || page.locked("blocked") || !lists().search}
-                              onClick={() => page.setStore("blocking", true)}
+                              onClick={() => {
+                                page.setStore("blocking", true)
+                                page.search("")
+                              }}
                             >
                               {t("computer.action.blockApp")}
                             </VxsButton>
