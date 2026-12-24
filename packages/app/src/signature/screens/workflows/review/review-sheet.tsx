@@ -65,6 +65,7 @@ const MODES: Mode[] = ["agent", "main", "split"]
 /** Today's time to answer "Confirm …", and the shortest time that counts as a second press, not a double click. */
 const CONFIRM_MS = 3500
 const SECOND_PRESS_MS = 400
+const REFRESHED_MS = 2_000
 
 export function ReviewSheet(props: OverlayProps) {
   const ctx = useFrameContext()
@@ -270,6 +271,21 @@ function Review(props: {
       { defer: true },
     ),
   )
+  // An unchanged tree looks the same after a read, which is often over at once: the button says that it was read.
+  const [refreshed, setRefreshed] = createSignal(false)
+  let settle: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(settle))
+  const refreshMain = async () => {
+    clearTimeout(settle)
+    setRefreshed(false)
+    const owner = id()
+    await readMain()
+    if (owner !== id() || main().state !== "ready") return
+    setRefreshed(true)
+    clearTimeout(settle)
+    settle = setTimeout(() => setRefreshed(false), REFRESHED_MS)
+  }
+  createEffect(on(id, () => setRefreshed(false), { defer: true }))
   const show = (next: Mode) => {
     const before = mode()
     setMode(next)
@@ -415,8 +431,14 @@ function Review(props: {
             </For>
           </div>
           <Show when={mode() !== "agent"}>
-            <VxsButton kind="ghost" size={24} class="vxs-rv-refresh" onClick={() => void readMain()}>
-              {t(main().state === "loading" ? "vxs.review.refreshingMain" : "vxs.review.refreshMain")}
+            <VxsButton kind="ghost" size={24} class="vxs-rv-refresh" onClick={() => void refreshMain()}>
+              {t(
+                main().state === "loading"
+                  ? "vxs.review.refreshingMain"
+                  : refreshed()
+                    ? "vxs.review.refreshedMain"
+                    : "vxs.review.refreshMain",
+              )}
             </VxsButton>
           </Show>
         </div>

@@ -530,6 +530,7 @@ test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a mai
     window.reviewDesk.main = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+mine"
   })
   await button(sheet, "Refresh main").click()
+  await expect(button(sheet, "Refreshed")).toBeVisible()
   await expect(sheet.getByRole("group", { name: "Main working tree" })).toContainText("mine")
   await page.evaluate(() => void (window.reviewDesk.fail.mainDiff = "gone"))
   await button(sheet, "Refresh main").click()
