@@ -16,7 +16,7 @@ on:
         default: false
         type: boolean
       dry_run:
-        description: "Artifacts-only unsigned preview from the main or redesign branch"
+        description: "Artifacts-only unsigned preview from the main or redesign branch; with prerelease it is Vector Beta, beside the installed Vector"
         required: false
         default: false
         type: boolean
@@ -40,6 +40,8 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   RELEASE_PRERELEASE: ${{ inputs.prerelease || false }}
   RELEASE_DRY_RUN: ${{ inputs.dry_run || false }}
+  # A practice build never looks for an update.
+  VECTOR_PRACTICE_BUILD: ${{ inputs.dry_run || false }}
   VECTOR_CHANNEL: ${{ inputs.prerelease && 'beta' || 'prod' }}
   VECTOR_PRODUCT_NAME: ${{ inputs.prerelease && 'Vector Beta' || 'Vector' }}
   HELPER_ARTIFACT_SUFFIX: ${{ inputs.tag || github.ref_name }}${{ inputs.prerelease && '-beta' || '' }}
@@ -72,8 +74,8 @@ jobs:
           set -euo pipefail
           # HANDS_DRY_RUN_GUARD_BEGIN
           if [ "$DRY_RUN" = "true" ]; then
-            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || { [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/redesign" ]; } || [ "$REQUESTED_UNSIGNED" != "true" ] || [ "$PRERELEASE" = "true" ] || [ -z "$GITHUB_REPOSITORY" ] || [ "$EVENT_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
-              echo "An artifacts-only preview requires same-repository workflow_dispatch on main or redesign with explicit allow_unsigned and the stable channel."
+            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || { [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/redesign" ]; } || [ "$REQUESTED_UNSIGNED" != "true" ] || [ -z "$GITHUB_REPOSITORY" ] || [ "$EVENT_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+              echo "An artifacts-only preview requires same-repository workflow_dispatch on main or redesign with explicit allow_unsigned."
               exit 1
             fi
           fi
@@ -96,15 +98,20 @@ jobs:
             exit 1
           }
 
-          jq -e --arg tag "$TAG" '.releases[] | select(.tag == $tag)' packages/web/public/changelog.json >/dev/null || {
-            echo "packages/web/public/changelog.json has no entry for $TAG"
+          # The notes are public words that are approved before a release. A practice run, which publishes nothing, may
+          # come before them.
+          missing_notes() {
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "::warning::$1 This practice run goes on. A release stops here."
+              return 0
+            fi
+            echo "$1"
             exit 1
           }
-
-          grep -Fq "version: \"$version\"" packages/web/src/data/vector-releases.ts || {
-            echo "packages/web/src/data/vector-releases.ts has no entry for $version"
-            exit 1
-          }
+          jq -e --arg tag "$TAG" '.releases[] | select(.tag == $tag)' packages/web/public/changelog.json >/dev/null ||
+            missing_notes "packages/web/public/changelog.json has no entry for $TAG."
+          grep -Fq "version: \"$version\"" packages/web/src/data/vector-releases.ts ||
+            missing_notes "packages/web/src/data/vector-releases.ts has no entry for $version."
 
           if [ "$DRY_RUN" != "true" ]; then
             tag_commit=$(git ls-remote --tags origin "refs/tags/$TAG^{}" | awk 'NR == 1 { print $1 }')

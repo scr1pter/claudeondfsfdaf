@@ -278,6 +278,8 @@ export type ParallelWorkspaceRecord = {
   sourceBranch?: string
   /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
   targetBranch?: string
+  /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
+  skipsCommitCheck?: boolean
   parentSessionId?: string
   isolatedPath: string
   isolation: "git-worktree" | "copy"

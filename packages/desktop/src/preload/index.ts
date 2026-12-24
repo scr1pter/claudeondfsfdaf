@@ -401,8 +401,9 @@ const api: ElectronAPI = {
     create: (input) => ipcRenderer.invoke("swarm-runs-create", input),
     resume: (id) => ipcRenderer.invoke("swarm-runs-resume", id),
     stop: (id) => ipcRenderer.invoke("swarm-runs-stop", id),
-    merge: (id, force) => ipcRenderer.invoke("swarm-runs-merge", id, force),
-    mergeSelection: (id, selection, force) => ipcRenderer.invoke("swarm-runs-merge-selection", id, selection, force),
+    merge: (id, force, expected) => ipcRenderer.invoke("swarm-runs-merge", id, force, expected),
+    mergeSelection: (id, selection, force, expected) =>
+      ipcRenderer.invoke("swarm-runs-merge-selection", id, selection, force, expected),
     discard: (id) => ipcRenderer.invoke("swarm-runs-discard", id),
   },
   backgroundTasks: {
