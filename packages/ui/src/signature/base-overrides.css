@@ -11,7 +11,7 @@
     outline-offset: 2px !important;
   }
   /* A text field shows its focus on its border; index.css outlines every input inside it with !important. */
-  html[data-shell="signature"] [data-component="vxs-text-field"] :is(input, textarea):focus-visible {
+  html[data-shell="signature"] [data-component="vxs-text-field"] [data-slot="input"]:focus-visible {
     outline: none !important;
   }
   /* Rows and pills: inset ring, no outline. */
