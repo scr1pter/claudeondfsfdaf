@@ -5,7 +5,7 @@ import type { LocalRecommendation, LocalServer, LocalStatus } from "@vectordevai
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
-import { createSignal, createUniqueId, For, Index, Match, Show, Switch } from "solid-js"
+import { createEffect, createSignal, createUniqueId, For, Index, Match, on, onMount, Show, Switch } from "solid-js"
 import { webNoteLocked } from "@/components/settings-v2/local-model"
 import type { Loosening } from "@/features/local/allow-dialog"
 import {
@@ -27,6 +27,7 @@ import { STEPS, useLocalSetup } from "@/features/local/use-local-setup"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsSelect } from "../parts"
 import { curly } from "../curly"
+import { keepFocus } from "./keep-focus"
 
 /** "This computer", or the host a server answers at ("gpu-box"). */
 export function useServerWords() {
@@ -119,6 +120,24 @@ export function LocalSetup(props: {
     void setup.add()
   }
   const last = () => setup.step() === STEPS.length - 1
+  // A step's own button is off while it works, and another step may have it off or not at all.
+  const [panel, setPanel] = createSignal<HTMLElement>()
+  createEffect(() => {
+    const element = panel()
+    if (element) keepFocus(element)
+  })
+  createEffect(
+    on(
+      setup.step,
+      () =>
+        requestAnimationFrame(() => {
+          const active = document.activeElement
+          if (!active || active === document.body || active.matches(":disabled"))
+            panel()?.focus({ preventScroll: true })
+        }),
+      { defer: true },
+    ),
+  )
   const title = ctx.t("vxs.settings.local.setup")
 
   return (
@@ -136,7 +155,11 @@ export function LocalSetup(props: {
         closeLabel={ctx.t("vxs.settings.local.close", { title })}
         closeTitle={ctx.t("vxs.settings.local.close.title")}
       />
-      <ol data-part="steps" aria-label={ctx.t("vxs.settings.local.setup.steps")}>
+      <ol
+        ref={(element) => onMount(() => setPanel(element.closest<HTMLElement>('[role="dialog"]') ?? undefined))}
+        data-part="steps"
+        aria-label={ctx.t("vxs.settings.local.setup.steps")}
+      >
         <Index each={STEPS}>
           {(name, index) => (
             <li
