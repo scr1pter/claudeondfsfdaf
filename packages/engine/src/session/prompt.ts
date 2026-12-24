@@ -41,6 +41,7 @@ import { Plugin } from "../plugin"
 import { MAX_STEPS_PROMPT } from "@vectordevai/core/session/runner/max-steps"
 import { ToolRegistry } from "@/tool/registry"
 import { ComputerAvailability } from "@/computer/availability"
+import { ComputerSession } from "@/computer/session"
 import { ComputerScale } from "@/computer/scale"
 import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
@@ -493,6 +494,7 @@ const layer = Layer.effect(
     const lsp = yield* LSP.Service
     const registry = yield* ToolRegistry.Service
     const computer = yield* ComputerAvailability.Service
+    const computerSessions = yield* ComputerSession.Service
     const truncate = yield* Truncate.Service
     const image = yield* Image.Service
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -658,6 +660,12 @@ const layer = Layer.effect(
     const within = <A, E, R>(sessionID: SessionID, effect: Effect.Effect<A, E, R>) =>
       sessions.get(sessionID).pipe(
         Effect.orDie,
+        // Before anything runs in it: a command's MCP prompt is asked for before its message is saved.
+        Effect.tap((session) =>
+          Effect.map(zdrStarted(session), (started) => {
+            if (started) ReviewRoutes.stick(sessionID)
+          }),
+        ),
         Effect.andThen((session) =>
           session.agent === "workflow"
             ? Effect.die(
@@ -669,7 +677,10 @@ const layer = Layer.effect(
                     restricted
                       ? Effect.provideService(effect, ReviewMcp.Restricted, true)
                       : Effect.flatMap(rootSession(session), (root) =>
-                          Effect.provideService(effect, MCP.ForSession, root.id),
+                          effect.pipe(
+                            Effect.provideService(MCP.ForSession, root.id),
+                            Effect.provideService(MCP.Running, sessionID),
+                          ),
                         ),
                   ),
                 ),
@@ -698,6 +709,7 @@ const layer = Layer.effect(
       )
     const cancelHere = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
+      yield* computerSessions.halt(sessionID)
       yield* state.cancel(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
       // the wait, stops the tool from running if approved later, and tells every client to drop the prompt.
@@ -1039,7 +1051,7 @@ const layer = Layer.effect(
             args: taskArgs,
             sessions,
             instance: ctx,
-            shell: Shell.acceptable((yield* config.get()).shell),
+            shell: PlanShell.own(yield* config.getGlobal()),
           })
         : undefined
       const execute: typeof taskTool.execute = refused
@@ -1954,16 +1966,18 @@ const layer = Layer.effect(
         .pipe(Effect.orDie)
     })
 
-    // Whether zero data retention holds a session: it is on, or the session or one above it has sent under it. A child
-    // made before its parent first sent under it has no mark of its own (Session.create copies the parent's), and the
-    // parent's task tool may resume it with what the parent holds, so the sessions above it are read too.
-    const zdrHeld = (info: Session.Info): Effect.Effect<boolean> =>
+    // Whether a session or one above it has sent under zero data retention. A child made before its parent first sent
+    // under it has no mark of its own (Session.create copies the parent's), and the parent's task tool may resume it with
+    // what the parent holds, so the sessions above it are read too.
+    const zdrStarted = (info: Session.Info): Effect.Effect<boolean> =>
       Effect.gen(function* () {
-        if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata)) return true
+        if (ZdrState.started.has(info.id) || ZdrState.sticky(info.metadata)) return true
         if (!info.parentID) return false
         const parent = yield* sessions.get(info.parentID).pipe(Effect.option)
-        return Option.isSome(parent) && (yield* zdrHeld(parent.value))
+        return Option.isSome(parent) && (yield* zdrStarted(parent.value))
       })
+    // Whether zero data retention holds a session: it is on, or the session or one above it has sent under it.
+    const zdrHeld = (info: Session.Info) => (ReviewRoutes.held() ? Effect.succeed(true) : zdrStarted(info))
 
     const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (
       input: PromptInput,
@@ -2700,6 +2714,8 @@ const layer = Layer.effect(
       InstanceType<typeof NamedError.Unknown>
     > {
       const root = !session.parentID && !session.internal
+      // A plan belongs to the conversation, and so does everything that holds a planning turn to reading.
+      if (!root && PlanMessage.opOf(given.parts)) return yield* refusePlan(session.id, PLAN_IN_HELPER)
       const words = root && Plan.spoken(given.parts)
       const agent = given.agent || (words ? yield* unnamed(session) : undefined)
       // What is said while the plan is asked for is part of the request, also when its sender knows nothing of plans.
@@ -2759,7 +2775,7 @@ const layer = Layer.effect(
           input.agent !== "plan" &&
           !Plan.spoken(input.parts) &&
           ((yield* plans(session)) ||
-            (PlanHold.waits(session.metadata) && (yield* status.get(session.id)).type === "idle"))
+            (PlanHold.waits(session.metadata) && (yield* unnamed(session)) === "plan"))
         )
           return { input: { ...input, agent: "plan", parts: PlanMessage.mark(input.parts, undefined) } }
         if (!PlanMessage.carries(input.parts)) return { input }
@@ -4842,12 +4858,13 @@ const layer = Layer.effect(
       const place = yield* instruction.place()
       // What the request touches seeds recall over code links: the files of the last messages and the working tree's
       // changes, read once for the request. Not while planning: git runs the filters a repository names for that.
-      const changed = input.screenedRequest || input.planning
-        ? []
-        : yield* git.status(place.root).pipe(
-            Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
-            Effect.catchCause(() => Effect.succeed([] as string[])),
-          )
+      const changed =
+        input.screenedRequest || input.planning
+          ? []
+          : yield* git.status(place.root).pipe(
+              Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
+              Effect.catchCause(() => Effect.succeed([] as string[])),
+            )
       const result = yield* knowledge.recall(place, {
         query,
         files: SessionMemory.files(message),
@@ -5290,17 +5307,20 @@ const layer = Layer.effect(
       const messageID = input.messageID ?? MessageID.ascending()
       const isSubtask = (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
       const userAgent = isSubtask ? (sender ?? (yield* agents.defaultInfo()).name) : agent.name
+      if (!root && input.plan === true) return yield* refusePlan(input.sessionID, PLAN_IN_HELPER)
       const requested = root && (input.plan === true || bound === "plan")
       // Before any snippet runs: a command sent in Plan mode must not leave it by running on another agent.
       if (requested && (agent.name !== "plan" || userAgent !== "plan"))
         return yield* refusePlan(input.sessionID, "This command runs on another agent. Leave Plan mode to use it.")
 
-      const shell = Shell.acceptable((yield* config.get()).shell)
+      const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
+      const shell = planning
+        ? PlanShell.own(yield* config.getGlobal())
+        : Shell.acceptable((yield* config.get()).shell)
       const prepared = prepareCommandTemplate(yield* Effect.promise(async () => cmd.template), input.arguments, shell)
       // A command from the user's own config (global, or a project they trusted) runs its snippets when they invoke
       // it, without a prompt, except in Manual, where every command asks; only an explicit deny stops one. Snippets from
       // an MCP prompt or a skill came from elsewhere and are asked for like any other shell command.
-      const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
       const instance = yield* InstanceState.context
       const changes = planning
         ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance, shell)).find(Boolean)
@@ -5929,6 +5949,8 @@ function isFreeSelection(model: { providerID: string; modelID: string }) {
   return isFreeModelRef(model)
 }
 
+const PLAN_IN_HELPER = "Plan mode works in the main conversation, not in a helper's. Nothing was sent."
+
 // Whether a session has a plan, as far as its metadata and the messages in view say.
 /** The user messages that still count, with what each says to the plan: an undo hides some before they are removed. */
 function said(session: Session.Info, messages: readonly SessionV1.WithParts[]) {
@@ -6501,6 +6523,7 @@ export const node = LayerNode.make({
     LSP.node,
     ToolRegistry.node,
     ComputerAvailability.node,
+    ComputerSession.node,
     Truncate.node,
     Image.node,
     CrossSpawnSpawner.node,

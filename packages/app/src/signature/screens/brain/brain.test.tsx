@@ -210,12 +210,17 @@ test("a report is saved into the repository it was saved from", async () => {
   setDirectory("/repositories/two")
   last("research.export").answer("# Caches")
   await settle()
-  // The place is looked at first, in the same repository: nothing there reads as empty.
+  // A file of that name with other words in it is left alone, in the same repository.
   expect(last("file.read").directory).toBe("/repositories/one")
-  last("file.read").answer({ type: "text", content: "" })
+  last("file.read").answer({ type: "text", content: "Written by hand" })
+  await settle()
+  const free = last("file.read")
+  expect(free).toMatchObject({ directory: "/repositories/one", input: { directory: "/repositories/one" } })
+  free.answer({ type: "text", content: "" })
   await settle()
   expect(last("file.write")).toMatchObject({
     directory: "/repositories/one",
-    input: { directory: "/repositories/one", content: "# Caches" },
+    input: { directory: "/repositories/one", path: (free.input as { path: string }).path, content: "# Caches" },
   })
+  expect((free.input as { path: string }).path).toEndWith("-2.md")
 })

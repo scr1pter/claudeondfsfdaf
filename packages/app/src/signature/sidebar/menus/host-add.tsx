@@ -31,7 +31,12 @@ export function HostAddMenu(props: { host: string; anchor: () => HTMLElement | u
         label={ctx.t("vxs.tree.host.addMenu", { host: props.host })}
         data-vxs-sidebar-menu="host-add"
       >
-        <VxsMenuItem shortcut={shortcut(ctx, "⌘N", "Ctrl+N")} onSelect={() => ctx.bridge.open.newSession()}>
+        {/* A long name is cut off here; its tooltip has the whole of it. */}
+        <VxsMenuItem
+          title={label()}
+          shortcut={shortcut(ctx, "⌘N", "Ctrl+N")}
+          onSelect={() => ctx.bridge.open.newSession()}
+        >
           {label()}
         </VxsMenuItem>
         <VxsMenuItem

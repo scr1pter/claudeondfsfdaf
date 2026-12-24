@@ -36,7 +36,9 @@ export const commands = {
   "vxs.commands.queue.none": "Vector is waiting for your answer. Answer it in the chat first, then send this.",
   "vxs.commands.computer.normal": "{{name}} doesn’t work in Quick mode, so this message uses Normal.",
   "vxs.commands.computer.look": "In Plan mode Vector can look at your apps, but not change anything in them.",
-  "vxs.commands.cloud.zdr": "Zero data retention is on and the web is off, so nothing goes to your cloud computer.",
+  "vxs.commands.cloud.zdr": "Zero data retention is on, so nothing goes to your cloud computer.",
+  "vxs.commands.cloud.zdr.started":
+    "This conversation started under zero data retention, so nothing goes to your cloud computer.",
   "vxs.commands.cloud.checking": "Checking zero data retention…",
   "vxs.commands.cloud.unread": "Vector could not read zero data retention, so nothing goes to your cloud computer.",
   "vxs.commands.cloud.local": "Vector Local is on, so nothing goes to your cloud computer.",

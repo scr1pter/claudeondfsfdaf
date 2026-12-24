@@ -2,6 +2,8 @@
 // The desktop holds the Vercel token; nothing here ever receives it, and the
 // environment calls return names and targets, never remote values.
 
+import { desktopErrorText } from "@/utils/desktop-error"
+
 export type VercelScope = { teamId?: string; slug: string; name: string; kind: "personal" | "team" }
 
 export type VercelProjectSummary = {
@@ -207,12 +209,8 @@ export function vercelApi(): VercelApi | undefined {
   return api?.cloud?.vercel
 }
 
-// Electron prefixes a rejected invoke with "Error invoking remote method …:
-// Error:"; the user only needs Vercel's or Vector's own sentence.
-export function vercelErrorText(error: unknown, fallback: string) {
-  const message = error instanceof Error ? error.message : typeof error === "string" ? error : ""
-  return message.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, "").trim() || fallback
-}
+// The user only needs Vercel's or Vector's own sentence.
+export const vercelErrorText = desktopErrorText
 
 export const VERCEL_ENV_TARGETS: VercelEnvTarget[] = ["production", "preview", "development"]
 

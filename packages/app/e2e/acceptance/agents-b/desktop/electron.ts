@@ -39,16 +39,21 @@ export class Tray {
 
 export class Notification {
   static shown: { title: string; body: string }[] = []
+  static created: Notification[] = []
   static isSupported() {
     return true
   }
   options: { title: string; body: string }
+  handlers = new Map<string, () => void>()
   constructor(options: { title: string; body: string }) {
     this.options = options
   }
-  on() {}
+  on(event: string, handler: () => void) {
+    this.handlers.set(event, handler)
+  }
   show() {
     Notification.shown.push(this.options)
+    Notification.created.push(this)
   }
 }
 

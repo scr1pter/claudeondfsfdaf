@@ -113,7 +113,12 @@ export async function warpWorkspaceSession(input: {
     return false
   }
   if (!result?.data) {
-    if (result?.error && "name" in result.error && result.error.name === "VcsApplyError") {
+    if (
+      result?.error &&
+      "name" in result.error &&
+      result.error.name === "VcsApplyError" &&
+      result.error.data.reason !== "refused"
+    ) {
       await DialogAlert.show(
         input.dialog,
         "Unable to Warp Session",

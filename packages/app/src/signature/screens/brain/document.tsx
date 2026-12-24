@@ -42,6 +42,7 @@ import {
   warningLabel,
   type RecordKind,
 } from "@/components/settings-v2/memory-documents-model"
+import { askEngine } from "@/features/zdr/ask"
 import { useBrain } from "./brain"
 import { tabStep, typographic } from "./format"
 import { Action, Diamond, Gate, Glyph, Tag } from "./parts"
@@ -409,9 +410,9 @@ function FindMore(props: { documentID: string; counts: string; offered: boolean;
     if (!client || busy()) return
     const back = holdFocus()
     setBusy(true)
-    const result = await client.memory.distill
-      .run({ documentID: props.documentID }, { throwOnError: false })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
+    const result = await askEngine(client, () =>
+      client.memory.distill.run({ documentID: props.documentID }, { throwOnError: false }),
+    ).catch((cause: unknown) => ({ error: cause, data: undefined }))
     setBusy(false)
     back()
     setEstimate(undefined)

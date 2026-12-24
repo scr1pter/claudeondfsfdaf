@@ -1058,6 +1058,13 @@ describe("SpendGuard service", () => {
       expect((yield* guard.snapshot(fallback))?.budget).toEqual(focused)
       yield* guard.replaceFallback(fallback, deep)
       expect((yield* guard.snapshot(fallback))?.budget).toEqual({ usd: 2, steps: 240 })
+      // One given for the successor replaces it, held to the same guest's limits: the user changed or removed theirs.
+      const guest = yield* stopped(fallback, 2.5)
+      yield* guard.begin(fallback, { usd: 9, steps: 7 }, guest)
+      expect((yield* guard.snapshot(fallback))?.budget).toEqual({ usd: 2, steps: 7 })
+      yield* guard.end(fallback)
+      yield* guard.begin(fallback, {}, guest)
+      expect((yield* guard.snapshot(fallback))?.budget).toEqual({ usd: 2 })
       yield* guard.end(fallback)
 
       // A budget the owner arms before the successor begins replaces the carried one.
