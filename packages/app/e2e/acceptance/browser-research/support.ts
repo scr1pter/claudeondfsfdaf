@@ -6,7 +6,16 @@ import { connect } from "node:net"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Page } from "@playwright/test"
-import { composer, expect, harness, type ModelServer, newSession, openProject, sendPrompt, waitForReply } from "../helpers"
+import {
+  composer,
+  expect,
+  harness,
+  type ModelServer,
+  newSession,
+  openProject,
+  sendPrompt,
+  waitForReply,
+} from "../helpers"
 
 // What the browser-research specs share: a fake web on 127.0.0.1, the desktop app's real browser agent running in
 // Electron under a virtual display, a stand-in for the desktop's research browsers, and reads of the engine's own API.
@@ -82,7 +91,8 @@ const SITES: Record<string, (at: string, query: URLSearchParams) => string | und
         <input id="user" name="user" placeholder="User name"><input id="pw" name="pw" type="password" placeholder="Password">
         <button id="go" type="submit">Continue</button></form></main>`,
       )
-    if (at === "/order") return html("Order placed", "<main><h1>Order placed</h1><p>Order 1001 is on its way.</p></main>")
+    if (at === "/order")
+      return html("Order placed", "<main><h1>Order placed</h1><p>Order 1001 is on its way.</p></main>")
     if (at === "/after") return html("Signed in", "<main><h1>Welcome back</h1><p>Your account page.</p></main>")
     if (at === "/session") return html("Signed in", "<main><h1>Signed in</h1></main>")
     if (at === "/authorize")
@@ -240,6 +250,15 @@ export async function startDesktop() {
     inspect: (input: Record<string, unknown>) => control("/inspect", input),
     /** What the desktop told those tools, from index `since` on. */
     inspected: (since = 0): Promise<{ contextId: string; type: string }[]> => control(`/inspected?since=${since}`),
+    /** What Inspect reads of a tab: its console and its requests. */
+    logs: (contextId: string, tabId?: string) => control("/logs", { contextId, tabId }),
+    /** Developer tools on the page the Preview shows, as the app's own menu opens them. */
+    devtools: (open: boolean) => control("/devtools", { open }),
+    /** Ends that page's process, as a crash does. */
+    crash: () => control("/crash", {}),
+    /** Where the view of that page is in the window, and a picture of it as it is drawn. */
+    view: (): Promise<{ bounds?: { x: number; y: number; width: number; height: number }; picture?: string }> =>
+      control("/view"),
     /** Pointer and key input to the page the Preview shows, as the user's own. */
     input: (events: Record<string, unknown>[]) => control("/input", events),
     /** The value of a script run in the page the Preview shows. */
@@ -286,6 +305,7 @@ export async function installPreload(page: Page, desktop: Desktop) {
   await page.exposeFunction("__brActivity", (since: number) => desktop.activity(since))
   await page.exposeFunction("__brInspect", (input: Record<string, unknown>) => desktop.inspect(input))
   await page.exposeFunction("__brInspected", (since: number) => desktop.inspected(since))
+  await page.exposeFunction("__brLogs", (contextId: string, tabId?: string) => desktop.logs(contextId, tabId))
   await page.addInitScript(() => {
     type Listener = (event: unknown) => void
     const bridge = window as unknown as {
@@ -294,6 +314,7 @@ export async function installPreload(page: Page, desktop: Desktop) {
       __brActivity: (since: number) => Promise<unknown[]>
       __brInspect: (input: unknown) => Promise<unknown>
       __brInspected: (since: number) => Promise<unknown[]>
+      __brLogs: (contextId: string, tabId?: string) => Promise<unknown>
     }
     const state = {
       on: false,
@@ -346,6 +367,7 @@ export async function installPreload(page: Page, desktop: Desktop) {
         state.inspected.add(listener)
         return () => state.inspected.delete(listener)
       },
+      readBrowserAgentLogs: (contextId: string, tabId?: string) => bridge.__brLogs(contextId, tabId),
       onZoomFactorChanged: () => () => undefined,
       openLink: (url: string) => {
         state.links.push(url)
@@ -608,10 +630,14 @@ export async function answerAsk(page: Page, directory: string, pattern: string, 
 /** Waits for the engine to ask `permission` in `directory`, then answers that ask from its dock. Returns the ask. */
 export async function answerAskOf(page: Page, directory: string, permission: string, answer: "once" | "deny") {
   await expect
-    .poll(async () => (await engineJSON<Ask[]>("/permission", { directory })).some((item) => item.permission === permission), {
-      message: `the engine asks ${permission}`,
-      timeout: 60_000,
-    })
+    .poll(
+      async () =>
+        (await engineJSON<Ask[]>("/permission", { directory })).some((item) => item.permission === permission),
+      {
+        message: `the engine asks ${permission}`,
+        timeout: 60_000,
+      },
+    )
     .toBe(true)
   const ask = (await engineJSON<Ask[]>("/permission", { directory })).find((item) => item.permission === permission)!
   return answerAsk(page, directory, ask.patterns[0], answer)
@@ -626,7 +652,10 @@ export const QUOTE_2 =
 
 /** The research lead's provider turns after an approved plan: search, read both pages, two notes, the report. */
 export function researchTurns(web: Web, subquestions: readonly string[], match?: string) {
-  const call = (name: string, input: Record<string, unknown>) => ({ tools: [{ name, input }], ...(match ? { match } : {}) })
+  const call = (name: string, input: Record<string, unknown>) => ({
+    tools: [{ name, input }],
+    ...(match ? { match } : {}),
+  })
   return [
     call("research_search", { query: "heat pump heating bills cold climate field study" }),
     call("research_read", { url: web.url("article") }),
@@ -642,8 +671,16 @@ export function researchTurns(web: Web, subquestions: readonly string[], match?:
       title: "Heat pump savings in cold climates",
       answer: "Field trials found heating bills fell by 30 to 45 percent [N2]; one study followed 412 homes [N1].",
       sections: [
-        { heading: "What the studies measured", body: "One study followed 412 homes through two winters [N1].", subquestion: subquestions[0] },
-        { heading: "How large the savings were", body: "Bills fell by 30 to 45 percent [N2].", subquestion: subquestions[1] },
+        {
+          heading: "What the studies measured",
+          body: "One study followed 412 homes through two winters [N1].",
+          subquestion: subquestions[0],
+        },
+        {
+          heading: "How large the savings were",
+          body: "Bills fell by 30 to 45 percent [N2].",
+          subquestion: subquestions[1],
+        },
       ],
       open_questions: ["How much less do poorly insulated homes save?"],
     }),
@@ -651,7 +688,16 @@ export function researchTurns(web: Web, subquestions: readonly string[], match?:
 }
 
 export type ResearchDetail = {
-  run: { id: string; session_id: string; question: string; depth: string; scope: string; status: string; searches: number; plan?: { subquestions: string[]; format?: string; depth?: string } }
+  run: {
+    id: string
+    session_id: string
+    question: string
+    depth: string
+    scope: string
+    status: string
+    searches: number
+    plan?: { subquestions: string[]; format?: string; depth?: string }
+  }
   sources: { id: string; url: string; title: string; status: string }[]
   notes: { id: string; source: string; claim: string; quote: string; support?: string; verdict?: string }[]
   report?: string
@@ -684,7 +730,11 @@ export async function sendResearch(page: Page, text: string) {
   await page.keyboard.type(text)
   await page.keyboard.press("Enter")
   await expect(
-    page.getByRole("region", { name: "scrollable content" }).locator('[data-component="user-message"]').filter({ hasText: text }).last(),
+    page
+      .getByRole("region", { name: "scrollable content" })
+      .locator('[data-component="user-message"]')
+      .filter({ hasText: text })
+      .last(),
   ).toBeVisible()
 }
 
