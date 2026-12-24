@@ -564,13 +564,17 @@ test("/fork opens the same dialog", async ({ page }) => {
 test("share: the expiry menu has its check before the label, and every label in one line", async ({ page }) => {
   await open(page)
   await pick(page, "Share publicly…")
-  await dialog(page, "share").getByRole("button", { name: /^Public copy expiry/ }).click()
+  await dialog(page, "share")
+    .getByRole("button", { name: /^Public copy expiry/ })
+    .click()
   const rows = page.getByRole("menu", { name: "Public copy expiry" }).getByRole("menuitemradio")
   await expect(rows).toHaveText(["1 day", "7 days", "30 days"])
   const places = await rows.evaluateAll((all) =>
     all.map((row) => {
       const left = (part: string) =>
-        Math.round(row.querySelector(`[data-part="${part}"]`)!.getBoundingClientRect().left - row.getBoundingClientRect().left)
+        Math.round(
+          row.querySelector(`[data-part="${part}"]`)!.getBoundingClientRect().left - row.getBoundingClientRect().left,
+        )
       return [left("check"), left("label")]
     }),
   )
@@ -1205,6 +1209,22 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
   await expect(box).toBeFocused()
   expect((await lit()).all).toBe(0)
   expect(await colour()).toEqual(["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"])
+})
+
+test("find: closed by keyboard, it hands the keyboard to the message box when nothing had it before", async ({
+  page,
+}) => {
+  await open(page)
+  const find = page.getByRole("search", { name: "Find in chat" })
+  for (const close of ["Enter", "Escape"]) {
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    await page.keyboard.press("ControlOrMeta+f")
+    await expect(find.getByRole("searchbox")).toBeFocused()
+    if (close === "Enter") await find.getByRole("button", { name: "Close find" }).focus()
+    await page.keyboard.press(close)
+    await expect(find).toHaveCount(0)
+    await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+  }
 })
 
 test("find: a match inside a very long message comes on screen itself", async ({ page }) => {
