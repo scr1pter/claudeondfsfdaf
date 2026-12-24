@@ -683,7 +683,7 @@ const layer = Layer.effect(
                 ? {
                     metadata: {
                       ...("metadata" in replayPart ? replayPart.metadata : {}),
-                      compaction_replay: original.id,
+                      [MessageV2.REPLAY]: original.id,
                     },
                   }
                 : {}),

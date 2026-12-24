@@ -1101,6 +1101,9 @@ const layer: Layer.Layer<
           if (p.type === "compaction" && p.tail_start_id) {
             p.tail_start_id = idMap.get(p.tail_start_id)
           }
+          const repeats = p.type === "text" ? p.metadata?.[MessageV2.REPLAY] : undefined
+          if (p.type === "text" && typeof repeats === "string" && idMap.has(repeats))
+            p.metadata = { ...p.metadata, [MessageV2.REPLAY]: idMap.get(repeats) }
           yield* updatePart(p)
         }
       }
