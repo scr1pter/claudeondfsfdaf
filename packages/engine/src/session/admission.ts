@@ -44,6 +44,8 @@ export interface Policy {
     model: Provider.Model
     tools: readonly string[]
   }) => Lease | Effect.Effect<void> | undefined
+  // The pause before a failed request is sent again starts, after its settlement. The provider can ask for minutes.
+  readonly retrying?: () => void
 }
 
 // Internal, scoped to the owning prompt fiber. Ordinary sessions and V2 execution have no policy.

@@ -246,19 +246,31 @@ describe("agents at work", () => {
 
   test("without a window it decides again only after a pause, and never while a window is open", async () => {
     const seen = { windows: 0, settled: 0 }
-    const changed = createWorkWatch({ windows: () => seen.windows, settle: () => seen.settled++, pauseMs: 40 })
-    changed()
+    const watch = createWorkWatch({ windows: () => seen.windows, settle: () => seen.settled++, pauseMs: 40 })
+    watch.changed()
     await Bun.sleep(20)
-    changed()
+    watch.changed()
     await Bun.sleep(25)
     expect(seen.settled).toBe(0)
     await Bun.sleep(40)
     expect(seen.settled).toBe(1)
-    changed()
+    watch.changed()
     seen.windows = 1
     await Bun.sleep(60)
-    changed()
+    watch.changed()
     await Bun.sleep(60)
     expect(seen.settled).toBe(1)
+  })
+
+  test("closing the last window decides at once, but gives work that ended just now the pause", async () => {
+    const seen = { settled: 0 }
+    const watch = createWorkWatch({ windows: () => 0, settle: () => seen.settled++, pauseMs: 40 })
+    watch.closed()
+    expect(seen.settled).toBe(1)
+    watch.changed()
+    watch.closed()
+    expect(seen.settled).toBe(1)
+    await Bun.sleep(80)
+    expect(seen.settled).toBe(2)
   })
 })

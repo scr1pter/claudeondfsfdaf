@@ -6,10 +6,9 @@ import { Global } from "@vectordevai/core/global"
 import { hostedServer, roleModels } from "../../../app/src/features/local/local-model"
 import { capLabel, hasResearch, modesFor } from "../../../app/src/features/research/research-model"
 import { Config } from "../../src/config/config"
-import { PromptTrust } from "../../src/config/prompt-trust"
 import { Server } from "../../src/server/server"
 import { resetDatabase } from "../fixture/db"
-import { disposeAllInstances, tmpdir } from "../fixture/fixture"
+import { disposeAllInstances, resetPromptTrust, tmpdir } from "../fixture/fixture"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { LocalServers } from "../../../core/test/fixture/local-servers/serve"
 
@@ -61,10 +60,9 @@ describe("a model server added in Vector, as the app reads it", () => {
     ollama.route("GET /rules.md", () => new Response("Answer in French.\n".repeat(1_000)))
     await using tmp = await tmpdir({ git: true })
     try {
-      // The user's own config, written by hand and approved. This test runs first: a hand edit after another test's
-      // config is held until it is approved.
+      // The user's own config, written by hand. A record of approved settings that another test left would hold it.
+      resetPromptTrust()
       await Bun.write(globalFiles[1]!, JSON.stringify({ instructions: [`${ollama.origin}/rules.md`] }))
-      PromptTrust.accept([globalFiles[1]!])
       const sdk = client(tmp.path)
       const added = await sdk.local.servers.add({ url: `${ollama.origin}/v1` }, { throwOnError: true })
       await listing(sdk, tmp.path, added.data.provider)

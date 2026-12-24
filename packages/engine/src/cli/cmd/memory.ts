@@ -352,12 +352,15 @@ export const MemoryImportCommand = effectCmd({
     const file = Bun.file(path.resolve(args.file))
     if (!(yield* Effect.promise(() => file.exists()))) return yield* fail(`No file ${args.file}.`)
     if (file.size > BrainExport.LIMIT.text) return yield* fail("Vector imports at most 2 MB at a time.")
+    const text = yield* Effect.promise(() => file.text())
+    const problem = BrainExport.problem(text)
+    if (problem) return yield* fail(BrainExport.PROBLEM[problem])
     const memory = yield* where
     const result = yield* BrainExport.importText({
       brain: memory.brain,
       skills: yield* BrainSkill.Service,
       place: memory.place,
-      text: yield* Effect.promise(() => file.text()),
+      text,
     })
     UI.println(
       UI.Style.TEXT_SUCCESS_BOLD +
@@ -368,7 +371,9 @@ export const MemoryImportCommand = effectCmd({
     const left = [
       result.known ? `${result.known} already in memory` : undefined,
       result.refused ? `${result.refused} refused` : undefined,
-      result.over ? `${result.over} past the ${BrainExport.LIMIT.entries} one import brings in` : undefined,
+      result.over
+        ? `${result.over} past the ${BrainExport.LIMIT.entries} one import brings in (approve these, then import the file again)`
+        : undefined,
     ].filter((item): item is string => item !== undefined)
     if (left.length) UI.println(UI.Style.TEXT_DIM + `Left out: ${left.join(", ")}.` + UI.Style.TEXT_NORMAL)
     if (result.entries.length)

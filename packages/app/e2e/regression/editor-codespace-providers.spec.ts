@@ -95,8 +95,8 @@ async function openReadme(editor: Locator, row: Locator) {
   await expect(editor.locator(".monaco-editor")).toBeVisible()
 }
 
-/** Asks for an inline edit of the open file, and waits until it is saved. */
-async function editInline(page: Page, editor: Locator, files: Map<string, string>) {
+/** Asks for an inline edit of the open file, which the helper answers with `answer`. */
+async function askInline(page: Page, editor: Locator, answer: { info?: unknown; parts: unknown[] }) {
   // Inline edits use a hidden text helper. It must not be able to edit files with apply_patch/bash or strand a
   // permission/question request in a conversation the user cannot open.
   const helper: { created?: Record<string, unknown>; prompted?: Record<string, unknown> } = {}
@@ -108,7 +108,7 @@ async function editInline(page: Page, editor: Locator, files: Map<string, string
   await page.route(/\/session\/ses_inline_helper\/message(?:\?|$)/, async (route) => {
     if (route.request().method() !== "POST") return route.fallback()
     helper.prompted = route.request().postDataJSON()
-    await route.fulfill({ json: { parts: [{ type: "text", text: "# Updated Vector Editor\n" }] } })
+    await route.fulfill({ json: answer })
   })
   await editor.locator(".monaco-editor").click()
   // Monaco chooses its modifier from the browser user agent (the Desktop Chrome fixture emulates Windows).
@@ -121,6 +121,11 @@ async function editInline(page: Page, editor: Locator, files: Map<string, string
   await expect.poll(() => helper.prompted).toBeDefined()
   expect(helper.created).toMatchObject({ internal: "codespace.edit", parentID: sessionID })
   expect(helper.prompted?.tools).toEqual({ "*": false })
+}
+
+/** Asks for an inline edit of the open file, and waits until it is saved. */
+async function editInline(page: Page, editor: Locator, files: Map<string, string>) {
+  await askInline(page, editor, { parts: [{ type: "text", text: "# Updated Vector Editor\n" }] })
   await expect(editor.locator(".monaco-editor .view-lines")).toContainText("Updated Vector Editor")
   await expect.poll(() => files.get("README.md")).toBe("# Updated Vector Editor\n")
 }
@@ -178,4 +183,36 @@ test.describe("the new design", () => {
     await editInline(page, editor, files)
     expect(errors).toEqual([])
   })
+  test("an inline edit writes the model's answer, not its thinking", async ({ page }) => {
+    const { files } = await openEditor(page)
+    const editor = page.locator("[data-vxs-code-editor]")
+    await openReadme(editor, editor.getByRole("treeitem", { name: /README\.md/ }))
+    await askInline(page, editor, {
+      info: { finish: "stop" },
+      parts: [
+        { type: "reasoning", text: "The user wants a new heading." },
+        { type: "text", text: "# Updated Vector Editor\n" },
+      ],
+    })
+    await expect.poll(() => files.get("README.md")).not.toBe("# Vector Editor\n")
+    expect(files.get("README.md")).toBe("# Updated Vector Editor\n")
+  })
+
+  for (const [name, info, reason] of [
+    ["cut off", { finish: "length" }, "The model's answer was cut off. Nothing was replaced."],
+    [
+      "broken off by the provider",
+      { finish: "stop", error: { name: "APIError", data: { message: "Overloaded" } } },
+      "Overloaded",
+    ],
+  ] as const)
+    test(`an inline edit whose answer was ${name} changes nothing and says so`, async ({ page }) => {
+      const { files } = await openEditor(page)
+      const editor = page.locator("[data-vxs-code-editor]")
+      await openReadme(editor, editor.getByRole("treeitem", { name: /README\.md/ }))
+      await askInline(page, editor, { info, parts: [{ type: "text", text: "# Upd" }] })
+      await expect(page.getByText(reason, { exact: true })).toBeVisible()
+      await expect(editor.locator(".monaco-editor .view-lines")).toContainText("Vector Editor")
+      expect(files.get("README.md")).toBe("# Vector Editor\n")
+    })
 })

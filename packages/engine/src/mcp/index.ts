@@ -1260,7 +1260,9 @@ const layer = Layer.effect(
       if (yield* ReviewMcp.blocked) return new Set<string>()
       const s = yield* InstanceState.get(state)
       const own = (yield* cfgSvc.getGlobal()).mcp ?? {}
-      const listed = yield* Effect.forEach(Object.keys(s.clients), (name) =>
+      // A session's own server that takes the place of one of these promises nothing by its name.
+      const servers = (yield* reachable()).filter((entry) => entry.set === s)
+      const listed = yield* Effect.forEach(servers, ({ name }) =>
         getMcpConfig(name).pipe(
           Effect.map((entry) => (entry && isDeepEqual(entry, own[name]) ? (s.defs[name] ?? []) : [])),
           Effect.map((tools) =>

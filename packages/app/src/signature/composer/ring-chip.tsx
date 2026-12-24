@@ -27,15 +27,26 @@ export function RingChip(props: {
       void dialog.show(() => <DialogSettings section="usage" />)
     })
   return (
-    <VxsTooltip label={language.t("vxs.composer.ring.title", { share: share(), date: date("short") })} placement="top">
+    <VxsTooltip
+      label={
+        props.ring.left === 0
+          ? language.t("vxs.composer.ring.used.title", { date: date("short") })
+          : language.t("vxs.composer.ring.title", { share: share(), date: date("short") })
+      }
+      placement="top"
+    >
       <button
         type="button"
         data-component="vxs-chip"
         data-kind="blend"
         data-chip="ring"
         data-action="prompt-codium-ring"
-        data-level={props.ring.left < 5 ? "out" : props.ring.left < 20 ? "low" : undefined}
-        aria-label={language.t("vxs.composer.ring.aria", { share: share(), date: date("long") })}
+        data-level={props.ring.left < 5 ? "out" : props.ring.left <= 20 ? "low" : undefined}
+        aria-label={
+          props.ring.left === 0
+            ? language.t("vxs.composer.ring.used.aria", { date: date("long") })
+            : language.t("vxs.composer.ring.aria", { share: share(), date: date("long") })
+        }
         onClick={openUsage}
       >
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">

@@ -17,7 +17,6 @@ export const modelsMore = {
   "vxs.manage.show": "Show {{name}} in the model picker",
   "vxs.manage.all": "{{name}}: show all in the picker",
   "vxs.manage.all.title": "Show all in the picker",
-  "vxs.manage.empty": "No model results for “{{search}}”",
   "vxs.manage.none": "No models yet. Connect a provider to see its models here.",
   "vxs.manage.loading": "Loading…",
   "vxs.manage.failed": "Vector could not read the models. Try again in a moment.",
