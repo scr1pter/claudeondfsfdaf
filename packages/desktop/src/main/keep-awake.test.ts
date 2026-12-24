@@ -141,6 +141,10 @@ async function until(condition: () => boolean, ms = 2_000) {
   }
 }
 
+// Permissions and questions are asked for at the same moment, so either may arrive first.
+const inOrder = <T extends { path: string }>(seen: readonly T[]) =>
+  seen.toSorted((a, b) => a.path.localeCompare(b.path))
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 describe("startKeepAwake", () => {
@@ -753,7 +757,7 @@ describe("engineEventSource", () => {
       { id: "per_1", sessionID: "ses_worker" },
       { id: "que_1", sessionID: "ses_worker" },
     ])
-    expect(seen).toEqual(
+    expect(inOrder(seen)).toEqual(
       ["/api/session/active", "/api/session/ses_worker/permission", "/api/session/ses_worker/question"].map((path) => ({
         path,
         authorization: `Basic ${Buffer.from("vector:placeholder-password").toString("base64")}`,
@@ -786,8 +790,8 @@ describe("engineEventSource", () => {
       { id: "per_1", sessionID: "ses_a" },
       { id: "que_1", sessionID: "ses_b" },
     ])
-    expect(seen).toEqual(
-      ["/session/status", "/permission", "/question"].map((path) => ({ path, directory: "/repo", workspace: "wrk_1" })),
+    expect(inOrder(seen)).toEqual(
+      ["/permission", "/question", "/session/status"].map((path) => ({ path, directory: "/repo", workspace: "wrk_1" })),
     )
   })
 
@@ -959,6 +963,60 @@ describe("sessions at work", () => {
     server.drains.clear()
     server.state.drainsFail = false
     await until(() => it.awake.sessions().working === 0)
+    it.awake.stop()
+  })
+
+  test("a drain that just began counts through a failed read, and the prompt it waits on is kept", async () => {
+    const server = engine()
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.state.drainReads === 1)
+    server.state.drainsFail = true
+    server.drains.add("ses_v2")
+    server.current().push(server.event("permission.v2.asked", { id: "per_1", sessionID: "ses_v2" }))
+    server.current().push(server.event("session.next.step", { sessionID: "ses_v2" }))
+    await until(() => server.state.drainReads > 2)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    server.state.drainsFail = false
+    const reads = server.state.drainReads
+    await until(() => server.state.drainReads > reads + 1)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    server.drains.clear()
+    await until(() => it.awake.sessions().working === 0)
+    it.awake.stop()
+  })
+
+  test("a prompt answered while a session in doubt is asked about does not come back", async () => {
+    const server = engine()
+    const gate = Promise.withResolvers<void>()
+    const reads = { requests: 0 }
+    const statuses = server.source.statuses
+    server.source.statuses = async (location, signal) => {
+      const answer = await statuses(location, signal)
+      await gate.promise
+      return answer
+    }
+    const requests = server.source.requests
+    server.source.requests = async (location, signal) => {
+      reads.requests += 1
+      return requests(location, signal)
+    }
+    server.statuses.set("/repo", { ses_a: { type: "busy" } })
+    server.requests.set("/repo", [{ id: "per_1", sessionID: "ses_a" }])
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.streams.length === 1)
+    server.current().push(server.status("ses_a", "busy"))
+    await until(() => it.told.length === 1)
+    server.failing.add("/repo")
+    server.current().end()
+    await until(() => server.streams.length === 2 && reads.requests === 1)
+    server.failing.clear()
+    await until(() => reads.requests > 1)
+    await pause(40)
+    server.current().push(server.event("permission.replied", { requestID: "per_1", sessionID: "ses_a" }))
+    await pause(20)
+    gate.resolve()
+    await pause(20)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 0 })
     it.awake.stop()
   })
 

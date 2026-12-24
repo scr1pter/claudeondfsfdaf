@@ -891,9 +891,8 @@ test("over a draft for another server the tools are that server's, and this comp
   page.on("request", (request) => {
     if (request.url().startsWith("http://127.0.0.1:4999")) there.push(new URL(request.url()).pathname)
     const folder = new URL(request.url()).searchParams.get("directory") ?? request.headers()["x-vector-directory"] ?? ""
-    // Today's banner for held prompt files asks the server in use in both designs.
-    if (request.url().startsWith("http://127.0.0.1:4096") && !request.url().includes("/config/prompt-trust"))
-      if (decodeURIComponent(folder) === "/srv/packaging") here.push(request.url())
+    if (request.url().startsWith("http://127.0.0.1:4096") && decodeURIComponent(folder) === "/srv/packaging")
+      here.push(request.url())
   })
   await fromMore(page, /^Connected tools/)
   await expect(screen(page).getByText(/^packaging on build-box · \d+ tools?$/)).toBeVisible()

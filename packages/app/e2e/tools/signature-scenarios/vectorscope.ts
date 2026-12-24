@@ -415,106 +415,104 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
           }
           Object.defineProperty(window, "__vectorscope", { value: { calls } })
           const before = (window as unknown as { api?: object }).api
-          Object.defineProperty(window, "api", {
-            configurable: true,
-            value: {
-              ...before,
-              pullRequests: {
-                status: () => called("status", undefined, access()),
-                list: (cwd: string) => called("list", cwd, seed.pulls),
-                view: (cwd: string, number: number) =>
-                  called(
-                    "view",
-                    { cwd, number },
-                    {
-                      ...seed.pulls.find((pr) => pr.number === number)!,
-                      body: "Vectorscope reads each finding's model evidence, and warns when it is missing.",
-                      headRefOid: seed.head,
-                      baseRefOid: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
-                      isCrossRepository: false,
-                      files: [],
-                      commits: [],
-                      comments: [],
-                      reviews: [],
-                      statusCheckRollup: [],
-                      ...(number === 2184 ? seed.detail : {}),
-                    },
-                  ),
-                diff: () => called("diff", undefined, seed.diff),
-                review: (input: { comments?: unknown[] }) =>
-                  called("review", input, { posted: true, inline: seed.inline ?? input.comments?.length ?? 0 }),
-                merge: (input: unknown) => called("merge", input, { merged: true }),
-                create: (input: unknown) => called("create", input, { url: "https://github.com/you/vector/pull/2190" }),
-              },
-              ...(seed.detail
-                ? {
-                    parallelWorkspaces: { list: () => Promise.resolve([]) },
-                    repoRules: {
-                      save: (input: unknown) => called("rules.save", input, { id: "rule-1" }),
-                      remove: (id: string) => called("rules.remove", id, undefined),
-                    },
-                  }
-                : {}),
-              ci: {
-                runs: () => called("ci.runs", undefined, { ok: true, runs: seed.checks }),
-                repair: (_: string, id: number) =>
-                  called("ci.repair", id, {
-                    ok: true,
-                    prompt: "Fix the failing check review.render.",
-                    failure: {
-                      steps: [
-                        {
-                          job: "test",
-                          step: "review.render",
-                          kind: "TypeError",
-                          excerpt:
-                            "FAIL  packages/engine/test/cli/review.render.test.ts\n  ✕ prints saved findings without evidence (4 ms)\n    TypeError: Cannot read properties of undefined (reading 'text')",
-                        },
-                      ],
-                    },
-                  }),
-              },
-              githubAgents: {
-                status: (cwd: string) =>
-                  called("agents.status", cwd, {
-                    repo: "you/vector",
-                    repositoryId: "17",
-                    authorityId: "authority-you-17",
-                    defaultBranch: "main",
-                    signedIn: true,
-                    canDispatch: true,
-                    workflow: "current",
-                    listed: { agents: false, scheduled: false, noSecret: false, brain: false },
-                    bound: "not-yours-or-unknown",
-                    options: { mode: "codium", keys: [], autoReview: true, version: "1.99.113", schedules: [] },
-                    url: "https://github.com/you/vector/blob/main/.github/workflows/vector.yml",
-                  }),
-              },
-              github: {
-                auth: {
-                  status: () => Promise.resolve({ configured: true, authenticated: signedIn.value }),
-                  start: () =>
-                    called("auth.start", undefined, {
-                      userCode: "WDJB-MJHT",
-                      verificationUri: "https://github.com/login/device",
-                      expiresIn: 900,
-                    }),
-                  openVerification: () => Promise.resolve(),
-                  complete: () =>
-                    new Promise((resolve) =>
-                      Object.defineProperty(window, "__authorizeGithub", {
-                        configurable: true,
-                        value: () => {
-                          signedIn.value = true
-                          resolve({ ok: true, login: "you" })
-                        },
-                      }),
-                    ),
-                  cancel: () => Promise.resolve(),
-                  logout: () => {
-                    signedIn.value = false
-                    return called("auth.logout", undefined, undefined)
+          // Set, not defined: the button check watches what is set here and sees the calls.
+          Reflect.set(window, "api", {
+            ...before,
+            pullRequests: {
+              status: () => called("status", undefined, access()),
+              list: (cwd: string) => called("list", cwd, seed.pulls),
+              view: (cwd: string, number: number) =>
+                called(
+                  "view",
+                  { cwd, number },
+                  {
+                    ...seed.pulls.find((pr) => pr.number === number)!,
+                    body: "Vectorscope reads each finding's model evidence, and warns when it is missing.",
+                    headRefOid: seed.head,
+                    baseRefOid: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+                    isCrossRepository: false,
+                    files: [],
+                    commits: [],
+                    comments: [],
+                    reviews: [],
+                    statusCheckRollup: [],
+                    ...(number === 2184 ? seed.detail : {}),
                   },
+                ),
+              diff: () => called("diff", undefined, seed.diff),
+              review: (input: { comments?: unknown[] }) =>
+                called("review", input, { posted: true, inline: seed.inline ?? input.comments?.length ?? 0 }),
+              merge: (input: unknown) => called("merge", input, { merged: true }),
+              create: (input: unknown) => called("create", input, { url: "https://github.com/you/vector/pull/2190" }),
+            },
+            ...(seed.detail
+              ? {
+                  parallelWorkspaces: { list: () => Promise.resolve([]) },
+                  repoRules: {
+                    save: (input: unknown) => called("rules.save", input, { id: "rule-1" }),
+                    remove: (id: string) => called("rules.remove", id, undefined),
+                  },
+                }
+              : {}),
+            ci: {
+              runs: () => called("ci.runs", undefined, { ok: true, runs: seed.checks }),
+              repair: (_: string, id: number) =>
+                called("ci.repair", id, {
+                  ok: true,
+                  prompt: "Fix the failing check review.render.",
+                  failure: {
+                    steps: [
+                      {
+                        job: "test",
+                        step: "review.render",
+                        kind: "TypeError",
+                        excerpt:
+                          "FAIL  packages/engine/test/cli/review.render.test.ts\n  ✕ prints saved findings without evidence (4 ms)\n    TypeError: Cannot read properties of undefined (reading 'text')",
+                      },
+                    ],
+                  },
+                }),
+            },
+            githubAgents: {
+              status: (cwd: string) =>
+                called("agents.status", cwd, {
+                  repo: "you/vector",
+                  repositoryId: "17",
+                  authorityId: "authority-you-17",
+                  defaultBranch: "main",
+                  signedIn: true,
+                  canDispatch: true,
+                  workflow: "current",
+                  listed: { agents: false, scheduled: false, noSecret: false, brain: false },
+                  bound: "not-yours-or-unknown",
+                  options: { mode: "codium", keys: [], autoReview: true, version: "1.99.113", schedules: [] },
+                  url: "https://github.com/you/vector/blob/main/.github/workflows/vector.yml",
+                }),
+            },
+            github: {
+              auth: {
+                status: () => Promise.resolve({ configured: true, authenticated: signedIn.value }),
+                start: () =>
+                  called("auth.start", undefined, {
+                    userCode: "WDJB-MJHT",
+                    verificationUri: "https://github.com/login/device",
+                    expiresIn: 900,
+                  }),
+                openVerification: () => called("auth.openVerification", undefined, undefined),
+                complete: () =>
+                  new Promise((resolve) =>
+                    Object.defineProperty(window, "__authorizeGithub", {
+                      configurable: true,
+                      value: () => {
+                        signedIn.value = true
+                        resolve({ ok: true, login: "you" })
+                      },
+                    }),
+                  ),
+                cancel: () => Promise.resolve(),
+                logout: () => {
+                  signedIn.value = false
+                  return called("auth.logout", undefined, undefined)
                 },
               },
             },

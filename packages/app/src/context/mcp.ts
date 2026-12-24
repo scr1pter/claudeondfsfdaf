@@ -3,7 +3,8 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { toaster } from "@vectordevai/ui/toast"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
-import { ServerConnection, useServer } from "@/context/server"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
 import type { McpLocalConfig, McpRemoteConfig, McpStatus } from "@vectordevai/sdk/v2/client"
@@ -61,7 +62,7 @@ export function useMcpAdd() {
 export function useMcpToggle(failed?: (error: unknown) => void) {
   const sync = useSync()
   const language = useLanguage()
-  const server = useServer()
+  const serverSDK = useServerSDK()
   const platform = usePlatform()
   const dialog = useDialog()
 
@@ -90,8 +91,8 @@ export function useMcpToggle(failed?: (error: unknown) => void) {
       // comes back to it through localhost.
       if (
         sync().data.mcp?.[name]?.status !== "needs_auth" ||
-        server.current?.type === "sidecar" ||
-        ServerConnection.local(server.current)
+        serverSDK().server.type === "sidecar" ||
+        ServerConnection.local(serverSDK().server)
       )
         return toggleHere(name)
       // An engine on another computer would open the sign-in page there and wait for the browser to come back to that

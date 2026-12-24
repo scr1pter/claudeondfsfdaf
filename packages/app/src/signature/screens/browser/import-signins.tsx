@@ -59,20 +59,28 @@ export function ImportSignins() {
   const question = useStopWorkQuestion()
   // The rules for the sites are saved in the engine's config. That stops background commands, so it asks first. Turns go
   // on, and the rules hold in them at once (Permission.settle).
-  const confirm = (title: string, confirm: string, apply: () => void) =>
-    void work.currentWork().then((current) => {
-      const commands = current.commands ?? 0
-      if (commands === 0) return apply()
-      question.ask({
-        title,
-        work: current,
-        description: ctx.t(commands === 1 ? "vxs.browser.import.stops.one" : "vxs.browser.import.stops", {
-          count: commands,
-        }),
-        confirm,
-        onConfirm: apply,
+  const reading = { now: false }
+  const confirm = (title: string, confirm: string, apply: () => void) => {
+    // A second press while this looks what is running: the first one's answer replaces the button, or covers it.
+    if (reading.now) return
+    reading.now = true
+    void work
+      .currentWork()
+      .finally(() => (reading.now = false))
+      .then((current) => {
+        const commands = current.commands ?? 0
+        if (commands === 0) return apply()
+        question.ask({
+          title,
+          work: current,
+          description: ctx.t(commands === 1 ? "vxs.browser.import.stops.one" : "vxs.browser.import.stops", {
+            count: commands,
+          }),
+          confirm,
+          onConfirm: apply,
+        })
       })
-    })
+  }
   let button: HTMLButtonElement | undefined
   let removeButton: HTMLButtonElement | undefined
   onMount(() => {

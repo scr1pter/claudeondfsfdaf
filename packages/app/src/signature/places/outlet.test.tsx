@@ -144,12 +144,13 @@ test("Escape presses Close, which leaves once however often it is pressed, past 
   const app = open("/place/closing/two")
   await settle()
   escape()
+  // Both pages of the place at once, before either could land: what follows the address then sees one way back.
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+  expect(loaded.history!.historyPath()).toBe("/session")
   escape()
-  expect(asked).toEqual(["common.goBack"])
-  // The step before was another page of the same place.
   app.go("/place/closing/one")
   await settle()
-  expect(asked).toEqual(["common.goBack", "common.goBack"])
+  escape()
   app.go("/")
   await settle()
   escape()
