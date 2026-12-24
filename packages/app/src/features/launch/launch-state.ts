@@ -56,7 +56,8 @@ export const LAUNCH_STORAGE_KEYS = {
   reduceAnimations: "vector.reduce-animations",
   // the real sidebar width (layout-new.tsx NAVIGATION_WIDTH_KEY), read only
   navigationWidth: "vector.navigation-width.v1",
-  // "1" while shell.signature is on: written by signature/flag.ts (SIGNATURE_MIRROR_KEY), read only
+  // "1" while shell.signature is on, "0" or missing while it is off: written by signature/flag.ts
+  // (SIGNATURE_MIRROR_KEY), read only. Missing in a build that opens in it by default, it is on.
   signature: "vector.signature.v1",
 } as const
 

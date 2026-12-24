@@ -6,6 +6,7 @@ import {
   expect,
   harness,
   newProject,
+  newSession,
   openProject,
   restartEngine,
   sendPrompt,
@@ -47,6 +48,8 @@ test.afterAll(async () => {
   await state.proxy?.close()
 })
 
+/** enterSession goes by today's sidebar and Home; the new design has neither. */
+const enter = async (page: Page) => ((await signature(page)) ? newSession(page) : enterSession(page))
 const ring = (page: Page) =>
   page.getByRole("button", { name: "View context usage", exact: true }).filter({ visible: true }).first()
 const popup = (page: Page) => page.getByRole("dialog", { name: "Context", exact: true })
@@ -57,8 +60,15 @@ const part = (page: Page, name: string) =>
     .filter({ hasText: new RegExp(`^${name}`) })
 /** The row that opens to the names of a part. */
 const fold = (page: Page, name: string) => popup(page).getByRole("button", { name: new RegExp(`^${name}\\s*\\d+$`) })
+/** The side tab that Session details opens: today's with its ledger, or the new design's Context pane. */
 const ledger = (page: Page) =>
-  page.locator("section").filter({ has: page.getByRole("heading", { name: "Live task ledger" }) })
+  page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Live task ledger" }) })
+    .or(page.locator("[data-vxs-context]"))
+/** What says the numbers while the pointer rests on the ring. */
+const tip = (page: Page) =>
+  page.locator('[data-component="tooltip-v2"], [data-vxs-part="ring-tip"]').filter({ hasText: "Usage" })
 /** The side panel stays in the page while it is closed, out of reach of the pointer, the keyboard and a reader. */
 const sidePanelClosed = (page: Page) => expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
 async function context(id: string) {
@@ -103,7 +113,7 @@ test("shows what fills the context, and turns off the server that takes most of 
   const server = stdioServer()
   const trust = await answerTrustWhenAsked(page, "trust")
   await openProject(page, project)
-  await enterSession(page)
+  await enter(page)
   await trust.answered()
   const dialog = await openMcpDialog(page)
   await addLocal(dialog, "github", `${server.command("github", server.log("github"))} --more-tools 60`)
@@ -119,7 +129,7 @@ test("shows what fills the context, and turns off the server that takes most of 
   const id = await openSessionID(page)
 
   // The ring says the same as the pop-up it opens, and only one of the two shows at a time.
-  const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+  const tooltip = tip(page)
   await ring(page).hover()
   await expect(tooltip).toContainText("40%")
   await expect(tooltip).toContainText("40,008")
@@ -234,7 +244,7 @@ test.describe("after a refused request", () => {
   test("a failed request and a reload do not hide what is in use", async ({ page, model }) => {
     const project = await newProject("context-failed")
     await openProject(page, project)
-    await enterSession(page)
+    await enter(page)
     await model.text("The build has two steps.")
     await sendPrompt(page, "Describe the build")
     await waitForReply(page, "The build has two steps.")
@@ -252,7 +262,7 @@ test.describe("after a refused request", () => {
     await expect(transcript(page).getByText("The build has two steps.")).toHaveCount(0)
     expect(await context(id)).toMatchObject({ state: "measured", tokens: 40_008, window: 100_000 })
     await ring(page).hover()
-    const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+    const tooltip = tip(page)
     await expect(tooltip).toContainText("40%")
     await expect(tooltip).toContainText("40,008")
     await ring(page).click()
@@ -278,7 +288,7 @@ test.describe("reading the numbers again after a reply leaves what is being type
       ...["First", "Second"].map((round) => ({ text: `${round} done.`, hold: 1_500 })),
     )
     await openProject(page, project)
-    await enterSession(page)
+    await enter(page)
     await sendPrompt(page, "Say ready")
     await waitForReply(page, "Ready.")
     const state = { typed: "" }
@@ -385,7 +395,7 @@ test("the ring and /context open and close it, and it never opens the side panel
   const project = await newProject("context-open")
   await model.text("Ready.")
   await openProject(page, project)
-  await enterSession(page)
+  await enter(page)
 
   await sendPrompt(page, "Say ready")
   await waitForReply(page, "Ready.")
@@ -441,6 +451,8 @@ test("the ring and /context open and close it, and it never opens the side panel
   await popup(page).getByRole("button", { name: "Session details" }).click()
   await expect(popup(page)).toBeHidden()
   await expect(ledger(page)).toContainText("40%")
+  // The new design's pane keeps the shares of input, output and cache behind a step of its own.
+  if (await signature(page)) await ledger(page).getByRole("button", { name: "Session details" }).click()
   await expect(page.getByText("Chat usage breakdown")).toBeVisible()
   await expect(page.getByText("What fills the context")).toHaveCount(0)
   await page.reload()
@@ -504,7 +516,7 @@ test("Compact now waits for the run to end, then shrinks the conversation", asyn
     { text: "Third.", hold: 3_000 },
   )
   await openProject(page, project)
-  await enterSession(page)
+  await enter(page)
   await sendPrompt(page, `Describe the layout ${"in detail ".repeat(30)}`)
   await waitForReply(page, "First answer.")
   const id = await openSessionID(page)
@@ -552,7 +564,7 @@ test("where auto-compact runs can be changed and put back to the default", async
   const project = await newProject("context-limit")
   await model.queue({ text: "Ready." })
   await openProject(page, project)
-  await enterSession(page)
+  await enter(page)
   await sendPrompt(page, "Say ready")
   await waitForReply(page, "Ready.")
   const id = await openSessionID(page)

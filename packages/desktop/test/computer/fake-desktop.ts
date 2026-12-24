@@ -328,9 +328,9 @@ const SEEDS: Seed[] = [
       kind: "exe",
       publisher: "Vector",
       product: "Vector",
-      binary: "vector-desktop.exe",
+      binary: "Vector.exe",
       system: false,
-      exe: "C:\\Users\\Ada\\AppData\\Local\\Programs\\vector-desktop\\vector-desktop.exe",
+      exe: "C:\\Users\\Ada\\AppData\\Local\\Programs\\vector-desktop\\Vector.exe",
     },
   },
   {
