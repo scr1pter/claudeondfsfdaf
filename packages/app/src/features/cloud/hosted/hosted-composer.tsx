@@ -399,42 +399,80 @@ export type HostedNotice = {
 }
 
 /**
- * What the person can do with a run, and what came of it, for today's bar, the Signature bar and the pane beside the
- * chat. The screen opens in the live view's own window unless `show` has a place for it. `runs`: see `useHostedControls`.
+ * What is on its way, by computer: one action at a time for each, and none waits for another computer's. Stop waits
+ * only for a Stop, so a slow answer never keeps a computer running.
+ */
+function useHostedRunning() {
+  const [running, setRunning] = createSignal<readonly string[]>([])
+  const stopping = (id: string) => running().includes(`stop ${id}`)
+  const busy = (id: string) => running().includes(id) || stopping(id)
+  return {
+    busy,
+    stopping,
+    /** Takes the computer for an action and answers what ends it, or nothing while the action has to wait. */
+    begin: (id: string, stop: boolean) => {
+      if (stop ? stopping(id) : busy(id)) return
+      const key = stop ? `stop ${id}` : id
+      setRunning((all) => [...all, key])
+      return () => setRunning((all) => all.filter((item) => item !== key))
+    },
+  }
+}
+
+/**
+ * What the person can do with a run, and what came of it, for today's bar, the Signature bar, the pane beside the chat
+ * and the cards in Tasks. The screen opens in the live view's own window unless `show` has a place for it. `runs`: see
+ * `useHostedControls`.
  */
 export function useHostedActions(
   computer: HostedComputer,
   show?: (session: HostedSession) => boolean,
   runs?: () => string[],
 ) {
-  const [busy, setBusy] = createSignal<string>()
+  const running = useHostedRunning()
   const [confirming, setConfirming] = createSignal<string>()
-  const [notice, setNotice] = createSignal<HostedNotice>()
+  const [notices, setNotices] = createSignal<HostedNotice[]>([])
+  const setNotice = (notice: HostedNotice) =>
+    setNotices((all) => [...all.filter((item) => item.id !== notice.id), notice])
+  // The kept disks' question names a computer; every other one is about the run it is named for.
+  const asked = (key: string) => (key === KEPT ? Boolean(confirming()?.startsWith("start-")) : confirming() === key)
+  /** Stop is on its way or done: who has the computer no longer matters. */
+  const over = (id: string) => {
+    const session = computer.live().find((item) => item.id === id)
+    return running.stopping(id) || !session || !sessionControls(session).stop
+  }
   const controls = useHostedControls(computer, runs)
   const hosted = () => computer.platform.hosted
   const open = async (session: HostedSession, mode: "view" | "control"): Promise<Result> =>
     show?.(session) ? { ok: true } : controls.open(session, mode)
 
   const act = async (about: HostedNotice["about"], key: string, label: string, run: () => Promise<Result>) => {
-    if (busy()) return
-    setBusy(key)
-    setNotice(undefined)
+    const end = running.begin(key, about === "stop")
+    if (!end) return
+    // A question put while this is on its way stays open when it ends.
+    const answered = asked(key)
+    setNotices([])
     try {
       const answer: Result = await run().catch(() => UNREACHABLE)
+      if (["watch", "takeover", "release"].includes(about) && over(key)) return void (await computer.refresh())
       if (!answer.ok) setNotice({ id: key, about, text: hostedErrorText(answer), error: true })
       else if (label) setNotice({ id: key, about, text: label })
       await computer.refresh()
     } finally {
-      setBusy(undefined)
-      setConfirming(undefined)
+      end()
+      if (answered && asked(key)) setConfirming(undefined)
     }
   }
 
   return {
-    busy,
+    busy: running.busy,
+    stopping: running.stopping,
     confirming,
     setConfirming,
-    notice,
+    /** What the last action about a run, or about the kept disks, ended with. */
+    notice: (id: string) => notices().find((item) => item.id === id),
+    /** The newest of them. */
+    news: () => notices().at(-1),
     held: controls.held,
     asking: controls.asking,
     watch: (session: HostedSession, mode: "view" | "control") =>
@@ -444,7 +482,7 @@ export function useHostedActions(
         const held = await controls.ask(session.id)
         if (held) return { ok: false, message: held }
         const answer = await computer.request({ kind: "takeover", id: session.id })
-        if (!answer.ok) return answer
+        if (!answer.ok || over(session.id)) return answer
         // The pane shows what the status allows, and a link works once: it must not ask for a watching one first.
         const taken = show && decodeSessionAnswer(answer.body)
         if (taken) putSession(taken)
@@ -539,7 +577,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                   <Show when={actions().control ? held(session.id) : undefined}>
                     {(line) => <span class="hosted-bar-meta">{line()}</span>}
                   </Show>
-                  <Show when={notice()?.id === session.id ? notice() : undefined}>
+                  <Show when={notice(session.id)}>
                     {(shown) => (
                       <span classList={{ "hosted-bar-meta": !shown().error, "hosted-bar-error": Boolean(shown().error) }}>
                         {noticeText(shown())}
@@ -549,27 +587,27 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                 </div>
                 <div class="hosted-bar-actions">
                   <Show when={actions().watch}>
-                    <ButtonV2 variant="ghost" disabled={busy() === session.id} onClick={() => void watch(session, "view")}>
+                    <ButtonV2 variant="ghost" disabled={busy(session.id)} onClick={() => void watch(session, "view")}>
                       Watch
                     </ButtonV2>
                   </Show>
                   <Show when={actions().takeover}>
-                    <ButtonV2 variant="contrast" disabled={busy() === session.id} onClick={() => void takeover(session)}>
+                    <ButtonV2 variant="contrast" disabled={busy(session.id)} onClick={() => void takeover(session)}>
                       Take over
                     </ButtonV2>
                   </Show>
                   <Show when={actions().control}>
-                    <ButtonV2 variant="ghost" disabled={busy() === session.id} onClick={() => void watch(session, "control")}>
+                    <ButtonV2 variant="ghost" disabled={busy(session.id)} onClick={() => void watch(session, "control")}>
                       {held(session.id) ? "Watch" : "Open control"}
                     </ButtonV2>
                   </Show>
                   <Show when={actions().release}>
-                    <ButtonV2 variant="contrast" disabled={busy() === session.id} onClick={() => void release(session)}>
+                    <ButtonV2 variant="contrast" disabled={busy(session.id)} onClick={() => void release(session)}>
                       Give back
                     </ButtonV2>
                   </Show>
                   <Show when={actions().files}>
-                    <ButtonV2 variant="ghost" disabled={busy() === session.id} onClick={() => void files(session.id)}>
+                    <ButtonV2 variant="ghost" disabled={busy(session.id)} onClick={() => void files(session.id)}>
                       Files
                     </ButtonV2>
                   </Show>
@@ -577,12 +615,12 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                     <Show
                       when={confirming() === session.id}
                       fallback={
-                        <ButtonV2 variant="ghost" disabled={busy() === session.id} onClick={() => setConfirming(session.id)}>
+                        <ButtonV2 variant="ghost" disabled={busy(session.id)} onClick={() => setConfirming(session.id)}>
                           Stop
                         </ButtonV2>
                       }
                     >
-                      <ButtonV2 variant="danger" disabled={busy() === session.id} onClick={() => void stop(session)}>
+                      <ButtonV2 variant="danger" disabled={busy(session.id)} onClick={() => void stop(session)}>
                         Stop now
                       </ButtonV2>
                     </Show>
@@ -614,7 +652,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                   <Show when={confirmingStart()}>
                     <span class="hosted-bar-meta">{DOWNLOAD_CONFIRM}</span>
                   </Show>
-                  <Show when={notice()?.id === KEPT ? notice() : undefined}>
+                  <Show when={notice(KEPT)}>
                     {(shown) => (
                       <span
                         classList={{ "hosted-bar-meta": !shown().error, "hosted-bar-error": Boolean(shown().error) }}
@@ -634,7 +672,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                             {(id) => (
                               <ButtonV2
                                 variant="ghost"
-                                disabled={busy() !== undefined}
+                                disabled={busy(KEPT)}
                                 onClick={() => void files(id(), KEPT)}
                               >
                                 {labels().open}
@@ -647,7 +685,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                               fallback={
                                 <ButtonV2
                                   variant="ghost"
-                                  disabled={busy() !== undefined}
+                                  disabled={busy(KEPT)}
                                   onClick={() => setConfirming(`start-${item.computer}`)}
                                 >
                                   {labels().start}
@@ -656,7 +694,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                             >
                               <ButtonV2
                                 variant="contrast"
-                                disabled={busy() !== undefined}
+                                disabled={busy(KEPT)}
                                 onClick={() => void startDownload(item.computer)}
                               >
                                 Start the computer

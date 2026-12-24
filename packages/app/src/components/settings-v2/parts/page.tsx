@@ -57,6 +57,7 @@ export const ToggleRow: Component<{
   title: string
   description?: string
   checked: boolean
+  disabled?: boolean
   onChange: (value: boolean) => void
 }> = (props) => (
   <div class="settings-v2-row-modern">
@@ -67,7 +68,7 @@ export const ToggleRow: Component<{
       </Show>
     </div>
     <div class="settings-v2-row-control settings-v2-row-control--compact">
-      <Switch checked={props.checked} onChange={props.onChange} />
+      <Switch checked={props.checked} disabled={props.disabled} onChange={props.onChange} />
     </div>
   </div>
 )
