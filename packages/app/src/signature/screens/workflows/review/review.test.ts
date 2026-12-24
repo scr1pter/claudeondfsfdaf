@@ -478,7 +478,7 @@ describe("Merge approved", () => {
       changedFiles: ["src/a.ts", "src/new.ts"],
     } as SwarmRunRecord
     const calls: string[] = []
-    const state = { run, after: { ...run, error: "Blocked." } as SwarmRunRecord, error: "" }
+    const state = { run, after: { ...run, error: "Blocked." } as SwarmRunRecord, error: "", branch: "main" }
     const bridge = {
       swarmRuns: () => [state.run],
       runs: {
@@ -486,11 +486,17 @@ describe("Merge approved", () => {
           calls.push(id)
           state.run = state.after
         },
+        branch: async () => state.branch,
       },
       workspaces: { error: () => state.error, clearError: () => {} },
     }
     const chosen = approve(DIFF, 0)
-    const send = () => mergeRunApproved(bridge, run.id, chosen.selection, chosen.keys)
+    const send = () => mergeRunApproved(bridge, run.id, chosen.selection, chosen.keys, { branch: "main" })
+    state.branch = "feature"
+    expect(await send()).toBe(false)
+    expect(keyOf(run.id)).toBe("vxs.review.branchChanged")
+    expect(calls).toEqual([])
+    state.branch = "main"
     expect(await send()).toBe(false)
     expect(keyOf(run.id)).toBe("Blocked.")
     state.run = run

@@ -1,6 +1,7 @@
 import type { VectorClient, WorkflowIssue, WorkflowSaved } from "@vectordevai/sdk/v2/client"
 import type { Workflow } from "@vectordevai/schema/workflow"
 import type { Prompt } from "@/context/prompt"
+import { Billing } from "@vectordevai/schema/billing"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 
 /*
@@ -61,13 +62,16 @@ function readStage(value: unknown): PlanStage | undefined {
   const verify = record(stage.verify)
   const verifier = verify && text(verify.agent)
   const rounds = verify && count(verify.maxRounds)
+  const checker = verify && text(verify.model)
   return {
     ...common,
     agent,
     ...(text(stage.model) ? { model: text(stage.model) } : {}),
     ...(text(stage.effort) ? { effort: text(stage.effort) } : {}),
     ...(text(stage.isolation) ? { isolation: text(stage.isolation) } : {}),
-    ...(verifier && rounds ? { verify: { agent: verifier, maxRounds: rounds } } : {}),
+    ...(verifier && rounds
+      ? { verify: { agent: verifier, maxRounds: rounds, ...(checker ? { model: checker } : {}) } }
+      : {}),
   }
 }
 
@@ -137,18 +141,20 @@ export function stageLine(stage: PlanStage) {
 
 /**
  * Every ceiling the run is held to (G.3): agents, concurrency, steps, per-agent steps, minutes, tokens, the run's own
- * spend and the request's subagent ceiling it shares.
+ * spend and the request's subagent ceiling it shares. Codium's usage is a share of the month, so a plan that runs on it
+ * alone names no tokens or dollars.
  */
 export function ceilingsLine(plan: Plan, delegated?: { usd?: number }) {
+  const codium = Billing.onlyCodium(plan.stages)
   return [
     `Up to ${plural(plan.maxAgents, "agent")}`,
     `${number(plan.concurrency)} at once`,
     plural(plan.steps, "step"),
     `${plural(plan.perAgentSteps, "step")} per agent`,
     plural(plan.minutes, "minute"),
-    ...(plan.tokens !== undefined ? [plural(plan.tokens, "token")] : []),
-    ...(plan.usd !== undefined ? [`${usd(plan.usd)} for this run`] : []),
-    ...(delegated?.usd !== undefined ? [`shares the ${usd(delegated.usd)} subagent ceiling`] : []),
+    ...(!codium && plan.tokens !== undefined ? [plural(plan.tokens, "token")] : []),
+    ...(!codium && plan.usd !== undefined ? [`${usd(plan.usd)} for this run`] : []),
+    ...(!codium && delegated?.usd !== undefined ? [`shares the ${usd(delegated.usd)} subagent ceiling`] : []),
   ].join(" · ")
 }
 

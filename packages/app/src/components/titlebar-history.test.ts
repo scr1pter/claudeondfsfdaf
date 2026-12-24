@@ -118,6 +118,30 @@ describe("titlebar history", () => {
     expect(backPath(opened)?.to).toBe("/")
   })
 
+  test("a page opened while a step back is still on its way comes after the page it was going to", () => {
+    const back = backPath(visit(["/", "/a", "/place/automations"], []))!
+    // The drafts change while the place is still on screen.
+    const waiting = followPath(followPath(back.state, "/place/automations", []), "/place/automations", ["one"])
+    expect(waiting).toEqual(back.state)
+    const elsewhere = followPath(waiting, "/b", ["one"])
+    expect(elsewhere.stack).toEqual(["/a", "/b"])
+    expect(backPath(elsewhere)?.to).toBe("/a")
+    expect(backPath(followPath(elsewhere, "/place/automations", ["one"]))?.to).toBe("/b")
+  })
+
+  test("two steps back at once are on their way from the page on screen", () => {
+    const first = backPath(visit(["/", "/a", "/place/artifacts/one", "/place/artifacts/two"], []))!
+    const second = backPath(first.state)!
+    expect(followPath(second.state, "/place/artifacts/two", ["one"])).toBe(second.state)
+    expect(followPath(second.state, "/a", [])).toMatchObject({ index: 0, action: undefined })
+  })
+
+  test("a step back to a page whose address changed its end keeps the pages after it", () => {
+    const back = backPath(visit(["/", "/a#message-1", "/b"], []))!
+    expect(followPath(back.state, "/a", [])).toMatchObject({ index: 0, action: undefined })
+    expect(forwardPath(followPath(back.state, "/a", []))?.to).toBe("/b")
+  })
+
   test("a draft whose handed prompt left the address is one entry", () => {
     expect(visit(["/a", `${draft("one")}&prompt=hi`, draft("one")], ["one"]).stack).toEqual(["/", "/a", draft("one")])
   })
