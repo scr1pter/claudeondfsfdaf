@@ -10,7 +10,7 @@ import { foldersOf, readRootSessions } from "./read-sessions"
 /** How long after a list could not be read it is asked for once more. */
 export const RETRY_MS = 5_000
 
-/** The reconnect after which each server's sessions were last read. One it had while another was selected counts too. */
+/** The last reconnect of each server that was caught up. One it had while another was selected is still to do. */
 const caughtUp = new WeakMap<ReturnType<ReturnType<typeof useServerSync>>, number>()
 
 export function useCatchUp() {
@@ -38,8 +38,9 @@ export function useCatchUp() {
       )
       const left = failed.flat()
       if (state.over) return
-      if (!left.length) return void caughtUp.set(sync, count)
-      if (again) state.timer = setTimeout(() => void read(left, false), RETRY_MS)
+      if (left.length && again) return void (state.timer = setTimeout(() => void read(left, false), RETRY_MS))
+      // Also with a folder that failed twice: a worktree may be long gone.
+      caughtUp.set(sync, count)
     }
     untrack(() => void read(layout.projects.list().flatMap(foldersOf), true))
   })

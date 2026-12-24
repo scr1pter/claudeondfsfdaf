@@ -629,10 +629,13 @@ test("a helper's question that came before its repository was open is there once
     return [key, JSON.stringify({ ...state, projects: { local }, lastProject: { local: site } })]
   })
   server.setup.storage = Object.fromEntries(kept)
+  // Listed as working, so the helper is read at the start; its repository must not be open before that.
+  const helper = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/session/ses_swarm2")
   // On a session of the other repository: from its New session page the question is found either way.
   await open(page, server, {}, true, `/${base64Encode(site)}/session/ses_site_0`)
   await expect(page.locator(`[data-vxs-key="${site}"]`)).toHaveCount(1)
   await expect(page.locator(`[data-vxs-key="${projects[0]!.directory}"]`)).toHaveCount(0)
+  await (await helper).finished()
   server.tell("question.asked", ASKS)
   await page.waitForTimeout(1_000)
   await page.evaluate((path) => {
@@ -787,7 +790,11 @@ test("Show N more is the same whichever list comes last", async ({ page }) => {
   server.release()
   await expect(row(page, WARN_ID)).toHaveCount(1)
   // The seven of before, and the hundred.
-  await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveText("Show 107 more")
+  const more = page.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(more).toHaveText("Show 107 more")
+  // One that was only counted leaves for the archive, on a computer whose clock is behind.
+  server.archive("ses_fill_99", minutes(4))
+  await expect(more).toHaveText("Show 106 more")
 })
 
 test("a folder that could not be read while Show archived was off is read when it comes on", async ({ page }) => {
@@ -970,6 +977,37 @@ test("a new connection reads an unfolded repository again; a failed read offers 
   server.reconnected()
   await expect(row(page, "ses_older_6")).toHaveCount(0)
   await expect(row(page, "ses_older_5")).toBeVisible()
+})
+
+test("a repository unfolded and closed before the connection was down has no old rows when it comes back", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  await open(page, server, {}, true, `/${base64Encode(site)}/session/ses_site_0`)
+  await page.route(/\/find\/file\?/, (route) => route.fulfill({ json: ["vector"] }))
+  await page.getByRole("button", { name: "Show 7 more" }).click()
+  await expect(row(page, "ses_older_6")).toBeVisible()
+  const vector = page.locator(`[data-vxs-key="${projects[0]!.directory}"]`)
+  await vector.hover()
+  await vector.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Close repository" }).click()
+  await expect(vector).toHaveCount(0)
+  server.forget("ses_older_6")
+  server.reconnected()
+  await expect.poll(() => server.reads).toContain(site)
+  await page.locator('[data-vxs-part="tree-host-head"]').first().hover()
+  await page.getByRole("button", { name: /^New session on / }).click()
+  await page.getByRole("menuitem", { name: "Open a folder…" }).click()
+  const picker = page.getByRole("dialog", { name: "Open a folder…" })
+  await picker.getByRole("textbox").fill("vector")
+  await picker.getByRole("button", { name: /^~\/ ?vector ?\/$/ }).click()
+  await expect(vector).toHaveCount(1)
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  await page.waitForTimeout(500)
+  await expect(row(page, "ses_older_6")).toHaveCount(0)
+  await page.getByRole("button", { name: /^Show \d+ more$/ }).click()
+  await expect(row(page, "ses_older_5")).toBeVisible()
+  await expect(row(page, "ses_older_6")).toHaveCount(0)
 })
 
 test("grouped by Status, archived sessions have a section of their own", async ({ page }) => {

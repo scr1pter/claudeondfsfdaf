@@ -93,8 +93,8 @@ export function archiveServer() {
     /** Lets the answers go that `hold` and `holdList` keep back. */
     release: () => held.splice(0).forEach((go) => go()),
     waiting: () => held.length,
-    /** Another client of the same server. */
-    archive: (id: string) => setArchived(id, minutes(0)),
+    /** Another client of the same server, which may run where the clock is behind. */
+    archive: (id: string, at = minutes(0)) => setArchived(id, at),
     unarchive: (id: string) => setArchived(id, null),
     /** Its agent works on: an update that has nothing to do with the archive. */
     update: (id: string) => {

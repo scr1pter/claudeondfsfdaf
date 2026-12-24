@@ -328,19 +328,22 @@ export function useTree(options: { archived?: boolean } = {}) {
   const reconnected = () => {
     // Whatever happened while the connection was down is not told again. An unfolded repository keeps its rows until
     // they are read again; the others offer theirs under "Show N more". The archived ones are kept while they are shown.
+    // A repository closed since is folded again when it comes back: it is not read here. Those of the other hosts are
+    // in there too, and server-hosts.ts reads them from their own server.
+    const own = folders()
+    const others = servers.hosts().flatMap((host) => host.groups.map((group) => group.key))
     batch(() => {
+      setUnfolded((list) => list.filter((key) => own.includes(key) || others.includes(key)))
       const open = unfolded()
       patch(dropActive(read, (directory) => !open.includes(directory)))
       if (!showsArchived()) patch(dropArchived(read))
       setComplete([])
     })
-    // Another host's repositories are in there too; server-hosts.ts reads those from their own server.
-    const own = folders()
     unfolded()
       .filter((directory) => own.includes(directory))
       .forEach((directory) => void readOlder(directory))
     // With the switch off catch-up.ts reads them all the same; the two share one read.
-    if (showsArchived()) void readArchived(folders(), "app")
+    if (showsArchived()) void readArchived(own, "app")
   }
   createEffect(() => {
     createEffect(on(serverSync().reconnects, reconnected, { defer: true }))
