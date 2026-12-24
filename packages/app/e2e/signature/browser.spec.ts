@@ -1244,6 +1244,8 @@ test("a link whose panel closes before it has the page opens in the default brow
 async function toOwnWindow(page: Page, answers: boolean) {
   await browser(page).getByRole("button", { name: "Open in a window" }).click()
   await expect.poll(async () => (await sent(page, "window.open")).length).toBe(1)
+  // The panel is gone from under the pointer, which now rests on the header: what the session used is told over the link.
+  await message(page).hover()
   await page.evaluate((answers) => {
     type Said = { type: string; key?: string; act?: { do: string; id: string; url: string } }
     const channel = new BroadcastChannel("vector.browser")
