@@ -52,6 +52,10 @@ export const codium = {
     "Codium {{plan}} ends {{date}}. Change plan to keep going now, or pick a model on your own key or a free model.",
   "vxs.codium.limit.switches":
     "Codium {{plan}} switches to {{next}} on {{date}}. Change plan to keep going now, or pick a model on your own key or a free model.",
+  // On a subagent's page, which has no message box to choose a model for.
+  "vxs.codium.limit.renews.plan": "Codium {{plan}} renews {{date}}. Change plan to keep going now.",
+  "vxs.codium.limit.ends.plan": "Codium {{plan}} ends {{date}}. Change plan to keep going now.",
+  "vxs.codium.limit.switches.plan": "Codium {{plan}} switches to {{next}} on {{date}}. Change plan to keep going now.",
   "vxs.codium.limit.change": "Change plan",
   "vxs.codium.limit.change.tip": "Opens Settings › Account with Monthly plans open",
   "vxs.codium.limit.choose": "Choose another model",

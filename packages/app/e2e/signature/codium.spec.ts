@@ -975,6 +975,7 @@ test("a subagent's page has no model to choose: the card keeps Change plan alone
   await page.goto(page.url().replace(/[^/]+$/, SUBAGENT_ID))
   await expect(composer(page)).toHaveCount(0)
   await expect(limit(page).getByRole("button")).toHaveText(["Change plan"])
+  await expect(limit(page)).toContainText("Codium Max renews Dec 1. Change plan to keep going now.")
 })
 
 test("without a model outside the plan, Choose another model is the full picker, where one can be connected", async ({

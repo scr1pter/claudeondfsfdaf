@@ -268,11 +268,12 @@ function useRetention(chat: () => Chat) {
       .catch((error: unknown) => void setMissing(isPassingError(error) ? undefined : session))
   }
   createEffect(() => void readChat())
-  const verdict = () => zdr.hold(retained) ?? ("off" as const)
+  // While it is read again it may have changed, so the "off" from before is not one to act on.
+  const verdict = () => zdr.hold(retained) ?? (zdr.answer() === "reading" ? ("unknown" as const) : ("off" as const))
   return {
     verdict,
-    /** Nothing new would come of asking again: the server is gone, or the chat on it, or a guest may not read it. */
-    final: () => !connection() || (retained() === undefined && missing() === chat().session) || zdr.guest(),
+    /** Nothing new would come of asking again: the server is gone, or the chat on it. */
+    final: () => !connection() || (retained() === undefined && missing() === chat().session),
     /**
      * The answer to act on: read again first what is not known, then asked of the engine itself, which may know of a
      * change that the app has not heard of.
@@ -325,7 +326,8 @@ function useHostedControl(chat: () => Chat) {
   })
   const why = (now: Verdict | undefined) => {
     if (!now || now === "off") return undefined
-    return language.t(now === "unknown" ? "vxs.cloud.zdr.unread" : "vxs.cloud.zdr")
+    if (now === "unknown") return language.t("vxs.cloud.zdr.unread")
+    return language.t(now === "started" ? "vxs.cloud.zdr.started" : "vxs.cloud.zdr")
   }
   return {
     held: () => why(verdict()),
