@@ -10,6 +10,8 @@ let contextItemKey: typeof import("./prompt").contextItemKey
 beforeAll(async () => {
   // These tests exercise prompt data, without mounting a router or the surrounding application providers.
   mock.module("@solidjs/router", () => ({
+    useBeforeLeave: () => undefined,
+    useIsRouting: () => () => false,
     useNavigate: () => () => undefined,
     useParams: () => ({}),
     useLocation: () => ({}),

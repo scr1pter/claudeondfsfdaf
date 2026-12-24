@@ -203,7 +203,7 @@ const localSession =
 
 const CHECKS = {
   works: { result: "works" },
-  ask: { result: "ask", message: "coder-large may not fit in the free memory on gpu-box" },
+  ask: { result: "ask", message: "coder-large may not fit in the free memory on gpu-box." },
 }
 
 const bars = () =>

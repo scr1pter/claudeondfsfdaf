@@ -379,7 +379,8 @@ test("an agent's session clicked in the sidebar: Repository trust and Permission
   await expect.poll(() => trusted(page)).toEqual([AGENT_FOLDER, projects[2]!.directory])
   await nav.getByRole("button", { name: "Permissions", exact: true }).click()
   await expect(root(page).locator('[data-vxs-permissions="folder"]')).toHaveText(AGENT_FOLDER)
-  expect([...new Set(permissions.listed)]).toEqual([AGENT_FOLDER])
+  // The page names the folder before the engine is asked for its answers.
+  await expect.poll(() => [...new Set(permissions.listed)]).toEqual([AGENT_FOLDER])
 })
 
 test("Memory opens its own page, and a page within another selects that one's row", async ({ page }) => {

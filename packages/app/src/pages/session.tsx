@@ -981,7 +981,10 @@ export default function Page() {
   }
 
   createEffect(() =>
-    setPanelFacts("listed", signature() && store.changes !== "git" && reviewReady() ? reviewCount() : undefined),
+    setPanelFacts(
+      "listed",
+      signature() && store.changes !== "git" && reviewReady() && !reviewProblem() ? reviewCount() : undefined,
+    ),
   )
   onCleanup(() => setPanelFacts("listed", undefined))
 
@@ -1154,7 +1157,8 @@ export default function Page() {
   let promptDock: HTMLDivElement | undefined
   let dockHeight = 0
   let scroller: HTMLDivElement | undefined
-  let content: HTMLDivElement | undefined
+  // The chat may arrive after its page, and each session has its own.
+  const [content, setContent] = createSignal<HTMLDivElement>()
   let revealMessage = (_id: string) => {}
   let scrollToEnd = () => {}
   let scrollMark = 0
@@ -2068,14 +2072,11 @@ export default function Page() {
     scrollMark += 1
   }
 
-  createResizeObserver(
-    () => content,
-    () => {
-      const el = scroller
-      if (el) scheduleScrollState(el)
-      fill()
-    },
-  )
+  createResizeObserver(content, () => {
+    const el = scroller
+    if (el) scheduleScrollState(el)
+    fill()
+  })
 
   let captureHistoryAnchor = () => {}
   let restoreHistoryAnchor = (_done: boolean) => {}
@@ -2660,6 +2661,8 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
+    // The messages are asked for again once the server is back: what was wrong may be over.
+    createEffect(on(timeline.broken, (now, before) => before && !now && reset()))
     return (
       <SessionErrorFallback
         error={error}
@@ -2720,7 +2723,7 @@ export default function Page() {
                   }
                   centered={centered()}
                   setContentRef={(el) => {
-                    content = el
+                    setContent(el)
                     autoScroll.contentRef(el)
 
                     const root = scroller

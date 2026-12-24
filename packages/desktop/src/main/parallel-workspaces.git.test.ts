@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
+import { GitState } from "@vectordevai/core/git-state"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { trust } from "../../../core/test/fixture/git-programs"
 import {
   git,
   installFailingCheck,
@@ -122,6 +124,9 @@ describe.skipIf(process.platform === "win32")("parallel workspaces in a reposito
       git(root, "add", ".gitattributes")
       git(root, "commit", "-qm", "filter")
       git(root, "config", "filter.gone.clean", "vector-test-no-such-program")
+      // Its own filter runs because the person trusts the repository.
+      GitState.setGlobal({ state: join(tmp.path, "state") })
+      await trust(root)
     })
     const merged = await mergeParallelWorkspace(id, false, { message: "Take the edit" })
     expect(merged.status).toBe("merged")

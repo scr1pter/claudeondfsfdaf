@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "../utils/test"
-import { openSettings } from "../utils/app"
+import { openSettings, signature } from "../utils/app"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -94,16 +94,22 @@ test("Repository trust checks the folder an agent workspace session runs in, the
   })
   const settings = await openSettings(page, "Repository trust")
 
-  const cards = settings.locator('[data-component="settings-project-trust"]')
+  const shell = await signature(page)
+  const cards = settings.locator(shell ? "[data-workspace]" : '[data-component="settings-project-trust"]')
   await expect(cards).toHaveCount(2)
-  await expect(cards.nth(0)).toContainText("This session's folder")
-  await expect(cards.nth(0)).toContainText(workspace)
+  await expect(cards.nth(0)).toContainText(shell ? "This session’s folder" : "This session's folder")
+  // The new design writes the home folder as ~.
+  const shown = (folder: string) => (shell ? folder.replace("C:/Vector/", "~/") : folder)
+  await expect(cards.nth(0)).toContainText(shown(workspace))
   await expect(cards.nth(0)).toContainText("Not trusted")
   await expect(cards.nth(1)).toContainText("Repository")
-  await expect(cards.nth(1)).toContainText(repository)
+  await expect(cards.nth(1)).toContainText(shown(repository))
   await expect(cards.nth(1)).toContainText("Trusted")
 
-  await cards.nth(0).getByRole("button", { name: "Trust this repository" }).click()
+  await cards
+    .nth(0)
+    .getByRole("button", { name: /^Trust this repository/ })
+    .click()
   await expect(cards.nth(0)).toContainText("Trusted")
   expect(approvals).toEqual([workspace])
 })
@@ -155,7 +161,7 @@ test("Permissions lists and removes the answers of the agent workspace, not of i
   expect(removed).toEqual([{ folder: workspace, rule: { permission: "bash", pattern: "bun test *" } }])
 })
 
-test("Memory shows and changes what the agent workspace remembers, not its repository", async ({ page }) => {
+test("Memory shows and changes what one folder remembers, never another's", async ({ page }) => {
   const asked: string[] = []
   const changed: { folder: string; body: unknown }[] = []
   await openAgentWorkspace(page, { [repository]: trusted, [workspace]: trusted })
@@ -188,15 +194,23 @@ test("Memory shows and changes what the agent workspace remembers, not its repos
       return route.fulfill({ json: true })
     },
   )
+  // A repository's worktrees share its memory. The old design asks for it with the agent workspace's folder, the new one
+  // with the repository's (signature/settings/page-data.ts).
+  const shell = await signature(page)
   const settings = await openSettings(page, "Memory")
 
-  await expect(settings.getByText("The agent runs on port 4100.", { exact: true })).toBeVisible()
-  await expect(settings.getByText("The repository runs on port 4100.", { exact: true })).toHaveCount(0)
+  const texts = ["The agent runs on port 4100.", "The repository runs on port 4100."]
+  await expect(settings.getByText(texts[shell ? 1 : 0], { exact: true })).toBeVisible()
+  await expect(settings.getByText(texts[shell ? 0 : 1], { exact: true })).toHaveCount(0)
 
-  await settings.getByRole("button", { name: "Pin", exact: true }).click()
-  await expect(settings.getByText("Pinned: it now goes with every request.", { exact: true })).toBeVisible()
-  expect(changed).toEqual([{ folder: workspace, body: { pinned: true } }])
-  expect(new Set(asked)).toEqual(new Set([workspace]))
+  if (shell) {
+    await settings.getByRole("button", { name: "More actions for this entry" }).click()
+    await page.getByRole("menuitem", { name: /^Pin/ }).click()
+  } else await settings.getByRole("button", { name: "Pin", exact: true }).click()
+  await expect(page.getByText("Pinned: it now goes with every request.", { exact: true }).first()).toBeVisible()
+  const folder = shell ? repository : workspace
+  expect(changed).toEqual([{ folder, body: { pinned: true } }])
+  expect(new Set(asked)).toEqual(new Set([folder]))
 })
 
 function memory(text: string) {

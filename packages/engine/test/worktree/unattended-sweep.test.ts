@@ -380,9 +380,8 @@ describe("Worktree.sweepUnattended", () => {
     () =>
       Effect.gen(function* () {
         const f = yield* fixture()
-        const service = yield* Git.Service
         // Positive control: plain git in this repository fires its hooks.
-        yield* service.run(["branch", "vector/control"], { cwd: f.ctx.directory })
+        Bun.spawnSync(["git", "branch", "vector/control"], { cwd: f.ctx.directory })
         expect(yield* Effect.promise(() => present(f.hook))).toBe(true)
         yield* git(f.ctx.directory, ["branch", "-D", "vector/control"])
         yield* Effect.promise(() => rm(f.hook))
