@@ -12,10 +12,12 @@ export type MarkdownCacheEntry = {
 
 const max = 200
 const cache = new Map<string, MarkdownCacheEntry>()
+// A message has no control to press: its words can be anyone's, and a button in a form would load the app again.
+const controls = ["button", "dialog", "form", "label", "optgroup", "option", "select", "textarea"]
 const config = {
   USE_PROFILES: { html: true, mathMl: true },
   SANITIZE_NAMED_PROPS: true,
-  FORBID_TAGS: ["style", ...networkTags],
+  FORBID_TAGS: ["style", ...controls, ...networkTags],
   FORBID_ATTR: [...networkAttributes],
   FORBID_CONTENTS: ["style", "script"],
   ADD_TAGS: ["svg", "path"],

@@ -66,3 +66,10 @@ describe("untrusted Markdown network isolation", () => {
     expect(html).toContain("noreferrer")
   })
 })
+
+describe("untrusted Markdown keeps to its place", () => {
+  test("has no controls: a button in a form would load the app again, a label would press another control", () => {
+    for (const tag of ["form", "button", "textarea", "select", "option", "label", "dialog"])
+      expect(sanitizeMarkdown(`<${tag} for="somewhere">words</${tag}>`)).toBe("words")
+  })
+})
