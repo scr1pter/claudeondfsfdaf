@@ -929,6 +929,17 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
         (range) => !(range as Range).startContainer.parentElement?.closest("[data-vector-session-conversation]"),
       ).length,
     }))
+  // The colours are there only while the bar is: as rules of every element they make each scroll step more work.
+  const colour = () =>
+    page
+      .locator("[data-vxs-transcript]")
+      .first()
+      .evaluate((element) =>
+        ["vxs-find", "vxs-find-current"].map(
+          (name) => getComputedStyle(element, `::highlight(${name})`).backgroundColor,
+        ),
+      )
+  expect(await colour()).toEqual(["rgba(214, 169, 92, 0.22)", "rgba(214, 169, 92, 0.45)"])
   const first = await lit()
   // The sidebar's "Warn on review model evidence" and the header's title are no matches.
   expect(first.outside).toBe(0)
@@ -956,6 +967,7 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
   await expect(find).toHaveCount(0)
   await expect(box).toBeFocused()
   expect((await lit()).all).toBe(0)
+  expect(await colour()).toEqual(["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"])
 })
 
 test("find: a match inside a very long message comes on screen itself", async ({ page }) => {

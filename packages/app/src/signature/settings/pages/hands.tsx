@@ -687,12 +687,21 @@ function closeOnLeave(element: HTMLElement, close: () => void) {
   const up = () => (press.down = false)
   document.addEventListener("pointerdown", down, true)
   document.addEventListener("pointerup", up, true)
+  document.addEventListener("pointercancel", up, true)
   onCleanup(() => {
     document.removeEventListener("pointerdown", down, true)
     document.removeEventListener("pointerup", up, true)
+    document.removeEventListener("pointercancel", up, true)
   })
   element.addEventListener("blur", () => {
     if (!press.down) return close()
-    document.addEventListener("pointerup", () => setTimeout(close), { once: true })
+    // A touch or pen taken over by scrolling ends in pointercancel, never pointerup.
+    const done = () => {
+      document.removeEventListener("pointerup", done)
+      document.removeEventListener("pointercancel", done)
+      setTimeout(close)
+    }
+    document.addEventListener("pointerup", done)
+    document.addEventListener("pointercancel", done)
   })
 }
