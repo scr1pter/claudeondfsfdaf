@@ -29,3 +29,23 @@ failures. Every failure was run alone twice.
 
 Not repaired: if an engine answered `/local/requirement` without a model, the Vector Local setup would close the whole
 app (`use-local-setup.ts`, `modelName`). The engine's own definition always has it.
+
+### Part 6 on 4a04adf70: 540 of 560 passed, 20 failed, none repaired
+
+Seen once, on the packed app, with three tests at a time. They were **not** run alone and not on the development server,
+so any of them may be false. The cause column is what the test saw, not a cause that was found. The owner is read from
+the file's history.
+
+| Test (line) | What it saw | Owner |
+| --- | --- | --- |
+| sidebar-sessions 244, 260, 281, 319, 360, 385 (two) | "Show more" has another count or other words: 15 for 16, "Show 7 more" for "Show 8 sessions" | the sidebar's sessions (41a0d01e5) |
+| sidebar 227 | After a row's menu the focus is not on its ⋯ button | sidebar (U57, 692082f23) |
+| stop-notice-focus 35 | After Dismiss the focus is not in the message box | U38B, or the notices of U56.2 |
+| two-servers 259 | Push, Finder and commands offered: another count | two servers (U31B) |
+| two-servers 493 (new design and switch off) | The message box does not appear | two servers (U31B) |
+| two-servers 602, 622 | "Models I host" and "Connect a custom provider" are not found | two servers (U31B) |
+| workflow-dialogs 596 | The model list has no lit row | U26B, U35 |
+| workflow-review 188, 828, 844, 857, 866 | The "Selective review" dialog does not open; one cause is likely | U26C, U25B |
+
+changes-reader 309 has its repair, but was not run on the packed app with it. The failures of all six parts were not run
+again on the newest joined version.

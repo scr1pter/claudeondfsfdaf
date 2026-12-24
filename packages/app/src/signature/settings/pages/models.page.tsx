@@ -2,6 +2,7 @@
 // (context/models.tsx, listed and searched as the picker does it, utils/provider-brand.ts). The model for each job is
 // today's Settings > Vector Local > Roles (features/local/local-model.ts): the same config keys, the same check. Codium
 // is only ever a share of the month here, never tokens or a price.
+import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { getFilename } from "@vectordevai/core/util/path"
@@ -109,6 +110,11 @@ const Name = (props: { item: Item }) => (
   <span data-part="name" data-model={refOf(props.item)} title={modelDisplayName(props.item)}>
     <span>{modelDisplayName(props.item)}</span>
   </span>
+)
+
+/** The label of a free model whose provider may train on prompts, as every other list of models has it. */
+const Training = (props: { item: Item }) => (
+  <Show when={freeModelTrainingLabel(props.item)}>{(label) => <span data-part="training">{label()}</span>}</Show>
 )
 
 /** Every model this page and its job menus list, by where it runs. */
@@ -458,6 +464,7 @@ function ProviderCard(props: { lists: Lists; section: PickerSection<Item>; query
             {(item) => (
               <div data-part="model">
                 <Name item={item} />
+                <Training item={item} />
                 <span data-part="space" />
                 <PickerSwitch
                   lists={props.lists}
@@ -616,6 +623,12 @@ function useDestination(lists: Lists) {
       }
     if (item.provider.id === ModelPlanStatus.PROVIDER_ID)
       return { text: ctx.t("vxs.settings.models.codium"), glyph: <Shape name="cloud" size={12} /> }
+    // Vector's own free models: nobody configured them here.
+    if (item.freeModel?.source === "shared")
+      return {
+        text: brandProviderName(item.provider.id, item.provider.name),
+        glyph: <Shape name="cloud" size={12} />,
+      }
     return {
       text: ctx.t("vxs.settings.models.to.provider", { name: brandProviderName(item.provider.id, item.provider.name) }),
       glyph: <VxsIcon name="globe" size={12} />,
@@ -757,6 +770,7 @@ function JobMenu(props: {
                       {...hint(() => sends(item))}
                     >
                       <Name item={item} />
+                      <Training item={item} />
                       <Show when={!refused() && destination(item).tag}>{(tag) => <Where>{tag()}</Where>}</Show>
                       <span data-part="space" />
                       <Show when={refused()}>

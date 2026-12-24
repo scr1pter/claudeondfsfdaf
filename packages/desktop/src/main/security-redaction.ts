@@ -1,4 +1,5 @@
 import { homedir } from "node:os"
+import { redactLogText, redactLogWhole, withoutCutEnd, withoutTerminalCodes } from "@vectordevai/core/review/redact-log"
 
 // One alternation feeds both the object-key check and the inline `key: value`
 // match. They used to be written out twice and had already drifted: an object
@@ -39,6 +40,29 @@ export function redactText(input: string) {
     .replace(/\b(?:nfp_[A-Za-z0-9]{20,}|sbp_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,})\b/g, "[REDACTED]")
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]")
 }
+
+/** Text of a page's console, requests and addresses, for a person to read and send on: by the server log's own rules. */
+export const redactPageLog = (input: string) => redactLogText(input).replaceAll(homedir(), "~")
+
+/**
+ * What was picked on a page, by the same rules, and cut to `most`. Twice as much is read, so that a secret at the end is
+ * masked whole, and no half of one is kept where the text itself was cut: here, or before it came here (`already`).
+ */
+export function redactPicked(input: string, most: number, already = false) {
+  const read = Math.max(4_000, most * 2)
+  const masked = redactLogWhole(withoutTerminalCodes(input.slice(0, read))).replaceAll(homedir(), "~")
+  return (already || input.length > read ? withoutCutEnd(masked) : masked).slice(0, most)
+}
+
+/** The most of one page text that the agent's reports are made of. */
+export const PAGE_TEXT_RAW = 10_000
+
+/**
+ * `redactText` for what a page itself logs or asks for, which can be megabytes long: the same text, but for one over
+ * `PAGE_TEXT_RAW`, which is cut before it is read so that no page can make this slow, with no half secret at the cut.
+ */
+export const redactPageText = (input: string) =>
+  input.length > PAGE_TEXT_RAW ? `${withoutCutEnd(redactText(input.slice(0, PAGE_TEXT_RAW)))}…` : redactText(input)
 
 /**
  * A page's address for the log: where it is, without the query and the part after `#`. A live view's link carries its

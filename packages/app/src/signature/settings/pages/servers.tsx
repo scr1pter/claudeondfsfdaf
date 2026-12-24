@@ -454,9 +454,6 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
     closed = true
     controller.resetForm()
   })
-  // The dialog focuses its close button a tick after it opens, so the address takes the focus the tick after.
-  onMount(() => setTimeout(() => setTimeout(() => address?.focus())))
-
   const unread = () => {
     const saved = auth() === "password" && controller.formSavedPassword()
     return saved === "reading" || saved === "failed" ? saved : undefined
@@ -525,6 +522,7 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
             <label for={`${id}-address`}>{language.t("vxs.settings.servers.address")}</label>
             <input
               ref={address}
+              data-vxs-focus
               id={`${id}-address`}
               data-mono=""
               type="text"

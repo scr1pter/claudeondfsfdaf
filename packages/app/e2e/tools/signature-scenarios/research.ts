@@ -21,8 +21,8 @@ export type ResearchOptions = ScenarioOptions & {
   stopped?: boolean
   /** The turn broke before a report. The store goes on calling the run `running` here too. */
   broken?: boolean
-  /** What works after the turn above: a fourth researcher, or the judge that reads a finished report. */
-  after?: "researcher" | "judge"
+  /** What works after the turn above: a fourth researcher, the judge that reads a finished report, or another question. */
+  after?: "researcher" | "judge" | "question"
   /** The lead ended its turn with its researchers in the background: still at work, or all back. */
   background?: "working" | "back"
   /** `research_report` was called with no run to save it to. */
@@ -264,14 +264,14 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
       ? [
           {
             info: info(RESEARCH_ID, "msg_4000_user", "user", { time: { created: at("11:30") } }),
-            parts: [text(RESEARCH_ID, "msg_4000_user", "prt_faq_8user", "Go on")],
+            parts: [text(RESEARCH_ID, "msg_4000_user", "prt_faq_8user", options.after === "question" ? "What is 2+2?" : "Go on")],
           },
           {
             info: info(RESEARCH_ID, "msg_4001_assistant", "assistant", {
               parentID: "msg_4000_user",
               time: { created: NOW - 60_000 },
             }),
-            parts: [
+            parts: options.after === "question" ? [] : [
               {
                 ...task(
                   "prt_faq_9after",

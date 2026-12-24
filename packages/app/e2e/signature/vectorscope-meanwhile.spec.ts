@@ -107,6 +107,8 @@ test.describe("while a review is posted", () => {
     for (const kind of ["Request changes", "Approve", "Comment"]) {
       await answer(page, "pullRequests.review", { wait: true, error: `GitHub refused to ${kind}` })
       if (kind === "Approve") await dismiss(page, crash(page), "Not a bug")
+      // Approve is off until the finding is out of the way, which reads the same as a review on its way.
+      await expect(post(page, kind)).toBeEnabled()
       await post(page, kind).press("Enter")
       await expect(post(page, kind)).toBeDisabled()
       await release(page)

@@ -501,7 +501,7 @@ test("a browser call in the chat says what was done, and opens to its picture", 
   await open(page, { browser: "driving" })
   const row = page
     .locator('[data-vector-session-conversation] [data-slot="collapsible-trigger"]')
-    .filter({ hasText: "Clicked “Max” · localhost:4321/codium" })
+    .filter({ hasText: "Clicked Max · localhost:4321/codium" })
     .last()
   await rows(page).first().locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(row).toHaveAttribute("aria-expanded", "false")
@@ -1815,32 +1815,28 @@ const picked = {
   },
 }
 const pick = (page: Page) => browser(page).getByRole("button", { name: "Pick an element", exact: true })
-const picking = (page: Page) => browser(page).getByRole("group", { name: "Pick an element" })
+const picking = (page: Page) => browser(page).getByRole("toolbar", { name: "Pick mode" })
 const message = (page: Page) => page.locator('[data-component="prompt-input"]').first()
-const chips = (page: Page) => page.locator('[data-slot="preview-chip"]')
+const chips = (page: Page) => page.locator('[data-slot="preview-chip"], [data-vxs-composer="box"] [data-slot="pick"]')
 
-test("an element of the page is picked into the message, and the keyboard goes there", async ({ page }) => {
+test("an element of the page is picked into the message, and its note has the keyboard", async ({ page }) => {
   await open(page, { browser: "idle" })
-  const row = await browser(page).locator('[data-vxs-part="browser-controls"]').boundingBox()
-  const before = await view(page)
   await pick(page).click()
-  await expect(picking(page)).toContainText("Click an element to add it to your message")
-  await expect(picking(page).getByRole("button", { name: "Stop" })).toHaveCSS("border-top-width", "1px")
-  // The strip lies over the row it was started from, and the page does not move.
-  expect(await picking(page).boundingBox()).toEqual(row)
-  expect(await view(page)).toEqual(before)
-  expect(await sent(page, "inspect.pick")).toHaveLength(1)
+  await expect(picking(page)).toBeVisible()
+  await expect.poll(async () => (await sent(page, "inspect.pick")).length).toBe(1)
   await inspect(page, {
     type: "target",
     by: "pointer",
     target: { label: "button.pay", width: 220, height: 48, secret: false },
   })
-  await expect(picking(page)).toContainText("button.pay")
   await inspect(page, picked)
   await inspect(page, { type: "stopped", reason: "picked" })
-  await expect(picking(page)).toHaveCount(0)
   await expect(chips(page)).toHaveCount(1)
-  await expect(message(page)).toBeFocused()
+  await expect(
+    browser(page)
+      .getByRole("dialog", { name: /^Note for pick/ })
+      .getByRole("textbox"),
+  ).toBeFocused()
 })
 
 test("Esc stops picking and closes nothing; the button has the keyboard again", async ({ page }) => {
@@ -1848,15 +1844,18 @@ test("Esc stops picking and closes nothing; the button has the keyboard again", 
   await pick(page).focus()
   await page.keyboard.press("Enter")
   await expect(picking(page)).toBeVisible()
+  await expect.poll(async () => (await sent(page, "inspect.pick")).length).toBe(1)
   await page.keyboard.press("Escape")
   await expect(picking(page)).toHaveCount(0)
   await expect(browser(page)).toBeVisible()
   await expect(pick(page)).toBeFocused()
   // The shortcut starts it too, and a page Vector uses says why not.
-  await page.keyboard.press("Control+Shift+k")
+  await page.keyboard.press("Control+Alt+p")
   await expect(picking(page)).toBeVisible()
+  await expect.poll(async () => (await sent(page, "inspect.pick")).length).toBe(2)
   await inspect(page, { type: "stopped", reason: "agent" })
-  await expect(browser(page)).toContainText("The agent is using this page.")
+  await expect(page.getByText("Vector is using the page. Take over first.")).toBeVisible()
+  await expect(picking(page)).toHaveCount(0)
 })
 
 test("the page's errors are listed above the page, which makes room, and go into the message", async ({ page }) => {
@@ -1941,6 +1940,8 @@ for (const to of ["card", "window"] as const)
       )
       await start(page, own)
     }
+    await chat.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await expect(message(chat)).not.toBeFocused()
     await pick(page).click()
     await inspect(page, picked)
     await inspect(page, { type: "stopped", reason: "picked" })
@@ -1962,7 +1963,7 @@ test("browser calls in a row are one row with its first pictures, which open at 
   await expect(rows(page)).toHaveCount(2)
   const first = rows(page).first()
   await expect(first).toContainText("BrowserOpened localhost:4321/codium · Tablet 768 × 10245 steps")
-  await expect(rows(page).last()).toContainText("Typed into “Search docs” · vectordev.ai/docs/browser2 steps")
+  await expect(rows(page).last()).toContainText("Typed into Search docs · vectordev.ai/docs/browser2 steps")
   await expect(first.locator('[data-slot="shots"] button')).toHaveCount(4)
   await first.getByRole("button", { name: "Step 2: Resized to 768 × 1024. Open the screenshot" }).click()
   const film = page.getByRole("dialog", { name: "Screenshots" })
@@ -1989,7 +1990,7 @@ test("a picture in the chat opens the browser when its panel is closed", async (
 test("the row says that Vector works, waits or stands still", async ({ page }) => {
   await open(page, { browser: "driving" })
   const last = rows(page).last()
-  await expect(last).toContainText("Typing into “Search docs”")
+  await expect(last).toContainText("Typing into Search docs")
   await expect(last).not.toContainText("steps")
   await expect(last.locator("[data-pending]")).toHaveCount(1)
   await browser(page).getByRole("button", { name: "Take over" }).click()
@@ -2074,9 +2075,28 @@ test("a step that runs says what it does and is no button until it has something
   const list = last.locator('[data-component="context-tool-group-list"]')
   const calls = list.locator('[data-slot="collapsible-trigger"]')
   await expect(calls).toHaveCount(2)
-  await expect(calls.last()).toContainText("Typing into “Search docs”")
+  await expect(calls.last()).toContainText("Typing into Search docs")
   await expect(last).not.toContainText("Not done")
   // The one before it, with its picture, is one.
   await expect(list.locator("button")).toHaveCount(1)
   expect(await calls.last().evaluate((node) => node.tagName)).toBe("DIV")
+})
+
+test("the chat says what the browser waits for, and that the person has the page", async ({ page }) => {
+  await open(page, { browser: "waiting" })
+  const ask = page.locator('[data-vxs-composer="ask"]')
+  await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
+  await expect(ask).toContainText("Allow always remembers this site. Local servers never ask.")
+  // The step has not happened, and nothing goes on until it is answered.
+  await expect(page.locator("[data-vector-session-conversation]")).not.toContainText("Opening vectordev.ai")
+  await expect(page.locator('[data-vxs-composer="work"]')).toHaveCount(0)
+
+  await open(page, { browser: "driving" })
+  const work = page.locator('[data-vxs-composer="work"]')
+  await expect(work).toContainText("Codium · Typing into Search docs")
+  await expect(rows(page).last()).toContainText("Typing into Search docs · vectordev.ai/docs/browser")
+  await page.getByRole("button", { name: "Take over" }).first().click()
+  await expect(work).toHaveText("Paused · Codium · You have control of the browser")
+  await expect(rows(page).last()).toContainText("Paused · you have control · vectordev.ai/docs/browser")
+  await expect(page.locator('[data-vxs-row="thinking"]')).toHaveCount(0)
 })

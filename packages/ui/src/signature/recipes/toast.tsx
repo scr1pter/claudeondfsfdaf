@@ -261,9 +261,20 @@ export function VxsToastRegion(props: {
   const settle = () =>
     requestAnimationFrame(() => {
       if (!list) return
-      const back = from?.isConnected ? from : closed ? props.rest?.() : undefined
+      // What had the keyboard can be gone, or switched off since (Stop, once everything is stopped).
+      const places = [from, closed ? props.rest : undefined]
       closed = false
-      if (document.activeElement === document.body) back?.focus({ preventScroll: true })
+      // A button of the toast may have a place of its own for the keyboard, which it gives two frames after the press.
+      if (document.activeElement === document.body)
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            for (const place of places) {
+              if (document.activeElement !== document.body) return
+              const target = typeof place === "function" ? place() : place
+              target?.focus({ preventScroll: true })
+            }
+          }),
+        )
       if (document.activeElement === document.body || !list.contains(document.activeElement)) from = undefined
       // Away from the window the time stands still, until the person is back.
       if (held() || !document.hasFocus()) return
@@ -312,7 +323,14 @@ export function VxsToastRegion(props: {
               })
             }}
             onClick={(event: MouseEvent) => {
-              if (event.target instanceof Element && event.target.closest('[data-vxs="toast-close"]')) closed = true
+              if (event.target instanceof Element && event.target.closest('[data-vxs="toast"] button')) closed = true
+            }}
+            // Heard after the toast itself, which Escape has closed: the key does not close the page under it too.
+            onKeyDown={(event: KeyboardEvent) => {
+              if (event.key !== "Escape" || !(event.target instanceof Element)) return
+              if (!event.target.closest('[data-vxs="toast"]')) return
+              closed = true
+              event.preventDefault()
             }}
             onPointerLeave={() => {
               if (!settling) queueMicrotask(pick)
