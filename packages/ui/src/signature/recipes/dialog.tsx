@@ -1,6 +1,7 @@
 import { Dialog, useDialogContext } from "@kobalte/core/dialog"
 import { onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLayersAbove } from "../../context/dialog"
+import { menuButton } from "./menu-button"
 
 /**
  * Signature dialog recipe with its scrim (BLEND 7.5, SCREENS 1.7, FRAME 3.10). Kobalte Dialog
@@ -51,7 +52,9 @@ export function VxsDialog(props: VxsDialogProps) {
     onOpenAutoFocus: (event: Event) => {
       // A dialog may have given the focus to a field of its own by now; `body` noted where it was before that.
       if (!content?.contains(document.activeElement)) before = document.activeElement
-      // Opened from a menu row, the row goes away and the menu offers the focus to its trigger: that is where it was.
+      // Opened from a menu row, the row goes away: where it was is the button of that menu. A menu that names none
+      // offers the focus to its trigger.
+      before = menuButton(before) ?? before
       if (!before || before === document.body || before.closest('[role="menu"]')) listen("addEventListener")
       const first = content?.querySelector<HTMLElement>("[data-vxs-focus]")
       if (first) {

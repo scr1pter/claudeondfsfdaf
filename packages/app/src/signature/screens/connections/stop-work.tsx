@@ -1,6 +1,7 @@
 // Saving a review setting reloads the engine, which stops its background commands, so it asks first while something is
 // working (the question today's Agents page asks).
 import { VxsDialog, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
+import { menuButton } from "@vectordevai/ui/signature/recipes/menu-button"
 import { createSignal, Show } from "solid-js"
 import { nothingRunning, stopWorkDescription, type RunningWork } from "@/components/settings-v2/subagent-switches"
 import type { Translate } from "./connections-model"
@@ -16,7 +17,8 @@ export function createStopWork(currentWork: () => Promise<RunningWork>) {
     open,
     /** Applies at once when nothing is working; otherwise the dialog decides. */
     ask: (title: string, apply: () => void, cancel: () => void) => {
-      const asked = control()
+      // The control itself, or the button of the menu that is closing.
+      const asked = menuButton(document.activeElement)
       void currentWork().then((work) => {
         if (nothingRunning(work)) return apply()
         setQuestion({ title, work, asked, apply, cancel })
@@ -30,14 +32,6 @@ export function createStopWork(currentWork: () => Promise<RunningWork>) {
       question()?.cancel()
     },
   }
-}
-
-/** What the person used: the control itself, or the button of the menu that is closing. */
-function control() {
-  const at = document.activeElement
-  const menu = at?.closest('[role="menu"]')
-  const used = menu ? document.querySelector(`[aria-controls="${menu.id}"]`) : at
-  return used instanceof HTMLElement ? used : undefined
 }
 
 export function StopWorkDialog(props: { state: ReturnType<typeof createStopWork>; t: Translate }) {
