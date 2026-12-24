@@ -40,9 +40,9 @@ export class EmbedError extends Schema.TaggedErrorClass<EmbedError>()("BrainEmbe
    * off: downloads are turned off here; busy: a download is already running; network: no source gave the file;
    * host: a redirect led to a host the source does not use; size, verify: a file was not its pinned size or sha256;
    * missing: a folder to install from lacks a file; check: the model gave other vectors than its pinned ones here;
-   * disk: a file could not be written here.
+   * disk: a file could not be written here; stalled: a server took the request and sent nothing.
    */
-  reason: Schema.Literals(["off", "busy", "network", "host", "size", "verify", "missing", "check", "disk"]),
+  reason: Schema.Literals(["off", "busy", "network", "host", "size", "verify", "missing", "check", "disk", "stalled"]),
   message: Schema.String,
 }) {}
 
@@ -537,7 +537,8 @@ function make(
           return { sha256: result.sha256, source: source.name }
         }
         failures.push({ source: source.name, error: result.error })
-        // A wrong file or a refused redirect is not fixed by asking again; a cut is.
+        // A wrong file or a refused redirect is not fixed by asking again, nor is a server that sent nothing for a whole
+        // STALL; a cut is.
         if (result.error.reason !== "network") break
       }
       // What one source half-sent is not resumed from another.
@@ -583,7 +584,10 @@ function make(
     const handle = yield* Effect.promise(() => fs.open(part, offset > 0 ? "a" : "w", 0o600))
     const written = { bytes: offset }
     const sent = response.stream.pipe(
-      Stream.timeoutOrElse({ duration: stall, orElse: () => Stream.fail(stopped(new URL(url).host)) }),
+      Stream.timeoutOrElse({
+        duration: stall,
+        orElse: () => Stream.fail(stopped(new URL(url).host, written.bytes > offset ? "network" : "stalled")),
+      }),
     )
     yield* Stream.runForEach(sent, (chunk) =>
       Effect.gen(function* () {
@@ -650,7 +654,7 @@ function make(
                 cause instanceof EgressGuard.EgressBlocked ? cause.message : `${state.url.host} could not be reached`,
             })
           }),
-          Effect.timeoutOrElse({ duration: stall, orElse: () => Effect.fail(stopped(state.url.host)) }),
+          Effect.timeoutOrElse({ duration: stall, orElse: () => Effect.fail(stopped(state.url.host, "stalled")) }),
         )
       const location = response.headers["location"]
       if (response.status < 300 || response.status >= 400 || !location) return response
@@ -970,7 +974,8 @@ async function readInstalled(dir: string, model: BrainEmbedManifest.Model) {
   return installed
 }
 
-const stopped = (host: string) => new EmbedError({ reason: "network", message: `${host} stopped answering` })
+const stopped = (host: string, reason: "network" | "stalled") =>
+  new EmbedError({ reason, message: `${host} stopped answering` })
 
 // A folder that cannot be made or a disk with no room ends a download with its reason, as a cut connection does.
 function unwritten(cause: unknown) {
