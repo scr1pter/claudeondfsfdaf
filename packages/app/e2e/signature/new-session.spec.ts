@@ -476,6 +476,56 @@ for (const change of ["words", "repository"] as const)
     await expect(editor(page)).toContainText("Explain the release script")
   })
 
+test("a message that waits goes out when a PDF in it gets its page count meanwhile", async ({ page }) => {
+  // Only the desktop's own engine counts pages. Here the count comes in the way the chat card writes the draft, which
+  // makes a new prompt just the same.
+  await page.addInitScript(() => {
+    const held = { value: "", listen: (_value: string) => {} }
+    const sync = (_storage: unknown, key: string) =>
+      key.endsWith("prompt")
+        ? [
+            (listen: (data: { key: string; newValue: string }) => void) =>
+              (held.listen = (newValue) => listen({ key, newValue })),
+            (_key: string, value: string) => (held.value = value),
+          ]
+        : undefined
+    Object.defineProperty(Object.prototype, "syncStore", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? sync : undefined
+      },
+    })
+    window.addEventListener("counted", () => {
+      const value = JSON.parse(held.value)
+      const files = value.prompt.filter((part: { type: string }) => part.type === "image")
+      files.forEach((part: { probe?: object }) => (part.probe = { pages: 3, tokens: 900, suggest: "none" }))
+      document.documentElement.dataset.counted = String(files.length)
+      held.listen(JSON.stringify(value))
+    })
+  })
+  const sent = await open(page)
+  const engine = await slow(page, "vector-codium")
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("What does it say?")
+  await page
+    .locator('[data-vxs-part="new-dock"] input[type="file"]')
+    .first()
+    .setInputFiles({ name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF") })
+  await expect(page.locator('[data-vxs-part="new-dock"]').getByText("notes.pdf").first()).toBeVisible()
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  await page.evaluate(() => window.dispatchEvent(new Event("counted")))
+  await expect(page.locator("html")).toHaveAttribute("data-counted", "1")
+  await expect(sendButton(page)).toBeDisabled()
+  engine.release()
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(sent.prompts[0]!.body).toContain("notes.pdf")
+  await expect(toast(page).filter({ hasText: "Your message was not sent" })).toHaveCount(0)
+})
+
 test("a message corrected while it waits goes out once with a second Enter, as it is then", async ({ page }) => {
   const sent = await open(page)
   const engine = await slow(page, "vector-codium")

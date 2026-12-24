@@ -50,7 +50,7 @@ export function usePlanTidy(plan: UsePlan) {
   const language = useLanguage()
   createEffect(() => {
     const session = plan.session()?.id
-    if (!session || plan.loading() || plan.missing()) return
+    if (!session || plan.loading() || plan.failed()) return
     const view = plan.view()
     const comments = waiting()
     if (!comments) return

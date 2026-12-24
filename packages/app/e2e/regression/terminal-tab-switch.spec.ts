@@ -44,6 +44,32 @@ test("keeps the terminal session alive when switching tasks in a workspace", asy
   expect(connections.length).toBe(1)
 })
 
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("the Enter that accepts a word of an input method does not save a terminal's name", async ({ page }) => {
+    await setup(page)
+    const saved: unknown[] = []
+    page.on("request", (request) => {
+      if (request.method() === "PUT") saved.push(request.postDataJSON())
+    })
+    await page.goto(sessionHref(sessionA))
+    await expectSessionTitle(page, titleA)
+    await page.keyboard.press("Control+Backquote")
+    const panel = page.locator("#terminal-panel")
+    await panel.getByText("Terminal 1", { exact: true }).dblclick()
+    const field = panel.locator('input[type="text"]')
+    await expect(field).toBeFocused()
+    await field.fill("\u6771\u4eac")
+    await field.dispatchEvent("keydown", { key: "Enter", isComposing: true })
+    await field.dispatchEvent("keydown", { key: "Escape", isComposing: true })
+    await expect(field).toHaveValue("\u6771\u4eac")
+    await field.press("Enter")
+    await expect(field).toHaveCount(0)
+    await expect.poll(() => saved).toContainEqual(expect.objectContaining({ title: "\u6771\u4eac" }))
+  })
+})
+
 type Probed = HTMLElement & { __e2eProbe?: string }
 
 async function switchTask(page: Page, sessionID: string) {

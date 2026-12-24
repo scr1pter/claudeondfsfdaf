@@ -9,6 +9,7 @@ import { FREE_MODEL_TRAINING_QUESTION } from "../../src/utils/free-model-policy-
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import models, { type ModelsOptions } from "../tools/signature-scenarios/model-picker"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
+import { openSettings } from "../utils/app"
 import { seedSignature } from "./flag"
 
 type Seed = {
@@ -937,6 +938,23 @@ test("flag off: today's three surfaces are what opens", async ({ page }) => {
   await page.getByRole("dialog").getByText("Manage models", { exact: true }).click()
   await expect(page.locator('[data-slot="manage-models-scroll"]')).toBeVisible()
   await expect(page.locator("[data-vxs-models]")).toHaveCount(0)
+})
+
+test("flag off: Manage models and Settings say which free models may train on prompts", async ({ page }) => {
+  await open(page, {}, { on: false })
+  const label = "May train on your prompts"
+  const says = async (place: Locator) => {
+    const row = (name: string) => place.locator('[data-component="settings-v2-row"]').filter({ hasText: name })
+    await expect(row("North Coder")).toContainText(label)
+    await expect(row("Harbor Code")).toBeVisible()
+    await expect(row("Harbor Code")).not.toContainText(label)
+  }
+  await page.keyboard.press("Meta+Shift+P")
+  await page.getByRole("dialog").locator("input").fill("Manage models")
+  await page.getByRole("dialog").getByText("Manage models", { exact: true }).click()
+  await says(page.locator('[data-slot="manage-models-scroll"]'))
+  await page.keyboard.press("Escape")
+  await says(await openSettings(page, "Default models"))
 })
 
 test("flag off: the training question is today's dialog", async ({ page }) => {
