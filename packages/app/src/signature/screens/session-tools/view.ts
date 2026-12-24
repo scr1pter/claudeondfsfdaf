@@ -76,6 +76,8 @@ export type CodeEditorView = {
   setFollowAgent: (on: boolean) => void
   /** The followed agent; its id is the session it works in. */
   following?: { agentId?: string; name: string; path?: string; state?: FollowCursorState }
+  /** The followed agent is in another file, and the editor goes there once the user has stopped writing in this one. */
+  waiting?: { path: string; go: () => void }
   running: boolean
   vectorTab: boolean
   setVectorTab: (on: boolean) => void

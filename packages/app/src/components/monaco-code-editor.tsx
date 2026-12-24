@@ -1,6 +1,6 @@
 import { createEffect, onCleanup, onMount, untrack } from "solid-js"
 import * as monaco from "monaco-editor"
-import { TYPING_ARM_MS, typingPlan, typingSteps } from "./agent-edit-intent"
+import { TYPING_ARM_MS, textEdits, typingPlan, typingSteps } from "./agent-edit-intent"
 import { activeAttributions, ATTRIBUTION_TTL_MS, type AgentAttribution, type LineRange } from "./editor-attribution"
 import { useSettings } from "@/context/settings"
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker"
@@ -831,7 +831,8 @@ export function MonacoCodeEditor(props: {
 
   // Sync an external value in without setValue: setValue discards decorations
   // and the undo stack, so per-agent attribution would vanish on the very
-  // update that produced it.
+  // update that produced it. Only what differs is replaced, so Monaco moves the
+  // caret, the selections and the marks with the text around them.
   const applyExternal = (model: monaco.editor.ITextModel, value: string) => {
     if (!editor) return
     // Read back from the model: Monaco makes a file's line endings all the same.
@@ -841,16 +842,22 @@ export function MonacoCodeEditor(props: {
     }
     if (follows() && value === givenFrom && model.getValue() === given) return
     givenFrom = value
-    const kept = follows() && editor.hasTextFocus() ? editor.getSelections() : undefined
     applyingExternal = true
     model.pushEditOperations(
       editor.getSelections(),
-      [{ range: model.getFullModelRange(), text: value, forceMoveMarkers: true }],
+      textEdits(model.getValue(), value.replace(/\r\n|\r|\n/g, model.getEOL())).map((edit) => ({
+        range: monaco.Range.fromPositions(
+          model.getPositionAt(edit.offset),
+          model.getPositionAt(edit.offset + edit.deleteLength),
+        ),
+        text: edit.insert,
+        // Lines put in before the caret's own push it down; text put in after the caret leaves it where it is.
+        forceMoveMarkers: edit.insert.endsWith("\n"),
+      })),
       () => null,
     )
     applyingExternal = false
     given = model.getValue()
-    if (kept) editor.setSelections(kept)
     lookPainted = undefined
   }
 
@@ -992,8 +999,8 @@ export function MonacoCodeEditor(props: {
         return
       animation.finish()
     }
-    // Sync the agent's text in BEFORE painting: applyExternal replaces the whole
-    // model range, which drags every decoration inside it to the end of the
+    // Sync the agent's text in BEFORE painting: applyExternal replaces the lines
+    // that differ, which drags every decoration inside them to the end of the
     // edit. Painting first would collapse the stripes onto one line.
     const untouched = follows() && current.getValue() === given
     if (!editor.hasTextFocus() || untouched) {

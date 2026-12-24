@@ -5,6 +5,7 @@
 // finishes the call. That lets the editor open the file and mark where the
 // change will land before it happens.
 
+import { diffLines } from "diff"
 import { parse as parsePatch } from "@vectordevai/core/patch"
 import { locateInsertedText, type LineRange } from "./editor-attribution"
 
@@ -194,6 +195,38 @@ export function typingPlan(before: string, after: string, maxChars = TYPING_MAX_
   const insert = after.slice(start, endAfter)
   if (insert.length > maxChars) return
   return { offset: start, deleteLength: endBefore - start, insert }
+}
+
+/**
+ * The change from one text to another as small edits, one for each place that differs, with offsets in `before`. What
+ * stands between two of them is not touched, so a caret there stays with its line.
+ */
+export function textEdits(before: string, after: string): TypingPlan[] {
+  const whole = typingPlan(before, after, Infinity)
+  if (!whole) return []
+  // A text that is new throughout is not worth a line-by-line comparison.
+  const changes = diffLines(before, after, { maxEditLength: 2_000 })
+  if (!changes) return [whole]
+  const edits: TypingPlan[] = []
+  let offset = 0
+  let removed = ""
+  let added = ""
+  const flush = () => {
+    const plan = typingPlan(removed, added, Infinity)
+    if (plan) edits.push({ ...plan, offset: offset + plan.offset })
+    offset += removed.length
+    removed = ""
+    added = ""
+  }
+  for (const change of changes) {
+    if (change.removed) removed += change.value
+    if (change.added) added += change.value
+    if (change.removed || change.added) continue
+    flush()
+    offset += change.value.length
+  }
+  flush()
+  return edits
 }
 
 function splitKeepingNewlines(value: string) {

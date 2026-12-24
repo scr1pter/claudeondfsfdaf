@@ -205,7 +205,7 @@ html[data-shell="signature"] [data-vxs-part="editor-following"] {
   min-width: 0;
 }
 
-html[data-shell="signature"] [data-vxs-part="editor-following"] > span {
+html[data-shell="signature"] [data-vxs-part="editor-following"] > :is(span, button) {
   height: 22px;
   max-width: 260px;
   margin-right: 2px;

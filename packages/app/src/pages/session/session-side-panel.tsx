@@ -33,6 +33,7 @@ import {
   type AgentFollow,
   type ExternalActivityEntry,
   type FollowSource,
+  type FollowTarget,
 } from "@/pages/session/agent-follow"
 import { createFileSaver } from "@/pages/session/file-saver"
 import {
@@ -88,6 +89,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { IconButton } from "@vectordevai/ui/icon-button"
 import { Icon } from "@vectordevai/ui/icon"
 import { TooltipKeybind } from "@vectordevai/ui/tooltip"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { ResizeHandle } from "@vectordevai/ui/resize-handle"
 import { Mark } from "@vectordevai/ui/logo"
 import { DragDropProvider, DragDropSensors, DragOverlay, SortableProvider, closestCenter } from "@thisbeyond/solid-dnd"
@@ -861,6 +863,8 @@ function splitPatchLines(value: string) {
   return normalized.split("\n")
 }
 
+/** How long after the last key or click in the code the user counts as writing there. */
+const WRITING_PAUSE_MS = 3_000
 const CODESPACE_CODE_PROBLEM_EXTENSIONS = new Set([
   "css",
   "html",
@@ -2153,22 +2157,54 @@ export function CodespaceWorkbench(props: {
   // The editor goes where the agent is. This also runs on mount, so opening
   // the Codespace mid-edit lands on the file being edited. It never takes the
   // editor during the user's own save, or while they watch a workspace's copy.
-  createEffect(
-    on(follow.target, (target) => {
-      if (!target || !followAgent() || saving() || followedWorkspace()) return
-      if (Date.now() - target.token >= ATTRIBUTION_TTL_MS) {
-        // An agent still editing, or waiting for approval, is followed however
-        // long ago its call started: re-issue its target so the editor reveals it.
-        const live = follow
-          .cursorsFor(target.path)
-          .some((cursor) => cursor.agentId === target.agentId && cursor.state !== "landed")
-        if (live) follow.refreshTarget()
-        return
-      }
-      if (selectedPath() === target.path && activeView() === "editor") return
-      openFile(target.path)
-    }),
-  )
+  // While they write in the code it waits: the rest of the word would go into
+  // the agent's file.
+  const [waitingPath, setWaitingPath] = createSignal<string>()
+  let lastTouch = 0
+  for (const type of ["keydown", "mousedown"] as const)
+    makeEventListener(
+      document,
+      type,
+      (event) => {
+        if (event.target instanceof Element && event.target.closest(".monaco-editor")) lastTouch = Date.now()
+      },
+      { capture: true },
+    )
+  const writing = () => {
+    if (saving() || inlineEditOpen()) return true
+    if (!document.activeElement?.closest(".monaco-editor")) return false
+    const path = selectedPath()
+    return (
+      Date.now() - lastTouch < WRITING_PAUSE_MS ||
+      (path !== undefined && drafts[path] !== undefined && drafts[path] !== draftBases[path])
+    )
+  }
+  const goToAgent = (target: FollowTarget | undefined) => {
+    setWaitingPath(undefined)
+    if (!target || !followAgent() || followedWorkspace()) return
+    if (Date.now() - target.token >= ATTRIBUTION_TTL_MS) {
+      // An agent still editing, or waiting for approval, is followed however
+      // long ago its call started: re-issue its target so the editor reveals it.
+      const live = follow
+        .cursorsFor(target.path)
+        .some((cursor) => cursor.agentId === target.agentId && cursor.state !== "landed")
+      if (live) follow.refreshTarget()
+      return
+    }
+    if (selectedPath() === target.path && activeView() === "editor") return
+    if (writing()) return void setWaitingPath(target.path)
+    openFile(target.path)
+  }
+  createEffect(on(follow.target, goToAgent))
+  createEffect(() => {
+    if (!waitingPath()) return
+    const timer = setInterval(() => {
+      if (!writing()) goToAgent(follow.target())
+    }, 250)
+    onCleanup(() => clearInterval(timer))
+  })
+  // The user went somewhere themselves, or stopped following.
+  createEffect(on([selectedPath, followedWorkspace, followAgent], () => setWaitingPath(undefined), { defer: true }))
 
   // Reveal, cursors and typing only apply to the file on screen; a reveal for
   // a tab the user has since switched away from must not scroll the new one.
@@ -2799,6 +2835,10 @@ export function CodespaceWorkbench(props: {
       setFollowAgent: settings.editor.setFollowAgent,
       get following() {
         return follow.following()
+      },
+      get waiting() {
+        const path = waitingPath()
+        return path ? { path, go: () => openFile(path) } : undefined
       },
       get running() {
         return agentRunning()

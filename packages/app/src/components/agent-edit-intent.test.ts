@@ -6,6 +6,7 @@ import {
   landingPath,
   predatesEdit,
   TYPING_MAX_CHARS,
+  textEdits,
   typingPlan,
   typingSteps,
   type TypingPlan,
@@ -235,5 +236,35 @@ describe("typingSteps", () => {
 
   test("never splits an emoji across steps", () => {
     expect(typingSteps("a😀b")).toEqual(["a", "😀", "b"])
+  })
+})
+
+describe("textEdits", () => {
+  const apply = (before: string, after: string) =>
+    textEdits(before, after).reduceRight(
+      (text, edit) => text.slice(0, edit.offset) + edit.insert + text.slice(edit.offset + edit.deleteLength),
+      before,
+    )
+
+  test("each place that differs is an edit of its own", () => {
+    expect(textEdits("a\nb\nc\nd\n", "new\na\nb\nC\nd\n")).toEqual([
+      { offset: 0, deleteLength: 0, insert: "new\n" },
+      { offset: 4, deleteLength: 1, insert: "C" },
+    ])
+    expect(textEdits("a\nb", "a\nb\nc")).toEqual([{ offset: 3, deleteLength: 0, insert: "\nc" }])
+    expect(textEdits("same", "same")).toEqual([])
+  })
+
+  test("the edits make the new text", () => {
+    const lines = Array.from({ length: 60 }, (_, index) => `line ${index % 7}`)
+    for (let step = 1; step < 20; step += 1) {
+      const next = lines.flatMap((line, index) =>
+        index % step === 1 ? [] : index % (step + 2) ? [line] : [line, "x😀"],
+      )
+      expect(apply(lines.join("\n"), next.join("\n"))).toBe(next.join("\n"))
+      expect(apply(lines.join("\r\n"), next.join("\r\n"))).toBe(next.join("\r\n"))
+    }
+    expect(apply("", "one\ntwo")).toBe("one\ntwo")
+    expect(apply("one\ntwo", "")).toBe("")
   })
 })

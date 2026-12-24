@@ -3,15 +3,27 @@
 // Run: bunx playwright test e2e/signature/session-tools.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/session-tools"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const FEATURE = "packages/app/src/features/pull-requests"
 
-type Setup = { on?: boolean; busy?: boolean; terminals?: boolean; events?: unknown[]; shell?: (typed: string) => void; platform?: string }
+type Setup = {
+  on?: boolean
+  busy?: boolean
+  terminals?: boolean
+  events?: unknown[]
+  shell?: (typed: string) => void
+  platform?: string
+}
 async function open(page: Page, input: Setup = {}) {
-  const setup = scenario({ status: input.busy === false ? "idle" : "busy", terminals: input.terminals, shell: input.shell, platform: input.platform })
+  const setup = scenario({
+    status: input.busy === false ? "idle" : "busy",
+    terminals: input.terminals,
+    shell: input.shell,
+    platform: input.platform,
+  })
   const events = setup.mock.events
   // Each connection of the event stream is given what has happened since the last.
   setup.mock.events = () => [...(events?.() ?? []), ...(input.events?.splice(0) ?? [])]
@@ -420,6 +432,107 @@ test("what another program writes is shown, and never written over unseen", asyn
   await expect(text).toHaveText("agent!")
   await expect(files(page).getByRole("img", { name: "Unsaved changes" })).toBeVisible()
   expect(sent.map((item) => item.content)).toEqual(["agent again"])
+})
+
+test("lines another program puts in above the caret do not move what is typed next to another line", async ({
+  page,
+}) => {
+  const events: unknown[] = []
+  await openEditor(page, { busy: false, events })
+  const outside = async (content: string) => {
+    await page.evaluate(
+      (body) => fetch("http://127.0.0.1:4096/file/write", { method: "POST", body: JSON.stringify(body) }),
+      { path: "README.md", content },
+    )
+    events.push({
+      directory: "/Users/you/vector",
+      payload: { type: "file.watcher.updated", properties: { file: "README.md", event: "change" } },
+    })
+  }
+  const text = editor(page).locator(".monaco-editor .view-lines")
+  const lines = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`)
+  await outside(lines.join("\n"))
+  await row(page, "README.md").click()
+  await text.getByText("line 5", { exact: true }).click()
+  await page.keyboard.press("End")
+  await expect.poll(() => codeFocused(page)).toBe(true)
+  const sent = writes(page)
+
+  // Above it, below it, and the line right under it, all at once.
+  const next = ["new 1", "new 2", ...lines.slice(0, 5), "under", ...lines.slice(5, 7), "last"]
+  await outside(next.join("\n"))
+  await expect(text).toContainText("new 1")
+  await page.keyboard.type("!")
+  await expect.poll(() => sent.at(-1)?.content).toBe(next.join("\n").replace("line 5", "line 5!"))
+
+  // At the start of a line, what comes in before it pushes it down.
+  await page.keyboard.press("Home")
+  await outside((sent.at(-1)?.content ?? "").replace("line 5!", "before\nline 5!"))
+  await expect(text).toContainText("before")
+  await page.keyboard.type("?")
+  await expect.poll(() => sent.at(-1)?.content).toContain("before\n?line 5!")
+})
+
+test("an agent that goes to another file waits until the user has stopped writing in this one", async ({ page }) => {
+  const events: unknown[] = []
+  await openEditor(page, { events })
+  const edits = (path: string, callID: string) =>
+    events.push({
+      directory: "/Users/you/vector",
+      payload: {
+        type: "message.part.updated",
+        properties: {
+          sessionID: WARN_ID,
+          time: Date.now(),
+          part: {
+            id: `prt_${callID}`,
+            sessionID: WARN_ID,
+            messageID: "msg_follow_other",
+            type: "tool",
+            tool: "edit",
+            callID,
+            state: {
+              status: "running",
+              input: { filePath: `/Users/you/vector/${path}`, oldString: "a", newString: "b" },
+              time: { start: Date.now() },
+            },
+          },
+        },
+      },
+    })
+  const tab = (name: string) => files(page).getByRole("tab", { name })
+  await expect(tab("ai-review.ts")).toHaveAttribute("aria-selected", "true")
+  await row(page, "README.md").click()
+  await expect(tab("README.md")).toHaveAttribute("aria-selected", "true")
+  const sent = writes(page)
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.type("on")
+
+  edits(`${FEATURE}/evidence-state.ts`, "one")
+  const go = header(page).getByRole("button", { name: "Go to Vector in evidence-state.ts" })
+  await expect(go).toBeVisible()
+  await page.keyboard.type("e word")
+  await expect(tab("README.md")).toHaveAttribute("aria-selected", "true")
+  // Three seconds without a key, and the editor follows again.
+  await expect(tab("evidence-state.ts")).toHaveAttribute("aria-selected", "true", { timeout: 6_000 })
+  await expect(go).toHaveCount(0)
+  expect([...new Set(sent.map((item) => item.path))]).toEqual(["README.md"])
+  expect(sent.at(-1)?.content).toContain("one word")
+
+  // Or at once: the button, or leaving the code.
+  await row(page, "README.md").click()
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.type("x")
+  edits(`${FEATURE}/pull-requests.tsx`, "two")
+  await header(page).getByRole("button", { name: "Go to Vector in pull-requests.tsx" }).click()
+  await expect(tab("pull-requests.tsx")).toHaveAttribute("aria-selected", "true")
+  await row(page, "README.md").click()
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.type("y")
+  edits(`${FEATURE}/ai-review.ts`, "three")
+  await expect(header(page).getByRole("button", { name: "Go to Vector in ai-review.ts" })).toBeVisible()
+  await messageBox(page).click()
+  await expect(tab("ai-review.ts")).toHaveAttribute("aria-selected", "true", { timeout: 2_000 })
 })
 
 test("Escape while the sidebar is dragged ends the drag and leaves the editor open", async ({ page }) => {
