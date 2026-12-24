@@ -2012,7 +2012,10 @@ export function CodespaceWorkbench(props: {
     onCleanup(() => globalThis.clearInterval(timer))
   })
 
-  const invokeCodespaceModel = async (input: { title: string; system: string; prompt: string }) => {
+  const invokeCodespaceModel = async (
+    input: { title: string; system: string; prompt: string },
+    signal: AbortSignal,
+  ) => {
     const model = selectedModelPayload()
     if (!model) {
       throw new Error("Select a model in Vector before using Codespace AI.")
@@ -2021,8 +2024,9 @@ export function CodespaceWorkbench(props: {
     // A helper session (see utils/internal-sessions.ts): out of every session list, kept so what it spent stays in
     // usage, and counted towards the open session's cost.
     const parentID = editorSessionID()
-    const session = await sdk().client.session.create({
-      directory: sdk().directory,
+    const server = sdk()
+    const session = await server.client.session.create({
+      directory: server.directory,
       title: input.title,
       internal: "codespace.edit",
       ...(parentID ? { parentID } : {}),
@@ -2036,22 +2040,31 @@ export function CodespaceWorkbench(props: {
     })
     const sessionID = session.data?.id
     if (!sessionID) throw new Error("Vector could not create a Codespace AI session.")
-    const result = await sdk().client.session.prompt({
-      sessionID,
-      directory: sdk().directory,
-      agent: activeAgentName(),
-      model,
-      variant: activeVariant(),
-      executionMode: "normal",
-      system: input.system,
-      // The editor applies the returned text. No model tool or question can be handled in this hidden session.
-      tools: { "*": false },
-      parts: [{ type: "text", text: input.prompt }],
+    const result = await requestInlineCompletion({
+      signal,
+      abort: () =>
+        server.client.session.abort({ sessionID, directory: server.directory }, { signal: AbortSignal.timeout(5_000) }),
+      request: (signal) =>
+        server.client.session.prompt(
+          {
+            sessionID,
+            directory: server.directory,
+            agent: activeAgentName(),
+            model,
+            variant: activeVariant(),
+            executionMode: "normal",
+            system: input.system,
+            // The editor applies the returned text. No model tool or question can be handled in this hidden session.
+            tools: { "*": false },
+            parts: [{ type: "text", text: input.prompt }],
+          },
+          { signal },
+        ),
     })
-    const info = result.data?.info
+    const info = result?.data?.info
     if (info?.error) throw new Error(formatServerError(info.error))
     if (answerCutOff(info?.finish)) throw new Error("The model's answer was cut off. Nothing was replaced.")
-    const text = answerText(result.data?.parts)
+    const text = answerText(result?.data?.parts)
     if (!text) throw new Error("The selected model returned an empty response.")
     return text
   }
@@ -2606,6 +2619,14 @@ export function CodespaceWorkbench(props: {
     })
   }
 
+  // Escape stops a running edit and keeps the box with its words. With none running it closes the box.
+  let inlineEditStop: AbortController | undefined
+  const escapeInlineEdit = () => {
+    if (inlineEditRunning()) return inlineEditStop?.abort()
+    setInlineEditOpen(false)
+    setInlineEditSelection(undefined)
+  }
+
   // Cmd+K is an explicit edit action, so the returned replacement is applied to
   // the live file immediately. The separate workspace review surface remains
   // available for git-level review; the editor itself stays focused on coding.
@@ -2626,6 +2647,7 @@ export function CodespaceWorkbench(props: {
       })
       return
     }
+    const stop = (inlineEditStop = new AbortController())
     setInlineEditRunning(true)
     try {
       const current = draft()
@@ -2647,7 +2669,9 @@ export function CodespaceWorkbench(props: {
                 "You are Vector's inline code editor. Rewrite the given file so it satisfies the instruction. Return only the full updated file content, without explanation or markdown fences. Preserve unrelated code.",
               prompt: `Instruction: ${trimmed}\n\nFile: ${path}\n\nCurrent content:\n${current}`,
             },
+        stop.signal,
       )
+      if (stop.signal.aborted) return
       const replacement = stripFences(text)
       const next = selection?.text
         ? `${current.slice(0, selection.startOffset)}${replacement}${current.slice(selection.endOffset)}`
@@ -2668,6 +2692,7 @@ export function CodespaceWorkbench(props: {
       setInlineEditInput("")
       setInlineEditSelection(undefined)
     } catch (error) {
+      if (stop.signal.aborted) return
       showToast({
         variant: "error",
         title: "Inline edit failed",
@@ -2921,10 +2946,7 @@ export function CodespaceWorkbench(props: {
         },
         type: setInlineEditInput,
         run: () => void runInlineEdit(inlineEditInput()),
-        hide: () => {
-          setInlineEditOpen(false)
-          setInlineEditSelection(undefined)
-        },
+        escape: escapeInlineEdit,
       },
       back: () => props.onClose(),
     }
@@ -3372,9 +3394,12 @@ export function CodespaceWorkbench(props: {
                             <div class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[#111111]">
                               <Show when={inlineEditOpen()}>
                                 <form
+                                  data-vector-inline-edit
                                   class="absolute left-1/2 top-3 z-10 flex w-[min(720px,calc(100%-24px))] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-[rgba(178,140,255,0.3)] bg-[#242428]/97 shadow-[0_18px_48px_rgba(0,0,0,0.5)] backdrop-blur"
                                   onSubmit={(event) => {
                                     event.preventDefault()
+                                    // The pressed button is disabled while the edit runs, which would drop the focus.
+                                    event.currentTarget.querySelector("input")?.focus()
                                     void runInlineEdit(inlineEditInput())
                                   }}
                                 >
@@ -3385,14 +3410,13 @@ export function CodespaceWorkbench(props: {
                                     <input
                                       autofocus
                                       value={inlineEditInput()}
-                                      disabled={inlineEditRunning()}
+                                      readOnly={inlineEditRunning()}
                                       onInput={(event) => setInlineEditInput(event.currentTarget.value)}
                                       onKeyDown={(event) => {
                                         event.stopPropagation()
                                         if (event.key === "Escape") {
                                           event.preventDefault()
-                                          setInlineEditOpen(false)
-                                          setInlineEditSelection(undefined)
+                                          escapeInlineEdit()
                                         }
                                       }}
                                       placeholder={
@@ -3400,7 +3424,7 @@ export function CodespaceWorkbench(props: {
                                           ? "Describe how to change the selected code…"
                                           : "Describe how to change this file…"
                                       }
-                                      class="min-w-0 flex-1 bg-transparent text-13-regular text-white outline-none placeholder:text-[#6f6980] disabled:opacity-60"
+                                      class="min-w-0 flex-1 bg-transparent text-13-regular text-white outline-none placeholder:text-[#6f6980] read-only:opacity-60"
                                     />
                                     <button
                                       type="submit"
@@ -4744,7 +4768,8 @@ export function SessionSidePanel(props: {
     // surfaces that close on their own: the diff find bar (portalled to the body),
     // the Background tasks pane, Preview's picking and its list of page errors, and a
     // field in the panel (the Changes filter clears first; once it is empty, Esc there
-    // leaves the field and the next one closes).
+    // leaves the field and the next one closes). So does the old editor's inline edit,
+    // which is drawn outside the panel.
     const target = event.target
     // Signature: Esc ends a drag of the sidebar's edge, belongs to its Tasks pane, and to the terminal and the
     // message box, which it draws beside the editor.
@@ -4756,7 +4781,9 @@ export function SessionSidePanel(props: {
     }
     if (
       target instanceof Element &&
-      target.closest('[data-component="file-search"], .vector-bg-tasks, [data-vxs-screen="plan"][data-editing]')
+      target.closest(
+        '[data-component="file-search"], .vector-bg-tasks, [data-vector-inline-edit], [data-vxs-screen="plan"][data-editing]',
+      )
     )
       return
     if (escapeInPreview(target)) return
