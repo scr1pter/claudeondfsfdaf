@@ -109,6 +109,18 @@ html[data-shell="signature"] [data-vxs-header] {
   app-region: drag;
 }
 
+/* Windows draws its own minimise, maximise and close buttons over the end of the window's first row. */
+html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-header] {
+  padding-right: calc(12px + var(--vector-native-chrome-right, 138px));
+}
+
+/* With the session tabs shown, their strip is that row (session-tabs.css). */
+html[data-shell="signature"][data-vector-native-chrome="windows"]
+  [data-vxs-stage]:has(> div > [data-vxs-session-tabs])
+  [data-vxs-header] {
+  padding-right: 12px;
+}
+
 html[data-shell="signature"] [data-vxs-header] button {
   app-region: no-drag;
 }
@@ -249,7 +261,10 @@ html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-acti
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-actions"] [data-component="button-v2"]:hover {
+html[data-shell="signature"]
+  [data-vxs="toast-region"]
+  [data-slot="toast-v2-actions"]
+  [data-component="button-v2"]:hover {
   background: var(--vxs-row-hover);
 }
 

@@ -1,8 +1,8 @@
+import { followups } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
-import { followups } from "../utils/app"
 import { calls, installFakeComputer } from "../utils/fake-computer"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -258,12 +258,14 @@ async function openAsk(page: Page, request: PermissionRequest, options: { plan?:
   if (options.plan) {
     // Plan mode is task-local rather than persisted: use the same mode menu as the person composing the message.
     const modeTrigger = page.locator('[data-action="prompt-mode"]')
-    const modeGroup = page.getByRole("group", { name: "Mode", exact: true })
+    const plan = page
+      .getByRole("group", { name: "Mode", exact: true })
+      .getByRole("button", { name: /^Plan\b/ })
+      .or(page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio", { name: /^Plan\b/ }))
     await modeTrigger.click()
-    const plan = { name: /^Plan\b/ }
-    await modeGroup.getByRole("button", plan).or(modeGroup.getByRole("menuitemradio", plan)).click()
+    await plan.click()
     await expect(modeTrigger).toHaveText("Plan")
-    await modeGroup.waitFor({ state: "detached" })
+    await plan.waitFor({ state: "detached" })
     // Menu unmount restores trigger focus on a deferred timer; finish that before focusing the composer.
     await expect(modeTrigger).toBeFocused()
   }

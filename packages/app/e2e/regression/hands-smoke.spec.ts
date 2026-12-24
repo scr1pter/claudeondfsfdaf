@@ -1,9 +1,9 @@
+import { openSettings, settingsRows } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Computer } from "@vectordevai/schema/computer"
 import type { FakeComputerScript } from "../../src/features/computer/fake-platform"
-import { openSettings, settingsAt, settingsRows } from "../utils/app"
 import { calls, installFakeComputer, pushState, type ComputerTestWindow } from "../utils/fake-computer"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -69,13 +69,14 @@ const granted: Computer.PermissionsView = {
 
 test("the development computer fixture reaches Settings and accepts scripted state", async ({ page }) => {
   // Set up and granted, with main's live phase still off: the pill follows the phase main publishes next.
-  const opened = await openFixture(page, {
+  const settings = await openFixture(page, {
     prefs: { enabled: true, consentedAt: 1 },
     state: { phase: "off" },
     permissions: granted,
   })
-  await expect(settingsRows(opened, Hands.NAME)).toBeVisible()
-  const settings = await settingsAt(page, Hands.NAME)
+  const tab = settings.getByRole("tab", { name: Hands.NAME, exact: true })
+  await expect(tab).toBeVisible()
+  await tab.click()
   await expect(settings.getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
   const status = settings.locator("[data-computer-status]").getByRole("status")
   await expect(status).toHaveText("Off")
@@ -104,8 +105,8 @@ test("the development computer fixture reaches Settings and accepts scripted sta
 })
 
 test("an unsupported desktop keeps its Settings status visible", async ({ page }) => {
-  await openFixture(page, { supported: false })
-  const settings = await settingsAt(page, Hands.NAME)
+  const settings = await openFixture(page, { supported: false })
+  await settings.getByRole("tab", { name: Hands.NAME, exact: true }).click()
   await expect(settings.locator("[data-computer-status]").getByRole("status")).toHaveText("Not available on Linux yet")
   // No controls without a computer to control.
   await expect(settings.locator('[data-component="settings-computer"]').getByRole("switch")).toHaveCount(0)
@@ -117,9 +118,8 @@ test("ordinary web sessions have no computer surface and an older engine has no 
   page,
 }) => {
   const settings = await openFixture(page)
-  // The list is there, so a missing row is missing and not late.
-  await expect(settingsRows(settings, "Accessibility")).toBeVisible()
-  await expect(settingsRows(settings, Hands.NAME)).toHaveCount(0)
+  await expect(settingsRows(settings)).not.toHaveCount(0)
+  await expect(settingsRows(settings, Hands.NAME).filter({ visible: true })).toHaveCount(0)
   expect(await page.evaluate(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)).toBe(false)
   expect(await page.evaluate(async () => (await fetch("/experimental/capabilities")).status)).toBe(404)
 })

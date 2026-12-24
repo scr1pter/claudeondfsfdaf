@@ -358,6 +358,55 @@ test("the palette closed over the screenshots does not bring the page back over 
   await expect(page.locator("[data-vxs-browser-film]")).toBeVisible()
 })
 
+test("the page makes room for the search palette and for the sidebar's own dialogs", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.keyboard.press("Control+k")
+  await expect(page.locator("[data-vxs-palette]")).toBeVisible()
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-vxs-palette]")).toHaveCount(0)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+
+  const project = page.locator('[data-vxs-part="tree-project"]').first()
+  await project.locator('[data-component="vxs-tree-project"]').focus()
+  await project.locator("[aria-haspopup]").focus()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: /Edit repository/ }).click()
+  await expect(page.locator('[data-vxs="dialog"]')).toBeVisible()
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs="dialog"]')).toHaveCount(0)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("the page stays away under the tour opened from the palette", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.keyboard.press("Control+k")
+  await page.locator("[data-vxs-palette]").getByRole("combobox").fill("tour")
+  await page.locator("[data-vxs-palette]").getByRole("option", { name: /tour/i }).first().click()
+  await expect(page.locator("[data-vxs-tour]").first()).toBeVisible()
+  // The palette's own cover is taken off a moment after it closes.
+  await page.waitForTimeout(500)
+  expect((await view(page)).shown).toBe(false)
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-vxs-tour]")).toHaveCount(0)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("the floating chat card's own window opens no search palette", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await page.locator('[data-component="prompt-input"]').first().click()
+  await page.evaluate(() => (document.documentElement.dataset.vxsSurface = "chat"))
+  await page.keyboard.press("Control+k")
+  await page.waitForTimeout(500)
+  await expect(page.locator("[data-vxs-palette]")).toHaveCount(0)
+  await page.evaluate(() => delete document.documentElement.dataset.vxsSurface)
+  await page.keyboard.press("Control+k")
+  await expect(page.locator("[data-vxs-palette]")).toBeVisible()
+})
+
 test("a page opened after Vector closed the browser is in the panel", async ({ page }) => {
   await open(page, { browser: "idle", tabs: false })
   await expect.poll(async () => (await view(page)).shown).toBe(true)
