@@ -145,6 +145,7 @@ import {
 } from "./layout-collaboration"
 import {
   editorWorkspacePreparation,
+  mainTreeDiff,
   materializeParallelWorkspaceParent,
   mergeCandidate,
   parallelWorkspaceComposerAvailable,
@@ -1741,8 +1742,8 @@ export default function NewLayout(props: ParentProps) {
     },
     async (key) => {
       const api = parallelApi()
-      if (!api?.mainDiff) return ""
-      return api.mainDiff(key.sourcePath).catch(() => "")
+      if (!api?.mainDiff) return { diff: "", error: "" }
+      return mainTreeDiff(() => api.mainDiff(key.sourcePath))
     },
   )
 
@@ -1777,7 +1778,9 @@ export default function NewLayout(props: ParentProps) {
   const renderDiffReview = (recordAccessor: () => ParallelWorkspaceRecord) => {
     const mainEmptyFallback = (
       <div class="rounded-2xl border border-[color:var(--vx-line)] bg-[#1d1d1f] px-5 py-8 text-center text-sm text-white/45">
-        {mainWorkingTreeDiffResource.loading ? "Loading main working tree…" : "Main working tree is clean."}
+        {mainWorkingTreeDiffResource.loading
+          ? "Loading main working tree…"
+          : mainWorkingTreeDiffResource()?.error || "Main working tree is clean."}
       </div>
     )
     return (
@@ -1802,9 +1805,9 @@ export default function NewLayout(props: ParentProps) {
           />
         </Show>
         <Show when={diffViewMode() === "main"}>
-          <Show when={(mainWorkingTreeDiffResource() ?? "").trim()} fallback={mainEmptyFallback}>
+          <Show when={mainWorkingTreeDiffResource()?.diff.trim()} fallback={mainEmptyFallback}>
             <ParallelDiffReview
-              diff={mainWorkingTreeDiffResource() ?? ""}
+              diff={mainWorkingTreeDiffResource()?.diff ?? ""}
               readOnly
               label="Main working tree"
               onMergeSelection={() => {}}
@@ -1819,9 +1822,9 @@ export default function NewLayout(props: ParentProps) {
               label="Agent worktree"
               onMergeSelection={() => {}}
             />
-            <Show when={(mainWorkingTreeDiffResource() ?? "").trim()} fallback={mainEmptyFallback}>
+            <Show when={mainWorkingTreeDiffResource()?.diff.trim()} fallback={mainEmptyFallback}>
               <ParallelDiffReview
-                diff={mainWorkingTreeDiffResource() ?? ""}
+                diff={mainWorkingTreeDiffResource()?.diff ?? ""}
                 readOnly
                 label="Main working tree"
                 onMergeSelection={() => {}}

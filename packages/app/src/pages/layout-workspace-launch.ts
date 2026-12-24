@@ -47,6 +47,17 @@ export async function mergeCandidate<T extends { changedFilesCount: number }>(re
   )
 }
 
+/** The changes in main's own folder, or why Vector could not read them: that is no clean folder. */
+export async function mainTreeDiff(read: () => Promise<string>) {
+  return read().then(
+    (diff) => ({ diff, error: "" }),
+    (error: unknown) => ({
+      diff: "",
+      error: desktopErrorText(error, "Vector could not read the main working tree."),
+    }),
+  )
+}
+
 export function parallelWorkspaceIDFromPath(pathname: string) {
   const [section, workspaceID, trailing] = pathname.split("/").filter(Boolean)
   if (section !== "parallel-workspaces" || !workspaceID || workspaceID === "swarm" || trailing) return undefined

@@ -3,6 +3,7 @@ import { ServerConnection } from "@/context/server"
 import { sessionHref } from "@/utils/session-route"
 import {
   editorWorkspacePreparation,
+  mainTreeDiff,
   materializeParallelWorkspaceParent,
   mergeCandidate,
   parallelWorkspaceComposerAvailable,
@@ -241,4 +242,11 @@ test("a merge of a workspace Vector could not read says why, not that there is n
     record: { changedFilesCount: 2 },
     blocked: undefined,
   })
+})
+
+test("a main folder Vector could not read says why, not that it is clean", async () => {
+  const refused = new Error("Error invoking remote method 'parallel-main-diff': Error: Vector did not run git here.")
+  expect(await mainTreeDiff(() => Promise.reject(refused))).toEqual({ diff: "", error: "Vector did not run git here." })
+  expect(await mainTreeDiff(async () => "")).toEqual({ diff: "", error: "" })
+  expect(await mainTreeDiff(async () => "diff --git a/f b/f")).toEqual({ diff: "diff --git a/f b/f", error: "" })
 })
