@@ -124,7 +124,7 @@ import { ZdrLog } from "@/zdr/log"
 import { ZdrState } from "@/zdr/state"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Git } from "@/git"
-import { DOCUMENTS as MEMORY_DOCUMENTS } from "@/tool/memory"
+import { DOCUMENTS as MEMORY_DOCUMENTS, shownText } from "@/tool/memory"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { TaskIsolation } from "@/task/isolation"
 import { PrivateAccess } from "@/tool/private-access"
@@ -4908,7 +4908,7 @@ const layer = Layer.effect(
         .map((entry) => entry.id)
     })
 
-    // Recalled memory is never saved in the transcript, nor is personal memory or document knowledge the memory tool
+    // Recalled memory is never saved in the transcript, nor are the entries or document knowledge the memory tool
     // returned, so a session that is shared, exported or opened by an invited guest later does not carry them, and
     // forgetting an entry or a document takes it out of later requests too, old sessions included. Each request fills
     // them in from the brain where allowed: personal memory and private documents only while personal memory is allowed
@@ -4934,6 +4934,7 @@ const layer = Layer.effect(
       })
       const kept = msgs.flatMap((message) => SessionMemory.remember(message))
       const toolPersonal = found ? parts.flatMap((part) => SessionMemory.personal(part)) : []
+      const toolEntries = [...new Set(parts.flatMap((part) => SessionMemory.entries(part).map((item) => item.id)))]
       const codeLinks = parts.flatMap((part) => Instruction.links(part))
       const loads = parts.flatMap((part) => SessionMemory.skill(part) ?? [])
       if (
@@ -4941,6 +4942,7 @@ const layer = Layer.effect(
         known.length === 0 &&
         kept.length === 0 &&
         toolPersonal.length === 0 &&
+        toolEntries.length === 0 &&
         codeLinks.length === 0 &&
         loads.length === 0
       )
@@ -5002,6 +5004,11 @@ const layer = Layer.effect(
           )
       const entries = [...new Set([...recalls.flatMap((recall) => recall.ids), ...toolPersonal])]
       const memory = entries.length ? yield* brain.lines(place, entries, { personal }) : new Map<string, string>()
+      const details = new Map(
+        yield* Effect.forEach(toolEntries, (id) =>
+          brain.get(place, id, { personal: found }).pipe(Effect.map((detail) => [id, detail] as const)),
+        ),
+      )
       const cardIds = [
         ...new Set([...recalls.flatMap((recall) => recall.cards), ...known.flatMap((item) => item.cards)]),
       ]
@@ -5063,8 +5070,9 @@ const layer = Layer.effect(
               },
             ]
           const withheld = found ? SessionMemory.personal(part) : []
+          const shared = SessionMemory.entries(part)
           const own = Instruction.links(part)
-          if (withheld.length === 0 && !value && own.length === 0) return [part]
+          if (withheld.length === 0 && shared.length === 0 && !value && own.length === 0) return [part]
           const filled = withheld.reduce(
             (text, id) =>
               text.replaceAll(
@@ -5074,6 +5082,10 @@ const layer = Layer.effect(
             part.state.output,
           )
           const output = fill(filled, [
+            ...shared.map((item) => {
+              const text = shownText(item, details.get(item.id)) ?? `[${item.id}] is no longer in memory.`
+              return [SessionMemory.entry(item.id), holdback ? holdbackText(text) : text] as const
+            }),
             ...(value?.cards ?? []).map(
               (id) =>
                 [
@@ -6557,9 +6569,12 @@ export function carriedOf(
   ])
   const cards = new Set([...recalls.flatMap((recall) => recall.cards), ...known.flatMap((item) => item.cards)])
   const passages = found ? known.flatMap((item) => item.get).length : 0
-  const repository = new Set(
-    recalls.flatMap((recall) => recall.ids.filter((id) => !recall.personal.includes(id) && !recall.cards.includes(id))),
-  )
+  const repository = new Set([
+    ...recalls.flatMap((recall) =>
+      recall.ids.filter((id) => !recall.personal.includes(id) && !recall.cards.includes(id)),
+    ),
+    ...parts.flatMap((part) => SessionMemory.entries(part).map((item) => item.id)),
+  ])
   const procedures = found ? parts.filter((part) => SessionMemory.skill(part) !== undefined).length : 0
   return { personal: own.size, documents: cards.size + passages, repository: repository.size + listed + procedures }
 }

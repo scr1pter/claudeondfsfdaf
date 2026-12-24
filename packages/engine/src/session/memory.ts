@@ -39,6 +39,18 @@ export function withheld(id: string) {
 }
 
 /**
+ * Metadata key of the repository's entries a tool result showed: `{ id, status, detail }[]`. The transcript keeps a
+ * placeholder for each, never its words, so that what is forgotten does not stay in the session. Each request fills in
+ * what the entry says by then. `status` is what it had when it was shown, `detail` whether its evidence came with it.
+ */
+export const ENTRIES = "vector.memory.entries"
+
+/** How a tool result stands in for one of the repository's entries. */
+export function entry(id: string) {
+  return `[${id}] (repository memory)`
+}
+
+/**
  * Metadata key of the text part that marks an attachment for Vector to keep as a document: `{ mode, part }`, where
  * `part` is the attached file part's id (or `filename` its name). "keep" sends the file too; "instead" keeps it in memory
  * in place of sending it, so the model gets its outline and cards rather than its pages. A marker has no text of its
@@ -69,7 +81,13 @@ export const SKILL = "vector.memory.skill"
 export function admitted(metadata: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(metadata).filter(
-      ([key]) => key !== RECALL && key !== KNOWLEDGE && key !== PERSONAL && key !== SKILL && key !== MessageV2.REPLAY,
+      ([key]) =>
+        key !== RECALL &&
+        key !== KNOWLEDGE &&
+        key !== PERSONAL &&
+        key !== ENTRIES &&
+        key !== SKILL &&
+        key !== MessageV2.REPLAY,
     ),
   )
 }
@@ -533,6 +551,23 @@ export function personal(part: SessionV1.Part) {
   if (part.type !== "tool" || part.tool !== "memory" || part.state.status !== "completed") return []
   const ids = part.state.metadata?.[PERSONAL]
   return Array.isArray(ids) ? ids.filter((id: unknown): id is string => typeof id === "string") : []
+}
+
+/** The repository's entries a tool result stands in for. */
+export function entries(part: SessionV1.Part) {
+  if (part.type !== "tool" || part.state.status !== "completed") return []
+  const shown = part.state.metadata?.[ENTRIES]
+  return (Array.isArray(shown) ? (shown as unknown[]) : []).flatMap((item) =>
+    item && typeof item === "object" && "id" in item && typeof item.id === "string"
+      ? [
+          {
+            id: item.id,
+            status: "status" in item && typeof item.status === "string" ? item.status : "active",
+            detail: "detail" in item && item.detail === true,
+          },
+        ]
+      : [],
+  )
 }
 
 /** The files a message attached, as paths. */
