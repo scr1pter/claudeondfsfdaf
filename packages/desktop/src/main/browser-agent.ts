@@ -1013,13 +1013,15 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     if (details.reason !== "clean-exit") noteIssue(context, tab, consoleIssue({ message: "The page crashed" }))
     if (details.reason !== "clean-exit") emitPageEvent(context, tab, true)
   })
+  // An error page took the place of the page before it, which no did-navigate says. It comes before did-fail-load, which
+  // also tells of a page that broke off after it landed, and not for an address that gave no page, as a download.
+  contents.on("did-fail-provisional-load", (_event, _errorCode, _errorDescription, validatedURL, isMainFrame) => {
+    if (isMainFrame) land(validatedURL)
+  })
   contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (errorCode === -3) return
-    // A page that did not load took the place of the one before it, with that one's errors. No did-navigate says so.
-    if (isMainFrame) {
-      land(validatedURL)
-      newDocument(tab.issues, validatedURL)
-    }
+    // A page that did not load took the place of the one before it, with that one's errors.
+    if (isMainFrame) newDocument(tab.issues, validatedURL)
     const failure = requestIssue({ method: "GET", url: validatedURL, error: errorDescription || `error ${errorCode}` })
     const known = tab.issues.issues.some(
       (issue) => issue.kind === "request" && failure?.kind === "request" && issue.url === failure.url,
@@ -2849,11 +2851,12 @@ async function runBrowserAgentInContext(
   const sealed = tab?.private === true && contextStorage.getStore()?.agent === true
   const look = async () => {
     if (!alive || !contents!.getURL() || sealed) return undefined
-    await drainInjectedIssues()
+    await drainInjectedIssues(tab)
+    // Only of the page the report names: another may have come in front of it, or taken its place, while it answered.
+    if (activeTab(context) !== tab) return undefined
     const landings = tab?.landings
     // Mid-navigation inspection can fail; the next command retries.
     const seen = await inspectDom().catch(() => undefined)
-    // Only of the page the report names: another may have taken its place while it answered.
     return tab?.landings === landings ? seen : undefined
   }
   const dom: BrowserAgentDom = (await look()) ?? {
@@ -2934,8 +2937,9 @@ function tabList(context: BrowserContext): BrowserAgentTab[] {
     .filter((tab) => !tab.contents.isDestroyed())
     .map((tab) => ({
       id: tab.id,
-  const landings = tab?.landings
-  const contents = tab?.contents
+      ...by(tab.contents.getURL()),
+      url: redactText(tab.contents.getURL()),
+      title: tab.contents.getTitle() || tab.title,
       active: tab.id === context.active,
       loading: tab.contents.isLoading(),
       ...(tab.private ? { private: true } : {}),

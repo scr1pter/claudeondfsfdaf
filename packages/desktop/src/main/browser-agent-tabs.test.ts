@@ -125,6 +125,7 @@ class FakeContents extends Emitter {
     if (this.gives.get(url) === "nothing") throw new Error(`ERR_FAILED (-2) loading '${url}'`)
     if (this.gives.get(url) === "error") {
       Object.assign(this, { url, title: "" })
+      this.emit("did-fail-provisional-load", {}, -102, "ERR_CONNECTION_REFUSED", url, true)
       this.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", url, true)
       throw new Error(`ERR_CONNECTION_REFUSED (-102) loading '${url}'`)
     }
@@ -2062,6 +2063,59 @@ describe("navigation rules", () => {
       expect(told(report)).not.toMatch(/salary/i)
       await run({ contextId, command: "closeBrowser" }, event)
     }
+  })
+
+  test("a report shows nothing of a page that came in front while the one it names answered", async () => {
+    const contextId = "ses_in_front"
+    const { event, page: mail } = await theirs(contextId)
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/" }, event)
+    const page = latest().webContents
+    page.emit("page-title-updated", {}, "Mine")
+    page.executeJavaScript = async () => {
+      // The user's page opens one of its own as this one hands over its errors.
+      if (latest().webContents !== page) return undefined
+      jest.setSystemTime(Date.now() + 60_000)
+      mail.openHandler!({ url: "https://mail.example.org/salary/9" })
+      jest.setSystemTime()
+      const opened = latest().webContents
+      opened.executeJavaScript = async (code) =>
+        code.includes("const issues = window.__vectorAgentIssues")
+          ? undefined
+          : { title: "Your salary", textSample: "Salary", interactives: [], inputs: [] }
+      return undefined
+    }
+    const report = await run({ contextId, command: "listTabs" })
+    expect(report).toMatchObject({ url: "http://localhost:3000/", title: "Mine", activeTab: "tab_3" })
+    expect(JSON.stringify(report.domSummary)).not.toMatch(/salary/i)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("a page that closes itself takes its tab along, also while a command still settles on it", async () => {
+    const contextId = "ses_closes"
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/" })
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/two" })
+    const page = latest()
+    // The key starts a load, and the page closes before it ends.
+    page.page.sendInputEvent = () => void (page.page.loading = true)
+    const pressing = run({ contextId, command: "press", key: "a" })
+    setTimeout(() => page.page.close(), 1_000)
+    const report = await pressing
+    expect(report.error).toBeUndefined()
+    expect(report.tabs?.map((tab) => tab.id)).toEqual(["tab_1"])
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a page that breaks off after it landed keeps what it said", async () => {
+    const contextId = "ses_broken_off"
+    const url = "http://localhost:3000/"
+    await run({ contextId, command: "openUrl", url })
+    const page = latest().webContents
+    page.emit("console-message", { level: "error", message: "own error", sourceId: url, lineNumber: 1 })
+    page.emit("did-fail-load", {}, -354, "", url, true)
+    const report = await run({ contextId, command: "readLogs" })
+    expect(report.console.map((entry) => entry.message)).toEqual(["own error"])
+    expect(report.networkErrors?.map((item) => item.status)).toEqual([-354])
+    await run({ contextId, command: "closeBrowser" })
   })
 
   test("a report names the page it read, also when the user brings another in front meanwhile", async () => {
