@@ -555,8 +555,12 @@ function keepFocus(viewer: Viewer, below: (line: number, side: DiffSelectionSide
   const place = annotation?.slot.match(/^annotation-(additions|deletions)-(\d+)$/)
   const top = (element: Element) => element.getBoundingClientRect().top - (root?.getBoundingClientRect().top ?? 0)
   const wanted = annotation ? top(annotation) : undefined
+  // Ends when the editor has its place, or as soon as the person scrolls: then the view is theirs.
+  const watch = new AbortController()
+  for (const type of ["wheel", "touchmove", "pointerdown"])
+    root?.addEventListener(type, () => watch.abort(), { passive: true, signal: watch.signal })
   const follow = () => {
-    if (!root || !place || wanted === undefined) return
+    if (!root || !place || wanted === undefined || watch.signal.aborted) return
     const end = below(Number(place[2]), place[1] === "deletions" ? "deletions" : "additions")
     if (end !== undefined) root.scrollTop += top(viewer.container) + end - wanted
   }
@@ -568,14 +572,16 @@ function keepFocus(viewer: Viewer, below: (line: number, side: DiffSelectionSide
   // The editor can be back above or below the view, or half out of it. Its place is final once the drawing has settled.
   const look = (frames: number) => {
     if (frames > 0) return void requestAnimationFrame(() => look(frames - 1))
-    if (root && document.activeElement === held && seen && !inView(0)) root.scrollTop += top(held) - start
+    if (root && !watch.signal.aborted && document.activeElement === held && seen && !inView(0))
+      root.scrollTop += top(held) - start
+    watch.abort()
   }
   const giveBack = (frames: number) => {
     if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
-    if (document.activeElement !== viewer.wrapper) return
+    if (document.activeElement !== viewer.wrapper) return watch.abort()
     if (held.isConnected) held.focus({ preventScroll: true })
     if (document.activeElement === held) return look(15)
-    if (frames === 0) return
+    if (frames === 0) return watch.abort()
     if (frames === 45 || frames === 25) follow()
     requestAnimationFrame(() => giveBack(frames - 1))
   }

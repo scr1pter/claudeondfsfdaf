@@ -404,6 +404,37 @@ test("flag on: a comment that a write moved just above the view is followed", as
   await expect(draft(page)).toHaveValue("Half a comment")
 })
 
+test("flag on: the reader stays where the person scrolls it right after a write", async ({ page }) => {
+  const server = await openWritten(page, true, { tail: 200 })
+  await bar(page, 141).click()
+  await slot(page, "diff-scroll").evaluate((node) => node.scrollTo(0, 400))
+  await page.locator('[data-column-number="135"]').click()
+  await expect(draft(page)).toBeFocused()
+  await toEdge(page)
+  // The wheel turns in the moment in which the editor has the keyboard back.
+  const place = slot(page, "diff-scroll").evaluate(
+    (reader) =>
+      new Promise<{ scrolled: number; after: number }>((done) => {
+        const wait = (frames: number, then: () => void) =>
+          requestAnimationFrame(() => (frames ? wait(frames - 1, then) : then()))
+        const back = (event: Event) => {
+          if (!(event.target instanceof HTMLTextAreaElement)) return
+          document.removeEventListener("focusin", back)
+          wait(3, () => {
+            reader.dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true }))
+            reader.scrollBy(0, 60)
+            const scrolled = reader.scrollTop
+            wait(40, () => done({ scrolled, after: reader.scrollTop }))
+          })
+        }
+        document.addEventListener("focusin", back)
+      }),
+  )
+  await server.write("severity: raw.level,")
+  const { scrolled, after } = await place
+  expect(after).toBe(scrolled)
+})
+
 test("flag off: a write that folds a comment's line away does not move the reader", async ({ page }) => {
   const server = await openWritten(page, false, { tail: 300 })
   const place = () =>
