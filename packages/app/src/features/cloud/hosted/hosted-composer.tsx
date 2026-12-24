@@ -970,7 +970,8 @@ export function useHostedStart(
       }
       input.onStarted?.(input.prompt.length > (mode() === "now" ? LIMITS.prompt : LIMITS.jobPrompt))
       await computer.refresh()
-      input.close()
+      // Closed since: another dialog may be open by now.
+      if (!closed) input.close()
     } finally {
       setBusy(false)
     }
