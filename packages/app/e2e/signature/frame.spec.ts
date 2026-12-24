@@ -245,3 +245,31 @@ for (const system of [false, true])
     }
     expect([...seen].filter((item) => !item.startsWith("none"))).toEqual(["solid 3px"])
   })
+
+test("flag on: a held Escape reaches a terminal's program only when the press began there", async ({ page }) => {
+  await open(page, { on: true })
+  // A stand-in for the terminal's text field: what it hears is what the program gets.
+  await page.evaluate(() => {
+    const terminal = document.createElement("div")
+    terminal.dataset.component = "terminal"
+    const field = terminal.appendChild(document.createElement("textarea"))
+    field.setAttribute("aria-label", "Terminal stand-in")
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") field.dataset.heard = String(Number(field.dataset.heard ?? 0) + 1)
+    })
+    document.querySelector("[data-vector-main-stage]")!.append(terminal)
+  })
+  const field = page.getByRole("textbox", { name: "Terminal stand-in" })
+  await field.focus()
+  for (const _ of Array(3)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(field).toHaveAttribute("data-heard", "3")
+
+  await page.keyboard.press("ControlOrMeta+k")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.down("Escape")
+  await expect(field).toBeFocused()
+  for (const _ of Array(3)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(field).toHaveAttribute("data-heard", "3")
+})

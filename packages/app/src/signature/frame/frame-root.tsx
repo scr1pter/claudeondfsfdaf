@@ -95,15 +95,20 @@ function useDialogFocus() {
 
 /**
  * An Escape held down is one press. Its repeats would reach what is under the dialog, list or shell mode that the first
- * one closed, and there stop the run, turn down the agent's question or leave Settings. A terminal's program gets all.
+ * one closed, and there stop the run, turn down the agent's question or leave Settings. A terminal's program gets all of
+ * a press that began there.
  */
 function useSingleEscape() {
+  const inTerminal = (event: KeyboardEvent) =>
+    event.target instanceof Element && !!event.target.closest('[data-component="terminal"]')
+  const press = { terminal: false }
   makeEventListener(
     window,
     "keydown",
     (event) => {
-      if (event.key !== "Escape" || !event.repeat) return
-      if (event.target instanceof Element && event.target.closest('[data-component="terminal"]')) return
+      if (event.key !== "Escape") return
+      if (!event.repeat) press.terminal = inTerminal(event)
+      if (!event.repeat || (press.terminal && inTerminal(event))) return
       event.preventDefault()
       event.stopImmediatePropagation()
     },
