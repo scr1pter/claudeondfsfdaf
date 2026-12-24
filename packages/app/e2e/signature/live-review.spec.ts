@@ -99,6 +99,28 @@ const command = {
   metadata: {},
 }
 
+const useApp = {
+  permission: "computer_app",
+  patterns: ["app:macos:com.apple.notes"],
+  always: ["app:macos:com.apple.notes"],
+  metadata: {
+    action: "use_app",
+    level: "interact",
+    target: {
+      appName: "Notes",
+      appKey: "app:macos:com.apple.notes",
+      platform: "macos",
+      publisher: "Apple Inc.",
+      teamId: "APPLE12345",
+      verified: true,
+      category: "office",
+    },
+    canAlways: true,
+    mentioned: true,
+    reason: "Organize the notes you selected",
+  },
+}
+
 test("a second press on Review answers nothing: the ask waits again", async ({ page }) => {
   const app = await open(page, { ...busy, ask: command }, "expanded")
   await expect(page.locator('[data-vxs-ask="permission"][data-armed]')).toBeVisible()
@@ -112,6 +134,20 @@ test("a second press on Review answers nothing: the ask waits again", async ({ p
   await page.waitForTimeout(1000)
   expect(app.answers).toEqual([])
   // Then it is an answer, a Space too: the person went to the ask.
+  await page.keyboard.press("Space")
+  await expect.poll(() => app.answers.length).toBe(1)
+})
+
+test("a second Space on Review does not deny an app either, though its Deny needs no wait", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: useApp }, "expanded")
+  await expect(page.locator('[data-vxs-ask="computer"][data-armed]')).toBeVisible()
+  await page.getByRole("button", { name: `Review ${TITLE}` }).focus()
+  await page.waitForTimeout(1000)
+  await page.keyboard.press("Space")
+  await expect(page.getByRole("button", { name: "Deny" })).toBeFocused()
+  await page.keyboard.press("Space")
+  await page.waitForTimeout(1000)
+  expect(app.answers).toEqual([])
   await page.keyboard.press("Space")
   await expect.poll(() => app.answers.length).toBe(1)
 })
@@ -132,7 +168,12 @@ test("Review goes to the question of a research plan, not to a button that takes
   const plan = page.getByRole("region", { name: "Research plan" })
   await expect(plan).toBeVisible()
   await page.locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]').click()
-  await expect(plan.getByRole("textbox", { name: "Question", exact: true })).toBeFocused()
+  const field = plan.getByRole("textbox", { name: "Question", exact: true })
+  await expect(field).toBeFocused()
+  // A second press on Review writes nothing there.
+  const text = await field.inputValue()
+  await page.keyboard.press("Enter")
+  await expect(field).toHaveValue(text)
 })
 
 test("Review from another page goes to the session", async ({ page }) => {
@@ -145,7 +186,7 @@ test("Review from another page goes to the session", async ({ page }) => {
   await expect(question(page)).toBeVisible()
 })
 
-test("the rail's tile and Live in Search bring the ask up too", async ({ page }) => {
+test("the rail's tile and Search bring the ask up too", async ({ page }) => {
   await open(page, { ...busy, question: true }, "rail")
   const minimize = async () => {
     await question(page).getByRole("button", { name: "Minimize question" }).click()

@@ -81,7 +81,12 @@ export function SignatureAsk(props: {
   // The last press on something else: a menu over the ask that closes with it leaves an answer on that spot.
   let other: { x: number; y: number; time: number } | undefined
 
+  // Review brought the person here, and its press may have been a double one: until the wait is over nothing in the ask
+  // takes a key, and no button answers, "Deny" of an ask to use the computer included.
+  let called = false
+
   const wait = () => {
+    if (armed()) called = false
     setArmed(false)
     clearTimeout(timer)
     timer = setTimeout(() => setArmed(true), WAIT_MS)
@@ -101,7 +106,9 @@ export function SignatureAsk(props: {
     root
       .closest('[data-component="session-composer-region"]')
       ?.querySelector<HTMLElement>('[data-component="prompt-input"]')
-  const answers = (event: Event) => event.target instanceof Element && !!event.target.closest(ANSWERS[props.kind])
+  const answers = (event: Event) =>
+    event.target instanceof Element &&
+    !!event.target.closest(called && props.kind === "computer" ? ANSWERS.permission : ANSWERS[props.kind])
   // The button that Enter or Space on `target` presses. An ask to use the computer takes Enter on its text as "allow".
   const pressedBy = (target: Element) =>
     target.closest(props.kind === "question" ? ANSWERS.question : ANSWERS.permission) ??
@@ -113,6 +120,11 @@ export function SignatureAsk(props: {
 
   const onKey = (event: KeyboardEvent) => {
     const mod = event.ctrlKey || event.metaKey
+    if (called && !armed() && (event.key === "Enter" || event.key === " ")) {
+      // Not every browser takes a stopped Space for no click.
+      early = event.key === " " && answers(event)
+      return stop(event)
+    }
     // Escape dismisses a question and the shortcut sends it, wherever the focus is in the dock.
     if (!keys() && (event.key === "Escape" || (mod && event.key === "Enter"))) return stop(event)
     if (mod && event.key === "Enter" && event.target instanceof HTMLElement) answer = event.target
@@ -173,9 +185,9 @@ export function SignatureAsk(props: {
     openChat()
     // The ask has no box of its own (docks-session.css), what is in it has.
     if (!root.firstElementChild?.checkVisibility({ visibilityProperty: true })) return false
-    // What asked for it may be pressed twice, and the second press lands here. After the wait the person has gone to
-    // the ask, so a Space there is an answer.
     wait()
+    called = true
+    // The person has gone to the ask, so after the wait a Space there is an answer.
     given = undefined
     const show = props.onShow ?? (() => start()?.focus({ preventScroll: true }))
     show()

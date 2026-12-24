@@ -372,6 +372,16 @@ test("Review in the full view gives the keyboard to the chat card", async ({ pag
   await expect.poll(async () => (await sent(page, "card")).filter((item) => item.focus && item.bounds)).toHaveLength(1)
 })
 
+test("Review in the sidebar gives the keyboard to the chat card too", async ({ page }) => {
+  await open(page, { browser: "waiting", tabs: false, stage: true, chatCard: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect.poll(async () => (await sent(page, "card")).length).toBeGreaterThan(0)
+  await page
+    .locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]')
+    .click()
+  await expect.poll(async () => (await sent(page, "card")).filter((item) => item.focus && item.bounds)).toHaveLength(1)
+})
+
 test("many tab changes at once ask the desktop for its list once, and once more after", async ({ page }) => {
   await open(page, { browser: "idle" })
   await page.waitForTimeout(300)
