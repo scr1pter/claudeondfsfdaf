@@ -19,7 +19,7 @@ import { useComputerState } from "@/features/computer/use-computer-state"
 import { Hands } from "@vectordevai/schema/hands"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { getFilename } from "@vectordevai/core/util/path"
-import { canAlwaysAllowPermission } from "@/context/permission-policy"
+import { canAlwaysAllowPermission, readable } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
 import { runningToolWords } from "@/pages/session/running-tool"
@@ -134,7 +134,7 @@ export function SessionComposerRegion(props: {
       return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
     const key = `settings.permissions.tool.${request.permission}.description`
     const tool = language.t(key as Parameters<typeof language.t>[0])
-    const what = request.permission === "bash" ? request.patterns.join(", ") : tool === key ? "" : tool
+    const what = request.permission === "bash" ? request.patterns.map(readable).join(", ") : tool === key ? "" : tool
     return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
   }
   const questioned = () =>

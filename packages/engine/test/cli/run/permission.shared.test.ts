@@ -56,6 +56,15 @@ describe("run permission shared", () => {
     expect(permissionRun(state, { ...request, id: "different-request" }, "once").reply).toBeUndefined()
   })
 
+  test("spells out hidden characters in what it asks for and in what Allow always would allow", () => {
+    const command = "echo a\u202Eb \u001B[2J\n\tls"
+    expect(permissionInfo(req({ permission: "bash", metadata: { input: { command } } })).lines).toEqual([
+      "$ echo a\\u{202e}b \\u{1b}[2J\n\tls",
+    ])
+    expect(permissionInfo(req({ permission: "ext\u200B_tool" })).title).toBe("Call tool ext\\u{200b}_tool")
+    expect(permissionAlwaysLines(req({ always: ["a\u202Eb"] }))).toContain("- a\\u{202e}b")
+  })
+
   test.each(["connect_write", "connect_cloud"])("only offers rejection for an unsupported %s ask", (permission) => {
     const request = req({ permission, metadata: { description: "Send results to the connected service." } })
     const state = createPermissionBodyState(request)

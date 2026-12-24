@@ -345,8 +345,30 @@ describe("Hands permission dock", () => {
       )?.textContent
     expect(patch({ filepath: "notes.txt", diff: "-before\n+after" })).toBe("Changes to apply-before\n+after")
     expect(patch({ command: "echo hi > notes.txt" })).toBe("Commandecho hi > notes.txt")
+    expect(patch({ diff: "-a\r\n+a\u202Eb\r\n" })).toBe("Changes to apply-a\n+a\\u{202e}b\n")
+    expect(patch({ command: "echo a\u200Bb > notes.txt" })).toBe("Commandecho a\\u{200b}b > notes.txt")
     expect(patch({ filepath: "notes.txt" })).toBeUndefined()
     expect(patch({ command: "echo hi", diff: "+x" }, "bash")).toBeUndefined()
+  })
+
+  test("a command shows the characters that would hide or reorder part of it, and new lines as they are", () => {
+    const view = mount({
+      ...app(),
+      permission: "bash",
+      patterns: ['echo "a\u202Egnp.exe"', "echo x\u200By\nls", "echo \u001B[2J"],
+      always: ["echo *"],
+      metadata: {},
+    })
+    expect([...view.host.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+      'echo "a\\u{202e}gnp.exe"',
+      "echo x\\u{200b}y\nls",
+      "echo \\u{1b}[2J",
+    ])
+  })
+
+  test("a tool without a description shows its name", () => {
+    const tool = mount({ ...app(), permission: "notes_delete_all", patterns: ["*"], always: ["*"], metadata: {} })
+    expect(tool.host.querySelector("code")?.textContent).toBe("notes_delete_all")
   })
 
   test("another tool's permission that shares the computer_ prefix keeps the ordinary dock", () => {
@@ -488,6 +510,15 @@ describe("terminal and sandbox permission dock", () => {
       metadata: { action: "rename", id: "pty_1", title: "zsh", rename: "dev server" },
     })
     expect(rename.host.textContent).toContain("Rename it to “dev server”")
+    const hidden = mount({
+      ...app("rename-hidden"),
+      permission: "terminal",
+      patterns: ["other:pty_1"],
+      always: ["other:pty_1"],
+      metadata: { action: "rename", id: "pty_1", title: "z\u202Esh", rename: "dev\u200B server" },
+    })
+    expect(hidden.host.textContent).toContain("Terminal: z\\u{202e}sh (pty_1)")
+    expect(hidden.host.textContent).toContain("Rename it to “dev\\u{200b} server”")
   })
 
   test("an ask to run outside the shell sandbox shows the command and the reason, not the bare platform", () => {

@@ -9,6 +9,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
+import { readable } from "@/context/permission-policy"
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
 import { giveFocus } from "./docks-session"
@@ -65,7 +66,7 @@ export function SignatureCommandDock(props: {
         {hint()[1]}
       </p>
       <div data-slot="commands">
-        <For each={props.request.patterns}>{(command) => <div data-slot="command">{command}</div>}</For>
+        <For each={props.request.patterns}>{(command) => <div data-slot="command">{readable(command)}</div>}</For>
       </div>
       <div data-slot="actions">
         <VxsButton kind="ghost" disabled={props.responding} onClick={() => props.onDecide("reject")}>

@@ -17,6 +17,7 @@ import { SESSION_RECENT_LIMIT } from "@/context/global-sync/types"
 import { useGlobal, type ServerCtx } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
+import { readable } from "@/context/permission-policy"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
@@ -299,7 +300,7 @@ export function useServerHosts(input: {
           files: session.summary?.files,
           working: data.session_working(session.id),
           asks: command
-            ? language.t("vxs.tree.row.wants", { command })
+            ? language.t("vxs.tree.row.wants", { command: readable(command) })
             : ask
               ? language.t("vxs.tree.row.permission")
               : data.question[session.id]?.length
