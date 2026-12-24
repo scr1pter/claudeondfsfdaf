@@ -30,6 +30,7 @@ import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHostName } f
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
+import { lacksSize, modelReady } from "@/features/local/local-model"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -158,7 +159,7 @@ export function SignatureNewSessionPage(props: {
     setChosen(false)
     showToast({
       title: language.t("vxs.new.waiting.title"),
-      description: language.t(all ? "vxs.new.need.model" : "vxs.new.waiting.detail"),
+      description: unread() === "failed" ? reason() : language.t(all ? "vxs.new.need.model" : "vxs.new.waiting.detail"),
     })
   }
 
@@ -193,13 +194,22 @@ export function SignatureNewSessionPage(props: {
 
   // The repository's agents and models are still being read: Send waits for them. What was read once stays good when a
   // later reading fails. An agent is in the composer's list a moment before it can be chosen.
-  const unread = () => {
+  const lists = () => {
     const data = sync().data
     const models = data.provider_loaded || (data.provider_ready && data.provider.all.size > 0)
     if (props.controls.agents.failed || (data.provider_ready && !models)) return "failed" as const
     if (!models || props.controls.model.loading || props.controls.agents.loading) return "loading" as const
     return data.agent.length === 0 && props.controls.agents.available.length > 0 ? ("loading" as const) : undefined
   }
+  // Its config can name a model of its own. That comes from another request, which nobody waits for longer than five
+  // seconds after the lists are there.
+  const [late, setLate] = createSignal(false)
+  createEffect(() => {
+    if (lists() || sync().data.config_read) return
+    const limit = setTimeout(() => setLate(true), 5_000)
+    onCleanup(() => clearTimeout(limit))
+  })
+  const unread = () => lists() ?? (sync().data.config_read || late() ? undefined : ("loading" as const))
   const waits = new Set<(read: boolean) => void>()
   const answer = (read: boolean) => {
     const all = [...waits]
@@ -212,23 +222,25 @@ export function SignatureNewSessionPage(props: {
     untrack(() => answer(state !== "failed"))
   })
   onCleanup(() => answer(false))
+  // Only the last Send that still waits is told why its message stayed.
+  const turn = { last: 0 }
   const read = () => {
     const state = unread()
     if (!state) return undefined
-    if (state === "loading") return new Promise<boolean>((resolve) => waits.add(resolve)).then(told)
-    // It failed before this Send: read once more. The state follows the answer a turn later.
-    return (props.controls.reload?.() ?? Promise.resolve())
+    const own = ++turn.last
+    if (state === "loading") return new Promise<boolean>((resolve) => waits.add(resolve)).then((ok) => told(ok, own))
+    // It failed before this Send: read once more. A browser that says it is offline holds the request back, so not for
+    // ever. The state follows the answer a turn later.
+    return Promise.race([props.controls.reload?.(), new Promise((resolve) => setTimeout(resolve, 15_000))])
       .then(() => new Promise((resolve) => setTimeout(resolve)))
-      .then(() => told(unread() !== "failed"))
+      .then(() => told(unread() !== "failed", own))
   }
   const left = { gone: false }
   onCleanup(() => (left.gone = true))
-  const told = (read: boolean) => {
-    if (read || left.gone) return read
-    showToast({
-      title: language.t("vxs.new.waiting.title"),
-      description: language.t(props.controls.agents.failed ? "vxs.new.unread.agents" : "vxs.new.unread.models"),
-    })
+  const reason = () => language.t(props.controls.agents.failed ? "vxs.new.unread.agents" : "vxs.new.unread.models")
+  const told = (read: boolean, own: number) => {
+    if (read || left.gone || own !== turn.last) return read
+    showToast({ title: language.t("vxs.new.waiting.title"), description: reason() })
     return false
   }
 
@@ -294,7 +306,12 @@ export function SignatureNewSessionPage(props: {
       card={
         <SetupCard
           steps={setupSteps({
-            model: sync().data.provider_loaded && local.model.list().length > 0,
+            model:
+              sync().data.provider_loaded &&
+              modelReady(local.model.current(), local.model.list(), (item) => {
+                const key = { providerID: item.provider.id, modelID: item.id }
+                return !!local.model.hosted(key) && lacksSize(item)
+              }),
             project: !!project(),
           })}
           modelsRead={sync().data.provider_loaded && !props.controls.model.loading}
@@ -330,13 +347,14 @@ export function SignatureNewSessionPage(props: {
             if (kept.draft && kept.draft === given.draft) kept.settings = settings
           }}
           before={() => start().switching?.() ?? read()}
-          reading={unread() === "loading"}
-          onChanged={() =>
+          reading={unread() ?? "ready"}
+          onChanged={() => {
+            turn.last++
             showToast({
               title: language.t("vxs.new.waiting.title"),
               description: language.t("vxs.new.waiting.changed"),
             })
-          }
+          }}
           onAutoSubmit={() => props.onAutoSubmit(undefined)}
           connect={() => void connect()}
           needs={needs()}

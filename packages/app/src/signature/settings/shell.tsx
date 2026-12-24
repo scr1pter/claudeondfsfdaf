@@ -5,6 +5,8 @@ import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signatur
 import { useIsRouting, useLocation } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { Dynamic } from "solid-js/web"
+import { resolveRouteServer, useServer } from "@/context/server"
+import { decode64 } from "@/utils/base64"
 import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
 import { settingsPages } from "../registry/load.glob"
@@ -60,6 +62,7 @@ export function SettingsShell(props: { rest: string }) {
   }
   const [content, setContent] = createSignal<HTMLElement>()
   const [closing, setClosing] = createSignal(false)
+  const server = useServer()
 
   // Close goes back past every Settings page that was opened, one step of the app's own history at a time, so Back and
   // Forward stay in step with it. Settings opened by address has nothing before it: Home. A step that goes nowhere
@@ -84,7 +87,14 @@ export function SettingsShell(props: { rest: string }) {
   }
   onCleanup(() => {
     clearTimeout(stuck.timer)
-    if (closing()) returnFocus(opener)
+    if (!closing()) return
+    // The server of the session behind Settings may have been deleted on the Servers page. A tick later, when the
+    // address is the one that was gone back to.
+    setTimeout(() => {
+      const routed = decode64(/^\/server\/([^/]+)/.exec(location.pathname)?.[1])
+      if (routed && !resolveRouteServer(server.list, routed)) home()
+    })
+    returnFocus(opener)
   })
   createEffect(
     on(

@@ -40,6 +40,8 @@ const json = (route: Route, body: unknown, status = 200) =>
   })
 const data = (route: Route) =>
   route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+/** Getting started opens over this screen on a first start; here it was closed. */
+const CLOSED = JSON.stringify({ tour: true })
 const folder = (route: Route) => new URL(route.request().url()).searchParams.get("directory")
 
 export default function scenario(options: NewSessionOptions = {}): Scenario {
@@ -74,11 +76,11 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         projects: { local: list.map((worktree, index) => ({ worktree, expanded: index < 2 })) },
         lastProject: list[0] ? { local: list[0] } : {},
       }),
-      ...(options.setup ? { "vector.onboarding.v1": JSON.stringify({}) } : {}),
+      ...(options.setup ? { "vector.onboarding.v1": CLOSED } : {}),
       ...(options.first
         ? {
-            // A first run: no checklist answer, no model picked before, no plan.
-            "vector.onboarding.v1": JSON.stringify({}),
+            // A first run: nothing done yet, no model picked before, no plan.
+            "vector.onboarding.v1": CLOSED,
             "vector.global.dat:model": JSON.stringify({ user: [], recent: [], variant: {} }),
             "vector.global.dat:notification": JSON.stringify({ list: [] }),
             "vector.global.dat:shell.pinned": JSON.stringify({ keys: [] }),

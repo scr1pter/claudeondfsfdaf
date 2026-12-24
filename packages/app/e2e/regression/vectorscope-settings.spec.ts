@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "../utils/test"
-import { openSettings } from "../utils/app"
+import { modelPicker, modelRow, modelSections, openSettings, signature } from "../utils/app"
 import { reply } from "../utils/mock-server"
 import { port, provider, rootID, setup, type Setup } from "../utils/multiagent"
 
@@ -103,13 +103,17 @@ async function refuseOnce(page: Page) {
 }
 /** Picks the anthropic provider's model in the open picker. */
 async function pickMakerText(page: Page) {
-  const picker = page.locator(".vector-model-popover")
-  await expect(picker).toBeVisible()
-  const anthropic = picker.getByRole("button", { name: "Anthropic, 1 model", exact: true })
-  await expect(anthropic).toHaveAttribute("aria-expanded", "false")
-  await anthropic.click()
-  await expect(anthropic).toHaveAttribute("aria-expanded", "true")
-  const chosen = picker.getByRole("menuitemradio", { name: /^Maker Text, Anthropic,/ })
+  await expect(modelPicker(page)).toBeVisible()
+  if (await signature(page)) {
+    // No model is chosen here, so the new design opens the first section, which is the one with the model.
+    await expect(modelSections(page, "Your API key")).toHaveAttribute("aria-expanded", "true")
+  } else {
+    const anthropic = modelPicker(page).getByRole("button", { name: "Anthropic, 1 model", exact: true })
+    await expect(anthropic).toHaveAttribute("aria-expanded", "false")
+    await anthropic.click()
+    await expect(anthropic).toHaveAttribute("aria-expanded", "true")
+  }
+  const chosen = modelRow(page, /^Maker Text, Anthropic,/)
   await expect(chosen).toHaveAttribute("data-option-key", "anthropic:maker/text")
   await expect(chosen).toContainText("Maker Text")
   await chosen.click()

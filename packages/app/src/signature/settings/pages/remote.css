@@ -50,7 +50,8 @@ html[data-shell="signature"] [data-vxs-remote] [data-part="all"] {
   padding-top: 10px;
 }
 
-html[data-shell="signature"] [data-vxs-remote] [data-part="all"] > [data-component="vxs-button"] {
+/* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-remote] [data-part="all"][data-part] > [data-component="vxs-button"] {
   margin-left: -8px;
   color: var(--vxs-diff-del);
 }

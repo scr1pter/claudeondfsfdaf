@@ -14,6 +14,13 @@ const context = (key: string, partIDs: string[], userMessageID = "user-1") =>
     previousAssistantPart: false,
   })
 
+const edits = (key: string, partIDs: string[]) =>
+  new TimelineRow.AssistantPart({
+    userMessageID: "user-1",
+    group: { key, type: "edits", refs: partIDs.map((partID) => ({ messageID: "assistant-1", partID })) },
+    previousAssistantPart: false,
+  })
+
 const computer = (key: string, partIDs: string[], userMessageID = "user-1") =>
   new TimelineRow.AssistantPart({
     userMessageID,
@@ -77,6 +84,13 @@ describe("reuseTimelineRows", () => {
       previous: [context("context:a", ["a", "b"], "user-1")],
       rows: [context("context:b", ["b"], "user-2")],
       expected: ["assistant-part:user-2:context:b"],
+      reused: [],
+    },
+    {
+      name: "keeps an edits card's key when an earlier parallel edit joins it",
+      previous: [edits("edits:d", ["d", "e"])],
+      rows: [edits("edits:c", ["c", "d", "e"])],
+      expected: ["assistant-part:user-1:edits:d"],
       reused: [],
     },
     {
