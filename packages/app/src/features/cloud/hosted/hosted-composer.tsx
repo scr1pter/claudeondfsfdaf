@@ -15,6 +15,7 @@ import {
   on,
   onCleanup,
   Show,
+  Suspense,
 } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
@@ -248,7 +249,7 @@ function useRetention(chat: () => Chat) {
   return {
     verdict,
     /** Nothing new would come of asking again: the server is gone, or the chat on it, or a guest may not read it. */
-    final: () => !connection() || (missing() !== undefined && missing() === chat().session) || zdr.guest(),
+    final: () => !connection() || (retained() === undefined && missing() === chat().session) || zdr.guest(),
     /** The answer to act on: read again first what is not known. */
     ask: async () => {
       const late = new Promise<void>((resolve) => setTimeout(resolve, RETENTION_WAIT_MS))
@@ -332,8 +333,9 @@ export function useHostedControls(
   const all = createMemo(
     mapArray(runs, (run) => {
       const control = useHostedControl(() => computer.chat(run))
-      // A reload of the page ends `watchOver` and not the window, so whoever offers the run sees to it then.
-      closeOn(run, () => (drivers.has(run) ? undefined : control.held()))
+      // A reload of the page ends `watchOver` and not the window, so whoever offers the run sees to it too. Only of a
+      // run without a known chat can `watchOver` know better: see `from`.
+      closeOn(run, () => (drivers.has(run) && !chatOf(run) ? undefined : control.held()))
       return { run, control }
     }),
   )
@@ -354,9 +356,18 @@ export function useHostedControls(
       }
       const timer = setTimeout(end, CONTROL_MS)
       drivers.set(run, end)
-      const control = useHostedControl(() => computer.chat(run, from))
-      closeOn(run, control.held)
-      createEffect(() => control.held() && queueMicrotask(end))
+      const Watch = () => {
+        const control = useHostedControl(() => computer.chat(run, from))
+        closeOn(run, control.held)
+        createEffect(() => control.held() && queueMicrotask(end))
+        return null
+      }
+      // Its own boundary: in the page's, every effect would wait for whatever the page waits for, and go with it.
+      return (
+        <Suspense>
+          <Watch />
+        </Suspense>
+      )
     }, detached)
   }
   return {

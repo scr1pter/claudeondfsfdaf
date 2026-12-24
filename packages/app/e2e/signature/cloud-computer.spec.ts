@@ -907,6 +907,37 @@ test("a run whose chat is gone from its server can be watched, and nothing keeps
   expect(await calls(page, "takeover")).toEqual([])
 })
 
+test("a chat that turns up after its server did not have it counts like any other", async ({ page }) => {
+  const engine = { fails: false, reads: 0 }
+  const events: object[] = []
+  const say = (type: string, properties: object) =>
+    events.push({ directory: BOX_CHAT.directory, payload: { type, properties } })
+  await openBox(page, scenario({ linked: [] }), {
+    at: "here",
+    events,
+    storage: boxLinks(),
+    box: () => {
+      engine.reads++
+      return engine.fails ? undefined : OFF
+    },
+    chat: (route) => route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, json: {} }),
+  })
+  await expect(button(page, "Take over")).toHaveAttribute("title", UNREAD, { timeout: 10_000 })
+  say("session.updated", { info: BOX_CHAT })
+  await expect(button(page, "Take over")).not.toHaveAttribute("title", UNREAD)
+  // Then one read fails, which is asked again as ever.
+  engine.fails = true
+  const failed = page.waitForEvent("requestfailed", (request) => request.url().startsWith(`${BOX}/zdr`))
+  say("server.instance.disposed", {})
+  await failed
+  await page.waitForTimeout(1_000)
+  engine.fails = false
+  const reads = engine.reads
+  await expect.poll(() => engine.reads, { timeout: 8_000 }).toBeGreaterThan(reads)
+  await page.waitForTimeout(3_000)
+  await expect(button(page, "Take over")).not.toHaveAttribute("title", UNREAD)
+})
+
 test("a run of a server that was taken out of the app is refused at once", async ({ page }) => {
   const storage = { [LINKS_KEY]: links([RUN], Date.now(), { server: "http://127.0.0.1:4988", session: "ses_gone" }) }
   await open(page, { linked: [] }, { storage, retention: () => OFF })

@@ -37,7 +37,6 @@ export const answerRetention = (page: Page, retention: Retention, server?: strin
 /** A second server's address, for `openBox`. */
 export const BOX = "http://127.0.0.1:4977"
 const created = Date.now() - 600_000
-const CONNECTED = { payload: { id: "evt", type: "server.connected", properties: {} } }
 /** The one chat on it. */
 export const BOX_CHAT = {
   id: "ses_box",
@@ -103,6 +102,8 @@ export async function openBox(
     },
   })
   if (input.here) await answerRetention(page, input.here)
+  // Said once: the page reads everything anew at each, and this stream ends after every answer.
+  const connected = [{ payload: { id: "evt", type: "server.connected", properties: {} } }]
   await page.route(`${BOX}/**`, async (route) => {
     const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
     const path = new URL(route.request().url()).pathname
@@ -111,7 +112,9 @@ export async function openBox(
         headers: { ...headers, "content-type": "text/event-stream" },
         body: [
           `retry: ${input.events ? 200 : 60_000}`,
-          ...[CONNECTED, ...(input.events?.splice(0) ?? [])].map((event) => `data: ${JSON.stringify(event)}`),
+          ...[...connected.splice(0), ...(input.events?.splice(0) ?? [])].map(
+            (event) => `data: ${JSON.stringify(event)}`,
+          ),
           "",
         ].join("\n\n"),
       })
