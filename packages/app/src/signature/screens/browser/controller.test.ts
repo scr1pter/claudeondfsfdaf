@@ -10,6 +10,7 @@ const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
 const nothing = () => undefined
+mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "/server/c2VydmVy/session/ses_a" }) }))
 mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({}) }))
 mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
 mock.module("@/context/platform", () => ({ usePlatform: () => ({ openLink: nothing }) }))

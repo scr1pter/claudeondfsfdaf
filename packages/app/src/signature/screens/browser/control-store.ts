@@ -141,6 +141,9 @@ export const runCard = (key: string): RunCard => browserControl(key).card ?? STA
 export const setRunCard = (key: string, change: Partial<RunCard>) =>
   share(key, { card: { ...runCard(key), ...change } })
 
+/** Gives the chat card the keyboard, while there is one over the page. */
+export const cardKeys: { take?: () => void } = {}
+
 export const beginningServer = (key: string) => begun[key]
 export const setBeginningServer = (key: string, start: Start | undefined) => {
   setBegun(key, start)

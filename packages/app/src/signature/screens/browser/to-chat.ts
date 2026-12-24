@@ -5,10 +5,9 @@
 // the file goes to the copy that shows the chat (browser-stage.tsx).
 import type { ImageAttachmentPart } from "@/context/prompt"
 import { uuid } from "@/utils/uuid"
-import { askCopies, browserRuns, onCopyAsks, surface, type BrowserAct } from "./control-store"
+import { askCopies, browserRuns, cardKeys, onCopyAsks, surface, type BrowserAct } from "./control-store"
 import { browserWindowApi } from "./desktop-window"
 import { LINK_WAITS } from "./link-queue"
-import { cardKeys } from "./run-view"
 
 export type OtherChat = {
   attach(part: ImageAttachmentPart): void
