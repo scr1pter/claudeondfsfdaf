@@ -1823,8 +1823,9 @@ export const ShellPermission = Effect.gen(function* () {
           .descendantsOfType(["assignment_expression", "function_statement"])
           .filter((node): node is Node => Boolean(node)),
       ]
-      // A command the grammar cannot parse (`Get-Content $dir/.en?`) may do anything the scan did not see.
-      if (root.hasError) unread(scan, root.text)
+      // A command the grammar cannot parse (`Get-Content $dir/.en?`) may do anything the scan did not see. It parses no
+      // blank line either (a terminal opened with no command), and that runs nothing.
+      if (root.hasError && root.text.trim()) unread(scan, root.text)
       const ids = new Set(exact.map((node) => node.id))
       for (const node of exact) {
         let outer = node.parent

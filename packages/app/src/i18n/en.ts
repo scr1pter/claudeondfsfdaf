@@ -711,6 +711,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Stopped auto-accepting permissions",
   "toast.permissions.autoaccept.off.description": "Permission requests will require approval",
   "toast.permissions.mode.failed.title": "Vector could not change the mode",
+  "toast.permissions.mode.unknown.description":
+    "Vector could not check whether edits and commands ask first here. Nothing was sent or changed. Try again.",
   "toast.permissions.mode.refused.description":
     "This conversation was set to Manual in another window or on another computer. Change it there, or start a new conversation.",
 

@@ -356,7 +356,7 @@ export async function bootstrapDirectory(input: {
               Object.keys(statuses).map((sessionID) => input.session!.resolve(sessionID).catch(() => undefined)),
             )
           }),
-        ),
+        ).finally(() => input.setStore("status_read", true)),
       !seededProject &&
         (() => retry(() => input.sdk.project.current()).then((x) => input.setStore("project", x.data!.id))),
       !seededPath &&
@@ -375,8 +375,8 @@ export async function bootstrapDirectory(input: {
         ),
       input.mcp &&
         (() =>
-          fetchLatest(input.queryClient, loadCommandsQuery(input.scope, key, input.sdk), restart).then(
-            (data) => input.setStore("command", data),
+          fetchLatest(input.queryClient, loadCommandsQuery(input.scope, key, input.sdk), restart).then((data) =>
+            input.setStore("command", data),
           )),
       async () => {
         if (input.references?.() === false) return

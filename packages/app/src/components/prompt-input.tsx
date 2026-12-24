@@ -38,6 +38,7 @@ import { KeybindV2 } from "@vectordevai/ui/v2/keybind-v2"
 import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { IconButton } from "@vectordevai/ui/icon-button"
+import { Spinner } from "@vectordevai/ui/spinner"
 import { Select } from "@vectordevai/ui/select"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useCommand } from "@/context/command"
@@ -2378,11 +2379,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     toggleAccepting: (next) => {
       const id = props.controls.session.id
       if (id) return void permission[next ? "enableAutoAccept" : "disableAutoAccept"](id, sdk().directory)
+      if (accepting() === next) return
       setAcceptOnce(undefined)
       if (permission.isAutoAcceptingDirectory(sdk().directory) !== next)
         permission.toggleAutoAcceptDirectory(sdk().directory)
     },
     asks: permission.manualAsks,
+    pending: () => {
+      const id = props.controls.session.id
+      return id ? permission.modePending(id, sdk().directory) : undefined
+    },
   })
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
@@ -3375,8 +3381,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       variant="ghost-muted"
                       size="normal"
                       class="max-w-[150px] justify-start"
+                      title={access.busy()}
+                      aria-busy={access.busy() ? "true" : undefined}
                     >
-                      <span class="size-1.5 shrink-0 rounded-full" style={{ background: access.meta().dot }} />
+                      <Show
+                        when={access.busy()}
+                        fallback={
+                          <span class="size-1.5 shrink-0 rounded-full" style={{ background: access.meta().dot }} />
+                        }
+                      >
+                        <Spinner class="size-3 shrink-0" />
+                      </Show>
                       <span class="truncate">{access.meta().label}</span>
                       <span class="-ml-0.5 -mr-1 flex shrink-0">
                         <Icon name="chevron-down" size="small" />
