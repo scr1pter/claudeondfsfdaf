@@ -2360,10 +2360,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setScope: setResearchScope,
     cloud: cloudPlace.chosen,
   }
+  // Noted while the composer stands. Read as it goes, a value that is not up to date is computed again in the middle of
+  // the page being taken down, and the whole app ends with it.
+  const left: { settings?: KeptSettings } = {}
+  createEffect(() => {
+    left.settings = props.onSettingsLeft && !props.keptSettings ? keepSettings(chips) : undefined
+  })
   const composerGone = { value: false }
   onCleanup(() => {
     composerGone.value = true
-    if (props.onSettingsLeft && !props.keptSettings) props.onSettingsLeft(keepSettings(chips))
+    if (left.settings) props.onSettingsLeft?.(left.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
