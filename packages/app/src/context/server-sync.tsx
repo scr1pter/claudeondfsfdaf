@@ -88,12 +88,14 @@ type GlobalStore = {
 export const loadMcpQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "mcp"] as const,
+    networkMode: "always",
     queryFn: () => sdk.mcp.status().then((r) => r.data ?? {}),
   })
 
 export const loadMcpResourcesQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions<Record<string, McpResource>>({
     queryKey: [scope, directory, "mcpResources"] as const,
+    networkMode: "always",
     queryFn: () => sdk.experimental.resource.list().then((r) => r.data ?? {}),
     placeholderData: {},
   })

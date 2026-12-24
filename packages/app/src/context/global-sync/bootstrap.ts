@@ -241,6 +241,7 @@ export const loadAgentsQuery = (scope: ServerScope, directory: string | null, sd
 export const loadCommandsQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "commands"],
+    networkMode: "always",
     queryFn: () => retry(() => sdk.command.list().then((x) => x.data ?? [])),
   })
 

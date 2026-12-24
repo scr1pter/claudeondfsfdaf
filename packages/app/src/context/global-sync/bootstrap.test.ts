@@ -289,12 +289,13 @@ function reload(input: {
   queryClient: QueryClient
   providers?: () => boolean
   session?: ReturnType<typeof createServerSession>
+  mcp?: boolean
 }) {
   const translated: string[] = []
   void bootstrapDirectory({
     directory: "/project",
     scope: ServerScope.local,
-    mcp: false,
+    mcp: input.mcp ?? false,
     global: {
       config: {} satisfies Config,
       path: { state: "", config: "", worktree: "/project", directory: "/project", home: "/home" },
@@ -347,6 +348,27 @@ describe("bootstrapDirectory reloads", () => {
       expect(client.providers).toHaveLength(1)
       client.providers[0]!.resolve(PROVIDERS)
       await loaded
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
+  test("loads a project's commands and its connected tools without a network too", async () => {
+    const client = heldClient()
+    const store = directoryState()
+    const sdk = {
+      ...client.sdk,
+      command: { list: async () => ({ data: [{ name: "ship" }] }) },
+      experimental: { resource: { list: async () => ({ data: {} }) } },
+    } as unknown as VectorClient
+    onlineManager.setOnline(false)
+    try {
+      reload({ sdk, store, queryClient: new QueryClient(), providers: () => false, mcp: true })
+      await until(() => client.agents.length > 0)
+      for (const list of client.agents) list.resolve({ data: [{ name: "build", mode: "primary" }] })
+      await until(() => store[0].status === "complete")
+      expect(store[0].command.map((item) => item.name)).toEqual(["ship"])
+      expect(store[0].status).toBe("complete")
     } finally {
       onlineManager.setOnline(true)
     }
