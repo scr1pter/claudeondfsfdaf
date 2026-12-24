@@ -505,6 +505,8 @@ export type StartFrom = {
   value: string
   onChange: (value: string) => void
   worktrees?: readonly string[]
+  /** Resets or deletes a worktree, for the folders that are there; the rows show after a right click on the worktree's. */
+  manage?: { folders: readonly string[]; reset: (folder: string) => void; remove: (folder: string) => void }
   branches?: readonly { name: string; disabled?: boolean }[]
   onBranch?: (name: string) => void
   /** The branch switch under way, which a message waits for; false when it failed. */
@@ -529,7 +531,15 @@ function startRows(props: { branch: string; start?: StartFrom }) {
     const value = props.start?.value ?? "main"
     return value === "create" || places().includes(value) ? value : "main"
   }
-  return { branches, disabled, places, place }
+  // The worktree whose Reset and Delete the list shows: a right click, or the keyboard's menu key, on its row, as in
+  // today's "Run session in" menu.
+  const [managed, setManaged] = createSignal<string>()
+  const manage = (folder: string) => (event: MouseEvent) => {
+    if (!props.start?.manage?.folders.includes(folder)) return
+    event.preventDefault()
+    setManaged((current) => (current === folder ? undefined : folder))
+  }
+  return { branches, disabled, places, place, managed, manage, unmanage: () => setManaged(undefined) }
 }
 
 /** A new session's branch. The chip shows only while the whole row fits with it (FRAME 8.4). */
@@ -543,7 +553,15 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
   onCleanup(() => row?.setWhere("branch", undefined))
   return (
     <Show when={row?.fit().branch ?? true}>
-      <VxsMenu placement="top-start" modal={false} onOpenChange={(open) => open && props.start?.onOpen?.()}>
+      <VxsMenu
+        placement="top-start"
+        modal={false}
+        onOpenChange={(open) => {
+          if (!open) return
+          rows.unmanage()
+          props.start?.onOpen?.()
+        }}
+      >
         <VxsTooltip label={language.t("vxs.composer.branch.title")} placement="top">
           <VxsMenuTrigger
             type="button"
@@ -582,7 +600,25 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
                 <VxsMenuRadioGroup value={rows.place()} onChange={start().onChange}>
                   <ChipMenuRadioItem value="main">{language.t("vxs.composer.branch.local")}</ChipMenuRadioItem>
                   <For each={rows.places()}>
-                    {(folder) => <ChipMenuRadioItem value={folder}>{getFilename(folder)}</ChipMenuRadioItem>}
+                    {(folder) => (
+                      <>
+                        <ChipMenuRadioItem value={folder} onContextMenu={rows.manage(folder)}>
+                          {getFilename(folder)}
+                        </ChipMenuRadioItem>
+                        <Show when={rows.managed() === folder && start().manage}>
+                          {(manage) => (
+                            <>
+                              <VxsMenuItem data-row="manage" onSelect={() => manage().reset(folder)}>
+                                {language.t("workspace.reset.title")}
+                              </VxsMenuItem>
+                              <VxsMenuItem data-row="manage" danger onSelect={() => manage().remove(folder)}>
+                                {language.t("workspace.delete.title")}
+                              </VxsMenuItem>
+                            </>
+                          )}
+                        </Show>
+                      </>
+                    )}
                   </For>
                   <ChipMenuRadioItem value="create">{language.t("vxs.composer.branch.worktree")}</ChipMenuRadioItem>
                 </VxsMenuRadioGroup>
@@ -611,10 +647,12 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
     disabled?: boolean
     label: string
     pick: () => void
+    onContextMenu?: (event: MouseEvent) => void
   }) => (
     <button
       type="button"
       aria-pressed={item.checked}
+      onContextMenu={(event) => item.onContextMenu?.(event)}
       disabled={item.disabled}
       data-component="vxs-picker-row"
       data-focus-ring="inset"
@@ -636,6 +674,25 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
           </svg>
         </span>
       </Show>
+    </button>
+  )
+  /** Under a worktree's row: what can be done with it. Its question gives the focus back to the message box. */
+  const Act = (item: { key: string; label: string; danger?: boolean; act: () => void }) => (
+    <button
+      type="button"
+      data-component="vxs-picker-row"
+      data-focus-ring="inset"
+      data-slot="start"
+      data-manage={item.danger ? "danger" : ""}
+      id={mark?.id(item.key)}
+      data-option-key={item.key}
+      data-active={mark?.marked(item.key)}
+      onClick={() => {
+        props.onDone()
+        item.act()
+      }}
+    >
+      <span data-slot="name">{item.label}</span>
     </button>
   )
   return (
@@ -670,12 +727,32 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
         />
         <For each={rows.places()}>
           {(folder) => (
-            <Row
-              key={`place:${folder}`}
-              checked={rows.place() === folder}
-              label={getFilename(folder)}
-              pick={() => props.start.onChange(folder)}
-            />
+            <>
+              <Row
+                key={`place:${folder}`}
+                checked={rows.place() === folder}
+                label={getFilename(folder)}
+                pick={() => props.start.onChange(folder)}
+                onContextMenu={rows.manage(folder)}
+              />
+              <Show when={rows.managed() === folder && props.start.manage}>
+                {(manage) => (
+                  <>
+                    <Act
+                      key={`reset:${folder}`}
+                      label={language.t("workspace.reset.title")}
+                      act={() => manage().reset(folder)}
+                    />
+                    <Act
+                      key={`delete:${folder}`}
+                      danger
+                      label={language.t("workspace.delete.title")}
+                      act={() => manage().remove(folder)}
+                    />
+                  </>
+                )}
+              </Show>
+            </>
           )}
         </For>
         <Row
