@@ -388,13 +388,15 @@ for (const on of [true, false]) {
     await expect.poll(() => agreed.length).toBe(1)
   })
 
-  test(`${design}, Settings of another server's chat names that server instead of opening the wrong page`, async ({
-    page,
-  }) => {
+  test(`${design}, Settings of another server's chat never opens the page of the server in use`, async ({ page }) => {
     await open(page, { here: "off", box: "on" }, on)
     await pill(page).click()
     const settings = on ? page.getByTitle("Settings › Vector Local") : page.locator('[data-slot="local-link"]').last()
     await settings.click()
+    if (on) {
+      await expect(page).toHaveURL(/\/place\/settings\/local/)
+      return expect(page.getByText("On build-box.test, the server of the session you came from.")).toBeVisible()
+    }
     await expect(page.getByText("build-box.test has its own setting")).toBeVisible()
     await expect(page.locator('[data-vxs-settings], .settings-v2-workspace, [data-component="dialog-v2"]')).toHaveCount(
       0,
@@ -407,6 +409,11 @@ for (const on of [true, false]) {
     await pill(page).click()
     const settings = on ? page.getByTitle("Settings › Vector Local") : page.locator('[data-slot="local-link"]').last()
     await settings.click()
+    // The new design's Settings works on the session's own server and says which one that is.
+    if (on) {
+      await expect(page).toHaveURL(/\/place\/settings\/local/)
+      return expect(page.getByText(/the server of the session you came from/)).toBeVisible()
+    }
     await expect(page.getByText(/^This (computer|Mac) has its own setting$/)).toBeVisible()
     await expect(page.getByText(/selected in the app: build-box.test/)).toBeVisible()
     expect(page.url()).toContain(base64Encode(here))
@@ -417,6 +424,10 @@ for (const on of [true, false]) {
     const zdr = { ...retention, models: [{ ...auto, status: "needs-agreement", refusal: "codium-unaccepted" }] }
     await open(page, { here: "off", box: "off", zdr, files: true }, on)
     await page.locator('[data-action="zdr-settings"]:visible').first().click()
+    if (on) {
+      await expect(page).toHaveURL(/\/place\/settings\/zdr/)
+      return expect(page.getByText("On build-box.test, the server of the session you came from.")).toBeVisible()
+    }
     await expect(page.getByText("build-box.test has its own setting")).toBeVisible()
     expect(page.url()).toContain("/session/ses_box")
   })

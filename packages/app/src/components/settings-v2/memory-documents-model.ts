@@ -993,6 +993,12 @@ export function modelHeadline(status: MemoryModelStatus | undefined) {
   return `Searching by keywords and code links. Download the ${megabytes(option?.bytes ?? 0)} model to search by meaning.`
 }
 
+/** Why the last download gave no model, kept by the engine until the next one starts. A failed check is the headline's. */
+export function modelProblem(status: Pick<MemoryModelStatus, "state" | "error"> | undefined) {
+  if (!status?.error || status.state === "failed" || modelBusy(status)) return undefined
+  return `${status.error.replace(/\.$/, "")}. Nothing was installed. You can try the download again.`
+}
+
 /** What a download is, said before it starts. */
 export function modelOffer(option: Pick<MemoryModelOption, "label" | "bytes">) {
   return `${option.label}: a one-time ${megabytes(option.bytes)} download, then it runs on this computer with no network.`

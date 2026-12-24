@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import fs from "node:fs/promises"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import { Brain } from "@vectordevai/core/brain/brain"
@@ -145,3 +146,36 @@ for (const pruning of ["180-day retention", "another repository's anonymous mark
       }).pipe(Effect.provide(layer)),
     )
   }, 30_000)
+
+test("what the user takes out of MEMORY.md, or erases with it, is taken back from open conversations", async () => {
+  await using tmp = await tmpdir()
+  const config = path.join(tmp.path, "config")
+  const memory = path.join(config, "MEMORY.md")
+  await fs.mkdir(config, { recursive: true })
+  const place: Brain.Place = { repository: "repo-a", root: tmp.path, sources: [], held: false }
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const brain = yield* Brain.Service
+      const database = yield* BrainDatabase.Service
+      const after = Effect.fnUntraced(function* (content: string | undefined) {
+        yield* Effect.promise(() => (content === undefined ? fs.rm(memory) : fs.writeFile(memory, content)))
+        yield* brain.list(place, { filter: "all" })
+        return yield* BrainRevocation.revision(database.db, "repo-a")
+      })
+      const first = yield* after("- Uses Bun\n")
+      // More to remember takes nothing back, and keeps the conversation's cached prompt.
+      expect(yield* after("- Uses Bun\n- Uses tabs\n")).toBe(first)
+      const removed = yield* after("- Uses tabs\n")
+      expect(removed).toBeGreaterThan(first)
+      expect(yield* after(undefined)).toBeGreaterThan(removed)
+    }).pipe(
+      Effect.provide(
+        Brain.layer.pipe(
+          Layer.provideMerge(BrainDatabase.layerFor(path.join(tmp.path, "brain.db"))),
+          Layer.provide(Layer.succeed(Global.Service, Global.make({ config, data: path.join(tmp.path, "data") }))),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  )
+})

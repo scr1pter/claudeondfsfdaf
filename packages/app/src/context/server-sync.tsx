@@ -46,9 +46,16 @@ import {
 import { createChildStoreManager } from "./global-sync/child-store"
 import { askingHelpers } from "./global-sync/asking-helpers"
 import { applyDirectoryEvent, applyGlobalEvent } from "./global-sync/event-reducer"
-import { estimateRootSessionTotal, loadRootSessionsWithFallback } from "./global-sync/session-load"
+import {
+  estimateRootSessionCount,
+  estimateRootSessionTotal,
+  loadFolderActivity,
+  loadRootSessionsWithFallback,
+  moreRootSessions,
+} from "./global-sync/session-load"
 import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
+import { readSignatureMirror } from "@/signature/flag"
 import type { ProjectMeta, State } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { formatServerError, isPassingError } from "@/utils/server-errors"
@@ -88,12 +95,14 @@ type GlobalStore = {
 export const loadMcpQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "mcp"] as const,
+    networkMode: "always",
     queryFn: () => sdk.mcp.status().then((r) => r.data ?? {}),
   })
 
 export const loadMcpResourcesQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions<Record<string, McpResource>>({
     queryKey: [scope, directory, "mcpResources"] as const,
+    networkMode: "always",
     queryFn: () => sdk.experimental.resource.list().then((r) => r.data ?? {}),
     placeholderData: {},
   })
@@ -138,6 +147,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const sessionLoads = new Map<string, Promise<void>>()
   const sessionMeta = new Map<string, { limit: number }>()
   const sessionLoadToastAt = new Map<string, number>()
+  // The folders whose sessions the Signature sidebar lists (project.watch), by the connection they were last read in,
+  // and those whose activity it has read.
+  const watched = new Map<string, number>()
+  const activityRead = new Set<string>()
+  // The folders the engine may have more sessions for than `sessionCount` says, or never answered for.
+  const [uncounted, setUncounted] = createStore<Record<string, boolean | undefined>>({})
 
   const sdkFor = (directory: string) => {
     const key = directoryKey(directory)
@@ -276,6 +291,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       const key = directoryKey(directory)
       queue.clear(key)
       sessionMeta.delete(key)
+      watched.delete(key)
+      activityRead.delete(key)
+      setUncounted(key, undefined)
       sdkCache.delete(key)
       estimated.delete(key)
       active.delete(key)
@@ -300,7 +318,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     return !!info.time.archived && (deleted || info.time.archived < (estimated.get(key) ?? 0))
   }
 
-  // For each read of a directory's root sessions on its way, the sessions an event spoke of since it began.
+  // For each read of a directory's sessions on its way, the sessions an event spoke of since it began.
   const reading = new Set<Set<string>>()
   const rootReads = new Map<string, Promise<{ rows: Session[]; changed: ReadonlySet<string> }>>()
   /**
@@ -337,7 +355,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const spoken = [...changed].flatMap((id) => session.get(id) ?? [])
     const ids = [
       ...roots,
-      ...spoken.filter((item) => item.directory === directory && !item.parentID && !isInternalSession(item)),
+      ...spoken.filter((item) => directoryKey(item.directory) === key && !item.parentID && !isInternalSession(item)),
     ].flatMap((item) => (item.time.archived ? [] : [item.id]))
     active.set(key, new Set(ids))
     batch(() => {
@@ -346,6 +364,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         if (known && !!known.time.archived !== !!row.time.archived) session.remember({ ...row, time: { ...row.time } })
       })
       child[1]("sessionCount", ids.length)
+      setUncounted(key, false)
     })
   }
 
@@ -389,7 +408,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     })
   })
 
-  async function loadSessions(directory: string, options?: { limit?: number }) {
+  /** `refresh` reads the list again also when the app already holds as much of it as is asked for. */
+  async function loadSessions(directory: string, options?: { limit?: number; refresh?: boolean }) {
     const key = directoryKey(directory)
     const pending = sessionLoads.get(key)
     if (pending) {
@@ -401,7 +421,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const [store, setStore] = children.child(directory, { bootstrap: false })
     const meta = sessionMeta.get(key)
     const retainedLimit = Math.max(store.limit, options?.limit ?? 0, meta?.limit ?? 0)
-    if (meta && meta.limit >= retainedLimit) {
+    if (meta && meta.limit >= retainedLimit && !options?.refresh) {
       const next = trimSessions(store.session, {
         limit: retainedLimit,
         permission: session.data.permission,
@@ -416,6 +436,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
     const limit = Math.max(retainedLimit + SESSION_RECENT_LIMIT, SESSION_RECENT_LIMIT)
     const at = Date.now()
+    const changed = new Set<string>()
+    reading.add(changed)
     const promise = queryClient
       .fetchQuery({
         ...queryOptionsApi.sessions(key),
@@ -423,11 +445,19 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           loadRootSessionsWithFallback({
             directory,
             limit,
+            // Archived sessions would fill the limit and hide older ones from the new sidebar; today's asks as it always
+            // did. An engine that does not know the option sends them too, so they are left out here again, and `rows`
+            // counts them. The mirror of the switch: this provider is above the settings.
+            active: readSignatureMirror(),
             list: (query) => serverSDK.client.session.list(query),
           })
             .then((x) => {
-              const nonArchived = (x.data ?? [])
-                .filter((s) => !!s?.id)
+              const rows = x.data ?? []
+              // What an event said of a session while the list was on its way is newer than its row.
+              const spoken = [...changed]
+                .flatMap((id) => session.get(id) ?? [])
+                .filter((item) => !item.parentID && directoryKey(item.directory) === key)
+              const nonArchived = [...rows.filter((s) => !!s?.id && !changed.has(s.id)), ...spoken]
                 .filter((s) => !s.time?.archived && !isInternalSession(s))
                 .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
               const limit = Math.max(store.limit, options?.limit ?? 0, sessionMeta.get(key)?.limit ?? 0)
@@ -442,20 +472,15 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                 permission: session.data.permission,
                 question: session.data.question,
               })
+              const read = { count: nonArchived.length, rows: rows.length, limit: x.limit, limited: x.limited }
               batch(() => {
                 next.forEach(session.remember)
-                setStore(
-                  "sessionTotal",
-                  estimateRootSessionTotal({
-                    count: nonArchived.length,
-                    limit: x.limit,
-                    limited: x.limited,
-                  }),
-                )
+                setStore("sessionTotal", estimateRootSessionTotal(read))
                 // The estimate stands until every session was counted; from then on events keep the count.
                 if (!active.has(key)) {
                   estimated.set(key, at)
-                  setStore("sessionCount", store.sessionTotal)
+                  setStore("sessionCount", estimateRootSessionCount(read))
+                  setUncounted(key, moreRootSessions(read))
                 }
                 setStore("session", reconcile(next, { key: "id" }))
               })
@@ -463,6 +488,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
             })
             .catch((err) => {
               console.error("Failed to load sessions", err)
+              if (!sessionMeta.has(key) && !active.has(key)) setUncounted(key, true)
               const now = Date.now()
               const last = sessionLoadToastAt.get(key) ?? 0
               if (now - last > 15_000) {
@@ -481,10 +507,44 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
     sessionLoads.set(key, promise)
     void promise.finally(() => {
+      reading.delete(changed)
       sessionLoads.delete(key)
       children.unpin(key)
     })
     return promise
+  }
+
+  /**
+   * What runs or waits for an answer in a folder that does not start up: a worktree that only has rows in the sidebar.
+   * A folder that does start up reads it by itself (bootstrapInstance), and one without sessions has nothing to read.
+   */
+  async function loadActivity(directory: string) {
+    const key = directoryKey(directory)
+    const [store] = children.child(directory, { bootstrap: false })
+    if (!store.session.length || activityRead.has(key) || booting.has(key) || store.status !== "loading") return
+    activityRead.add(key)
+    await loadFolderActivity({ sdk: sdkFor(directory), session }).catch((err) => {
+      activityRead.delete(key)
+      showToast({
+        variant: "error",
+        title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
+        description: formatServerError(err, language.t),
+      })
+    })
+  }
+
+  /**
+   * Reads what the Signature sidebar shows of a folder, once per connection: what happened while it was down was told
+   * by no event. Called in an effect that follows `reconnects`. `retry` reads a list again that never came.
+   */
+  async function watch(directory: string, options?: { retry?: boolean }) {
+    const key = directoryKey(directory)
+    const connection = untrack(reconnects)
+    const before = watched.get(key)
+    if (before === connection && (!options?.retry || sessionMeta.has(key))) return
+    watched.set(key, connection)
+    await loadSessions(directory, { refresh: before !== undefined })
+    await loadActivity(directory)
   }
 
   async function bootstrapInstance(directory: string) {
@@ -653,6 +713,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const projectApi = {
     loadSessions,
+    watch,
+    /** Whether the engine may have more of a folder's sessions than its store's `sessionCount` says. */
+    uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
     readRoots,
     /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
     async removeWorkspace(root: string, directory: string) {

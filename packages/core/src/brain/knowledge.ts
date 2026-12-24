@@ -3565,7 +3565,7 @@ function make(input: {
       const row = yield* findDocument(place, id)
       if (!row) return "not-found" as const
       if (change.action === "reject") {
-        yield* forget(place, id, { tombstone: true })
+        yield* remove(place, id)
         return "updated" as const
       }
       if (change.action === "keep-suggestions") {

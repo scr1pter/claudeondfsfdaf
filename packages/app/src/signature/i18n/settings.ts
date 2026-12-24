@@ -6,6 +6,10 @@ export const settings = {
   "vxs.settings.title": "Settings",
   "vxs.settings.close": "Close settings",
   "vxs.settings.nav": "Settings pages",
+  "vxs.settings.server": "On {{name}}, the server of the session you came from.",
+  "vxs.settings.server.gone": "This session's server was removed",
+  "vxs.settings.server.gone.text":
+    "The settings of this page belong to that server. Close Settings and open a session on another server to change them there.",
   "vxs.settings.search": "Search settings",
   "vxs.settings.search.clear": "Clear search",
   "vxs.settings.search.empty": "No settings found",

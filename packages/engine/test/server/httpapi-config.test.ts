@@ -99,6 +99,15 @@ afterEach(async () => {
 
 /** Two open folders, the first of which takes until `release` to close, with the user's `username` setting saved. */
 const openFolders = Effect.fnUntraced(function* () {
+  // Another file of this run may have left settings, or a record of approved ones, that a save here would differ from.
+  yield* Effect.promise(() =>
+    Promise.all(
+      ["vector.jsonc", "vector.json", "config.json"].map((name) =>
+        fs.rm(path.join(Global.Path.config, name), { force: true }),
+      ),
+    ),
+  )
+  resetPromptTrust()
   const slow = yield* tmpdirEffect({ config: { formatter: false } })
   const tmp = yield* tmpdirEffect({ config: { formatter: false } })
   const request = requestIn(tmp.path)

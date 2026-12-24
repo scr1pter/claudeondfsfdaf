@@ -3,18 +3,21 @@ import { useLanguage } from "@/context/language"
 import { ServerConnection, serverName, useServer } from "@/context/server"
 import { useOptionalServerSDK } from "@/context/server-sdk"
 import { useHostName } from "@/signature/composer/where-chips"
+import { useSignature } from "@/signature/flag"
 import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
 
 /**
- * Opens the Settings page of a rule that holds in this chat. Settings shows the server selected in the app, and a chat
- * may run on another one: a switch pressed there would change the wrong computer, so this says whose setting it is.
+ * Opens the Settings page of a rule that holds in this chat. The new design's Settings goes to the chat's own server.
+ * Today's shows the one selected in the app: a switch pressed there would change the wrong computer, so for a chat on
+ * another server this says whose setting it is.
  */
 export function useChatSettings() {
   const dialog = useDialog()
   const language = useLanguage()
   const server = useServer()
   const sdk = useOptionalServerSDK()
+  const signature = useSignature()
   const hostName = useHostName()
   // Two engines of this computer are not told apart by "This computer".
   const name = (conn: ServerConnection.Any, other?: ServerConnection.Any) =>
@@ -22,7 +25,7 @@ export function useChatSettings() {
   /** `rest`: the part of the page. `today`: how today's design opens it, when not by its section alone. */
   return (page: "zdr" | "local" | "memory", part?: { rest: string; today?: () => void }) => {
     const chat = sdk?.().server
-    if (chat && ServerConnection.key(chat) !== server.key)
+    if (!signature() && chat && ServerConnection.key(chat) !== server.key)
       return void showToast({
         title: language.t("vxs.composer.settings.elsewhere", { server: name(chat, server.current) }),
         description: language.t("vxs.composer.settings.elsewhere.about", {
