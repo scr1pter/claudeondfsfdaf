@@ -332,6 +332,11 @@ export interface PromptInputProps {
   reading?: "loading" | "failed" | "ready"
   /** A message that waited for `before` stays, because it or its model, agent or access is another one now. */
   onChanged?: () => void
+  /**
+   * The conversation while it is read for the first time; false when it cannot be read, and nothing is sent. The
+   * session's model and agent come with it, so a message waits for it and then goes out as if it had been here.
+   */
+  chat?: () => Promise<boolean> | undefined
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
   /**
@@ -2509,7 +2514,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
+  // What waits for `props.chat`: the words, and whether they were a command and what they were allowed to do.
+  const [early, setEarly] = createSignal<{ words: Prompt; shell: boolean; access: ComposerMode; sessionID?: string }>()
   const sending = () =>
+    !!early() ||
     waitingFirst() ||
     !!cloudWaits() ||
     cloudSession(props.controls.session.id) ||
@@ -2540,6 +2548,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const composerGone = { value: false }
   onCleanup(() => {
     composerGone.value = true
+    const own = early()
+    // A session that was deleted took its message box along.
+    if (own && !(own.sessionID && serverSync().session.deleted(own.sessionID)))
+      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
     if (left.settings) props.onSettingsLeft?.(left.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
@@ -2550,6 +2562,23 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!needs && cloudPlace.chosen() && !send.blank()) {
       event.preventDefault()
       return sendToCloud()
+    }
+    const chat = needs || early() || send.blank() ? undefined : props.chat?.()
+    if (early()) return event.preventDefault()
+    if (chat) {
+      event.preventDefault()
+      const own = {
+        words: prompt.current(),
+        shell: chips.shell(),
+        access: chips.access(),
+        sessionID: props.controls.session.id,
+      }
+      setEarly(own)
+      return chat.then((came) => {
+        if (composerGone.value || early() !== own) return
+        setEarly(undefined)
+        if (came) return handleSubmit(event, options)
+      })
     }
     const before = needs || send.blank() ? undefined : props.before?.()
     if (before) {
@@ -2570,6 +2599,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     event.preventDefault()
     if (!send.blank()) needs.open(keepSettings(chips))
   }
+
+  createEffect(() => {
+    const own = early()
+    if (!own) return
+    // Not the agent and the model: those are what the chat brings. It can bring Plan mode too, with a plan that waits
+    // for its answer, so only a mode that allows more than the one at Send counts.
+    const allows = ["plan", "manual", "full"].indexOf(chips.access()) - ["plan", "manual", "full"].indexOf(own.access)
+    if (prompt.current() === own.words && chips.shell() === own.shell && allows <= 0) return
+    setEarly(undefined)
+    showToast({
+      title: language.t("vxs.chatPlace.unsent"),
+      description: language.t("vxs.chatPlace.unsent.changed"),
+    })
+  })
 
   // The message goes out as it was, to what the chips showed when Send was pressed. Any change ends the wait and frees
   // Send for what is in the box now.

@@ -43,6 +43,8 @@ export default [
         // producing a malformed ?url.js dependency and breaking cold-start dependency optimization.
         optimizeDeps: {
           exclude: ["onnxruntime-web/dist"],
+          // Only a worker loads it. Found on first use, it made the dev server reload every open page.
+          include: ["@huggingface/transformers"],
         },
         define: {
           "import.meta.env.VITE_VECTOR_CHANNEL": JSON.stringify(channel),

@@ -491,7 +491,10 @@ test.describe("the new design", () => {
       .click()
     await expect(settingsPage(page, "Account")).toBeVisible()
     await closeSettings(page)
-    await footer.getByRole("button", { name: "Settings", exact: true }).click()
+    // The gear says its shortcut, as the Settings row of the old design's Help menu does.
+    const gear = footer.getByRole("button", { name: "Settings", exact: true })
+    await expect(gear).toHaveAttribute("title", /^Settings\s+(⌘|Ctrl\+),$/)
+    await gear.click()
     await expect(settingsPage(page, "General")).toBeVisible()
     expect(await asked(page)).toEqual([])
   })

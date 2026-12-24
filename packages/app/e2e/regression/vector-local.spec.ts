@@ -405,15 +405,44 @@ test.describe("the new design", () => {
   }) => {
     const state = await setup(page, { onboarding: true })
     await page.goto("/")
-    // A first start has the "Get set up" card and no dialog over it: one click from the first screen, as in the old
-    // design.
-    const card = page.getByRole("region", { name: "Get set up", exact: true })
-    await expect(card).toBeVisible({ timeout: 30_000 })
+    await openChecklist(page)
+    const step = hostStep(page)
+    await step.getByRole("button", { name: "Set up", exact: true }).click()
+    await finishWizard(page, state, true)
+  })
+
+  test("the setup wizard goes from Models I host on the first screen to a first Local session", async ({ page }) => {
+    const state = await setup(page, { onboarding: true })
+    await page.goto("/")
+    const card = page.getByRole("region", { name: "Get set up" })
+    await expect(card).toContainText("models you host", { timeout: 30_000 })
+    // The card alone: no dialog comes over it by itself.
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await card.getByRole("button", { name: "Models I host", exact: true }).click()
     await finishWizard(page, state, true)
   })
 })
+
+/** The first steps: the old design opens them by itself on a first start, the new one from Help beside its own card. */
+async function openChecklist(page: Page) {
+  const card = page.getByRole("region", { name: "Get set up" })
+  await expect(hostStep(page).or(card).first()).toBeVisible({ timeout: 30_000 })
+  if (!(await card.isVisible())) return
+  await openSidebarEntry(page, page.getByRole("menuitem", { name: /^Getting started/ }))
+}
+
+/** Models you host in that checklist, in either design. */
+function hostStep(page: Page) {
+  return page
+    .locator('[data-component="onboarding-models-you-host"]')
+    .or(
+      page
+        .getByRole("dialog", { name: "Getting started", exact: true })
+        .getByRole("list", { name: "First steps", exact: true })
+        .getByRole("listitem")
+        .filter({ hasText: "Models you host" }),
+    )
+}
 
 async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>, signature: boolean) {
   const wizard = page.locator(".vector-local-setup")
@@ -558,11 +587,8 @@ test("a connected model with no context size is said in the composer, which lead
 test("Getting started says free models are off while Vector Local is on, beside Models you host", async ({ page }) => {
   await setup(page, { onboarding: true, policy: policy({ enabled: true, web: "ask" }) })
   await page.goto("/")
-  const card = page.locator('[data-component="onboarding-models-you-host"]')
-  const sidebar = page.locator("[data-vxs-sidebar]")
-  await expect(card.or(sidebar)).toBeVisible({ timeout: 30_000 })
-  // The first screen in the old design; the new design has the checklist behind More.
-  if (await sidebar.isVisible()) await openSidebarEntry(page, page.getByRole("menuitem", { name: /^Getting started/ }))
+  await openChecklist(page)
+  const card = hostStep(page)
   await expect(card).toBeVisible()
   const off = card.locator('[data-component="local-off"][data-source="vector-free-models"]')
   await expect(off).toContainText("Off in Vector Local")

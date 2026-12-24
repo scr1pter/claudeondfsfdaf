@@ -1,5 +1,11 @@
 // The conversation's own copy, from the Chat and SessionTools boards.
 export const conversation = {
+  "vxs.chatPlace.loading": "Loading this conversation…",
+  "vxs.chatPlace.failed": "Vector could not load this conversation.",
+  "vxs.chatPlace.retry": "Try again",
+  "vxs.chatPlace.unsent": "Your message was not sent",
+  "vxs.chatPlace.unsent.changed": "The message or its approval mode changed while its conversation was loading. Send it again.",
+  "vxs.chatPlace.unsent.left": "Its conversation was still loading. It is still in its message box.",
   "vxs.work.waiting": "Waiting for {{model}} on this computer: it answers another request first",
   "vxs.work.waiting.host": "Waiting for {{model}} on {{host}}: it answers another request first",
   "vxs.work.editing": "Editing {{target}}",

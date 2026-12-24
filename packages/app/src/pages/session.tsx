@@ -50,6 +50,7 @@ import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
+import { ChatPlace } from "@/signature/session/chat-place"
 import { useOpeningWidth } from "@/signature/session/panel-width"
 import { TasksPane } from "@/signature/screens/tasks"
 import { GitOffer } from "@/signature/panels/git-offer"
@@ -776,7 +777,12 @@ export default function Page() {
   const activeTab = tabState.activeTab
   const activeFileTab = tabState.activeFileTab
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
-  const timeline = createTimelineModel({ sessionID: () => params.id, revertMessageID })
+  const timeline = createTimelineModel({
+    sessionID: () => params.id,
+    revertMessageID,
+    // Long enough that a chat which is quick to read never shows its page empty first.
+    patience: () => (signature() ? 150 : undefined),
+  })
   const historyLoading = timeline.history.loading
   // The visit whose older messages could not be read. Nothing asks for them again until the connection returns, the
   // person scrolls, or the session is opened again: whatever waits for them would ask without end.
@@ -791,14 +797,22 @@ export default function Page() {
     on(
       () => servers.health[ServerConnection.key(serverSDK().server)]?.healthy,
       (healthy, before) => {
-        if (healthy && before === false) retryHistory()
+        if (!healthy || before !== false) return
+        retryHistory()
+        if (timeline.failed()) timeline.retry()
       },
     ),
   )
   const lastUserMessage = timeline.lastUserMessage
   const messages = timeline.messages
   const messagesReady = timeline.ready
-  const sessionSync = timeline.resource
+  const sessionSync = () => {
+    const broken = timeline.broken()
+    if (broken) throw broken.error
+    const failed = timeline.failed()
+    if (failed && isCurrentSessionNotFoundError(failed.error, params.id)) throw failed.error
+    return timeline.resource()
+  }
   const userMessages = timeline.userMessages
   const visibleUserMessages = timeline.visibleUserMessages
 
@@ -2514,6 +2528,7 @@ export default function Page() {
             ref={(el) => {
               inputRef = el
             }}
+            chat={timeline.arriving}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
             onNewSessionWorktreeMade={(directory, from) => {
@@ -2614,7 +2629,15 @@ export default function Page() {
             </div>
           </Match>
           <Match when={params.id}>
-            <Show when={messagesReady() ? params.id : undefined} keyed>
+            <Show
+              when={messagesReady() ? params.id : undefined}
+              keyed
+              fallback={
+                <Show when={signature() ? params.id : undefined} keyed>
+                  {(_id) => <ChatPlace failed={!!timeline.failed()} centered={centered()} onRetry={timeline.retry} />}
+                </Show>
+              }
+            >
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
@@ -2745,6 +2768,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
+            chat={timeline.arriving}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

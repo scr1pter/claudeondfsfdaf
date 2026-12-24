@@ -49,6 +49,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const zdr = useNotZdr(directory, { wait: false })
   const [own, setOwn] = createSignal(false)
   const [trigger, setTrigger] = createSignal<HTMLElement>()
+  const [surface, setSurface] = createSignal<HTMLElement>()
   // Kobalte places a popover on whole pixels; the chip can start between two, and the picker's edge follows the chip's.
   const [nudge, setNudge] = createSignal(0)
   // Above the box, as on the board, unless that leaves few rows and there is more room under the chip.
@@ -62,6 +63,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
     if (value) after.run = undefined
     setOwn(value)
     props.onOpenChange?.(value)
+    // Kobalte gives the search the focus in a timer after the list is drawn, and the next key can come before that.
+    if (value) surface()?.querySelector("input")?.focus({ preventScroll: true })
   }
   const leave = (run: () => void) => {
     after.run = run
@@ -114,6 +117,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
       </Popover.Trigger>
       <Popover.Portal mount={props.portalMount}>
         <VxsPopoverContent
+          ref={setSurface}
           portal={false}
           data-vxs-picker="popover"
           // A dialog of today's takes Escape before anything in it: this leaves the key to a picker opened from there.
