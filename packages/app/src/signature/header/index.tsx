@@ -9,7 +9,7 @@ import { useFrameContext } from "../frame/frame-context"
 import { headerPaddingLeft } from "../frame/sidebar-store"
 import { WalkthroughAutoStart } from "../screens/walkthrough/auto-start"
 import { LivePill } from "./live-popover"
-import { SessionTitle, SessionTools } from "./row1"
+import { SessionChips, SessionTitle, SessionTools } from "./row1"
 
 export type SignatureHeaderProps = {
   kind: "session" | "new" | "place"
@@ -80,6 +80,7 @@ export function SignatureHeader(props: SignatureHeaderProps) {
         }
       >
         <SessionTitle title={props.title} project={props.project} />
+        <SessionChips child />
       </Show>
       <span data-vxs-part="header-spacer" />
       <LivePill anchor={() => ref} />
