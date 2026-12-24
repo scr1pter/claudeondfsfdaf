@@ -193,5 +193,13 @@ describe("run permission shared", () => {
       "- src/**/*.ts",
       "- src/**/*.tsx",
     ])
+
+    expect(permissionAlwaysLines(req({ permission: "bash", always: ["ls *", "npm test"] }))).toEqual([
+      "This will allow the following patterns until Vector is restarted.",
+      "- ls *",
+      "- npm test",
+      "Still asks if a command may read outside the repository or a .env file.",
+    ])
+    expect(permissionAlwaysLines(req({ permission: "bash", always: ["npm test"] }))).toHaveLength(2)
   })
 })

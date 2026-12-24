@@ -264,6 +264,9 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                       )}
                     </For>
                   </box>
+                  <Show when={PermissionPolicy.allowsByName(props.request.permission, props.request.always)}>
+                    <text fg={theme.textMuted}>{PermissionPolicy.BY_NAME_ASKS}</text>
+                  </Show>
                 </box>
               </Match>
             </Switch>

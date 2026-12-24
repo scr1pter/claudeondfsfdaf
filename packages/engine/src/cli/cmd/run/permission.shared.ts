@@ -158,6 +158,7 @@ export function permissionAlwaysLines(request: PermissionRequest): string[] {
   return [
     "This will allow the following patterns until Vector is restarted.",
     ...request.always.map((item) => `- ${PermissionPolicy.readable(item)}`),
+    ...(PermissionPolicy.allowsByName(request.permission, request.always) ? [PermissionPolicy.BY_NAME_ASKS] : []),
   ]
 }
 

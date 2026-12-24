@@ -204,6 +204,14 @@ export function readable(text: string) {
   )
 }
 
+/** Whether an "always" allows a command by its name, with any arguments. It then still asks where one reaches further. */
+export function allowsByName(permission: string, always: readonly string[]) {
+  return SHELL_PERMISSIONS.has(permission) && always.some((rule) => rule.endsWith(" *"))
+}
+
+/** What such an "always" leaves to ask, in words. */
+export const BY_NAME_ASKS = "Still asks if a command may read outside the repository or a .env file."
+
 /**
  * Whether auto-accept or Full access may answer a request on its own. Never for the user's own terminals or another
  * session's (an ssh session to production, say: what the agent reads or types there is the user's to allow), nor for

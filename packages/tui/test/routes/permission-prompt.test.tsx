@@ -24,7 +24,7 @@ test("a command and what Allow always saves show the characters that would hide 
     sessionID: "ses_a",
     permission: "bash",
     patterns: [command],
-    always: ["sudo a\u202Eb"],
+    always: ["ls *", "sudo a\u202Eb"],
     metadata: {},
     tool: { messageID: "msg_a", callID: "call_a" },
   }
@@ -86,6 +86,7 @@ test("a command and what Allow always saves show the characters that would hide 
     app.mockInput.pressArrow("right")
     app.mockInput.pressEnter()
     await frame("- sudo a\\u{202e}b")
+    expect(app.captureCharFrame()).toContain("Still asks if a command may read outside")
   } finally {
     app.renderer.destroy()
   }

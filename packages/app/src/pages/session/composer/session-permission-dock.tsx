@@ -1,4 +1,4 @@
-import { createMemo, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Hands } from "@vectordevai/schema/hands"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -6,8 +6,10 @@ import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { Button } from "@vectordevai/ui/button"
 import { DockPrompt } from "@vectordevai/session-ui/dock-prompt"
 import { Icon } from "@vectordevai/ui/icon"
+import { Tooltip } from "@vectordevai/ui/tooltip"
 import { canConfirmConnectWrite, connectConsentDetails, connectConsentDiff } from "@/features/connect/consent"
 import { useLanguage } from "@/context/language"
+import { alwaysScope } from "./always-scope"
 import { cloudPermissionScope, permissionStatements } from "./cloud-permission-scope"
 import { canAlwaysAllowPermission, readable } from "@/context/permission-policy"
 import { computerAsk } from "@/features/computer/ask-model"
@@ -18,6 +20,8 @@ import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-
 
 type PermissionDockProps = {
   request: PermissionRequest
+  /** Where an Allow always counts, by name. */
+  repository: string
   responding: boolean
   onDecide: (response: "once" | "always" | "reject") => void | Promise<boolean>
 }
@@ -69,6 +73,10 @@ function GenericPermissionDock(props: PermissionDockProps) {
       return { title: language.t("session.permission.unsandboxed.command"), text: readable(command) }
   }
   const requiresConnectConfirmation = () => PermissionPolicy.requiresConnectConfirmation(props.request.permission)
+  // What Allow always saves, for its tooltip and for a screen reader.
+  const scope = () => alwaysScope(props.request, props.repository, language.t)
+  const described = createUniqueId()
+  const [reached, setReached] = createSignal(false)
   const canAlways = () => {
     if (requiresConnectConfirmation()) return false
     const ask = workflow()
@@ -95,14 +103,25 @@ function GenericPermissionDock(props: PermissionDockProps) {
               {language.t("ui.permission.deny")}
             </Button>
             <Show when={canAlways()}>
-              <Button
-                variant="secondary"
-                size="normal"
-                onClick={() => props.onDecide("always")}
-                disabled={props.responding}
-              >
-                {language.t("ui.permission.allowAlways")}
-              </Button>
+              <Tooltip placement="top" value={<span aria-hidden="true">{scope()}</span>} forceOpen={reached()}>
+                <Button
+                  variant="secondary"
+                  size="normal"
+                  aria-describedby={described}
+                  // Kobalte opens a tooltip on the focus of its own trigger, which is around the button.
+                  onFocus={(event: FocusEvent & { currentTarget: HTMLElement }) =>
+                    setReached(event.currentTarget.matches(":focus-visible"))
+                  }
+                  onBlur={() => setReached(false)}
+                  onClick={() => props.onDecide("always")}
+                  disabled={props.responding}
+                >
+                  {language.t("ui.permission.allowAlways")}
+                </Button>
+              </Tooltip>
+              <span id={described} class="sr-only">
+                {scope()}
+              </span>
             </Show>
             <Show when={!requiresConnectConfirmation() || canConfirmConnectWrite(props.request)}>
               <Button

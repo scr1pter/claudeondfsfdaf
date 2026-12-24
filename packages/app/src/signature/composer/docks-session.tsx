@@ -488,7 +488,12 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
         data-vxs-dock=""
         aria-label={language.t("notification.permission.title")}
       >
-        <SessionPermissionDock request={props.request} responding={props.responding} onDecide={props.onDecide} />
+        <SessionPermissionDock
+          request={props.request}
+          repository={props.repository}
+          responding={props.responding}
+          onDecide={props.onDecide}
+        />
       </section>
     </SignatureAsk>
   )

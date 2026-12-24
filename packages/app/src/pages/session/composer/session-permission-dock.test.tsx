@@ -40,7 +40,7 @@ beforeAll(async () => {
     name: "permission dock Solid DOM fixture",
     setup(build) {
       build.onLoad(
-        { filter: /(?:session-permission-dock|dock-prompt|dock-surface|button|icon)\.tsx$/ },
+        { filter: /(?:session-permission-dock|dock-prompt|dock-surface|button|icon|tooltip)\.tsx$/ },
         async (args) => ({
           contents:
             babel.transformSync(await Bun.file(args.path).text(), {
@@ -135,6 +135,7 @@ function mount(request = app(), onDecide?: (reply: "once" | "always" | "reject")
           get request() {
             return state.request
           },
+          repository: "acme",
           get responding() {
             return state.responding
           },
@@ -364,6 +365,25 @@ describe("Hands permission dock", () => {
       "echo x\\u{200b}y\nls",
       "echo \\u{1b}[2J",
     ])
+  })
+
+  test("Allow always says what it saves, where and until when, to a screen reader and to the keyboard", () => {
+    const view = mount({
+      ...app(),
+      permission: "bash",
+      patterns: ["git status"],
+      always: ["git status *"],
+      metadata: {},
+    })
+    const button = view.button("Allow always")
+    const words =
+      "Allows git status with any arguments in acme until Vector quits. Still asks if a command may read outside the repository or a .env file."
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(words)
+    const shown = () => document.querySelector('[data-component="tooltip"]')?.textContent
+    expect(shown()).toBeUndefined()
+    button.matches = (selector) => selector === ":focus-visible"
+    button.dispatchEvent(new FocusEvent("focus"))
+    expect(shown()).toBe(words)
   })
 
   test("a tool without a description shows its name", () => {
