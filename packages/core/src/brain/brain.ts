@@ -5,7 +5,7 @@ import { watch } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm"
-import { Context, Effect, Layer, Queue, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Option, Queue, Schedule, Schema, Stream } from "effect"
 import { makeGlobalNode } from "../effect/app-node"
 import { Global } from "../global"
 import { Glob } from "../util/glob"
@@ -344,7 +344,8 @@ export type Consolidation = {
 }
 
 export interface Interface {
-  readonly sync: (place: Place) => Effect.Effect<void>
+  /** Reads the files again that changed. False when one could not be read: what Vector read of it before stays. */
+  readonly sync: (place: Place) => Effect.Effect<boolean>
   /** Read a fresh reviewer's outward context without mirroring sources or counting them as used. */
   readonly previewReviewContext?: (
     place: Place,
@@ -533,7 +534,11 @@ const build = (input: { readonly data?: string; readonly config?: string }) =>
       const brain = make(database.db, { data: input.data ?? global.data, config })
       // What the user takes out of MEMORY.md or RULES.md, or erases with it, goes from Vector's copy at once, and at the
       // next start when Vector was not running: the next prompt or list may be days away. No repository is read for it.
-      const own = brain.sync({ repository: PERSONAL, root: config, sources: [], held: false })
+      // An editor or a virus scanner may still hold a file that was just saved, so one that cannot be read is tried
+      // again for half a minute.
+      const own = brain
+        .sync({ repository: PERSONAL, root: config, sources: [], held: false })
+        .pipe(Effect.repeat({ until: (read) => read, times: 30, schedule: Schedule.spaced("1 second") }))
       yield* own.pipe(
         Effect.andThen(Stream.runForEach(ownFiles(config), () => own)),
         Effect.catchCause((cause) => Effect.logDebug("the user's memory files are not watched", { cause })),
@@ -676,7 +681,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .get()
       .pipe(Effect.orDie)
     if (!stat || !stat.isFile()) {
-      if (!known) return
+      if (!known) return true
       yield* db
         .transaction((tx) =>
           Effect.gen(function* () {
@@ -686,20 +691,22 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
         )
         .pipe(Effect.orDie)
       yield* takenBack(source)
-      return yield* bump(source.repository)
+      yield* bump(source.repository)
+      return true
     }
     const mtime = Math.round(stat.mtimeMs)
-    if (known && known.size === stat.size && known.mtime === mtime && known.held === source.held) return
-    const content = yield* Effect.promise(() =>
-      fs
-        .open(source.path, "r")
-        .then(async (handle) => {
-          const buffer = Buffer.alloc(Math.min(stat.size, LIMIT.file))
-          await handle.read(buffer, 0, buffer.length, 0).finally(() => handle.close())
-          return buffer.toString("utf8")
-        })
-        .catch(() => ""),
-    )
+    if (known && known.size === stat.size && known.mtime === mtime && known.held === source.held) return true
+    const read = yield* Effect.tryPromise(() =>
+      fs.open(source.path, "r").then(async (handle) => {
+        const buffer = Buffer.alloc(Math.min(stat.size, LIMIT.file))
+        await handle.read(buffer, 0, buffer.length, 0).finally(() => handle.close())
+        return buffer.toString("utf8")
+      }),
+    ).pipe(Effect.option)
+    // The file is there, so what it says is not known: neither its entries nor its record change, and the next sync
+    // reads it. What a repository says that is no longer trusted goes all the same.
+    if (Option.isNone(read) && !(source.held && known?.held === false)) return false
+    const content = Option.getOrElse(read, () => "")
     const hash = createHash("sha256").update(content).digest("hex")
     if (known && known.content_hash === hash && known.held === source.held) {
       yield* db
@@ -708,7 +715,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
         .where(eq(BrainSourceTable.path, source.path))
         .run()
         .pipe(Effect.orDie)
-      return
+      return true
     }
     const items = parse(source, content)
     const existing = new Map(
@@ -811,10 +818,11 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     // A line the person took out of the file is gone from Vector's copy of it as well.
     if (rows.filter((row) => existing.has(row.id)).length < existing.size) yield* takenBack(source)
     yield* bump(source.repository)
+    return true
   })
 
   const sync = Effect.fn("Brain.sync")(function* (place: Place) {
-    yield* Effect.forEach(mirrors(place), mirror, { discard: true })
+    return !(yield* Effect.forEach(mirrors(place), mirror)).includes(false)
   })
 
   // --- Reading ----------------------------------------------------------------------------------------------------
@@ -2582,11 +2590,15 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
           const reviews =
             scope === "personal"
               ? 0
-              : yield* tx.transaction((review) => ReviewStore.eraseScope(review, repositories)).pipe(
-                  Effect.catchDefect((defect) =>
-                    purgedReviews("Brain.erase", defect).pipe(Effect.andThen(ReviewStore.purgeScope(tx, repositories))),
-                  ),
-                )
+              : yield* tx
+                  .transaction((review) => ReviewStore.eraseScope(review, repositories))
+                  .pipe(
+                    Effect.catchDefect((defect) =>
+                      purgedReviews("Brain.erase", defect).pipe(
+                        Effect.andThen(ReviewStore.purgeScope(tx, repositories)),
+                      ),
+                    ),
+                  )
           yield* tx.delete(BrainEntryTable).where(where).run()
           yield* tx
             .delete(BrainEventTable)
