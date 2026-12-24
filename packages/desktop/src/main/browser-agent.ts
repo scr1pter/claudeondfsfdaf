@@ -200,6 +200,8 @@ type Turn = {
   /** Its call ended, its time ran out, or the user made its page private: it touches the page no more. */
   over: boolean
   begun?: boolean
+  /** The agent's address opens in a tab of its own, because the page in front is the user's. */
+  beside: boolean
   /** Whose the page in front was before it, for an address that gives no page. */
   before?: Pick<BrowserTab, "driven" | "drivenAt">
   /** Takes the browser for the agent's command, once nothing refuses it: from here the user's last gesture is spent. */
@@ -1825,8 +1827,11 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
 }
 
 function refuseFullBrowser() {
-  if (currentContext().tabs.length >= MAX_TABS)
-    throw new Error(`This browser already has ${MAX_TABS} tabs open, the most it holds. Close one first.`)
+  if (currentContext().tabs.length < MAX_TABS) return
+  const why = contextStorage.getStore()?.beside
+    ? "The page in front is the user's, so Vector opens this in a tab of its own. "
+    : ""
+  throw new Error(`${why}This browser already has ${MAX_TABS} tabs open, the most it holds. Close one first.`)
 }
 
 /** Opens a URL, with openUrl's rules, in a new tab that becomes the active one. */
@@ -2701,8 +2706,16 @@ export async function runBrowserAgent(
   const ended: { end?: () => void } = {}
   const run = async () => {
     started.tab = activeTab(context)
+    // An address of the agent's never takes the place of a page the user opened or was the last to use: what they
+    // typed there would be gone.
+    const beside =
+      agent &&
+      command === "openUrl" &&
+      !!started.tab &&
+      !started.tab.private &&
+      (started.tab.users === true || started.tab.driven === false)
     // A page that is opened gets its own once its tab is there (openUrl), and leaves the one in front as it is.
-    const front = command === "openTab" ? undefined : started.tab
+    const front = command === "openTab" || beside ? undefined : started.tab
     if (user && !input.auto && DRIVING_COMMANDS.has(command)) {
       context.intent.userInputAt = Date.now()
       if (front) Object.assign(front, { gestureAt: context.intent.userInputAt, again: undefined })
@@ -2714,6 +2727,7 @@ export async function runBrowserAgent(
       agent,
       userTabs: context.userTabs,
       tab: started.tab,
+      beside,
       over: false,
       begin: () => {
         if (user || turn.over || turn.begun || !DRIVING_COMMANDS.has(command)) return
@@ -2747,7 +2761,9 @@ export async function runBrowserAgent(
     if (agent && !immediate) context.endTurn = taken
     gone?.addEventListener("abort", taken, { once: true })
     try {
-      return await contextStorage.run(turn, () => runBrowserAgentInContext(event, input))
+      return await contextStorage.run(turn, () =>
+        runBrowserAgentInContext(event, beside ? { ...input, command: "openTab" } : input),
+      )
     } finally {
       automation.end(Date.now())
       gone?.removeEventListener("abort", taken)
