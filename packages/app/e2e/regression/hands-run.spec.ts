@@ -1,5 +1,5 @@
 import { signatureAttached } from "../signature/flag"
-import { workLine } from "../utils/app"
+import { workLine, signature } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
@@ -216,11 +216,19 @@ test("Watch opens the run live from the screenshot or the button", async ({ page
     await open.click()
     await expect(dialog).toBeVisible()
     await expect(dialog.locator('[data-computer-card="holder"]')).toContainText("Working")
-    const run = dialog.locator('[data-component="computer-run"]')
-    await expect(run.locator('[data-slot="computer-run-step-label"]')).toHaveText([
-      "Looked at Numbers",
-      "Clicked “Save” in Numbers",
-    ])
+    const run = dialog
+      .locator('[data-component="computer-run"]')
+      .or(dialog.getByRole("region", { name: "Steps of this run" }))
+    // The new design's window says the app's name once, over the steps; a step has its whole words as its title.
+    const steps = (await signature(page))
+      ? run.getByRole("listitem").locator("[title]")
+      : run.locator('[data-slot="computer-run-step-label"]')
+    const expected = ["Looked at Numbers", "Clicked “Save” in Numbers"]
+    await expect(steps).toHaveCount(expected.length)
+    for (const [index, label] of expected.entries()) {
+      if (await signature(page)) await expect(steps.nth(index)).toHaveAttribute("title", label)
+      if (!(await signature(page))) await expect(steps.nth(index)).toHaveText(label)
+    }
     await page.keyboard.press("Escape")
     await expect(dialog).toHaveCount(0)
   }

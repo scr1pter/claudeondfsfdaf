@@ -20,8 +20,16 @@ const trimDiff = (diff: string) => diff.replace(/\n+$/, "")
 const folders: string[] = []
 afterAll(() => Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true }))))
 
+// Windows keeps no executable mode on disk, so there Git takes a file's mode from its index, as in a person's repository.
+const MODES_ON_DISK = process.platform !== "win32"
+
 async function git(cwd: string, args: string[], input?: string) {
-  const settings = ["core.quotePath=false", "core.autocrlf=false", "core.fileMode=true", "commit.gpgSign=false"]
+  const settings = [
+    "core.quotePath=false",
+    "core.autocrlf=false",
+    `core.fileMode=${MODES_ON_DISK}`,
+    "commit.gpgSign=false",
+  ]
   const child = Bun.spawn(
     ["git", ...settings.flatMap((item) => ["-c", item]), "-c", "user.name=t", "-c", "user.email=t", ...args],
     { cwd, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe" },
@@ -140,6 +148,7 @@ describe("whole files", () => {
         })(folder)
         await chmod(at("run.sh"), 0o755)
         await chmod(at("both.sh"), 0o755)
+        if (!MODES_ON_DISK) await git(folder, ["update-index", "--chmod=+x", "run.sh", "both.sh"])
       },
     )
     const facts = Object.fromEntries(

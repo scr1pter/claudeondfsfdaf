@@ -1192,10 +1192,15 @@ test("a project that closes a provider never offers it, not for one frame, and a
   expect(sent.created).toEqual([])
   await expect(editor(page)).toHaveText("Rename the sync helpers")
   await expect(page.locator('[data-vxs-part="new-dock"] [aria-busy="true"]')).toBeVisible()
+  // Corrected while it waits: Send is free again, and only the corrected words go out.
+  await page.keyboard.type(" today")
+  await expect(page.locator('[data-vxs-part="new-dock"] [aria-busy="true"]')).toHaveCount(0)
+  await page.keyboard.press("Enter")
 
   held.resolve()
   await expect.poll(() => sent.prompts.length).toBe(1)
   expect(JSON.parse(sent.prompts[0]!.body)).toMatchObject({ model: { providerID: "anthropic", modelID: "own" } })
+  expect(sent.prompts[0]!.body).toContain("Rename the sync helpers today")
   expect(sent.created).toHaveLength(1)
   expect(await page.evaluate(() => (window as unknown as { closedSeen: string[] }).closedSeen)).toEqual([])
 })
@@ -1241,4 +1246,113 @@ test("switching the agent while the models load keeps the session's saved model"
     .toBe(true)
   held.resolve()
   await expect(page.locator('[data-chip="model"]').filter({ visible: true }).first()).toContainText("Codium Auto")
+})
+
+for (const on of [true, false]) {
+  test(`${on ? "flag on" : "flag off"}: a project whose models could not be read says so, and keeps the saved model`, async ({
+    page,
+  }) => {
+    const state = { broken: true }
+    await page.setViewportSize({ width: 1360, height: 860 })
+    const setup = base()
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await page.route(/\/provider(?:\?|$)/, async (route) => {
+      const own = new URL(route.request().url()).searchParams.get("directory") === setup.directory
+      if (!own || !state.broken) return route.fallback()
+      return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, body: "{}" })
+    })
+    await page.route(/\/agent(?:\?|$)/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify([
+          { name: "build", mode: "primary" },
+          { name: "review", mode: "primary" },
+        ]),
+      }),
+    )
+    const recent = [{ providerID: "vector", modelID: "maker/coder:free" }]
+    await seedSignature(page, {
+      on,
+      settings: { general: { showCustomAgents: true } },
+      storage: { ...setup.storage, "vector.global.dat:model": JSON.stringify({ user: [], recent, variant: {} }) },
+    })
+    await page.goto(setup.paths.session!)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const model = page
+      .locator(on ? '[data-chip="model"]' : '[data-action="prompt-model"]')
+      .filter({ visible: true })
+      .first()
+    await expect(model).toBeVisible({ timeout: 20_000 })
+    await page.locator('[data-component="prompt-input"]').filter({ visible: true }).first().click()
+    await page.keyboard.press("ControlOrMeta+.")
+    await expect
+      .poll(() => page.evaluate(() => Object.values(localStorage).some((value) => value.includes('"agent":"review"'))))
+      .toBe(true)
+    // Opening the list reads it again. That must not take the list, and what it says, away.
+    await model.click()
+    const said = page.getByText("Vector could not read this repository’s models.")
+    await expect(said).toBeVisible({ timeout: 20_000 })
+    await page.waitForTimeout(1000)
+    await expect(said).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(said).toHaveCount(0)
+    state.broken = false
+    await model.click()
+    await expect(model).toContainText("Codium Auto")
+  })
+}
+
+test("a message waiting for its models is sent once after switching session and back", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  const prompts: string[] = []
+  await page.setViewportSize({ width: 1360, height: 860 })
+  const setup = base()
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(/\/provider(?:\?|$)/, async (route) => {
+    if (new URL(route.request().url()).searchParams.get("directory") === setup.directory) await held.promise
+    return route.fallback()
+  })
+  await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) => {
+    prompts.push(`${new URL(route.request().url()).pathname} ${route.request().postData()}`)
+    return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
+  })
+  await seedSignature(page, { storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+  const row = (title: string) => page.locator("[data-vxs-sidebar]").getByText(title, { exact: true }).first()
+  await box.click()
+  await page.keyboard.type("Say it once")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByText(/^Show \d+ more$/)
+    .first()
+    .click()
+  await row("Shorten Windows installer progress copy").click()
+  await expect(page).toHaveURL(/ses_installer/)
+  await expect(box).toHaveText("")
+  await box.click()
+  await page.keyboard.type("And this once")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await row("Warn on review model evidence").click()
+  await expect(page).toHaveURL(/ses_warn/)
+  await expect(box).toHaveText("Say it once")
+  await box.click()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  expect(prompts).toEqual([])
+  held.resolve()
+  await expect.poll(() => prompts.length).toBeGreaterThan(0)
+  await page.waitForTimeout(1500)
+  // The message of the session that was left stays in its box.
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain("/session/ses_warn/")
+  expect(prompts[0]).toContain("Say it once")
+  await row("Shorten Windows installer progress copy").click()
+  await expect(box).toHaveText("And this once")
 })

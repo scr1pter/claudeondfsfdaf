@@ -260,3 +260,13 @@ test("flag on: Open diff leaves the focus to someone who types before the change
   await expect(chip(page, "ai-review.ts")).toBeVisible()
   await expect(message).toBeFocused()
 })
+
+test("flag on: Open diff on a file of the turn opens that file", async ({ page }) => {
+  await open(page, { on: true })
+  await page
+    .getByRole("button", { name: /^Open diff for .*ai-review\.ts$/ })
+    .first()
+    .click()
+  // The reader, not the list with every file closed.
+  await expect(page.locator("[data-line]", { hasText: "const verified = ctx.verify.get(raw.id)" })).toBeVisible()
+})

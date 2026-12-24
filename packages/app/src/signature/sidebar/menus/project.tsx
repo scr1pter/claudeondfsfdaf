@@ -72,6 +72,16 @@ export function ProjectActions(props: {
     )
   }
 
+  // The repository's own server, whichever one the address names.
+  const marks = () => {
+    const conn = server.current
+    return conn && notification.ensureServerState(ServerConnection.key(conn)).project
+  }
+  const unseen = () =>
+    [props.project.worktree, ...(props.project.sandboxes ?? [])].filter(
+      (directory) => (marks()?.unseenCount(directory) ?? 0) > 0,
+    )
+
   // The trust status is read when the menu opens, so a closed menu costs nothing.
   const target = createMemo(() => {
     const conn = server.current
@@ -90,16 +100,6 @@ export function ProjectActions(props: {
         .then((result) => projectTrustStatus(result.data))
         .catch(() => undefined),
   )
-
-  // The repository's own server, whichever one the address names.
-  const marks = () => {
-    const conn = server.current
-    return conn && notification.ensureServerState(ServerConnection.key(conn)).project
-  }
-  const unread = () =>
-    [props.project.worktree, ...(props.project.sandboxes ?? [])].filter(
-      (directory) => (marks()?.unseenCount(directory) ?? 0) > 0,
-    )
 
   return (
     <>
@@ -161,8 +161,8 @@ export function ProjectActions(props: {
             )}
           </Show>
           <VxsMenuItem
-            disabled={unread().length === 0}
-            onSelect={() => unread().forEach((directory) => marks()?.markViewed(directory))}
+            disabled={!unseen().length}
+            onSelect={() => unseen().forEach((directory) => marks()?.markViewed(directory))}
           >
             {ctx.t("vxs.tree.project.clear")}
           </VxsMenuItem>

@@ -665,7 +665,8 @@ html[data-shell="signature"] .vxs-rv-selective-head > [role="status"] {
   font-variant-numeric: tabular-nums;
 }
 
-html[data-shell="signature"] [data-vxs-review] .vxs-rv-merge-approved {
+/* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-review][data-vxs-review] .vxs-rv-merge-approved {
   border-radius: 7px;
 }
 

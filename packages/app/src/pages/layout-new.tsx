@@ -28,7 +28,7 @@ import {
   runningAgentCount,
   UpdateActionContext,
 } from "@/components/updater-action"
-import { pathKey } from "@/utils/path-key"
+import { pathKey, sameFolder } from "@/utils/path-key"
 import { listSwarmWorkers } from "@/utils/swarm-workers"
 import { samePolledRecords, sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 import { Persist, persisted } from "@/utils/persist"
@@ -57,6 +57,7 @@ import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { useProviders } from "@/hooks/use-providers"
+import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
 import { useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { DialogSelectMcp } from "@/components/dialog-select-mcp"
@@ -269,6 +270,12 @@ export type ParallelWorkspaceRecord = {
   provider: string
   model: string
   sourcePath: string
+  /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
+  openedPath?: string
+  /** The branch checked out when the workspace was made. Its pull request goes into it. */
+  sourceBranch?: string
+  /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
+  targetBranch?: string
   parentSessionId?: string
   isolatedPath: string
   isolation: "git-worktree" | "copy"
@@ -343,13 +350,19 @@ type ParallelWorkspaceApi = {
   // Optional: a desktop build from before the model picker has no such channel.
   setRuntimeModel?: (id: string, model?: string) => Promise<ParallelWorkspaceRecord>
   stop: (id: string) => Promise<ParallelWorkspaceRecord>
-  merge: (id: string, force?: boolean, commit?: { message: string }) => Promise<ParallelWorkspaceRecord>
+  merge: (
+    id: string,
+    force?: boolean,
+    commit?: { message: string },
+    expected?: { diff?: string; branch?: string },
+  ) => Promise<ParallelWorkspaceRecord>
   mainDiff: (sourcePath: string) => Promise<string>
-  pullRequest: (id: string) => Promise<ParallelWorkspaceRecord>
+  pullRequest: (id: string, expected?: { diff?: string }) => Promise<ParallelWorkspaceRecord>
   mergeSelection: (
     id: string,
     selection: { hunkIds?: string[]; files?: string[] },
     force?: boolean,
+    expected?: { diff?: string; branch?: string },
   ) => Promise<ParallelWorkspaceRecord>
   discard: (id: string) => Promise<ParallelWorkspaceRecord>
   remove: (id: string) => Promise<ParallelWorkspaceRecord[]>
@@ -1180,7 +1193,8 @@ export default function NewLayout(props: ParentProps) {
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const returnSessionID = () =>
     onPlace() && !coveredWorkspace()
-      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
+      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) ||
+        undefined
       : undefined
   // The task a place covers. For an agent it is the session the agent works for, also before that session is loaded.
   const coveredSessionID = () =>
@@ -1379,7 +1393,8 @@ export default function NewLayout(props: ParentProps) {
         coveredWorkspace()?.repository ||
         // Over a place the recent project is not the covered task's: none until that one is known.
         (onPlace() && taskOpen() ? (taskRepository() ?? "") : activeProjectPath()),
-      taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
+      taskId:
+        routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
   const activeWorkspaceScope = () => ({
@@ -1666,7 +1681,10 @@ export default function NewLayout(props: ParentProps) {
       "session_status",
       produce((draft) => {
         Object.keys(draft)
-          .filter((id) => !statuses[id] && !newer(id) && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath))
+          .filter(
+            (id) =>
+              !statuses[id] && !newer(id) && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath),
+          )
           .forEach((id) => delete draft[id])
         Object.assign(draft, Object.fromEntries(Object.entries(statuses).filter(([id]) => !newer(id))))
       }),
@@ -1711,11 +1729,12 @@ export default function NewLayout(props: ParentProps) {
     scope: { sourcePath: string; parentSessionId?: string },
   ) => {
     const recordScope = scopeForParallelRecord(record)
+    const folders = [recordScope.projectPath, ...(record.openedPath ? [record.openedPath] : [])]
     if (dashboardAlone()) {
       const repository = taskRepository()
-      return !repository || pathKey(recordScope.projectPath) === pathKey(repository)
+      return !repository || folders.some((folder) => sameFolder(folder, repository))
     }
-    if (scope.sourcePath && pathKey(recordScope.projectPath) !== pathKey(scope.sourcePath)) return false
+    if (scope.sourcePath && !folders.some((folder) => sameFolder(folder, scope.sourcePath))) return false
     return recordScope.taskId === scope.parentSessionId
   }
 
@@ -2884,7 +2903,9 @@ export default function NewLayout(props: ParentProps) {
       const record = parallelRecords().find(
         (record) =>
           record.parentSessionId === detail.parentSessionID &&
-          record.sourcePath === detail.sourcePath &&
+          [record.sourcePath, record.openedPath].some(
+            (folder) => folder && sameFolder(folder, detail.sourcePath ?? ""),
+          ) &&
           (detail.taskID === `workspace:${record.id}` ||
             (record.swarmRunId && detail.taskID === `swarm:${record.swarmRunId}:${record.swarmTaskId}`)),
       )
@@ -2895,7 +2916,7 @@ export default function NewLayout(props: ParentProps) {
       const run = swarmRuns().find(
         (run) =>
           run.parentSessionId === detail.parentSessionID &&
-          run.sourcePath === detail.sourcePath &&
+          sameFolder(run.sourcePath, detail.sourcePath ?? "") &&
           (detail.taskID === `swarm:${run.id}` ||
             run.tasks.some((task) => detail.taskID === `swarm:${run.id}:${task.id}`)),
       )
@@ -3199,7 +3220,7 @@ export default function NewLayout(props: ParentProps) {
     }
     startAgentAction()
     setParallelBusy(true)
-    const updated = await api.pullRequest(record.id).catch((error: unknown) => {
+    const updated = await api.pullRequest(record.id, { diff: record.diff }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       fail(message)
       showToast({ variant: "error", title: "Pull request blocked", description: message })
@@ -3247,7 +3268,7 @@ export default function NewLayout(props: ParentProps) {
       showToast({ title: "Nothing to merge", description: message })
       return
     }
-    const merged = await api.merge(current.id, force, commit).catch((error: unknown) => {
+    const merged = await api.merge(current.id, force, commit, { diff: record.diff }).catch((error: unknown) => {
       const message = error instanceof Error && error.message ? error.message : String(error)
       fail(message)
       showToast({ variant: "error", title: committing ? "Commit blocked" : "Merge blocked", description: message })
@@ -3296,13 +3317,15 @@ export default function NewLayout(props: ParentProps) {
     }
     const count = selection.hunkIds.length + selection.files.length
     if (!count) return
-    const merged = await api.mergeSelection(record.id, selection).catch((error: unknown) => {
-      const message = error instanceof Error && error.message ? error.message : String(error)
-      setParallelError(message)
-      showToast({ variant: "error", title: "Selective merge blocked", description: message })
-      void refreshParallelWorkspace(record.id)
-      return undefined
-    })
+    const merged = await api
+      .mergeSelection(record.id, selection, false, { diff: record.diff })
+      .catch((error: unknown) => {
+        const message = error instanceof Error && error.message ? error.message : String(error)
+        setParallelError(message)
+        showToast({ variant: "error", title: "Selective merge blocked", description: message })
+        void refreshParallelWorkspace(record.id)
+        return undefined
+      })
     if (!merged) return
     setParallelRecords((records) => records.map((item) => (item.id === merged.id ? merged : item)))
     if (merged.error) {
@@ -3796,10 +3819,28 @@ export default function NewLayout(props: ParentProps) {
   // A finished session turn (recorded on
   // session.idle above) still marks it verified end to end, and only changes
   // the wording here.
-  const onboardingProviderConnected = () => parallelModelOptions().length > 0
+  const onboardingProviderConnected = () => {
+    const unsized = (key: { providerID: string; modelID: string }) => {
+      const model = byokProviders.connected().find((item) => item.id === key.providerID)?.models[key.modelID]
+      return !!model && !!hostedServer(byokProviders.hosted(), key) && lacksSize(model)
+    }
+    // The model a new session takes: the last one used that is still connected.
+    const recent = byokModels.recent
+      .list()
+      .find((item) => parallelModelOptions().some((o) => o.providerID === item.providerID && o.modelID === item.modelID))
+    return modelReady(recent, parallelModelOptions(), unsized)
+  }
   const onboardingProviderVerified = () => Boolean(onboardingFlags().providerVerified)
   const onboardingProviderDone = () => onboardingProviderVerified() || onboardingProviderConnected()
-  const onboardingProjectDone = () => Boolean(activeProjectPath())
+  const onboardingProjectDone = () => {
+    const draft = signature() && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
+    if (!draft || draft.type !== "draft") return Boolean(activeProjectPath())
+    // The redesign's first run waits in a draft in the engine's own folder, which nobody opened as a repository.
+    const folder = pathKey(draft.directory)
+    return layout.projects
+      .list()
+      .some((project) => [project.worktree, ...(project.sandboxes ?? [])].some((path) => pathKey(path) === folder))
+  }
   const onboardingSteps = () => [
     {
       id: "provider",
@@ -4007,11 +4048,7 @@ export default function NewLayout(props: ParentProps) {
                   : undefined
             }
             sessionDirectory={
-              options?.sessionDirectory === false
-                ? undefined
-                : onPlace()
-                  ? taskDirectory()
-                  : activeSessionDirectory()
+              options?.sessionDirectory === false ? undefined : onPlace() ? taskDirectory() : activeSessionDirectory()
             }
           />
         ))
@@ -4804,11 +4841,13 @@ export default function NewLayout(props: ParentProps) {
       branch: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
         if (!record) return undefined
-        return serverSDK()
-          .createClient({ directory: record.sourcePath, throwOnError: true })
-          // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
-          .vcs.branches()
-          .then((result) => result.data?.current || undefined)
+        return (
+          serverSDK()
+            .createClient({ directory: record.sourcePath, throwOnError: true })
+            // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
+            .vcs.branches()
+            .then((result) => result.data?.current || undefined)
+        )
       },
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)

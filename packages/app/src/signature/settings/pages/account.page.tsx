@@ -273,6 +273,7 @@ function AccountPage() {
     void refreshCodium()
   })
 
+  let profile: HTMLElement | undefined
   const act = async (action: "start" | "cancel" | "logout") => {
     const vectorAccount = platform.vectorAccount
     if (!vectorAccount || busy()) return
@@ -281,6 +282,9 @@ function AccountPage() {
       .then(setAccount)
       .catch(() => setAccount((value) => ({ ...value, error: ctx.t("vxs.settings.account.error.action") })))
       .finally(() => setBusy(false))
+    // The button that was pressed is gone or was held: the one in its place takes the focus, unless the person has moved on.
+    if (document.activeElement === document.body || profile?.contains(document.activeElement))
+      profile?.querySelector("button")?.focus()
   }
 
   // The desktop's own account token never deletes the account: it is stored on this machine and carries the email to
@@ -359,7 +363,7 @@ function AccountPage() {
   return (
     <SettingsPage title={ctx.t("vxs.settings.page.account")} subtitle={ctx.t("vxs.settings.account.subtitle")}>
       <div data-vxs-account="page" data-component="settings-account">
-        <section data-part="profile" aria-label={ctx.t("vxs.settings.account.profile")}>
+        <section ref={profile} data-part="profile" aria-label={ctx.t("vxs.settings.account.profile")}>
           <Show when={account().authenticated} fallback={<span data-part="avatar" data-empty aria-hidden="true" />}>
             <Show
               when={chip().photo}

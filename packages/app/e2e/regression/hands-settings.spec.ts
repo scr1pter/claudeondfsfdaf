@@ -3,7 +3,7 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { FakeComputerScript } from "../../src/features/computer/fake-platform"
-import { openSettings, settingsAt, settingsRows } from "../utils/app"
+import { handsSection, handsStatus, openSettings, settingsAt, settingsRows, signature } from "../utils/app"
 import { calls, installFakeComputer, type ComputerTestWindow } from "../utils/fake-computer"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -51,11 +51,12 @@ test("Settings search finds the Hands page by its words and leaves keyboard and 
   await search.fill("keyboard")
   await expect(visibleTabs).toHaveText(["Keyboard shortcuts"])
   await search.fill("terminal")
-  await expect(visibleTabs).toHaveText(["General"])
+  // The new design's Agents page names the terminal too.
+  await expect(visibleTabs).toHaveText((await signature(page)) ? ["General", "Agents"] : ["General"])
   await search.fill("hands")
   const settings = await settingsAt(page, Hands.NAME)
   await expect(settings.getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
-  await expect(status(settings)).toHaveText("Ready")
+  await expect(handsStatus(settings)).toHaveText("Ready")
   expect(await calls(page)).toEqual([])
 })
 
@@ -68,11 +69,11 @@ test("Remove and Remove all take apps off the always-allowed list", async ({ pag
       { key: "app:macos:com.apple.mail", name: "Mail", addedAt: Date.UTC(2026, 9, 3) },
     ],
   })
-  const always = settings.locator('[data-section="always"]')
-  const notes = always.locator('[data-key="app:macos:com.apple.notes"]')
+  const always = handsSection(settings, "always")
+  const notes = app(always, "app:macos:com.apple.notes", "Notes")
   await expect(notes).toContainText("From Apple Inc.")
-  await expect(always.locator('[data-key="app:macos:com.acme.ledger"]')).toContainText("Developer team ABCDE12345")
-  await notes.getByRole("button", { name: "Remove", exact: true }).click()
+  await expect(app(always, "app:macos:com.acme.ledger", "Ledger")).toContainText("Developer team ABCDE12345")
+  await notes.getByRole("button", { name: /^Remove( Notes)?$/ }).click()
   await expect(notes).toHaveCount(0)
   expect(await calls(page)).toEqual([{ method: "removeAlways", key: "app:macos:com.apple.notes" }])
   await always.getByRole("button", { name: "Remove all", exact: true }).click()
@@ -102,31 +103,36 @@ test("company-locked controls are disabled with the label, company rules are rea
     },
     locked: ["mode", "keepAwake"],
   })
-  const working = settings.locator('[data-section="working"]')
-  await expect(working.getByRole("radio", { name: "Alongside me" })).toBeDisabled()
-  await expect(working.getByRole("radio", { name: "Take the screen" })).toBeDisabled()
-  await expect(working.getByRole("radio", { name: "Take the screen" })).toBeChecked()
+  const isNew = await signature(page)
+  const working = handsSection(settings, "working")
+  await expect(choice(working, "Alongside me")).toBeDisabled()
+  await expect(choice(working, "Take the screen")).toBeDisabled()
+  await expectChosen(choice(working, "Take the screen"))
   const keepAwake = working.getByRole("switch", { name: "Keep the screen awake while it works" })
   await expect(keepAwake).toBeDisabled()
   await expect(keepAwake).not.toBeChecked()
   await expect(working.getByText("Set by your company", { exact: true })).toHaveCount(2)
   await expect(working.getByRole("switch", { name: "Notify me when it starts and finishes" })).toBeEnabled()
 
-  const company = settings.locator('[data-section="company"]')
-  await expect(company.locator('[data-company="allowed"]')).toContainText("com.apple.calculator")
-  await expect(company.locator('[data-company="denied"]')).toContainText("com.microsoft.excel")
+  const company = handsSection(settings, "company")
+  const rules = (kind: "allowed" | "denied", title: string) =>
+    company.locator(`[data-company="${kind}"]`).or(company.getByRole("list", { name: title, exact: true }))
+  await expect(rules("allowed", "Allowed apps")).toContainText("com.apple.calculator")
+  await expect(rules("denied", "Denied apps")).toContainText("com.microsoft.excel")
   await expect(company).toContainText("Rule for com.example.tool ignored: add its Team ID.")
   await expect(company).toContainText(`${Hands.NAME} still asks before using an app your company allows.`)
   await expect(company.getByRole("button")).toHaveCount(0)
 
-  const retention = settings.locator('[data-row="retention"] [data-component="select-v2"]')
+  const retention = settings
+    .locator('[data-row="retention"] [data-component="select-v2"]')
+    .or(handsSection(settings, "screenshots").locator('[data-vxs-settings="select"]'))
+  const option = (name: string) => page.getByRole(isNew ? "menuitemradio" : "option", { name, exact: true })
   await expect(retention).toHaveText("7 days")
   await retention.click()
-  for (const option of ["Until the task ends", "1 day", "7 days"])
-    await expect(page.getByRole("option", { name: option, exact: true })).toBeVisible()
-  await expect(page.getByRole("option", { name: "30 days", exact: true })).toHaveCount(0)
-  await expect(page.getByRole("option", { name: "Until I delete the conversation", exact: true })).toHaveCount(0)
-  const day = page.getByRole("option", { name: "1 day", exact: true })
+  for (const name of ["Until the task ends", "1 day", "7 days"]) await expect(option(name)).toBeVisible()
+  await expect(option("30 days")).toHaveCount(0)
+  await expect(option("Until I delete the conversation")).toHaveCount(0)
+  const day = option("1 day")
   // The list must sit above the full-screen Settings dialog, not merely be in the accessibility tree.
   expect(
     await day.evaluate((element) => {
@@ -142,13 +148,13 @@ test("a mode or mouse choice main does not keep, or fails to save, leaves the sa
   page,
 }) => {
   const settings = await openFixture(page, enabled)
-  const working = settings.locator('[data-section="working"]')
-  const alongside = working.getByRole("radio", { name: "Alongside me" })
-  const screen = working.getByRole("radio", { name: "Take the screen" })
-  const ask = working.getByRole("radio", { name: "Ask me first" })
-  const take = working.getByRole("radio", { name: "Just take it" })
-  await expect(screen).toBeChecked()
-  await expect(ask).toBeChecked()
+  const working = handsSection(settings, "working")
+  const alongside = choice(working, "Alongside me")
+  const screen = choice(working, "Take the screen")
+  const ask = choice(working, "Ask me first")
+  const take = choice(working, "Just take it")
+  await expectChosen(screen)
+  await expectChosen(ask)
 
   // Main keeps Take the screen where the helper cannot work in the background (D6b.5).
   await page.evaluate(() => {
@@ -157,8 +163,8 @@ test("a mode or mouse choice main does not keep, or fails to save, leaves the sa
     control.setPrefs = () => control.prefs()
   })
   await alongside.click()
-  await expect(screen).toBeChecked()
-  await expect(alongside).not.toBeChecked()
+  await expectChosen(screen)
+  await expectChosen(alongside, false)
 
   // A rejected save publishes no settings; the clicked radio must still give way to the saved one.
   await page.evaluate(() => {
@@ -168,19 +174,21 @@ test("a mode or mouse choice main does not keep, or fails to save, leaves the sa
   })
   await take.click()
   await expect(settings.getByRole("alert")).toHaveText(`Could not save ${Hands.NAME} settings. Try again.`)
-  await expect(ask).toBeChecked()
-  await expect(take).not.toBeChecked()
+  await expectChosen(ask)
+  await expectChosen(take, false)
   await alongside.click()
-  await expect(screen).toBeChecked()
-  await expect(alongside).not.toBeChecked()
+  await expectChosen(screen)
+  await expectChosen(alongside, false)
 })
 
 test("Delete all screenshots asks first; Cancel deletes nothing and Delete deletes once", async ({ page }) => {
   const settings = await openFixture(page, { ...enabled, removedScreenshots: 4 })
-  const screenshots = settings.locator('[data-section="screenshots"]')
-  const confirm = screenshots.getByRole("group", { name: "Delete all screenshots?" })
+  const screenshots = handsSection(settings, "screenshots")
+  const confirm = screenshots.getByRole((await signature(page)) ? "alertdialog" : "group", {
+    name: "Delete all screenshots?",
+  })
   await screenshots.getByRole("button", { name: "Delete all screenshots", exact: true }).click()
-  await expect(confirm).toContainText("This can't be undone.")
+  await expect(confirm).toContainText(/This can['’]t be undone\./)
   await confirm.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(confirm).toHaveCount(0)
   expect(await calls(page)).toEqual([])
@@ -213,7 +221,7 @@ test("blocked apps: built-in groups are fixed, defaults can be allowed, and your
       { key: "app:macos:com.example.textexpander", name: "TextExpander", running: false },
     ],
   })
-  const blocked = settings.locator('[data-section="blocked"]')
+  const blocked = handsSection(settings, "blocked")
   const builtin = blocked.locator('[data-blocked="builtin"]')
   for (const group of [
     "Terminals and script tools",
@@ -225,10 +233,15 @@ test("blocked apps: built-in groups are fixed, defaults can be allowed, and your
     await expect(builtin).toContainText(group)
   await expect(builtin.getByRole("button")).toHaveCount(0)
 
-  const trading = blocked.locator('[data-blocked="default"] [data-group="finance"]')
+  const defaults = blocked.locator('[data-blocked="default"]')
+  const trading = defaults
+    .locator('[data-group="finance"]')
+    .or(
+      defaults.getByRole("listitem").filter({ hasText: "Trading and crypto apps" }).and(page.locator("[data-height]")),
+    )
   await expect(trading).toContainText("Trading and crypto apps")
-  await trading.getByRole("button", { name: "Allow", exact: true }).click()
-  await expect(trading.getByRole("button", { name: "Block", exact: true })).toBeVisible()
+  await trading.getByRole("button", { name: /^Allow( Trading and crypto apps)?$/ }).click()
+  await expect(trading.getByRole("button", { name: /^Block( Trading and crypto apps)?$/ })).toBeVisible()
   expect(await calls(page)).toEqual([
     { method: "setPrefs", prefs: { unblocked: ["builtin:tradingview", "builtin:binance"] } },
   ])
@@ -241,14 +254,14 @@ test("blocked apps: built-in groups are fixed, defaults can be allowed, and your
   await expect(results.getByText("Terminal", { exact: true })).toHaveCount(0)
   await expect(results.getByText("TextExpander", { exact: true })).toHaveCount(0)
   await results.getByRole("button", { name: "Block TextEdit", exact: true }).click()
-  await expect(yours.locator('[data-key="app:macos:com.apple.textedit"]')).toContainText("TextEdit")
+  await expect(app(yours, "app:macos:com.apple.textedit", "TextEdit")).toContainText("TextEdit")
   expect((await calls(page)).at(-1)).toEqual({
     method: "block",
     app: { key: "app:macos:com.apple.textedit", name: "TextEdit" },
   })
 
-  const textExpander = yours.locator('[data-key="app:macos:com.example.textexpander"]')
-  await textExpander.getByRole("button", { name: "Unblock", exact: true }).click()
+  const textExpander = app(yours, "app:macos:com.example.textexpander", "TextExpander")
+  await textExpander.getByRole("button", { name: /^Unblock( TextExpander)?$/ }).click()
   await expect(textExpander).toHaveCount(0)
   expect((await calls(page)).at(-1)).toEqual({ method: "unblock", key: "app:macos:com.example.textexpander" })
 })
@@ -257,24 +270,28 @@ test("turning Use on opens onboarding in place of Settings without enabling; tur
   page,
 }) => {
   const settings = await openFixture(page, { permissions: granted })
-  await expect(status(settings)).toHaveText("Off")
+  await expect(handsStatus(settings)).toHaveText("Off")
   const use = settings.getByRole("switch", { name: `Use ${Hands.NAME}` })
   await expect(use).toBeEnabled()
   await use.click({ force: true })
   await expect(page.locator('[data-component="computer-onboarding"]')).toBeVisible()
-  // Onboarding replaces the Settings dialog (D6b.4); only its Finish turns Hands on.
-  await expect(settings).toHaveCount(0)
+  // Onboarding replaces the Settings dialog (D6b.4); only its Finish turns Hands on. The new design's Settings is a
+  // page, not a dialog: it stays under onboarding, and its switch stays off.
+  await expect(page.locator(".settings-v2-workspace")).toHaveCount(0)
+  const under = settings.getByRole("switch", { name: `Use ${Hands.NAME}`, includeHidden: true })
+  if (await signature(page)) await expect(under).not.toBeChecked()
+  if (!(await signature(page))) await expect(settings).toHaveCount(0)
   expect((await calls(page)).filter((call) => call.method === "setPrefs")).toEqual([])
 })
 
 test("turning Use off records enabled false", async ({ page }) => {
   const settings = await openFixture(page, enabled)
-  await expect(status(settings)).toHaveText("Ready")
+  await expect(handsStatus(settings)).toHaveText("Ready")
   const use = settings.getByRole("switch", { name: `Use ${Hands.NAME}` })
   await expect(use).toBeChecked()
   await use.click({ force: true })
   await expect(use).not.toBeChecked()
-  await expect(status(settings)).toHaveText("Off")
+  await expect(handsStatus(settings)).toHaveText("Off")
   expect(await calls(page)).toEqual([{ method: "setPrefs", prefs: { enabled: false } }])
 })
 
@@ -299,7 +316,7 @@ test("the Reduced motion setting reaches the desktop, and only when it changes",
 
 test("Change records a new stop shortcut, Esc cancels, and a bad chord explains itself", async ({ page }) => {
   const settings = await openFixture(page, enabled)
-  const stop = settings.locator('[data-row="stop"]')
+  const stop = stopRow(settings)
   await expect(stop).toContainText("This shortcut stops it any time: ⌘⇧Esc")
   const recorder = stop.getByRole("textbox", { name: "Press the new shortcut, or Esc to cancel." })
 
@@ -327,7 +344,7 @@ test("an Escape stop shortcut is recorded on Windows without closing Settings", 
     state: { backend: "local-windows" },
     permissions: windows,
   })
-  const stop = settings.locator('[data-row="stop"]')
+  const stop = stopRow(settings)
   await expect(stop).toContainText("This shortcut stops it any time: Ctrl+Alt+Shift+K")
   await stop.getByRole("button", { name: "Change", exact: true }).click()
   await expect(stop.getByRole("textbox", { name: "Press the new shortcut, or Esc to cancel." })).toBeFocused()
@@ -339,10 +356,31 @@ test("an Escape stop shortcut is recorded on Windows without closing Settings", 
   ])
   // Windows has no macOS mode or pointer choices.
   await expect(settings.getByRole("radio")).toHaveCount(0)
+  await expect(settings.locator('[data-vxs-settings="segmented"]')).toHaveCount(0)
 })
 
-function status(settings: Locator) {
-  return settings.locator("[data-computer-status]").getByRole("status")
+/** An app's line in a list: today's page marks it with the app's key, the new design's page names it. */
+function app(list: Locator, key: string, name: string) {
+  return list
+    .locator(`[data-key="${key}"]`)
+    .or(list.locator('[data-vxs-settings="card-row"]').filter({ has: list.page().getByText(name, { exact: true }) }))
+}
+
+/** One choice of two: a radio on today's page, a pressed button on the new design's. */
+function choice(section: Locator, name: string) {
+  return section.getByRole("radio", { name }).or(section.getByRole("button", { name, exact: true }))
+}
+
+async function expectChosen(option: Locator, chosen = true) {
+  if (await signature(option.page())) return expect(option).toHaveAttribute("aria-pressed", String(chosen))
+  await expect(option).toBeChecked({ checked: chosen })
+}
+
+/** The stop shortcut's line. */
+function stopRow(settings: Locator) {
+  return settings
+    .locator('[data-row="stop"]')
+    .or(handsSection(settings, "working").locator('[data-vxs-settings="row"]', { hasText: "This shortcut stops it" }))
 }
 
 async function openFixture(page: Page, script: FakeComputerScript, openTab = true) {
@@ -371,6 +409,6 @@ async function openFixture(page: Page, script: FakeComputerScript, openTab = tru
   if (!openTab) return openSettings(page)
   const settings = await openSettings(page, Hands.NAME)
   await expect(settings.getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
-  await expect(status(settings)).toBeVisible()
+  await expect(handsStatus(settings)).toBeVisible()
   return settings
 }

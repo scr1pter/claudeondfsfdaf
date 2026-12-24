@@ -228,7 +228,10 @@ html[data-shell="signature"] [data-component="plan-step"] [data-slot="lead"] > [
   place-items: center;
   color: var(--vxs-text-3);
 }
-html[data-shell="signature"] [data-component="plan-step"] [data-slot="lead"] > [data-slot="mark"]:is([data-look="pending"], :not([data-look])) {
+html[data-shell="signature"]
+  [data-component="plan-step"]
+  [data-slot="lead"]
+  > [data-slot="mark"]:is([data-look="pending"], :not([data-look])) {
   box-sizing: border-box;
   width: 18px;
   height: 18px;
@@ -252,7 +255,9 @@ html[data-shell="signature"] [data-component="plan-step"] [data-slot="title"] {
   font: var(--vxs-type-title);
   overflow-wrap: anywhere;
 }
-html[data-shell="signature"] [data-component="plan-step"]:is([data-look="done"], [data-look="skipped"]) [data-slot="title"] {
+html[data-shell="signature"]
+  [data-component="plan-step"]:is([data-look="done"], [data-look="skipped"])
+  [data-slot="title"] {
   color: var(--vxs-text-2);
 }
 html[data-shell="signature"] [data-component="plan-step"][data-look="running"] [data-slot="title"] {
@@ -341,14 +346,22 @@ html[data-shell="signature"] [data-component="plan-step"] [data-slot="substeps"]
   width: 10px;
   height: 10px;
 }
-html[data-shell="signature"] [data-component="plan-step"] [data-slot="substeps"] [data-look="pending"] > [data-slot="mark"] {
+html[data-shell="signature"]
+  [data-component="plan-step"]
+  [data-slot="substeps"]
+  [data-look="pending"]
+  > [data-slot="mark"] {
   color: var(--vxs-text-3);
 }
 html[data-shell="signature"] [data-component="plan-step"] [data-slot="substeps"] [data-slot="text"] {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-html[data-shell="signature"] [data-component="plan-step"] [data-slot="substeps"] [data-look="done"] > [data-slot="text"] {
+html[data-shell="signature"]
+  [data-component="plan-step"]
+  [data-slot="substeps"]
+  [data-look="done"]
+  > [data-slot="text"] {
   color: var(--vxs-text-3);
   text-decoration: line-through;
 }
@@ -404,7 +417,7 @@ html[data-shell="signature"] [data-component="plan-step"] [data-slot="comment"] 
   gap: 2px;
 }
 /* The step's small buttons are the board's: 12 px text, radius 7. */
-html[data-shell="signature"] [data-component="plan-step"] [data-component="vxs-button"] {
+html[data-shell="signature"] [data-component="plan-step"][data-component] [data-component="vxs-button"] {
   border-radius: 7px;
   font: var(--vxs-type-picker-strong);
 }
@@ -436,11 +449,15 @@ html[data-shell="signature"] [data-component="plan-step"] [data-slot="count"] {
 }
 /* Shown on hover and to the keyboard; always there for a finger. */
 @media (hover: hover) {
-  html[data-shell="signature"] [data-component="plan-step"] :is([data-slot="add-comment"], [data-slot="comment"] > [data-slot="actions"]) {
+  html[data-shell="signature"]
+    [data-component="plan-step"]
+    :is([data-slot="add-comment"], [data-slot="comment"] > [data-slot="actions"]) {
     opacity: 0;
     transition: opacity 120ms;
   }
-  html[data-shell="signature"] [data-component="plan-step"]:is(:hover, :focus-within) :is([data-slot="add-comment"], [data-slot="comment"] > [data-slot="actions"]) {
+  html[data-shell="signature"]
+    [data-component="plan-step"]:is(:hover, :focus-within)
+    :is([data-slot="add-comment"], [data-slot="comment"] > [data-slot="actions"]) {
     opacity: 1;
   }
 }

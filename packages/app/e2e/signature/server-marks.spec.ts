@@ -129,6 +129,27 @@ test("a repository's Clear notifications clears its own server's marks", async (
   expect(await page.evaluate((key) => localStorage.getItem(key), BOX_MARKS)).toContain('"viewed":false')
 })
 
+test("Clear notifications is off for a repository that has none", async ({ page }) => {
+  await open(page)
+  const clear = page.getByRole("menuitem", { name: "Clear notifications" })
+  const more = async (index: number) => {
+    const repository = page.locator('[data-vxs-part="tree-project"]').nth(index)
+    await repository.hover()
+    await repository.locator('[data-vxs-part="tree-actions"] button').last().click()
+    await expect(clear).toBeVisible()
+  }
+  await more(1)
+  await expect(clear).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await expect(clear).toHaveCount(0)
+  await more(0)
+  await expect(clear).toBeEnabled()
+  await clear.click()
+  await expect(clear).toHaveCount(0)
+  await more(0)
+  await expect(clear).toBeDisabled()
+})
+
 test("Mark all read reads this computer's marks, not the other server's", async ({ page }) => {
   await open(page)
   await go(page, box, "ses_box")
