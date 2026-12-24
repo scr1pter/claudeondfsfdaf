@@ -25,16 +25,14 @@ export function useEgressLog(props: {
   const [version, setVersion] = createSignal(0)
   const [notice, setNotice] = createSignal("")
   const [error, setError] = createSignal("")
-  // Zero data retention's view also lists what the log kept from before this Vector started, and asks for a session's
-  // requests by themselves, since they may be older than the latest of every session. Vector Local's lists this run's.
-  const session = createMemo(() => (props.view === "zdr" ? filter().session : undefined))
+  // The view also lists what the log kept from before this Vector started, and asks for a session's requests by themselves,
+  // since they may be older than the latest of every session.
+  const session = createMemo(() => filter().session)
   const [events] = createResource(
     () => ({ version: version(), session: session() }),
     (asked) =>
       client.local.egress
-        .list(props.view === "zdr" ? { kept: true, ...(asked.session ? { session: asked.session } : {}) } : {}, {
-          throwOnError: false,
-        })
+        .list({ kept: true, ...(asked.session ? { session: asked.session } : {}) }, { throwOnError: false })
         .then((result) => ({ data: result.data, status: result.response?.status, error: result.error }))
         .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause })),
   )

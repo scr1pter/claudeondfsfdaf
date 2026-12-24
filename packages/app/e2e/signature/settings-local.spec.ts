@@ -312,6 +312,14 @@ test("the log renews itself without taking the focus, and Escape still closes it
   await expect(root(page)).toBeVisible()
 })
 
+test("after a restart the log still lists what it kept on this computer", async ({ page }) => {
+  await open(page, { restarted: true })
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log.getByRole("row")).toHaveCount(7)
+  await expect(log.getByText("Nothing yet.")).toHaveCount(0)
+})
+
 test("a log that cannot be read is not called empty", async ({ page }) => {
   await open(page, { unread: true })
   await root(page).getByRole("button", { name: "Open", exact: true }).click()
