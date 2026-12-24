@@ -2780,7 +2780,10 @@ describe("tool.shell read-only allowlist", () => {
 describe("tool.shell what always-allow saves", () => {
   type Request = Omit<PermissionV1.Request, "id" | "sessionID" | "tool">
   // What a command asks before it would run, up to the shell's own question.
-  const asks = Effect.fn("ShellToolTest.asks")(function* (command: string, more: Partial<typeof ctx> = {}) {
+  const asks = Effect.fn("ShellToolTest.asks")(function* (
+    command: string,
+    more: Partial<Pick<Tool.Context, "agent" | "manual">> = {},
+  ) {
     const requests: Request[] = []
     const ask = (request: Request) =>
       Effect.sync(() => {

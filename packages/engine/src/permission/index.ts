@@ -95,7 +95,10 @@ export function evaluate(permission: string, pattern: string, ...rulesets: Permi
 // answer may have saved as many, so a name saved as it stands is looked up rather than compared with each. A command
 // line that gives input to one of its commands, or that a changed shell reads (metadata.fed, shell.ts), is answered by
 // none: they were for the command without it.
-function answered(request: Pick<PermissionV1.Request, "permission" | "metadata">, approved: PermissionV1.Ruleset) {
+function answered(
+  request: Pick<PermissionV1.Request, "permission" | "patterns" | "metadata">,
+  approved: PermissionV1.Ruleset,
+) {
   if (request.metadata?.fed) return () => false
   const rules = approved.filter((rule) => Wildcard.match(request.permission, rule.permission))
   const line = request.permission === ShellID.ToolID ? PermissionPolicy.whole(request) : undefined
