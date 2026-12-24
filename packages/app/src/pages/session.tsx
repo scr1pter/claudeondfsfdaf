@@ -1118,7 +1118,8 @@ export default function Page() {
   let promptDock: HTMLDivElement | undefined
   let dockHeight = 0
   let scroller: HTMLDivElement | undefined
-  let content: HTMLDivElement | undefined
+  // The chat may arrive after its page, and each session has its own.
+  const [content, setContent] = createSignal<HTMLDivElement>()
   let revealMessage = (_id: string) => {}
   let scrollToEnd = () => {}
   let scrollMark = 0
@@ -1986,14 +1987,11 @@ export default function Page() {
     scrollMark += 1
   }
 
-  createResizeObserver(
-    () => content,
-    () => {
-      const el = scroller
-      if (el) scheduleScrollState(el)
-      fill()
-    },
-  )
+  createResizeObserver(content, () => {
+    const el = scroller
+    if (el) scheduleScrollState(el)
+    fill()
+  })
 
   let captureHistoryAnchor = () => {}
   let restoreHistoryAnchor = (_done: boolean) => {}
@@ -2634,7 +2632,7 @@ export default function Page() {
                   }
                   centered={centered()}
                   setContentRef={(el) => {
-                    content = el
+                    setContent(el)
                     autoScroll.contentRef(el)
 
                     const root = scroller
