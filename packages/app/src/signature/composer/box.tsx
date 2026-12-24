@@ -42,7 +42,11 @@ export function SignatureComposerBox(props: {
   input: JSX.Element
   attach: { label: string; keys?: string; onPick: () => void }
   /** Dictation can start: the mic shows. */
-  mic?: { onStart: () => void }
+  mic?: {
+    onStart: () => void
+    /** Why it would refuse now. It can still be pressed: that asks the engine again. */
+    off?: string
+  }
   /** Dictation is on: the pill takes the mic's place. */
   dictation?: { onStop: () => void }
   /** The turn is running with helpers live: the menu that chooses what Stop stops. */
@@ -90,7 +94,7 @@ export function SignatureComposerBox(props: {
         </Show>
         <Show when={props.mic}>
           {(mic) => (
-            <VxsTooltip label={language.t("vxs.composer.dictation.start")} placement="top">
+            <VxsTooltip label={mic().off ?? language.t("vxs.composer.dictation.start")} placement="top">
               <VxsIconButton
                 data-action="prompt-mic"
                 label={language.t("vxs.composer.dictation.start")}

@@ -132,8 +132,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
 
     // A free model, or one zero data retention keeps off the engine's list, stays the choice when the list can't resolve
     // it: the transport refuses the free model it no longer offers, and the composer holds Send and says why zero data
-    // retention keeps the other off, instead of moving the conversation to another model.
-    const keptSelection = (model: ModelKey) => isFreeModelRef(model) || withheld(zdr.status(), model)
+    // retention keeps the other off, instead of moving the conversation to another model. Until GET /zdr has answered any
+    // choice the list can't resolve may be such a model, so it stays and no other model stands in for it.
+    const keptSelection = (model: ModelKey) => isFreeModelRef(model) || !zdr.settled() || withheld(zdr.status(), model)
 
     // Saved choices follow a provider rename, so they keep working with their carried-over credential.
     const firstModel = (...items: Array<() => ModelKey | undefined>) => {
@@ -488,6 +489,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       slug: createMemo(() => base64Encode(sdk().directory)),
       model,
       agent,
+      /** Whether the engine has said what zero data retention allows: anything that asks a model waits for it (ask.ts). */
+      zdr: { answer: zdr.answer, confirm: zdr.confirm },
       session: {
         reset() {
           setStore({ draft: undefined, promoting: undefined })

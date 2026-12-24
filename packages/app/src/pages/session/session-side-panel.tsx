@@ -99,6 +99,7 @@ import { Message as SessionMessage } from "@vectordevai/session-ui/message-part"
 import { ResearchSourcesTab } from "@/features/research/sources-tab"
 import { OPEN_SOURCES, researched, type OpenSources } from "@/features/research/research-model"
 import { escapeInPreview } from "@/features/preview-inspect/preview-inspect-model"
+import { askModel } from "@/features/zdr/ask"
 import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 
@@ -2070,31 +2071,36 @@ export function CodespaceWorkbench(props: {
     if (!model) {
       throw new Error("Select a model in Vector before using Codespace AI.")
     }
+    const server = sdk()
 
     // A helper session (see utils/internal-sessions.ts): out of every session list, kept so what it spent stays in
     // usage, and counted towards the open session's cost.
     const parentID = editorSessionID()
-    const session = await sdk().client.session.create({
-      directory: sdk().directory,
-      title: input.title,
-      internal: "codespace.edit",
-      ...(parentID ? { parentID } : {}),
-      agent: activeAgentName(),
-      model: {
-        providerID: model.providerID,
-        id: model.modelID,
-        variant: activeVariant(),
-      },
-      metadata: { source: "vector-codespace", engine: "vector-compatible" },
-    })
+    const agent = activeAgentName()
+    const variant = activeVariant()
+    const session = await askModel(local.zdr, () =>
+      server.client.session.create({
+        directory: server.directory,
+        title: input.title,
+        internal: "codespace.edit",
+        ...(parentID ? { parentID } : {}),
+        agent,
+        model: {
+          providerID: model.providerID,
+          id: model.modelID,
+          variant,
+        },
+        metadata: { source: "vector-codespace", engine: "vector-compatible" },
+      }),
+    )
     const sessionID = session.data?.id
     if (!sessionID) throw new Error("Vector could not create a Codespace AI session.")
-    const result = await sdk().client.session.prompt({
+    const result = await server.client.session.prompt({
       sessionID,
-      directory: sdk().directory,
-      agent: activeAgentName(),
+      directory: server.directory,
+      agent,
       model,
-      variant: activeVariant(),
+      variant,
       executionMode: "normal",
       system: input.system,
       // The editor applies the returned text. No model tool or question can be handled in this hidden session.
@@ -2532,6 +2538,8 @@ export function CodespaceWorkbench(props: {
   const completionCache = new Map<string, string>()
   const completionQueue = createInlineCompletionQueue()
   const AUTOCOMPLETE_SESSION_TURNS = 6
+  // A suggestion that comes later than this is for words that are no longer the last ones.
+  const COMPLETION_CONFIRM_MS = 5_000
 
   const recycleCompletionSession = () => {
     completionSessionId = undefined
@@ -2592,6 +2600,8 @@ export function CodespaceWorkbench(props: {
     const context = boundInlineCompletionContext({ ...input, path: selectedPath() ?? input.path })
     return completionQueue.run(signal, async (active) => {
       if (props.externalAgent || !settings.editor.aiAutocomplete()) return
+      // Nobody asked for this one, so it does not wait: it starts once the engine has said what zero data retention allows.
+      if (local.zdr.answer() !== "known") return
       const model = selectedModelPayload()
       if (!model) return
       const server = sdk()
@@ -2609,6 +2619,7 @@ export function CodespaceWorkbench(props: {
       ].join("\u0000")
       const cached = completionCache.get(cacheKey)
       if (cached) return cached
+      if (!(await local.zdr.confirm(COMPLETION_CONFIRM_MS)) || active.aborted) return
       const sessionID = await completionSessionFor(model, server, parentID)
       if (!sessionID) return
       if (active.aborted) {

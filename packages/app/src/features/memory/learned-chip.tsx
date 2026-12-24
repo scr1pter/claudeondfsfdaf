@@ -5,7 +5,7 @@ import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
-import { ERASE_SESSION, UNDONE, entryText } from "@/components/settings-v2/memory-model"
+import { ERASE_SESSION, SKILL_UNDONE, UNDONE, entryText } from "@/components/settings-v2/memory-model"
 import { held } from "@/utils/resource"
 import { SKILL_ID, chipLabel, learnedFrom, watchLearned } from "./learned"
 import "./learned-chip.css"
@@ -175,7 +175,9 @@ function Actions(props: {
   const waiting = () => props.entry.status === "proposed" || props.entry.status === "quarantined"
   const said = () =>
     props.done === "undone"
-      ? UNDONE
+      ? props.entry.skill
+        ? SKILL_UNDONE
+        : UNDONE
       : props.done === "approved"
         ? "Approved. Vector will use it."
         : props.done === "rejected"

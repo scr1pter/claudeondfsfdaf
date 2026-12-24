@@ -138,7 +138,9 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
 
     const getCommand = Effect.fn("InstanceHttpApi.command")(function* (ctx: { query: typeof CommandQuery.Type }) {
       const session = (yield* RequestOwner.owner) ? ctx.query.sessionID : undefined
-      return yield* command.list().pipe(Effect.provideService(MCP.ForSession, session))
+      return yield* command
+        .list()
+        .pipe(Effect.provideService(MCP.ForSession, session), Effect.provideService(MCP.Running, session))
     })
 
     // Agent options come from config and can carry keys. Every client of the

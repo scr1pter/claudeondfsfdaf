@@ -705,6 +705,53 @@
         ]
       }
     },
+    "/global/zdr": {
+      "get": {
+        "tags": ["global"],
+        "operationId": "global.zdr",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Whether zero data retention is on for this computer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalZdr"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.",
+        "summary": "Get whether zero data retention is on",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.global.zdr({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/global/dispose": {
       "post": {
         "tags": ["global"],
@@ -9609,7 +9656,7 @@
             }
           }
         },
-        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.",
+        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, only that root session and the subagents that work in its folder can use the server; a subagent in an isolated folder of its own cannot. It is never saved or listed, and ends when it is removed for the session or the engine stops.",
         "summary": "Add MCP server",
         "requestBody": {
           "content": {
@@ -42036,6 +42083,16 @@
           }
         },
         "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "GlobalZdr": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["enabled"],
         "additionalProperties": false
       },
       "ConsoleState": {

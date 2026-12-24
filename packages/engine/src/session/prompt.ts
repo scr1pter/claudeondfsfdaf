@@ -652,6 +652,12 @@ const layer = Layer.effect(
     const within = <A, E, R>(sessionID: SessionID, effect: Effect.Effect<A, E, R>) =>
       sessions.get(sessionID).pipe(
         Effect.orDie,
+        // Before anything runs in it: a command's MCP prompt is asked for before its message is saved.
+        Effect.tap((session) =>
+          Effect.map(zdrStarted(session), (started) => {
+            if (started) ReviewRoutes.stick(sessionID)
+          }),
+        ),
         Effect.andThen((session) =>
           session.agent === "workflow"
             ? Effect.die(
@@ -663,7 +669,10 @@ const layer = Layer.effect(
                     restricted
                       ? Effect.provideService(effect, ReviewMcp.Restricted, true)
                       : Effect.flatMap(rootSession(session), (root) =>
-                          Effect.provideService(effect, MCP.ForSession, root.id),
+                          effect.pipe(
+                            Effect.provideService(MCP.ForSession, root.id),
+                            Effect.provideService(MCP.Running, sessionID),
+                          ),
                         ),
                   ),
                 ),
@@ -1937,16 +1946,18 @@ const layer = Layer.effect(
         .pipe(Effect.orDie)
     })
 
-    // Whether zero data retention holds a session: it is on, or the session or one above it has sent under it. A child
-    // made before its parent first sent under it has no mark of its own (Session.create copies the parent's), and the
-    // parent's task tool may resume it with what the parent holds, so the sessions above it are read too.
-    const zdrHeld = (info: Session.Info): Effect.Effect<boolean> =>
+    // Whether a session or one above it has sent under zero data retention. A child made before its parent first sent
+    // under it has no mark of its own (Session.create copies the parent's), and the parent's task tool may resume it with
+    // what the parent holds, so the sessions above it are read too.
+    const zdrStarted = (info: Session.Info): Effect.Effect<boolean> =>
       Effect.gen(function* () {
-        if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata)) return true
+        if (ZdrState.started.has(info.id) || ZdrState.sticky(info.metadata)) return true
         if (!info.parentID) return false
         const parent = yield* sessions.get(info.parentID).pipe(Effect.option)
-        return Option.isSome(parent) && (yield* zdrHeld(parent.value))
+        return Option.isSome(parent) && (yield* zdrStarted(parent.value))
       })
+    // Whether zero data retention holds a session: it is on, or the session or one above it has sent under it.
+    const zdrHeld = (info: Session.Info) => (ReviewRoutes.held() ? Effect.succeed(true) : zdrStarted(info))
 
     const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (
       input: PromptInput,

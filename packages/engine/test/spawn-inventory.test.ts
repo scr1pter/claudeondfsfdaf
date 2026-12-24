@@ -144,10 +144,6 @@ const INVENTORY = {
     stance: "fixed-helper",
     why: "Company-policy readers: plutil, ls -lde, reg.exe and powershell.exe at absolute paths (PLUTIL, LS, REG, POWERSHELL) with minimal environments.",
   },
-  "packages/engine/src/tool/shell/sandbox.ts": {
-    stance: "fixed-helper",
-    why: "probe(): asks the sandbox's own bubblewrap whether it starts here, with fixed arguments that run /bin/sh -c : in it, a PATH-only environment and ten seconds; the binary is root's own, never one in a folder a command may write (bubblewrap()).",
-  },
   "packages/core/src/local-mode/hardware.ts": {
     stance: "fixed-helper",
     why: "Vector Local's hardware read (run()): vm_stat or nvidia-smi with fixed arguments, found with which outside the repository, with the untrusted-child environment.",

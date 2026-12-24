@@ -84,6 +84,7 @@ const {
 } = await import("./parallel-workspaces")
 const { externalAgentOffInZdr } = await import("./external-agents")
 const { setDesktopWorkBlocker } = await import("./keep-awake")
+const { runsInProgress } = await import("./background-mode")
 const { addTeamMember, createAgentTeam, pendingTeamMessages, postTeamMessage } = await import("./agent-teams")
 const { readFailureMemory } = await import("./failure-memory")
 
@@ -251,7 +252,7 @@ describe("sending a follow-up to an external workspace", () => {
     expect(read).toEqual([false, true, "unread"])
     // An answer that says nothing about it is no answer.
     await expect(engineZeroDataRetention(live)).rejects.toThrow("did not report")
-    expect(asked).toEqual(answers.map(() => `GET /zdr Basic ${Buffer.from("vector:secret").toString("base64")}`))
+    expect(asked).toEqual(answers.map(() => `GET /global/zdr Basic ${Buffer.from("vector:secret").toString("base64")}`))
   })
 
   test("a refused start leaves the workspace failed with the reason, and the agent is not started again", async () => {
@@ -671,9 +672,12 @@ describe("sending a follow-up to an external workspace", () => {
     await runParallelWorkspace(created.id, engine, undefined, dependencies)
     await running.promise
     expect(held.size).toBe(1)
+    // Background mode counts it too, so closing the last window does not end it.
+    expect(runsInProgress()).toBe(true)
     cli.resolve()
     await settle(created.id)
     expect(held.size).toBe(0)
+    while (runsInProgress()) await Bun.sleep(5)
     setDesktopWorkBlocker(undefined)
   })
 

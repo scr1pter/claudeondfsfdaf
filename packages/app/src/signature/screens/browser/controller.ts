@@ -23,6 +23,7 @@ import {
   type BrowserAutomationRun,
 } from "@/features/browser-agent/types"
 import { setOnboardingFlag } from "@/features/onboarding/onboarding-progress"
+import { askEngine } from "@/features/zdr/ask"
 import {
   openPanels,
   PREVIEW_PROBE_PORTS,
@@ -439,16 +440,19 @@ export function createBrowserController(input: {
     setGiving(true)
     const question = handoff()
     const user = turn().user
+    const client = sdk().client
     const answer = question
-      ? sdk().client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
+      ? client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
       : sessionID && user
-        ? sdk().client.session.promptAsync({
-            sessionID,
-            agent: user.agent,
-            model: { providerID: user.model.providerID, modelID: user.model.modelID },
-            ...(user.model.variant ? { variant: user.model.variant } : {}),
-            parts: [{ type: "text", text: t("vxs.browser.giveBack.message") }],
-          })
+        ? askEngine(client, () =>
+            client.session.promptAsync({
+              sessionID,
+              agent: user.agent,
+              model: { providerID: user.model.providerID, modelID: user.model.modelID },
+              ...(user.model.variant ? { variant: user.model.variant } : {}),
+              parts: [{ type: "text", text: t("vxs.browser.giveBack.message") }],
+            }),
+          )
         : undefined
     await answer?.then(
       (result) => {

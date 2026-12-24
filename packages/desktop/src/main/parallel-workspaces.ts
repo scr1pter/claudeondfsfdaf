@@ -67,6 +67,7 @@ import { markTeamMessagesDelivered, pendingTeamMessages, postTeamMessage, teamFo
 import { formatDelivery, formatHandoff, type TeamMessage } from "./agent-team-model"
 import { priorFor, recordValidationRun } from "./failure-memory"
 import { formatValidationForRepair, validateWorkspace, type WorkspaceValidationReport } from "./workspace-guardrails"
+import { countRun } from "./background-mode"
 import { whileDesktopWorks } from "./keep-awake"
 import { parseUnifiedDiff, selectUnifiedDiff, type UnifiedDiffSelection } from "./unified-diff"
 import { scanChangedSecrets } from "./secret-scanner"
@@ -301,7 +302,7 @@ function drainParallelRunQueue() {
       logs: [`Agent slot opened at ${now()}.`, ...current.logs].slice(0, 120),
     }))
     syncBackgroundTask(started, `Parallel agent started with ${runtimeLabel(started.runtime)}.`)
-    void executeParallelWorkspace(id, run.engine, run.controller)
+    void countRun(executeParallelWorkspace(id, run.engine, run.controller))
   }
 }
 
@@ -522,11 +523,11 @@ async function engineRequest<T>(
 }
 
 /**
- * Whether zero data retention is on, as the engine holds it for this computer (GET /zdr). Rejects when the engine does
+ * Whether zero data retention is on, as the engine holds it for this computer (GET /global/zdr). Rejects when the engine does
  * not say, which keeps the user's own coding agents from starting.
  */
 export async function engineZeroDataRetention(engine: ParallelWorkspaceEngine) {
-  const status = await engineRequest<{ enabled?: unknown } | undefined>(engine, "/zdr", {
+  const status = await engineRequest<{ enabled?: unknown } | undefined>(engine, "/global/zdr", {
     signal: AbortSignal.timeout(20_000),
   })
   if (typeof status?.enabled !== "boolean") throw new Error("Vector's engine did not report zero data retention.")

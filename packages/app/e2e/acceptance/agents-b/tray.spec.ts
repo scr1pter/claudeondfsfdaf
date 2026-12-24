@@ -1,11 +1,13 @@
 import { signature } from "../../utils/app"
-import { expect, lastUserText, newProject, openProject } from "../helpers"
+import { expect, lastUserText, newProject, newSession, openProject, sendPrompt, waitForReply } from "../helpers"
 import {
   bridgeDesktop,
   desktopTest as test,
   nextAt,
   openAutomations,
+  openSessionID,
   SCHEDULER,
+  sessionMessages,
   shareScriptedProvider,
   token,
 } from "./support"
@@ -172,4 +174,73 @@ test("Background mode Never quits with the last window when nothing is running, 
     reason: "Background mode is off",
     quitCalls: 1,
   })
+})
+
+test("closing the last window during an agent's turn keeps Vector running until the turn ends, then it quits", async ({
+  page,
+  model,
+  desktop,
+}) => {
+  const project = await newProject("tray-turn")
+  const stand = await desktop.start()
+  await model.queue({ text: "Finished after the window closed.", hold: 8_000 })
+  await openProject(page, project)
+  await newSession(page)
+  await sendPrompt(page, "Take your time over this one")
+  const session = await openSessionID(page)
+  await expect.poll(async () => (await stand.call<Tray>("/tray")).tooltip).toBe("Vector — An agent is working")
+
+  // Never means Vector does not idle in the background; the turn is not idling, and no scheduled task holds Vector.
+  await stand.call("/background/preference", { value: "never" })
+  expect(await stand.call<Closing>("/app/window-all-closed")).toMatchObject({
+    keepAlive: true,
+    reason: "An agent is working",
+    quitCalls: 0,
+  })
+  await waitForReply(page, "Finished after the window closed.")
+  expect(JSON.stringify(await sessionMessages(session))).toContain("Finished after the window closed.")
+  await expect.poll(async () => (await stand.call<{ quitCalls: number }>("/app")).quitCalls).toBe(1)
+})
+
+test("a scheduled task that ends with no window open leaves Vector running for its notification's click", async ({
+  model,
+  desktop,
+}) => {
+  const project = await newProject("tray-notice")
+  const task = token("tray-notice")
+  await model.queue({ match: task, text: "Ran with no window open.", hold: 4_000 })
+  shareScriptedProvider()
+  const stand = await desktop.start()
+  await stand.call("/background/preference", { value: "never" })
+  await stand.call("/scheduled/create", {
+    args: [
+      {
+        title: "Morning lint",
+        prompt: `Lint the repository ${task}`,
+        recurrence: { kind: "daily", time: "09:00" },
+        model: MODEL,
+        directory: project,
+        runAt: nextAt(9).toISOString(),
+      },
+    ],
+  })
+  await stand.call("/tray/click", { label: "Run scheduled task now" })
+  await expect.poll(async () => (await model.hits()).filter((hit) => lastUserText(hit.body).includes(task)).length).toBe(1)
+  expect(await stand.call<Closing>("/app/window-all-closed")).toMatchObject({
+    keepAlive: true,
+    reason: "1 background run in progress",
+    quitCalls: 0,
+  })
+
+  await expect
+    .poll(() => stand.call("/tray/notifications"), { timeout: 60_000 })
+    .toEqual([{ title: "Morning lint finished", body: "Open Vector to read the transcript." }])
+  // Without the notification to answer, "Never" would quit now.
+  await expect
+    .poll(async () => (await stand.call<Tray>("/tray")).tooltip)
+    .toBe("Vector — A scheduled task just finished")
+  await stand.call("/tray/notifications/click")
+  expect(await stand.call("/app")).toEqual({ quitCalls: 0, opened: 1 })
+  // The person has seen it: closing the window now quits.
+  expect(await stand.call<Closing>("/app/window-all-closed")).toMatchObject({ keepAlive: false, quitCalls: 1 })
 })

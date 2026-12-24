@@ -5,12 +5,19 @@ const STORE_KEY = "preference"
 // behaviour the product promises without leaving an idle process behind.
 export type BackgroundModePreference = "auto" | "always" | "never"
 
+const LOOK_EVERY_MS = 10_000
+
 const PREFERENCES: BackgroundModePreference[] = ["auto", "always", "never"]
 
 export type BackgroundWorkState = {
   armedTasks: number
   inFlightRuns: number
   everywhereWaiting?: boolean
+  // Any other agent work under way: a turn in a session, from this computer or a phone, or a run this process holds
+  // (countRun).
+  agentsWorking?: boolean
+  // A scheduled task's "finished" notification is on screen, and its click opens Vector only while Vector runs.
+  noticeShown?: boolean
   // Epoch milliseconds of the soonest armed task; absent when nothing is armed.
   nextRunAt?: number
 }
@@ -32,6 +39,13 @@ export function decideBackgroundMode(input: BackgroundModeInput) {
   // the user cannot recover. Quit Vector completely remains the way out.
   if (input.inFlightRuns > 0)
     return { keepAlive: true, reason: `${plural(input.inFlightRuns, "background run")} in progress` }
+  if (input.agentsWorking) return { keepAlive: true, reason: "An agent is working" }
+  const idle = decideIdle(input)
+  if (idle.keepAlive || !input.noticeShown) return idle
+  return { keepAlive: true, reason: "A scheduled task just finished" }
+}
+
+function decideIdle(input: BackgroundModeInput) {
   if (input.preference === "never") return { keepAlive: false, reason: "Background mode is off" }
   if (input.armedTasks > 0) {
     return {
@@ -66,6 +80,21 @@ export async function setBackgroundModePreference(preference: BackgroundModePref
   return preference
 }
 
+// Agent work the desktop process runs or drives itself: a workspace's agent, a swarm, a Vector everywhere job. The
+// engine's event stream, which says whether a session is busy, does not cover it from start to end.
+const runs = new Set<symbol>()
+
+/** Counts `run` as work in progress until it ends. */
+export function countRun<T>(run: Promise<T>) {
+  const token = Symbol()
+  runs.add(token)
+  return run.finally(() => runs.delete(token))
+}
+
+export function runsInProgress() {
+  return runs.size > 0
+}
+
 let quitRequested = false
 
 // Without this flag every keep-alive path would cancel the user's own "Quit
@@ -92,6 +121,51 @@ export async function backgroundModeStatus(state: BackgroundWorkState) {
     platform: process.platform,
     quitRequested,
   })
+}
+
+/**
+ * With no window open, decides whether Vector stays running, and decides again once what kept it running ends. Nothing
+ * announces the end of every kind of work, so it looks every `everyMs`; it takes two quiet looks in a row, because a
+ * session is idle for a moment between a turn and the one that follows it.
+ */
+export function watchWithoutWindows(input: {
+  windowless: () => boolean
+  state: () => BackgroundWorkState
+  quit: () => void
+  decided?: (status: Awaited<ReturnType<typeof backgroundModeStatus>>) => void
+  /** Reads the stored preference (tests pass their own). */
+  decide?: typeof backgroundModeStatus
+  everyMs?: number
+}) {
+  const watch = { quiet: 0, timer: undefined as ReturnType<typeof setInterval> | undefined }
+  const stop = () => {
+    clearInterval(watch.timer)
+    watch.timer = undefined
+    watch.quiet = 0
+  }
+  const working = () => {
+    const state = input.state()
+    return state.inFlightRuns > 0 || state.agentsWorking === true || state.noticeShown === true
+  }
+  const look = () => {
+    if (!input.windowless()) return stop()
+    watch.quiet = working() ? 0 : watch.quiet + 1
+    if (watch.quiet > 1) void settle()
+  }
+  const settle = async () => {
+    stop()
+    const kept = working()
+    const status = await (input.decide ?? backgroundModeStatus)(input.state())
+    // A window opened while the preference was read.
+    if (!input.windowless()) return
+    input.decided?.(status)
+    if (!status.keepAlive) return input.quit()
+    if (!kept) return
+    stop()
+    watch.timer = setInterval(look, input.everyMs ?? LOOK_EVERY_MS)
+    watch.timer.unref()
+  }
+  return { settle, stop }
 }
 
 function plural(count: number, noun: string) {

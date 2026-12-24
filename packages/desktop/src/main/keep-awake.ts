@@ -370,6 +370,13 @@ export function startKeepAwake(input: {
     refresh() {
       apply()
     },
+    /**
+     * Whether any session runs, so quitting now would cut it off. One that waits on a prompt counts too: its turn ends
+     * with the engine all the same. So does a read of the drains under way, which says whether a session just started.
+     */
+    working() {
+      return !stopped && (busy.size + drains.size + asking.size > 0 || polling) && Date.now() - heardAt <= silenceMs
+    },
     stop() {
       stopped = true
       clearInterval(watchdog)

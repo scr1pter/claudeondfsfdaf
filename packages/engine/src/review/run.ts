@@ -680,7 +680,7 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
   // Each session with personal cards must use the exact route checked when its grant was issued.
   // Snapshot the policy so a later edit cannot broaden the transport's registration.
   const privatePolicy: ReviewRoutes.Policy | undefined = privateCardIds.length
-    ? { privacy: "zdr", attested: structuredClone(zdr ? route.attested : []) }
+    ? structuredClone<ReviewRoutes.Policy>(zdr ? route : { privacy: "zdr", attested: [] })
     : undefined
   const policyFor = () => (privateCardIds.length && privatePolicy ? privatePolicy : route)
   const chosenModels = [model, ...(triaged ? [triage] : []), ...(judgeModel ? [judgeModel] : [])]

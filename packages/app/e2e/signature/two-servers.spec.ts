@@ -75,7 +75,7 @@ async function open(
       "/config": {},
       "/provider/auth": {},
       "/mcp": {},
-      "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
+      "/experimental/capabilities": { backgroundSubagents: false, zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
       "/provider": { all: [], connected: [], default: {} },
     }

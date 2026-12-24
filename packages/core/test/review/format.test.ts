@@ -833,7 +833,7 @@ describe("notes", () => {
       ["unchecked-request", "Vector cannot yet check this kind of request to its provider."],
       [
         "account-unpinned",
-        "the agreement for its provider names no `project`, so Vector cannot check that requests go to the covered one.",
+        "the agreement for its provider names no `project`, so Vector cannot check that requests go to the covered one. Zero data retention is on for this computer, so add an agreement with its project in Settings › Zero data retention.",
       ],
       ["account-mismatch", "its requests go to a different project or resource from the one its agreement covers."],
       ["web-access-off", "the request asks the provider to search or fetch the web, and web access is off."],

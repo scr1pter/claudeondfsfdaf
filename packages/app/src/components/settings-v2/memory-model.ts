@@ -204,6 +204,8 @@ export const RECENT = 8
 
 /** What the page says once the user undoes something Vector learned. */
 export const UNDONE = "Undone. Vector will not learn it again; restore it from Archived to bring it back."
+/** The same for a learned skill: undoing a new version brings back the one it replaced, which Vector may learn from. */
+export const SKILL_UNDONE = "Undone. The version it replaced is back, or Vector will not draft it."
 
 export function summary(stats: { active: number; review: number; archived: number; digestTokens: number }) {
   return [

@@ -173,6 +173,12 @@ export type PhoneAlertsAPI = {
   send: (alert: { event: PhoneAlertEvent; title: string; route?: "sessions" | "approvals" }) => Promise<NotifyResult>
 }
 
+/** Which of Codium's 80% usage alerts this computer has sent, kept once for every window (main/usage-alerts.ts). */
+export type UsageAlertsAPI = {
+  claim: (key: string) => Promise<boolean>
+  release: (key: string) => Promise<void>
+}
+
 export type { AgentTeam, TeamCollaborationGraph, TeamLink, TeamMessage, TeamTopology } from "../main/agent-team-model"
 export type { LocalMemoryState } from "../main/local-memory"
 export type { DesktopLocalStatus } from "../main/local-mode"
@@ -1019,13 +1025,14 @@ export type ElectronAPI = {
     onChange(callback: () => void): () => void
   }
   phoneAlerts: PhoneAlertsAPI
+  usageAlerts: UsageAlertsAPI
   vault: VaultAPI
   ops: OpsAPI
   hosted: HostedAPI
   askHelpAssistant: (input: {
     messages: { role: "user" | "assistant"; content: string }[]
     context: string
-  }) => Promise<{ reply?: string; error?: string }>
+  }) => Promise<{ reply?: string; error?: string; held?: boolean }>
   agentTeams: AgentTeamsAPI
   convertHeic: (bytes: Uint8Array) => Promise<{ data: Uint8Array; mime: string } | { error: string }>
   runtime: RuntimeAPI

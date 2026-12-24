@@ -33,6 +33,7 @@ import { isRendererStoreName } from "./store-keys"
 import { write } from "./logging"
 import { listReports, reportStatuses, sendBugReport } from "./bug-report"
 import { REMOTE_STARTING, refreshEverywhereJobs, remoteLink, remoteNotify } from "./remote-runtime"
+import { USAGE_ALERTS_STORE, claimUsageAlert, releaseUsageAlert } from "./usage-alerts"
 import { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
 import type { PreviewReport } from "@vectordevai/core/preview-report"
 import { READ_EVERYWHERE_PREFERENCES, updateEverywherePreferences } from "./everywhere-preference-control"
@@ -180,6 +181,7 @@ import {
 } from "./github-clone"
 import { pushWithOauth as pushToGitlab, type GitlabOauthPushInput } from "./gitlab"
 import { usePostingEngine } from "./posting-check"
+import { zdrHold } from "./zdr-hold"
 import {
   cancelDeviceLogin as cancelGitlabLogin,
   completeDeviceLogin as completeGitlabLogin,
@@ -525,6 +527,8 @@ export function registerIpcHandlers(deps: Deps) {
     "phone-alert-send",
     (_event, alert: unknown) => remoteNotify()?.send(alert) ?? { sent: false, reason: "not-paired" as const },
   )
+  handle("usage-alert-claim", (_event, key: unknown) => claimUsageAlert(getStore(USAGE_ALERTS_STORE), key))
+  handle("usage-alert-release", (_event, key: unknown) => releaseUsageAlert(getStore(USAGE_ALERTS_STORE), key))
   // Brain Vault (WP A45). The vault key stays in the main process; the renderer gets status and results, and a new
   // vault's recovery code once, from the backup that created it.
   const vault = () => {
@@ -561,6 +565,7 @@ export function registerIpcHandlers(deps: Deps) {
   // and the live view opens in its own sandboxed window (hosted-window.ts), never in the app's page.
   const hosted = createHostedClient({
     token: () => vectorAccount.token(),
+    held: (session) => zdrHold(deps.awaitInitialization, session),
     openLiveView: (target) => openLiveViewWindow(target, BrowserWindow.getFocusedWindow()),
     openExternal: (url) => shell.openExternal(url),
   })
@@ -579,7 +584,9 @@ export function registerIpcHandlers(deps: Deps) {
   )
   on("hosted-pane-focus", (event, id: unknown) => hostedPane.focus(BrowserWindow.fromWebContents(event.sender), id))
   on("hosted-pane-close", (event, id: unknown) => hostedPane.close(BrowserWindow.fromWebContents(event.sender), id))
-  handle("help-assistant-ask", (_event, input: HelpInput) => askHelpAssistant(input))
+  handle("help-assistant-ask", (_event, input: HelpInput) =>
+    askHelpAssistant(input, () => zdrHold(deps.awaitInitialization)),
+  )
   handle("agent-teams-list", (_event, scope?: { sourcePath?: string; parentSessionId?: string }) =>
     listAgentTeams(scope),
   )

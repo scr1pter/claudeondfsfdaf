@@ -75,6 +75,7 @@ beforeAll(async () => {
   mock.module("@solidjs/router", () => ({ useParams: () => ({}) }))
   mock.module("./platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
   mock.module("./language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => void toasts.push(toast) }))
   mock.module("@/context/server-sdk", () => ({
     useServerSDK: () => () => ({
@@ -93,7 +94,8 @@ beforeAll(async () => {
       child: () => [{ session: [], config: {} }],
       globalConfig: config,
       capabilities: () => engine.capabilities ?? { permissionMode: false },
-      capabilitiesState: () => (engine.read ? "read" : "unread"),
+      capabilitiesState: () => (engine.read ? "answered" : "reading"),
+      capabilitiesUnreached: () => false,
       rereadCapabilities: async () => ({ data: engine.capabilities }),
       session: {
         data: { permission: held },

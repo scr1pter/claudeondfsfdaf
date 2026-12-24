@@ -40,9 +40,9 @@ const owner = { authorization: basic("vector", "owner-secret") }
 const guest = { authorization: basic("guest", "guest-secret") }
 const GLOBAL_FILES = ["config.json", "vector.json", "vector.jsonc"].map((file) => path.join(Global.Path.config, file))
 const originals = GLOBAL_FILES.map((file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined))
-const confirmedBefore = existsSync(ZdrState.confirmedFile())
-  ? readFileSync(ZdrState.confirmedFile(), "utf8")
-  : undefined
+const confirmedBefore = ZdrState.confirmedFiles().map((file) =>
+  existsSync(file) ? readFileSync(file, "utf8") : undefined,
+)
 const today = new Date().toLocaleDateString("en-CA")
 
 let listener: Awaited<ReturnType<typeof Server.listen>>
@@ -100,8 +100,11 @@ afterAll(async () => {
     if (original === undefined) rmSync(file, { force: true })
     else writeFileSync(file, original)
   })
-  if (confirmedBefore === undefined) rmSync(ZdrState.confirmedFile(), { force: true })
-  else writeFileSync(ZdrState.confirmedFile(), confirmedBefore)
+  ZdrState.confirmedFiles().forEach((file, index) => {
+    const before = confirmedBefore[index]
+    if (before === undefined) rmSync(file, { force: true })
+    else writeFileSync(file, before)
+  })
   ZdrState.refresh()
   await shared[Symbol.asyncDispose]()
   expect(ZdrState.current().enabled).toBe(false)
@@ -177,6 +180,7 @@ describe("the zero data retention API", () => {
     expect((await send("GET", "/session", undefined, guest)).status).toBe(200)
     const routes: readonly (readonly [string, string, unknown?])[] = [
       ["GET", "/zdr"],
+      ["GET", "/global/zdr"],
       ["PUT", "/zdr", { enabled: true }],
       ["POST", "/zdr/attestations", { attestations: [ANTHROPIC], confirm: true }],
       ["DELETE", "/zdr/attestations/anthropic"],
@@ -191,6 +195,62 @@ describe("the zero data retention API", () => {
     expect(ZdrState.current()).toEqual({ enabled: false, web: false, attested: [] })
     expect(written()).toBeUndefined()
     expect((await send("GET", "/zdr")).status).toBe(200)
+  })
+
+  test("an invited guest reads whether it is on in the config answers, and none of the agreements", async () => {
+    const agreement = {
+      id: "google-vertex",
+      operator: "Google",
+      project: "acme-private-project",
+      attestedAt: "2026-12-01",
+    }
+    // As the owner records them: for every call, and for reviews alone.
+    expect((await send("PUT", "/zdr", { enabled: true })).status).toBe(200)
+    expect((await send("POST", "/zdr/attestations", { attestations: [agreement], confirm: true })).status).toBe(200)
+    const review = { privacy: "zdr", zdrAttested: [agreement] }
+    expect((await send("PATCH", "/global/config", { review })).status).toBe(200)
+    for (const route of ["/global/config", "/config"]) {
+      const response = await send("GET", route, undefined, guest)
+      expect([route, response.status]).toEqual([route, 200])
+      const text = await response.text()
+      expect(text).not.toContain("acme-private-project")
+      expect(text).not.toContain("google-vertex")
+      expect(JSON.parse(text).zdr).toEqual({ enabled: true, web: false })
+    }
+    const read = await json<{ review: unknown }>(await send("GET", "/global/config", undefined, guest))
+    expect(read.review).toEqual({ privacy: "zdr" })
+    // The owner still reads the whole of them.
+    const own = await json<{ zdr: unknown }>(await send("GET", "/global/config"))
+    expect(own.zdr).toEqual({ enabled: true, web: false, attested: [agreement] })
+  })
+
+  test("a guest is told that it is on while a change that would turn it off waits for the owner", async () => {
+    expect((await send("PUT", "/zdr", { enabled: true })).status).toBe(200)
+    edit({ enabled: false })
+    await AppRuntime.runPromise(Config.use.invalidate())
+    const read = async () => (await json<{ zdr: unknown }>(await send("GET", "/global/config", undefined, guest))).zdr
+    expect(await read()).toEqual({ enabled: true, web: false })
+    expect((await send("PUT", "/zdr", { enabled: false, confirm: true })).status).toBe(200)
+    expect(await read()).toEqual({ enabled: false, web: false })
+  })
+
+  test("GET /global/zdr says whether it is on without loading a project, and says nothing else", async () => {
+    // A project whose config does not load answers no route that reads it.
+    await using broken = await tmpdir({ git: true, trusted: true })
+    writeFileSync(path.join(broken.path, "vector.json"), "{ not json")
+    const read = async (route: string) => {
+      const url = new URL(route, listener.url)
+      url.searchParams.set("directory", broken.path)
+      return fetch(url, { headers: owner, keepalive: false })
+    }
+    expect((await read("/zdr")).ok).toBe(false)
+    expect(await answer(await read("/global/zdr"))).toEqual([200, { enabled: false }])
+    // On as soon as the owner's file says so.
+    edit({ enabled: true })
+    expect(await answer(await read("/global/zdr"))).toEqual([200, { enabled: true }])
+    // A change that would turn it off waits for the owner, so it is still on.
+    edit({ enabled: false })
+    expect(await answer(await read("/global/zdr"))).toEqual([200, { enabled: true }])
   })
 
   test("while it is off, GET says what turning it on would keep, and why each other model is refused", async () => {
@@ -283,6 +343,17 @@ describe("the zero data retention API", () => {
     )
     expect([badCode, bad.name, bad.data.code]).toEqual([400, "ZdrError", "invalid"])
     expect(bad.data.message).toContain('has no "project"')
+    // Nor does one with a region Vector can't check, which would cover nothing without saying so.
+    const [regionCode, region] = await answer<Refusal>(
+      await send("POST", "/zdr/attestations", {
+        attestations: [{ id: "groq", operator: "Groq", region: "eu" }],
+        confirm: true,
+      }),
+    )
+    expect([regionCode, region.data.code]).toEqual([400, "invalid"])
+    expect(region.data.message).toContain(
+      "The agreement with groq names a region, which Vector can check only on OpenRouter",
+    )
     expect(written()?.attested).toEqual([{ ...ANTHROPIC, attestedAt: today }])
 
     const [removed, after] = await answer<Status>(await send("DELETE", "/zdr/attestations/Anthropic"))
@@ -347,6 +418,12 @@ describe("the zero data retention API", () => {
     // As the app's review settings write them.
     expect((await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC] } })).status).toBe(200)
     expect((await status()).legacy).toEqual([ANTHROPIC])
+    // One that covers nothing is not offered, since copying it is refused.
+    const region = { id: "groq", operator: "Groq", region: "eu" }
+    const unpinned = { id: "azure", operator: "Microsoft" }
+    await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC, region, unpinned] } })
+    expect((await status()).legacy).toEqual([ANTHROPIC])
+    await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC] } })
     await send("POST", "/zdr/attestations", { attestations: [ANTHROPIC], confirm: true })
     const body = await status()
     expect([body.legacy, body.review.privacy]).toEqual([[], "standard"])

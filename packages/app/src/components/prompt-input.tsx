@@ -140,7 +140,7 @@ import { OFF_STATE, lacksSize, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
-import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
+import { dictationAvailable, dictationOff, startDictation, type DictationHandle } from "@/services/dictation"
 import { DictationIndicator } from "@/components/dictation-indicator"
 import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
@@ -171,6 +171,8 @@ import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
 import { useServerSDK } from "@/context/server-sdk"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import { ZDR_CONFIRM_MS } from "@/features/zdr/ask"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
 import { ContextSizeNote, DialogContextSize } from "@/features/local/context-size"
@@ -627,6 +629,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
   const micAvailable = createMemo(() => dictationAvailable())
+  const micOff = () => dictationOff(zdr.hold(zdrStarted))
+  // Turned on while the browser listens: nothing more of what is said goes to it.
+  createEffect(() => {
+    if (!micOff()) return
+    dictation?.cancel()
+    dictation = undefined
+  })
 
   // One engine per runtime, chosen by the shared dictation service: desktop
   // always records natively and transcribes on-device with Whisper (Electron's
@@ -642,6 +651,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     dictationStarting = true
     try {
       const handle = await startDictation({
+        hold: () => zdr.holdNow(zdrStarted),
         onState: (state) => {
           if (voiceDisposed) return
           setListening(state === "listening")
@@ -789,6 +799,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // stays under it (its `vector.zdr` metadata) after it is turned off.
   const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: serverSDK })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
+  // The same, for what the app itself would send out: not known until the conversation is loaded.
+  const zdrStarted = () => (props.controls.session.id && !info() ? undefined : zdrSticky())
   // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
   // the saved choice stands in, so the banner names it.
   const selectedKey = () => {
@@ -805,6 +817,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!key && !sync().data.provider_loaded) return undefined
     return refusalOf(zdr.status(), zdrSticky(), key)
   })
+  // The message whose send waits for the engine to say what zero data retention allows: the composer says so until then,
+  // unless the draft changed or became a shell command, which keeps it here, or another conversation is open.
+  const [zdrWaiting, setZdrWaiting] = createSignal<{ message: Prompt; target: ReturnType<typeof prompt.capture> }>()
+  const zdrWaits = () => {
+    if (store.mode === "shell" && !planMode.enabled()) return false
+    const waiting = zdrWaiting()
+    if (!waiting || zdr.answer() !== "reading") return false
+    return waiting.target === prompt.capture() && isPromptEqual(waiting.message, prompt.current())
+  }
   const openZdrSettings = () =>
     openDoor("settings", { rest: "zdr" }, async () => {
       const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
@@ -1457,35 +1478,50 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   /**
    * Zero data retention keeps the words here, and says so. The engine keeps the agent off the cloud computer by the
-   * same rule (ZdrState.webOff), but a job goes to it straight from the app, so what is not known counts as on.
+   * same rule (ZdrState.webOff), but a job goes to it straight from the app, so what is not known counts as on, and
+   * letting the web in lets no words out to it.
    */
   const cloudShut = async (again: () => void, sessionID = props.controls.session.id) => {
     const checking =
-      zdr.known() === "read"
+      zdr.answer() === "known"
         ? undefined
         : showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
     await zdr.ensure(5_000)
-    if (checking !== undefined) toaster.dismiss(checking)
     // Whether this conversation began under it is not known until the conversation itself is read.
-    const session = sessionID ? sync().session.get(sessionID) : undefined
-    // Asked together with the status below, so nothing can change between the two.
-    if (zdr.known() !== "read" || (sessionID && !session)) {
+    const started = () => {
+      if (!sessionID) return false
+      const session = sync().session.get(sessionID)
+      return session && session.metadata?.[ZDR_STICKY_METADATA] !== undefined
+    }
+    // Asked of the engine itself last, which may know of a change the app has not heard of.
+    const hold =
+      zdr.hold(started) ??
+      (await Promise.race([
+        zdr.holdNow(started),
+        new Promise<"unknown">((resolve) => setTimeout(() => resolve("unknown"), 5_000)),
+      ]))
+    if (checking !== undefined) toaster.dismiss(checking)
+    if (!hold) return false
+    if (hold === "unknown")
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
         variant: "error",
         actions: [{ label: language.t("vxs.commands.cloud.again"), onClick: again }],
       })
-      return true
-    }
-    const retention = zdr.status()
-    const sticky = session?.metadata?.[ZDR_STICKY_METADATA] !== undefined
-    if (!(retention?.enabled || sticky) || retention?.web) return false
-    showToast({
-      title: language.t("vxs.commands.cloud.zdr"),
-      variant: "error",
-      actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
-    })
+    if (hold === "started") showToast({ title: language.t("vxs.commands.cloud.zdr.started"), variant: "error" })
+    if (hold === "on")
+      showToast({
+        title: language.t("vxs.commands.cloud.zdr"),
+        variant: "error",
+        actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
+      })
     return true
+  }
+
+  /** Why the button would say no, for its title: a press asks the engine again and says it. */
+  const cloudOff = () => {
+    const hold = zdr.hold(zdrStarted)
+    return hold && ZdrCopy.outside("cloud-computer", hold)
   }
 
   let cloudAsked = false
@@ -2174,6 +2210,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         askSize(model)
         return true
       },
+      zdrGate: {
+        open: () => zdr.answer() === "known",
+        wait: (message) => {
+          if (message) setZdrWaiting({ message, target: prompt.capture() })
+          return zdr.known()
+        },
+        done: () => setZdrWaiting(undefined),
+        now: () => zdr.confirm(ZDR_CONFIRM_MS),
+      },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
         return freeModelTrainingGate({
@@ -2788,7 +2833,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               </>
             }
             mic={
-              micAvailable() && !listening() && !transcribing() ? { onStart: () => void startVoiceInput() } : undefined
+              micAvailable() && !listening() && !transcribing()
+                ? { onStart: () => void startVoiceInput(), off: micOff() }
+                : undefined
             }
             dictation={listening() || transcribing() ? { onStop: () => dictation?.stop() } : undefined}
             stop={
@@ -3175,9 +3222,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <button
                     data-action="prompt-mic"
                     type="button"
-                    class="grid size-9 shrink-0 place-items-center rounded-full text-v2-icon-icon-muted transition hover:bg-white/[0.06] hover:text-v2-text-text-base"
-                    title="Dictate prompt"
+                    class="grid size-9 shrink-0 place-items-center rounded-full text-v2-icon-icon-muted transition hover:bg-white/[0.06] hover:text-v2-text-text-base disabled:opacity-40"
+                    title={micOff() ?? "Dictate prompt"}
                     aria-label="Dictate prompt"
+                    disabled={micOff() !== undefined}
                     onClick={() => void startVoiceInput()}
                   >
                     <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
@@ -3200,6 +3248,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 </Show>
                 <HostedRunButton
                   computer={cloudComputer}
+                  off={cloudOff()}
                   onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))}
                 />
                 <button
@@ -3392,9 +3441,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <button
                       data-action="prompt-mic"
                       type="button"
-                      class="grid size-9 shrink-0 place-items-center rounded-full text-text-muted transition hover:bg-white/[0.06] hover:text-text-strong"
-                      title="Dictate prompt"
+                      class="grid size-9 shrink-0 place-items-center rounded-full text-text-muted transition hover:bg-white/[0.06] hover:text-text-strong disabled:opacity-40"
+                      title={micOff() ?? "Dictate prompt"}
                       aria-label="Dictate prompt"
+                      disabled={micOff() !== undefined}
                       onClick={() => void startVoiceInput()}
                     >
                       <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
@@ -3417,6 +3467,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   </Show>
                   <HostedRunButton
                     computer={cloudComputer}
+                    off={cloudOff()}
                     onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))}
                   />
                   <button
@@ -3624,6 +3675,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </Show>
         </Match>
       </Switch>
+      <Show when={zdrWaits()}>
+        <div data-component="zdr-waiting" class="px-3 pt-2 text-12-regular" role="status">
+          {language.t("prompt.zdr.waiting")}
+        </div>
+      </Show>
       <Show when={zdrHeld()}>
         {(message) => (
           <Show

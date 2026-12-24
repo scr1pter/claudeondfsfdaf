@@ -95,6 +95,10 @@ const api: ElectronAPI = {
   phoneAlerts: {
     send: (alert) => ipcRenderer.invoke("phone-alert-send", alert),
   },
+  usageAlerts: {
+    claim: (key) => ipcRenderer.invoke("usage-alert-claim", key),
+    release: (key) => ipcRenderer.invoke("usage-alert-release", key),
+  },
   everywherePreferences: {
     read: () => ipcRenderer.invoke("everywhere-preferences-read"),
     update: (input) => ipcRenderer.invoke("everywhere-preferences-update", input),

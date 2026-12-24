@@ -622,10 +622,13 @@ test("under zero data retention the computer can be watched, stopped and emptied
   await expect.poll(() => calls(page, "stop")).toHaveLength(1)
 })
 
-test("with the web allowed under zero data retention, control works", async ({ page }) => {
+test("with the web let in under zero data retention, the computer can only be watched too", async ({ page }) => {
   await open(page, {}, { retention: () => ({ enabled: true, web: true }) })
   await button(page, "Take over").click()
-  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+  await watch(page)
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
 })
 
 test("zero data retention switched on in control leaves the screen to watch, and Give back", async ({ page }) => {

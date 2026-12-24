@@ -566,7 +566,11 @@ const ANSWER = { contentType: "application/json", headers: { "access-control-all
 /** An engine with zero data retention, as `state` says it is now; undefined is an engine that fails to say. */
 async function retention(page: Page, state: { enabled?: boolean }) {
   await page.route(/\/experimental\/capabilities(?:\?|$)/, (route) =>
-    route.fulfill({ status: 200, ...ANSWER, body: JSON.stringify({ zeroDataRetention: true }) }),
+    route.fulfill({
+      status: 200,
+      ...ANSWER,
+      body: JSON.stringify({ backgroundSubagents: false, zeroDataRetention: true }),
+    }),
   )
   await page.route(/\/zdr(?:\?|$)/, (route) => {
     if (state.enabled === undefined) return route.fulfill({ status: 500, ...ANSWER, body: "{}" })
@@ -736,7 +740,7 @@ test("with another server open, runs and zero data retention are still this comp
         if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
         const answers: Record<string, unknown> = {
           "/global/health": { healthy: true, version: "2.0.0" },
-          "/experimental/capabilities": {},
+          "/experimental/capabilities": { backgroundSubagents: false },
           "/session": [session],
           "/session/ses_box": session,
           ...Object.fromEntries(

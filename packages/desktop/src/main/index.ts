@@ -76,7 +76,7 @@ import { setupSecureRuntimeSecrets } from "./secure-runtime"
 import { loggedAddress } from "./security-redaction"
 import { forgetRetiredCloudProviders, handleCloudOAuthDeepLinks } from "./cloud-connections"
 import { registerManagedVectorAccount, vectorAccount } from "./vector-account-runtime"
-import { backgroundModeStatus, requestQuit } from "./background-mode"
+import { requestQuit, runsInProgress, watchWithoutWindows } from "./background-mode"
 import {
   onScheduledAgentRunFinished,
   onScheduledAgentsChanged,
@@ -84,7 +84,14 @@ import {
   scheduledAgentWorkState,
   setAllScheduledAgentsPaused,
 } from "./scheduled-agents"
-import { createTray, destroyTray, notifyScheduledRunFinished, updateTray } from "./tray"
+import {
+  createTray,
+  destroyTray,
+  forgetNotices,
+  noticeShown,
+  notifyScheduledRunFinished,
+  updateTray,
+} from "./tray"
 import { startComputer, type ComputerRuntime } from "./computer-startup"
 import { electronComputerDeps } from "./computer-electron"
 import { setComputerService } from "./computer-ipc"
@@ -213,14 +220,26 @@ const main = Effect.gen(function* () {
   logger = initLogging()
   initCrashReporter()
 
+  const wslWork = new Set<ReturnType<typeof startKeepAwake>>()
   const wslServers = createWslServersController(
     import.meta.env.VECTOR_REQUIRED_CLI_VERSION,
     async (distro, input) => {
       logger.log("spawning wsl sidecar", { distro })
-      return spawnWslSidecar(distro, {
+      const sidecar = await spawnWslSidecar(distro, {
         ...input,
         onLine: (line) => logger.log("wsl sidecar", { distro, stream: line.stream, text: line.text }),
       })
+      // Followed only to know whether a turn runs in this distro when the last window closes; it holds off no sleep.
+      const work = startKeepAwake({
+        source: engineEventSource({ ...sidecar, username: sidecar.username ?? "vector" }),
+        blocker: { start: () => 0, stop: () => {} },
+      })
+      wslWork.add(work)
+      sidecar.listener.onExit(() => {
+        work.stop()
+        wslWork.delete(work)
+      })
+      return sidecar
     },
     {
       localEnabled: () => Egress.policy().enabled,
@@ -358,20 +377,30 @@ const main = Effect.gen(function* () {
 
   app.on("will-quit", () => {
     quitting = true
+    withoutWindows.stop()
     destroyTray()
     setAppQuitting()
     void stopSidecars()
   })
 
+  // What background mode decides from. A session's turn counts whoever started it: this computer, a paired phone, a
+  // workspace or a swarm.
+  const workState = () => ({
+    ...scheduledAgentWorkState(),
+    everywhereWaiting: waitingForEverywhereJobs(),
+    agentsWorking: runsInProgress() || [keepAwake, ...wslWork].some((followed) => followed?.working()),
+    noticeShown: noticeShown(),
+  })
   // With no window open, background mode decides whether Vector stays running.
-  const settleWithoutWindows = () =>
-    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then(
-      (status) => {
-        logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
-        void updateTray()
-        if (!status.keepAlive) app.quit()
-      },
-    )
+  const withoutWindows = watchWithoutWindows({
+    windowless: () => getMainWindows().length === 0,
+    state: workState,
+    quit: () => app.quit(),
+    decided: (status) => {
+      logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
+      void updateTray()
+    },
+  })
 
   app.on("window-all-closed", () => {
     logger.warn("all windows closed; waiting for explicit activation")
@@ -382,7 +411,8 @@ const main = Effect.gen(function* () {
       if (process.platform !== "darwin") app.quit()
       return
     }
-    settleWithoutWindows()
+    forgetNotices()
+    void withoutWindows.settle()
   })
 
   app.on("activate", () => {
@@ -751,7 +781,7 @@ const main = Effect.gen(function* () {
   // background-mode keep-alive would leave a process the user can see no window
   // for and has no menu to quit. trayReady gates the keep-alive below on that.
   trayReady = createTray({
-    readState: () => ({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }),
+    readState: workState,
     openVector: () => {
       const win = getMainWindow()
       if (!win) {
@@ -798,7 +828,7 @@ const main = Effect.gen(function* () {
     void updateTray()
     // A run in progress kept Vector running after its last window closed; once it is done, background mode decides
     // again, so "Never" (or "Auto" with nothing else scheduled) quits rather than staying on.
-    if (trayReady && getMainWindows().length === 0) settleWithoutWindows()
+    if (trayReady && getMainWindows().length === 0) void withoutWindows.settle()
   })
 
   const windows = restoreMainWindows()

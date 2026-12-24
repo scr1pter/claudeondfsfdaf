@@ -197,14 +197,17 @@ providerIt.instance(
       setZdr({ enabled: true })
       for (const agent of ["title", "summary", "compaction", "brain.learn"])
         yield* send("loop", "coder", { sessionID: "ses_zdr_log", agent })
-      expect(lines().map((event) => event.agent)).toEqual(["title", "summary", "compaction", "brain.learn"])
-      expect(lines()).toMatchObject(
+      const calls = lines("local-inference")
+      expect(calls.map((event) => event.agent)).toEqual(["title", "summary", "compaction", "brain.learn"])
+      expect(calls).toMatchObject(
         Array.from({ length: 4 }, () => ({
-          source: "local-inference",
           provider: "My server",
           zdr: { decision: "allow", rule: "this-computer" },
         })),
       )
+      // Besides them only the reads that ask the server, before its first call, whether it passes the model on.
+      expect(new Set(lines().map((event) => event.source))).toEqual(new Set(["local-server-check", "local-inference"]))
+      expect(new Set(lines().map((event) => event.origin))).toEqual(new Set([calls[0]!.origin]))
     }),
   options,
 )
