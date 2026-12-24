@@ -277,6 +277,16 @@ for (const on of [true, false]) {
   })
 }
 
+test("flag on: the app's own Back passes over the old addresses", async ({ page }) => {
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+  await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("Port it")
+  const back = page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Back" })
+  await back.click()
+  await expect(page).toHaveURL(/\/session\/ses_warn$/)
+  await expect(page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Forward" })).toBeEnabled()
+})
+
 test("flag on: an address that names no folder says so and goes to the start", async ({ page }) => {
   await open(page, {}, { setup: newSession() })
   await follow(page, "/abcde/session/ses_p8")

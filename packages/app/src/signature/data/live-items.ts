@@ -5,12 +5,14 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { usePermission } from "@/context/permission"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { roots } from "@/pages/layout/helpers"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
+import { sessionHref } from "@/utils/session-route"
 import { orderLive, summarizeLive, type LiveSource } from "./live-order"
 import { signatureSample } from "./sample"
-import { useSessionHref } from "./session-href"
 
 export { LIVE_VISIBLE, compactAge, orderLive, summarizeLive } from "./live-order"
 export type { LiveItem, LiveSource, LiveState } from "./live-order"
@@ -27,7 +29,7 @@ export function useLiveItems() {
   const layout = useLayout()
   const serverSync = useServerSync()
   const permission = usePermission()
-  const sessionHref = useSessionHref()
+  const serverSDK = useServerSDK()
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
@@ -51,6 +53,8 @@ export function useLiveItems() {
 
   const sessions = createMemo(() => {
     const sync = serverSync()
+    // The header of another server's session lists that server's.
+    const server = ServerConnection.key(serverSDK().server)
     return layout.projects.list().flatMap((project) =>
       [project.worktree, ...(project.sandboxes ?? [])].flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
@@ -68,7 +72,7 @@ export function useLiveItems() {
               state: asks ? "needs" : "running",
               created: session.time.created,
               updated: session.time.updated ?? session.time.created,
-              href: sessionHref(session.id),
+              href: sessionHref(server, session.id),
               session: session.id,
             },
           ]

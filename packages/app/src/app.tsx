@@ -936,24 +936,21 @@ function HomeRoute() {
 }
 
 function LegacyTargetSessionRoute() {
+  const global = useGlobal()
   const server = useServer()
   const tabs = useTabs()
   const params = useParams<{ id: string }>()
+  // A stored tab may still name a server that has left the list: the tabs are cleaned up only after they are read.
+  const open = () =>
+    tabs.store
+      .filter((item) => item.type === "session")
+      .filter((item) => resolveRouteServer(global.servers.list(), item.server))
 
   return (
     <AddressDirectory>
       {() => (
         <Show when={tabs.ready()}>
-          <Navigate
-            href={sessionHref(
-              legacySessionServer(
-                tabs.store.filter((item) => item.type === "session"),
-                params.id,
-                server.key,
-              ),
-              params.id,
-            )}
-          />
+          <Navigate href={sessionHref(legacySessionServer(open(), params.id, server.key), params.id)} />
         </Show>
       )}
     </AddressDirectory>
