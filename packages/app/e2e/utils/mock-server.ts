@@ -178,6 +178,21 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
     "/agent": config.agents ?? [{ name: "build", mode: "primary" }],
     "/vcs": { branch: "main", default_branch: "main" },
     "/session": config.sessions,
+    // Zero data retention is off. The app asks this of an engine whose flags it could not read, and sends nothing to one
+    // that does not say.
+    "/zdr": {
+      enabled: false,
+      web: false,
+      attested: [],
+      forced: false,
+      locked: false,
+      held: [],
+      problems: [],
+      unreadable: [],
+      legacy: [],
+      review: { privacy: "standard", attested: [] },
+      models: [],
+    },
   }
   const targetPort = config.serverPort ?? process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
   const appURL = new URL(
