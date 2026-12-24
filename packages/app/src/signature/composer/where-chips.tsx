@@ -131,7 +131,9 @@ export function HostChip(props: {
   const label = () => (chosen() ? language.t("vxs.composer.host.cloud") : host().label)
   const online = () => global.servers.health[ServerConnection.key(serverSDK().server)]?.healthy !== false
   const row = useChipRow()
-  const local = () => (row?.local()?.reader.status()?.policy.enabled ? row.local() : undefined)
+  const local = () => row?.local()
+  // The reader itself, not an accessor of <Show>: the pill's effects can still read it when the status is gone again.
+  const reader = () => (local()?.reader.status()?.policy.enabled ? local()?.reader : undefined)
   const menu = () => (
     <VxsMenu placement="top-start" modal={false}>
       <VxsTooltip label={label()} placement="top">
@@ -181,12 +183,12 @@ export function HostChip(props: {
     </VxsMenu>
   )
   return (
-    <Show when={local()} fallback={menu()}>
-      {(local) => (
+    <Show when={reader()} fallback={menu()} keyed>
+      {(reader) => (
         <LocalStatusPill
-          reader={local().reader}
-          sessionID={local().sessionID}
-          sessionTitle={local().sessionTitle}
+          reader={reader}
+          sessionID={local()?.sessionID}
+          sessionTitle={local()?.sessionTitle}
           place={{
             label: label(),
             here: host().label,
