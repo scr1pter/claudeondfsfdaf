@@ -131,6 +131,11 @@ export function rules(kind: Kind, input: PermissionV1.Ruleset): PermissionV1.Rul
   ]
 }
 
+/** The rules of a planning step that come from someone: without its own base, the only one that names no permission. */
+export function own(rules: PermissionV1.Ruleset): PermissionV1.Ruleset {
+  return rules.filter((rule) => rule.permission !== "*")
+}
+
 /** Why a planning step may not make this call, or undefined when it may. */
 export const refusal = Effect.fnUntraced(function* (input: {
   kind: Kind

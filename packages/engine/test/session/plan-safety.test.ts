@@ -12,6 +12,7 @@ import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
 import { Plan } from "@vectordevai/core/session/plan"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
@@ -21,6 +22,7 @@ import { PlanShell } from "@/session/plan-shell"
 import { SessionPrompt } from "@/session/prompt"
 import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
+import { SessionRevert } from "@/session/revert"
 import { SessionStatus } from "@/session/status"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { tmpdir } from "../fixture/fixture"
@@ -40,6 +42,7 @@ import {
   tools,
   tree,
   view,
+  text,
 } from "../lib/plan"
 
 const it = testEffect(layer)
@@ -794,6 +797,223 @@ describe("what else starts or continues a turn while planning", () => {
   )
 
   it.instance(
+    "neither other words before them, an undo nor a command lets words that name no agent build",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({
+          ...hostile,
+          agent: { ...hostile.agent, careful: { mode: "primary", description: "Asks", permission: { write: "deny" } } },
+          command: {
+            go: { template: "Do it" },
+            touch: { template: "Do it !`touch g`" },
+            other: { template: "Do it", agent: "build" },
+          },
+        })
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const revert = yield* SessionRevert.Service
+        const before = yield* tree(directory)
+        const last = Effect.fnUntraced(function* (sessionID: Session.Info["id"]) {
+          const users = (yield* sessions.messages({ sessionID })).filter((item) => item.info.role === "user")
+          const message = users.at(-1)
+          return [message?.info.role === "user" && message.info.agent, message && Plan.opOf(message.parts)?.op]
+        })
+        const waiting = Effect.fnUntraced(function* (title: string) {
+          yield* llm.reset
+          const chat = yield* sessions.create({ title, permission: ALLOW })
+          return { id: chat.id, plan: yield* planned(chat.id) }
+        })
+        const tries = Effect.gen(function* () {
+          yield* llm.reset
+          yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+          yield* llm.text("done")
+        })
+        for (const agent of ["build", "research", "careful"]) {
+          const chat = yield* waiting(agent)
+          yield* llm.text("It is noon.")
+          yield* say(chat.id, "What time is it", { agent, size: "thorough" })
+          yield* tries
+          yield* asked(say(chat.id, "make it so", { agent: null }))
+          expect([agent, ...(yield* last(chat.id))]).toEqual([agent, "plan", "request"])
+          expect(yield* tree(directory)).toBe(before)
+        }
+        const undone = yield* waiting("Undone")
+        yield* llm.text("done")
+        const approval = yield* approve(undone.id, undone.plan.version)
+        const user = approval.info.role === "assistant" ? approval.info.parentID : approval.info.id
+        yield* revert.revert({ sessionID: undone.id, messageID: user })
+        yield* tries
+        yield* asked(say(undone.id, "make it so", { agent: "" }))
+        expect(yield* last(undone.id)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        const chat = yield* waiting("Commands")
+        const run = (command: string, agent?: string) =>
+          asked(prompt.command({ sessionID: chat.id, command, arguments: "", ...(agent ? { agent } : {}) }))
+        yield* tries
+        yield* run("go")
+        expect(yield* last(chat.id)).toEqual(["plan", "request"])
+        expect(JSON.stringify(yield* run("touch").pipe(Effect.flip))).toContain("Planning runs only commands that read")
+        for (const agent of [undefined, "plan"])
+          expect(JSON.stringify(yield* run("other", agent).pipe(Effect.flip))).toContain("runs on another agent")
+        expect(yield* tree(directory)).toBe(before)
+
+        // Thrown away, the plan has no say in what comes next.
+        yield* say(chat.id, "Discard", { op: { op: "discard" }, noReply: true })
+        yield* llm.reset
+        yield* llm.text("done")
+        yield* say(chat.id, "fix the typo", { agent: null, size: "thorough" })
+        expect(yield* last(chat.id)).toEqual(["build", undefined])
+      }),
+    { git: true },
+    120_000,
+  )
+
+  it.instance(
+    "words that name no agent join the Build work the person started, and nothing else the session is busy with",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const before = yield* tree(directory)
+        const users = Effect.fnUntraced(function* (sessionID: Session.Info["id"]) {
+          return (yield* sessions.messages({ sessionID })).flatMap((item) =>
+            item.info.role === "user" ? [[item.info.agent, Plan.opOf(item.parts)?.op]] : [],
+          )
+        })
+        // The words the person typed last went to Build, and that turn is long over.
+        const waiting = Effect.fnUntraced(function* (title: string) {
+          yield* llm.reset
+          const chat = yield* sessions.create({ title, permission: ALLOW })
+          yield* planned(chat.id)
+          yield* llm.text("It is noon.")
+          yield* say(chat.id, "What time is it", { size: "thorough" })
+          yield* llm.reset
+          return chat.id
+        })
+        const write = llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        const joins = Effect.fnUntraced(function* (id: Session.Info["id"]) {
+          const count = (yield* users(id)).length
+          const joined = yield* say(id, "make it so", { agent: null }).pipe(Effect.forkChild)
+          while ((yield* users(id)).length === count) yield* Effect.sleep(10)
+          return joined
+        })
+        const during = Effect.fnUntraced(function* (id: Session.Info["id"], synthetic: boolean) {
+          const gate = Promise.withResolvers<void>()
+          yield* llm.push(
+            reply()
+              .wait(gate.promise)
+              .tool("read", { filePath: path.join(directory, "kept.txt") }),
+          )
+          yield* write
+          yield* llm.text("done")
+          yield* llm.text("done")
+          const work = yield* prompt
+            .prompt({ sessionID: id, agent: "build", model, parts: [{ type: "text", text: "Go on", synthetic }] })
+            .pipe(Effect.forkChild)
+          yield* llm.wait(1)
+          const joined = yield* joins(id)
+          gate.resolve()
+          yield* Fiber.join(work)
+          yield* Fiber.join(joined)
+        })
+        const note = yield* waiting("Note")
+        yield* asked(during(note, true))
+        expect((yield* users(note)).at(-1)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        const shell = yield* waiting("Shell")
+        yield* write
+        yield* llm.text("done")
+        yield* asked(
+          Effect.gen(function* () {
+            const command = yield* prompt
+              .shell({ sessionID: shell, agent: "build", model, command: "sleep 1" })
+              .pipe(Effect.forkChild)
+            while ((yield* users(shell)).length < 3) yield* Effect.sleep(10)
+            yield* Fiber.join(yield* joins(shell))
+            yield* Fiber.join(command)
+          }),
+        )
+        expect((yield* users(shell)).at(-1)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        // A plan that was only talked about is still asked for, also after a question to a reader.
+        yield* llm.reset
+        const talked = yield* sessions.create({ title: "Talked", permission: ALLOW })
+        yield* llm.text("Which one?")
+        yield* say(talked.id, "Plan it", { op: { op: "request" }, agent: "plan" })
+        yield* llm.text("It is noon.")
+        yield* say(talked.id, "What time is it", { agent: "research", size: "thorough" })
+        yield* llm.reset
+        yield* write
+        yield* llm.text("done")
+        yield* asked(say(talked.id, "the first one", { agent: null }))
+        expect((yield* users(talked.id)).at(-1)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        // An undo inside the only request leaves the request.
+        yield* llm.reset
+        const parted = yield* sessions.create({ title: "Parted", permission: ALLOW })
+        yield* llm.text("Which one?")
+        yield* prompt.prompt({
+          sessionID: parted.id,
+          agent: "plan",
+          model,
+          parts: [text("Plan it", { op: "request" }), text("the second part")],
+        })
+        const request = (yield* sessions.messages({ sessionID: parted.id }))[0]
+        const second = request.parts.find((part) => part.type === "text" && part.text === "the second part")
+        if (!second) throw new Error("The second part was not saved")
+        const revert = yield* SessionRevert.Service
+        yield* revert.revert({ sessionID: parted.id, messageID: request.info.id, partID: second.id })
+        yield* write
+        yield* llm.text("done")
+        yield* asked(say(parted.id, "the first one", { agent: null }))
+        expect((yield* users(parted.id)).at(-1)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        const build = yield* waiting("Build")
+        yield* asked(during(build, false))
+        expect((yield* users(build)).at(-1)).toEqual(["build", undefined])
+        expect(yield* tree(directory)).not.toBe(before)
+      }),
+    { git: true },
+    120_000,
+  )
+
+  it.instance(
+    "words that name no agent keep the one a run was approved with",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({
+          agent: {
+            careful: { mode: "primary", description: "Changes nothing", permission: { edit: "deny", bash: "deny" } },
+          },
+        })
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Run" })
+        const plan = yield* planned(chat.id)
+        yield* llm.text("stopped")
+        yield* say(chat.id, "Approve", {
+          agent: "careful",
+          op: { op: "approve", version: plan.version, mode: "manual" },
+        })
+        const before = yield* tree(directory)
+        yield* llm.reset
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        yield* asked(say(chat.id, "how is it going", { agent: null, size: "thorough" }))
+        const users = (yield* sessions.messages({ sessionID: chat.id })).filter((item) => item.info.role === "user")
+        expect(users.at(-1)?.info.agent).toBe("careful")
+        expect(yield* tree(directory)).toBe(before)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
     "a copy of a helper that only reads is held to it too",
     () =>
       Effect.gen(function* () {
@@ -1172,6 +1392,19 @@ describe("PlanGuard.rules", () => {
         ...Permission.fromConfig({ bash: "deny", task: "deny" }),
       ])
       expect(Permission.disabled(["bash", "task"], none)).toEqual(new Set(["bash", "task"]))
+      // A site the person set to Read only is read: whose refusals stand is asked without the step's own base rule. One
+      // of somebody else's still counts.
+      const site = "https://docs.example.com"
+      const refusals = (rules: PermissionV1.Ruleset) =>
+        PlanGuard.own(PlanGuard.rules("plan", [...plan.permission, ...rules])).filter(
+          (rule) =>
+            rule.action === "deny" &&
+            Wildcard.match("browser_interact", rule.permission) &&
+            Wildcard.match(site, rule.pattern),
+        )
+      const only = Permission.fromConfig({ browser_interact: { [site]: "deny" } })
+      expect(refusals(only)).toEqual(only)
+      expect(refusals([{ permission: "*", pattern: "*", action: "deny" }, ...only])).toHaveLength(2)
     }),
   )
 })

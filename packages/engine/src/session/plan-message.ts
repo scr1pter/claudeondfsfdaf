@@ -66,6 +66,8 @@ export function refusal(input: {
   owner: boolean
   view: Plan.View
   instance: InstanceContext
+  /** The agent works, so a plan that is asked for is being written. */
+  working: boolean
 }): string | undefined {
   const { op, view } = input
   if (op.op === "request" || op.op === "typed") return undefined
@@ -80,6 +82,8 @@ export function refusal(input: {
       : "The plan has changed and no longer has that step. Look at it again. Nothing was sent."
   }
   if (view.approved) return "This plan is already approved. Nothing was sent."
+  if (input.working && view.state === "drafting")
+    return "Vector is changing this plan. Wait for the new version. Nothing was sent."
   if (view.plan.version !== (op.op === "edit" ? op.base : op.version))
     return "The plan has changed since you opened it. Look at the new version first. Nothing was sent."
   if (op.op === "approve") return undefined

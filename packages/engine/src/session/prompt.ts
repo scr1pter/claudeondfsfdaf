@@ -326,6 +326,8 @@ const SUPPORTED_MCP_RESOURCE_ATTACHMENT_MIMES = new Set([
   "image/webp",
 ])
 
+const SHELL_MESSAGE = "The following tool was executed by the user"
+
 const STRUCTURED_OUTPUT_DESCRIPTION = `Use this tool to return your final response in the requested structured format.
 
 IMPORTANT:
@@ -1728,7 +1730,7 @@ const layer = Layer.effect(
               id: PartID.ascending(),
               messageID: userMsg.id,
               sessionID: input.sessionID,
-              text: "The following tool was executed by the user",
+              text: SHELL_MESSAGE,
               synthetic: true,
             }
             yield* sessions.updatePart(userPart)
@@ -2585,6 +2587,46 @@ const layer = Layer.effect(
     })
 
     /**
+     * The agent for words that name none, as the phone and scripts send them; the default one builds. While a plan is
+     * asked for or waits they are about it, and approving stays a press of its button. A run keeps the agent it was
+     * approved with. Undefined when no plan has a say.
+     */
+    const unnamed = Effect.fnUntraced(function* (session: Session.Info) {
+      const messages = yield* sessions.messages({ sessionID: session.id }).pipe(Effect.orDie)
+      const users = said(session, messages)
+      const op = users.map((user) => user.op).findLast((op) => op !== undefined)
+      // A plan thrown away asks for nothing more.
+      if (!op || op === "discard") return undefined
+      if (Plan.planning(users)) return "plan"
+      const view = PlanSummary.fold(session, messages)
+      if (!view.plan) {
+        // Asked for and not written yet: still asked for, unless the person has gone on to other work since.
+        const since = users.slice(users.findLastIndex((user) => user.op !== undefined) + 1)
+        return since.some((user) => Plan.spoken(user.parts) && PlanSummary.carries(user.info.agent))
+          ? undefined
+          : "plan"
+      }
+      if (!view.approved) {
+        // Work the person started themselves goes on, and words that join it are about it. The session is also busy
+        // with a command of theirs, a compaction or an answer to Vector's own note, and none of those is such work.
+        const newest = users.at(-1)
+        const work =
+          newest !== undefined &&
+          PlanSummary.carries(newest.info.agent) &&
+          !newest.parts.some(
+            (part) =>
+              (part.type === "compaction" && !part.auto) ||
+              (part.type === "text" && part.synthetic && part.text === SHELL_MESSAGE),
+          )
+        return work && (yield* status.get(session.id)).type !== "idle" ? newest.info.agent : "plan"
+      }
+      if (Plan.finished(view.plan, view.status)) return undefined
+      return yield* carrier(
+        users.findLast((user) => ["approve", "continue", "typed"].includes(user.op ?? ""))?.info.agent,
+      )
+    })
+
+    /**
      * A prompt as Vector's Plan pane needs it, before anything is saved: the sender's marker checked and the plan it is
      * about written out for the agent. Every prompt passes here, so no other caller can set a marker either.
      */
@@ -2597,20 +2639,24 @@ const layer = Layer.effect(
       InstanceType<typeof NamedError.Unknown>
     > {
       const root = !session.parentID && !session.internal
-      // Words that name no agent, as the phone sends them, would go to the agent that builds. While the person plans
-      // they are about the plan: approving it stays a press of its button.
-      const planning =
-        root && given.agent === undefined && Plan.spoken(given.parts) && (yield* plans(session))
-      const input: PromptInput = planning
-        ? {
-            ...given,
-            agent: "plan",
-            parts:
-              given.noReply === true || PlanMessage.carries(given.parts)
-                ? given.parts
-                : PlanMessage.mark(given.parts, { op: "request" }),
-          }
-        : given
+      const words = root && Plan.spoken(given.parts)
+      const agent = given.agent || (words ? yield* unnamed(session) : undefined)
+      // What is said while the plan is asked for is part of the request, also when its sender knows nothing of plans.
+      const asks =
+        words &&
+        agent === "plan" &&
+        given.noReply !== true &&
+        !PlanMessage.carries(given.parts) &&
+        (!given.agent ||
+          (hasPlan(session, []) &&
+            said(session, yield* sessions.messages({ sessionID: session.id }).pipe(Effect.orDie)).findLast((user) =>
+              Plan.spoken(user.parts),
+            )?.op === "request"))
+      const input: PromptInput = {
+        ...given,
+        ...(agent ? { agent } : {}),
+        ...(asks ? { parts: PlanMessage.mark(given.parts, { op: "request" }) } : {}),
+      }
       // The plan agent without its marker would be the unguarded one, so what cannot be read is not guessed at.
       if (root && input.agent === "plan" && PlanMessage.unreadable(input.parts))
         return yield* refusePlan(
@@ -2623,7 +2669,7 @@ const layer = Layer.effect(
         root &&
         !sent &&
         options?.planOwner === true &&
-        input.agent !== undefined &&
+        !!input.agent &&
         input.noReply !== true &&
         session.metadata?.[PlanSummary.METADATA_KEY] !== undefined &&
         input.parts.some((part) => part.type === "text" && !part.synthetic) &&
@@ -2663,12 +2709,18 @@ const layer = Layer.effect(
       const view = PlanSummary.fold(session, messages)
       const op = sent ? PlanMessage.normalized(sent, instance) : PlanMessage.straightAfter(view, messages)
       if (!op) return { input: { ...input, parts: PlanMessage.mark(input.parts, undefined) } }
-      const refused = PlanMessage.refusal({ op: sent ?? op, owner: options?.planOwner === true, view, instance })
+      const refused = PlanMessage.refusal({
+        op: sent ?? op,
+        owner: options?.planOwner === true,
+        view,
+        instance,
+        working: (yield* status.get(session.id)).type !== "idle",
+      })
       if (refused) return yield* refusePlan(session.id, refused)
       const text = PlanMessage.hidden(op, view)
       const name = PlanFile.named(view, messages)
-      const agent = PlanMessage.plans(op) ? "plan" : yield* carrier(input.agent)
-      if (!agent)
+      const runner = PlanMessage.plans(op) ? "plan" : yield* carrier(input.agent)
+      if (!runner)
         return yield* refusePlan(
           session.id,
           "Every agent that could carry out this plan is switched off in the settings. Nothing was sent.",
@@ -2679,7 +2731,7 @@ const layer = Layer.effect(
         ...(op.op === "edit" && name ? { copy: { plan: op.plan, name, instance } } : {}),
         input: {
           ...input,
-          agent,
+          agent: runner,
           parts: [
             ...PlanMessage.mark(input.parts, op),
             ...(text ? [{ type: "text" as const, text, synthetic: true }] : []),
@@ -5083,7 +5135,11 @@ const layer = Layer.effect(
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
         return yield* Effect.fail(error)
       }
-      const agentName = cmd.agent ?? input.agent
+      const root = !currentSession.parentID && !currentSession.internal
+      // A command that names no agent, or the plan agent, is about the plan while there is one to approve.
+      const bound = root && (!input.agent || input.agent === "plan") ? yield* unnamed(currentSession) : undefined
+      const sender = input.agent || bound
+      const agentName = cmd.agent ?? sender
       const agent = !agentName
         ? yield* agents.defaultInfo()
         : currentSession.internal
@@ -5101,8 +5157,8 @@ const layer = Layer.effect(
       }
       const messageID = input.messageID ?? MessageID.ascending()
       const isSubtask = (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
-      const userAgent = isSubtask ? (input.agent ?? (yield* agents.defaultInfo()).name) : agent.name
-      const requested = input.plan === true && !currentSession.parentID && !currentSession.internal
+      const userAgent = isSubtask ? (sender ?? (yield* agents.defaultInfo()).name) : agent.name
+      const requested = root && (input.plan === true || bound === "plan")
       // Before any snippet runs: a command sent in Plan mode must not leave it by running on another agent.
       if (requested && (agent.name !== "plan" || userAgent !== "plan"))
         return yield* refusePlan(input.sessionID, "This command runs on another agent. Leave Plan mode to use it.")
@@ -5713,6 +5769,15 @@ function isFreeSelection(model: { providerID: string; modelID: string }) {
 }
 
 // Whether a session has a plan, as far as its metadata and the messages in view say.
+/** The user messages that still count, with what each says to the plan: an undo hides some before they are removed. */
+function said(session: Session.Info, messages: readonly SessionV1.WithParts[]) {
+  return Plan.visible(messages, session.revert).flatMap((message) =>
+    message.info.role === "user"
+      ? [{ info: message.info, parts: message.parts, op: Plan.opOf(message.parts)?.op }]
+      : [],
+  )
+}
+
 function hasPlan(session: Session.Info, visible: readonly SessionV1.WithParts[]) {
   return session.metadata?.[PlanSummary.METADATA_KEY] !== undefined || PlanSummary.marked(visible)
 }

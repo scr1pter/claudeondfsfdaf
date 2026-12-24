@@ -297,7 +297,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ),
     denyRules: (permission, pattern) =>
       Effect.succeed(
-        Permission.merge(input.agent.permission, input.session.permission ?? []).filter(
+        (input.planning ? PlanGuard.own : (rules: PermissionV1.Ruleset) => rules)(
+          Permission.merge(input.agent.permission, input.session.permission ?? []),
+        ).filter(
           (rule) =>
             rule.action === "deny" &&
             Wildcard.match(permission, rule.permission) &&

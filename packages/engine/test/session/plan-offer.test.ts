@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
@@ -13,7 +13,7 @@ import { Session } from "@/session/session"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { ZdrState } from "@/zdr/state"
 import { testEffect } from "../lib/effect"
-import { TestLLMServer } from "../lib/llm-server"
+import { reply, TestLLMServer } from "../lib/llm-server"
 import { approve, layer, model, offered, planned, project, saved, say, step, text, view } from "../lib/plan"
 
 const it = testEffect(layer)
@@ -86,7 +86,12 @@ describe("offering the plan tools", () => {
           parts: [{ type: "text", text: "A helper finished.", synthetic: true }],
         })
         expect(plans(yield* first(note))).toEqual(["plan_write"])
-        expect(plans(yield* first(say(chat.id, "Another thing", { agent: "plan" })))).toEqual([])
+        // Nor do words sent to the plan agent without a marker, as Continue after a budget stop or the browser's Give
+        // back sends them: the plan is still to be written.
+        expect(plans(yield* first(say(chat.id, "Continue from where you stopped.", { agent: "plan" })))).toEqual([
+          "plan_write",
+        ])
+        expect((yield* view(chat.id)).request).toBeDefined()
         // Sent with another agent, a request still plans.
         const list = yield* first(say(chat.id, "Plan it", { op: { op: "request" }, agent: "build" }))
         expect(plans(list)).toEqual(["plan_write"])
@@ -125,6 +130,10 @@ describe("offering the plan tools", () => {
         const words = hidden?.type === "text" ? hidden.text : ""
         for (const item of plan.steps) expect(words).toContain(`${item.title} (id: ${item.id}, status: pending)`)
         expect(words).toContain("Call plan_step when you start and finish each step.")
+
+        // Asked of the plan agent once the plan runs, a question brings no new plan.
+        const asked = yield* sessions.fork({ sessionID: chat.id })
+        expect(plans(yield* first(say(asked.id, "What is left?", { agent: "plan" })))).toEqual([])
 
         const more = yield* first(say(chat.id, "And the footer", { size: "thorough" }))
         expect(plans(more)).toEqual(["plan_step"])
@@ -259,6 +268,45 @@ describe("the agent a plan runs on", () => {
 })
 
 describe("who may change a plan, and when", () => {
+  it.instance(
+    "a plan that is being written again takes no approval of the old version",
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Rewriting" })
+        const plan = yield* planned(chat.id)
+        const gate = Promise.withResolvers<void>()
+        yield* llm.reset
+        yield* llm.push(
+          reply()
+            .wait(gate.promise)
+            .tool("plan_write", { title: "Another plan", goal: "The goal", steps: [step("Only")] }),
+        )
+        yield* llm.text("The plan is ready.")
+        const more = yield* say(chat.id, "Make it smaller", request).pipe(Effect.forkChild)
+        yield* llm.wait(1)
+        const early = refused(chat.id, { op: "approve", version: plan.version, mode: "manual" })
+        expect(yield* early).toContain("Vector is changing this plan")
+        // A word of thanks meanwhile does not end the writing.
+        yield* llm.text("You're welcome.")
+        const thanks = yield* say(chat.id, "thanks", { agent: "quick" }).pipe(Effect.forkChild)
+        while (!JSON.stringify(yield* sessions.messages({ sessionID: chat.id })).includes('"thanks"'))
+          yield* Effect.sleep(10)
+        expect(yield* early).toContain("Vector is changing this plan")
+        gate.resolve()
+        yield* Fiber.join(more)
+        yield* Fiber.join(thanks)
+        const next = (yield* view(chat.id)).plan
+        expect(next?.title).toBe("Another plan")
+        yield* llm.text("done")
+        yield* approve(chat.id, next!.version)
+        expect((yield* view(chat.id)).approved).toBeDefined()
+      }),
+    { git: true },
+    60_000,
+  )
+
   it.instance(
     "a guest may ask for a plan and nothing else, and nothing refused is saved",
     () =>
