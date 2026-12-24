@@ -2343,9 +2343,9 @@ export default function Page() {
   type Origin = ReturnType<typeof origin> & { files: { overwrite?: string[] } }
 
   const halt = (sessionID: string, from: Origin) => {
-    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
-    // As Stop does: a queued message sent now would make the undo final.
+    // As Stop does, also between two runs: a queued message sent now would make the undo final.
     void followups.pause(from.server, sessionID, "aborted")
+    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
     stopComputer(platform, sessionID)
     return from.client.session.abort({ sessionID }).catch(() => {})
   }

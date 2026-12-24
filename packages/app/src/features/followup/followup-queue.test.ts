@@ -462,6 +462,41 @@ describe("follow-up drainer", () => {
     expect(fake.prompts).toHaveLength(1)
   })
 
+  test("Stop or an undo while the last question waits keeps the message in the queue, until Resume", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const asked: ((allowed: boolean) => void)[] = []
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        send: async (entry, id, running) =>
+          (await new Promise<boolean>((resolve) => asked.push(resolve))) &&
+          (await running()) &&
+          (await fake.send(entry, id)),
+      }),
+    })
+    await add(store, queue.queuedItem(draft("ship it"), "item_1"))
+
+    const sending = drain.attempt(SESSION)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    // Both pause the queue.
+    await store.update(SERVER, SESSION, (current) => pause(current, "aborted", 1) ?? KEEP)
+    asked[0]!(true)
+    expect(await sending).toBe("held")
+    expect(fake.prompts).toEqual([])
+    expect((await store.read(SERVER, SESSION))?.items).toEqual([
+      expect.not.objectContaining({ claim: expect.anything() }),
+    ])
+
+    await store.update(SERVER, SESSION, (current) => resume(current) ?? KEEP)
+    const resumed = drain.attempt(SESSION)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    asked[1]!(true)
+    expect(await resumed).toBe("sent")
+    expect(fake.prompts).toHaveLength(1)
+  })
+
   test("a queued /review waits for the commands to load and is sent as a command", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()
