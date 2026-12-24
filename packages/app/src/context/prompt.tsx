@@ -287,7 +287,8 @@ function createPromptStateValue(store: PromptStore, setStore: SetStoreFunction<P
       },
       replaceComments(items: FileContextItem[]) {
         setStore("context", "items", (current) => [
-          ...current.filter((item) => !isCommentItem(item)),
+          // The history holds comments on lines. One on a step of the plan waits for the plan's answer.
+          ...current.filter((item) => !isCommentItem(item) || item.plan),
           ...items.map((item) => ({ ...item, key: contextItemKey(item) })),
         ])
       },

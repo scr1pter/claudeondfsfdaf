@@ -85,4 +85,25 @@ describe("prompt persistence", () => {
       dispose()
     })
   })
+
+  test("a comment on a plan step stays when the history replaces the comments on lines", () => {
+    createRoot((dispose) => {
+      const { context } = Prompt.createPromptState()
+      const line = { type: "file" as const, path: "a.ts", comment: "Rename this", commentID: "one" }
+      context.add({
+        type: "file",
+        path: "Plan · Step 3",
+        comment: "Keep the old name",
+        commentID: "plan-3",
+        plan: { step: "3", number: 3, title: "Rename the field" },
+      })
+      context.add(line)
+      // Through the sent messages and back to the draft.
+      context.replaceComments([])
+      expect(context.items().map((item) => item.path)).toEqual(["Plan · Step 3"])
+      context.replaceComments([line])
+      expect(context.items().map((item) => item.path)).toEqual(["Plan · Step 3", "a.ts"])
+      dispose()
+    })
+  })
 })
