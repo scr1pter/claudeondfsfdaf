@@ -376,10 +376,50 @@ test("Review in the sidebar gives the keyboard to the chat card too", async ({ p
   await open(page, { browser: "waiting", tabs: false, stage: true, chatCard: true })
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
   await expect.poll(async () => (await sent(page, "card")).length).toBeGreaterThan(0)
-  await page
-    .locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]')
-    .click()
+  await page.locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]').click()
   await expect.poll(async () => (await sent(page, "card")).filter((item) => item.focus && item.bounds)).toHaveLength(1)
+})
+
+test("asked from the window it floats in, the chat card's ask takes no answer from a second press", async ({
+  page,
+}) => {
+  const setup = scenario({ browser: "waiting", tabs: false, chatCard: true })
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.documentElement) document.documentElement.dataset.vxsSurface = "chat"
+    }).observe(document, { childList: true })
+    new BroadcastChannel("vector.browser").onmessage = (event) => {
+      if (event.data.type === "act") Object.assign(window, { __key: event.data.key })
+    }
+  })
+  const answers: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/permissions?\//.test(request.url())) answers.push(request.url())
+  })
+  await page.setViewportSize({ width: 380, height: 540 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { on: true, storage: { ...setup.storage } })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const ask = page.locator("[data-vxs-ask]")
+  await expect(ask).toHaveAttribute("data-armed", "")
+  await page.waitForTimeout(1000)
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  // The main window says it by the key both copies share. The card tells it when it asks for its sources.
+  await page.evaluate(
+    (name) => window.dispatchEvent(new CustomEvent(name, { detail: {} })),
+    "vector:open-research-sources",
+  )
+  const key = () => page.evaluate(() => (window as unknown as { __key?: string }).__key)
+  await expect.poll(key).toBeTruthy()
+  await page.evaluate(
+    (key) => new BroadcastChannel("vector.browser").postMessage({ type: "act", key, act: { do: "review" } }),
+    await key(),
+  )
+  await expect(ask.locator("button:focus")).toHaveCount(1)
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(1000)
+  expect(answers).toEqual([])
 })
 
 test("many tab changes at once ask the desktop for its list once, and once more after", async ({ page }) => {
@@ -982,13 +1022,9 @@ test("Review in the sidebar brings the shrunk chat back too", async ({ page }) =
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
   await header(page).getByRole("button", { name: "Minimize chat" }).click()
   await expect(header(page)).toHaveCount(0)
-  await page
-    .locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]')
-    .click()
+  await page.locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]').click()
   await expect(header(page)).toBeVisible()
-  await expect(
-    card(page).locator('[data-component="dock-prompt"][data-kind="permission"] button:focus'),
-  ).toHaveCount(1)
+  await expect(card(page).locator('[data-component="dock-prompt"][data-kind="permission"] button:focus')).toHaveCount(1)
 })
 
 test("the browser goes to a window of its own, and its tabs come back", async ({ page }) => {

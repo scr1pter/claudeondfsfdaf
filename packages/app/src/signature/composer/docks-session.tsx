@@ -120,7 +120,9 @@ export function SignatureAsk(props: {
 
   const onKey = (event: KeyboardEvent) => {
     const mod = event.ctrlKey || event.metaKey
-    if (called && !armed() && (event.key === "Enter" || event.key === " ")) {
+    // Any other key is meant: what follows it is too.
+    if (event.key !== "Enter" && event.key !== " ") called = false
+    if (called && !armed()) {
       // Not every browser takes a stopped Space for no click.
       early = event.key === " " && answers(event)
       return stop(event)
@@ -181,7 +183,8 @@ export function SignatureAsk(props: {
       ? root.querySelector<HTMLElement>("textarea")
       : [...root.querySelectorAll<HTMLElement>(ANSWERS.permission)].find((button) => button.matches(":enabled"))
   provideAsk((href) => {
-    if (!params.id || href !== sessionHref(ServerConnection.key(serverSDK().server), params.id)) return false
+    if (!params.id) return false
+    if (href && href !== sessionHref(ServerConnection.key(serverSDK().server), params.id)) return false
     openChat()
     // The ask has no box of its own (docks-session.css), what is in it has.
     if (!root.firstElementChild?.checkVisibility({ visibilityProperty: true })) return false

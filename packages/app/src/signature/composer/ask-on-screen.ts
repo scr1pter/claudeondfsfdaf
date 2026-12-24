@@ -3,11 +3,11 @@
 // lists of what is live ask for one: the sidebar, the rail, the header's pill and Search.
 import { onCleanup } from "solid-js"
 
-const asks = new Set<(href: string) => boolean>()
+const asks = new Set<(href?: string) => boolean>()
 const covers = new Set<() => void>()
 
-/** `show` brings an ask up and says true, or says false when it is not the ask of the session at this address. */
-export function provideAsk(show: (href: string) => boolean) {
+/** `show` brings an ask up and says true, or says false when another session's was asked for or it is out of sight. */
+export function provideAsk(show: (href?: string) => boolean) {
   asks.add(show)
   onCleanup(() => asks.delete(show))
 }
@@ -19,6 +19,9 @@ export function provideChat(open: () => void) {
 }
 
 export const openChat = () => covers.forEach((open) => open())
+
+/** The ask of the session on screen, whichever it is. */
+export const showOpenAsk = () => [...asks].some((show) => show())
 
 /** True when the session at this address is on screen with an ask, which has the keyboard now. */
 export const showAsk = (href: string | undefined) => !!href && [...asks].some((show) => show(href))
