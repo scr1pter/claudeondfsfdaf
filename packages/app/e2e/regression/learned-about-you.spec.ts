@@ -240,6 +240,7 @@ async function setup(
     })
   })
   await page.route(/\/memory\/settings(?:\?|$)/, (route) => {
+    if (input.guest) return owner(() => undefined)(route)
     if (route.request().method() === "PATCH") {
       const body = route.request().postDataJSON() as Record<string, unknown>
       sent.settings.push(body)
@@ -536,7 +537,8 @@ test.describe("the new design", () => {
     await expect(settings).not.toContainText("Always use tables for comparisons.")
     // The owner's settings are not the guest's to change.
     await expect(settings.getByRole("switch", { name: "Let Vector learn as it works" })).toBeDisabled()
-    await expect(settings.getByRole("switch", { name: "Formats" })).toHaveCount(0)
+    await expect(settings.getByRole("switch", { name: "Formats" })).toBeDisabled()
+    await expect(settings.getByRole("switch", { disabled: false })).toHaveCount(0)
   })
 
   test("a list that fails says so, rather than showing that nothing is remembered", async ({ page }) => {

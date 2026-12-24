@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { openSettings, openSpeeds, speeds } from "../utils/app"
+import { openSettings, openSpeeds, signature, speeds } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -894,6 +894,19 @@ test("Settings > Memory > Research lists the repository's runs, opens a report a
     route.fulfill({ json: { learning: true, repositoryDocs: true, keepOriginals: false } }),
   )
   const settings = await openSettings(page, "Memory")
+  if (await signature(page)) {
+    // The runs stand under Documents, each with its report behind its question.
+    await settings.getByRole("tab", { name: "Documents", exact: true }).click()
+    const run = settings.getByRole("article", { name: plan.question })
+    await expect(run).toContainText("1 source · not kept in memory yet")
+    await run.getByRole("button", { name: plan.question }).click()
+    await expect(run).toContainText("1 source · 1 note · 4 KB")
+    await expect(run).toContainText("Heat pumps in cold climates")
+    await run.getByRole("button", { name: "Forget source" }).click()
+    await expect.poll(() => forgotten).toEqual(["S1"])
+    await expect(page.getByText(/^Forgot S1\./).first()).toBeVisible()
+    return
+  }
   await settings.getByRole("tab", { name: "Research", exact: true }).click()
   const row = settings.locator('[data-component="settings-memory-research-run"]')
   await expect(row).toContainText(plan.question)

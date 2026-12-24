@@ -928,14 +928,9 @@ test("the form's two buttons stay side by side at every width", async ({ page })
   }
 })
 
-/** The screen is shown, with nothing to start and nothing to write in. */
-const notWritable = (page: Page) =>
-  page.locator(
-    '[data-vxs-auto="root"]:not([data-closing]):not(:has([data-vxs-auto="new"])) > [data-vxs-auto="body"][inert]',
-  )
-
-test("Close waits for a slow engine and still ends in the session", async ({ page }) => {
-  // Automations opened before the session's chat has arrived: only that still holds the way back.
+// No page holds the way to it back any more: each one shows itself what is still on its way.
+test("Close waits for no engine: not for the session's chat, nor for one that answers nothing", async ({ page }) => {
+  // Automations opened before the session's chat has arrived.
   const chat = Promise.withResolvers<void>()
   await open(page, {
     path: "session",
@@ -949,16 +944,10 @@ test("Close waits for a slow engine and still ends in the session", async ({ pag
   await row(page).click()
   await expect(root(page)).toBeVisible()
   await button(page, "Close automations").click()
-  // Not an empty stage while it waits.
-  await expect(root(page)).toBeHidden()
-  await expect(root(page)).toBeVisible()
-  // Nor one to write in: it would be lost.
-  await expect(notWritable(page)).toBeVisible()
-  chat.resolve()
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(from)
+  chat.resolve()
 
-  // With the chat there it does not wait, not even for an engine that answers nothing.
   await row(page).click()
   await expect(root(page)).toBeVisible()
   const engine = Promise.withResolvers<void>()
@@ -972,7 +961,9 @@ test("Close waits for a slow engine and still ends in the session", async ({ pag
   engine.resolve()
 })
 
-test("a page opened while Close waits is the one that the next Close goes back to", async ({ page }) => {
+test("the page opened last is the one that Close goes back to, also over a chat that has not arrived", async ({
+  page,
+}) => {
   const chat = Promise.withResolvers<void>()
   await open(page, {
     path: "session",
@@ -984,36 +975,38 @@ test("a page opened while Close waits is the one that the next Close goes back t
   })
   await row(page).click()
   await button(page, "Close automations").click()
-  await expect(notWritable(page)).toBeVisible()
   await page
     .locator('[data-vxs-part="sidebar-verbs"]')
     .getByRole("button", { name: /^New session/ })
     .click()
-  chat.resolve()
   await expect(page).toHaveURL(/draftId=/)
   const draft = page.url()
   await row(page).click()
   await button(page, "Close automations").click()
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(draft)
+  chat.resolve()
 })
 
-test("a session opened from the sidebar on a slow engine leaves nothing to write in meanwhile", async ({ page }) => {
+test("a session opened from the sidebar takes the window at once, on an engine that answers nothing", async ({
+  page,
+}) => {
   await open(page, { path: "session" })
   await row(page).click()
   await button(page, "New automation").click()
   await expect(task(page)).toBeFocused()
+  const engine = Promise.withResolvers<void>()
   await page.route(/127\.0\.0\.1:4096/, async (route) => {
-    await new Promise((done) => setTimeout(done, 1500))
+    await engine.promise
     await route.fallback()
   })
   await page
     .locator('[data-vxs-part="tree-host"] [data-component="vxs-tree-row"]')
     .filter({ hasText: "Shorten Windows installer progress copy" })
     .click()
-  await expect(notWritable(page)).toBeVisible()
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(/ses_installer/)
+  engine.resolve()
 })
 
 test("with the sidebar hidden the header keeps clear of the frame's buttons and shows what is live", async ({
