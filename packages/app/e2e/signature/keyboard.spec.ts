@@ -12,7 +12,11 @@ import tree from "../tools/signature-scenarios/sidebar"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
-async function open(page: Page, setup: Scenario, input: { on?: boolean; sidebar?: object; height?: number; settings?: Record<string, unknown> } = {}) {
+async function open(
+  page: Page,
+  setup: Scenario,
+  input: { on?: boolean; sidebar?: object; height?: number; settings?: Record<string, unknown> } = {},
+) {
   await page.setViewportSize({ width: 1520, height: input.height ?? 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -299,7 +303,9 @@ test("every pane's shortcut is of one family, and opens its pane", async ({ page
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)
   await page.keyboard.press(mac ? "Meta+Alt+3" : "Control+Shift+3")
-  await expect(page.locator('#review-panel [data-vxs-part="panel-strip"]').getByRole("tab", { name: "Plan" })).toBeVisible()
+  await expect(
+    page.locator('#review-panel [data-vxs-part="panel-strip"]').getByRole("tab", { name: "Plan" }),
+  ).toBeVisible()
 })
 
 test("the Panels menu, its button and the pane tabs show the shortcuts the person recorded", async ({ page }) => {

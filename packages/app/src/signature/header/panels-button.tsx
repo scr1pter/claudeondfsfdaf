@@ -30,7 +30,15 @@ import { panelsActive, panelsMenu } from "./panels-menu"
 export const PANELS_TOGGLE_KEYBIND = panelKey(0)
 
 export type PanelsMenuRow =
-  | { type: "panel"; id: string; label: string; glyph: PanelDefinition["glyph"]; shortcut?: string; checked: boolean; badge?: PanelBadge }
+  | {
+      type: "panel"
+      id: string
+      label: string
+      glyph: PanelDefinition["glyph"]
+      shortcut?: string
+      checked: boolean
+      badge?: PanelBadge
+    }
   | { type: "separator"; id: string }
   | { type: "toggle"; label: string; shortcut?: string }
 
