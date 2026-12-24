@@ -2434,9 +2434,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     cloud: cloudPlace.chosen,
   }
   const composerGone = { value: false }
+  // What the chips showed last. Read while the page goes, one that still loads would begin the page anew, half gone.
+  const shown: { settings?: KeptSettings } = {}
+  createEffect(() => {
+    shown.settings = props.onSettingsLeft && !props.keptSettings ? keepSettings(chips) : undefined
+  })
   onCleanup(() => {
     composerGone.value = true
-    if (props.onSettingsLeft && !props.keptSettings) props.onSettingsLeft(keepSettings(chips))
+    if (shown.settings) props.onSettingsLeft?.(shown.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
