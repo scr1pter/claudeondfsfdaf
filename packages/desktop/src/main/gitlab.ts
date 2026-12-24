@@ -1,5 +1,4 @@
 import { stat } from "node:fs/promises"
-import { Egress } from "@vectordevai/core/local-mode/egress"
 
 import { createRepo, getGitlabToken } from "./gitlab-auth"
 import { checkPost } from "./posting-check"
@@ -54,9 +53,14 @@ async function prepareCommit(
     if (init.failed) return "Couldn't initialize a git repository in this folder."
   }
 
+  // A commit made now would belong to no branch, and the push would take another branch's commits, or put it on main.
+  const branch = await execGit(["branch", "--show-current"], { cwd: projectPath, timeoutMs: 10_000 })
+  if (!branch.failed && !branch.stdout.trim())
+    return "Your repository is on no branch right now, so nothing was committed or pushed. Switch to a branch, then try again."
+
   const add = await stageAll({ cwd: projectPath, timeoutMs: 60_000 })
   record("git add -A", add)
-  if (add.failed && Egress.policy().enabled) return lastLines(add.stderr, 4) || "Git could not stage your changes."
+  if (add.failed) return lastLines(add.stderr, 4) || "Git could not stage your changes."
 
   const hasCommits = !(await execGit(["rev-parse", "--verify", "HEAD"], { cwd: projectPath, timeoutMs: 10_000 })).failed
   const staged = await findStaged({ cwd: projectPath, timeoutMs: 15_000 })
@@ -72,14 +76,14 @@ async function prepareCommit(
       await buildCommitArgs(projectPath, staged.any ? commitStaged(message) : ["commit", "-m", message]),
       {
         cwd: projectPath,
-        timeoutMs: 30_000,
+        // The repository's own checks run before the commit.
+        timeoutMs: 120_000,
       },
     )
     record(`git commit -m "${message}"`, commit)
-    const nothingToCommit = /nothing to commit/i.test(`${commit.stdout}${commit.stderr}`)
-    if (commit.failed && !nothingToCommit && !hasCommits) {
-      return "Couldn't create the first commit. Make sure git is configured, then try again."
-    }
+    // A push would then take only the earlier commits along, and say that everything is there.
+    if (commit.failed && !/nothing to commit/i.test(`${commit.stdout}${commit.stderr}`))
+      return lastLines(commit.stderr, 4) || "Git could not commit your changes."
   }
 }
 

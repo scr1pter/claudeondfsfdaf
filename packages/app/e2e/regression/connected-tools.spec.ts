@@ -25,6 +25,7 @@ async function connectedTools(page: Page) {
   // The new design's Settings leads to a page of its own, which takes the place of Settings.
   await row.click()
   await expect(settings).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Connected tools", exact: true })).toBeVisible()
   // Not by its role: a question over the page hides it from those, and Settings has a part of the same name.
   return page.locator('[data-vxs-place="connections"]')
 }
@@ -638,8 +639,8 @@ async function closeWhileAsking(page: Page, design: "old" | "new") {
   await saveCap(tools, design)
   await entered
   if (design === "old") await page.keyboard.press("Escape")
-  // Escape would keep the new design's page, for the words in its field.
-  if (design === "new") await tools.getByRole("button", { name: /^Close/ }).click()
+  // Escape keeps an amount that is being typed there.
+  if (design === "new") await tools.getByRole("button", { name: "Close Connected tools", exact: true }).click()
   await expect(tools).toHaveCount(0)
   const response = page.waitForResponse(
     (response) =>

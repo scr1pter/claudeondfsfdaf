@@ -14,6 +14,7 @@ import { For, Match, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { REMEMBER_COPY, type ReviewFindingView } from "@/features/pull-requests/ai-review"
 import { DISMISS_REASONS, REMEMBER, type FixStatus } from "@/features/pull-requests/finding-actions"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { ChatComment, ChatWand, Check, Comment, Orbit, Rules, Wand, Workspace } from "../icons"
 
 /** Text a reviewer wrote, with its `code` set apart. */
@@ -132,9 +133,10 @@ export function FindingActionRow(props: {
               title={language.t(
                 can() === "off" ? "vxs.vectorscope.finding.ask.off" : "vxs.vectorscope.finding.ask.tip",
               )}
-              onClick={() => {
+              onKeyDown={oneKey}
+              onClick={oneClick(() => {
                 if (can() === "on") props.onAsk()
-              }}
+              })}
             >
               {props.chat ? <ChatComment /> : <Comment />}
               {language.t("vxs.vectorscope.finding.ask")}

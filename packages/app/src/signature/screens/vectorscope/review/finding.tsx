@@ -5,6 +5,7 @@ import { For, Match, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { REMEMBER_COPY, type ReviewFindingView } from "@/features/pull-requests/ai-review"
 import { REMEMBER, REMEMBERED, rulesApi } from "@/features/pull-requests/finding-actions"
+import { oneKey } from "@/utils/one-press"
 import type { VxsKey } from "../../../i18n"
 import { useFrameContext } from "../../../frame/frame-context"
 import { CheckMark, CheckRing, ChevronRight, Diamond, Lens } from "../icons"
@@ -158,6 +159,7 @@ export function FindingCard(props: {
                 kind="ghost"
                 size={24}
                 data-vxs-part="vr-undo"
+                onKeyDown={oneKey}
                 onClick={() => {
                   model().restore(finding())
                   follow("vr-dismiss")
@@ -267,8 +269,10 @@ export function FindingCard(props: {
                 ? props.state.ask.close()
                 : props.state.ask.start(finding())
             }
-            onWorkspace={model().canFix() ? () => model().fixWithAgent(finding()) : undefined}
-            remember={Boolean(rulesApi() && props.state.repository())}
+            onWorkspace={
+              props.state.thisComputer() && model().canFix() ? () => model().fixWithAgent(finding()) : undefined
+            }
+            remember={Boolean(props.state.thisComputer() && rulesApi() && props.state.repository())}
             onDismiss={dismiss}
           />
           <Show when={props.state.ask.sent(finding().id)}>

@@ -60,6 +60,18 @@ export function planView(
   return { access, lock, preview, effective, manualOnly, served: qualify(effective) }
 }
 
+/** The cheapest plan `model` is served on now, as chat decides it: Ultra alone while its preview runs. */
+export function cheapestPlan(
+  model: ModelPlanModel,
+  qualify: (model: ModelPlanModel) => boolean = verifiedGatewayModel,
+  now = Date.now(),
+) {
+  return CodiumPlan.PLANS.find((plan) => {
+    const view = planView(model, plan.id, qualify, now)
+    return view.access && view.served
+  })?.id
+}
+
 /** Apply approved access tiers to the verified active catalog without activating the staged routes or larger windows. */
 export function gatewayPlanModels(): readonly ModelPlanModel[] {
   return configuredPlanModels().map((model) => {

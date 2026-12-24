@@ -776,6 +776,8 @@ export default function Page() {
       // The new design keeps its message box beside a question; a message sent then queues, as a typed one does.
       const open = !isChildSession() && (signature() || !composer.blocked())
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
+      // The box is empty, but may wait for a terminal command: these are words for the agent.
+      if (signature()) prompt.capture().setShell(false)
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
       return true
@@ -979,7 +981,10 @@ export default function Page() {
   }
 
   createEffect(() =>
-    setPanelFacts("listed", signature() && store.changes !== "git" && reviewReady() ? reviewCount() : undefined),
+    setPanelFacts(
+      "listed",
+      signature() && store.changes !== "git" && reviewReady() && !reviewProblem() ? reviewCount() : undefined,
+    ),
   )
   onCleanup(() => setPanelFacts("listed", undefined))
 

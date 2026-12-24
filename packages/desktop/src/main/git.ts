@@ -11,8 +11,8 @@ import { policyNow } from "./local-policy"
 /*
  * Every git desktop main starts goes through here (git-inventory.test.ts). It runs outside any sandbox, in folders an
  * agent may write, so it must not run what an agent left there: the git itself is never one from the repository, on any
- * platform, and with Vector Local on core git-guard.ts decides the arguments, the environment and whether git may start
- * at all. A git that may not start fails with a GitGuard.Refused whose message is for the person: a caller shows it,
+ * platform, and core git-guard.ts decides the arguments, the environment and whether git may start at all: with Vector
+ * Local on for every command, with it off for one that reads a repository the person has not trusted. A git that may not start fails with a GitGuard.Refused whose message is for the person: a caller shows it,
  * and never takes it for a git that found nothing.
  */
 
@@ -141,14 +141,18 @@ export async function execGit(args: readonly string[], options: GitOptions): Pro
         signal: options.signal,
         windowsHide: true,
       },
-      (error, stdout, stderr) =>
-        resolve({
+      (error, stdout, stderr) => {
+        const unused = error
+          ? GitGuard.unused(args, options.cwd, options.env ?? untrustedChildEnvironment())
+          : undefined
+        return resolve({
           stdout: stdout.toString(options.bytes ? "latin1" : "utf8"),
-          stderr: stderr.toString("utf8"),
+          stderr: [stderr.toString("utf8"), ...(unused ? [`${unused}\n`] : [])].join(""),
           failed: error !== null,
           code: error === null ? 0 : typeof error.code === "number" ? error.code : null,
           error: error ?? undefined,
-        }),
+        })
+      },
     )
     if (options.input === undefined) return
     // A git that stops before it has read everything says why itself.

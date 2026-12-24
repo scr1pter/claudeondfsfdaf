@@ -73,7 +73,9 @@ test.describe("the new design", () => {
     await expect(launcher.getByRole("radio", { name: /^Vector/ })).toBeChecked()
     await expect(launcher.getByLabel("Agent instructions")).toBeFocused()
 
-    // One solid sheet with the design's own fields, whose border shows the focus: nothing of the browser's, no capitals.
+    // One solid sheet with the design's own fields: nothing of the browser's, and no capitals. The field with the
+    // keyboard shows it by its border alone, as the Workflows board draws it (.vx-field:focus-visible).
+    await expect(launcher.getByLabel("Agent instructions")).toHaveCSS("border-color", "rgba(182, 159, 247, 0.45)")
     const appearance = await launcher.evaluate((element) => {
       const style = getComputedStyle(element)
       const field = getComputedStyle(element.querySelector("#vector-agent-workspace-name")!)
@@ -84,7 +86,6 @@ test.describe("the new design", () => {
         border: `${field.borderTopWidth} ${field.borderTopStyle}`,
         promptBorder: `${prompt.borderTopWidth} ${prompt.borderTopStyle}`,
         promptOutline: prompt.outlineStyle,
-        focusShows: prompt.borderTopColor !== field.borderTopColor,
         labelTransform: getComputedStyle(element.querySelector('[data-part="label"]')!).textTransform,
       }
     })
@@ -94,7 +95,6 @@ test.describe("the new design", () => {
       border: "1px solid",
       promptBorder: "1px solid",
       promptOutline: "none",
-      focusShows: true,
       labelTransform: "none",
     })
 

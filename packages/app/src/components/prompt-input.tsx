@@ -133,6 +133,7 @@ import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
+import { useTypeBehind } from "@/utils/type-behind"
 import { same } from "@/components/prompt-input/submission-state"
 import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
@@ -1216,9 +1217,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const renderEditorWithCursor = (parts: Prompt) => {
     const cursor = currentCursor()
+    const empty = !editorRef.textContent?.replace(/\u200B/g, "")
     renderEditor(parts)
-    // Written in the other copy of the app, in front of this one: the caret is where it was left there.
-    const there = document.hasFocus() ? undefined : prompt.cursor()
+    // Written in the other copy of the app, in front of this one: the caret is where it was left there. So it is for
+    // words that come into an empty box, as those typed while a first message opened its session: more may follow them.
+    const there = empty || !document.hasFocus() ? prompt.cursor() : undefined
     if (cursor !== null) setCursorPosition(editorRef, there ?? cursor)
   }
 
@@ -1707,7 +1710,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
-  const [search] = useSearchParams<{ draftId?: string }>()
+  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
   const openTabs = useTabs()
   /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
   const cloudPlace: CloudPlace = {
@@ -2721,6 +2724,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (text === true ? send.blank() : !holdsHandoff(prompt.current(), text)) return
       void sendDraft(new Event("submit"))
     })
+  })
+
+  useTypeBehind({
+    editor: () => editorRef,
+    box: () => prompt.capture(),
+    // A message that came with the page goes out first, without these words.
+    ready: () => prompt.ready() && !props.autoSubmit && !search.prompt,
   })
 
   const handleKeyDown = (event: KeyboardEvent) => {

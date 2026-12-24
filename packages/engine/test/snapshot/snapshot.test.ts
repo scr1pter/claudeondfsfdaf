@@ -20,6 +20,7 @@ import {
   TestInstance,
   tmpdirScoped,
 } from "../fixture/fixture"
+import { git, repository } from "../../../core/test/fixture/git-programs"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(
@@ -2022,7 +2023,14 @@ const real = <A>(run: () => Promise<A>) => Effect.promise(run)
 it.instance(
   "a restore puts back files with any name, links and folders",
   Effect.gen(function* () {
-    const names = ["with space.txt", 'say "hi".txt', "café ü.txt", "back\\slash.txt", ":colon.txt", "tab\there.txt"]
+    // Windows has no file with a quotation mark, a backslash, a colon or a tab in its name.
+    const names = [
+      "with space.txt",
+      "café ü.txt",
+      ...(process.platform === "win32"
+        ? ["#hash.txt", "[one].txt"]
+        : ['say "hi".txt', "back\\slash.txt", ":colon.txt", "tab\there.txt"]),
+    ]
     const { directory } = yield* TestInstance
     yield* real(() => Promise.all(names.map((name) => Bun.write(path.join(directory, name), "old"))))
     yield* write(`${directory}/gone/deep/one.txt`, "one")
@@ -2262,4 +2270,35 @@ it.instance(
     expect(yield* readText(`${dir}/b.txt`)).toBe("by hand")
   }),
   { git: true },
+)
+
+// With Vector Local off and a repository nobody trusts, whose own settings and those of one inside name programs.
+nonWindowsIt("runs no program the repository or one inside it names", () =>
+  Effect.gen(function* () {
+    const place = yield* tmpdirScoped().pipe(Effect.provide(LayerNode.compile(CrossSpawnSpawner.node)))
+    const ran = path.join(place, "ran")
+    const root = yield* Effect.promise(() => repository(path.join(place, "repository")))
+    yield* Effect.promise(async () => {
+      const inner = await repository(path.join(root, "inner"))
+      git(root, "add", "inner")
+      git(root, "commit", "-qm", "inner")
+      for (const folder of [root, inner]) {
+        git(folder, "config", "core.fsmonitor", `echo ran >> '${ran}'; false`)
+        git(folder, "config", "filter.x.clean", `echo ran >> '${ran}'; cat`)
+        await fs.writeFile(path.join(folder, ".git", "info", "attributes"), "f filter=x\n")
+        await fs.writeFile(path.join(folder, "f"), "1111\n")
+      }
+    })
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* Effect.promise(() => fs.writeFile(path.join(root, "g"), "2222\n"))
+      expect((yield* snapshot.patch(before!)).files).toEqual([fwd(root, "g")])
+      expect(yield* snapshot.diff(before!)).toContain("+2222")
+      const after = yield* snapshot.track()
+      expect((yield* snapshot.diffFull(before!, after!)).map((item) => item.file)).toEqual(["g"])
+    }).pipe(provideInstance(root))
+    expect(yield* Effect.promise(() => Bun.file(ran).exists())).toBe(false)
+  }),
 )

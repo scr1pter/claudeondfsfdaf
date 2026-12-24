@@ -289,9 +289,9 @@ const validBranchName = Effect.fnUntraced(function* (git: Git.Interface, cwd: st
   return result.exitCode === 0 && result.text().trim() === name
 })
 
-// Why no git starts in the folder with Vector Local on. Asked first, as each read answers it like no changes.
-const refusal = (cwd: string) =>
-  Egress.policy().enabled ? GitGuard.start(["status"], cwd, process.env).refused : undefined
+// Why git may not start in the folder, or could only answer wrongly there. Asked first, as each read answers it like no
+// changes.
+const refusal = (cwd: string, subcommand = "status") => GitGuard.start([subcommand], cwd, process.env).refused
 
 const readable = Effect.fnUntraced(function* (cwd: string) {
   const refused = refusal(cwd)
@@ -544,7 +544,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
             reason: "non-git",
           })
         }
-        const refused = refusal(ctx.directory)
+        const refused = refusal(ctx.directory, "apply")
         if (refused !== undefined) return yield* new PatchApplyError({ message: refused, reason: "refused" })
         const applied = yield* git.applyPatch(ctx.directory, input.patch)
         if (applied.exitCode !== 0) {
@@ -566,6 +566,10 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
         const cwd = ctx.directory
         const message = input.message.trim() || "Update"
         const local = Egress.policy().enabled
+
+        // Changes that could not be shown are not committed either.
+        const refused = refusal(cwd)
+        if (refused !== undefined) return yield* new CommitError({ message: refused, reason: "commit-failed" })
 
         // Never commit a clean tree — report a no-op instead of creating an empty commit. With Vector Local on, git may
         // also find nothing because it did not start (core git-guard.ts), and then the reason is what matters.
@@ -686,7 +690,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           })
         }
         const cwd = ctx.directory
-        const refused = refusal(cwd)
+        const refused = refusal(cwd, "switch")
         if (refused !== undefined) return yield* new SwitchError({ message: refused, reason: "switch-failed" })
         const name = input.branch.trim()
         if (!(yield* validBranchName(git, cwd, name))) {

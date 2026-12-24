@@ -29,6 +29,7 @@ import {
   resolveAgentPath,
   runCli,
   runExternalCodingAgent,
+  openTerminalAgents,
   runningTerminalAgents,
   runsThroughCmd,
   signedInFromProbe,
@@ -1949,8 +1950,16 @@ describe("commands for the built-in terminal", () => {
       { id: "gemini", projectPath: "/repo" },
       { zeroDataRetention: async () => false, env: gemini.env, prepare, runs, chatRunning: 2 },
     )
-    expect(started.launch.args[1]).toContain(join(runs, "next", "terminal-agent.pid"))
+    const marker = join(runs, "next", "terminal-agent.pid")
+    expect(started.launch.args[1]).toContain(marker)
     expect(await runningTerminalAgents(runs)).toBe(2)
+    // What quitting would stop: neither the one an earlier Vector left behind nor the one whose terminal is not open yet.
+    expect(openTerminalAgents()).toBe(0)
+    await writeFile(marker, String(process.pid))
+    expect(openTerminalAgents()).toBe(1)
+    await rm(marker)
+    expect(openTerminalAgents()).toBe(0)
+    await writeFile(marker, JSON.stringify({ pendingUntil: Date.now() + 60_000 }))
     // The renderer has not opened the first terminal yet, but its reservation still occupies the fourth slot.
     await expect(
       launchAgentTerminal(
