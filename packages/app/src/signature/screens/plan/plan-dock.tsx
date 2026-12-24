@@ -67,9 +67,17 @@ export function PlanDock(props: {
   // says it, not a running plan: the engine saves it before the session counts as busy.
   createEffect(
     on(
-      () => ({ session: props.sessionID, ready: view().state === "ready", approved: !!view().approved }),
+      () => ({
+        session: props.sessionID,
+        ready: view().state === "ready",
+        approved: !!view().approved,
+        versions: view().versions.length,
+      }),
       (now, before) => {
-        if (now.session === before?.session && before?.ready && now.approved) planMode.setEnabled(false)
+        if (!before || now.session !== before.session) return
+        if (before.ready && now.approved) planMode.setEnabled(false)
+        // An undo took the approval back and wrote no version: the plan waits again, so the person is planning again.
+        if (before.approved && now.ready && now.versions <= before.versions) planMode.setEnabled(true)
       },
     ),
   )

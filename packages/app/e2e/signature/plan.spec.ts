@@ -341,6 +341,35 @@ test("ready: approved in another window, the composer leaves Plan mode", async (
   await expect(mode(page)).not.toHaveAccessibleName("Mode: Plan")
 })
 
+test("stopped: once the approval is undone the plan waits again, and so does Plan mode", async ({ page }) => {
+  const events: unknown[] = []
+  const session = { directory: "", info: {} as Record<string, unknown> }
+  const sent = await open(page, {
+    state: "stopped",
+    tune: (mock) => {
+      session.directory = mock.directory
+      session.info = mock.sessions.find((item) => item.id === WARN_ID)!
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  await expect(mode(page)).toHaveAccessibleName("Mode: Manual")
+  events.push({
+    directory: session.directory,
+    payload: {
+      type: "session.updated",
+      properties: { sessionID: WARN_ID, info: { ...session.info, revert: { messageID: "msg_1002_user" } } },
+    },
+  })
+  await expect(readyDock(page)).toBeVisible()
+  await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
+  await page.locator('[data-component="prompt-input"]').fill("Keep the old table")
+  await page.locator('[data-component="prompt-input"]').press("Enter")
+  const message = await only(sent)
+  expect(message.agent).toBe("plan")
+  expect(message.parts[0]?.metadata?.[KEY]).toEqual({ op: "request" })
+})
+
 test("ready: an approval that fails in the dock keeps the focus, the comment and Plan mode", async ({ page }) => {
   await open(page, { intercept: (page) => page.route(/\/prompt_async(\?|$)/, (route) => route.abort()) })
   const approve = readyDock(page).getByRole("button", { name: "Approve and run", exact: true })
