@@ -3,9 +3,10 @@ import path from "node:path"
 import { docsMoved } from "../src/data/docs-nav"
 
 // The owner asked for a setting that sends each finished task to Vectorscope, after LLM-as-a-judge when that is on,
-// and for its diagram on the site before it is built (21 November 2026). Until the setting ships, the homepage and the
-// docs show it labelled Coming soon, in the order it will run: the task, the judge, then the review. The pull request
-// that ships it replaces the label with its release label and updates this file in the same change.
+// and for its diagram on the site before it is built (21 November 2026). Until the setting ships, the docs
+// show it labelled Coming soon, in the order it will run: the task, the judge, then the review. The pull request
+// that ships it replaces the label with its release label and updates this file in the same change. The home page says
+// nothing of it since its rewrite for solopreneurs and micro-startups (23 December 2026).
 const web = path.join(import.meta.dir, "..")
 // Template text wraps across lines, so the copy is compared with its whitespace folded.
 const read = async (file: string) => (await Bun.file(path.join(web, file)).text()).replace(/\s+/g, " ")
@@ -17,10 +18,6 @@ const docsPage = await read("src/layouts/DocsPage.astro")
 
 // What the component renders: its frontmatter and its styles left out.
 const diagram = component.replace(/^--- .*? ---/, "").replace(/<style>.*<\/style>/, "")
-const home = lander.slice(
-  lander.indexOf('<section id="code-review"'),
-  lander.indexOf("</section>", lander.indexOf('<section id="code-review"')),
-)
 const docs = verified.slice(verified.indexOf('<h2 id="then-code-review">'), verified.indexOf("</DocsPage>"))
 const pointer = vectorscope.slice(
   vectorscope.indexOf('<h2 id="after-every-task">'),
@@ -66,28 +63,9 @@ test("the diagram is real text labelled by its caption, and its arrows are hidde
   expect(component).toContain("--rp-title: var(--landing-title, var(--d-heading));")
 })
 
-test("the homepage section sits between Privacy and Trust and is labelled Coming soon", () => {
-  const privacy = lander.indexOf('<section id="privacy"')
-  const section = lander.indexOf('<section id="code-review"')
-  expect(privacy).toBeGreaterThan(-1)
-  expect(section).toBeGreaterThan(lander.indexOf("</section>", privacy))
-  expect(lander.indexOf('<section id="trust"')).toBeGreaterThan(section)
-  expect(home).toContain('data-chapter="Review"')
-  expect(home).toContain('<p class="story-kicker" data-reveal>Coming soon</p>')
-  expect(home).toContain(
-    '<h2 id="code-review-title" class="story-title" data-reveal>Done, judged, then&nbsp;reviewed.</h2>',
-  )
-  expect(home).toContain(
-    "Soon, turning on code review in the desktop app's settings will send each task you run there that changes files to Vectorscope, Vector's code review agent, once the work is done. With LLM-as-a-judge on, the judge checks the work first.",
-  )
-  expect(home).toContain('<ReviewPipeline id="code-review-diagram" tone="landing" />')
-  expect(home).toContain(
-    '<a class="landing-pill" href="/docs/verified-completion#then-code-review">See how it will work</a>',
-  )
-  // Neither the hero nor the self-evolving section carries it.
-  expect(lander.slice(lander.indexOf('<section id="ch-start"'), lander.indexOf("<AppShots />"))).not.toContain(
-    "ReviewPipeline",
-  )
+test("the home page does not offer the setting before it ships", () => {
+  expect(lander).not.toContain("ReviewPipeline")
+  expect(lander).not.toMatch(/after (?:each|every) task|each finished task|every task/i)
 })
 
 test("the docs describe it under Verified completion, labelled Coming soon, with a pointer from Vectorscope", () => {
@@ -136,7 +114,7 @@ test("the copy says both checks are opt-in, off by default and cost extra model 
 })
 
 test("the copy keeps to the site's wording rules", () => {
-  for (const text of [diagram, home, docs, pointer].map(words)) {
+  for (const text of [diagram, docs, pointer].map(words)) {
     expect(text).not.toMatch(
       /\bprojects?\b|\bexactly\b|guaranteed|\bfully\b|verifies (?:its work )?before|every task where|never exceeds|Run Guard|is sized|stops a run/i,
     )

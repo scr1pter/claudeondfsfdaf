@@ -71,13 +71,12 @@ test("site copy never says every free-model request asks not to train, which sto
   )
   expect(found.flat()).toEqual([])
   // What replaced them says which models ask not to train, and that the others wait for the acceptance.
-  for (const file of ["packages/web/src/components/Lander.astro", "packages/web/src/pages/investors.astro"]) {
-    const text = (await Bun.file(root + file).text()).replace(/\s+/g, " ")
-    expect(text).toContain("free models whose providers don't train ask")
-    expect(text).toMatch(
-      /May train on your prompts.? (?:and )?(?:are )?sent only after (?:you accept|the user accepts) that once/,
-    )
-  }
+  // The home page says neither since 23 December 2026; it sends nobody to a free model without the app's own label.
+  const text = (await Bun.file(root + "packages/web/src/pages/investors.astro").text()).replace(/\s+/g, " ")
+  expect(text).toContain("free models whose providers don't train ask")
+  expect(text).toMatch(
+    /May train on your prompts.? (?:and )?(?:are )?sent only after (?:you accept|the user accepts) that once/,
+  )
 })
 
 test("the free-model flow never tells anyone to connect an OpenRouter account of their own", async () => {
