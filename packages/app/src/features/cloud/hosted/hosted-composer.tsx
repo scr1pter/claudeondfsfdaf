@@ -438,6 +438,7 @@ export function useHostedActions(
   show?: (session: HostedSession) => boolean,
   runs?: () => string[],
 ) {
+  const signature = useSignature()
   const [confirming, setConfirming] = createSignal<string>()
   const [notices, setNotices] = createSignal<HostedNotice[]>([])
   // Every action starts without notices, so what Stop said is newer than whatever comes in after it.
@@ -513,6 +514,9 @@ export function useHostedActions(
         // The service can take a Stop it could not write down, and answers with the run as it still is.
         const now = answer.ok ? decodeSessionAnswer(answer.body) : undefined
         if (now && !sessionControls(now).stop) stopped.add(session.id)
+        // It goes on using the plan's hours then, so the person has to know. Today's design keeps its one sentence.
+        if (now && sessionControls(now).stop && signature())
+          return { ok: false, message: "Vector could not stop the cloud computer. It is still running. Try again." }
         return answer
       }),
     // The link's own end: 24 hours at most, and never past the disks' deletion date (H1a).
@@ -815,8 +819,9 @@ export function useHostedStart(
   const signature = useSignature()
   const toast = input.toast ?? showToast
   const time = input.time ?? when
-  // A question in the chat takes the message box's place while this is open, and what the box reads ends with it. So the
-  // Signature shell reads the computer's status here too. Zero data retention is read here in both designs.
+  // The message box can go while this is open: today's design puts a question in its place, and a window made narrow can
+  // show the changes instead of the chat. What the box reads ends with it, so the Signature shell reads the computer's
+  // status here too. Zero data retention is read here in both designs.
   useHostedReading(() => (signature() && computer.shown() ? "computer" : undefined))
   const retention = useRetention(() => computer.chat())
   // Of the chat's server, not of the one selected in the app: those words are the chat's.

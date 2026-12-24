@@ -370,12 +370,26 @@ test("a computer that runs on after its Stop was taken can still be taken over",
   await button(page, "Stop").click()
   await button(page, "Stop now").click()
   await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  // It still uses the plan's hours, so nothing may say that it is stopping.
+  await expect(bar(page)).toContainText("Vector could not stop the cloud computer. It is still running. Try again.")
+  await expect(page.getByText("Vector is saving the computer’s disk")).toHaveCount(0)
   await button(page, "Take over").click()
   await expect(bar(page)).toContainText("You have control of the cloud computer")
   await cloud(page, (cloud) => void (cloud.deaf = false), undefined)
   await button(page, "Stop").click()
   await button(page, "Stop now").click()
   await expect(bar(page)).toHaveCount(0)
+})
+
+test("with the redesign off, a Stop that was taken keeps today's sentence, also when the computer runs on", async ({
+  page,
+}) => {
+  await open(page, {}, { on: false })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await cloud(page, (cloud) => void (cloud.deaf = true), undefined)
+  await today.getByRole("button", { name: "Stop", exact: true }).click()
+  await today.getByRole("button", { name: "Stop now" }).click()
+  await expect(today).toContainText("Vector is saving the computer's disk and stopping it.")
 })
 
 test("a refused Stop stays said when the files answer after it", async ({ page }) => {

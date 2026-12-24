@@ -409,6 +409,7 @@ for (const late of [
     if (late.asks) {
       turns.ask()
       await expect(question(page)).toBeVisible()
+      await expect(composer(page)).toBeVisible()
     }
     if (!late.asks) {
       await page.route(/\/hosted-jobs(?:\?|$)/, async (route) => {
@@ -447,6 +448,7 @@ for (const asks of [false, true])
     if (asks) {
       turns.ask()
       await expect(question(page)).toBeVisible()
+      await expect(composer(page)).toBeVisible()
     }
     const failed = page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
     engine.fails = true
@@ -477,6 +479,7 @@ for (const on of [true, false])
     await page.getByRole("dialog").getByRole("textbox").first().fill("Fix the site")
     turns.ask()
     if (on) await expect(question(page)).toBeVisible()
+    if (on) await expect(composer(page)).toBeVisible()
     // Today's question takes the message box's place, and nothing can start then: the box reads the plan.
     if (!on) await expect(composer(page)).toHaveCount(0)
     if (!on) turns.answer()
@@ -625,9 +628,11 @@ test("a question over the message box leaves the form able to queue its job", as
     .fill("It builds")
   turns.ask()
   await expect(question(page)).toBeVisible()
+  await expect(composer(page)).toBeVisible()
   await form(page).getByRole("button", { name: "Queue it" }).click()
   await expect(form(page)).toHaveCount(0)
   await expect(question(page)).toBeVisible()
+  await expect(composer(page)).toBeVisible()
   expect(await calls(page, "queue")).toHaveLength(1)
 })
 
