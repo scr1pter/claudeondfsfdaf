@@ -93,7 +93,18 @@ export async function openSidebarEntry(page: Page, entry: Locator) {
 
 /** The open list of models: a dialog in the old design, a popover over its chip in the new one. */
 export function modelPicker(page: Page) {
-  return page.locator(".vector-select-model-dialog, .vector-model-popover")
+  return page.locator(".vector-select-model-dialog, .vector-model-popover, [data-vxs-picker]")
+}
+
+/** The search of the open list of models. */
+export function modelSearch(page: Page) {
+  return modelPicker(page).getByPlaceholder("Search models")
+}
+
+/** The headers of the open list of models that open and close their rows, or the one named `label`. */
+export function modelSections(page: Page, label?: string) {
+  const heads = modelPicker(page).locator('button[data-model-section-toggle], button[data-slot="head"]')
+  return label ? heads.filter({ hasText: label }) : heads
 }
 
 /** The rows of the composer's open Mode menu (Normal, Quick, Fast, Deep research). */
