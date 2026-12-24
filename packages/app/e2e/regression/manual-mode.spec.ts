@@ -64,7 +64,7 @@ async function rows(page: Page, on: boolean) {
   await chip(page).click()
   return on
     ? page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio")
-    : page.getByRole("group", { name: "Mode" }).getByRole("button")
+    : page.getByRole("group", { name: "Mode", exact: true }).getByRole("button")
 }
 
 for (const on of [true, false])

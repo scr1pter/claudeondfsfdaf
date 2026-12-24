@@ -269,7 +269,9 @@ test("locked: everything is off limits and says why", async ({ page }) => {
   await expect(content(page)).toContainText("Your organization manages these settings.")
   await expect(main(page)).toBeChecked()
   for (const target of [main(page), web(page)]) await expect(target).toBeDisabled()
-  const buttons = content(page).getByRole("button")
+  // Only the network log opens: it changes nothing.
+  await expect(content(page).getByRole("button", { name: "Open", exact: true })).toBeEnabled()
+  const buttons = content(page).getByRole("button", { name: /^(?!Open$)/ })
   expect(await buttons.count()).toBe(5) // Confirm change, Discard, Remove and two Add agreement.
   for (const button of await buttons.all()) await expect(button).toBeDisabled()
   expect(engine.sent).toEqual([])
