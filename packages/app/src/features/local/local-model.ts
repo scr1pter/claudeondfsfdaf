@@ -1,4 +1,5 @@
 import { Hands } from "@vectordevai/schema/hands"
+import { LocalMode } from "@vectordevai/schema/local-mode"
 import type {
   Config,
   EgressEvent,
@@ -15,6 +16,7 @@ import type {
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import type { LocalProbe } from "@vectordevai/core/local-mode/probe"
 import { LocalRecommend } from "@vectordevai/core/local-mode/recommend"
+import { Schema } from "effect"
 
 // Vector Local in the app, as data: the composer's pill, the session popover's counters, the network log's rows, the
 // "Off in Vector Local" labels and the Allow dialog's choices. Every view of Vector Local reads these, so the copy lives
@@ -322,6 +324,18 @@ export function offInLocal(status: LocalStatus, options: { everywhere?: boolean 
         ...(allowed ? { allowed } : {}),
       }
     })
+}
+
+/** What an engine's answer to GET /local says about the cloud computer. Whatever cannot be read is "unread". */
+export function cloudInLocal(answer: { data?: unknown; status?: number }): "open" | "off" | "unread" {
+  // An engine from before the Local API, and a server that is not Vector's, have no Vector Local (use-local.ts).
+  if (answer.status === 404) return "open"
+  if (answer.status !== 200) return "unread"
+  const status = answer.data as LocalStatus | undefined
+  if (!status?.policy) return "open"
+  if (!Schema.is(LocalMode.Policy)(status.policy)) return "unread"
+  if (!status.policy.enabled) return "open"
+  return offInLocal(status).find((item) => item.source.id === "cloud-computer")?.state === "allowed" ? "open" : "off"
 }
 
 /** What Vector Local says it does not reach, from the registry: Chromium's own traffic and the agent's programs. */

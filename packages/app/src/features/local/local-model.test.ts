@@ -34,6 +34,7 @@ import {
   blockedNotice,
   offWhy,
   checksFor,
+  cloudInLocal,
   configRoles,
   exportName,
   identityChanged,
@@ -737,5 +738,31 @@ describe("copy", () => {
         /\bprojects?\b/i,
       ])
         expect(text).not.toMatch(banned)
+  })
+})
+
+describe("cloudInLocal", () => {
+  const said = (data: unknown, code = 200) => cloudInLocal({ data, status: code })
+
+  test("Vector Local keeps the cloud computer off unless the owner allowed it", () => {
+    expect(said(status({ policy: { enabled: false } }))).toBe("open")
+    expect(said(status())).toBe("off")
+    const allow = [{ source: "cloud-computer", reason: "Night builds", added_at: 1, added_by: "app" as const }]
+    expect(said(status({ policy: { allow } }))).toBe("open")
+    // An engine whose registry does not name it says nothing that would let words out.
+    expect(said({ ...status(), sources: [] })).toBe("off")
+  })
+
+  test("an engine without Vector Local has nothing off", () => {
+    expect(said(undefined, 404)).toBe("open")
+    expect(said({})).toBe("open")
+  })
+
+  test("what cannot be read is not taken for off", () => {
+    expect(said(undefined, 500)).toBe("unread")
+    expect(said(undefined, 401)).toBe("unread")
+    expect(said(undefined, 403)).toBe("unread")
+    expect(cloudInLocal({})).toBe("unread")
+    expect(said({ policy: { enabled: "perhaps" } })).toBe("unread")
   })
 })

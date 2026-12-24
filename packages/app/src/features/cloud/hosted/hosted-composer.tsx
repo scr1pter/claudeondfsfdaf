@@ -8,6 +8,7 @@ import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
+import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useSignature } from "@/signature/flag"
 import { hasDoor, openDoor } from "@/signature/frame/doors"
@@ -153,6 +154,8 @@ export function useHostedComputer(sessionID: () => string | undefined) {
   }
   return {
     platform,
+    /** The server this chat runs on. */
+    sdk: serverSDK,
     shown,
     /** The plan was read, so `shown` is an answer and not only "not yet". */
     settled: () => plan.state === "ready" || plan.state === "errored",
@@ -545,7 +548,10 @@ export function useHostedStart(
   // A question in the chat takes the message box's place while this is open, and what the box reads ends with it. So the
   // Signature shell reads both here too: the computer's status, and zero data retention.
   useHostedReading(() => (signature() && computer.shown() ? "computer" : undefined))
-  const zdr = signature() ? useZdrStatus() : undefined
+  // Of the chat's server, not of the one selected in the app: those words are the chat's.
+  const chatSDK = computer.sdk()
+  const zdr = signature() ? useZdrStatus({ server: () => chatSDK.server }) : undefined
+  const cloudInLocal = useCloudInLocal()
   const status = () => computer.status()
   const plan = () => status()?.plan
   const [mode, setMode] = createSignal<Mode>(input.mode)
@@ -583,7 +589,10 @@ export function useHostedStart(
     closed = true
   })
 
-  /** True, once the person has been told, when nothing may be sent. Not known counts as on, as in the message box. */
+  /**
+   * True, once the person has been told, when nothing may be sent: zero data retention without the web, or Vector Local.
+   * Not known counts as on, as in the message box.
+   */
   const shut = async () => {
     const again = () => void start()
     if (await input.shut?.(again)) return true
@@ -602,9 +611,12 @@ export function useHostedStart(
       return true
     }
     const retention = zdr?.status()
-    if (!retention?.enabled || retention.web) return false
-    showToast({ title: language.t("vxs.commands.cloud.zdr"), variant: "error" })
-    return true
+    if (retention?.enabled && !retention.web) {
+      showToast({ title: language.t("vxs.commands.cloud.zdr"), variant: "error" })
+      return true
+    }
+    // Asked last, right before the words leave.
+    return cloudInLocal(chatSDK, again)
   }
 
   // The service has the job, or may have it: nobody is told later that it was not queued.
