@@ -1711,6 +1711,37 @@ describe("a managed copy of a repository the person goes on working in", () => {
     }
   })
 
+  test.skipIf(process.platform === "win32")(
+    "a part whose name git quotes is not merged through a link, and is kept in the checkpoint",
+    async () => {
+      const odd = ['q"uote.txt', "t\tab.txt", "back\\slash.txt", "bell\u0007.txt"]
+      await repository({ "a.txt": "a\n" })
+      await mkdir(join(sourcePath, "docs"))
+      for (const name of [...odd, 'o"ld.txt']) await writeFile(join(sourcePath, "docs", name), `${name}\n`)
+      await commit(sourcePath, "Docs")
+      const record = await agent()
+      for (const name of odd) await writeFile(join(record.isolatedPath, "docs", name), "after\n")
+      await runGit(["mv", 'docs/o"ld.txt', "new.txt"], record.isolatedPath)
+      const parts = parseUnifiedDiff((await refreshParallelWorkspace(record.id)).diff).map((file) => file.path)
+      expect(parts).toHaveLength(5)
+      await rename(join(sourcePath, "docs"), join(sourcePath, "moved"))
+      await symlink("moved", join(sourcePath, "docs"))
+      for (const part of parts)
+        expect((await mergeParallelWorkspaceSelection(record.id, { files: [part] }, true)).error).toContain(
+          "docs is a link to another folder now",
+        )
+      for (const name of [...odd, 'o"ld.txt'])
+        expect(await text(join(sourcePath, "moved", name))).toBe(`${name}\n`)
+      await rm(join(sourcePath, "docs"))
+      await rename(join(sourcePath, "moved"), join(sourcePath, "docs"))
+      const quoted = parts.find((part) => part.includes("uote"))!
+      const merged = await mergeParallelWorkspaceSelection(record.id, { files: [quoted] })
+      expect(merged.error).toBeUndefined()
+      expect(await text(join(sourcePath, "docs", odd[0]!))).toBe("after\n")
+      expect(await text(join(merged.checkpointPath!, "..", "merge-files.json"))).toContain("uote.txt")
+    },
+  )
+
   test("a folder can move and leave a link, and a link can become a folder", async () => {
     await repository({ "a.c": "int a;\n" })
     for (const name of ["docs", "real", "junk"]) {

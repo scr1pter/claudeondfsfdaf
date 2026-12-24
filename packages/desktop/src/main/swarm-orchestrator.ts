@@ -549,7 +549,8 @@ export async function mergeSwarmRun(id: string, force = false, expected?: Pick<E
     currentStep: "Swarm changes merged into main",
     error: undefined,
     completedAt: now(),
-    summary: `Merged the swarm's ${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? "" : "s"} into the repository.`,
+    // Names what was left behind too: nothing else shows this workspace.
+    summary: merged.finalSummary,
     logs: [...current.logs, `${now()}  Aggregate diff merged into the repository.`].slice(-240),
   }))
 }
@@ -577,6 +578,7 @@ export async function mergeSwarmRunSelection(
         ? "All approved changes merged"
         : "Approved changes merged; review remains",
     completedAt: refreshed.status === "merged" ? now() : current.completedAt,
+    summary: refreshed.status === "merged" ? refreshed.finalSummary : current.summary,
     changedFiles: refreshed.changedFiles,
     diff: refreshed.diff,
     riskLevel: refreshed.riskLevel,
