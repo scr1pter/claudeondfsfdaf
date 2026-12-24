@@ -30,6 +30,7 @@ import {
 } from "@/features/pull-requests/ai-review"
 import type { PullRequestDetail } from "@/features/pull-requests/pull-requests"
 import { LocalFixSlot } from "@/features/vectorscope/local-fix-slot"
+import { oneClick } from "@/utils/one-press"
 import {
   Check,
   CheckMark,
@@ -155,7 +156,8 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
             data-vxs-part="vs-stop"
             title={language.t("vxs.vectorscope.review.stop.tip")}
             aria-disabled={state().stopping() ? "true" : undefined}
-            onClick={model().stopReview}
+            // It takes the place of the button that started the review.
+            onClick={oneClick(() => model().stopReview())}
           >
             <span aria-hidden="true" />
             {language.t("vxs.vectorscope.stop")}

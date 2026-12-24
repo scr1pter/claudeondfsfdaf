@@ -253,6 +253,7 @@ test("sensitive approval displays sanitized paths, destinations, paste previews 
       "Provider flagged this step: Review this\nWatch this step closely.",
     ],
     [{ why: "ide_run" }, "This runs code in “Mail”."],
+    [{ why: "unclear" }, "Vector can't tell what this does. It may send or submit something."],
   ] as const
   for (const [detail, body] of cases) {
     expect(

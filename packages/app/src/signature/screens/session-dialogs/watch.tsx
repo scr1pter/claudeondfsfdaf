@@ -197,7 +197,7 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
         <Match when={holder.appRequest()}>
           {(request) => (
             <Show when={request().id} keyed>
-              {(id) => <AppAsk request={request()} requestID={id} />}
+              {(id) => <AppAsk request={request()} requestID={id} directory={props.card.ask!.directory} />}
             </Show>
           )}
         </Match>
@@ -253,7 +253,7 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
 }
 
 /** Deny and Allow (once) for the app ask the holder waits on. The rules are today's (createAppAsk). */
-function AppAsk(props: { request: PermissionRequest; requestID: string }) {
+function AppAsk(props: { request: PermissionRequest; requestID: string; directory: string }) {
   const language = useLanguage()
   const ask = createAppAsk(props)
   return (

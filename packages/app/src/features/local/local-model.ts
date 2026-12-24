@@ -718,6 +718,12 @@ export function retention(days: number) {
 
 // ---- Model servers -----------------------------------------------------------------------------------------------
 
+/** Whether a model server is on the internet while Web access is None: Vector Local lets nothing ask it then. */
+export function outOfReach(policy: Pick<Policy, "enabled" | "web">, server: string) {
+  if (!policy.enabled || policy.web !== "none") return false
+  return LocalPolicy.hostClass(URL.canParse(server) ? new URL(server).hostname : server) === "internet"
+}
+
 /** The labels a model server carries: where it is, whether its prompts are encrypted, whether it forwards them. */
 export function serverLabels(server: Pick<LocalServer, "class" | "encrypted" | "forwards" | "origin">) {
   return [

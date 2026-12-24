@@ -18,7 +18,7 @@ import type { PanelContext } from "../../registry/context"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
 import { createBrowserController, type BrowserController } from "./controller"
-import { askCopies, browserRuns, setBrowserView, setRunCard, surface } from "./control-store"
+import { askCopies, browserRuns, cardKeys, setBrowserView, setRunCard, surface } from "./control-store"
 import { browserDataApi, browserWindowApi } from "./desktop-window"
 import { onEscape } from "./escape"
 import { BrowserFilm } from "./film"
@@ -45,8 +45,8 @@ import {
   WindowGlyph,
 } from "./glyphs"
 import { ImportSigninsLink } from "./import-signins"
-import { INSPECT_VIEW_AVAILABLE } from "./inspect-view"
-import { BrowserRunView, cardKeys } from "./run-view"
+import { BrowserInspectTools, inspectAvailable } from "./inspect-view"
+import { BrowserRunView } from "./run-view"
 import { SiteData } from "./site-data"
 import { StepsDrawer } from "./steps-drawer"
 
@@ -121,6 +121,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   })
   const dialog = useDialog()
   let section: HTMLElement | undefined
+  const [tools, setTools] = createSignal<HTMLElement>()
   // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The menu it
   // was picked in gives the focus to its button once it is gone, in a timer of its own, so this comes after that.
   onMount(() => {
@@ -239,7 +240,10 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       aria-label={browser.t("vxs.browser.label")}
     >
       <TabRow browser={browser} ctx={props.ctx} onClose={props.onClose} />
-      <ControlRow browser={browser} />
+      <ControlRow browser={browser} tools={setTools} />
+      <Show when={inspectAvailable()}>
+        <BrowserInspectTools browser={browser} directory={props.ctx.session?.directory} tools={tools()} />
+      </Show>
       <div data-vxs-part="browser-page" data-driving={browser.drivingFront() ? "" : undefined}>
         <div data-slot="viewport" ref={browser.setViewport} data-blank={browser.blank() ? "" : undefined}>
           <Show when={browser.blank()}>
@@ -563,7 +567,7 @@ function MoreMenu(props: { browser: BrowserController; ctx: PanelContext; onData
 
 // ---- Row 2: the address and who is using the page ----
 
-function ControlRow(props: { browser: BrowserController }) {
+function ControlRow(props: { browser: BrowserController; tools(place: HTMLElement): void }) {
   const t = props.browser.t
   const none = () => props.browser.blank()
   const phase = () => props.browser.phase()
@@ -597,9 +601,16 @@ function ControlRow(props: { browser: BrowserController }) {
       <Show when={line() && !browserRuns(props.browser.sessionKey)}>
         <RunControls browser={props.browser} />
       </Show>
-      <Tool label={t("vxs.browser.pick")} disabled={none()} off={!INSPECT_VIEW_AVAILABLE}>
-        <PickGlyph />
-      </Tool>
+      <Show
+        when={inspectAvailable()}
+        fallback={
+          <Tool label={t("vxs.browser.pick")} disabled={none()} off>
+            <PickGlyph />
+          </Tool>
+        }
+      >
+        <div ref={props.tools} data-slot="inspect" />
+      </Show>
     </div>
   )
 }

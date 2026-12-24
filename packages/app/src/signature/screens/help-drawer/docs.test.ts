@@ -95,3 +95,9 @@ test("the Panels line names the plan pane once that is there", () => {
 test("pushing to GitHub has an answer", () => {
   expect(contextFor("How do I push to GitHub?", drawerDocs(context, ownKeys))).toContain("Session … › Push to GitHub…")
 })
+
+test("no entry promises a risk rating, which the Changes panel does not show", () => {
+  const review = drawerDocs(context, ownKeys).find((doc) => doc.id === "Repository tools::Review changes")
+  expect(review?.body).toContain("Each file shows its additions and deletions")
+  expect(review?.body).not.toMatch(/\brisk\b/i)
+})

@@ -36,7 +36,7 @@ import {
 } from "@vectordevai/ui/signature/recipes/popover"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
 import { setV2Toast, showToast } from "@/utils/toast"
-import { showVxsToast, VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
+import { dismissVxsToast, showVxsToast, VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 
 // Vite injects the launch veil into every page; nothing here lifts it, so take it away.
@@ -213,7 +213,14 @@ function RouteDemo() {
 }
 
 function ToastDemo() {
+  const wanted = new URLSearchParams(location.search)
+  // The page's own functions, for what a spec shows one after another.
+  Object.assign(globalThis, { showVxsToast, dismissVxsToast })
   onMount(() => {
+    if (wanted.has("none")) return
+    if (wanted.has("pill"))
+      return void showVxsToast({ title: "Automation created · first run Nov 12, 2:00 AM", variant: "pill", duration: 600_000 })
+    if (wanted.has("today") || wanted.has("persistent")) return
     showVxsToast({
       title: "Link copied",
       description: "Anyone with the link can read this session.",
@@ -221,7 +228,6 @@ function ToastDemo() {
       dismissLabel: "Dismiss",
       duration: 600_000,
     })
-    showVxsToast({ title: "Automation created · first run Nov 12, 2:00 AM", variant: "pill", duration: 600_000 })
   })
   if (new URLSearchParams(location.search).has("persistent"))
     onMount(() => {
@@ -240,7 +246,7 @@ function ToastDemo() {
         ],
       })
     })
-  return <VxsToastRegion label="Notifications" />
+  return <VxsToastRegion label="Notifications" dismissLabel="Dismiss" />
 }
 
 function PopoverDemo() {
