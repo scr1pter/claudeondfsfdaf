@@ -13,9 +13,7 @@ html[data-shell="signature"]
   display: none;
 }
 
-html[data-shell="signature"]
-  [data-slot="session-review-v2-diff-scroll"]
-  [data-slot="session-review-v2-next"] {
+html[data-shell="signature"] [data-slot="session-review-v2-diff-scroll"] [data-slot="session-review-v2-next"] {
   gap: 10px;
 }
 
@@ -176,4 +174,325 @@ html[data-shell="signature"]
 html[data-shell="signature"] [data-slot="select-v2-content"]:has([data-slot="session-review-v2-mode-name"]) {
   box-sizing: border-box;
   width: 220px;
+}
+
+/* The mode menu's rows as the board draws them: the shown one has a violet check and keeps its colour. */
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
+  [data-component="menu-v2-item"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
+  [data-component="menu-v2-item"][data-selected]
+  [data-slot="menu-v2-item-content"] {
+  color: var(--menu-v2-fg);
+  font-weight: 440;
+}
+
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
+  [data-component="menu-v2-item"][data-selected]
+  [data-slot="menu-v2-item-indicator"] {
+  display: inline-flex;
+  color: #b69ff7;
+}
+
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
+  [data-component="menu-v2-item"][data-selected]
+  [data-slot="menu-v2-item-indicator"]
+  svg {
+  visibility: visible;
+}
+
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
+  [data-slot="select-v2-listbox"] {
+  padding: 2px;
+}
+
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
+  [data-component="menu-v2-item"] {
+  margin-top: 0;
+}
+
+/* Its arrow points down while the menu is open too. */
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-component="select-v2"].session-review-v2-mode[data-expanded]
+  [data-slot="select-v2-chevron"]
+  svg {
+  transform: rotate(180deg);
+}
+
+/* The filter: a small clear button, the board's violet border, and "No files match" a little lower. */
+html[data-shell="signature"] [data-slot="session-review-v2-filter"] [data-component="text-input-v2"]:focus-within {
+  outline-color: rgba(157, 132, 238, 0.7);
+}
+
+html[data-shell="signature"]
+  [data-slot="session-review-v2-filter"]
+  [data-slot="text-input-v2-icon-button"][data-variant="clear"] {
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  margin-right: -4px;
+  border-radius: 5px;
+  color: #878590;
+}
+
+html[data-shell="signature"]
+  [data-slot="session-review-v2-filter"]
+  [data-slot="text-input-v2-icon-button"][data-variant="clear"]
+  svg {
+  width: 14px;
+  height: 14px;
+}
+
+html[data-shell="signature"]
+  [data-slot="session-review-v2-list"]
+  [data-slot="session-review-v2-list-empty"]:not(:has(*)) {
+  padding-top: 60px;
+}
+
+/* "More": a box before each of the two choices, and the hint under the name of the one it is about. */
+html[data-shell="signature"] .session-review-v2-menu {
+  width: 236px;
+}
+
+html[data-shell="signature"] .session-review-v2-menu [data-component="menu-v2-item"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] .session-review-v2-menu [data-slot="menu-v2-separator"] {
+  width: auto;
+  margin: 2px 6px;
+}
+
+html[data-shell="signature"]
+  .session-review-v2-menu
+  [data-component="menu-v2-item"][role="menuitemcheckbox"]
+  [data-slot="menu-v2-item-indicator"] {
+  order: -1;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 3px;
+  color: #fff;
+}
+
+html[data-shell="signature"]
+  .session-review-v2-menu
+  [data-component="menu-v2-item"][role="menuitemcheckbox"][data-checked]
+  [data-slot="menu-v2-item-indicator"] {
+  border-color: transparent;
+  background: #9274ec;
+}
+
+html[data-shell="signature"]
+  .session-review-v2-menu
+  [data-component="menu-v2-item"][data-checked]
+  [data-slot="menu-v2-item-content"] {
+  color: var(--menu-v2-fg);
+  font-weight: 440;
+}
+
+html[data-shell="signature"] .session-review-v2-menu [data-slot="session-review-v2-menu-hint"] {
+  margin: -5px 0 0;
+  padding: 0 8px 5px 30px;
+  color: #878590;
+}
+
+html[data-shell="signature"] [data-component="menu-v2-item"][data-tone="danger"] [data-slot="menu-v2-item-content"] {
+  color: #f0b0b3;
+}
+
+/* The last file's "End of changes" stands in the middle of its card. */
+html[data-shell="signature"] [data-slot="session-review-v2-next"][data-done] {
+  justify-content: center;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-next"][data-done] [data-slot="session-review-v2-next-done"] {
+  flex: none;
+}
+
+html[data-shell="signature"]
+  [data-slot="session-review-v2-diff-scroll"]
+  [data-slot="session-review-v2-next"][data-done]
+  > [data-component="icon"] {
+  color: #b69ff7;
+}
+
+/* Comment: the board's distances, a field with one quiet border, and two small buttons. */
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"][data-variant="editor"]
+  [data-slot="line-comment-v2-shell"] {
+  gap: 8px;
+}
+
+html[data-shell="signature"]
+  [data-component="line-comment-v2"][data-variant="editor"]
+  [data-slot="line-comment-v2-label"] {
+  font: 530 13px/18px var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"][data-variant="editor"]
+  [data-slot="line-comment-v2-textarea"] {
+  box-sizing: border-box;
+  padding: 8px 10px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"][data-variant="editor"]
+  [data-slot="line-comment-v2-textarea"]:focus {
+  border-color: rgba(157, 132, 238, 0.55);
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-slot="line-comment-v2-footer-actions"]
+  [data-component="button-v2"] {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  box-shadow: none;
+  font: 500 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-slot="line-comment-v2-footer-actions"]
+  [data-component="button-v2"]:not([data-variant="contrast"]) {
+  background: rgba(255, 255, 255, 0.05);
+  color: #ebe7ee;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-slot="line-comment-v2-footer-actions"]
+  [data-component="button-v2"]:not([data-variant="contrast"]):hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Commit: today's dialog, drawn as the board's. */
+html[data-shell="signature"] [data-component="dialog"]:has(.vector-commit-dialog) [data-slot="dialog-container"] {
+  width: min(calc(100vw - 32px), 440px);
+  height: auto;
+}
+
+html[data-shell="signature"] .vector-commit-dialog[data-slot="dialog-content"] {
+  min-height: 0;
+  padding: 20px 22px 18px;
+  border-radius: 14px;
+  font-family: var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="dialog-header"] {
+  min-height: 0;
+  padding: 0;
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="dialog-title"] {
+  margin: 0;
+  color: #ebe7ee;
+  font: 600 16px/22px var(--vxs-font-ui);
+  letter-spacing: -0.01em;
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="dialog-close-button"] {
+  display: none;
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="dialog-body"] {
+  padding: 0;
+  overflow: visible;
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="commit-form"] {
+  min-width: 0;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-component="input"] {
+  gap: 6px;
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="input-label"] {
+  color: #ebe7ee;
+  font: 500 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] .vector-commit-dialog textarea {
+  box-sizing: border-box;
+  min-height: 75px;
+  padding: 8px 10px;
+  resize: vertical;
+  font: 400 13px/19px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="commit-note"] {
+  color: #a8a6ad;
+  font: 400 13px/19px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="commit-note"] code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #d6d3db;
+  font: 12px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="commit-actions"] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="commit-actions"] [data-component="button"] {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  font: 500 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] .vector-commit-dialog [data-slot="commit-actions"] [data-component="button"]:last-child {
+  padding: 0 14px;
+  background: linear-gradient(135deg, #7659d0, #8b6ce3 38%, #a287ef 70%, #c0acf9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 0 0 1px rgba(118, 89, 208, 0.55),
+    0 6px 18px -8px rgba(118, 89, 208, 0.9);
+  color: #fff;
+  font-weight: 600;
+}
+
+html[data-shell="signature"]
+  .vector-commit-dialog
+  [data-slot="commit-actions"]
+  [data-component="button"]:last-child:disabled {
+  opacity: 0.5;
+}
+
+/* These fields show the focus by their border; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] [data-slot="session-review-v2-filter"] input:focus-visible,
+  html[data-shell="signature"] [data-slot="line-comment-v2-textarea"]:focus-visible {
+    outline: none !important;
+  }
 }

@@ -31,6 +31,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { openSignatureOverlays } from "@/signature/frame/overlays"
 import { LiveOrbit } from "@/signature/header/live-popover"
 import { PANELS_TOGGLE_KEYBIND } from "@/signature/header/panels-button"
+import { oneClick } from "@/utils/one-press"
 import { CloudGlyph } from "./glyph"
 import { fitFrame, useNativeFrame } from "./native-frame"
 import { useRunView } from "./run-view"
@@ -256,7 +257,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
                   title={
                     control() ? language.t("vxs.cloud.release.tip") : (held() ?? language.t("vxs.cloud.takeover.tip"))
                   }
-                  onClick={() => void (control() ? actions.release(run()) : actions.takeover(run()))}
+                  onClick={oneClick(() => void (control() ? actions.release(run()) : actions.takeover(run())))}
                   onKeyDown={onePress}
                   {...waits(actions.busy(run().id))}
                 >

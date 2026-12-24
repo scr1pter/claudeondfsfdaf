@@ -9,8 +9,7 @@ import { seedSignature } from "./flag"
 async function open(page: Page, input: { mode: "rail" | "hidden"; mac?: boolean; working?: string[]; asks?: boolean }) {
   const setup = scenario()
   const states = new Map<string, "busy" | "idle">()
-  if (input.mac)
-    await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
+  if (input.mac) await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(
     page,
@@ -45,6 +44,22 @@ const railPopover = (page: Page) => page.locator("[data-vxs-rail-live]")
 const row = (page: Page, title: string) => popover(page).getByRole("button", { name: title })
 const editor = (page: Page) => page.locator('[data-component="prompt-input"]')
 
+/** Settings takes the whole window: its own first row has the pill, and Escape closes the list before the page. */
+async function listInSettings(page: Page) {
+  await expect(page).toHaveURL(/\/place\/settings/)
+  await expect(page.locator('[data-vxs-settings="root"]').locator('[data-vxs-part="live-pill"]')).toBeVisible()
+  await expect(pill(page)).toHaveCount(1)
+  await page.keyboard.press("Meta+Shift+L")
+  await expect(popover(page)).toHaveCount(1)
+  await expect(row(page, "Recheck keyboard focus")).toBeVisible()
+  await expect(railPopover(page)).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(popover(page)).toHaveCount(0)
+  await expect(page).toHaveURL(/\/place\/settings/)
+  await page.keyboard.press("Escape")
+  await expect(page).toHaveURL(/ses_/)
+}
+
 test("the list does not come back by itself when a session starts after the last one ended", async ({ page }) => {
   const feed = await open(page, { mode: "rail" })
   await pill(page).click()
@@ -75,7 +90,7 @@ for (const from of ["pill", "rail"] as const)
     await expect(page).toHaveURL(/ses_recheck/)
   })
 
-test("⌘⇧L opens one list beside a rail: the pill's in a session, the rail's in Settings", async ({ page }) => {
+test("⌘⇧L opens one list beside a rail: the pill's, in a session and in Settings", async ({ page }) => {
   await open(page, { mode: "rail", mac: true })
   await expect(pill(page)).toBeVisible()
   await page.keyboard.press("Meta+Shift+L")
@@ -85,14 +100,13 @@ test("⌘⇧L opens one list beside a rail: the pill's in a session, the rail's 
   await expect(popover(page)).toHaveCount(0)
 
   await page.locator('[data-rail="settings"]').click()
-  await expect(page).toHaveURL(/\/place\/settings/)
-  await expect(pill(page)).toHaveCount(0)
-  await page.keyboard.press("Meta+Shift+L")
-  await expect(railPopover(page)).toBeVisible()
-  await expect(row(page, "Recheck keyboard focus")).toBeVisible()
+  await listInSettings(page)
+  await expect(page.locator('[data-rail="settings"]')).toBeVisible()
 })
 
-test("⌘⇧L with the sidebar hidden: the pill's list in a session, the whole sidebar in Settings", async ({ page }) => {
+test("⌘⇧L with the sidebar hidden: the pill's list in a session and in Settings, and it stays hidden", async ({
+  page,
+}) => {
   await open(page, { mode: "hidden", mac: true })
   await expect(pill(page)).toBeVisible()
   await page.keyboard.press("Meta+Shift+L")
@@ -102,10 +116,8 @@ test("⌘⇧L with the sidebar hidden: the pill's list in a session, the whole s
   await expect(popover(page)).toHaveCount(0)
 
   await page.keyboard.press("Meta+Comma")
-  await expect(page).toHaveURL(/\/place\/settings/)
-  await page.keyboard.press("Meta+Shift+L")
-  await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
-  await expect(page.locator('[data-vxs-part="live"] [data-vxs-key="ses_recheck"] button').first()).toBeFocused()
+  await listInSettings(page)
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
 })
 
 for (const mac of [true, false])

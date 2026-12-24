@@ -10,6 +10,9 @@ import cloudScenario, { installCloud, type CloudOptions, type CloudWindow, type 
 import sidebarScenario from "./sidebar"
 
 export { CLOUD_ID } from "./cloud"
+/** A subagent's session of the sample, which has no message box. */
+export const SUBAGENT_ID = "ses_hands_review"
+const NOTIFICATIONS = "vector.global.dat:notification"
 export const QUEUED_JOB = `jb_${"q".repeat(26)}`
 export const REPORTED_JOB = `jb_${"r".repeat(26)}`
 /** The id a job queued in the page gets. */
@@ -34,6 +37,10 @@ export type CodiumOptions = CloudOptions & {
   plan?: Partial<Plan> | null
   /** The last turn of the Warn session was refused with these words. */
   refused?: string
+  /** The models beside the plan: the board's two, `free` for the free ones alone, `none` for none. */
+  outside?: "free" | "none"
+  /** Today's free limit is used until then. */
+  freeLimit?: number
   /** The queue. Default: the board's two jobs. */
   jobs?: Job[]
   queue?: "open" | "waiting" | "paused" | "closed"
@@ -101,9 +108,19 @@ type Install = { plan: Plan | null; jobs: Job[]; queue: string; share?: string; 
 /** Runs in the page, after cloud.ts's stand-in. */
 function fakeCodium(options: Install) {
   const page = window as unknown as CodiumWindow & {
-    __hostedPlatform: { hosted: Record<string, unknown>; vectorAccount: Record<string, unknown> }
+    __hostedPlatform: {
+      hosted: Record<string, unknown>
+      vectorAccount: Record<string, unknown>
+      usageAlerts?: Record<string, unknown>
+    }
   }
   const { hosted, vectorAccount } = page.__hostedPlatform
+  // Which alerts went, as the main process keeps it for all windows.
+  const alerted = new Set<string>()
+  page.__hostedPlatform.usageAlerts = {
+    claim: async (key: string) => !alerted.has(key) && !!alerted.add(key),
+    release: async (key: string) => void alerted.delete(key),
+  }
   const service = hosted.request as (input: HostedCall) => Promise<{ ok: boolean; body?: Record<string, unknown> }>
   const accounts = new Set<(status: unknown) => void>()
   const signedIn = { authenticated: true, pending: false, email: "you", name: "You" }
@@ -254,14 +271,83 @@ async function connectJobs(page: Page, options: CodiumOptions) {
   })
 }
 
-/** Exactly as tall as what the board draws here. The heading of a table is the one part with an odd height. */
+/** Models that do not count towards the plan: one on a server of the person's, one on their own key. */
+function outside(options: CodiumOptions, inner: Scenario): Scenario {
+  if (options.outside === "none") return inner
+  const model = (providerID: string, id: string, name: string, fields: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    providerID,
+    limit: { context: 128_000 },
+    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+    capabilities: { toolcall: true, output: { text: true } },
+    variants: {},
+    ...fields,
+  })
+  const provider = (source: string, items: ReturnType<typeof model>[], name: string) => ({
+    id: items[0]!.providerID,
+    name,
+    source,
+    env: [],
+    options: {},
+    models: Object.fromEntries(items.map((item) => [item.id, item])),
+  })
+  const paid = { cost: { input: 3, output: 3, cache: { read: 0, write: 0 } } }
+  const free = (id: string, name: string, dataPolicy: string) =>
+    model("vector", id, name, { freeModel: { source: "shared", dataPolicy } })
+  const more =
+    options.outside === "free"
+      ? [
+          provider(
+            "custom",
+            [
+              free("openrouter/free", "Free Models Router", "may-train"),
+              free("sample/north-coder:free", "North Coder", "may-train"),
+              free("sample/harbor-code:free", "Harbor Code", "no-training"),
+            ],
+            "Vector",
+          ),
+        ]
+      : [
+          provider("config", [model("gpu-box", "coder-medium", "coder-medium")], "GPU box"),
+          provider("api", [model("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", paid)], "Anthropic"),
+        ]
+  const known = inner.mock.provider as { all: unknown[]; connected: string[]; default: Record<string, string> }
+  const notices = JSON.parse(inner.storage[NOTIFICATIONS] ?? '{"list":[]}') as { list: unknown[] }
+  const used = {
+    type: "error",
+    directory: inner.directory,
+    session: WARN_ID,
+    time: minutes(5),
+    viewed: true,
+    error: {
+      name: "FreeModelsLimitError",
+      data: { message: "The free limit is used.", reason: "user_daily", resetAt: options.freeLimit },
+    },
+  }
+  return {
+    ...inner,
+    ...(options.freeLimit
+      ? { storage: { ...inner.storage, [NOTIFICATIONS]: JSON.stringify({ list: [...notices.list, used] }) } }
+      : {}),
+    mock: {
+      ...inner.mock,
+      provider: {
+        ...known,
+        all: [...known.all, ...more],
+        connected: [...known.connected, ...more.map((item) => item.id)],
+        hosted: [{ providerID: "gpu-box", modelID: "coder-medium", origin: "http://gpu-box:8000", local: false }],
+      },
+    },
+  }
+}
+
+/** Exactly as tall as what the board draws here. */
 const ANSWER = [
   "Findings now carry an evidence state: checked, missing or stale.",
-  [
-    "- Evidence older than the head commit now reads “Evidence may be stale”.",
-    "- Vectorscope re-checked · no open findings",
-  ].join("\n"),
-  ["| Files | Lines |", "| - | - |"].join("\n"),
+  "Evidence older than the head commit now reads “Evidence may be stale”.",
+  "---",
+  "- Vectorscope re-checked · no open findings",
 ].join("\n\n")
 const LEFT_OUT = ["prt_a_read", "prt_a_shell", "prt_a_text2"]
 
@@ -271,14 +357,22 @@ function chat(options: CodiumOptions): Scenario {
   if (!options.refused) return inner
   type Item = { info: Record<string, unknown>; parts: Record<string, unknown>[] }
   const user = "msg_2000_user"
+  const own = (id: string, page: unknown): { items: Item[] } => ({
+    ...(page as { items: Item[] }),
+    items: (page as { items: Item[] }).items.map((item) => ({
+      info: { ...item.info, sessionID: id },
+      parts: item.parts.map((part) => ({ ...part, sessionID: id })),
+    })),
+  })
   return {
     ...inner,
     mock: {
       ...inner.mock,
       pageMessages: (id, limit, before) => {
-        const page = inner.mock.pageMessages(id, limit, before) as { items: Item[] }
+        // The subagent's chat is refused as the Warn one is.
+        const page = own(id, inner.mock.pageMessages(id === SUBAGENT_ID ? WARN_ID : id, limit, before))
         const last = page.items.at(-1)
-        if (id !== WARN_ID || !last) return page
+        if ((id !== WARN_ID && id !== SUBAGENT_ID) || !last) return page
         const asked = page.items[0]!
         // The answer before it, so that the refused turn stands where the board draws it.
         const answered = {
@@ -328,7 +422,7 @@ function chat(options: CodiumOptions): Scenario {
 }
 
 export default function scenario(options: CodiumOptions = {}): Scenario {
-  const inner = options.chat ? chat(options) : cloudScenario(options)
+  const inner = options.chat ? outside(options, chat(options)) : cloudScenario(options)
   const plan = { id: "vector-100", name: "Max", left: 0.64, renewsAt: RENEWS, cancelAtPeriodEnd: false }
   return {
     ...inner,

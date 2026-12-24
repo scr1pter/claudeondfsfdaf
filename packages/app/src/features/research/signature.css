@@ -115,7 +115,9 @@ html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="body"] {
   flex-direction: column;
   gap: 12px;
   max-height: max(200px, calc(100vh - 360px));
-  padding: 12px 14px 0;
+  /* Room for the last field's ring, taken back from the space over the buttons. */
+  margin-bottom: -6px;
+  padding: 12px 14px 6px;
   overflow-y: auto;
 }
 
@@ -155,6 +157,26 @@ html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="area"] {
 
 html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="area"]:focus {
   border-color: rgba(182, 159, 247, 0.45);
+}
+
+/*
+ * The keyboard's ring goes round the whole field, as on the board. index.css draws it with !important on the input
+ * inside, where the field cuts it off.
+ */
+@layer base {
+  html[data-shell="signature"]
+    [data-vxs-research="plan"]
+    [data-component="vxs-text-field"]
+    [data-slot="input"]:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"]
+  [data-vxs-research="plan"]
+  [data-component="vxs-text-field"]:has([data-slot="input"]:focus-visible) {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
 }
 
 html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="area"]::placeholder {
@@ -791,7 +813,6 @@ html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="expan
 
 html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="actions"] {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 12px;
@@ -813,7 +834,12 @@ html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="expor
 }
 
 html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="ask"] {
-  /* Read in full before anything is deleted: a narrow card gives the question its own line. */
+  /* One row, as on the board: Forget stays where it was pressed, and a narrow card cuts the question, not the row. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }
@@ -969,4 +995,49 @@ html[data-shell="signature"] [data-slot="gone"]:focus {
 html[data-shell="signature"] [data-vxs-research="article"] li[data-source]:focus {
   border-radius: 4px;
   background: var(--vxs-row-selected);
+}
+
+/* ---- What the person wrote back to a plan ---- */
+
+html[data-shell="signature"] [data-vxs-research="reply"] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font: 400 14px/22px var(--vxs-font-ui);
+  color: var(--vxs-text);
+
+  [data-slot="note"] {
+    align-self: flex-end;
+    box-sizing: border-box;
+    max-width: 80%;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: var(--vxs-row-hover);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  p {
+    margin: 0;
+  }
+}
+
+/* ---- The pane's chip in the strip: the orbit stands in the glyph's place while the run works ---- */
+
+html[data-shell="signature"]
+  [data-vxs-part="panel-chip"]
+  [data-slot="tab"]:has([data-pane="sources"]):has([data-vxs-part="pane-badge"]) {
+  [data-pane="sources"] {
+    display: none;
+  }
+
+  [data-vxs-part="pane-badge"] {
+    display: grid;
+    place-items: center;
+    order: -1;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    padding: 0;
+  }
 }

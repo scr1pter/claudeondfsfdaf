@@ -2,7 +2,8 @@
 // hidden while this is open (controller `cover`), because it would paint over it.
 import { Dialog } from "@kobalte/core/dialog"
 import { useLayersAbove } from "@vectordevai/ui/context/dialog"
-import { createMemo, For, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
+import { browserRuns, surface } from "./control-store"
 import type { BrowserController } from "./controller"
 import { CrossGlyph, NextGlyph, PreviousGlyph } from "./glyphs"
 import { toChat } from "./to-chat"
@@ -22,7 +23,20 @@ export function BrowserFilm(props: { browser: BrowserController }) {
     const next = shots()[at() + by]
     if (next) props.browser.openFilm(next.index)
   }
+  // In the full view they lie over the page alone and its rows stay in reach (board Browser B).
+  const run = () => !surface() && browserRuns(props.browser.sessionKey)
+  const [size, setSize] = createSignal<{ shot: string; text: string }>()
   const place = () => {
+    const page = run() ? props.browser.viewport()?.parentElement?.getBoundingClientRect() : undefined
+    if (page)
+      return {
+        left: `${page.left}px`,
+        top: `${page.top}px`,
+        right: "auto",
+        bottom: "auto",
+        width: `${page.width}px`,
+        height: `${page.height}px`,
+      }
     // The session's column, not the stage: the stage reaches under the sidebar.
     const stage = document.querySelector("[data-vxs-session-route]")?.getBoundingClientRect()
     return { left: `${stage?.left ?? 0}px`, top: `${(stage?.top ?? 0) + HEADER}px` }
@@ -35,6 +49,7 @@ export function BrowserFilm(props: { browser: BrowserController }) {
             <Dialog.Content
               ref={panel}
               data-vxs-browser-film
+              data-run={run() ? "" : undefined}
               aria-modal="true"
               aria-label={t("vxs.browser.film")}
               aria-labelledby=""
@@ -53,7 +68,13 @@ export function BrowserFilm(props: { browser: BrowserController }) {
                   {t("vxs.browser.film.count", { n: shown().index + 1, total: props.browser.steps().length })}
                 </span>
                 <span data-slot="caption">
-                  {[props.browser.stepLabel(shown().step), shown().step.where].filter(Boolean).join(" · ")}
+                  {[
+                    props.browser.stepLabel(shown().step),
+                    shown().step.where,
+                    run() && size()?.shot === shown().shot ? size()?.text : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
                 <span data-slot="gap" />
                 <button
@@ -62,7 +83,8 @@ export function BrowserFilm(props: { browser: BrowserController }) {
                   data-hover
                   {...toChat(props.browser, "film")}
                   onClick={() => {
-                    if (props.browser.attach("film", shown().shot)) props.browser.closeFilm()
+                    if (props.browser.attach("film", shown().shot, `step-${shown().index + 1}`))
+                      props.browser.closeFilm()
                   }}
                 >
                   {t("vxs.browser.steps.send")}
@@ -88,7 +110,17 @@ export function BrowserFilm(props: { browser: BrowserController }) {
                   <PreviousGlyph />
                 </button>
                 <div data-slot="frame">
-                  <img src={shown().shot} alt={props.browser.stepLabel(shown().step)} draggable={false} />
+                  <img
+                    src={shown().shot}
+                    alt={props.browser.stepLabel(shown().step)}
+                    draggable={false}
+                    onLoad={(event) =>
+                      setSize({
+                        shot: shown().shot,
+                        text: `${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`,
+                      })
+                    }
+                  />
                 </div>
                 <button
                   type="button"

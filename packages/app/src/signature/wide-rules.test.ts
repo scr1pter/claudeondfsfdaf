@@ -9,7 +9,7 @@ import { join } from "node:path"
  * element it dresses, its neighbour, or an attribute set where the state is known.
  */
 const WIDE =
-  /^html\b|\[data-vxs-(shell|session-route|stage)\]|\[data-vector-(session-(route|split|conversation)|main-stage)\]/
+  /^(html|body)\b|#root\b|\[data-vxs-(shell|session-route|stage)\]|\[data-vector-(session-(route|split|conversation)|main-stage)\]/
 
 const packages = join(import.meta.dir, "../../..")
 const sheets = [

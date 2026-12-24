@@ -222,7 +222,13 @@ function ShortcutsPage() {
     const all = new Map([["General" as const, [...list().keys()]]])
     const found = new Set([...filteredFor(query(), list(), all, keysOf).values()].flat())
     return sections()
-      .map((section) => ({ ...section, ids: section.ids.filter((id) => found.has(id)) }))
+      .map((section) => ({
+        ...section,
+        // The name of a group finds all of it, as on the board.
+        ids: section.label.toLowerCase().includes(query().trim().toLowerCase())
+          ? section.ids
+          : section.ids.filter((id) => found.has(id)),
+      }))
       .filter((section) => section.ids.length)
   })
 

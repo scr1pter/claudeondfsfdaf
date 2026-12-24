@@ -218,7 +218,7 @@ describe("computer English copy", () => {
     ])
       expect(dict["computer.onboarding.limits"]).toContain(limit)
     expect(dict["computer.onboarding.indicators"]).toContain(Hands.BANNER)
-    expect(dict["computer.onboarding.indicators"]).toContain("Press Esc or Stop at any time")
+    expect(dict["computer.onboarding.indicators"]).toContain("Press {{shortcut}} or Stop at any time")
     expect(dict["computer.onboarding.preview"]).toContain("isn't signed by its developer yet")
     expect(dict["computer.onboarding.preview"]).toContain("again after each update")
     expect(dict["computer.onboarding.macos.instruction"]).toBe("In each list, turn on {{name}}.")

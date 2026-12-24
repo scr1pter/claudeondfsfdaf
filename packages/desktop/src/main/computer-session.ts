@@ -49,6 +49,8 @@ type Run = {
   watchdog?: unknown
   pausedTimer?: unknown
   pausedAt?: number
+  /** When it last paused, or paused for another reason, on the clock that messages are dated by. */
+  heldAt?: number
   typing?: { generation: number; revision: number; step?: string }
   target?: string
   view: Promise<void>
@@ -470,8 +472,20 @@ export function createComputerSession(input: {
     if (notify) publish()
   }
 
+  /**
+   * A pause outlives the run it stands in: only Resume gives the computer back. When the turn ends or the engine is
+   * lost meanwhile, that conversation waits for the person to write again, and those in line are refused, as after Stop.
+   */
+  function hold(run: Run) {
+    if (state.current.phase !== "paused" || run.heldAt === undefined) return
+    const id = run.scope.rootSessionID
+    stops.set(id, Math.max(run.heldAt, stops.get(id) ?? 0))
+    rejectQueue(false)
+  }
+
   function detach(run: Run) {
     if (state.run !== run) return
+    hold(run)
     state.run = undefined
     advance(run)
     state.epoch++
@@ -858,6 +872,7 @@ export function createComputerSession(input: {
     advance(run)
     if (state.current.phase === "paused" && state.current.pause === reason) return Promise.resolve()
     run.typing = undefined
+    run.heldAt = wallNow()
     state.current = {
       ...state.current,
       phase: "paused",

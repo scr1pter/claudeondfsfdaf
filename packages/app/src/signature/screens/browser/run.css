@@ -508,6 +508,10 @@ html[data-shell="signature"]
   opacity: 1;
 }
 
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-shot]:is(:hover, :focus-within) [data-slot="time"] {
+  opacity: 0;
+}
+
 html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="note"] {
   display: flex;
   align-items: center;
@@ -517,6 +521,14 @@ html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="note"] {
   font-size: 12px;
   line-height: 16px;
   color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="note"][data-waiting] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-waiting] [data-slot="number"] {
+  color: var(--vxs-needs);
 }
 
 html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="none"] {
@@ -563,6 +575,13 @@ html[data-shell="signature"] [data-vxs-part="card-pill"] [data-tone="driving"] s
 
 html[data-shell="signature"] [data-vxs-part="card-pill"] [data-tone="control"] {
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] [data-slot="unused"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-2);
 }
 
 html[data-shell="signature"] [data-vxs-part="card-pill"] [data-tone="waiting"] {
@@ -646,6 +665,7 @@ html[data-shell="signature"][data-vxs-surface="chat"] [data-vector-session-conve
 /* ---- What the browser keeps ---- */
 /* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
 html[data-shell="signature"] [data-vxs-browser-data][data-vxs-browser-data] {
+  padding: 8px;
   font-size: 12px;
   line-height: 16px;
   color: var(--vxs-text-2);
@@ -655,14 +675,14 @@ html[data-shell="signature"] [data-vxs-browser-data] [data-slot="top"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 0 0 8px;
+  padding: 2px 2px 0 4px;
 }
 
 html[data-shell="signature"] [data-vxs-browser-data] [data-slot="title"] {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 18px;
-  color: var(--vxs-text);
+  line-height: 16px;
+  color: var(--vxs-text-2);
 }
 
 html[data-shell="signature"] [data-vxs-browser-data] button[data-slot="tool"] {
@@ -675,7 +695,14 @@ html[data-shell="signature"] [data-vxs-browser-data] button[data-slot="tool"] {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--vxs-icon);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="sites"] button[data-slot="tool"] {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--vxs-text-2);
 }
 
 html[data-shell="signature"] [data-vxs-browser-data] button[data-slot="tool"]:hover {
@@ -689,11 +716,13 @@ html[data-shell="signature"] [data-vxs-browser-data] button[data-slot="tool"]:fo
 
 html[data-shell="signature"] [data-vxs-browser-data] p {
   margin: 0;
-  padding: 0 8px 8px;
+  padding: 0 4px;
+  color: var(--vxs-text-3);
 }
 
 html[data-shell="signature"] [data-vxs-browser-data] [data-slot="heading"] {
-  padding: 6px 8px 4px;
+  margin-top: 12px;
+  padding: 0 4px 4px;
   font-size: 11px;
   font-weight: 500;
   line-height: 14px;
@@ -711,13 +740,20 @@ html[data-shell="signature"] [data-vxs-browser-data] [data-slot="sites"] {
 html[data-shell="signature"] [data-vxs-browser-data] [data-slot="sites"] > li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   height: 28px;
-  padding: 0 0 0 8px;
+  padding: 0 4px 0 6px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="globe"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-text-3);
 }
 
 html[data-shell="signature"] [data-vxs-browser-data] [data-slot="site"] {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -727,20 +763,41 @@ html[data-shell="signature"] [data-vxs-browser-data] [data-slot="site"] {
 
 html[data-shell="signature"] [data-vxs-browser-data] [data-slot="switch"] {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  margin: 8px 0;
-  padding: 8px 8px 0;
-  border-top: 1px solid var(--vxs-hairline);
+  gap: 10px;
+  margin-top: 8px;
+  padding: 15px 6px 6px;
+  background: linear-gradient(var(--vxs-hairline), var(--vxs-hairline)) center top / calc(100% - 4px) 1px no-repeat;
+  font-size: 13px;
+  line-height: 18px;
   color: var(--vxs-text);
 }
 
 html[data-shell="signature"] [data-vxs-browser-data] [data-slot="detail"] {
   display: block;
+  margin-top: 2px;
   font-size: 11px;
   line-height: 14px;
-  color: var(--vxs-text-3);
+  color: var(--vxs-text-2);
+}
+
+/* In the full view (board Browser B). */
+html[data-shell="signature"] [data-vxs-browser-data][data-run] [data-slot="heading"] {
+  margin-top: 8px;
+  padding-top: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data][data-run] [data-slot="switch"] {
+  align-items: center;
+  margin-top: 6px;
+  padding-top: 13px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data][data-run] [data-slot="detail"] {
+  margin-top: 0;
 }
 
 html[data-shell="signature"] [data-vxs-browser-data] [data-slot="confirm"] > div {
@@ -751,12 +808,17 @@ html[data-shell="signature"] [data-vxs-browser-data] [data-slot="confirm"] > div
 
 html[data-shell="signature"] [data-vxs-browser-data] [data-slot="confirm"] > p {
   overflow-wrap: anywhere;
+  margin: 12px 0 8px;
   color: var(--vxs-text);
 }
 
 html[data-shell="signature"] [data-vxs-browser-data] > button[data-kind="danger"],
 html[data-shell="signature"] [data-vxs-browser-data] > [data-component="vxs-button"] {
-  margin: 0 8px 6px;
+  margin: 8px 6px 2px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data][data-run] > button {
+  margin-left: 4px;
 }
 
 /* ---- Motion ---- */

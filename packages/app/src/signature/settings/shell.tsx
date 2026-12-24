@@ -16,6 +16,7 @@ import { placeHref } from "../registry/places"
 import { visibleSettingsPages } from "../registry/settings-pages"
 import { refreshSettingsFacts } from "./facts"
 import { SettingsNav } from "./nav"
+import { keepFocus } from "./pages/keep-focus"
 import { SettingsPage } from "./parts"
 import { parseSettingsRest, settingsCatalogue } from "./search-index"
 import { SettingsServerGate } from "./server-scope"
@@ -44,6 +45,11 @@ export function SettingsShell(props: { rest: string }) {
     ctx.navigate(placeHref("settings", id))
   }
   const [content, setContent] = createSignal<HTMLElement>()
+  // On every page a button may go when it is pressed (Remove, Clear, Vote): the keyboard goes on in its section.
+  const hold = (element: HTMLElement) => {
+    setContent(element)
+    keepFocus(element)
+  }
   const { leaving: closing, run: close } = createLeave(ctx, "settings")
   const server = useServer()
   onCleanup(provideCoverLeave(close))
@@ -134,7 +140,7 @@ export function SettingsShell(props: { rest: string }) {
       <div data-vxs-settings="drag" aria-hidden="true" />
       <SettingsNav page={page()} onPick={pick} onBack={close} />
       <div data-vxs-settings="body">
-        <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={setContent}>
+        <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={hold}>
           {/* A page nobody has built yet shows its title (development builds only: elsewhere its row opens today's dialog). */}
           <Show
             when={definition()}

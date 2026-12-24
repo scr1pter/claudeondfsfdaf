@@ -89,19 +89,17 @@ export function AgentsScreen(props: { held: Held }) {
     !!filters.groups.length ||
     !!filters.where.length ||
     !!filters.pullRequest
-  const visible = createMemo(() => matchAgents(agents(), filters, (agent) => [...words.search(agent), groupOf(agent)]))
-  const summary = createMemo(() => summarize(visible()))
-  const clashes = createMemo(() => findClashes(visible()))
+  const visible = createMemo(() => matchAgents(agents(), filters, (agent) => words.search(agent, groupOf(agent))))
+  // As on the board, the counts, the conflicts and the messages stay those of all agents while the cards are filtered.
+  const summary = createMemo(() => summarize(agents()))
+  const clashes = createMemo(() => findClashes(agents()))
   // Rows are kept by id: the workspaces are read again every few seconds, and a card that is drawn anew loses the focus.
   const ordered = createMemo(() => sortForDisplay(visible()))
   const ids = (column?: BoardColumnId) =>
     ordered()
       .filter((agent) => !column || boardColumnFor(agent) === column)
       .map((agent) => agent.id)
-  const conversations = createMemo(() => {
-    const shown = new Set(visible().map(groupKey))
-    return feed.conversations().filter((item) => item.messages.length && (!filtered() || shown.has(item.teamId)))
-  })
+  const conversations = createMemo(() => feed.conversations().filter((item) => item.messages.length))
 
   // After an agent's page, one step back would open that page again: go to where the dashboard was opened from.
   const close = createLeave(ctx, "agent-dashboard", (path) => AGENT_PAGE.test(path)).run
@@ -298,7 +296,7 @@ export function AgentsScreen(props: { held: Held }) {
             <b>{summary().attention}</b>{" "}
             {t(summary().attention === 1 ? "vxs.agents.count.needs.one" : "vxs.agents.count.needs")}
             <Dot />
-            <b>{ids("done").length}</b> {t("vxs.agents.count.done")}
+            <b>{agents().filter((agent) => boardColumnFor(agent) === "done").length}</b> {t("vxs.agents.count.done")}
           </span>
         </Show>
       </VxsRouteHeader>

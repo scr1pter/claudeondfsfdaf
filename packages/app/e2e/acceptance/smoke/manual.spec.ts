@@ -220,4 +220,29 @@ for (const on of [false, true])
       await replied(page, project, "Both are there.")
       await expect(mode(page)).toContainText("Manual")
     })
+
+    test("Manual picked where nothing works and nobody sent holds for a message from elsewhere", async ({
+      page,
+      model,
+    }) => {
+      const project = await newProject(name("idle"))
+      await model.queue({ tools: [command("touch f.txt")] }, { text: "It is there." })
+      await start(page, project, on)
+      const made = await post(`/session?directory=${encodeURIComponent(project)}`, { title: "Made elsewhere" })
+      const { id } = (await made.json()) as { id: string }
+      await page.goto(`/${Buffer.from(project).toString("base64url")}/session/${id}`)
+      await expect(mode(page)).toContainText("Manual")
+      const told = page.waitForResponse((response) => response.url().includes(`/session/${id}/mode`))
+      await pickMode(page, "Manual")
+      expect((await told).ok()).toBe(true)
+      await post(`/session/${id}/prompt_async`, {
+        agent: "build",
+        model: { providerID: "scripted", modelID: "test-model" },
+        parts: [{ type: "text", text: "Make a file" }],
+      })
+      await expect(question(page)).toContainText("touch f.txt")
+      expect(existsSync(path.join(project, "f.txt"))).toBe(false)
+      await answer(page, "Allow once")
+      await replied(page, project, "It is there.")
+    })
   })

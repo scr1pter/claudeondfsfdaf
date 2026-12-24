@@ -10,6 +10,12 @@
   initial-value: 0px;
 }
 
+/* The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which draws small text a pixel off the boards and
+   a paragraph with `code` in it a pixel taller. The boards use the default, for every element. */
+html[data-shell="signature"] * {
+  text-rendering: auto;
+}
+
 html[data-shell="signature"] [data-vxs-shell] {
   background: var(--vxs-main);
   color: var(--vxs-text);

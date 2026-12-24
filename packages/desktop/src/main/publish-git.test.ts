@@ -40,8 +40,11 @@ const { usePostingEngine } = await import("./posting-check")
 // Whatever a test gets wrong, git reaches only repositories on this computer.
 process.env.GIT_ALLOW_PROTOCOL = "file"
 const before = { PATH: process.env.PATH, SHELL: process.env.SHELL, GH_STAND_IN_HOSTS: "" }
-const local = (enabled: boolean) =>
-  Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
+const local = (enabled: boolean) => {
+  // The person allows git and GitHub: without that no push or pull request starts (local-git.test.ts).
+  const allow = ["github", "git-remote"].map((source) => ({ source, reason: "a test" }))
+  Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true, allow } }) : LocalPolicy.OFF)
+}
 
 beforeEach(() => {
   local(false)

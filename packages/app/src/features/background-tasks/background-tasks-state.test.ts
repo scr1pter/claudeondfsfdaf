@@ -13,6 +13,7 @@ import {
   type TaskActionsClient,
 } from "./background-tasks"
 import { backgroundTasksPane, loadLayout } from "./background-tasks-state"
+import { SIGNATURE_MIRROR_KEY } from "@/signature/flag"
 import { ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 const V1 = "vector.backgroundTasks.pane.v1"
@@ -21,11 +22,24 @@ const V2 = "vector.backgroundTasks.pane.v2"
 beforeEach(() => {
   localStorage.removeItem(V1)
   localStorage.removeItem(V2)
+  localStorage.removeItem(SIGNATURE_MIRROR_KEY)
 })
 
 describe("background tasks layout", () => {
   test("floats by default", () => {
     expect(loadLayout()).toEqual({ open: false, floating: true, expanded: false })
+  })
+
+  test("the new design docks a pane nobody has opened yet, and keeps a floating choice", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    expect(loadLayout()).toEqual({ open: false, floating: false, expanded: false })
+    backgroundTasksPane.toggle()
+    expect(loadLayout()).toEqual({ open: true, floating: false, expanded: false })
+    backgroundTasksPane.setFloating(true)
+    backgroundTasksPane.close()
+    backgroundTasksPane.open()
+    expect(backgroundTasksPane.floating()).toBe(true)
+    backgroundTasksPane.close()
   })
 
   test("keeps a docked choice saved under v2", () => {

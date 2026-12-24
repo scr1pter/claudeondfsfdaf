@@ -1824,6 +1824,8 @@ export function CodespaceWorkbench(props: {
   diffs: () => readonly RenderDiff[]
   focusReviewDiff: (path: string) => void
   sessionId?: () => string | undefined
+  /** What a message to the agent waits for while the conversation is still being read. */
+  chat?: () => Promise<boolean> | undefined
   onClose: () => void
   embedded?: boolean
   portalMount?: Node
@@ -3569,6 +3571,7 @@ export function CodespaceWorkbench(props: {
                                   >
                                     <PromptInput
                                       controls={editorInputController()}
+                                      chat={props.chat}
                                       class="vector-editor-agent-composer !min-h-[104px] !rounded-[10px] !border-[#343434] !bg-[#181818] shadow-[0_8px_24px_rgba(0,0,0,0.2)]"
                                     />
                                   </Show>
@@ -4104,6 +4107,7 @@ export function SessionSidePanel(props: {
   focusReviewDiff: (path: string) => void
   reviewSnap: boolean
   size: Sizing
+  chat?: () => Promise<boolean> | undefined
 }) {
   const layout = useLayout()
   const settings = useSettings()
@@ -4889,6 +4893,7 @@ export function SessionSidePanel(props: {
             diffs={diffs}
             focusReviewDiff={props.focusReviewDiff}
             sessionId={() => params.id}
+            chat={props.chat}
             onClose={closePanel}
             follow={agentFollow}
           />

@@ -69,7 +69,10 @@ html[data-shell="signature"] [data-vxs-browser] {
   --vx-red: var(--vxs-failed);
 }
 
-html[data-shell="signature"] [data-vxs-browser] button,
+/* The buttons features/preview-inspect draws in its strip, its list and its notice keep the look they have there. */
+html[data-shell="signature"]
+  [data-vxs-browser]
+  button:where(:not([data-action^="preview-"], [data-component="preview-notice"] *)),
 html[data-shell="signature"] [data-vxs-browser-film] button,
 html[data-shell="signature"] [data-vxs-browser-servers] button {
   flex: none;
@@ -261,7 +264,7 @@ html[data-shell="signature"] [data-vxs-browser] [data-slot="add"] {
   margin-left: 6px;
 }
 
-html[data-shell="signature"] [data-vxs-browser] [data-slot="tool"][data-expanded] {
+html[data-shell="signature"] [data-vxs-browser] [data-slot="tool"][data-expanded][data-hover]:not(:disabled) {
   background-color: var(--vxs-row-pressed);
 }
 
@@ -345,7 +348,7 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] {
   transition: box-shadow var(--vxs-dur-select);
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-address"]:is([data-blank], :focus-within) {
+html[data-shell="signature"] [data-vxs-part="browser-address"]:is([data-blank], :has(input:focus)) {
   box-shadow: 0 0 0 1.5px var(--vxs-accent);
 }
 
@@ -1069,6 +1072,177 @@ html[data-shell="signature"] [data-vxs-browser-film] [data-slot="strip"] > butto
   outline-offset: 1px;
 }
 
+/* Over the page of the full view (board Browser B). */
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="bar"] {
+  gap: 10px;
+  padding-left: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="show"] {
+  gap: 12px;
+  padding: 0 16px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="turn"] {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="frame"] {
+  width: min(980px, 76%);
+  border-radius: 8px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="strip"] {
+  align-content: center;
+  box-sizing: border-box;
+  min-height: 76px;
+  padding: 0 16px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-film][data-run] [data-slot="strip"] > button[aria-current="true"] {
+  outline-offset: 2px;
+}
+
+/* The full view's dev servers and its More menu (board Browser B). */
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] [data-slot="heading"] {
+  padding: 6px 10px 4px;
+}
+
+html[data-shell="signature"] [data-slot="run-server"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+html[data-shell="signature"] [data-slot="run-server"] > [data-slot="dot"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-slot="run-server"] > [data-slot="dot"][data-on] {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-slot="run-server"] > [data-slot="name"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-slot="run-server"] > [data-slot="port"] {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers] [data-slot="run-server"] > button {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] > [role="separator"] {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] > button[data-slot="all"] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+}
+
+html[data-shell="signature"]
+  [data-vxs-browser-servers][data-run]
+  :is([data-slot="all"], [data-slot="run-server"] > button):not(:disabled):hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] button:disabled {
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"].vxs-browser-check {
+  gap: 10px;
+  height: auto;
+  min-height: 28px;
+  padding: 5px 10px;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"].vxs-browser-check [data-part="label"] {
+  white-space: normal;
+}
+
+html[data-shell="signature"] .vxs-browser-check [data-slot="track"] {
+  display: block;
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 32px;
+  height: 18px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  transition: background-color 140ms;
+}
+
+html[data-shell="signature"] .vxs-browser-check [data-slot="track"]::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f4f3f7;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: left 140ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] .vxs-browser-check [data-slot="track"][data-on] {
+  border-color: transparent;
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"] .vxs-browser-check [data-slot="track"][data-on]::after {
+  left: 15px;
+}
+
+html[data-shell="signature"] .vxs-browser-off {
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
 /* Narrow panels give the address the room. */
 @container vxsbrowser (max-width: 300px) {
   html[data-shell="signature"] [data-vxs-browser] [data-slot="back"] {
@@ -1180,6 +1354,121 @@ html[data-shell="signature"]
   button {
   width: 72px;
   height: 45px;
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="shots"] {
+  margin-left: 22px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-vxs-part="browser-group"]
+  .tool-collapsible
+  > [data-slot="collapsible-content"] {
+  margin: 0;
+}
+
+/* The opened row: its calls, numbered and timed. In the card the times stand at the end (board Browser B). */
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="log"] {
+  margin: 0 0 0 24px;
+  padding: 8px 12px;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  font: 400 12px/18px var(--vxs-font-mono);
+  list-style: none;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="line"] {
+  display: flex;
+  gap: 3ch;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] button[data-slot="line"]:hover {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="line"] > [data-slot="n"] {
+  flex: none;
+  min-width: 1ch;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="line"] > [data-slot="text"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="line"] > [data-slot="time"] {
+  flex: none;
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="log"] {
+  margin: 0 0 0 22px;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 17px;
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="line"] {
+  gap: 8px;
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="line"]
+  > :is([data-slot="n"], [data-slot="time"]) {
+  min-width: 10px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="line"]
+  > [data-slot="text"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-took-over"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-took-over"]::before,
+html[data-shell="signature"] [data-vxs-part="browser-took-over"]::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--vxs-hairline);
 }
 
 /* A browser call opened in the chat: its picture, then what the page answered. */

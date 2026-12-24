@@ -2,11 +2,12 @@
 // Without a Vector sign-in it is today's GitHub CLI form, in the same clothes.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody } from "@vectordevai/ui/signature/recipes/dialog"
-import { Match, Show, Switch } from "solid-js"
+import { Match, Show, Suspense, Switch } from "solid-js"
 import { createGithubDeviceSignIn } from "@/components/github-connect"
 import { relativeTime } from "@/components/github-connect-domain"
 import { createGithubPush } from "@/components/session/github-push"
 import { useLanguage } from "@/context/language"
+import { OffInLocal } from "@/features/local/off-in-local"
 import { SessionDialog } from "./frame"
 import {
   CommitMessageField,
@@ -34,6 +35,11 @@ export function GithubPushDialog(props: { projectPath: string }) {
       description={push.dialogDescription()}
       ready={push.mode() !== "checking"}
     >
+      <div data-part="off-in-local">
+        <Suspense>
+          <OffInLocal source={["github", "git-remote"]} named />
+        </Suspense>
+      </div>
       <Switch>
         <Match when={push.mode() === "checking"}>
           <PushNotice>{language.t("vxs.dialogs.push.github.checking")}</PushNotice>

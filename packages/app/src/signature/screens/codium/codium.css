@@ -337,13 +337,6 @@ html[data-shell="signature"] [data-vxs="toast"]:has([data-vxs-codium="mark"]) {
   padding: 10px 8px 10px 12px;
 }
 
-/* Its words by name: a star after a `:has()` makes every such rule restyle all that is under what it asks. */
-html[data-shell="signature"]
-  [data-vxs="toast"]:has([data-vxs-codium="mark"])
-  :is([data-part="title"], [data-part="description"], [data-vxs="toast-action"]) {
-  text-rendering: auto;
-}
-
 html[data-shell="signature"] [data-vxs="toast"]:has([data-vxs-codium="mark"]) [data-part="content"] {
   position: relative;
   padding-left: 22px;
@@ -422,4 +415,36 @@ html[data-shell="signature"] [data-vxs-codium="limit"] [data-slot="actions"] {
   gap: 8px;
   margin-top: 12px;
   padding-left: 20px;
+}
+
+/* The menu behind "Choose another model": the check stands before the name, and the last row lines up with the names. */
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-heading"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"][role="menuitemradio"] {
+  padding: 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"] [data-part="check"] {
+  order: -1;
+}
+
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"] [data-part="meta"] {
+  flex: 0 1 auto;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: 0;
+  font-variant-numeric: normal;
+}
+
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"][role="menuitem"] {
+  padding-left: 32px;
+}
+
+/* It stands at the message box's model, which it changes: that chip shows as open too. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-action="prompt-model"][data-other-open] {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
 }

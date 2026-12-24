@@ -63,6 +63,7 @@ export function useEgressLog(props: {
 
   const download = async (format: "csv" | "jsonl") => {
     setError("")
+    setNotice("")
     const result = await client.local.egress
       .export(
         { format, ...(filter().session ? { session: filter().session } : {}) },
@@ -82,6 +83,8 @@ export function useEgressLog(props: {
   }
 
   const clear = async () => {
+    setError("")
+    setNotice("")
     const result = await client.local.egress
       .clear({}, { throwOnError: false })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))

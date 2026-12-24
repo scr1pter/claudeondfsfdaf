@@ -21627,7 +21627,7 @@ export type SessionForkResponse = SessionForkResponses[keyof SessionForkResponse
 export type SessionModeData = {
   body?: {
     mode: "manual" | "full"
-    key: string
+    key?: string
   }
   path: {
     sessionID: string

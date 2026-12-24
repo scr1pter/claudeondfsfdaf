@@ -13,6 +13,7 @@ import {
   type JSX,
   type ParentProps,
 } from "solid-js"
+import { noteMenuButton } from "./menu-button"
 import { overDialog } from "./over-dialog"
 
 /**
@@ -153,6 +154,7 @@ function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
       return { ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }
     },
     onFocusIn: (event: SurfaceEvent<FocusEvent>) => {
+      noteMenuButton(event.currentTarget)
       nav.focus(event)
       if (typeof local.onFocusIn === "function") local.onFocusIn(event)
     },

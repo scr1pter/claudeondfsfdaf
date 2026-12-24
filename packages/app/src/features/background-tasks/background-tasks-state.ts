@@ -1,4 +1,5 @@
 import { createStore } from "solid-js/store"
+import { readSignatureMirror } from "@/signature/flag"
 
 /*
  * Panel state shared by the header button, the pane, the inline chips and the
@@ -33,19 +34,19 @@ function storage() {
 }
 
 /**
- * The pane floats by default. A v1 layout carries over only `open` and
+ * The pane floats by default; in the new design it is docked, as its boards draw it. A v1 layout carries over only `open` and
  * `expanded`: its `floating: false` was written for everyone who ever opened
  * the pane, not chosen, so the move to v2 drops it and v1 is removed.
  */
 export function loadLayout(): Layout {
-  const fallback: Layout = { open: false, floating: true, expanded: false }
+  const fallback: Layout = { open: false, floating: !readSignatureMirror(), expanded: false }
   try {
     const raw = storage()?.getItem(LAYOUT_KEY)
     if (raw) return parseLayout(raw)
     const legacy = storage()?.getItem(LEGACY_LAYOUT_KEY)
     if (!legacy) return fallback
     storage()?.removeItem(LEGACY_LAYOUT_KEY)
-    const layout = { ...parseLayout(legacy), floating: true }
+    const layout = { ...parseLayout(legacy), floating: fallback.floating }
     storage()?.setItem(LAYOUT_KEY, JSON.stringify(layout))
     return layout
   } catch {
@@ -82,20 +83,24 @@ function update(patch: Partial<Layout>) {
   persist()
 }
 
+// Which design is on can be known only after this module loaded (the first start), so a pane nobody has opened yet
+// takes its place when it opens.
+const place = () => (storage()?.getItem(LAYOUT_KEY) ? {} : { floating: loadLayout().floating })
+
 export const backgroundTasksPane = {
   opened: () => store.open,
   floating: () => store.floating,
   expanded: () => store.expanded,
-  open: () => update({ open: true }),
+  open: () => update({ ...place(), open: true }),
   close: () => update({ open: false }),
-  toggle: () => update({ open: !store.open }),
+  toggle: () => update({ ...place(), open: !store.open }),
   setFloating: (floating: boolean) => update({ floating }),
   setExpanded: (expanded: boolean) => update({ expanded }),
   /** The last chip-driven request to show a card; the pane consumes it and clears it. */
   reveal: () => store.reveal,
   revealCard(cardKey: string, phaseKey?: string) {
     nonce += 1
-    setStore({ open: true, reveal: { cardKey, phaseKey, nonce } })
+    setStore({ ...place(), open: true, reveal: { cardKey, phaseKey, nonce } })
     persist()
   },
   clearReveal: () => setStore("reveal", undefined),

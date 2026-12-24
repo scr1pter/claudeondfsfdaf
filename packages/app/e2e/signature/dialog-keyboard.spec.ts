@@ -4,7 +4,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import runsScenario from "../tools/signature-scenarios/workflow-runs"
 import reviewScenario from "../tools/signature-scenarios/workflow-review"
+import { keyboardAt } from "../utils/app"
 import { seedSignature } from "./flag"
+import { typeBehind } from "./type-behind"
 
 type Setup = ReturnType<typeof runsScenario> | ReturnType<typeof reviewScenario>
 
@@ -215,5 +217,58 @@ test("a dialog opened after the last button used is off gives the keyboard to th
   await expect(page.getByRole("dialog")).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect.poll(() => keyboardAt(page)).toBe('prompt-input "Message Vector"')
   await expect(box).toBeFocused()
 })
+
+/**
+ * The sidebar's menus: what opens each, the row, and the field that row brings. The other menus with such a row have
+ * theirs in artifacts, brain, session-dialogs, session-tools and settings-servers.
+ */
+const fields = [
+  {
+    name: "New workspace, the instructions",
+    open: (page: Page) => add(page).click(),
+    row: /^New workspace…/,
+    field: (page: Page) => launcherOf(page).getByLabel("Agent instructions"),
+  },
+  {
+    name: "Edit repository, the name",
+    open: async (page: Page) => {
+      const repository = page.locator('[data-vxs-part="tree-project"]').first()
+      await repository.hover()
+      await repository.locator("[aria-haspopup]").click()
+    },
+    row: "Edit repository…",
+    field: (page: Page) => page.getByRole("dialog", { name: "Edit repository" }).getByRole("textbox").first(),
+  },
+  {
+    name: "Rename on a session's row, the name",
+    open: async (page: Page) => {
+      const row = page.locator('[data-vxs-part="tree-host"] [data-vxs-part="tree-row"]').first()
+      await row.hover()
+      await row.locator("[aria-haspopup]").click()
+    },
+    row: "Rename",
+    field: (page: Page) => page.getByRole("dialog").getByRole("textbox"),
+  },
+  {
+    name: "Send feedback in Help, the description",
+    open: (page: Page) => page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Help" }).click(),
+    row: /feedback/i,
+    field: (page: Page) => page.getByRole("dialog").getByRole("textbox").first(),
+  },
+]
+
+for (const how of ["Enter", "click"] as const)
+  for (const place of fields)
+    test(`letters typed right behind a menu's row are in what it opens, by ${how}: ${place.name}`, async ({ page }) => {
+      await start(page, runsScenario({}))
+      await place.open(page)
+      await typeBehind(page, page.getByRole("menuitem", { name: place.row }), how, "Pin Down it")
+      const field = place.field(page)
+      await expect(field).toBeFocused()
+      const words = () => field.evaluate((element: HTMLInputElement) => element.value ?? element.textContent)
+      await expect.poll(words).toContain("Pin Down it")
+      await expect(page.getByRole("menu")).toHaveCount(0)
+    })

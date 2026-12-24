@@ -24,50 +24,57 @@ export function giveToBox(box: HTMLElement | null | undefined) {
   box.addEventListener("keydown", heard, { capture: true })
 }
 
+/** Gives the focus of `from`, a button that was pressed, to the message box on screen, unless something else took it. */
+export function passToBox(from: Element | undefined) {
+  // A frame later what comes next is there. An ask that waits, or a menu that opened, has taken the focus by then.
+  requestAnimationFrame(() => {
+    const active = document.activeElement
+    if (active && active !== document.body && active !== from) return
+    giveToBox(
+      Array.from(document.querySelectorAll<HTMLElement>('[data-component="prompt-input"]')).find((box) =>
+        box.checkVisibility(),
+      ),
+    )
+  })
+}
+
 /**
- * The `ref` of what stands above the message box or in its place. A button there often goes with what it did, or turns
- * off while that is under way, and the focus with it, so the next Tab would start at the top of the window. The message
- * box takes it: the one on screen by then, which after "Back to main session" is that session's. Only after a key: a
- * tap on a phone must not bring up its keyboard.
+ * The `ref` of what stands above the message box or in its place. A button there often goes with what it did, turns off
+ * while that is under way, or goes by itself, as a queued message does when its turn comes. The focus goes with it, so
+ * the next Tab would start at the top of the window. The message box takes it: the one on screen by then, which after
+ * "Back to main session" is that session's. Only from the keyboard: a tap on a phone must not bring up its keyboard.
  */
 export function keepKeyboard(root: HTMLElement) {
-  let pressed: Element | undefined
+  // The button the keyboard pressed or stands on.
+  let held: Element | undefined
   const handOver = () => {
-    const from = pressed
-    pressed = undefined
-    // A frame later what comes next is there. An ask that waits, or a menu that opened, has taken the focus by then.
-    requestAnimationFrame(() => {
-      const active = document.activeElement
-      if (active && active !== document.body && active !== from) return
-      giveToBox(
-        Array.from(document.querySelectorAll<HTMLElement>('[data-component="prompt-input"]')).find((box) =>
-          box.checkVisibility(),
-        ),
-      )
-    })
+    passToBox(held)
+    held = undefined
   }
   const listen = (event: MouseEvent) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null
     // A click that a key made counts no presses.
     const byKey = event.detail === 0 && button === document.activeElement
-    pressed = button && root.contains(button) && byKey ? button : undefined
+    held = button && root.contains(button) && byKey ? button : undefined
   }
+  root.addEventListener("focusin", (event) => {
+    if (event.target instanceof Element && event.target.matches("button:focus-visible")) held = event.target
+  })
   // Not on the dock: that would make the whole of it a thing to click for whoever looks for those.
   document.addEventListener("click", listen, { capture: true })
   // The person went on elsewhere and the button is still there: when it goes later, that is not their doing.
   root.addEventListener("focusout", () =>
     queueMicrotask(() => {
-      if (pressed?.isConnected && !pressed.matches(":disabled") && pressed !== document.activeElement)
-        pressed = undefined
+      if (held?.isConnected && !held.matches(":disabled") && held !== document.activeElement) held = undefined
     }),
   )
   const gone = new MutationObserver(() => {
-    if (pressed && (!pressed.isConnected || pressed.matches(":disabled"))) handOver()
+    if (held && (!held.isConnected || held.matches(":disabled"))) handOver()
   })
   gone.observe(root, { childList: true, subtree: true, attributeFilter: ["disabled"] })
   onCleanup(() => {
     gone.disconnect()
     document.removeEventListener("click", listen, { capture: true })
-    if (pressed && pressed === document.activeElement) handOver()
+    if (held && held === document.activeElement) handOver()
   })
 }

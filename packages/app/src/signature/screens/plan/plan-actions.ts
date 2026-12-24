@@ -179,6 +179,8 @@ export function usePlanActions(plan: UsePlan) {
         // discard either. A question of Vector's stands in the composer's place, so there may be none to stop it with.
         const session = plan.session()
         if (!session) return false
+        // Sent later, after the discard, it would start the planning again.
+        composer()?.giveUp()
         const busy = ["running", "drafting"].includes(plan.view().state)
         const client = sdk().client
         const stop = () => {

@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
@@ -52,7 +52,8 @@ function Chip(props: { attachment: ImageAttachmentPart; reference: PreviewReport
         aria-haspopup="dialog"
         aria-label={named("open")}
         onClick={() =>
-          dialog.show(() => (
+          // Pushed, so closing it gives the keyboard back to this button.
+          dialog.push(() => (
             <DialogPreviewReference
               attachment={props.attachment}
               reference={props.reference}
@@ -90,6 +91,11 @@ function DialogPreviewReference(props: {
   const dialog = useDialog()
   const language = useLanguage()
   const element = () => props.reference.kind === "element"
+  const [removing, setRemoving] = createSignal(false)
+  // Once the dialog is gone: removing moves the keyboard to the message's text, and an open dialog would keep it.
+  onCleanup(() => {
+    if (removing()) props.onRemove()
+  })
   return (
     <DialogV2 fit class="vector-preview-reference-dialog">
       <DialogHeader closeLabel={language.t("common.close")}>
@@ -127,7 +133,7 @@ function DialogPreviewReference(props: {
         <ButtonV2
           variant="ghost"
           onClick={() => {
-            props.onRemove()
+            setRemoving(true)
             dialog.close()
           }}
         >

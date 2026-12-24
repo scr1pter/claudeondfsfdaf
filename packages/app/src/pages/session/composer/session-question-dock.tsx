@@ -502,7 +502,6 @@ export const SessionQuestionDock: Component<QuestionDockProps> = (props) => {
   const customPlaceholder = () => language.t("ui.question.custom.placeholder")
   const collapse = useSpring(() => (store.minimized ? 1 : 0), { visualDuration: 0.3, bounce: 0 })
   const hidden = createMemo(() => Math.max(0, Math.min(1, collapse())))
-  const optionsOff = createMemo(() => hidden() > 0.98)
 
   let optionsRef: HTMLDivElement | undefined
   const [height, setHeight] = createSignal(180)
@@ -549,7 +548,8 @@ export const SessionQuestionDock: Component<QuestionDockProps> = (props) => {
                 data-variant="ghost"
                 disabled={dock.sending()}
                 style={{ transform: `rotate(${hidden() * 180}deg)` }}
-                onClick={store.minimized ? dock.restore : dock.minimize}
+                // Read at the press: read here, it would build the header anew, and the keyboard would lose this button.
+                onClick={() => (store.minimized ? dock.restore() : dock.minimize())}
                 aria-label={language.t(store.minimized ? "session.question.restore" : "session.question.minimize")}
               >
                 <Icon name="chevron-down" size="small" />
@@ -609,12 +609,13 @@ export const SessionQuestionDock: Component<QuestionDockProps> = (props) => {
         <div
           ref={(el) => (optionsRef = el)}
           data-slot="question-options"
-          aria-hidden={store.minimized || optionsOff() ? "true" : undefined}
+          aria-hidden={store.minimized ? "true" : undefined}
+          // Not by `visibility`: with reduced motion that comes back a moment late, and the answer gets no focus.
+          inert={store.minimized}
           classList={{ "pointer-events-none": hidden() > 0.1 }}
           style={{
             "max-height": `${Math.max(0, height() * (1 - hidden()))}px`,
             opacity: `${Math.max(0, Math.min(1, 1 - hidden()))}`,
-            visibility: optionsOff() ? "hidden" : "visible",
           }}
         >
           <For each={dock.options()}>

@@ -20,6 +20,7 @@ import { useOpenIn } from "@/components/session/session-header"
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { useFrameContext } from "../frame/frame-context"
 import { returnFocus } from "../places/return-focus"
@@ -29,6 +30,7 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
   const language = useLanguage()
   const sdk = useSDK()
   const sync = useSync()
+  const serverSync = useServerSync()
   const [open, setOpen] = createSignal(false)
   // Kept while the menu is open, as in the sidebar's row menu: another window can change it meanwhile.
   const archived = createMemo<boolean>((last) =>
@@ -44,14 +46,18 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
   const view = () => props.actions.transcriptView()
   usePushCommands(() => props.actions)
   // Archive and Delete close this session's page, and this menu's button with it: the next page's message box has the
-  // keyboard then.
-  const leaving = { by: false }
+  // keyboard then. Not when the engine refused, or Delete's question was answered with no.
+  const leaving = { archived: false, deleted: undefined as string | undefined }
   onCleanup(() => {
-    if (leaving.by) returnFocus(null)
+    if (leaving.archived || (leaving.deleted && serverSync().session.deleted(leaving.deleted))) returnFocus(null)
   })
-  const leave = (act: (sessionID: string) => unknown) => {
-    leaving.by = true
-    act(props.sessionID)
+  const archive = async () => {
+    leaving.archived = true
+    leaving.archived = await props.actions.archive(props.sessionID)
+  }
+  const remove = () => {
+    leaving.deleted = props.sessionID
+    void props.actions.remove(props.sessionID)
   }
 
   return (
@@ -140,17 +146,13 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
         {/* Two rows: one acts once the menu is closed, when `archived` follows the session again. */}
         <Show
           when={archived()}
-          fallback={
-            <VxsMenuItem onSelect={() => leave(props.actions.archive)}>
-              {language.t("vxs.header.menu.archive")}
-            </VxsMenuItem>
-          }
+          fallback={<VxsMenuItem onSelect={() => void archive()}>{language.t("vxs.header.menu.archive")}</VxsMenuItem>}
         >
           <VxsMenuItem onSelect={() => void props.actions.unarchive(props.sessionID)}>
             {language.t("vxs.tree.row.unarchiveItem")}
           </VxsMenuItem>
         </Show>
-        <VxsMenuItem danger onSelect={() => leave(props.actions.remove)}>
+        <VxsMenuItem danger onSelect={remove}>
           {language.t("vxs.header.menu.delete")}
         </VxsMenuItem>
       </VxsMenuContent>

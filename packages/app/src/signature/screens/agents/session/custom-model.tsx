@@ -5,7 +5,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
-import { createSignal, createUniqueId, onMount } from "solid-js"
+import { createSignal, createUniqueId } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { customModelError, modelFlag } from "@/features/agents/host-locally-model"
 import type { AgentRecord, InstalledAgentHost } from "./host"
@@ -20,7 +20,6 @@ export function CustomModelDialog(props: {
   const language = useLanguage()
   const hint = createUniqueId()
   const [value, setValue] = createSignal("")
-  let field: HTMLInputElement | undefined
   const id = () => value().trim()
   const problem = () => props.host.refusal() ?? customModelError(value())
   const use = () => {
@@ -38,8 +37,6 @@ export function CustomModelDialog(props: {
       flag: (agent && modelFlag(agent)) ?? "",
     })
   }
-  // The dialog first puts the focus on its close button, a tick after it opens. The field takes it after that.
-  onMount(() => requestAnimationFrame(() => setTimeout(() => field?.focus())))
 
   return (
     <VxsDialog open width={480} onOpenChange={(open) => !open && props.onClose()}>
@@ -57,7 +54,7 @@ export function CustomModelDialog(props: {
       >
         <VxsDialogBody>
           <VxsTextField
-            ref={(element) => (field = element)}
+            data-vxs-focus
             aria-label={language.t("vxs.agentSession.model.custom.title")}
             aria-describedby={hint}
             invalid={Boolean(problem())}
