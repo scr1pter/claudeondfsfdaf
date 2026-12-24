@@ -34,9 +34,10 @@ const ROOT = "ses_root"
 const OTHER = "ses_other"
 const appKey = "app:macos:com.apple.iwork.numbers"
 
-type Reply = { requestID: string; reply: string }
+type Reply = { requestID: string; reply: string; directory?: string }
 const contexts = {
   replies: [] as Reply[],
+  folders: [] as (string | undefined)[],
   aborts: [] as string[],
   toasts: [] as unknown[],
   answer: (_reply: Reply): Promise<unknown> => Promise.resolve(true),
@@ -72,6 +73,7 @@ beforeAll(async () => {
         permission: {
           reply: (input: Reply) => {
             contexts.replies.push({ requestID: input.requestID, reply: input.reply })
+            contexts.folders.push(input.directory)
             return contexts.answer(input)
           },
         },
@@ -96,6 +98,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.useFakeTimers()
   contexts.replies = []
+  contexts.folders = []
   contexts.aborts = []
   contexts.toasts = []
   contexts.answer = () => Promise.resolve(true)
@@ -251,6 +254,16 @@ describe("Hands Tasks card", () => {
     click(view.button("Allow"))
     expect(contexts.replies).toEqual([{ requestID: "per_a", reply: "once" }])
     expect(view.button("Always allow")).toBeUndefined()
+  })
+
+  test("the answer goes to the folder whose agent waits, not to the open one", () => {
+    contexts.permission[1](ROOT, [appAsk("per_a")])
+    const view = mount()
+    const asked = asking("per_a")
+    view.push({ ...asked, ask: { ...asked.ask!, directory: "/other" } })
+    click(view.button("Deny"))
+    expect(contexts.replies).toEqual([{ requestID: "per_a", reply: "reject" }])
+    expect(contexts.folders).toEqual(["/other"])
   })
 
   test("each request is answered once while its reply is pending", async () => {

@@ -142,7 +142,9 @@ function HolderView(props: ComputerCardProps & { card: HolderCard }) {
         <Match when={appRequest()}>
           {(request) => (
             <Show when={request().id} keyed>
-              {(requestID) => <AppAsk request={request()} requestID={requestID} />}
+              {(requestID) => (
+                <AppAsk request={request()} requestID={requestID} directory={props.card.ask!.directory} />
+              )}
             </Show>
           )}
         </Match>
@@ -240,7 +242,7 @@ function QueuedView(props: ComputerCardProps & { card: QueuedCard }) {
 }
 
 /** Deny and Allow (once) for the app ask the holder is waiting on; the rules are createAppAsk's. */
-function AppAsk(props: { request: PermissionRequest; requestID: string }) {
+function AppAsk(props: { request: PermissionRequest; requestID: string; directory: string }) {
   const language = useLanguage()
   const { model, state, decide } = createAppAsk(props)
   return (
