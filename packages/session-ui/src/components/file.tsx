@@ -542,6 +542,24 @@ function preserve(viewer: Viewer) {
   }
 }
 
+/** Drawing takes an open comment editor out of the page until its annotation is put back, a frame or two later. The
+ * viewer has the keyboard meanwhile, since a key typed on the page itself goes to the message box, and the editor gets it
+ * back once it shows, unless something else has taken it. Returns what to do right after drawing. */
+function keepFocus(viewer: Viewer) {
+  const held = document.activeElement
+  if (!(held instanceof HTMLElement) || !viewer.container.contains(held)) return () => {}
+  const giveBack = (frames: number) => {
+    if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
+    if (document.activeElement !== viewer.wrapper) return
+    if (held.isConnected) held.focus({ preventScroll: true })
+    if (document.activeElement !== held && frames > 0) requestAnimationFrame(() => giveBack(frames - 1))
+  }
+  return () => {
+    if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
+    requestAnimationFrame(() => giveBack(60))
+  }
+}
+
 function scrollParent(el: HTMLElement): HTMLElement | undefined {
   let parent = el.parentElement
   while (parent) {
@@ -1097,10 +1115,6 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
     const virtualizer = virtuals.get()
     const beforeContents = typeof local.before?.contents === "string" ? local.before.contents : ""
     const afterContents = typeof local.after?.contents === "string" ? local.after.contents : ""
-    const done = preserve(viewer)
-
-    onCleanup(done)
-
     const cacheKey = (contents: string) => {
       if (!large()) return sampledChecksum(contents, contents.length)
       return sampledChecksum(contents)
@@ -1130,6 +1144,13 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
         instanceWorkerPool !== workerPool ||
         (virtualizer !== undefined && (instanceVirtualHunkSeparators !== opts.hunkSeparators || targetChanged)))
     const forceRender = !reset && instance !== undefined && !areOptionsEqual(instance.options, opts)
+    // The same diff with the same options is on screen already. Drawing it again would take its annotations out of the
+    // page for a moment, and a comment being typed would lose the keyboard.
+    if (instance !== undefined && !reset && !forceRender && !targetChanged) return
+
+    const done = preserve(viewer)
+    onCleanup(done)
+    const giveBack = keepFocus(viewer)
 
     renderViewer({
       viewer,
@@ -1145,11 +1166,11 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
         instanceVirtualizer = virtualizer
         instanceWorkerPool = workerPool
         instanceVirtualHunkSeparators = virtualizer ? opts.hunkSeparators : undefined
+      },
+      draw: (value) => {
         instanceFileDiff = local.fileDiff
         instanceBefore = before
         instanceAfter = after
-      },
-      draw: (value) => {
         if (local.fileDiff) {
           value.render({
             fileDiff: local.fileDiff,
@@ -1172,6 +1193,7 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
       },
       onReady: () => notify(done),
     })
+    giveBack()
   })
 
   useAnnotationRerender<DiffLineAnnotation<T>>({

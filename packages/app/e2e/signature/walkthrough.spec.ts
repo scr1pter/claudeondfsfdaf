@@ -224,12 +224,12 @@ test("does not start under the Editor, and does back in the session", async ({ p
     route.fulfill({ json: { type: "text", content: "# Vector\n" }, headers }),
   )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  const editor = page.locator("[data-vector-codespace]").first()
+  const editor = page.locator("[data-vxs-code-editor]").first()
   await editor
-    .getByRole("button", { name: /README\.md/ })
+    .getByRole("treeitem", { name: /README\.md/ })
     .first()
     .click()
-  await expect(editor.locator("[data-vxs-prompt]")).toBeVisible()
+  await expect(page.locator("[data-vxs-prompt]")).toBeVisible()
   // Its toast must not be what keeps the tour away.
   const toasts = page.locator('[data-component="toast-v2"]')
   await expect(toasts).toHaveCount(0, { timeout: 10_000 })
@@ -237,8 +237,8 @@ test("does not start under the Editor, and does back in the session", async ({ p
   await wait(page)
   await expect(card(page)).toHaveCount(0)
 
-  await editor.getByRole("button", { name: /^Back to / }).click()
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  await page.getByRole("button", { name: /^Back to Vector Agent/ }).click()
+  await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
   await session.work()
   await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
@@ -250,25 +250,28 @@ test("comes in a session that was reached by going back from another one's Edito
   await page.locator("[data-vxs-sidebar]").getByText("Recheck keyboard focus across menu reads").first().click()
   await expect(page).not.toHaveURL(url)
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await expect(page.locator("[data-vector-codespace]").first()).toBeVisible()
+  await expect(page.locator("[data-vxs-code-editor]").first()).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL(url)
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
   await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
 })
 
 test("a toast over the message box does not keep it away", async ({ page }) => {
   const session = await open(page)
+  // The Editor's file list cannot be read, and its toast is long enough to reach the middle of the box. Held under the
+  // pointer, it stays for the whole test.
+  await page.route(/\/file(?:\?|$)/, (route) =>
+    route.fulfill({
+      status: 500,
+      json: { name: "UnknownError", data: { message: "This folder could not be read. ".repeat(8) } },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await page
-    .locator("[data-vector-codespace]")
-    .first()
-    .getByRole("button", { name: /^Back to / })
-    .click()
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
-  // The Editor's toast and the file list's, which has no answer here: together they reach the middle of the box. Held
-  // under the pointer, they stay for the whole test.
+  await page.getByRole("button", { name: /^Back to Vector Agent/ }).click()
+  await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
   await page.locator('[data-component="toast-v2"]').first().hover()
   const covered = () =>
     page.evaluate(() => {

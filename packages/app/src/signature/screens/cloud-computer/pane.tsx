@@ -50,10 +50,6 @@ function Pane(props: { pane: HostedPanePlatform }) {
   const actions = useHostedActions(computer, async () => ({ ok: true }))
   useHostedToasts(actions, true)
 
-  // Signing in or out is said at once here, and not at the next read of the status.
-  const account = platform.vectorAccount
-  if (account) onCleanup(account.onChange(() => void computer.refresh()))
-
   // Without a plan that shows the cloud computer nothing reads its status, so the pane asks once why: signed out,
   // Vector Local, or no reason but the plan.
   const [asked, { refetch }] = createResource(
@@ -186,6 +182,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
                   size={24}
                   kind="ghost"
                   title={language.t("vxs.cloud.files.tip")}
+                  onKeyDown={onePress}
                   onClick={() => void actions.files(run().id)}
                   {...waiting()}
                 >

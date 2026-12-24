@@ -867,7 +867,7 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
   color: var(--vxs-text);
 }
 
-/* The session goes under its repository, so the name keeps its room, and the foot's two buttons stay side by side. */
+/* The session goes under its repository, so the name keeps its room. */
 @container (max-width: 480px) {
   html[data-shell="signature"] [data-vxs-auto="form"] [data-slot="repository"] {
     flex-wrap: wrap;
@@ -883,7 +883,10 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
     max-width: calc(100% - 16px);
     margin: 0 0 4px 16px;
   }
+}
 
+/* The foot's two buttons stay side by side: the line before them takes a row of its own. */
+@container (max-width: 640px) {
   html[data-shell="signature"] [data-vxs-auto="form"] [data-slot="summary"] {
     flex-basis: 100%;
   }

@@ -29,6 +29,7 @@ export const settingsUsage = {
   "vxs.settings.usage.notify.off": "Usage alert turned off.",
   "vxs.settings.usage.activity": "Activity",
   "vxs.settings.usage.activity.text": "Counted on this computer.",
+  "vxs.settings.usage.activity.server": "Counted on this server.",
   "vxs.settings.usage.activity.loading": "Counting your activity…",
   "vxs.settings.usage.activity.failed": "Usage data is unavailable",
   "vxs.settings.usage.activity.legacy":

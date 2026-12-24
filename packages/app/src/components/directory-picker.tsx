@@ -5,6 +5,7 @@ import { useSettings } from "@/context/settings"
 import { lazy } from "solid-js"
 import { DialogSelectDirectory } from "./dialog-select-directory"
 import { directoryPickerKind } from "./directory-picker-policy"
+import { useSignature } from "@/signature/flag"
 
 const DialogSelectDirectoryV2 = lazy(() =>
   import("./dialog-select-directory-v2").then((module) => ({ default: module.DialogSelectDirectoryV2 })),
@@ -21,6 +22,7 @@ export function useDirectoryPicker() {
   const platform = usePlatform()
   const settings = useSettings()
   const dialog = useDialog()
+  const signature = useSignature()
 
   return (input: DirectoryPickerInput) => {
     if (directoryPickerKind(platform.platform, input.server) === "native" && platform.platform === "desktop") {
@@ -35,6 +37,20 @@ export function useDirectoryPicker() {
     }
     const cancel = () => {
       if (!selected) input.onSelect(null)
+    }
+    if (signature()) {
+      void import("@/signature/screens/onboarding/dialog-folder").then((module) =>
+        dialog.show(
+          () => (
+            <module.DialogOpenFolder
+              server={input.server}
+              onSelect={(directory) => onSelect(input.multiple ? [directory] : directory)}
+            />
+          ),
+          cancel,
+        ),
+      )
+      return
     }
     if (platform.platform === "desktop" && settings.general.newLayoutDesigns()) {
       dialog.show(() => <DialogSelectDirectoryV2 {...input} onSelect={onSelect} />, cancel)
