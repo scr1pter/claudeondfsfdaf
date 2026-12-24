@@ -21,6 +21,7 @@ import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
+import { projectFolders } from "../../data/live-items"
 import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions } from "./model"
 import type { TreeGroup, TreeHost } from "./use-tree"
 
@@ -62,10 +63,6 @@ export function useServerHosts(input: {
   )
   const connection = (key: ServerConnection.Key) =>
     global.servers.list().find((conn) => ServerConnection.key(conn) === key)
-  const checkouts = (project: { worktree: string; sandboxes?: string[] }) => [
-    project.worktree,
-    ...(project.sandboxes ?? []),
-  ]
   /** The checkouts that are being read for "Show more", by their key in `lists`. */
   const [opening, setOpening] = createSignal<string[]>([])
 
@@ -221,7 +218,7 @@ export function useServerHosts(input: {
     createEffect(() => {
       const held = ctx.projects
         .list()
-        .flatMap(checkouts)
+        .flatMap(projectFolders)
         .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions ?? [])
       const ids = new Set(held.map((session) => session.id))
       ctx.sync.lookUp(held.flatMap(({ parentID }) => (parentID && !ids.has(parentID) ? [parentID] : [])))
@@ -238,7 +235,7 @@ export function useServerHosts(input: {
       if (healthy)
         ctx.projects
           .list()
-          .flatMap(checkouts)
+          .flatMap(projectFolders)
           .filter((directory) => !asked.has(directory))
           .forEach((directory) => {
             asked.add(directory)
@@ -317,7 +314,7 @@ export function useServerHosts(input: {
         }
       }
       const groups = ctx.projects.list().map((project): TreeGroup => {
-        const ids = checkouts(project).map((directory) => onServer(key, pathKey(directory)))
+        const ids = projectFolders(project).map((directory) => onServer(key, pathKey(directory)))
         const held = ids.flatMap((id) => lists[id] ?? [])
         const known = new Map(held.flatMap((list) => list.sessions.map((session) => [session.id, session])))
         const id = onServer(key, project.worktree)
@@ -366,7 +363,7 @@ export function useServerHosts(input: {
           .ensureServerCtx(conn)
           .projects.list()
           .filter((project) => onServer(key, project.worktree) === group.key)
-          .map((project) => ({ key, server, directories: checkouts(project) }))
+          .map((project) => ({ key, server, directories: projectFolders(project) }))
       })[0]
       if (!found) return
       return Promise.all(

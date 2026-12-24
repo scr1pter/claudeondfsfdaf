@@ -126,3 +126,10 @@ test("a repository of which nothing could be read is folded again, and its line 
   expect(await done).toBe(false)
   expect(group().uncounted).toBe(true)
 })
+
+test("a folder that is written in two ways is read and listed once", async () => {
+  const { state, ctx } = box([`${REPOSITORY}/`], many(REPOSITORY, "root", 3))
+  const { group } = await mount("http://three", ctx)
+  expect(state.lists.map((query) => query.directory)).toEqual([REPOSITORY])
+  expect(group().sessions.map((item) => item.title)).toEqual(["root 0", "root 1", "root 2"])
+})
