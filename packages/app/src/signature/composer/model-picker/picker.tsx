@@ -130,10 +130,11 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             "z-index": props.overlayZIndex ?? (layer() > LAYER ? layer() + 1 : undefined),
           }}
           onCloseAutoFocus={() => {
-            // The focus is back on the trigger first, so whatever comes next has a place to return it to.
+            // The focus is back on the trigger first, so whatever comes next has a place to return it to. A picker that
+            // was opened again meanwhile keeps the focus: without it, it would close at once.
             const run = after.run
             after.run = undefined
-            if (run) requestAnimationFrame(run)
+            if (run) requestAnimationFrame(() => !open() && run())
           }}
         >
           <ModelPickerBody
