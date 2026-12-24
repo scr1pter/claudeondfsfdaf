@@ -603,6 +603,60 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  it.live("asks for a cloud CLI behind the ways each shell starts a program from another", () =>
+    Effect.gen(function* () {
+      const cases = {
+        bash: ["flock deploy.lock vercel --prod", "busybox sh -c 'vercel --prod'", "coproc vercel --prod"],
+        pwsh: [
+          "cmd /c vercel --prod",
+          "cmd.exe /d /c 'vercel --prod'",
+          "iex 'vercel --prod'",
+          "Invoke-Expression -Command 'vercel --prod'",
+          "saps vercel '--prod'",
+          "Start-Process -Wait -FilePath vercel -ArgumentList '--prod'",
+          "ver`cel --prod",
+        ],
+        cmd: ["cmd /c vercel --prod", "call vercel --prod", 'start "" /b vercel --prod', "ver^cel --prod"],
+      }
+      for (const name of ["bash", "pwsh", "cmd"] as const) {
+        for (const item of yield* scanShells(name)) {
+          yield* withShell(
+            item,
+            Effect.gen(function* () {
+              const tmp = yield* tmpdirScoped()
+              yield* runIn(
+                tmp,
+                Effect.gen(function* () {
+                  const asked = yield* Effect.forEach(cases[name], (command) =>
+                    Effect.gen(function* () {
+                      const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                      yield* run(
+                        { command },
+                        {
+                          ...ctx,
+                          ask: (req: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">) =>
+                            Effect.sync(() => {
+                              requests.push(req)
+                              // Stops the command, so no real CLI runs.
+                              if (req.permission !== "bash") throw new Error("cloud prompt rejected")
+                            }),
+                        },
+                      ).pipe(Effect.exit)
+                      return { command, asked: requests.map((req) => req.permission) }
+                    }),
+                  )
+                  expect(asked).toEqual(
+                    cases[name].map((command) => ({ command, asked: ["bash", "vector_cloud_publish"] })),
+                  )
+                }),
+              )
+            }),
+          )
+        }
+      }
+    }),
+  )
+
   each("asks under read, as the read tool does, before a command reads an environment file", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped({ git: true })
