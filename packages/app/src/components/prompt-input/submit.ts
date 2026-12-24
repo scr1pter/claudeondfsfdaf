@@ -25,7 +25,7 @@ import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
-import { ScopedKey } from "@/utils/server-scope"
+import { ScopedKey, ServerScope } from "@/utils/server-scope"
 import { cameInFront, createPromptSubmissionState, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
@@ -171,6 +171,8 @@ export function queues(
 
 type FollowupSendInput = {
   client: DirectorySDK["client"]
+  /** The server `client` asks. Only this computer's own engine is told the full path of an attached file. */
+  scope?: ServerScope
   serverSync: ServerSync
   sync: DirectorySync
   draft: FollowupDraft
@@ -360,6 +362,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
           sessionID: input.draft.sessionID,
           messageID,
           sessionDirectory: input.draft.sessionDirectory,
+          paths: input.scope === ServerScope.local,
           syntheticSlots: SYNTHETIC_SLOTS,
         }),
         agent === RESEARCH ? input.draft.research : undefined,
@@ -536,6 +539,12 @@ export function restorePastes(draft: object, text: string, marked: readonly stri
   if (found.length === 0) return
   const known = drafts.get(draft) ?? []
   drafts.set(draft, newest([...known, ...found.filter((item) => !known.includes(item))]))
+}
+
+/** What a draft held stands in another one now, and what was pasted into it with it. */
+export function movePastes(from: object, to: object) {
+  restorePastes(to, "", drafts.get(from))
+  drafts.delete(from)
 }
 
 /** What a sent text part says the user pasted into it (BrainSchema.PASTED), as text. */
@@ -1749,8 +1758,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           target.reset()
         }
         if (!submission.carry()) return false
-        restorePastes(there, "", drafts.get(target))
-        drafts.delete(target)
+        movePastes(target, there)
         return true
       }
       if (!shown.get(target)?.length) return void pass(false)
@@ -2006,6 +2014,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const sending = sendFollowupDraft({
       client,
+      scope: destination.scope,
       sync: sync(),
       serverSync: serverSync(),
       draft,

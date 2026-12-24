@@ -382,7 +382,7 @@ const api: ElectronAPI = {
     mergeSelection: (id, selection, force, expected) =>
       ipcRenderer.invoke("parallel-workspaces-merge-selection", id, selection, force, expected),
     discard: (id) => ipcRenderer.invoke("parallel-workspaces-discard", id),
-    remove: (id) => ipcRenderer.invoke("parallel-workspaces-remove", id),
+    remove: (id, shown) => ipcRenderer.invoke("parallel-workspaces-remove", id, shown),
   },
   researchWatch: {
     list: () => ipcRenderer.invoke("research-watch-list"),

@@ -1167,7 +1167,8 @@ export type ElectronAPI = {
       expected?: { diff?: string; branch?: string },
     ) => Promise<ParallelWorkspaceRecord>
     discard: (id: string) => Promise<ParallelWorkspaceRecord>
-    remove: (id: string) => Promise<ParallelWorkspaceRecord[]>
+    /** `shown`: the question about files that would go, as it was on screen at this press. */
+    remove: (id: string, shown?: { question: string }) => Promise<ParallelWorkspaceRecord[]>
   }
   agentTasks: {
     list: (input: {

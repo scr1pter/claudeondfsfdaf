@@ -61,30 +61,14 @@ test("a sign-in before deleting the account still says why it is asked for", () 
   expect(html).toContain("Vector asks for a fresh sign-in before it deletes your account.")
 })
 
-test("/login is two panels: Vector's art and logo beside the form, with the loading fallback in the form's place", async () => {
+test("/login is Vector's name over the form, with the loading fallback in the form's place and no picture", async () => {
   const page = await Bun.file(`${web}src/pages/login.astro`).text()
-  expect(page).toContain('<a class="signin-logo" href="/" aria-label="Vector home">')
-  expect(page).toContain('<div class="signin-art" aria-hidden="true"></div>')
-  expect(page).toContain('<main class="signin-panel">')
+  expect(page).toContain('<a class="login-logo" href="/" aria-label="Vector home">')
   expect(page).toContain('<AuthPage client:only="react">')
   expect(page).toContain('role="status">Loading sign-in…</div>')
-  // The art panel replaced the full-page rain on this page.
-  expect(page).not.toContain("MatrixRain")
-  const css = await Bun.file(`${web}src/components/marketing/account/account.css`).text()
-  expect(css).toMatch(/\.signin-form \{[^}]*width: min\(384px, 100%\);/)
-  // The art panel hides inside the phone-width block itself, not in some later rule.
-  const start = css.indexOf("@media (max-width: 767px) {")
-  expect(start).toBeGreaterThan(-1)
-  let depth = 0
-  let end = start
-  for (let index = css.indexOf("{", start); index < css.length; index++) {
-    if (css[index] === "{") depth++
-    if (css[index] === "}" && --depth === 0) {
-      end = index
-      break
-    }
-  }
-  expect(css.slice(start, end)).toMatch(/\.signin-art \{\s*display: none;/)
+  expect(page).not.toMatch(/MatrixRain|gradient|<img/)
+  // The form fills a narrow column on a computer and the whole width on a phone.
+  expect(page).toContain("width: min(360px, 100%);")
 })
 
 test("Continue asks for the email first, then the same form signs in or creates the account as before", async () => {

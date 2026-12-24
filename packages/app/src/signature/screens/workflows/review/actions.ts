@@ -253,16 +253,19 @@ export const mergeRunApproved = (
  * Takes an agent off the list: one that worked in the repository itself, whose changes stay where they are, or a closed
  * one, whose folder goes too if the desktop had to keep it. The desktop asks first when that deletes something.
  */
-export const finish = (bridge: Bridge, id: string) =>
-  exclusively(id, "remove", async () => {
+export const finish = (bridge: Bridge, id: string) => {
+  // What the desktop asked, only while it is on screen: a question nobody sees any more is not answered by this press.
+  const shown = reviewNote(id)
+  return exclusively(id, "remove", async () => {
     // One failed list empties the bridge's records: it would then remove nothing and say nothing.
     if (!bridge.parallelRecords().some((record) => record.id === id)) return warning("vxs.review.missing")
     bridge.workspaces.clearError()
-    await bridge.workspaces.remove(id)
+    await bridge.workspaces.remove(id, shown && "text" in shown ? shown.text : undefined)
     const error = bridge.workspaces.error()
     bridge.workspaces.clearError()
     if (error) return failure(error, "vxs.review.failed")
   })
+}
 
 /** Stop and Send report through the same line. */
 export async function report(bridge: Bridge, id: string, act: () => Promise<void>) {
