@@ -50,6 +50,7 @@ import {
   createTextFragment,
   getCursorPosition,
   isNormalizedEditor,
+  leavePill,
   parsePromptFromDOM,
   setCursorPosition,
   setRangeEdge,
@@ -2529,6 +2530,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}
                     onBlur={handleBlur}
+                    onClick={() => leavePill(editorRef)}
                     onKeyDown={handleKeyDown}
                   />
                   {/* Drawn from the attribute, as a field's placeholder is: it is a hint, not text on the page. It goes
