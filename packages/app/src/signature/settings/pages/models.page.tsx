@@ -421,8 +421,9 @@ function ProviderCard(props: { lists: Lists; section: PickerSection<Item>; query
   const matches = createMemo(() =>
     props.section.items.filter((item) => matchRank(item, props.query.toLowerCase(), props.lists.now) !== undefined),
   )
-  // A search opens every provider, as it does in the picker.
-  const shown = () => open() || !!props.query
+  // A search opens every provider with a match, as it does in the picker.
+  const found = () => !!props.query && matches().length > 0
+  const shown = () => open() || found()
   const rows = () => (props.query || all() ? matches() : matches().slice(0, FIRST))
   const count = () => props.section.items.filter((item) => props.lists.models.visible(keyOf(item))).length
   const tag = () => {
@@ -441,7 +442,7 @@ function ProviderCard(props: { lists: Lists; section: PickerSection<Item>; query
         data-part="head"
         aria-expanded={shown()}
         aria-controls={id}
-        disabled={!!props.query}
+        disabled={found()}
         onClick={() => setOpen(!open())}
       >
         <span data-part="glyph" aria-hidden="true">

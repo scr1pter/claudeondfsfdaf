@@ -72,7 +72,7 @@ export type FakeCommand = {
   focus?: boolean
   route?: string
   bounds?: { x: number; y: number; width: number; height: number }
-  device?: { width: number; height: number; zoom: number; radius: number }
+  device?: { width: number; height: number; zoom: number; radius: number; light?: boolean }
 }
 
 // ---- The board's drawings ----

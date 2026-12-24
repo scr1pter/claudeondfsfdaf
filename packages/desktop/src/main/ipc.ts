@@ -267,7 +267,10 @@ const pickedFiles = createPickedFileAuthorizations()
 type Deps = {
   killSidecar: () => Promise<void> | void
   everywherePreferences: () => SidecarListener["everywherePreferences"] | undefined
+  /** Restarts at once: a page that asks for it has stopped the engine already. */
   relaunch: () => void
+  /** The person's own Restart, which asks first while agents work. */
+  restart: () => void
   awaitInitialization: () => Promise<ServerReadyData>
   consumeInitialDeepLinks: (contents: WebContents) => Promise<string[]> | string[]
   deepLinksHandled: (urls: string[]) => void
@@ -1269,7 +1272,7 @@ export function registerIpcHandlers(deps: Deps) {
   handle("run-desktop-menu-action", (event: IpcMainInvokeEvent, action: DesktopMenuAction) => {
     runDesktopMenuAction(BrowserWindow.fromWebContents(event.sender), action, {
       checkForUpdates: () => void deps.showUpdater(),
-      relaunch: deps.relaunch,
+      relaunch: deps.restart,
     })
   })
   registerSigninImport(handle, deps.awaitInitialization)
