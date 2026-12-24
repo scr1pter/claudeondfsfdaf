@@ -13,6 +13,7 @@ import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
 import { AFTER_CLOSE, handFocus } from "../../frame/hand-focus"
+import { openSignatureOverlays } from "../../frame/overlays"
 import type { PanelContext } from "../../registry/context"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
@@ -167,14 +168,21 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       { defer: true },
     ),
   )
+  // The app's own overlays (the tour, Coordinated runs, a review sheet, the palette) stand over the whole stage.
+  createEffect(() => browser.cover("overlay", openSignatureOverlays().length > 0))
   onMount(() => {
     if (!browser.desktop) return
     // Menus and popovers of the rest of the app (the header's Panels menu lies over this panel) would open under the
-    // page. Each is a child of the body for as long as it is open.
+    // page, and so would a dialog of its own ("Restart to update?"). Each is a child of the body
+    // for as long as it is open.
     const look = () => {
       const page = browser.viewport()?.getBoundingClientRect()
       if (!page) return
-      const over = [...document.querySelectorAll("body > * [data-popper-positioner], body > [data-popper-positioner]")]
+      const over = [
+        ...document.querySelectorAll(
+          'body > * [data-popper-positioner], body > [data-popper-positioner], [data-vxs="dialog-frame"]',
+        ),
+      ]
         .filter((node) => !node.querySelector('[role="tooltip"]'))
         .map((node) => node.getBoundingClientRect())
         .some((box) => lies(box, page))

@@ -344,7 +344,8 @@ export function Titlebar() {
                 id: "home.toggle",
                 title: language.t("home.title"),
                 category: language.t("command.category.view"),
-                keybind: "mod+b",
+                // In the Signature shell ⌘B is the sidebar's: once that gets another key, it must not turn into "go Home".
+                keybind: signature() ? undefined : "mod+b",
                 hidden: true,
                 onSelect: toggleHome,
               },

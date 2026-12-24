@@ -117,7 +117,7 @@ export function globalEventResponse(principal: Principal) {
       {
         contentType: "text/event-stream",
         headers: {
-          "Cache-Control": "no-cache, no-transform",
+          "Cache-Control": "no-store, no-transform",
           "X-Accel-Buffering": "no",
           "X-Content-Type-Options": "nosniff",
         },

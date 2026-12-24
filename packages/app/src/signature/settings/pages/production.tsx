@@ -47,6 +47,7 @@ import {
   type OpsIncident,
   type OpsMonitor,
 } from "@/features/cloud/ops/ops-model"
+import type { OpsMergeRequest } from "@/features/cloud/ops/ops-requests"
 import {
   opsFailure,
   PHONE_ALERTS_URL,
@@ -60,6 +61,7 @@ import {
 } from "@/features/cloud/ops/use-ops"
 import { useFrameContext } from "../../frame/frame-context"
 import { parsePlacePath } from "../../registry/places"
+import { Keyed } from "../../sidebar/tree/keyed"
 import { SettingsCard, SettingsCardRow, SettingsNote, SettingsPage, SettingsSection } from "../parts"
 import { parseSettingsRest } from "../search-index"
 import { keepFocus } from "./keep-focus"
@@ -102,12 +104,12 @@ function Production() {
     const title = ops.notice()
     if (title) showVxsToast({ title })
   })
-  // A memo, so reading the plan again does not take the page back to the address's tab.
-  const wanted = createMemo(() => {
-    const section = parseSettingsRest(parsePlacePath(location.pathname)?.rest ?? "").section
-    return ops.sections().find((tab) => section && tab === TAB_OF[section])
-  })
+  // Memos, so reading the plan again does not take the page back to the address's tab. The effect follows the heading
+  // too: two headings can be on one tab, which the person may have left in between.
+  const heading = createMemo(() => parseSettingsRest(parsePlacePath(location.pathname)?.rest ?? "").section)
+  const wanted = createMemo(() => ops.sections().find((tab) => tab === TAB_OF[heading() ?? ""]))
   createEffect(() => {
+    heading()
     const tab = wanted()
     if (tab) ops.pick(tab)
   })
@@ -259,17 +261,44 @@ function Read<T>(props: {
   )
 }
 
-/** A list whose rows stay the same elements when it is read again, so the keyboard keeps its place in them. */
-function Keyed<T extends object>(props: {
-  each: readonly T[]
-  by: (item: T) => string
-  children: (item: Accessor<T>) => JSX.Element
-}) {
-  const ids = createMemo(() => props.each.map(props.by))
+/** For a button in a row that goes: the next row moves under the pointer, so the second click of a pair does nothing. */
+const once = (run: () => void) => (event: MouseEvent) => {
+  if (event.detail < 2) run()
+}
+
+/** One card's merge. A refusal is told on that card; when the card has been left, a message says which one it was. */
+function useMerge(ops: Ops) {
+  const ctx = useFrameContext()
+  const [refusal, setRefusal] = createSignal<string>()
+  const card = { left: false }
+  onCleanup(() => (card.left = true))
+  const merge = (target: OpsMergeRequest, after: () => unknown) => {
+    setRefusal(undefined)
+    void ops.merge(target, after, (message) => {
+      if (!card.left) return void setRefusal(curly(message))
+      showVxsToast({
+        title: ctx.t("vxs.settings.production.unmerged", { repository: target.repository, number: target.number }),
+        description: curly(message),
+      })
+    })
+  }
+  return { refusal, merge }
+}
+
+/** Under the card's buttons, so that they stay where they are. */
+function Refusal(props: { text?: string }) {
   return (
-    <For each={ids()}>
-      {(id) => <Show when={props.each.find((item) => props.by(item) === id)}>{(item) => props.children(item)}</Show>}
-    </For>
+    <Show when={props.text}>
+      {(text) => (
+        <p
+          data-part="error"
+          role="alert"
+          ref={(element) => queueMicrotask(() => element.scrollIntoView({ block: "nearest" }))}
+        >
+          {text()}
+        </p>
+      )}
+    </Show>
   )
 }
 
@@ -329,9 +358,10 @@ function MergeButton(props: {
 }) {
   const ctx = useFrameContext()
   const place = { width: 0, back: false }
-  const single = (run: () => void) => (event: MouseEvent) => {
-    if (event.detail < 2 && !props.busy) run()
-  }
+  const single = (run: () => void) =>
+    once(() => {
+      if (!props.busy) run()
+    })
   const answer = (run?: () => void) => {
     place.back = true
     props.onAsk(false)
@@ -421,6 +451,7 @@ function Incident(props: { ops: Ops; incident: OpsIncident; refetch: () => unkno
   const platform = usePlatform()
   const ago = useAgo()
   const id = createUniqueId()
+  const merging = useMerge(props.ops)
   const [asking, setAsking] = createSignal(false)
   const open = () => props.incident.state === "open"
   const revert = () => {
@@ -507,7 +538,7 @@ function Incident(props: { ops: Ops; incident: OpsIncident; refetch: () => unkno
               busy={props.ops.busy()}
               asking={asking()}
               onAsk={setAsking}
-              onMerge={() => void props.ops.merge(target(), props.refetch)}
+              onMerge={() => merging.merge(target(), props.refetch)}
             />
           )}
         </Show>
@@ -596,6 +627,7 @@ function Incident(props: { ops: Ops; incident: OpsIncident; refetch: () => unkno
           )}
         </Show>
       </div>
+      <Refusal text={merging.refusal()} />
     </VxsCard>
   )
 }
@@ -696,18 +728,17 @@ function Cards(props: { ops: Ops }) {
                 }
               >
                 {(id) => (
-                  <Suspense fallback={<p data-part="quiet">{ctx.t("vxs.settings.production.loading")}</p>}>
-                    <Card
-                      ops={props.ops}
-                      id={id}
-                      focus={picked() !== undefined}
-                      onBack={() => back(id)}
-                      onMerged={() => {
-                        back(id)
-                        void refetch()
-                      }}
-                    />
-                  </Suspense>
+                  <Card
+                    ops={props.ops}
+                    id={id}
+                    focus={picked() !== undefined}
+                    onBack={() => back(id)}
+                    onMerged={() => {
+                      // The answer can come after another card was opened, which stays.
+                      if ((picked() ?? id) === id) back(id)
+                      void refetch()
+                    }}
+                  />
                 )}
               </Show>
             </Show>
@@ -763,6 +794,7 @@ function OpenCard(props: {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const id = createUniqueId()
+  const merging = useMerge(props.ops)
   const [asking, setAsking] = createSignal(false)
   return (
     <VxsCard as="article" strong data-part="card" data-vxs-keep="" aria-labelledby={id}>
@@ -834,11 +866,12 @@ function OpenCard(props: {
               busy={props.ops.busy()}
               asking={asking()}
               onAsk={setAsking}
-              onMerge={() => void props.ops.merge(target(), () => props.onMerged())}
+              onMerge={() => merging.merge(target(), props.onMerged)}
             />
           )}
         </Show>
       </div>
+      <Refusal text={merging.refusal()} />
     </VxsCard>
   )
 }
@@ -899,13 +932,14 @@ function Urls(props: Checked) {
                         kind="ghost"
                         aria-label={ctx.t("vxs.settings.production.remove.named", { name: monitor().url })}
                         aria-disabled={props.ops.busy() || undefined}
-                        onClick={() =>
-                          void props.ops.act(
-                            { kind: "remove-monitor", id: monitor().id },
-                            ctx.t("vxs.settings.production.call.removed"),
-                            props.checks.refresh,
-                          )
-                        }
+                        onClick={once(
+                          () =>
+                            void props.ops.act(
+                              { kind: "remove-monitor", id: monitor().id },
+                              ctx.t("vxs.settings.production.call.removed"),
+                              props.checks.refresh,
+                            ),
+                        )}
                       >
                         {ctx.t("vxs.settings.production.remove")}
                       </VxsButton>
@@ -1037,13 +1071,14 @@ function DomainRow(props: Checked & { domain: OpsDomain }) {
         kind="ghost"
         aria-label={ctx.t("vxs.settings.production.remove.named", { name: props.domain.domain })}
         aria-disabled={props.ops.busy() || undefined}
-        onClick={() =>
-          void props.ops.act(
-            { kind: "remove-domain", domain: props.domain.domain },
-            ctx.t("vxs.settings.production.domains.removed", { name: props.domain.domain }),
-            props.checks.refresh,
-          )
-        }
+        onClick={once(
+          () =>
+            void props.ops.act(
+              { kind: "remove-domain", domain: props.domain.domain },
+              ctx.t("vxs.settings.production.domains.removed", { name: props.domain.domain }),
+              props.checks.refresh,
+            ),
+        )}
       >
         {ctx.t("vxs.settings.production.remove")}
       </VxsButton>
@@ -1079,10 +1114,14 @@ function Add(props: {
       data-part="add"
       onSubmit={(event) => {
         event.preventDefault()
-        if (!value().trim()) return
-        props.onAdd(value(), () => {
-          setValue("")
-          field?.focus()
+        const sent = value()
+        const form = event.currentTarget
+        if (!sent.trim()) return
+        // The answer can come while the person types the next one, here or elsewhere.
+        props.onAdd(sent, () => {
+          if (value() === sent) setValue("")
+          const focused = document.activeElement
+          if (!focused || focused === document.body || form.contains(focused)) field?.focus()
         })
       }}
     >

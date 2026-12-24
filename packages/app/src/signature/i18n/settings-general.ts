@@ -77,7 +77,8 @@ export const settingsGeneral = {
     "Adds a tab strip above the stage for the sessions you have open. The sidebar stays the main way to move between them.",
   "vxs.settings.appearance.sidebar": "Sidebar",
   "vxs.settings.appearance.sidebar.text":
-    "⌘B hides and shows it. Live work moves to a pill in the header while it is hidden.",
+    "{{keys}} hides and shows it. Live work moves to a pill in the header while it is hidden.",
+  "vxs.settings.appearance.sidebar.noKey": "Live work moves to a pill in the header while it is hidden.",
   "vxs.settings.appearance.hidden": "When the sidebar is hidden",
   "vxs.settings.appearance.hidden.text":
     "Hide completely gives the stage the whole window. A slim rail keeps status glyphs, the account and Settings at the edge.",

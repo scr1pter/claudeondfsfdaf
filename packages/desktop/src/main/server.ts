@@ -92,6 +92,8 @@ export function preferAppEnv(userDataPath: string) {
     VECTOR_EXPERIMENTAL_FILEWATCHER: "true",
     VECTOR_CLIENT: "desktop",
     VECTOR_AGENT_CONFIG_DIR: configDir,
+    // The engine never watches it for changes (core/src/filesystem/protected.ts).
+    VECTOR_APP_PROFILE_DIR: userDataPath,
 
     VECTOR_APP_NAMESPACE: "vector",
     XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? dataHome,
