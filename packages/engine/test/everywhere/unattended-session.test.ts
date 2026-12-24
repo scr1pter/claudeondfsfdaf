@@ -322,7 +322,9 @@ it.live("a session without the unattended mark still hears the owner's particula
   const ownerSystem = system(yield* llm.inputs)
   for (const text of ["<vector_memory>", SCREENED, PARTICULAR, PERSONAL]) expect(ownerSystem).toContain(text)
   const ownerHeard = heard(yield* history(h, owner))
-  expect(ownerHeard.recall).toContain(RECALLED)
+  // The history names what was recalled; the words are in the request alone.
+  expect(ownerHeard.recall).toBe("")
+  expect(JSON.stringify(yield* llm.inputs)).toContain(RECALLED)
   expect(ownerHeard.read).toContain(MEMORY_FOR)
   expect(ownerHeard.read).toContain(ATTACHED)
   yield* llm.reset
@@ -335,7 +337,8 @@ it.live("a session without the unattended mark still hears the owner's particula
   const guestInputs = yield* llm.inputs
   expect(JSON.stringify(guestInputs)).not.toContain(PERSONAL)
   for (const text of ["<vector_memory>", SCREENED, PARTICULAR]) expect(system(guestInputs)).toContain(text)
-  expect(heard(guestRows).recall).toContain(RECALLED)
+  expect(heard(guestRows).recall).toBe("")
+  expect(JSON.stringify(guestInputs)).toContain(RECALLED)
 }), 30_000)
 
 it.live(
