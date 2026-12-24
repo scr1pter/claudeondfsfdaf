@@ -628,7 +628,12 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                         </ButtonV2>
                       }
                     >
-                      <ButtonV2 variant="danger" disabled={busy(session.id)} onClick={() => void stop(session)}>
+                      {/* The second click of a double click is no answer: nobody has read the question yet. */}
+                      <ButtonV2
+                        variant="danger"
+                        disabled={busy(session.id)}
+                        onClick={(event: MouseEvent) => event.detail < 2 && void stop(session)}
+                      >
                         Stop now
                       </ButtonV2>
                     </Show>
@@ -703,7 +708,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                               <ButtonV2
                                 variant="contrast"
                                 disabled={busy(KEPT)}
-                                onClick={() => void startDownload(item.computer)}
+                                onClick={(event: MouseEvent) => event.detail < 2 && void startDownload(item.computer)}
                               >
                                 Start the computer
                               </ButtonV2>
@@ -716,7 +721,10 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                   <Show
                     when={confirmingStart()}
                     fallback={
-                      <ButtonV2 variant="ghost" onClick={() => hideKeptOffer(view().until)}>
+                      <ButtonV2
+                        variant="ghost"
+                        onClick={(event: MouseEvent) => event.detail < 2 && hideKeptOffer(view().until)}
+                      >
                         Not now
                       </ButtonV2>
                     }
@@ -889,6 +897,10 @@ export function useHostedStart(
     if (busy()) return
     const outcome = closed ? undefined : await send()
     if (closed && outcome !== "shut" && (problem() || unsure() || !sent)) input.onLate?.()
+    if (!unsure() || mode() !== "now") return
+    // The job may run all the same: its bar is there before Start is offered again.
+    setBusy(true)
+    await computer.refresh().finally(() => setBusy(false))
   }
 
   /** "shut" when zero data retention kept the job here, which `shut` has said. */
@@ -916,7 +928,10 @@ export function useHostedStart(
         })
         if (!answer.ok) return refused(answer)
         const run = decodeSessionAnswer(answer.body)
-        if (!run) return setProblem("Vector could not read the cloud computer's answer.")
+        if (!run) {
+          setUnsure(true)
+          return setProblem("Vector could not read the cloud computer's answer.")
+        }
         computer.link(run, chat)
         toast({ title: "Vector is starting its cloud computer", description: "Watch it or take over from the bar above the composer." })
       } else {
@@ -1003,13 +1018,13 @@ export function DialogRunOnCloudComputer(props: {
     // Closed while the engine was asked, so nothing was sent; today's design has never said more than that.
     onLate: () => {
       if (!signature() && job.problem()) return
-      const morning = job.mode() === "morning"
-      const refused = morning ? "vxs.codium.morning.refused" : "vxs.commands.cloud.refused"
-      const unsure = morning ? "vxs.codium.morning.unsure" : "vxs.commands.cloud.unsure"
-      showToast({ variant: "error", title: language.t(job.unsure() ? unsure : refused), description: job.problem() })
+      const refused = job.mode() === "morning" ? "vxs.codium.morning.refused" : "vxs.commands.cloud.refused"
+      showToast({ variant: "error", title: job.unsure() ? unsure() : language.t(refused), description: job.problem() })
     },
     close: () => dialog.close(),
   })
+  const unsure = () =>
+    language.t(job.mode() === "morning" ? "vxs.codium.morning.unsure" : "vxs.commands.cloud.unsure")
   // Done by Morning has a form of its own in the Signature shell, which takes over what was typed here.
   const morning = () => {
     if (hasDoor("morning")) dialog.close()
@@ -1096,6 +1111,9 @@ export function DialogRunOnCloudComputer(props: {
         <For each={[accessLine(status()), rampLine(job.plan()), hoursLine(status())].filter(Boolean)}>
           {(line) => <p class="hosted-muted">{line}</p>}
         </For>
+        <Show when={job.unsure()}>
+          <p class="hosted-error">{unsure()}</p>
+        </Show>
         <Show when={job.problem()}>{(text) => <p class="hosted-error">{text()}</p>}</Show>
         <div class="hosted-actions">
           <ButtonV2 variant="ghost" onClick={() => dialog.close()}>

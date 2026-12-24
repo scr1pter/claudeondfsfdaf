@@ -21,6 +21,8 @@ export type Run = {
   readonly revision: number
   readonly callerAgent: string
   readonly permissionKey: string
+  /** Every stage of the plan runs on Codium. */
+  readonly codium: boolean
   readonly quiet?: boolean
 }
 

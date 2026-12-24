@@ -1,9 +1,10 @@
 import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Tracer } from "effect"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { Plan } from "@vectordevai/core/session/plan"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { SessionMemory } from "@/session/memory"
 import { SessionPrompt } from "@/session/prompt"
@@ -12,6 +13,7 @@ import type { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { ZdrState } from "@/zdr/state"
+import { trustWorkspace } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { reply, TestLLMServer } from "../lib/llm-server"
 import { approve, layer, model, offered, planned, project, saved, say, step, text, view } from "../lib/plan"
@@ -162,6 +164,44 @@ describe("offering the plan tools", () => {
       }),
     { git: true },
     30_000,
+  )
+
+  it.instance(
+    "once the plan is finished, a turn's steps no longer read the whole conversation again",
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Long work" })
+        const plan = yield* planned(chat.id, [step("Only")])
+        // How often a turn that calls the model `steps` times loads every message the session stored.
+        const loads = Effect.fnUntraced(function* (steps: number) {
+          yield* llm.reset
+          yield* Effect.forEach(Array.from({ length: steps - 1 }), (_, index) =>
+            llm.tool("glob", { pattern: `${index}*.txt` }),
+          )
+          yield* llm.text("done")
+          const read: string[] = []
+          const tracer = Tracer.make({
+            span: (options) => {
+              if (options.name === "Session.messages") read.push(options.name)
+              return new Tracer.NativeSpan(options)
+            },
+          })
+          yield* say(chat.id, "Look around", { size: "standard" }).pipe(Effect.withTracer(tracer))
+          expect((yield* offered).length).toBe(steps)
+          return read.length
+        })
+        yield* llm.reset
+        yield* llm.tool("plan_step", { step: plan.steps[0].id, status: "done" })
+        yield* llm.text("done")
+        yield* approve(chat.id, plan.version)
+        expect(yield* saved(chat.id)).toMatchObject({ state: "done" })
+        const short = yield* loads(1)
+        expect(short).toBeGreaterThan(0)
+        expect(yield* loads(5)).toBe(short)
+      }),
+    { git: true },
   )
 
   it.instance(
@@ -481,6 +521,37 @@ describe("the plan in the session's metadata", () => {
           .map((list) => list.find((item) => item.includes("The user approved this plan")))
           .filter(Boolean)
         expect(new Set(approvals).size).toBe(1)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "approved in two windows at once, a plan is approved by one of them",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        // A plugin that takes a moment with a message, so the second arrives before the first is saved.
+        yield* Effect.promise(async () => {
+          await Bun.write(
+            path.join(directory, ".vector", "plugin", "slow.ts"),
+            `export const Slow = async () => ({ "chat.message": () => new Promise((done) => setTimeout(done, 100)) })`,
+          )
+          await trustWorkspace(directory)
+        })
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Two windows" })
+        const plan = yield* planned(chat.id)
+        yield* llm.reset
+        yield* llm.text("done")
+        yield* llm.text("done")
+        const exits = yield* Effect.all(
+          [approve(chat.id, plan.version).pipe(Effect.exit), approve(chat.id, plan.version).pipe(Effect.exit)],
+          { concurrency: "unbounded" },
+        )
+        expect(exits.map((exit) => exit._tag).toSorted()).toEqual(["Failure", "Success"])
+        expect(JSON.stringify(exits)).toContain("already approved")
+        const stored = yield* sessions.messages({ sessionID: chat.id })
+        expect(stored.filter((message) => Plan.opOf(message.parts)?.op === "approve").length).toBe(1)
       }),
     { git: true },
   )

@@ -1,18 +1,26 @@
-// The way out of a place: back past every page of it that was opened, one step of the app's own history at a time, so
-// Back and Forward stay in step with it. A place opened by its address has nothing before it: Home. A step that goes
-// nowhere ends at Home too, or the closed page would stay on screen; one still on its way (a slow page, a busy
-// computer) is waited for. Until the place is gone it is asked to leave once, however often Escape is pressed.
-import { useIsRouting, useLocation } from "@solidjs/router"
-import { createEffect, createSignal, on, onCleanup } from "solid-js"
+// The way out of a place: back past every page of it that was opened, with the app's own history steps, so Back and
+// Forward stay in step with it. All of them are taken at once: a step taken only after the last one had landed could
+// come before the histories had written that page down, and they would read it as a page the person went to. A place
+// opened by its address has nothing before it: Home. A step that goes nowhere ends at Home too, or the closed page
+// would stay on screen; one still on its way (a slow page, a busy computer) is waited for. Until the place is gone it is
+// asked to leave once, however often Escape is pressed.
+import { useIsRouting } from "@solidjs/router"
+import { createSignal, onCleanup } from "solid-js"
 import type { FrameContext } from "../registry/context"
 import { parsePlacePath } from "../registry/places"
-import { canBack, historyBack } from "../sidebar/top/history"
+import { canBack, historyBack, historyPath, lastPathWhere } from "../sidebar/top/history"
 import { returnFocus } from "./return-focus"
 
-/** Call it as the place opens: what has the focus then gets it back in the end. */
-export function createLeave(ctx: Pick<FrameContext, "navigate" | "trigger">, id: string) {
+/**
+ * Call it as the place opens: what has the focus then gets it back in the end. `own` tells the place's own pages, for a
+ * place that has addresses besides `/place/<id>`.
+ */
+export function createLeave(
+  ctx: Pick<FrameContext, "navigate" | "trigger">,
+  id: string,
+  own = (path: string) => parsePlacePath(path.replace(/[?#].*/, ""))?.id === id,
+) {
   const opener = document.activeElement
-  const location = useLocation()
   const routing = useIsRouting()
   const [leaving, setLeaving] = createSignal(false)
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
@@ -21,32 +29,20 @@ export function createLeave(ctx: Pick<FrameContext, "navigate" | "trigger">, id:
     if (!routing()) return home()
     stuck.timer = setTimeout(arrive, 100)
   }
-  const step = () => {
-    clearTimeout(stuck.timer)
-    if (!canBack()) return home()
-    stuck.timer = setTimeout(arrive, 500)
-    historyBack(ctx.trigger)
-  }
   onCleanup(() => {
     clearTimeout(stuck.timer)
     if (leaving()) returnFocus(opener)
   })
-  createEffect(
-    on(
-      () => location.pathname + location.search + location.hash,
-      () => {
-        if (leaving() && parsePlacePath(location.pathname)?.id === id) step()
-      },
-      { defer: true },
-    ),
-  )
   return {
     /** From the click until the place is gone. */
     leaving,
     run() {
       if (leaving()) return
       setLeaving(true)
-      step()
+      if (!lastPathWhere((path) => !own(path))) return home()
+      stuck.timer = setTimeout(arrive, 500)
+      historyBack(ctx.trigger)
+      while (canBack() && own(historyPath() ?? "")) historyBack(ctx.trigger)
     },
   }
 }

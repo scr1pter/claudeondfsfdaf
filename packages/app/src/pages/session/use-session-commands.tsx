@@ -70,6 +70,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
+  const serverSDK = useServerSDK()
+  const followups = useFollowups()
   const settings = useSettings()
   const sync = useSync()
   const serverSync = useServerSync()
@@ -366,6 +368,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const parts = sync().data.part[message.id]
 
     if (sync().data.session_working(sessionID)) {
+      // As Stop does: a queued message sent now would make the undo final.
+      void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
       await client.session.abort({ sessionID }).catch(() => {})
     }
 

@@ -12,6 +12,7 @@ import {
 } from "@vectordevai/core/free-model-choice"
 import { isFreeModel, isFreeModelRef } from "@vectordevai/schema/free-model"
 import { Billing } from "@vectordevai/schema/billing"
+import { KeyedMutex } from "@vectordevai/core/effect/keyed-mutex"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { createHash } from "node:crypto"
@@ -549,6 +550,8 @@ const layer = Layer.effect(
       readonly promptDigest: string
       recall?: { readonly id: PartID; readonly ids: readonly string[]; readonly newest?: boolean }
     }
+    // Messages that carry a plan marker, one at a time for each conversation.
+    const deciding = KeyedMutex.makeUnsafe<SessionID>()
     const screenedJobs = new Map<
       SessionID,
       {
@@ -2769,9 +2772,12 @@ const layer = Layer.effect(
       }
     })
 
-    const promptHere = Effect.fn("SessionPrompt.prompt")(function* (sent: PromptInput, options?: PromptOptions) {
-      yield* awaitMessageClock(sent.messageID)
-      const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
+    /** The message as it is stored: checked against the plan, with what Vector adds to it, and the plan's summary after it. */
+    const storeMessage = Effect.fnUntraced(function* (
+      session: Session.Info,
+      sent: PromptInput,
+      options: PromptOptions | undefined,
+    ) {
       const planned = yield* planMessage(session, sent, options)
       const input = planned.input
       // Read before the message exists: a prompt sent while a run is going joins that run.
@@ -2841,6 +2847,18 @@ const layer = Layer.effect(
       if (planned.copy) yield* PlanFile.write(planned.copy)
       if (planned.op || session.metadata?.[PlanSummary.METADATA_KEY] !== undefined)
         yield* PlanSummary.sync(sessions, input.sessionID)
+      return { input, joined, arm, human, message }
+    })
+
+    const promptHere = Effect.fn("SessionPrompt.prompt")(function* (sent: PromptInput, options?: PromptOptions) {
+      yield* awaitMessageClock(sent.messageID)
+      const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
+      const store = storeMessage(session, sent, options)
+      // One that does something to the plan is stored before the next is checked: of two windows that approve one plan,
+      // one is refused.
+      const { input, joined, arm, human, message } = yield* PlanMessage.carries(sent.parts)
+        ? deciding.withLock(session.id)(store)
+        : store
 
       const permissions: PermissionV1.Rule[] = []
       for (const [t, enabled] of Object.entries(input.tools ?? {})) {
@@ -3711,7 +3729,8 @@ const layer = Layer.effect(
             !quick &&
             !session.parentID &&
             !session.internal &&
-            (planning === "plan" || (PlanSummary.carries(agentName) && hasPlan(live, msgs)))
+            (planning === "plan" ||
+              (PlanSummary.carries(agentName) && hasPlan(live, msgs) && !PlanSummary.done(live.metadata)))
               ? PlanSummary.offer({
                   agent: agentName,
                   session: live,

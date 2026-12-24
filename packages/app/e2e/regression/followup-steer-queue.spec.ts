@@ -6,6 +6,7 @@ import {
   composer,
   posts,
   rootID,
+  rootTitle,
   session,
   setup,
   submitButton,
@@ -237,6 +238,38 @@ test("what was queued before a plan waits with it, until Resume", async ({ page 
   await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
   expect(JSON.stringify(posts(app.capture.session, prompt)[0]!.body)).toContain(text)
 })
+
+for (const how of ["the message's button", "/undo"])
+  test(`undo with ${how} stops the turn and holds the queue until Resume`, async ({ page }) => {
+    const { app, idle } = await busySession(page, { followup: "queue" })
+    await page.route(/\/session\/[^/]+\/revert(?:\?|$)/, (route) =>
+      route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: session(rootID, rootTitle, { revert: { messageID: "msg_0001_user" } }),
+      }),
+    )
+    const text = "Then delete the old parser"
+    await type(page, text)
+    await page.keyboard.press("Enter")
+    await expect(row(page)).toContainText(text)
+
+    // A stopped terminal command, or a stop between two steps, leaves no error on the last answer.
+    const reverted = page.waitForRequest((request) => new URL(request.url()).pathname === `/session/${rootID}/revert`)
+    if (how === "/undo") {
+      await type(page, "/undo")
+      await page.locator('[data-slash-id="session.undo"], [data-command="session.undo"]').first().click()
+    } else await page.getByRole("button", { name: "Revert message", exact: true }).first().press("Enter")
+    await reverted
+    expect(posts(app.capture.session, `/session/${rootID}/abort`)).toHaveLength(1)
+    await idle()
+
+    // Sending would make the undo final.
+    const paused = followups(page).getByRole("status")
+    await expect(paused).toContainText("Queue paused: the last run was stopped")
+    expect(posts(app.capture.session, prompt)).toHaveLength(0)
+    await paused.getByRole("button", { name: "Resume", exact: true }).click()
+    await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
+  })
 
 test("a failed drain says so and offers Open session", async ({ page }) => {
   const { idle } = await busySession(page, { followup: "queue" })

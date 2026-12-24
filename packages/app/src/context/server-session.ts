@@ -167,6 +167,8 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
   })
   const requests = new Map<string, Promise<Session>>()
   const inflight = new Map<string, Promise<void>>()
+  // Reads of a page of older messages.
+  const older = new Map<string, Promise<void>>()
   const inflightDiff = new Map<string, Promise<void>>()
   const inflightTodo = new Map<string, Promise<void>>()
   const optimistic = new Map<string, Map<string, OptimisticItem>>()
@@ -441,6 +443,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       clearOptimistic(sessionID)
       requests.delete(sessionID)
       inflight.delete(sessionID)
+      older.delete(sessionID)
       inflightDiff.delete(sessionID)
       inflightTodo.delete(sessionID)
       messageLoads.delete(sessionID)
@@ -608,7 +611,19 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     })
   }
 
-  const loadMessages = async (sessionID: string, limit: number, before?: string, mode?: "replace" | "prepend") => {
+  const loadMessages = async (
+    sessionID: string,
+    limit: number,
+    before?: string,
+    mode?: "replace" | "prepend",
+  ): Promise<void> => {
+    // An older page on its way has nothing of what came since, so the newest messages are read once it is there.
+    const pending = mode === "prepend" ? undefined : older.get(sessionID)
+    if (pending) {
+      await pending.catch(() => {})
+      if (data.message[sessionID] === undefined) return
+      return loadMessages(sessionID, Math.max(limit, meta.limit[sessionID] ?? 0), before, mode)
+    }
     if (meta.loading[sessionID]) return
     const active = generation(sessionID)
     const load: MessageLoadState = {
@@ -792,9 +807,10 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       .then(() => {
         rereads.delete(sessionID)
         if (data.message[sessionID] === undefined) return
-        return runInflight(inflight, sessionID, () =>
-          loadMessages(sessionID, (meta.limit[sessionID] ?? initialMessagePageSize) + 20),
-        )
+        const loaded = meta.limit[sessionID] ?? initialMessagePageSize
+        // With older ones left to load the page is always full, and room added each time would only bring more of those.
+        const limit = meta.complete[sessionID] ? loaded + 20 : Math.max(loaded, initialMessagePageSize + 20)
+        return runInflight(inflight, sessionID, () => loadMessages(sessionID, limit))
       })
       .catch(() => {})
   }
@@ -1253,10 +1269,12 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         !meta.complete[sessionID] &&
         !!meta.cursor[sessionID],
       loading: (sessionID: string) => meta.loading[sessionID] ?? false,
+      /** Every message of the session is here, so what is counted in them is all there is. */
+      complete: (sessionID: string) => meta.complete[sessionID] ?? false,
       async loadMore(sessionID: string, count = historyMessagePageSize) {
         touch(sessionID)
         if (meta.loading[sessionID] || meta.complete[sessionID] || !meta.cursor[sessionID]) return
-        await loadMessages(sessionID, count, meta.cursor[sessionID], "prepend")
+        await runInflight(older, sessionID, () => loadMessages(sessionID, count, meta.cursor[sessionID], "prepend"))
       },
     },
     removeComputerScreenshots,

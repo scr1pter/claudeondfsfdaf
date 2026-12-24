@@ -1627,9 +1627,20 @@ describe("PlanShell.refusal", () => {
   for (const shell of ["pwsh", "pwsh-preview", "powershell", "cmd"] as const)
     test(`reads a command as ${shell} does`, () => {
       const cases = SHELLS[shell === "cmd" ? "cmd" : "pwsh"]
-      for (const command of cases.yes) expect([command, allowed(command, {}, shell)]).toEqual([command, true])
+      // Windows PowerShell 5.1 ends with a parser error at &&.
+      const runs = (command: string) => shell !== "powershell" || !command.includes("&&")
+      for (const command of cases.yes) expect([command, allowed(command, {}, shell)]).toEqual([command, runs(command)])
       for (const command of cases.no) expect([command, allowed(command, {}, shell)]).toEqual([command, false])
     })
+
+  test("a refusal names only what the shell can join commands with", () => {
+    const words = (shell: string) => PlanShell.refusal({ command: "git status; if ($?) { git diff }" }, instance, shell)
+    expect(words("pwsh")).toContain("Join them with && or ;")
+    expect(words("/bin/bash")).toContain("Join them with && or ;")
+    expect(words("powershell")).toContain("Join them with ;")
+    expect(words("powershell")).not.toContain("&& or")
+    expect(allowed("git status; git diff", {}, "powershell")).toBe(true)
+  })
 
   test("the words it reads are the words a program gets, in every shell of this computer", async () => {
     await using dir = await tmpdir()

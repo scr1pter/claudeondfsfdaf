@@ -4,7 +4,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody } from "@vectordevai/ui/signature/recipes/dialog"
 import { Match, Show, Switch } from "solid-js"
 import { createGithubDeviceSignIn } from "@/components/github-connect"
-import { filterGithubRepos, relativeTime } from "@/components/github-connect-domain"
+import { relativeTime } from "@/components/github-connect-domain"
 import { createGithubPush } from "@/components/session/github-push"
 import { useLanguage } from "@/context/language"
 import { SessionDialog } from "./frame"
@@ -48,18 +48,14 @@ export function GithubPushDialog(props: { projectPath: string }) {
               host: "github",
               projectPath: props.projectPath,
               account: () => ({ login: push.authStatus()?.login }),
-              repos: () => {
-                const repos = push.repos()
-                return repos
-                  ? filterGithubRepos(repos, push.search()).map((repo) => ({
-                      id: repo.fullName,
-                      name: repo.fullName,
-                      private: repo.private,
-                      when: relativeTime(repo.pushedAt),
-                      pick: () => push.setSelection({ kind: "repo", repo }),
-                    }))
-                  : undefined
-              },
+              repos: () =>
+                push.shownRepos()?.map((repo) => ({
+                  id: repo.fullName,
+                  name: repo.fullName,
+                  private: repo.private,
+                  when: relativeTime(repo.pushedAt),
+                  pick: () => push.setSelection({ kind: "repo", repo }),
+                })),
               reload: push.loadRepos,
               selected: push.selectedRepo,
               creating: () => push.selection()?.kind === "create",

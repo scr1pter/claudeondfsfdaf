@@ -10,6 +10,8 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 import { desktopOwns } from "@/pages/layout-computer-notify"
 import { Persist, persisted } from "@/utils/persist"
+import { ServerScope } from "@/utils/server-scope"
+import { showToast } from "@/utils/toast"
 import { assertPluginInstallable, pluginCopy, visiblePlugins, type PluginDef } from "./catalog"
 import { pluginAuthValues, securePluginConfig } from "./secure-config"
 
@@ -72,15 +74,22 @@ export function usePlugins() {
   // Several catalog plugins run through uvx, which most machines do not have.
   // Resolve the runner to an absolute path first — installing it when missing —
   // so connecting a plugin never fails with a bare "command not found" the user
-  // has to go fix in a terminal.
+  // has to go fix in a terminal. That path is this computer's, so an engine on
+  // another computer or in WSL gets the bare name and finds its own runner.
   const withResolvedRuntime = async (config: ReturnType<NonNullable<PluginDef["build"]>>) => {
     if (config.type !== "local" || !Array.isArray(config.command) || !config.command.length) return config
+    if (serverSDK().scope !== ServerScope.local) return config
     const runtime = (globalThis.window as unknown as { api?: { runtime?: RuntimeApi } } | undefined)?.api?.runtime
     if (!runtime) return config
     const prepared = await runtime.preparePluginCommand(config.command).catch(() => undefined)
     if (!prepared) return config
     if (prepared.status && !prepared.status.available) {
-      throw new Error(prepared.status.error ?? `Vector could not prepare ${prepared.status.name}.`)
+      showToast({
+        variant: "error",
+        title: language.t("common.requestFailed"),
+        description: prepared.status.error ?? `Vector could not prepare ${prepared.status.name}.`,
+      })
+      return undefined
     }
     return { ...config, command: prepared.command }
   }
@@ -91,9 +100,11 @@ export function usePlugins() {
       const prepared = securePluginConfig(plugin, values)
       if (!prepared) return
       assertPluginInstallable(prepared.config)
+      const config = await withResolvedRuntime(prepared.config)
+      if (!config) return
       const status = await add.mutateAsync({
         name: pluginServerName(plugin),
-        config: await withResolvedRuntime(prepared.config),
+        config,
         secrets: prepared.secrets,
       })
       await sync().mcp.refresh()
