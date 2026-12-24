@@ -56,6 +56,8 @@ test("a question gets the entries that match it, and an unknown one gets none", 
     "Repository … › New workspace, or <workspace.new>",
   )
   expect(contextFor("How do I connect a model provider?", docs)).toContain("## Settings")
+  expect(contextFor("What does Manual do?", docs)).toContain("asks before every edit and every command")
+  expect(contextFor("How do I turn on full access?", docs)).toContain("## Manual, Plan and Full access")
   expect(contextFor("What is the weather in Paris?", docs)).toBe("")
 })
 

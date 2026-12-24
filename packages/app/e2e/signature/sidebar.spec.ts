@@ -976,6 +976,34 @@ test("the rail has Show sidebar, its four items and a tile per session that want
   await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
 })
 
+test("with more tiles than fit, the rail's tiles scroll and its foot stays in sight", async ({ page }) => {
+  await openTree(page, "rail", (setup) => ({
+    ...setup,
+    mock: {
+      ...setup.mock,
+      sessionStatus: Object.fromEntries(
+        setup.mock.sessions.slice(0, 14).map((row) => [row.id, { type: "busy" }] as const),
+      ),
+    },
+  }))
+  await page.setViewportSize({ width: 1360, height: 720 })
+  const tiles = page.locator("[data-vxs-rail-tile]")
+  await expect.poll(() => tiles.count()).toBeGreaterThanOrEqual(11)
+  await expect(page.locator('[data-rail="show"]')).toBeInViewport({ ratio: 1 })
+  await expect(page.locator('[data-rail="settings"]')).toBeInViewport({ ratio: 1 })
+  // The last tile is reached with the wheel and with the keyboard.
+  await expect(tiles.last()).not.toBeInViewport({ ratio: 1 })
+  await tiles.first().hover()
+  await page.mouse.wheel(0, 2000)
+  await expect(tiles.last()).toBeInViewport({ ratio: 1 })
+  await tiles.first().focus()
+  await expect(tiles.first()).toBeInViewport({ ratio: 1 })
+  await page.locator('[data-rail="settings"]').focus()
+  await page.keyboard.press("Shift+Tab")
+  await expect(tiles.last()).toBeFocused()
+  await expect(tiles.last()).toBeInViewport({ ratio: 1 })
+})
+
 test("the rail's Live button opens the Live popover beside the rail and takes the focus back", async ({ page }) => {
   await openTree(page, "rail")
   const live = page.locator('[data-vxs-rail-button][data-rail="live"]')

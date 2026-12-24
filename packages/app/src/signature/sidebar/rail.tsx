@@ -1,8 +1,8 @@
 // The collapsed rail (FRAME 3.12; Chat 348-383): Show sidebar, New session, Search, Live (rail-live.tsx) and
 // Vectorscope, then one tile per session that needs you, runs or is unread, and at the foot an update that waits, the
-// account and Settings.
+// account and Settings. The tiles alone scroll, so the foot is in sight however many there are.
 // The tiles come from the tree's data (tree/use-tree.ts), in the order the tree lists them.
-import { Match, Show, Switch } from "solid-js"
+import { createSignal, Match, Show, Switch } from "solid-js"
 import { sidebarFacts } from "../data/sidebar-facts"
 import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
@@ -21,6 +21,7 @@ export function SidebarRail(props: { tree: Tree }) {
   const tree = props.tree
   const account = useAccountRow().row
   const update = useSidebarUpdate()
+  const [scrolled, setScrolled] = createSignal(false)
   const pulls = () => sidebarFacts().vectorscopeOpen ?? 0
   const signedIn = () => {
     const row = account()
@@ -87,7 +88,11 @@ export function SidebarRail(props: { tree: Tree }) {
       </div>
       <Show when={tree.tiles().length}>
         <div aria-hidden="true" data-vxs-part="rail-rule" />
-        <div data-vxs-part="rail-tiles">
+        <div
+          data-vxs-part="rail-tiles"
+          data-scrolled={scrolled() ? "" : undefined}
+          onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 2)}
+        >
           <Keyed each={tree.tiles()} by={(tile) => tile.id}>
             {(tile) => (
               <button
