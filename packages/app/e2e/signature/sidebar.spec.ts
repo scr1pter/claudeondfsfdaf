@@ -324,6 +324,33 @@ test("a row's menu stands beside the sidebar at one place, in Live and in the li
   expect(await left("live")).toBe(await left("tree-host"))
 })
 
+test("a right click and the menu key open the menu of a row, a Live row, a repository and a host", async ({ page }) => {
+  await openTree(page)
+  const live = page.locator('[data-vxs-part="live"] [data-component="vxs-tree-row"]').first()
+  const row = page.locator('[data-vxs-part="tree-host"] [data-component="vxs-tree-row"]').first()
+  const targets = [
+    [live, "row"],
+    [row, "row"],
+    [page.locator('[data-component="vxs-tree-project"]').first(), "project"],
+    [page.locator('[data-component="vxs-tree-host"]').first(), "view"],
+  ] as const
+  const address = page.url()
+  for (const [target, name] of targets) {
+    const menu = page.locator(`[data-vxs-sidebar-menu="${name}"]`)
+    const open = target.locator("xpath=..").locator('[aria-haspopup][aria-expanded="true"]')
+    for (const press of [() => target.click({ button: "right" }), () => target.press("ContextMenu")]) {
+      await press()
+      await expect(menu).toBeVisible()
+      await expect(open).toHaveCount(1)
+      await page.keyboard.press("Escape")
+      await expect(menu).toHaveCount(0)
+      // The keyboard is still there.
+      await expect(target.locator("xpath=..").locator(":focus")).toHaveCount(1)
+    }
+  }
+  expect(page.url()).toBe(address)
+})
+
 test("the status legend opens beside its row, and only moves up as far as it has to", async ({ page }) => {
   await openTree(page)
   await page.setViewportSize({ width: 1520, height: 900 })
