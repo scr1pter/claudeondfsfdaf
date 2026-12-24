@@ -338,6 +338,15 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
       status: status(),
     }
   })
+  // What a first message needs, which the setup asks for each role before it lets Vector Local be turned on.
+  await answer("/local/requirement", (route) => ({
+    model: new URL(route.request().url()).searchParams.get("model") ?? "gpu-box/coder-large",
+    tokens: 18_400,
+    context: 131_072,
+    output: 0,
+    hosted: true,
+    tools: true,
+  }))
   await answer("/local/check", (route) => {
     const sent = record(route, "check")
     return {
