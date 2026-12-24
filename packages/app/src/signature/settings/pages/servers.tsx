@@ -18,7 +18,17 @@ import {
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type ParentProps } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+  type ParentProps,
+} from "solid-js"
 import { useServerManagementController } from "@/components/dialog-select-server"
 import {
   announcesServerStatus,
@@ -29,45 +39,84 @@ import {
 import { useServerSearch } from "@/components/settings-v2/use-server-search"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
-import { normalizeServerUrl, ServerConnection, serverName } from "@/context/server"
+import { normalizeServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import type { ServerHealth } from "@/utils/server-health"
 import { DialogAddWslServer } from "@/wsl/dialog-add-server"
 import { useWslServerActions } from "@/wsl/settings"
 import { wslRuntimeRetryable, wslVectorAction } from "@/wsl/settings-model"
 import type { VxsKey } from "../../i18n"
 import { SettingsCard, SettingsCardRow, SettingsPage, SettingsSegmented } from "../parts"
+import { keepPlaces } from "./servers-model"
 import "./servers.css"
 
 const announce = (title: string) => showVxsToast({ title, variant: "pill", duration: 2400 })
+
+/** Longer than a menu takes to go and give the focus back. */
+const MENU_CLOSE_MS = 500
+
+/**
+ * Another server in use draws the whole window anew, this page with it. So where the focus goes is said before such a
+ * change, and the page that comes takes it.
+ */
+const nextFocus = { key: undefined as string | undefined, until: 0 }
+const planFocus = (key?: string) => Object.assign(nextFocus, { key, until: Date.now() + 3000 })
 
 export default function ServersPage() {
   const language = useLanguage()
   const platform = usePlatform()
   const dialogs = useDialog()
-  const controller = useServerManagementController()
+  const server = useServer()
+  const controller = useServerManagementController({ stay: true })
   const list = useServerSearch(controller)
   const wsl = useWslServerActions()
   const [form, setForm] = createSignal<{ server?: ServerConnection.Http }>()
   let root: HTMLDivElement | undefined
+  let rows: HTMLDivElement | undefined
+
+  // A health check sorts the list anew. While a row's menu is open or a row has the focus nothing moves, so what is
+  // about to be pressed stays under the pointer and the focus stays where it is.
+  const [inUse, setInUse] = createSignal(false)
+  const look = () =>
+    setInUse(!!rows && (rows.contains(document.activeElement) || !!rows.querySelector('[aria-expanded="true"]')))
+  // A menu that closes hands the focus back a moment later.
+  const use = (open: boolean) => (open ? setInUse(true) : setTimeout(look, MENU_CLOSE_MS))
+  const keys = createMemo<string[]>((shown) => {
+    const next = list.filtered().map((item) => ServerConnection.key(item))
+    return inUse() ? keepPlaces(shown, next) : next
+  }, [])
+  const wslKeys = createMemo(() => list.wslServers().map((item) => item.config.id))
 
   // A closed dialog and a removed row leave the focus nowhere. It goes to the server's options, else to Add server. A
   // tick later: the menu and the dialog put the focus back themselves first.
-  const focusServer = (key?: string) =>
-    setTimeout(() =>
-      setTimeout(() => {
-        const options = [...(root?.querySelectorAll<HTMLElement>("[data-server]") ?? [])]
-        const target =
-          options.find((item) => item.dataset.server === key) ?? root?.querySelector<HTMLElement>('[data-part="add"]')
-        target?.focus()
-      }),
-    )
+  const focusServer = (key?: string) => {
+    planFocus(key)
+    setTimeout(() => setTimeout(giveFocus))
+  }
+  const giveFocus = () => {
+    const options = [...(root?.querySelectorAll<HTMLElement>("[data-server]") ?? [])]
+    const target =
+      options.find((item) => item.dataset.server === nextFocus.key) ??
+      root?.querySelector<HTMLElement>('[data-part="add"]')
+    target?.focus()
+    look()
+    setTimeout(keepFocus, 100)
+  }
+  // While another server's data loads the window can leave the screen for a moment, which drops the focus again.
+  const keepFocus = () => {
+    if (Date.now() > nextFocus.until) return
+    if (root?.isConnected && document.activeElement?.contains(root)) return giveFocus()
+    setTimeout(keepFocus, 100)
+  }
+  onMount(keepFocus)
 
   const remove = async (key: ServerConnection.Key, name: string) => {
     const keys = [...(root?.querySelectorAll<HTMLElement>("[data-server]") ?? [])].map((item) => item.dataset.server)
+    const at = keys.indexOf(key)
+    const next = keys[at + 1] ?? keys[at - 1]
+    planFocus(next)
     if (!(await controller.handleRemove(key))) return
     announce(language.t("vxs.settings.servers.done.removed", { name }))
-    const at = keys.indexOf(key)
-    focusServer(keys[at + 1] ?? keys[at - 1])
+    focusServer(next)
   }
 
   const setDefault = async (key: ServerConnection.Key | null, name: string) => {
@@ -81,15 +130,17 @@ export default function ServersPage() {
 
   const isDefault = (key: string) => controller.canDefault() && controller.defaultKey() === key
 
-  const DefaultItem = (props: { server: ServerConnection.Key; name: string }) => (
-    <Show when={controller.canDefault()}>
-      <VxsMenuItem onSelect={() => void setDefault(isDefault(props.server) ? null : props.server, props.name)}>
-        {language.t(
-          isDefault(props.server) ? "vxs.settings.servers.default.remove" : "vxs.settings.servers.default.set",
-        )}
-      </VxsMenuItem>
-    </Show>
-  )
+  // What it does is settled when the menu opens: it stays as it was while the menu closes.
+  const DefaultItem = (props: { server: ServerConnection.Key; name: string }) => {
+    const remove = isDefault(props.server)
+    return (
+      <Show when={controller.canDefault()}>
+        <OnceItem onSelect={() => void setDefault(remove ? null : props.server, props.name)}>
+          {language.t(remove ? "vxs.settings.servers.default.remove" : "vxs.settings.servers.default.set")}
+        </OnceItem>
+      </Show>
+    )
+  }
 
   const AddButton = () => (
     <VxsButton data-part="add" onClick={() => setForm({})}>
@@ -140,127 +191,143 @@ export default function ServersPage() {
             </p>
           }
         >
-          <SettingsCard label={language.t("vxs.settings.servers.title")}>
-            <Show when={wsl.api}>
-              {(api) => (
-                <For each={list.wslServers()}>
-                  {(item) => {
-                    const key = ServerConnection.Key.make(item.config.id)
-                    const distro = item.config.distro
-                    const check = () => wsl.wsl.data?.vectorChecks[distro]
-                    const busy = () => {
-                      const job = wsl.wsl.data?.job
-                      return job?.kind === "install-vector" && job.distro === distro
-                    }
-                    const version = () => {
-                      const value = check()?.version
-                      return value ? language.t("vxs.settings.servers.version", { version: value }) : undefined
-                    }
-                    const state = () => {
-                      if (item.runtime.kind === "starting") return language.t("vxs.settings.servers.wsl.starting")
-                      if (wslRuntimeRetryable(item.runtime) || controller.status()[key]?.healthy === false)
-                        return language.t("vxs.settings.servers.offline")
-                    }
-                    return (
-                      <SettingsCardRow
-                        height={52}
-                        glyph={
-                          <Dot
-                            health={wslRuntimeRetryable(item.runtime) ? { healthy: false } : controller.status()[key]}
-                          />
-                        }
-                        title={
-                          <span data-part="name">
-                            <span>{distro}</span>
-                            <Tag>{language.t("vxs.settings.servers.wsl")}</Tag>
-                          </span>
-                        }
-                        description={[version(), state()].filter(Boolean).join(" · ") || undefined}
-                      >
-                        <>
-                          <Show when={isDefault(key)}>
-                            <Tag>{language.t("vxs.settings.servers.default")}</Tag>
-                          </Show>
-                          <Show when={wslVectorAction(check())}>
-                            {(label) => (
-                              <VxsButton
-                                size={24}
-                                disabled={busy() || wsl.request.isPending}
-                                onClick={() => wsl.request.mutate(() => api().installVector(distro))}
-                              >
-                                {busy() ? language.t("vxs.settings.servers.wsl.updating") : label()}
-                              </VxsButton>
-                            )}
-                          </Show>
-                          <RowMenu server={key} name={distro} heading="vxs.settings.servers.menu.wsl">
-                            <Show when={wslRuntimeRetryable(item.runtime)}>
-                              <VxsMenuItem onSelect={() => wsl.request.mutate(() => api().startServer(key))}>
-                                {language.t("vxs.settings.servers.wsl.retry")}
-                              </VxsMenuItem>
-                            </Show>
-                            <DefaultItem server={key} name={distro} />
-                            <VxsMenuSeparator />
-                            <VxsMenuItem danger onSelect={() => wsl.request.mutate(() => remove(key, distro))}>
-                              {language.t("vxs.settings.servers.delete")}
-                            </VxsMenuItem>
-                          </RowMenu>
-                        </>
-                      </SettingsCardRow>
-                    )
-                  }}
-                </For>
-              )}
-            </Show>
-            <For each={list.filtered()}>
-              {(item) => {
-                const key = ServerConnection.key(item)
-                const builtin = ServerConnection.builtin(item)
-                const health = () => controller.status()[key]
-                const meta = () => {
-                  const value = health()
-                  if (value?.healthy === false) return language.t("vxs.settings.servers.offline")
-                  if (!value) return language.t("vxs.settings.servers.checking")
-                  return [
-                    value.version ? language.t("vxs.settings.servers.version", { version: value.version }) : undefined,
-                    item.type === "http"
-                      ? item.http.username || language.t("vxs.settings.servers.no-username")
-                      : undefined,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
-                }
-                return (
-                  <SettingsCardRow
-                    height={52}
-                    glyph={<Dot health={health()} />}
-                    title={serverName(item)}
-                    description={meta() || undefined}
-                  >
-                    <>
-                      <Show when={isDefault(key)}>
-                        <Tag>{language.t("vxs.settings.servers.default")}</Tag>
-                      </Show>
-                      <RowMenu server={key} name={serverName(item)} heading="vxs.settings.servers.menu">
-                        <VxsMenuItem
-                          disabled={builtin || item.type !== "http"}
-                          onSelect={() => {
-                            if (item.type === "http") setForm({ server: item })
-                          }}
+          <div ref={rows} onFocusIn={look} onFocusOut={() => setTimeout(look)}>
+            <SettingsCard label={language.t("vxs.settings.servers.title")}>
+              <Show when={wsl.api}>
+                {(api) => (
+                  <For each={wslKeys()}>
+                    {(id) => {
+                      const found = () => list.wslServers().find((entry) => entry.config.id === id)
+                      // The last one is kept for the moment in which its row goes.
+                      const item = createMemo<NonNullable<ReturnType<typeof found>>>(
+                        (last) => found() ?? last,
+                        found()!,
+                      )
+                      const key = ServerConnection.Key.make(id)
+                      const distro = item().config.distro
+                      const check = () => wsl.wsl.data?.vectorChecks[distro]
+                      const busy = () => {
+                        const job = wsl.wsl.data?.job
+                        return job?.kind === "install-vector" && job.distro === distro
+                      }
+                      const version = () => {
+                        const value = check()?.version
+                        return value ? language.t("vxs.settings.servers.version", { version: value }) : undefined
+                      }
+                      const state = () => {
+                        if (item().runtime.kind === "starting") return language.t("vxs.settings.servers.wsl.starting")
+                        if (wslRuntimeRetryable(item().runtime) || controller.status()[key]?.healthy === false)
+                          return language.t("vxs.settings.servers.offline")
+                      }
+                      return (
+                        <SettingsCardRow
+                          height={52}
+                          glyph={
+                            <Dot
+                              health={
+                                wslRuntimeRetryable(item().runtime) ? { healthy: false } : controller.status()[key]
+                              }
+                            />
+                          }
+                          title={
+                            <span data-part="name">
+                              <span>{distro}</span>
+                              <Tag>{language.t("vxs.settings.servers.wsl")}</Tag>
+                            </span>
+                          }
+                          description={[version(), state()].filter(Boolean).join(" · ") || undefined}
                         >
-                          {language.t("vxs.settings.servers.edit")}
-                        </VxsMenuItem>
-                        <DefaultItem server={key} name={serverName(item)} />
-                        <VxsMenuSeparator />
-                        <VxsMenuItem danger disabled={builtin} onSelect={() => void remove(key, serverName(item))}>
-                          {language.t("vxs.settings.servers.delete")}
-                        </VxsMenuItem>
-                      </RowMenu>
-                    </>
-                  </SettingsCardRow>
-                )
-              }}
-            </For>
-          </SettingsCard>
+                          <>
+                            <Show when={isDefault(key)}>
+                              <Tag>{language.t("vxs.settings.servers.default")}</Tag>
+                            </Show>
+                            <Show when={wslVectorAction(check())}>
+                              {(label) => (
+                                <VxsButton
+                                  size={24}
+                                  disabled={busy() || wsl.request.isPending}
+                                  onClick={() => wsl.request.mutate(() => api().installVector(distro))}
+                                >
+                                  {busy() ? language.t("vxs.settings.servers.wsl.updating") : label()}
+                                </VxsButton>
+                              )}
+                            </Show>
+                            <RowMenu onUse={use} server={key} name={distro} heading="vxs.settings.servers.menu.wsl">
+                              <Show when={wslRuntimeRetryable(item().runtime)}>
+                                <VxsMenuItem onSelect={() => wsl.request.mutate(() => api().startServer(key))}>
+                                  {language.t("vxs.settings.servers.wsl.retry")}
+                                </VxsMenuItem>
+                              </Show>
+                              <DefaultItem server={key} name={distro} />
+                              <VxsMenuSeparator />
+                              <OnceItem danger onSelect={() => wsl.request.mutate(() => remove(key, distro))}>
+                                {language.t("vxs.settings.servers.delete")}
+                              </OnceItem>
+                            </RowMenu>
+                          </>
+                        </SettingsCardRow>
+                      )
+                    }}
+                  </For>
+                )}
+              </Show>
+              <For each={keys()}>
+                {(id) => {
+                  const found = () => list.filtered().find((entry) => ServerConnection.key(entry) === id)
+                  const item = createMemo<ServerConnection.Any>((last) => found() ?? last, found()!)
+                  const key = ServerConnection.key(item())
+                  const builtin = () => ServerConnection.builtin(item())
+                  const http = () => {
+                    const conn = item()
+                    return conn.type === "http" ? conn : undefined
+                  }
+                  const health = () => controller.status()[key]
+                  const meta = () => {
+                    const value = health()
+                    if (value?.healthy === false) return language.t("vxs.settings.servers.offline")
+                    if (!value) return language.t("vxs.settings.servers.checking")
+                    return [
+                      value.version
+                        ? language.t("vxs.settings.servers.version", { version: value.version })
+                        : undefined,
+                      http() && (item().http.username || language.t("vxs.settings.servers.no-username")),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  }
+                  return (
+                    <SettingsCardRow
+                      height={52}
+                      glyph={<Dot health={health()} />}
+                      title={serverName(item())}
+                      description={meta() || undefined}
+                    >
+                      <>
+                        <Show when={isDefault(key)}>
+                          <Tag>{language.t("vxs.settings.servers.default")}</Tag>
+                        </Show>
+                        <RowMenu onUse={use} server={key} name={serverName(item())} heading="vxs.settings.servers.menu">
+                          <VxsMenuItem disabled={builtin() || !http()} onSelect={() => setForm({ server: http() })}>
+                            {language.t("vxs.settings.servers.edit")}
+                          </VxsMenuItem>
+                          <DefaultItem server={key} name={serverName(item())} />
+                          <VxsMenuSeparator />
+                          {/* The app lists its own servers whatever is deleted here. */}
+                          <OnceItem
+                            danger
+                            disabled={builtin() || server.supplied(key)}
+                            onSelect={() => void remove(key, serverName(item()))}
+                          >
+                            {language.t("vxs.settings.servers.delete")}
+                          </OnceItem>
+                        </RowMenu>
+                      </>
+                    </SettingsCardRow>
+                  )
+                }}
+              </For>
+            </SettingsCard>
+          </div>
         </Show>
       </div>
       <Show when={form()} keyed>
@@ -285,11 +352,31 @@ const Dot = (props: { health: ServerHealth | undefined }) => (
   <span data-part="dot" data-state={props.health ? (props.health.healthy ? "ready" : "offline") : "checking"} />
 )
 
-function RowMenu(props: ParentProps<{ server: string; name: string; heading: VxsKey }>) {
+/** Runs once for each time its menu opens: the second click of a double click still reaches a menu that is closing. */
+function OnceItem(props: ParentProps<{ danger?: boolean; disabled?: boolean; onSelect: () => void }>) {
+  let done = false
+  return (
+    <VxsMenuItem
+      danger={props.danger}
+      disabled={props.disabled}
+      onSelect={() => {
+        if (done) return
+        done = true
+        props.onSelect()
+      }}
+    >
+      {props.children}
+    </VxsMenuItem>
+  )
+}
+
+function RowMenu(
+  props: ParentProps<{ server: string; name: string; heading: VxsKey; onUse: (open: boolean) => void }>,
+) {
   const language = useLanguage()
   const label = () => language.t("vxs.settings.servers.options", { name: props.name })
   return (
-    <VxsMenu placement="bottom-end">
+    <VxsMenu placement="bottom-end" onOpenChange={props.onUse}>
       <VxsMenuTrigger
         type="button"
         data-part="options"
@@ -330,8 +417,11 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
   const controller = useServerManagementController({
     navigateOnAdd: false,
     guardSavedPassword: true,
+    refuseListed: language.t("vxs.settings.servers.listed"),
+    stay: true,
     onSaved: (conn) => {
       saved = ServerConnection.key(conn)
+      planFocus(saved)
       const name = serverName(conn)
       announce(
         props.server
@@ -343,7 +433,9 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
   if (props.server) controller.startEdit(props.server)
   if (!props.server) controller.startAdd()
   const words = props.server ? "vxs.settings.servers.dialog.edit" : "vxs.settings.servers.dialog.add"
-  const [auth, setAuth] = createSignal<"none" | "password">(props.server?.http.password ? "password" : "none")
+  const [picked, setPicked] = createSignal<"none" | "password">()
+  // Until it is chosen, whether there is a saved password; the keychain may still have to say.
+  const auth = () => picked() ?? (controller.formSavedPassword() ? "password" : "none")
   const [required, setRequired] = createSignal(false)
   let address: HTMLInputElement | undefined
   let password: HTMLInputElement | undefined
@@ -364,19 +456,24 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
   // The dialog focuses its close button a tick after it opens, so the address takes the focus the tick after.
   onMount(() => setTimeout(() => setTimeout(() => address?.focus())))
 
+  const unread = () => {
+    const saved = auth() === "password" && controller.formSavedPassword()
+    return saved === "reading" || saved === "failed" ? saved : undefined
+  }
   const status = () =>
     serverFormStatus({
       value: controller.formValue(),
       error: controller.formError(),
       checking: controller.formChecking(),
-      status: controller.formStatus(),
+      // Asked without the password that is not read, a server may refuse although it is there.
+      status: unread() && !controller.formStatus() ? undefined : controller.formStatus(),
       required: required(),
     })
   const wrong = () => status() === "error" || status() === "required"
   const withheld = () => auth() === "password" && controller.formSavedPassword() === "withheld"
 
   const pickAuth = (next: "none" | "password") => {
-    setAuth(next)
+    setPicked(next)
     if (next === "none") {
       controller.handleFormUsernameChange()("")
       controller.handleFormPasswordChange()("")
@@ -385,6 +482,12 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
     controller.handleFormUsernameChange()(props.server?.http.username || DEFAULT_SERVER_USERNAME)
     controller.keepSavedPassword()
   }
+
+  // While the server is checked nothing can be changed. Not `disabled`, which would drop the focus.
+  const waiting = () => ({
+    readOnly: controller.formBusy(),
+    "aria-disabled": controller.formBusy() ? (true as const) : undefined,
+  })
 
   const submit = () => {
     if (controller.formBusy()) return
@@ -430,7 +533,9 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
               aria-describedby={`${id}-help`}
               aria-invalid={wrong() ? true : undefined}
               value={controller.formValue()}
+              {...waiting()}
               onInput={(event) => controller.handleFormChange()(event.currentTarget.value)}
+              onBlur={(event) => controller.handleFormAddressLeft(event.currentTarget)}
             />
             <p
               id={`${id}-help`}
@@ -452,6 +557,7 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
               autocomplete="off"
               placeholder={language.t("vxs.settings.servers.name.placeholder")}
               value={controller.formName()}
+              {...waiting()}
               onInput={(event) => controller.handleFormNameChange()(event.currentTarget.value)}
             />
           </div>
@@ -477,6 +583,8 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
                     type="text"
                     autocomplete="off"
                     value={controller.formUsername()}
+                    {...waiting()}
+                    onFocus={() => setPicked("password")}
                     onInput={(event) => controller.handleFormUsernameChange()(event.currentTarget.value)}
                   />
                 </div>
@@ -494,8 +602,10 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
                         withheld() ? "vxs.settings.servers.password.again" : "vxs.settings.servers.password.saved",
                       )
                     }
-                    aria-describedby={withheld() ? `${id}-moved` : undefined}
+                    aria-describedby={withheld() ? `${id}-moved` : unread() ? `${id}-unread` : undefined}
                     aria-invalid={withheld() ? true : undefined}
+                    {...waiting()}
+                    onFocus={() => setPicked("password")}
                     onInput={(event) => {
                       controller.handleFormPasswordChange()(event.currentTarget.value)
                       if (!event.currentTarget.value) controller.keepSavedPassword()
@@ -508,6 +618,13 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
                   {language.t("vxs.settings.servers.password.moved")}
                 </p>
               </Show>
+              <Show when={unread()}>
+                {(saved) => (
+                  <p id={`${id}-unread`} data-part="moved" role="status">
+                    {language.t(`vxs.settings.servers.password.${saved()}`)}
+                  </p>
+                )}
+              </Show>
             </Show>
           </div>
         </form>
@@ -516,7 +633,12 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
         <VxsButton kind="ghost" onClick={close}>
           {language.t("vxs.settings.servers.cancel")}
         </VxsButton>
-        <VxsButton kind="primary" type="submit" form={`${id}-form`} disabled={controller.formBusy()}>
+        <VxsButton
+          kind="primary"
+          type="submit"
+          form={`${id}-form`}
+          aria-disabled={controller.formBusy() ? true : undefined}
+        >
           {language.t(props.server ? "vxs.settings.servers.save" : "vxs.settings.servers.add")}
         </VxsButton>
       </VxsDialogFooter>

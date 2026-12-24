@@ -6,9 +6,10 @@ import { createMemo, createResource, createSignal } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useProjectTrust } from "@/context/project-trust"
 import { projectTrustStatus } from "@/context/project-trust-policy"
-import { useServer } from "@/context/server"
+import { ServerConnection, useServer } from "@/context/server"
 import type { ServerScope } from "@/utils/server-scope"
 import {
+  currentTrustEntries,
   projectTrustFolders,
   projectTrustRefusal,
   projectTrustSummary,
@@ -46,7 +47,18 @@ export function useTrustFolders(props: { repositoryPath?: string; sessionDirecto
       ).then(uniqueTrustWorkspaces),
   )
 
-  return { folders, entries }
+  // The last answers while they are read again, as long as they are this server's and these folders'. `state` is asked
+  // first: reading an answer that was never there suspends the page.
+  const current = createMemo(() => {
+    const conn = server.current
+    return currentTrustEntries(
+      entries.state === "ready" || entries.state === "refreshing" ? entries.latest : undefined,
+      conn && server.scope(ServerConnection.key(conn)),
+      folders(),
+    )
+  })
+
+  return { folders, entries, current }
 }
 
 /** `approve` and `revoke` resolve to whether it took; when it did not, `error` says why. */

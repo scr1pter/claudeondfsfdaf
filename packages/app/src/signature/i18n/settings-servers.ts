@@ -55,6 +55,11 @@ export const settingsServers = {
   "vxs.settings.servers.password.again": "Enter it again",
   "vxs.settings.servers.password.moved":
     "The saved password belongs to the old address and is not sent to this one. Enter the password again, or choose No password.",
+  "vxs.settings.servers.password.reading":
+    "The saved password has not been read yet. Save keeps it, a new one replaces it, and No password removes it.",
+  "vxs.settings.servers.password.failed":
+    "The saved password could not be read. Save keeps it, a new one replaces it, and No password removes it.",
+  "vxs.settings.servers.listed": "This server is already in the list.",
   "vxs.settings.servers.cancel": "Cancel",
   "vxs.settings.servers.save": "Save",
 
@@ -71,6 +76,7 @@ export const settingsServers = {
   "vxs.settings.trust.trusting": "Trusting…",
   "vxs.settings.trust.stop": "Stop trusting",
   "vxs.settings.trust.stopping": "Stopping…",
+  "vxs.settings.trust.named": "{{action}}, {{name}}",
   "vxs.settings.trust.done": "{{name}} is trusted.",
   "vxs.settings.trust.stopped": "{{name}} is no longer trusted.",
 
@@ -92,6 +98,8 @@ export const settingsServers = {
   "vxs.settings.spend.limits": "Limits",
   "vxs.settings.spend.limits.text": "Leave a field empty for no limit. Warn at is a share of the cap.",
   "vxs.settings.spend.limits.failed": "Vector could not read the spend limits.",
+  "vxs.settings.spend.refused.comma": "Use a point for cents, as in 1.50, and commas only between thousands.",
+  "vxs.settings.spend.refused.warnAt": "Enter a percentage between 1 and 100, or leave the field empty for 80%.",
   "vxs.settings.spend.interactive": "While you watch",
   "vxs.settings.spend.unattended": "Left alone",
   "vxs.settings.spend.perRun": "Per run",

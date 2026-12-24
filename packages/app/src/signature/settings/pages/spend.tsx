@@ -3,7 +3,7 @@
 // this file only draws them. Codium reads "Codium", never dollars or tokens.
 import { CodiumUsage } from "@vectordevai/core/codium-usage"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
-import { createEffect, createUniqueId, For, on, Show, type Resource } from "solid-js"
+import { createEffect, createUniqueId, For, on, Show, untrack, type Resource } from "solid-js"
 import { recentRunMeta } from "@/components/settings-v2/spend-limits-model"
 import { SPEND_COLUMNS, useSpendLimits, warnAtText, type SpendField } from "@/components/settings-v2/use-spend-limits"
 import { useLanguage } from "@/context/language"
@@ -15,6 +15,7 @@ import {
   type SpendWindowTotal,
 } from "@/features/economics/spend-limits-api"
 import { SettingsCard, SettingsCardRow, SettingsNote, SettingsPage, SettingsSection } from "../parts"
+import { refusedLimit } from "./spend-model"
 import "./spend.css"
 
 const FIELDS: readonly SpendField[] = ["perRun", "perDay", "perMonth", "warnAt"]
@@ -48,7 +49,12 @@ export default function SpendPage() {
 function Ledger(props: { api: SpendLimitsApi }) {
   const language = useLanguage()
   const id = createUniqueId()
-  const spend = useSpendLimits(props.api)
+  const spend = useSpendLimits(props.api, {
+    refuse: (field, text) => {
+      const reason = refusedLimit(field, text)
+      return reason && language.t(reason)
+    },
+  })
   const total = (window: SpendWindowTotal) =>
     CodiumUsage.withCodium(formatUsd(window.costUsd), Number(window.billing === "codium"))
   const unmeasured = () => read(spend.summary)?.all.month.unmeasuredRuns ?? 0
@@ -163,7 +169,10 @@ function Field(props: {
   const language = useLanguage()
   const id = createUniqueId()
   let input: HTMLInputElement | undefined
-  let saving = false
+  let saving = 0
+  // The text this page put in the field last, and the one last handed to the ledger. Anything else is still being typed.
+  let shown = ""
+  let sent: string | undefined
   const text = () => {
     const set = read(props.spend.policy)?.[props.column]
     if (props.field === "warnAt") return warnAtText(set, props.spend.pending()[props.column])
@@ -174,18 +183,31 @@ function Field(props: {
     const problem = props.spend.problem()
     return problem?.column === props.column && problem.field === props.field
   }
+  const write = () => {
+    if (!input) return
+    shown = untrack(text)
+    input.value = shown
+  }
   const save = async (typed: string) => {
-    saving = true
+    saving++
+    sent = typed
     const done = await (props.field === "warnAt"
       ? props.spend.setWarnAt(props.column, typed)
       : props.spend.setLimit(props.column, props.field, typed))
-    saving = false
-    if (done && input?.value === typed) input.value = text()
+    saving--
+    // Not written over by an earlier save: only the answer to the text that is there replaces it.
+    if (done && !saving && input?.value === typed) write()
   }
+  createEffect(
+    on(text, () => {
+      if (saving || !input) return
+      if (input !== document.activeElement || input.value === shown || input.value === sent) write()
+    }),
+  )
   // Saving another field takes the message away, so a refused number must not stay behind looking saved.
   createEffect(
     on(wrong, (now, before) => {
-      if (before && !now && !saving && input && input !== document.activeElement) input.value = text()
+      if (before && !now && !saving && input !== document.activeElement) write()
     }),
   )
   return (
@@ -203,7 +225,6 @@ function Field(props: {
         )}
         disabled={props.spend.policy.loading || !!props.spend.policy.error}
         invalid={wrong()}
-        value={text()}
         onChange={(event) => void save(event.currentTarget.value)}
       />
     </div>

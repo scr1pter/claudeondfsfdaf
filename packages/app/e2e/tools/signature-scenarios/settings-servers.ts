@@ -33,6 +33,8 @@ export type TrustState =
   | "trusted"
   /** Trusted, and taking that back fails. */
   | "revoke-fails"
+  /** Trusted by the host, for a guest, who may not take it back. */
+  | "trusted-guest"
   /** Trusted while work runs in it, so nothing is loaded yet. */
   | "trusted-later"
   /** Trust was withdrawn while work runs in it. */
@@ -64,6 +66,8 @@ export type SpendState =
   | "loading"
   /** The ledger cannot be read. */
   | "read-fails"
+  /** The first save takes longer than the ones after it. */
+  | "slow"
   /** Saving is refused by the ledger. */
   | "save-fails"
   /** No ledger, as in a web build. */
@@ -71,8 +75,8 @@ export type SpendState =
 
 export type SettingsServersOptions = {
   servers?: ServersState
-  /** Saved passwords live in the desktop's keychain, not in the app's list. */
-  keychain?: boolean
+  /** Saved passwords live in the desktop's keychain, not in the app's list. It can refuse to read, or never answer. */
+  keychain?: boolean | "fails" | "waits"
   /** Windows: two WSL servers, one stopped and one with an old Vector. */
   wsl?: boolean
   trust?: TrustState
@@ -114,6 +118,7 @@ const trustStatus = (state: TrustState, workspace = TRUST_WORKSPACE) => {
   const base = { workspace, trusted: false, ignored: true, settings: true, approvable: true }
   if (state === "tools") return { ...base, settings: false }
   if (state === "trusted" || state === "revoke-fails") return { ...base, trusted: true, ignored: false }
+  if (state === "trusted-guest") return { ...base, trusted: true, ignored: false, approvable: false }
   if (state === "trusted-later") return { ...base, trusted: true }
   if (state === "withdrawn") return { ...base, revoked: true }
   if (state === "none") return { ...base, ignored: false, settings: false }
@@ -182,6 +187,7 @@ const limits = {
 /** Plain data and flags for the page's side; see `installFakes`. */
 const pageData = (options: Options) => ({
   keychain: options.keychain ? { [buildBox(options)]: SAVED } : undefined,
+  keychainState: options.keychain,
   wsl: options.wsl === true,
   startedAt: minutes(30),
   spend: options.spend ?? "board",
@@ -214,7 +220,11 @@ function installFakes(input: ReturnType<typeof pageData>) {
   if (input.keychain) {
     const vault = kept<Record<string, unknown>>("keychain", input.keychain)
     offer("serverCredentials", {
-      get: async (url: string) => vault.get()[url] ?? null,
+      get: async (url: string) => {
+        if (input.keychainState === "fails") throw new Error("The saved password could not be read.")
+        if (input.keychainState === "waits") await new Promise(() => {})
+        return vault.get()[url] ?? null
+      },
       set: async (url: string, credential: unknown) => {
         calls.push(["keychain.set", url, credential])
         vault.set({ ...vault.get(), [url]: credential })
@@ -349,6 +359,8 @@ function installFakes(input: ReturnType<typeof pageData>) {
     setLimits: async (next: Record<string, unknown>) => {
       calls.push(["spend.setLimits", next])
       if (input.spend === "save-fails") throw new Error("Vector could not write the limits.")
+      const first = calls.filter((call) => call[0] === "spend.setLimits").length === 1
+      if (input.spend === "slow") await new Promise((done) => setTimeout(done, first ? 900 : 100))
       policy.set({ ...policy.get(), ...next })
       return policy.get()
     },
@@ -406,6 +418,22 @@ export default function scenario(options: Options = {}): Scenario {
           return reply(
             route,
             sessions.filter((row) => !directory || (row as { directory?: string }).directory === directory),
+          )
+        })
+      // The engine lists an agent's folder among its repository's worktrees, which is how the app knows the repository.
+      if (agent)
+        await page.route(/\/project(?:\?|$)/, async (route) => {
+          if (!["fetch", "xhr"].includes(route.request().resourceType())) return route.fallback()
+          return reply(
+            route,
+            projects.map((project, index) => ({
+              id: project.id,
+              worktree: project.directory,
+              vcs: "git",
+              name: project.name,
+              time: { created: 1, updated: 1 },
+              sandboxes: index === 0 ? [AGENT_WORKSPACE] : [],
+            })),
           )
         })
       if (none)
