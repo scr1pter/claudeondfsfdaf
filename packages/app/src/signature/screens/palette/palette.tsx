@@ -1,5 +1,6 @@
 // The search palette (Search board; Commands board, state=palette): one field, and under it what it finds, grouped.
-// The focus stays in the field, which names the selected row; ↑ and ↓ go around, Enter opens, ⌘P keeps to files.
+// The focus stays in the field, which names the selected row; ↑ and ↓ go around, Enter opens, ⌘P keeps to files. The
+// "+N more" under Live opens it with the live items only.
 import { Dialog } from "@kobalte/core/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsKbd } from "@vectordevai/ui/signature/recipes/kbd"
@@ -60,6 +61,11 @@ const Drawing = (props: { name: keyof typeof DRAWINGS; size: number }) => (
   </svg>
 )
 
+const SCOPES = {
+  files: { label: "vxs.palette.group.files", placeholder: "vxs.palette.placeholder.files" },
+  live: { label: "vxs.sidebar.live", placeholder: "vxs.palette.placeholder.live" },
+} as const
+
 const optionID = (row: PaletteRow) => `vxs-palette-${row.id}`
 
 function Source(props: { onReady(tree: ReturnType<typeof useTree>): void }) {
@@ -67,11 +73,15 @@ function Source(props: { onReady(tree: ReturnType<typeof useTree>): void }) {
   return null
 }
 
-export function Palette(props: { close(): void }) {
+export function Palette(props: { scope?: Scope; close(): void }) {
   const ctx = useFrameContext()
   const command = useCommand()
   const [query, setQuery] = createSignal("")
-  const [scope, setScope] = createSignal<Scope>("all")
+  const [scope, setScope] = createSignal<Scope>(props.scope ?? "all")
+  const only = () => {
+    const value = scope()
+    return value === "all" ? undefined : SCOPES[value]
+  }
   // From the first word on, so clearing the field does not ask again.
   const typed = createMemo((before: boolean) => before || (query().trim() !== "" && scope() === "all"), false)
   const [tree, setTree] = createSignal<ReturnType<typeof useTree>>()
@@ -153,10 +163,10 @@ export function Palette(props: { close(): void }) {
       if (event.key === "ArrowDown") return () => move(1)
       if (event.key === "ArrowUp") return () => move(-1)
       if (event.key === "Enter") return () => open(active())
-      if (mod && !event.shiftKey && key === "p") return () => setScope(scope() === "all" ? "files" : "all")
+      if (mod && !event.shiftKey && key === "p") return () => setScope(scope() === "files" ? "all" : "files")
       if (mod && (key === "k" || key === "p")) return props.close
       // An empty field gives the chip back, as a field with chips does.
-      if (event.key === "Backspace" && !query() && scope() === "files") return () => setScope("all")
+      if (event.key === "Backspace" && !query() && only()) return () => setScope("all")
     }
     const run = act()
     if (!run) return
@@ -174,7 +184,7 @@ export function Palette(props: { close(): void }) {
       )}
     </For>
   )
-  const placeholder = () => ctx.t(scope() === "files" ? "vxs.palette.placeholder.files" : "vxs.palette.placeholder")
+  const placeholder = () => ctx.t(only()?.placeholder ?? "vxs.palette.placeholder")
   const spoken = () => {
     if (palette.waiting()) return rows().length ? "" : ctx.t("vxs.palette.waiting")
     if (!rows().length) return ctx.t("vxs.palette.none")
@@ -215,21 +225,27 @@ export function Palette(props: { close(): void }) {
             on:keydown={onKeyDown}
           >
             <div data-slot="field">
-              <Show when={scope() === "files"}>
-                <span data-slot="scope">
-                  {ctx.t("vxs.palette.group.files")}
-                  <button
-                    type="button"
-                    aria-label={ctx.t("vxs.palette.everything")}
-                    title={`${ctx.t("vxs.palette.everything")}  ${ctx.platform.os === "macos" ? "⌘P" : "Ctrl+P"}`}
-                    onClick={() => {
-                      setScope("all")
-                      input?.focus()
-                    }}
-                  >
-                    <Drawing name="cross" size={14} />
-                  </button>
-                </span>
+              <Show when={only()}>
+                {(chip) => (
+                  <span data-slot="scope">
+                    {ctx.t(chip().label)}
+                    <button
+                      type="button"
+                      aria-label={ctx.t("vxs.palette.everything")}
+                      title={[
+                        ctx.t("vxs.palette.everything"),
+                        // ⌘P goes from files to everything, and from the live items to files.
+                        ...(scope() === "files" ? [ctx.platform.os === "macos" ? "⌘P" : "Ctrl+P"] : []),
+                      ].join("  ")}
+                      onClick={() => {
+                        setScope("all")
+                        input?.focus()
+                      }}
+                    >
+                      <Drawing name="cross" size={14} />
+                    </button>
+                  </span>
+                )}
               </Show>
               <input
                 ref={input}
@@ -256,7 +272,7 @@ export function Palette(props: { close(): void }) {
               ref={list}
               id="vxs-palette-results"
               role="listbox"
-              aria-label={ctx.t(scope() === "files" ? "vxs.palette.group.files" : "vxs.palette.results")}
+              aria-label={ctx.t(only()?.label ?? "vxs.palette.results")}
               data-slot="results"
               data-more={end() ? undefined : ""}
               onScroll={measure}

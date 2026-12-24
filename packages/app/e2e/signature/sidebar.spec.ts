@@ -576,34 +576,37 @@ test("a row's menu stays open while its session stops, and focus follows a row t
   await expect(row.locator('[data-component="vxs-tree-row"]')).toBeFocused()
 })
 
-test("Live draws four items and three helpers; the rest is +N more", async ({ page }) => {
-  await openTree(page, "expanded", (setup) => {
-    const busy = ["ses_sim", WARN_ID, "ses_installer", "ses_h1", "ses_h2"]
-    const swarm = setup.mock.sessions.find((item) => item.id === "ses_swarm2")!
-    const extra = ["ses_h1", "ses_h2"].map((id, index) => ({
-      ...swarm,
-      id,
-      title: `Swarm worker ${index + 3}`,
-      summary: undefined,
-      time: { created: minutes(150 - index), updated: minutes(2) },
-    }))
-    const started = extra.map((info) => ({
-      directory: projects[0]!.directory,
-      payload: { type: "session.created", properties: { info } },
-    }))
-    return {
-      ...setup,
-      mock: {
-        ...setup.mock,
-        sessions: [...setup.mock.sessions, ...extra],
-        sessionStatus: {
-          ...(setup.mock.sessionStatus as object),
-          ...Object.fromEntries(busy.map((id) => [id, { type: "busy" }])),
-        },
-        events: () => [...(setup.mock.events?.() ?? []), ...started],
+/** Five sessions are live, one of them with four helpers. */
+const fiveLive = (setup: Scenario): Scenario => {
+  const busy = ["ses_sim", WARN_ID, "ses_installer", "ses_h1", "ses_h2"]
+  const swarm = setup.mock.sessions.find((item) => item.id === "ses_swarm2")!
+  const extra = ["ses_h1", "ses_h2"].map((id, index) => ({
+    ...swarm,
+    id,
+    title: `Swarm worker ${index + 3}`,
+    summary: undefined,
+    time: { created: minutes(150 - index), updated: minutes(2) },
+  }))
+  const started = extra.map((info) => ({
+    directory: projects[0]!.directory,
+    payload: { type: "session.created", properties: { info } },
+  }))
+  return {
+    ...setup,
+    mock: {
+      ...setup.mock,
+      sessions: [...setup.mock.sessions, ...extra],
+      sessionStatus: {
+        ...(setup.mock.sessionStatus as object),
+        ...Object.fromEntries(busy.map((id) => [id, { type: "busy" }])),
       },
-    }
-  })
+      events: () => [...(setup.mock.events?.() ?? []), ...started],
+    },
+  }
+}
+
+test("Live draws four items and three helpers; the rest is +N more", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
   const strip = page.locator('[data-vxs-part="live"]')
   await expect(strip.locator('[data-slot="count"]')).toHaveText("5")
   // Needs you, then the oldest first; of the helpers those that work before the one that is ready.
@@ -625,6 +628,38 @@ test("Live draws four items and three helpers; the rest is +N more", async ({ pa
     .toEqual(["Check Remote’s Sessions screen on iPhone, Running", REST[1]])
   await strip.getByRole("button", { name: "+1 more" }).first().click()
   await expect(page).toHaveURL(/ses_recheck/)
+})
+
+test("+N more under Live opens Search with every live item", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
+  const more = page.getByTitle("Show every live item in Search")
+  await expect(more).toHaveText("+1 more")
+  await more.click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await expect(search.getByRole("group")).toHaveCount(1)
+  await expect(items).toContainText([
+    "Fix Codium P8 CI, Needs you",
+    "Shorten Windows installer progress copy, Running",
+    "Warn on review model evidence, Running",
+    "Recheck keyboard focus across menu reads, Running",
+    "Check Remote’s Sessions screen on iPhone, Running",
+  ])
+  // What is typed keeps to them, and the chip's button leads to everything else.
+  await page.keyboard.type("remote")
+  await expect(items).toHaveCount(1)
+  await expect(search.getByRole("option")).toHaveCount(1)
+  await search.getByRole("button", { name: "Search everything" }).click()
+  await expect(search.getByRole("group", { name: "Sessions" })).toBeVisible()
+  await expect(search.getByRole("group", { name: "Live", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(more).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("remote")
+  await expect(items).toHaveCount(1)
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_sim/)
 })
 
 test("a host's row folds its repositories away and shows what is still going on", async ({ page }) => {
