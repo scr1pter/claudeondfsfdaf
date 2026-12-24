@@ -375,7 +375,9 @@ test("Changes names the file a chip asked for only while it stays open", async (
   await open(page)
   const says = page.locator('[data-vxs-plan="changes"]')
   await pane(page).getByRole("button", { name: "pull-requests.tsx", exact: true }).click()
-  await expect(says).toHaveText("No changes yetpull-requests.tsx hasn’t changed yet. Vector edits it after you approve the plan.")
+  await expect(says).toHaveText(
+    "No changes yetpull-requests.tsx hasn’t changed yet. Vector edits it after you approve the plan.",
+  )
   await stripTab(page, "Plan").click()
   await expect(pane(page)).toBeVisible()
   await stripTab(page, "Changes").click()
@@ -429,6 +431,44 @@ test("a half-written comment waits per step, through another step, another sessi
   await expect(button(page, "Comment on step 3")).toBeFocused()
   await button(page, "Comment on step 3").click()
   await expect(note(page, 3)).toHaveValue("")
+})
+
+test("an open edit and half-written comments are still there after a reload, until they are given up", async ({
+  page,
+}) => {
+  const app = await open(page, { comments: {} })
+  await button(page, "Comment on step 2").click()
+  await note(page, 2).fill("Two, half")
+  await button(page, "Comment on step 3").click()
+  await note(page, 3).fill("Three, half")
+  await page.reload()
+  await expect(note(page, 3)).toHaveValue("Three, half")
+  await button(page, "Comment on step 2").click()
+  await expect(note(page, 2)).toHaveValue("Two, half")
+  await note(page, 2).press("Escape")
+
+  await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+  await title(page, 1).fill("")
+  await title(page, 2).fill("Mine after a reload")
+  await page.reload()
+  await expect(title(page, 2)).toHaveValue("Mine after a reload")
+  await expect(title(page, 1)).toHaveValue("")
+  // The plan without the changes does not run from the dock either.
+  await expect(dockApprove(page)).toHaveAttribute("aria-disabled", "true")
+  await title(page, 1).fill("First")
+  await button(page, "Save plan").click()
+  const op = await only(app.sent)
+  expect(op.base).toBe("plan_1")
+  expect(op.plan.steps.slice(0, 2).map((step) => step.title)).toEqual(["First", "Mine after a reload"])
+  await expect(title(page, 1)).toHaveCount(0)
+
+  await page.reload()
+  await expect(footer(page).getByRole("button", { name: "Edit", exact: true })).toBeVisible()
+  await button(page, "Comment on step 2").click()
+  await expect(note(page, 2)).toHaveValue("")
+  await button(page, "Comment on step 3").click()
+  await expect(note(page, 3)).toHaveValue("Three, half")
+  expect(app.sent).toHaveLength(1)
 })
 
 test("a step is dragged by its handle, and Escape gives the drag up without closing anything", async ({ page }) => {

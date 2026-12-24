@@ -35,6 +35,22 @@ describe("carriedOf", () => {
     expect(carriedOf(msgs, true, true, 3)).toEqual({ personal: 1, documents: 0, repository: 1 + 3 + 2 })
   })
 
+  test("counts what the memory tool found in the repository, which the request fills in too", () => {
+    const found = {
+      type: "tool",
+      tool: "memory",
+      callID: "search",
+      state: {
+        status: "completed",
+        input: { action: "search" },
+        output: SessionMemory.entry("m00003"),
+        metadata: { [SessionMemory.ENTRIES]: [{ id: "m00001" }, { id: "m00003" }] },
+        time: { start: 1, end: 2 },
+      },
+    }
+    expect(carriedOf([message([recall, found])], false, false)).toEqual({ personal: 0, documents: 0, repository: 2 })
+  })
+
   test("a loaded skill whose steps are withheld is not carried; the listing still is", () => {
     const msgs = [message([recall, loaded("sabcdef")])]
     expect(carriedOf(msgs, false, false, 2)).toEqual({ personal: 0, documents: 0, repository: 1 + 2 })

@@ -41,6 +41,7 @@ import {
 } from "./browser-model"
 import { useAskedSave, useBrowserCheck } from "./browser-check"
 import { LocalServers } from "./browser-servers"
+import { onePress } from "./one-press"
 
 function BrowserPage() {
   const ctx = useFrameContext()
@@ -203,12 +204,12 @@ function Access() {
                       size={24}
                       aria-label={ctx.t("vxs.settings.browser.site.removeNamed", { host: site().host })}
                       disabled={!loaded() || !mayRemove()}
-                      onClick={() =>
+                      onClick={onePress(() =>
                         save(
                           sitePatch(rules(), key, "removed"),
                           ctx.t("vxs.settings.browser.site.removed", { host: site().host }),
-                        )
-                      }
+                        ),
+                      )}
                     >
                       {ctx.t("vxs.settings.browser.site.remove")}
                     </VxsButton>
