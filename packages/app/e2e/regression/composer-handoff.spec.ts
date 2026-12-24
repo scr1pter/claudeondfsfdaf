@@ -28,6 +28,38 @@ test("the task on screen takes a handed-over prompt and sends it, but never over
   expect(prompts).toHaveLength(1)
 })
 
+test("a prompt handed to a box that waits for a terminal command goes to the agent, never to the terminal", async ({
+  page,
+}) => {
+  const prompts = await setup(page)
+  const commands: string[] = []
+  page.on("request", (request) => {
+    if (/\/session\/[^/]+\/shell$/.test(new URL(request.url()).pathname)) commands.push(request.url())
+  })
+  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+  await expectSessionTitle(page, title)
+  const composer = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+  await composer.click()
+  await page.keyboard.type("!")
+  await expect(composer).toHaveClass(/font-mono/)
+
+  expect(await handOff(page, { text: ask, send: true })).toBe(true)
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(JSON.stringify(prompts[0])).toContain(ask)
+  expect(commands).toEqual([])
+
+  // Also when it is only put there, to be read and sent.
+  await composer.click()
+  await page.keyboard.type("!")
+  await expect(composer).toHaveClass(/font-mono/)
+  expect(await handOff(page, { text: ask, send: false })).toBe(true)
+  await expect(composer).not.toHaveClass(/font-mono/)
+  await expect(composer).toContainText(ask)
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts.length).toBe(2)
+  expect(commands).toEqual([])
+})
+
 test("the new-task composer takes a handed-over prompt", async ({ page }) => {
   await setup(page)
   await page.goto(`/${base64Encode(directory)}/session`)
@@ -35,8 +67,13 @@ test("the new-task composer takes a handed-over prompt", async ({ page }) => {
   const composer = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
   await expect(composer).toBeVisible({ timeout: 30_000 })
 
+  // Also when it waits for a terminal command: the words are the agent's.
+  await composer.click()
+  await page.keyboard.type("!")
+  await expect(composer).toHaveClass(/font-mono/)
   expect(await handOff(page, { text: ask, send: false })).toBe(true)
   await expect(composer).toContainText(ask)
+  await expect(composer).not.toHaveClass(/font-mono/)
 })
 
 // The app keeps the panes, tabs and scroll of fifty sessions and clears the rest at a start.
