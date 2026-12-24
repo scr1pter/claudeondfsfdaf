@@ -612,6 +612,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         return ownSettings() === "some" || knowsNoModes() ? ("rules" as const) : ("mode" as const)
       },
       settle,
+      /** The modes on their way to the engine for a conversation, until it has answered for the last of them. */
+      changing: (sessionID: string, directory: string) => telling.get(conversation(sessionID, directory)),
       permissionsEnabled,
     }
   },

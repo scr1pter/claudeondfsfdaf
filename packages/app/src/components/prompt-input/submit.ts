@@ -15,6 +15,7 @@ import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useLocal } from "@/context/local"
 import { usePermission } from "@/context/permission"
+import { mayLeave } from "@/context/permission-mode"
 import { usePlanMode } from "@/context/plan-mode"
 import { usePlatform } from "@/context/platform"
 import { type ContextItem, type ImageAttachmentPart, type Prompt, type usePrompt } from "@/context/prompt"
@@ -2094,7 +2095,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(async () => (await reachable()) && allowed())
+      .then(
+        async () => (await reachable()) && mayLeave(allowed, () => permission.changing(session.id, sessionDirectory)),
+      )
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })

@@ -100,11 +100,13 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
 17. **A queued message goes out only in a conversation that has a mode.** Send now, Retry and Resume tell the engine the
     mode first; one that goes out by itself does so where the conversation has none yet. `run-starters.test.ts` lists
     every route and every button that starts work, and fails for a new one until somebody has decided about it.
-
 18. **The window reads the mode again before it answers a question by itself.** Another window or computer may have chosen
     Manual while this one had no connection. If the engine does not say it, the question is the person's.
 19. **A first message goes in the mode the box showed when it was sent,** also when the folder gets Full access while the
     worktree for it is still being made.
+20. **A mode picked while words wait is in the engine before they go.** A message can wait for its last answers, and a
+    queued one goes by itself. Both now wait for a mode on its way, so neither starts while the box says "Switching to
+    Manual".
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, agents of other makers started from Host locally, and the language server a repository's

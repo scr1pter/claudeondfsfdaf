@@ -21,6 +21,8 @@ const fullAccess = new Set<string>()
 // Every time the engine was told the mode of the box, with how many messages had gone out by then.
 const settled: Array<{ sessionID: string; directory: string; sent: number }> = []
 let modeTaken: boolean | Promise<boolean> = true
+// A mode picked since, until the engine has taken it.
+let modeChanging: Promise<boolean> | undefined
 const optimistic: Array<{
   directory?: string
   sessionID?: string
@@ -273,6 +275,7 @@ beforeAll(async () => {
         settled.push({ sessionID, directory, sent: sentPrompts.length + sentShell.length + sentCommands.length })
         return Promise.resolve(modeTaken)
       },
+      changing: () => modeChanging,
     }),
   }))
 
@@ -429,6 +432,7 @@ beforeEach(() => {
   fullAccess.clear()
   settled.length = 0
   modeTaken = true
+  modeChanging = undefined
   optimistic.length = 0
   optimisticSeeded.length = 0
   promoted.length = 0
@@ -2887,6 +2891,37 @@ describe("the first send of a draft", () => {
     await sending
     await until(() => sentPrompts.length === 2)
     expect(sentPrompts.map((item) => item.input.parts?.[0]?.text)).toEqual(["a plan's button", "a typed message"])
+  })
+
+  test("a mode picked while a message waits for its last answer is in the engine before the message goes", async () => {
+    params = { id: "session-1" }
+    const [answered, picked] = [Promise.withResolvers<void>(), Promise.withResolvers<boolean>()]
+    const asked: number[] = []
+    const sending = composer({
+      prompt: written("a typed message"),
+      info: () => ({ id: "session-1" }),
+      zdrGate: {
+        open: () => true,
+        wait: () => Promise.resolve(true),
+        done: () => undefined,
+        now: async () => {
+          asked.push(sentPrompts.length)
+          await answered.promise
+          return true
+        },
+      },
+    }).handleSubmit(enter)
+    await until(() => asked.length === 1)
+    modeChanging = picked.promise
+    answered.resolve()
+    for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sentPrompts).toHaveLength(0)
+    modeChanging = undefined
+    // Taken or not, the engine now has the mode the box says. What zero data retention allows is still asked last.
+    picked.resolve(false)
+    await sending
+    await until(() => sentPrompts.length === 1)
+    expect(asked).toEqual([0, 0])
   })
 
   for (const [name, words, mode] of [
