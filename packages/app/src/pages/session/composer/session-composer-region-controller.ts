@@ -308,6 +308,7 @@ export function createSessionComposerRegionController(input: {
     interrupted,
     talkToChild,
     showComposer: () => input.state.promptAllowed() || !!parentID(),
+    sessionKey: input.sessionKey,
     handoffPrompt: () => getSessionHandoff(input.sessionKey())?.prompt,
     promptReady: () => input.prompt.ready() || promptReady(),
     dock: () => (store.ready && input.state.dock()) || value() > 0.001,

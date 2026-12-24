@@ -367,6 +367,15 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-he
   font: 500 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-site"] {
+  margin-top: 6px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-site"] strong {
+  font-weight: 600;
+}
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-hint"] {
   margin-top: 4px;
   font: 400 12px/16px var(--vxs-font-ui);

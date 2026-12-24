@@ -26,6 +26,7 @@ import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import type { CloudHost } from "../../data/cloud-host"
 import { projectFolders, useLiveItems } from "../../data/live-items"
+import { askedSite } from "../../composer/asked-site"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
 import { pinNames } from "../../frame/pinned-store"
@@ -242,7 +243,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       asks: ask
         ? ask.permission === "bash" && ask.patterns?.[0]
           ? language.t("vxs.tree.row.wants", { command: ask.patterns[0] })
-          : language.t("vxs.tree.row.permission")
+          : askedSite(ask)
+            ? language.t("vxs.tree.row.wants.site", { host: askedSite(ask)! })
+            : language.t("vxs.tree.row.permission")
         : question
           ? language.t("vxs.tree.row.question")
           : undefined,

@@ -36,7 +36,9 @@ import { useLanguage } from "@/context/language"
 import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { sessionHref } from "@/utils/session-route"
+import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { openChat, provideAsk } from "./ask-on-screen"
+import { askedSite } from "./asked-site"
 
 /** Two presses this close, in pixels, are on one spot. A finger's two taps are further apart than a mouse's clicks. */
 const SPOT = { mouse: 8, finger: 40 }
@@ -547,6 +549,20 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
 export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionDock>) {
   const language = useLanguage()
   const computer = PermissionPolicy.handsAsk(props.request.permission)
+  // The host stands out in the sentence, wherever a language puts it.
+  const sentence = () => language.t("vxs.browser.ask.site", { host: "\n" }).split("\n")
+  const words = () => (
+    <div data-slot="permission-site">
+      <div>
+        {sentence()[0]}
+        <strong>{askedSite(props.request)}</strong>
+        {sentence()[1]}
+      </div>
+      <Show when={canAlwaysAllowPermission(props.request.permission, props.request.always)}>
+        <div data-slot="permission-hint">{language.t("vxs.browser.ask.site.always")}</div>
+      </Show>
+    </div>
+  )
   let root!: HTMLElement
   // An ask to use the computer never takes the focus: it may come up while Vector is typing into another app.
   onMount(() => {
@@ -560,7 +576,12 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
         data-vxs-dock=""
         aria-label={language.t("notification.permission.title")}
       >
-        <SessionPermissionDock request={props.request} responding={props.responding} onDecide={props.onDecide} />
+        <SessionPermissionDock
+          request={props.request}
+          responding={props.responding}
+          onDecide={props.onDecide}
+          words={askedSite(props.request) ? words : undefined}
+        />
       </section>
     </SignatureAsk>
   )

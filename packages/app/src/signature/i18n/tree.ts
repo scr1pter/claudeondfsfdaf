@@ -37,6 +37,7 @@ export const tree = {
   "vxs.tree.row.archive": "Archive {{title}}",
   "vxs.tree.row.unarchive": "Unarchive {{title}}",
   "vxs.tree.row.wants": "Wants to run {{command}}",
+  "vxs.tree.row.wants.site": "Wants to open {{host}}",
   "vxs.tree.row.permission": "Waits for your permission",
   "vxs.tree.row.question": "Has a question for you",
   "vxs.tree.row.failed": "Stopped with an error",

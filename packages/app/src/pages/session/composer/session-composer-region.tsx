@@ -23,7 +23,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
-import { runningToolWords } from "@/pages/session/running-tool"
+import { runningTool, runningToolWords } from "@/pages/session/running-tool"
 import {
   SignatureChildNotice,
   SignatureCommandDock,
@@ -41,6 +41,8 @@ import {
 } from "@/signature/composer/docks-session"
 import { useSignature } from "@/signature/flag"
 import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
+import { browserControl } from "@/signature/screens/browser/control-store"
+import { isBrowserTool } from "@/signature/screens/browser/steps"
 import { PlanDock } from "@/signature/screens/plan/plan-dock"
 import { shownPlan } from "@/signature/screens/plan/plan-shown"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
@@ -93,7 +95,12 @@ export function SessionComposerRegion(props: {
     const messages = sync().data.message[controller.sessionID() ?? ""] ?? []
     const last = messages.findLast((message) => message.role === "assistant")
     if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
-    const words = runningToolWords(sync().data.part[last.id] ?? [])
+    const parts = sync().data.part[last.id] ?? []
+    // The page is the user's: Vector's own step on it stands still until they give it back.
+    const now = runningTool(parts)
+    if (now && isBrowserTool(now) && browserControl(controller.sessionKey()).takenOver === last.parentID)
+      return language.t("vxs.work.control")
+    const words = runningToolWords(parts)
     return words && language.t(words.key, { target: words.target.replaceAll("$", "$$$$") })
   }
   const waiting = () =>
@@ -103,6 +110,7 @@ export function SessionComposerRegion(props: {
   const phrase = (running?: string) =>
     controller.phrase() ??
     waiting() ??
+    (signature() && controller.state.permissionRequest() ? language.t("vxs.work.asking") : undefined) ??
     (signature() && !computer()
       ? researching()
         ? language.t("vxs.research.working")

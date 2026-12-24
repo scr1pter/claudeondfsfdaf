@@ -24,6 +24,8 @@ type PermissionDockProps = {
   request: PermissionRequest
   responding: boolean
   onDecide: (response: "once" | "always" | "reject") => void | Promise<boolean>
+  /** Says in words what is asked, in place of the patterns. */
+  words?: () => JSX.Element
 }
 
 export function SessionPermissionDock(props: PermissionDockProps) {
@@ -325,7 +327,18 @@ function GenericPermissionDock(props: PermissionDockProps) {
         )}
       </Show>
 
-      <Show when={!cloudScope() && !workflow() && !unsandboxed() && !command() && props.request.patterns.length > 0}>
+      {props.words?.()}
+
+      <Show
+        when={
+          !props.words &&
+          !cloudScope() &&
+          !workflow() &&
+          !unsandboxed() &&
+          !command() &&
+          props.request.patterns.length > 0
+        }
+      >
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
