@@ -119,7 +119,8 @@ export function setCursorPosition(parent: HTMLElement, position: number) {
   fallbackSelection?.addRange(fallbackRange)
 }
 
-/** A click on a pill puts the caret into it, where every letter is lost: it goes behind the pill. */
+/** A click on a pill puts the caret into it, where every letter is lost: it goes behind the pill, or before it from its
+    very start. */
 export function leavePill(parent: HTMLElement) {
   const selection = window.getSelection()
   const node = selection?.anchorNode
@@ -127,7 +128,8 @@ export function leavePill(parent: HTMLElement) {
   const pill = (node instanceof Element ? node : node.parentElement)?.closest('[data-type][contenteditable="false"]')
   if (!pill) return
   const range = document.createRange()
-  range.setStartAfter(pill)
+  if (selection.anchorOffset === 0) range.setStartBefore(pill)
+  if (selection.anchorOffset > 0) range.setStartAfter(pill)
   range.collapse(true)
   selection.removeAllRanges()
   selection.addRange(range)

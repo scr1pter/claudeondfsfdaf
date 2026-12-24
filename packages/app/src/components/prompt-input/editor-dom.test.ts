@@ -250,6 +250,10 @@ describe("leavePill", () => {
     expect(range.startContainer).toBe(root)
     expect(range.startOffset).toBe(2)
     expect(getCursorPosition(root)).toBe("see @src/a.ts".length)
+
+    window.getSelection()!.collapse(pill.firstChild, 0)
+    leavePill(root)
+    expect(getCursorPosition(root)).toBe("see ".length)
   })
 
   test("a caret in the text and a selected piece of a pill stay", () => {
