@@ -294,4 +294,39 @@ describe("Git trees", () => {
       expect(yield* read(path.join(root.path, "outside.txt"))).toBe("changed outside\n")
     }),
   )
+
+  it.live("a file whose name Git could read as a pattern is that file alone", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      // Windows has no name with a colon in it.
+      const odd = ["b[1].txt", ...(process.platform === "win32" ? [] : [":a.txt", ":(top)c.txt"])]
+      const names = [...odd, "a.txt", "b1.txt", "c.txt"]
+      const write = (text: string) =>
+        Effect.promise(() => Promise.all(names.map((name) => fs.writeFile(path.join(root.path, name), text))))
+      yield* Effect.promise(() => initRepo(root.path))
+      yield* write("one\n")
+      yield* Effect.promise(() => $`git add . && git commit -m initial`.cwd(root.path).quiet())
+      const git = yield* Git.Service
+      const source = yield* git.repo.discover(AbsolutePath.make(root.path))
+      if (!source) throw new Error("Repository not found")
+      const storage = AbsolutePath.make(path.join(root.path, ".snapshot"))
+      const repository = yield* git.repo.create({ worktree: source.worktree, gitDirectory: storage, seed: source })
+      yield* git.index.refresh({ repository, scope: RelativePath.make(".") })
+      const before = yield* git.tree.write(repository)
+      yield* write("two\n")
+
+      yield* Effect.forEach(odd, (name) => git.index.refresh({ repository, scope: RelativePath.make(name) }))
+      const after = yield* git.tree.write(repository)
+      expect((yield* git.tree.files({ repository, from: before, to: after })).toSorted()).toEqual(
+        odd.map((name) => RelativePath.make(name)).toSorted(),
+      )
+
+      yield* git.tree.restore({ repository, files: new Map(odd.map((name) => [RelativePath.make(name), before])) })
+      const now = yield* Effect.forEach(names, (name) => read(path.join(root.path, name)))
+      expect(now).toEqual(names.map((name) => (odd.includes(name) ? "one\n" : "two\n")))
+    }),
+  )
 })
