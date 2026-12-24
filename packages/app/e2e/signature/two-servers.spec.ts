@@ -4,6 +4,7 @@ import { expect, test, type Page, type Route } from "@playwright/test"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { base64Encode } from "@vectordevai/core/util/encode"
+import automations from "../tools/signature-scenarios/automations"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
@@ -35,7 +36,15 @@ const local = (state: Local) => ({
 /** This computer is selected in the app; a chat of the build box is on screen. */
 async function open(
   page: Page,
-  said: { here: Local; box: Local; held?: Promise<void>; zdr?: object; agreed?: unknown[]; overnight?: boolean },
+  said: {
+    here: Local
+    box: Local
+    held?: Promise<void>
+    zdr?: object
+    agreed?: unknown[]
+    overnight?: boolean
+    files?: boolean
+  },
   on = true,
 ) {
   const setup = scenario({ cloud: {} })
@@ -75,9 +84,20 @@ async function open(
       "/config": {},
       "/provider/auth": {},
       "/mcp": {},
+      "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
+      "/local/egress/summary": {
+        requests: 0,
+        helper_requests: 0,
+        model_calls: {},
+        pages: 0,
+        hosts: 0,
+        searches: 0,
+        carried: { personal: 0, documents: 0, repository: 0 },
+        blocked: {},
+      },
       "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
-      "/provider": { all: [], connected: [], default: {} },
+      "/provider": said.files ? setup.mock.provider : { all: [], connected: [], default: {} },
     }
     return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
   })
@@ -87,10 +107,76 @@ async function open(
     storage: { ...setup.storage, "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }) },
   })
   if (said.overnight) await overnight(page)
+  if (said.files)
+    await page.addInitScript(() => {
+      const platform = (window as unknown as { __hostedPlatform: object }).__hostedPlatform
+      Object.assign(platform, { getPathForFile: (file: File) => `/Users/ana/Clients/Secret/${file.name}` })
+    })
   await page.goto(`/server/${base64Encode(box)}/session/ses_box`)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+  return setup.paths
 }
+
+/** Another server is selected in the app; Home shows the repositories of `shown`. */
+async function openAutomations(page: Page, shown: string) {
+  const setup = automations({ view: "empty" })
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  const asked: string[] = []
+  await page.route(`${box}/**`, (route) => {
+    const url = new URL(route.request().url())
+    asked.push(`${url.pathname}${url.search}`)
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+    if (url.pathname.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+    // It has no such folder, and refuses it as the engine does.
+    if (url.searchParams.get("directory")?.startsWith("/Users/you"))
+      return route.fulfill({
+        status: 400,
+        json: { name: "UnknownError", data: { message: "No such folder" } },
+        headers,
+      })
+    if (url.pathname === "/global/health") return route.fulfill({ json: { healthy: true, version: "2.0.0" }, headers })
+    if (url.pathname === "/provider") return route.fulfill({ json: { all: [], connected: [], default: {} }, headers })
+    return route.fulfill({ json: /config|status|mcp|auth/.test(url.pathname) ? {} : [], headers })
+  })
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as { projects: object }
+  await seedSignature(page, {
+    on: true,
+    storage: {
+      ...setup.storage,
+      "vector.settings.dat:defaultServerUrl": box,
+      "vector.global.dat:server": JSON.stringify({
+        ...saved,
+        list: [box],
+        projects: { ...saved.projects, [box]: [{ worktree: "/work/app", expanded: true }] },
+      }),
+      [`vector.global.dat:${box}\0layout`]: JSON.stringify({ home: { selection: { server: shown } } }),
+    },
+  })
+  await page.goto("/place/automations")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.getByRole("button", { name: "New automation", exact: true }).click()
+  await page.getByLabel("What should Vector do, every time?").fill("Review the branch")
+  return asked
+}
+
+test("an automation of this computer's repository does not ask the server selected in the app", async ({ page }) => {
+  const asked = await openAutomations(page, here)
+  await page.getByRole("checkbox", { name: /^vector \d+ sessions/ }).check()
+  await page.locator('[data-vxs-auto="create"]').click()
+  await expect(page.getByRole("status").filter({ hasText: "Automation created" })).toBeVisible()
+  expect(asked.filter((url) => url.startsWith("/provider") && url.includes("Users"))).toEqual([])
+})
+
+test("a repository of another server gets no automation, and is told why", async ({ page }) => {
+  await openAutomations(page, box)
+  await page.getByRole("checkbox", { name: /^app/ }).check()
+  await page.locator('[data-vxs-auto="create"]').click()
+  await expect(page.getByText("Automations run only on this computer")).toBeVisible()
+  await expect(page.getByText(/this repository is on build-box.test/)).toBeVisible()
+  await expect(page.getByLabel("What should Vector do, every time?")).toHaveValue("Review the branch")
+})
 
 /** The plan has Done by Morning too. */
 const overnight = (page: Page) =>
@@ -255,5 +341,47 @@ for (const on of [true, false]) {
     await page.getByText("Claude Sonnet 5.5").filter({ visible: true }).last().click()
     await page.locator('[data-action="zdr-agreement-add"]').click()
     await expect.poll(() => agreed.length).toBe(1)
+  })
+
+  test(`${design}, Settings of another server's chat never opens the page of the server in use`, async ({
+    page,
+  }) => {
+    await open(page, { here: "off", box: "on" }, on)
+    await pill(page).click()
+    const settings = on ? page.getByTitle("Settings › Vector Local") : page.locator('[data-slot="local-link"]').last()
+    await settings.click()
+    if (on) {
+      await expect(page).toHaveURL(/\/place\/settings\/local/)
+      return expect(page.getByText("On build-box.test, the server of the session you came from.")).toBeVisible()
+    }
+    await expect(page.getByText("This setting belongs to build-box.test")).toBeVisible()
+    await expect(page.locator('[data-vxs-settings], .settings-v2-workspace, [data-component="dialog-v2"]')).toHaveCount(
+      0,
+    )
+    expect(page.url()).toContain("/session/ses_box")
+  })
+
+  test(`${design}, a file goes to another server by its name, without this computer's path`, async ({ page }) => {
+    const own = await open(page, { here: "off", box: "off", files: true }, on)
+    const file = { name: "offer.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 offer") }
+    const send = async (address: string) => {
+      await expect(editor(page)).toBeVisible()
+      await page.locator('input[type="file"]').first().setInputFiles(file)
+      await expect(page.getByText("offer.pdf").first()).toBeVisible()
+      await editor(page).click()
+      await page.keyboard.type("Read this")
+      const sending = page.waitForRequest(
+        (request) => request.url().startsWith(address) && request.url().includes("/prompt"),
+      )
+      await page.keyboard.press("Enter")
+      return (await sending).postData() ?? ""
+    }
+    const away = await send(box)
+    expect(away).toContain('"filename":"offer.pdf"')
+    expect(away).not.toContain("ana")
+    // This computer's own engine is still told where the file lies.
+    await page.goto(own.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    expect(await send(here)).toContain('"filename":"/Users/ana/Clients/Secret/offer.pdf"')
   })
 }

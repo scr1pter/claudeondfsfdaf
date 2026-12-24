@@ -300,6 +300,9 @@ export function newProject(name: string) {
 const newHome = (page: Page) => page.locator("[data-vxs-new-session]")
 
 export async function openHome(page: Page) {
+  // On a slow machine the new design's first start opens Getting started before the first click. A person closes it.
+  const started = page.getByRole("dialog", { name: "Getting started" })
+  await page.addLocatorHandler(started, () => started.getByRole("button", { name: /^Close/ }).click())
   await page.goto("/")
   await expect(page.locator("[data-vector-home]").or(newHome(page))).toBeVisible()
 }
@@ -316,12 +319,8 @@ export async function openProject(page: Page, directory = harness().project, inp
     .getByRole("button", { name: "Add repository" })
     .or(newHome(page).getByRole("button", { name: "Open a folder…", exact: true }).first())
     .click()
-  const dialog = page.getByRole("dialog", { name: "Open repository" })
   const relative = path.relative(path.join(harness().root, "home"), directory)
-  await dialog.getByPlaceholder("Search folders").fill(`~/${relative}`)
-  // A folder row reads as its parent path, then its name, then a slash: "~/projects/ acceptance /".
-  const row = new RegExp(`^~/${escape(path.dirname(relative))}/\\s*${escape(path.basename(relative))}\\s*/$`)
-  await dialog.getByRole("button", { name: row }).click()
+  await pickFolder(page, relative)
   await expect(
     page
       .getByRole("heading", { name: "Give Vector one concrete outcome." })
@@ -329,6 +328,21 @@ export async function openProject(page: Page, directory = harness().project, inp
   ).toBeVisible()
   // The new design has the message box on this same page, and sends once the repository's agents and models are read.
   if (input.settle && (await newHome(page).isVisible())) await engine.settled()
+}
+
+/** Chooses a folder of HOME in the open folder dialog: each design has its own. */
+async function pickFolder(page: Page, relative: string) {
+  if (await signature(page)) {
+    const dialog = page.getByRole("dialog", { name: "Open a folder" })
+    await dialog.getByLabel("Folder", { exact: true }).fill(`~/${relative}`)
+    await dialog.getByRole("button", { name: "Open", exact: true }).click()
+    return
+  }
+  const dialog = page.getByRole("dialog", { name: "Open repository" })
+  await dialog.getByPlaceholder("Search folders").fill(`~/${relative}`)
+  // A folder row reads as its parent path, then its name, then a slash: "~/projects/ acceptance /".
+  const row = new RegExp(`^~/${escape(path.dirname(relative))}/\\s*${escape(path.basename(relative))}\\s*/$`)
+  await dialog.getByRole("button", { name: row }).click()
 }
 
 /** From an opened project's Home, a new session's empty composer. */

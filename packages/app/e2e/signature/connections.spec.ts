@@ -3,9 +3,10 @@
 // the one key typed here is made up.
 // Run: bunx playwright test e2e/signature/connections.spec.ts (CI only).
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { WORKFLOW_EVENT } from "../../src/features/background-tasks/workflow-model"
 import { reviewRun } from "../../src/features/connect/test-fixture"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/connections"
 import { connections } from "../tools/signature-states/Connections"
 import { installDoorFixtures } from "./doors-fixture"
@@ -39,6 +40,9 @@ type Setup = {
   permissions?: unknown[]
   /** The saved review settings. */
   review?: Record<string, unknown>
+  /** An engine on another computer, which has nothing but its folders. */
+  other?: string
+  storage?: Record<string, string>
 }
 
 async function open(page: Page, input: Setup = {}) {
@@ -67,6 +71,22 @@ async function open(page: Page, input: Setup = {}) {
   }
   await page.setViewportSize(input.size ?? { width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (input.other)
+    await page.route(`${input.other}/**`, (route) => {
+      const answers: Record<string, unknown> = {
+        "/global/health": { healthy: true, version: "2.0.0" },
+        "/provider": { all: [], connected: [], default: {} },
+        "/path": { directory: "/srv/packaging", worktree: "/srv/packaging", home: "/srv", state: "", config: "" },
+      }
+      const path = new URL(route.request().url()).pathname
+      return route.fulfill({
+        json: answers[path] ?? (/(config|status)$/.test(path) ? {} : []),
+        headers: {
+          "access-control-allow-origin": "*",
+          "access-control-allow-headers": "*, authorization, x-vector-directory",
+        },
+      })
+    })
   const mcp = await fakeServers(page, structuredClone(setup.mock.mcpStatus) as Record<string, { status: string }>)
   if (input.runs)
     await page.route(/\/experimental\/connect\/runs(?:\/[^?]*)?(?:\?|$)/, (route) => {
@@ -85,6 +105,15 @@ async function open(page: Page, input: Setup = {}) {
     settings: { appearance: { reduceAnimations: true } },
     storage: {
       ...setup.storage,
+      ...(input.other
+        ? {
+            "vector.global.dat:server": JSON.stringify({
+              ...JSON.parse(setup.storage!["vector.global.dat:server"]!),
+              list: [{ type: "http", displayName: "build-box", http: { url: input.other } }],
+            }),
+          }
+        : {}),
+      ...input.storage,
       ...(input.repository === false
         ? { "vector.global.dat:server": JSON.stringify({ projects: { local: [] }, lastProject: {} }) }
         : {}),
@@ -815,6 +844,65 @@ test("without a repository the device's tools stay and a dialog says what it nee
   await expect(page.getByText("Open a repository first")).toBeVisible()
   await expect(dialog(page, "MCPs")).toHaveCount(0)
   await expect(page).toHaveURL(/\/place\/connections$/)
+})
+
+/** The desktop's own look at folders; `asked` is every folder it was asked about. */
+const folders = async (page: Page, there: string[]) => {
+  await page.evaluate((there) => {
+    const asked: string[] = []
+    const holder = window as unknown as { api?: object; asked: string[] }
+    holder.asked = asked
+    holder.api = {
+      ...holder.api,
+      pathExists: async (path: string) => {
+        asked.push(path)
+        return there.includes(path)
+      },
+    }
+    window.dispatchEvent(new Event("focus"))
+  }, there)
+  return () => page.evaluate(() => (window as unknown as { asked: string[] }).asked)
+}
+
+test("a task whose repository's folder is gone leaves the screen without one, never with another", async ({ page }) => {
+  const other = projects[3]!.directory
+  await open(page, { path: `/${base64Encode(other)}/session/ses_site_0` })
+  await folders(page, [projects[0]!.directory, other])
+  await fromMore(page, /^Connected tools/)
+  await expect(screen(page).getByText(/^vectordev\.ai · /)).toBeVisible()
+  await folders(page, [projects[0]!.directory])
+  await expect(screen(page).getByText(/^Open a repository to see/)).toBeVisible()
+  await expect(screen(page).getByText(/^vector · /)).toHaveCount(0)
+})
+
+test("over a draft for another server the tools are that server's, and this computer is asked nothing about it", async ({ page }) => {
+  await open(page, {
+    path: "/new-session?draftId=away",
+    storage: {
+      "vector.window.browser.dat:tabs": JSON.stringify([
+        { type: "draft", draftID: "away", server: "http://127.0.0.1:4999", directory: "/srv/packaging" },
+      ]),
+    },
+    other: "http://127.0.0.1:4999",
+  })
+  const asked = await folders(page, [projects[0]!.directory])
+  const here: string[] = []
+  const there: string[] = []
+  page.on("request", (request) => {
+    if (request.url().startsWith("http://127.0.0.1:4999")) there.push(new URL(request.url()).pathname)
+    const folder = new URL(request.url()).searchParams.get("directory") ?? request.headers()["x-vector-directory"] ?? ""
+    // Today's banner for held prompt files asks the server in use in both designs.
+    if (request.url().startsWith("http://127.0.0.1:4096") && !request.url().includes("/config/prompt-trust"))
+      if (decodeURIComponent(folder) === "/srv/packaging") here.push(request.url())
+  })
+  await fromMore(page, /^Connected tools/)
+  await expect(screen(page).getByText(/^packaging on build-box · \d+ tools?$/)).toBeVisible()
+  // This computer's own servers and plugins are not that one's.
+  await expect(tool(page, "github")).toHaveCount(0)
+  expect(there).toContain("/mcp")
+  // Nor is that folder looked for on this computer.
+  expect(await asked()).not.toContain("/srv/packaging")
+  expect(here).toEqual([])
 })
 
 test("Vector Local turns cloud tools off and offers what can be allowed", async ({ page }) => {

@@ -2,6 +2,7 @@
 // controller (it polls workspaces and runs, owns the drawers and dialogs); the frame only reads and calls. NewLayout
 // is mounted once per window, so the bridge is one module-level value: provideShellBridge() in NewLayout,
 // useShellBridge() anywhere (sidebar, header, places, overlays, commands).
+import type { ServerConnection } from "@/context/server"
 import { createSignal, onCleanup, type Accessor, type ComponentProps } from "solid-js"
 import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { WorkspaceNavigationItem } from "@/components/workspace-navigation"
@@ -48,8 +49,11 @@ export type WorkspaceActions = {
   /** The review sheet that `open.review` shows is on screen. Closing it leaves the page under it as it is. */
   reviewing: Accessor<boolean>
   closeReview(): void
-  /** Takes a finished workspace off the list and deletes its copy. */
-  remove(id: string): Promise<void>
+  /**
+   * Takes a finished workspace off the list and deletes its copy. `question`: what the desktop asked about files that
+   * would go, as it is on screen at this press.
+   */
+  remove(id: string, question?: string): Promise<void>
   pullRequest(id: string, expected?: Pick<Expected, "diff">): Promise<void>
   /** The branch checked out now where a merge goes; undefined without Git. Rejects when it cannot be read. */
   branch(id: string): Promise<string | undefined>
@@ -158,11 +162,19 @@ export type ShellBridge = {
   conversations: { list: Accessor<TeamConversation[]>; refresh(): Promise<void> }
   /** What today's Pull Requests panel is given: running a review, reading changes, applying a fix, asking the agent. */
   review: Omit<ComponentProps<typeof PullRequests>, "open" | "onClose" | "projectPath">
-  /** The repository the open session or draft belongs to; undefined when none is open, or while it is not known. */
+  /**
+   * The repository the open session or draft belongs to; undefined when none is open, while it is not known, and once
+   * its folder is gone from this computer. Undefined as well while it is on another server than the one in use.
+   */
   repository: Accessor<string | undefined>
   /** Whether a session, a draft or an agent workspace is open, or covered by the place on screen. */
   taskOpen: Accessor<boolean>
-  /** The repository the person worked in last, whatever is open now. */
+  /**
+   * Where that session or draft is when it is on another server than the one in use, also once that server was removed
+   * from the list. Only for what goes to that server (settings/server-scope.tsx): the same path here is another folder.
+   */
+  elsewhere: Accessor<{ server: ServerConnection.Key; repository?: string; directory?: string } | undefined>
+  /** The repository the person worked in last, whatever is open now; undefined once its folder is gone. */
   lastRepository: Accessor<string | undefined>
   /** The folder that session runs in, when it may be an agent workspace apart from the repository. */
   sessionDirectory: Accessor<string | undefined>
@@ -293,6 +305,7 @@ const empty: ShellBridge = {
   review: { onReview: async () => undefined },
   repository: () => undefined,
   taskOpen: () => false,
+  elsewhere: () => undefined,
   lastRepository: () => undefined,
   sessionDirectory: () => undefined,
   sessionDirectoryState: () => "known",

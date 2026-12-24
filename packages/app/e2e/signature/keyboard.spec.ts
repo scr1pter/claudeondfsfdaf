@@ -332,3 +332,21 @@ test("the Panels menu, its button and the pane tabs show the shortcuts the perso
   const tab = page.locator('#review-panel [data-vxs-part="panel-strip"]').getByRole("tab", { name: "Plan" })
   await expect(tab).toHaveAttribute("title", /8$/)
 })
+
+test("Archive in the header's menu leads the keyboard to the message box of the session that takes over", async ({
+  page,
+}) => {
+  await open(page, panels())
+  const from = page.url()
+  await page.locator('[data-vxs-part="session-menu-trigger"]').press("Enter")
+  await expect(page.locator('[role="menu"] :focus, [role="menu"]:focus')).toBeVisible()
+  await page.keyboard.press("End")
+  await page.keyboard.press("ArrowUp")
+  await expect(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page).not.toHaveURL(from)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+  // And it stays there once the page has settled.
+  await page.waitForTimeout(1_500)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+})

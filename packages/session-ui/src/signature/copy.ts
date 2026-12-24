@@ -25,6 +25,25 @@ export const vxsCopy = {
   handsStep: (step: number, label: string) => `Step ${step} · ${label}`,
 }
 
+/** What did not happen when a tool step was refused, by tool. */
+export const vxsNotDone: Record<string, string> = {
+  read: "Not read",
+  list: "Not listed",
+  glob: "Not searched",
+  grep: "Not searched",
+  websearch: "Not searched",
+  webfetch: "Not fetched",
+  edit: "Not changed",
+  apply_patch: "Not changed",
+  write: "Not written",
+}
+
+export const vxsRefusedBy = {
+  person: "you denied it",
+  unanswered: "it was declined",
+  rule: "a permission rule denies it",
+}
+
 /** "41s", "1m 12s": the elapsed or total time of a call. */
 export function vxsDuration(ms: number) {
   const total = Math.max(0, Math.round(ms / 1000))
