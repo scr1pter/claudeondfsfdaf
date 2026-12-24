@@ -8,6 +8,7 @@ import electron from "electron"
 import type { BrowserWindow, OpenDialogOptions } from "electron"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 
 import { buildOauthPushHeader, parseGithubRemote } from "./github"
 import { apiHeaders, getGithubToken, logoutGithub } from "./github-auth"
@@ -865,7 +866,7 @@ export function parseCloneFolder(input: string): { ok: true; folder: string } | 
 // Optional: GitHub's answer gives the canonical name after a rename and whether the repository is public. Any answer
 // other than a clear "no access" lets git decide, so public repositories clone even when the API is unreachable.
 export async function lookupGithubRepository(repo: GithubCloneRepo, token?: string): Promise<GithubRepositoryLookup> {
-  const res = await fetch(`https://api.github.com/repos/${repo.owner}/${repo.name}`, {
+  const res = await Egress.fetch("github", `https://api.github.com/repos/${repo.owner}/${repo.name}`, {
     headers: token
       ? apiHeaders(token)
       : { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },

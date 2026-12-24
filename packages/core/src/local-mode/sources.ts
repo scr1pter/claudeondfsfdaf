@@ -620,6 +620,8 @@ export const SOURCES: readonly Source[] = [
       "packages/engine/src/cli/cmd/review.ts",
       "packages/desktop/src/main/github-pr.ts",
       "packages/desktop/src/main/github-api.ts",
+      "packages/desktop/src/main/github-auth.ts",
+      "packages/desktop/src/main/github-clone.ts",
       "packages/desktop/src/main/github.ts",
       "packages/core/src/git.ts",
     ],
@@ -633,7 +635,7 @@ export const SOURCES: readonly Source[] = [
     why: "Merge requests on GitLab",
     local: "allow-with-reason",
     where: ["desktop"],
-    callSites: ["packages/desktop/src/main/gitlab.ts"],
+    callSites: ["packages/desktop/src/main/gitlab.ts", "packages/desktop/src/main/gitlab-auth.ts"],
   },
   {
     id: "vector-cloud",
