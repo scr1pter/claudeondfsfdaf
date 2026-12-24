@@ -331,6 +331,21 @@ function watched(switches: { desktop: boolean; phone: boolean }, read: () => Mod
   }
 }
 
+test("the chat card and the browser's own window, second copies of the app, stay silent", async () => {
+  const root = document.documentElement
+  for (const copy of ["chat", "browser"]) {
+    root.dataset.vxsSurface = copy
+    const window = app()
+    await window.read(status(0.1))
+    expect(window.desktop).toHaveLength(0)
+    expect(window.phone).toHaveLength(0)
+  }
+  delete root.dataset.vxsSurface
+  const main = app()
+  await main.read(status(0.1))
+  expect(main.desktop).toHaveLength(1)
+})
+
 describe("the 80% usage alert without Settings open", () => {
   const at85 = () => status(0.15, {}, { listed: ["alerts"], entitlements: { rank: 3 } })
 

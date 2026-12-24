@@ -4,6 +4,7 @@ import { HttpClient, HttpClientRequest, HttpIncomingMessage } from "effect/unsta
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { Hands } from "@vectordevai/schema/hands"
 import { Computer } from "@vectordevai/schema/computer"
 
 export class ComputerError extends Schema.TaggedErrorClass<ComputerError>()("ComputerError", {
@@ -132,7 +133,7 @@ export const layer = Layer.effect(
       if (options?.backend === "remote")
         return yield* new ComputerError({
           code: "unavailable",
-          message: "Remote computer use is not available in this build.",
+          message: `${Hands.NAME} is not available on another computer in this build.`,
         })
       const bridge = endpoint()
       if (!bridge)

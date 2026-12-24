@@ -497,6 +497,7 @@ html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips="branch"] [data-sl
   max-height: 248px;
   overflow-y: auto;
 }
+html[data-shell="signature"] [data-vxs-chips="host"] [data-slot="note"],
 html[data-shell="signature"] [data-vxs-chips="branch"] [data-slot="note"],
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="note"] {
   margin: 0;

@@ -12,12 +12,19 @@ import { held } from "@/utils/resource"
 import { showToast } from "@/utils/toast"
 import type { PanelContext } from "../../registry/context"
 import { beginningServer, setBeginningServer, setStartedServer, startedServer } from "./control-store"
-import { devServers, elsewhereOf, packageManager, type DevServer } from "./dev-servers"
+import { devServers, elsewhereOf, packageManager, startedOn, type DevServer } from "./dev-servers"
 
 const POLL_MS = 1_000
 const SLOW_MS = 60_000
 /** A server elsewhere that ends sooner than this did not start. */
 const SETTLE_MS = 3_000
+
+/** Whether a terminal on the session's server is gone. One that could not be asked for is not. */
+export const endedThere = (client: ReturnType<ReturnType<typeof useSDK>>["client"], terminal: string) =>
+  client.pty.get({ ptyID: terminal }, { throwOnError: false }).then(
+    (result) => result.response?.status === 404,
+    () => false,
+  )
 
 export function createDevServers(input: {
   ctx: PanelContext
@@ -55,10 +62,9 @@ export function createDevServers(input: {
       return { servers: devServers(text), manager: packageManager(text, names) }
     },
   )
-  const place = createMemo(() => elsewhereOf(serverSDK().server))
-  const elsewhere = () => place()?.name
+  const elsewhere = createMemo(() => elsewhereOf(serverSDK().server))
   const list = createMemo(() => held(project)?.servers ?? [])
-  const key = (server: DevServer) => `${place()?.key ?? ""}${sdk().directory}\n${server.script}`
+  const key = (server: DevServer) => `${startedOn(serverSDK().server)}${sdk().directory}\n${server.script}`
   const address = (server: DevServer) => `localhost:${server.port}`
 
   // Nothing here can reach a server elsewhere, so its terminal is asked for: one that ended while nobody looked is gone.
@@ -66,13 +72,20 @@ export function createDevServers(input: {
     list().forEach((server) => {
       const id = key(server)
       const tab = startedServer(id)
-      if (!tab) return
-      void sdk()
-        .client.pty.get({ ptyID: tab }, { throwOnError: false })
-        .then((result) => {
-          if (result.response?.status === 404 && startedServer(id) === tab) setStartedServer(id, undefined)
-        })
-        .catch(() => undefined)
+      const begun = beginningServer(id)
+      const age = begun ? Date.now() - begun.at : 0
+      if (!tab) {
+        // The window that started it went away before it was answered.
+        if (age > SLOW_MS) setBeginningServer(id, undefined)
+        return
+      }
+      void endedThere(sdk().client, tab).then((ended) => {
+        if (startedServer(id) !== tab) return
+        if (ended) setStartedServer(id, undefined)
+        if (!begun || beginningServer(id) !== begun) return
+        if (ended || age > SETTLE_MS) setBeginningServer(id, undefined)
+        if (ended) notStarted(server)
+      })
     })
   const checkHere = () =>
     list().forEach((server) => {
@@ -127,11 +140,6 @@ export function createDevServers(input: {
     )
     if (tab) {
       setStartedServer(id, tab)
-      if (!elsewhere()) return
-      const begun = beginningServer(id)
-      setTimeout(() => {
-        if (begun && beginningServer(id) === begun) setBeginningServer(id, undefined)
-      }, SETTLE_MS)
       return
     }
     setBeginningServer(id, undefined)

@@ -30,7 +30,7 @@ const reviewed: Record<string, string[]> = {
   // A search keyword for people who still say "project settings". It is matched, never shown.
   "packages/app/src/components/settings-v2/settings-registry.ts": ["project settings"],
   "packages/app/src/signature/settings/search-index.tsx": [
-    "trust repository permissions security project settings vector.json",
+    "decide what a repository may run trust repository permissions security project settings vector.json",
   ],
   // New clones go to ~/Projects, a folder on disk.
   "packages/desktop/src/main/github-clone.ts": ["Projects"],
