@@ -42,6 +42,7 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
+import { handFocus } from "@/signature/frame/hand-focus"
 import { setPanelFacts } from "@/signature/session/panel-slots"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
@@ -1443,7 +1444,11 @@ export default function Page() {
   const openReviewFile = createOpenReviewFile({
     showAllFiles,
     tabForPath: file.tab,
-    openTab: tabs().open,
+    // The button that opened the file goes with the reader; the keyboard goes on in the file.
+    openTab: (tab) =>
+      signature()
+        ? handFocus(() => void tabs().open(tab), ['#review-panel [role="tabpanel"] [role="region"]'])
+        : void tabs().open(tab),
     setActive: tabs().setActive,
     loadFile: file.load,
   })
@@ -1615,6 +1620,11 @@ export default function Page() {
   // Getters defer reactive reads to the consuming scope. Eager reads here ran inside
   // the side panel's Show children and remounted the whole review panel on unrelated
   // updates such as session switches.
+  const commentMode = (path: string) => {
+    if (reviewDiffs().some((diff) => diff.file === path)) return
+    if (store.changes !== "git" && changesOptions().includes("git")) return "git" as const
+    if (store.changes !== "turn" && turnDiffs().some((diff) => diff.file === path)) return "turn" as const
+  }
   const reviewPanelV2Props = () => ({
     get mode() {
       return store.changes
@@ -1664,6 +1674,9 @@ export default function Page() {
       // files outside the current diff set (their focus is cleared unhandled).
       if (!focus) {
         const current = comments.focus()
+        // Its file is not in the list on show, but in the working tree or the last turn: show the comment there.
+        const mode = current && signature() && commentMode(current.file)
+        if (mode) return setStore("changes", mode)
         if (current && reviewDiffs().some((diff) => diff.file === current.file)) focusReviewDiff(current.file)
       }
       comments.setFocus(focus)
