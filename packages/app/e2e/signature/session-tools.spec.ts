@@ -936,6 +936,7 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   await page.keyboard.press("Enter")
   await expect(terminalTabs(page).first()).toHaveAttribute("aria-selected", "true")
 
+  await settled(page)
   await terminalTabs(page).first().focus()
   await page.keyboard.press("F2")
   const field = terminals(page).getByRole("textbox", { name: "Rename" })
