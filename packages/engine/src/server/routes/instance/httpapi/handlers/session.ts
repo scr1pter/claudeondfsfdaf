@@ -13,6 +13,8 @@ import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
+import { PlanMessage } from "@/session/plan-message"
+import { PlanSummary } from "@/session/plan-summary"
 import { SessionPrompt } from "@/session/prompt"
 import { Image } from "@/image/image"
 import { SessionRevert } from "@/session/revert"
@@ -472,13 +474,14 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     // The owner's files are theirs to attach from anywhere. A guest's go through the workspace boundary and read
-    // permission, which only the owner can approve, and a guest's budget can only tighten the owner's run limits. A
+    // permission, which only the owner can approve, and a guest's budget can only tighten the owner's run limits. Only
+    // the owner changes or approves a plan. A
     // guest never accepted the free-model training notice, so the owner's acceptance does not carry a guest's prompt to
     // a model that may train. Where research searches is the owner's choice too.
     const promptOptions = Effect.gen(function* () {
       const screenedRecallOwner = yield* RequestOwner.authenticated
       return (yield* RequestOwner.owner)
-        ? { userFile: () => true, screenedRecallOwner }
+        ? { userFile: () => true, planOwner: true, screenedRecallOwner }
         : { tightenBudget: true, refuseTrainingFreeModels: true, dropResearchOptions: true, screenedRecallOwner }
     })
 
@@ -708,12 +711,29 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return true
     })
 
+    const storedParts = Effect.fnUntraced(function* (messageID: MessageID) {
+      const rows = yield* database.db
+        .select()
+        .from(PartTable)
+        .where(eq(PartTable.message_id, messageID))
+        .all()
+        .pipe(Effect.orDie)
+      return rows.map(
+        (row) => ({ ...row.data, id: row.id, sessionID: row.session_id, messageID: row.message_id }) as SessionV1.Part,
+      )
+    })
+
     const deleteMessage = Effect.fn("SessionHttpApi.deleteMessage")(function* (ctx: {
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* SessionError.mapBusy(runState.assertNotBusy(ctx.params.sessionID))
+      const planned = yield* storedParts(ctx.params.messageID).pipe(
+        Effect.map((parts) => parts.some(PlanMessage.bears)),
+      )
+      if (planned && !(yield* RequestOwner.owner)) return yield* new HttpApiError.BadRequest({})
       yield* session.removeMessage(ctx.params)
+      if (planned) yield* PlanSummary.sync(session, ctx.params.sessionID)
       return true
     })
 
@@ -723,7 +743,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* requireSession(ctx.params.sessionID)
       // A run writes its parts whole again as it goes, so one removed meanwhile would come back or lose its result.
       yield* SessionError.mapBusy(runState.assertNotBusy(ctx.params.sessionID))
+      const planned = yield* storedParts(ctx.params.messageID).pipe(
+        Effect.map((parts) => parts.some(PlanMessage.bears)),
+      )
+      if (planned && !(yield* RequestOwner.owner)) return yield* new HttpApiError.BadRequest({})
       yield* session.removePart(ctx.params)
+      if (planned) yield* PlanSummary.sync(session, ctx.params.sessionID)
       return true
     })
 
@@ -755,6 +780,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const stored =
         row && ({ ...row.data, id: row.id, sessionID: row.session_id, messageID: row.message_id } as SessionV1.Part)
       if (!isDeepStrictEqual(stepUsage(stored), stepUsage(payload))) return yield* new HttpApiError.BadRequest({})
+      // A plan, its approval and its progress change only through a prompt, which checks who sends it.
+      if (!PlanMessage.editable({ stored, payload, message: yield* storedParts(ctx.params.messageID) }))
+        return yield* new HttpApiError.BadRequest({})
       return yield* session.updatePart(payload)
     })
 
