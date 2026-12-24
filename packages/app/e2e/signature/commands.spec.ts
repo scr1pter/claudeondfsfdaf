@@ -289,8 +289,20 @@ test("a slow answer to a pick opens nothing over what was opened meanwhile", asy
     await expect(pill(page)).toHaveCount(count)
     await expect.poll(permissions.waiting).toBe(1)
   }
-  // The search palette, with words in it.
+  const settings = page.locator('[data-vxs-settings="content"]')
+  // Another page of Settings.
   await pick(1)
+  await page.keyboard.press("Meta+Comma")
+  await expect(settings).toHaveAttribute("data-page", "general")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(settings).toHaveAttribute("data-page", "general")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
+
+  // The search palette, with words in it.
+  await pick(2)
   await page.keyboard.press("Meta+k")
   const palette = page.getByRole("dialog", { name: "Search" })
   await expect(palette.getByRole("combobox")).toBeFocused()
@@ -299,11 +311,12 @@ test("a slow answer to a pick opens nothing over what was opened meanwhile", asy
   await page.waitForTimeout(500)
   await expect(page.getByRole("dialog")).toHaveCount(1)
   await expect(palette.getByRole("combobox")).toHaveValue("slow tests")
+  await expect(settings).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(palette).toHaveCount(0)
 
   // A dialog, with words in it.
-  await pick(2)
+  await pick(3)
   await page.locator('[data-action="prompt-host"]').click()
   await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
   const job = page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" })
@@ -312,6 +325,7 @@ test("a slow answer to a pick opens nothing over what was opened meanwhile", asy
   await page.waitForTimeout(500)
   await expect(page.getByRole("dialog")).toHaveCount(1)
   await expect(job).toHaveValue("run the slow tests")
+  await expect(settings).toHaveCount(0)
 })
 
 test("of two picks only the newest opens anything", async ({ page }) => {
@@ -324,11 +338,13 @@ test("of two picks only the newest opens anything", async ({ page }) => {
     await expect(pill(page)).toHaveCount(count)
     await expect.poll(permissions.waiting).toBe(count)
   }
+  const settings = page.locator('[data-vxs-settings="content"]')
   await permissions.answer()
   await page.waitForTimeout(500)
+  await expect(settings).toHaveCount(0)
   await expect(page.getByRole("dialog")).toHaveCount(0)
   await permissions.answer()
-  await expect(page.getByRole("dialog").getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
+  await expect(settings.getByRole("heading", { level: 1, name: Hands.NAME, exact: true })).toBeVisible()
 })
 
 test("a passed mouse and keyboard check says to send again only after a send", async ({ page }) => {
