@@ -1281,7 +1281,11 @@ describe("isolated task merge and discard", () => {
     if (result.exitCode !== 0) throw new Error(result.stderr.toString())
   })
   // A launched isolated child of `parentID` whose worktree changed `file`.
-  const isolatedChild = Effect.fn("TaskManagerTest.isolatedChild")(function* (parentID: SessionID, file: string) {
+  const isolatedChild = Effect.fn("TaskManagerTest.isolatedChild")(function* (
+    parentID: SessionID,
+    file: string,
+    more: Record<string, string> = {},
+  ) {
     const home = yield* InstanceState.context
     const isolation = yield* TaskIsolation.Service
     const agent = yield* (yield* Agent.Service).get("general")
@@ -1304,7 +1308,11 @@ describe("isolated task merge and discard", () => {
     )
     yield* isolation.reserve({ taskID: task.id, parentSessionID: parentID, title: "Isolated edit", agent })
     yield* isolation.start(task.id)
-    yield* Effect.promise(() => fs.writeFile(path.join(work, file), "child change\n"))
+    yield* Effect.promise(() =>
+      Promise.all(
+        Object.entries({ [file]: "child change\n", ...more }).map(([name, text]) => fs.writeFile(path.join(work, name), text)),
+      ),
+    )
     expect((yield* isolation.settle({ taskID: task.id, attempt: 1 })).state).toBe("changed")
     return task
   })
@@ -1400,6 +1408,65 @@ describe("isolated task merge and discard", () => {
     expect(asked).toEqual([])
     expect((yield* isolation.get(kept.id)).state).toBe("changed")
     expect(yield* Effect.promise(() => fs.readFile(path.join(home.directory, "merged.txt"), "utf8"))).toBe("base\n")
+  }), { git: true })
+
+  isolatedIt.instance("an agent reads a child's patch by its own read rules: a guarded file is asked for, a denied one is only named", () => Effect.gen(function* () {
+    const home = yield* InstanceState.context
+    yield* git(home.directory, ["config", "core.autocrlf", "false"])
+    yield* Effect.promise(async () => {
+      await fs.writeFile(path.join(home.directory, ".env"), "TOKEN=guarded\nPORT=1\n")
+      await fs.writeFile(path.join(home.directory, "plain.txt"), "base\n")
+    })
+    yield* git(home.directory, ["add", "--force", ".env", "plain.txt"])
+    yield* git(home.directory, ["commit", "-m", "base"])
+    const sessions = yield* Session.Service
+    const manager = yield* TaskManager.Service
+    const isolation = yield* TaskIsolation.Service
+    const root = yield* sessions.create()
+    yield* isolation.fence(root.id)
+    // The child changed one line of the file, so the patch shows the line beside it too.
+    const task = yield* isolatedChild(root.id, "plain.txt", { ".env": "TOKEN=guarded\nPORT=2\n" })
+    const tool = yield* TaskManageTool.pipe(
+      Effect.flatMap((info) => info.init()),
+      Effect.provide(
+        Layer.mock(Truncate.Service)({ output: (text: string) => Effect.succeed({ content: text, truncated: false as const }) }),
+      ),
+    )
+    const asked: { permission: string; patterns: readonly string[] }[] = []
+    const inspect = (denied?: string) =>
+      tool
+        .execute(
+          { action: "inspect", task_id: task.id, diff: true },
+          {
+            sessionID: root.id,
+            messageID: MessageID.ascending(),
+            callID: "call_inspect",
+            agent: "build",
+            abort: new AbortController().signal,
+            messages: [],
+            metadata: () => Effect.void,
+            ask: (request) => Effect.sync(() => void asked.push(request)),
+            ...(denied
+              ? { deniedResources: (request) => Effect.succeed(request.patterns.filter((pattern) => pattern === denied)) }
+              : {}),
+          },
+        )
+        .pipe(Effect.map((result) => result.output))
+
+    expect(yield* inspect()).toContain("TOKEN=guarded")
+    expect(asked).toMatchObject([{ permission: "read", patterns: [".env", "plain.txt"] }])
+
+    asked.length = 0
+    const held = yield* inspect(".env")
+    expect(held).not.toContain("guarded")
+    expect(held).toContain("child change")
+    expect(JSON.parse(held)).toMatchObject({ files: [{ path: ".env" }, { path: "plain.txt" }], detail: expect.stringContaining(".env") })
+    expect(asked).toMatchObject([{ permission: "read", patterns: ["plain.txt"] }])
+
+    // The saved patch of a discarded child is one text, so it is shown whole or not at all.
+    yield* manager.discard({ sessionID: root.id, taskID: task.id, by: by([], root.id) })
+    expect(yield* inspect(".env")).not.toContain("guarded")
+    expect(yield* inspect()).toContain("TOKEN=guarded")
   }), { git: true })
 
   isolatedIt.instance("a shared child has no isolated changes: review, merge and discard answer not found without a registry path", () => Effect.gen(function* () {
