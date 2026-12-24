@@ -2,6 +2,7 @@ import { createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { createStore } from "solid-js/store"
+import { findCovers } from "./find-cover"
 
 export type FindHost = {
   element: () => HTMLElement | undefined
@@ -61,8 +62,14 @@ function installShortcuts() {
 
       if (key !== "f") return
 
+      // Under a dialog only its own files can be searched. This listener stays for good, so after a change of server it
+      // runs before the app's.
+      const covers = findCovers()
+      const reachable = (host: FindHost) =>
+        covers.length === 0 || covers.some((element) => element.contains(host.element() ?? null))
+
       const active = current
-      if (active && active.isOpen()) {
+      if (active && active.isOpen() && reachable(active)) {
         event.preventDefault()
         event.stopPropagation()
         active.open()
@@ -70,11 +77,15 @@ function installShortcuts() {
       }
 
       const host = hostForNode(document.activeElement) ?? hostForNode(event.target) ?? target ?? Array.from(hosts)[0]
-      if (!host) return
+      const open = host && !reachable(host) ? Array.from(hosts).find(reachable) : host
+      if (!open) {
+        if (covers.length > 0) event.preventDefault()
+        return
+      }
 
       event.preventDefault()
       event.stopPropagation()
-      host.open()
+      open.open()
     },
     { capture: true },
   )

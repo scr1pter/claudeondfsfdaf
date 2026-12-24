@@ -154,6 +154,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           return {
             data: yield* session.sharePreview(ctx.params.sessionID, {
               includeScreenshots: ctx.query.includeScreenshots === "true",
+              untilMessageID: ctx.query.untilMessageID,
             }),
           }
         }),

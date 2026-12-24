@@ -29,6 +29,8 @@ export type BrowserOptions = ScenarioOptions & {
   stage?: boolean
   /** The desktop has a window for the browser and keeps site data. Default true. */
   desktopParts?: boolean
+  /** The full view's chat floats in a view of the desktop's own, as in the desktop app. Default false. */
+  chatCard?: boolean
   /** The turn edited a file, so its reply ends with the edited-files card. */
   edited?: boolean
 }
@@ -45,6 +47,7 @@ export type FakeCommand = {
   allowExternal?: boolean
   site?: string
   on?: boolean
+  focus?: boolean
   route?: string
   bounds?: { x: number; y: number; width: number; height: number }
 }
@@ -241,7 +244,7 @@ const openTabs = (state: BrowserState, both: boolean): FakeTab[] => {
 // ---- The desktop ----
 
 /** Runs in the page before the app: `window.api`'s browser half, over an element that stands in for the native view. */
-function fakeDesktop(seed: { parts: boolean; back: boolean; redirects: string; landed: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
+function fakeDesktop(seed: { parts: boolean; card: boolean; back: boolean; redirects: string; landed: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
   type Listener<T> = (event: T) => void
   const pageListeners = new Set<Listener<unknown>>()
   const activityListeners = new Set<Listener<unknown>>()
@@ -296,7 +299,7 @@ function fakeDesktop(seed: { parts: boolean; back: boolean; redirects: string; l
     }
     pageListeners.forEach((listener) => listener(event))
   }
-  const act = (input: FakeCommand) => {
+  const act = (input: FakeCommand, vectors = false) => {
     if (input.command === "attach") {
       now.attached = true
       if (now.tabs.length === 0) {
@@ -345,7 +348,8 @@ function fakeDesktop(seed: { parts: boolean; back: boolean; redirects: string; l
       )
     if (input.command === "closeTab") {
       now.tabs = now.tabs.filter((tab) => tab.id !== input.tabId)
-      if (!front()) now.active = now.tabs.at(-1)?.id ?? ""
+      // As the desktop: a private page comes in front only when the user closed the one before it.
+      if (!front()) now.active = now.tabs.filter((tab) => !vectors || !tab.private).at(-1)?.id ?? ""
       // With its last tab the browser is gone, and with it the panel it was drawn in.
       if (now.tabs.length === 0) now.attached = false
     }
@@ -380,6 +384,7 @@ function fakeDesktop(seed: { parts: boolean; back: boolean; redirects: string; l
         return () => windowListeners.delete(listener)
       },
       showChat: async () => undefined,
+      ...(seed.card ? { chatCard: async (input: FakeCommand) => void sent.push({ command: "card", ...input }) } : {}),
       onShow: () => () => undefined,
     },
     browserData: {
@@ -400,7 +405,21 @@ function fakeDesktop(seed: { parts: boolean; back: boolean; redirects: string; l
     __browser: {
       sent,
       /** Vector's own command: it reaches the desktop without going through the panel. */
-      agent: act,
+      agent: (input: FakeCommand) => act(input, true),
+      /** Another session's Vector at work in a browser of its own: every window hears of it. */
+      elsewhere: (url: string, busy: boolean) => {
+        const contextId = "ses_elsewhere"
+        activityListeners.forEach((listener) =>
+          listener({ contextId, url, title: "Elsewhere", tabs: 3, busy, shown: false, closed: false }),
+        )
+        pageListeners.forEach((listener) =>
+          listener({ contextId, tabId: "tab_1", url, title: "Elsewhere", canGoBack: true, canGoForward: true, loading: busy }),
+        )
+      },
+      crash: () =>
+        pageListeners.forEach((listener) =>
+          listener({ contextId: seed.context, tabId: now.active, url: front()?.url ?? "", title: "", canGoBack: false, canGoForward: false, loading: false, crashed: true }),
+        ),
       /** What the desktop says of the browser, with a tab count of the test's own. */
       activity: (tabs: number) =>
         activityListeners.forEach((listener) =>
@@ -537,6 +556,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
         return url.origin === DEV_SERVER && server.up ? route.fulfill({ status: 200, body: "" }) : route.abort()
       })
       await page.addInitScript(fakeDesktop, {
+        card: options.chatCard === true,
         parts: options.desktopParts !== false,
         back: !options.stage,
         redirects: REDIRECTS,

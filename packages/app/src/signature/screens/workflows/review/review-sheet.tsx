@@ -493,7 +493,7 @@ function Review(props: {
         >
           <VxsButton
             kind="ghost"
-            onClick={() => void report(ctx.bridge, id(), () => ctx.bridge.workspaces.refresh(id()))}
+            onClick={() => void report(ctx.bridge, id(), async () => void (await ctx.bridge.workspaces.refresh(id())))}
           >
             {copy().refreshActivityLabel}
           </VxsButton>

@@ -2968,7 +2968,9 @@ async function createCheckpoint(record: ParallelWorkspaceRecord) {
   if (await gitRoot(record.sourcePath)) {
     // HEAD-relative diff captures staged AND unstaged main-project changes;
     // the plain worktree diff used before silently missed staged work.
-    const diff = await runGit(["diff", "--no-ext-diff", "--binary", "HEAD", "--"], record.sourcePath, { allowFailure: true })
+    const diff = await runGit(["diff", "--no-ext-diff", "--binary", "HEAD", "--"], record.sourcePath, {
+      allowFailure: true,
+    })
     await writeFile(checkpointPath, diff.stdout || "# Main workspace had no git diff before merge.\n", "utf8")
     await writeFile(
       join(checkpointDir, "README.md"),

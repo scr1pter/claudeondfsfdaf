@@ -35,13 +35,17 @@ export type WorkspaceActions = {
   /** The workspace the review sheet shows. */
   selected: Accessor<ParallelWorkspaceRecord | undefined>
   select(id: string): void
-  refresh(id: string): Promise<void>
+  /** Reads the workspace again with its diff, which the desktop computes only then. False when that failed. */
+  refresh(id: string): Promise<boolean>
   stop(id: string): Promise<void>
   /** Merges into the main working tree; with a message it commits there too. */
   merge(id: string, commitMessage?: string): Promise<void>
   mergeSelection(id: string, selection: MergeSelection): Promise<void>
   discard(id: string): Promise<void>
-  /** Takes a finished workspace off the list. */
+  /** The review sheet that `open.review` shows is on screen. Closing it leaves the page under it as it is. */
+  reviewing: Accessor<boolean>
+  closeReview(): void
+  /** Takes a finished workspace off the list and deletes its copy. */
   remove(id: string): Promise<void>
   pullRequest(id: string): Promise<void>
   /** The branch checked out now where a merge goes; undefined without Git. Rejects when it cannot be read. */
@@ -61,6 +65,9 @@ export type WorkspaceActions = {
 
 /** The same for coordinated runs. */
 export type RunActions = {
+  /** The drawer that `open.coordinatedRuns` shows is on screen, and closing it. */
+  showing: Accessor<boolean>
+  hide(): void
   selected: Accessor<SwarmRunRecord | undefined>
   select(id: string): void
   stopping(id: string): boolean
@@ -215,11 +222,13 @@ const empty: ShellBridge = {
     busy: () => false,
     selected: () => undefined,
     select: noop,
-    refresh: idle,
+    refresh: async () => false,
     stop: idle,
     merge: idle,
     mergeSelection: idle,
     discard: idle,
+    reviewing: () => false,
+    closeReview: noop,
     remove: idle,
     pullRequest: idle,
     branch: async () => undefined,
@@ -232,6 +241,8 @@ const empty: ShellBridge = {
     setModel: idle,
   },
   runs: {
+    showing: () => false,
+    hide: noop,
     selected: () => undefined,
     select: noop,
     stopping: () => false,

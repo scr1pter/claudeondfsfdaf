@@ -9,6 +9,7 @@ import {
   sitePatch,
   sites,
   sitesWritable,
+  startedUnder,
 } from "./browser-model"
 
 describe("browser permission rules", () => {
@@ -114,5 +115,23 @@ describe("browser permission rules", () => {
       browser_interact: { "*": "ask", "https://a.example": "deny" },
     }
     expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", "https://a.example": "deny" })
+  })
+})
+
+describe("a dev server started from the Browser pane", () => {
+  const terminals = new Map([["/work/copy\ndev", "pty_copy"]])
+  const terminal = (key: string) => terminals.get(key)
+
+  test("is found for a task that runs in its own workspace", () => {
+    expect(startedUnder(["/work/copy", "/repo"], "dev", terminal)).toEqual({
+      directory: "/work/copy",
+      key: "/work/copy\ndev",
+      terminal: "pty_copy",
+    })
+  })
+
+  test("is none when nothing was started under either folder", () => {
+    expect(startedUnder([undefined, "/repo"], "dev", terminal)).toBeUndefined()
+    expect(startedUnder(["/work/copy", "/repo"], "start", terminal)).toBeUndefined()
   })
 })

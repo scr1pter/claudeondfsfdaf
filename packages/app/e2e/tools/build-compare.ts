@@ -30,8 +30,14 @@ const pages = [
   .map((file) => `[data-settings-page="${file.replace(".page.tsx", "")}"]`)
   .join()
 
-/** `path` is where it starts (the session without one); `shown` must be on screen before the comparison. */
-const surfaces: Record<string, { path?: string; open: (page: Page) => Promise<unknown>; shown: string }> = {
+/**
+ * `path` is where it starts (the session without one); `shown` must be on screen before the comparison and after it.
+ * `hold` keeps the pointer on it: a toast goes away by itself, but not from under the pointer.
+ */
+const surfaces: Record<
+  string,
+  { path?: string; open: (page: Page) => Promise<unknown>; shown: string; hold?: boolean }
+> = {
   sidebar: { open: async () => {}, shown: "[data-vxs-sidebar]" },
   "account popover": {
     open: (page) => page.locator("[data-vector-account-chip]").click(),
@@ -56,7 +62,7 @@ const surfaces: Record<string, { path?: string; open: (page: Page) => Promise<un
     shown: '[role="dialog"]',
   },
   "send feedback": { open: (page) => help(page, "Send feedback"), shown: '[role="dialog"]' },
-  toast: { path: "/place/settings", open: launch, shown: '[data-vxs="toast-region"] [role="status"]' },
+  toast: { path: "/place/settings", open: launch, shown: '[data-vxs="toast-region"] [role="status"]', hold: true },
   launcher: { open: launch, shown: "[data-vector-agent-launcher-overlay]" },
   settings: { path: "/place/settings", open: async () => {}, shown: '[data-place="settings"], [data-vxs-settings]' },
 }
@@ -118,7 +124,9 @@ async function shoot(page: Page, url: string, surface: (typeof surfaces)[string]
     content: `aside[aria-label="Development performance diagnostics"], [data-settings-page]:not(${pages}), [data-vxs-settings="nav"] [role="group"]:not(:has(${pages})) { display: none !important }`,
   })
   await surface.open(page)
-  await page.locator(surface.shown).first().waitFor()
+  const shown = page.locator(surface.shown).first()
+  await shown.waitFor()
+  if (surface.hold) await shown.hover()
   // Two readings alike: everything has arrived and come to rest.
   const settle = async (last: string, left: number): Promise<ReturnType<typeof read>> => {
     await page.waitForTimeout(400)
@@ -127,7 +135,9 @@ async function shoot(page: Page, url: string, surface: (typeof surfaces)[string]
     if (text === last || left === 0) return next
     return settle(text, left - 1)
   }
-  return settle("", 15)
+  const elements = await settle("", 15)
+  if (!(await shown.isVisible())) throw new Error("it went away before it was read")
+  return elements
 }
 
 /** Only its size or place differs: something else on the page moved it. */

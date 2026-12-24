@@ -2,14 +2,18 @@
 // sidebar strip, the rail's Live button and the header's Live pill. Sessions come from the selected server's stores; a
 // unit with another kind of live work (a Vectorscope review, a cloud session) adds it with provideLiveSource(); an item
 // that stands for a session of the tree names it (`session`), so the sidebar draws that session once.
+import type { Session } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { usePermission } from "@/context/permission"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { roots } from "@/pages/layout/helpers"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
-import { legacySessionHref } from "@/utils/session-route"
-import { orderLive, summarizeLive, type LiveSource } from "./live-order"
+import { isInternalSession } from "@/utils/internal-sessions"
+import { sessionHref } from "@/utils/session-route"
+import { orderLive, summarizeLive, type LiveSource, type LiveState } from "./live-order"
 import { signatureSample } from "./sample"
 
 export { LIVE_VISIBLE, compactAge, orderLive, summarizeLive } from "./live-order"
@@ -27,6 +31,7 @@ export function useLiveItems() {
   const layout = useLayout()
   const serverSync = useServerSync()
   const permission = usePermission()
+  const serverSDK = useServerSDK()
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
@@ -48,32 +53,72 @@ export function useLiveItems() {
       })
   })
 
+  const source = (input: { session: Session; state: LiveState }): LiveSource => ({
+    key: input.session.id,
+    title: input.session.title,
+    state: input.state,
+    created: input.session.time.created,
+    updated: input.session.time.updated ?? input.session.time.created,
+    // The header of another server's session lists that server's.
+    href: sessionHref(ServerConnection.key(serverSDK().server), input.session.id),
+    session: input.session.id,
+  })
   const sessions = createMemo(() => {
     const sync = serverSync()
     return layout.projects.list().flatMap((project) =>
       [project.worktree, ...(project.sandboxes ?? [])].flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
         // The directory asked for, not the one the store reports: the list is right before the store has its path.
-        return roots({ session: store.session, path: { ...store.path, directory } }).flatMap((session): LiveSource[] => {
-          const asks =
-            sessionPermissionRequest(store.session, sync.session.data.permission, session.id, (item) => {
-              return !permission.autoResponds(item, directory)
-            }) ?? sessionQuestionRequest(store.session, sync.session.data.question, session.id)
-          if (!asks && !sync.session.data.session_working(session.id)) return []
-          return [
-            {
-              key: session.id,
-              title: session.title,
-              state: asks ? "needs" : "running",
-              created: session.time.created,
-              updated: session.time.updated ?? session.time.created,
-              href: legacySessionHref(session.directory, session.id),
-              session: session.id,
-            },
-          ]
-        })
+        return roots({ session: store.session, path: { ...store.path, directory } }).flatMap(
+          (session): LiveSource[] => {
+            const asks =
+              sessionPermissionRequest(store.session, sync.session.data.permission, session.id, (item) => {
+                return !permission.autoResponds(item, directory)
+              }) ?? sessionQuestionRequest(store.session, sync.session.data.question, session.id)
+            if (!asks && !sync.session.data.session_working(session.id)) return []
+            return [source({ session, state: asks ? "needs" : "running" })]
+          },
+        )
       }),
     )
+  })
+  // The root sessions that work or wait and are in no list: an archived one, or one so old that the list let it go.
+  const unlisted = createMemo(() => {
+    const sync = serverSync()
+    const data = sync.session.data
+    const directories = layout.projects.list().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
+    const listed = new Set(
+      directories.flatMap((directory) => {
+        const [store] = sync.child(directory, { bootstrap: false })
+        return roots({ session: store.session, path: { ...store.path, directory } }).map((session) => session.id)
+      }),
+    )
+    const rootOf = (id: string, below: readonly string[] = []): Session | undefined => {
+      const session = data.info[id]
+      if (!session || isInternalSession(session) || below.includes(id)) return
+      return session.parentID ? rootOf(session.parentID, [...below, id]) : session
+    }
+    const asks = [
+      ...Object.entries(data.permission).filter(([id, items]) =>
+        items?.some((item) => !permission.autoResponds(item, data.info[id]?.directory)),
+      ),
+      ...Object.entries(data.question).filter(([, items]) => items?.length),
+    ].flatMap(([id]) => rootOf(id) ?? [])
+    // As with the listed ones, a session whose helper asks needs you, and one works when its own agent does.
+    const works = Object.keys(data.session_status).flatMap((id) => {
+      const session = data.session_working(id) ? data.info[id] : undefined
+      return session && !session.parentID && !isInternalSession(session) ? [session] : []
+    })
+    const needs = new Set(asks.map((session) => session.id))
+    return [...new Map([...asks, ...works].map((session) => [session.id, session])).values()]
+      .filter((session) => directories.includes(session.directory) && !listed.has(session.id))
+      .map((session) => ({ session, state: needs.has(session.id) ? ("needs" as const) : ("running" as const) }))
+  })
+  // A window that opened after it was archived knows that it works, not what it is.
+  createEffect(() => {
+    const sync = serverSync()
+    const data = sync.session.data
+    sync.lookUp(Object.keys(data.session_status).filter((id) => data.session_working(id) && !data.info[id]))
   })
   const sample = (signatureSample().live ?? []).map(
     (item, index): LiveSource => ({
@@ -86,9 +131,17 @@ export function useLiveItems() {
       updated: Date.now() - item.ago * 60_000,
     }),
   )
-  const items = createMemo(() => orderLive([...sessions(), ...extra().flatMap((read) => read()), ...sample], now()))
+  const items = createMemo(() =>
+    orderLive([...sessions(), ...unlisted().map(source), ...extra().flatMap((read) => read()), ...sample], now()),
+  )
   const summary = createMemo(() => summarizeLive(items()))
   /** False while no repository is open: the strip is not drawn at all. */
   const show = createMemo(() => layout.projects.list().length > 0)
-  return { items, summary, show }
+  return {
+    items,
+    summary,
+    show,
+    /** Sessions among the items that the app's lists do not have, archived ones above all: the tree adds their rows. */
+    unlisted: () => unlisted().map((item) => item.session),
+  }
 }
