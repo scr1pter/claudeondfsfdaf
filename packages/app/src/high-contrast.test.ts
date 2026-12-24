@@ -490,9 +490,18 @@ describe("High contrast mode in the Signature shell", () => {
 
   test("without it, the count beside a pane in the Panels menu reads on a row under the pointer", async () => {
     const css = await Bun.file(path.join(SOURCE, "signature/session/panel-host.css")).text()
-    const token = /\[data-vxs-panels-menu\][^{}]*\[data-slot="count"\]\s*\{\s*color:\s*var\((--[\w-]+)\)/.exec(css)?.[1]
-    const row = hex(over(read("--vxs-row-hover"), read("--vxs-menu")))
-    expect(contrast(read(token ?? ""), row)).toBeGreaterThanOrEqual(4.5)
+    const rules = [...css.matchAll(/\[data-vxs-panels-menu\]([^{}]*)\[data-slot="count"\]\s*\{([^}]*)\}/g)]
+    const value = (name: string, lit = false) =>
+      rules
+        .filter((rule) => rule[1].includes("[data-highlighted]") === lit)
+        .map((rule) => new RegExp(`(?:^|;)\\s*${name}:\\s*([^;]+);`).exec(rule[2])?.[1])
+        .find((item) => item) ?? ""
+    const color = (lit: boolean) => read(/^var\((--[\w-]+)\)$/.exec(value("color", lit))?.[1] ?? "")
+    const menu = read("--vxs-menu")
+    // The number stands on a pill of its own, which lies over the row's light.
+    const pill = (row: string) => hex(over(value("background"), row))
+    expect(contrast(color(false), pill(menu))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(color(true), pill(hex(over(read("--vxs-row-hover"), menu))))).toBeGreaterThanOrEqual(4.5)
   })
 
   test("turned off, it leaves the boards' colours as they are", () => {
