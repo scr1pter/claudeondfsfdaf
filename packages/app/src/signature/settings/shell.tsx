@@ -10,6 +10,7 @@ import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
 import { provideCoverLeave } from "../frame/window-cover"
 import { createLeave } from "../places/leave"
+import { PartBoundary } from "../places/part-boundary"
 import { settingsPages } from "../registry/load.glob"
 import { placeHref } from "../registry/places"
 import { visibleSettingsPages } from "../registry/settings-pages"
@@ -129,10 +130,10 @@ export function SettingsShell(props: { rest: string }) {
       data-closing={closing() ? "" : undefined}
       aria-label={ctx.t("vxs.settings.title")}
     >
+      {/* The window is dragged by its first 44 px. It comes first: the controls after it opt out. */}
+      <div data-vxs-settings="drag" aria-hidden="true" />
       <SettingsNav page={page()} onPick={pick} onBack={close} />
       <div data-vxs-settings="body">
-        {/* The window is dragged by its first 44 px. Before the page, whose controls opt out. */}
-        <div data-vxs-settings="drag" aria-hidden="true" />
         <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={setContent}>
           {/* A page nobody has built yet shows its title (development builds only: elsewhere its row opens today's dialog). */}
           <Show
@@ -141,11 +142,13 @@ export function SettingsShell(props: { rest: string }) {
             fallback={<Show when={row()}>{(entry) => <SettingsPage title={ctx.t(entry().label)} />}</Show>}
           >
             {(def) => (
-              <Suspense>
-                <SettingsServerGate page={def.id}>
-                  <Dynamic component={def.component} />
-                </SettingsServerGate>
-              </Suspense>
+              <PartBoundary kind="page">
+                <Suspense>
+                  <SettingsServerGate page={def.id}>
+                    <Dynamic component={def.component} />
+                  </SettingsServerGate>
+                </Suspense>
+              </PartBoundary>
             )}
           </Show>
         </div>

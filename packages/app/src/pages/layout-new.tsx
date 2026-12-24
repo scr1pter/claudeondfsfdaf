@@ -1071,7 +1071,9 @@ export default function NewLayout(props: ParentProps) {
           : "Show Vector sidebar",
       category: "Vector",
       disabled: signature() && windowCovered(),
-      onSelect: () => (signature() ? shellSidebar.toggle() : setNavigationVisible((visible) => !visible)),
+      // The app menu asks here even while it is disabled.
+      onSelect: () =>
+        signature() ? !windowCovered() && shellSidebar.toggle() : setNavigationVisible((visible) => !visible),
     },
     // The Signature frame registers its own copy while it is on (signature/commands/frame.command.ts).
     ...(!signature() && import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
@@ -4260,6 +4262,8 @@ export default function NewLayout(props: ParentProps) {
 
   const replayTour = () => {
     surfaces.gettingStarted.hide()
+    // The tour shows the sidebar, the header and the message box, which Settings has off the screen.
+    leaveCover()
     openDoor("walkthrough", { source: "replay" }, () => {
       setTourStep(0)
       navigate("/")

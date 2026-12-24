@@ -51,6 +51,7 @@ beforeAll(async () => {
   mock.module("@vectordevai/ui/signature/icon", () => ({ VxsIcon: () => null }))
   mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
   mock.module("../frame/stores", () => ({ useShellSidebar: () => ({ mode: () => "expanded" }) }))
+  mock.module("./part-boundary", () => ({ PartBoundary: (props: { children: unknown }) => props.children }))
   mock.module("../header/live-popover", () => ({ LivePill: () => null }))
   mock.module("../frame/frame-context", () => ({ useFrameContext: () => frame }))
   mock.module("../registry/load.glob", () => ({

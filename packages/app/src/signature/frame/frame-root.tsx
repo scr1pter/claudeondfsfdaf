@@ -21,7 +21,7 @@ import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
-import { coverColumn, setWindowCovered, windowCovered } from "./window-cover"
+import { coverColumn, followQuestion, setWindowCovered, windowCovered } from "./window-cover"
 import { useWindowMaterialAttribute } from "./window-material"
 
 /** Registers every command file once, and lets `override` keybinds beat legacy ones (B12). */
@@ -144,6 +144,10 @@ function useWindowCover() {
     setWindowCovered(cover === "window")
     if (cover) return void document.documentElement.setAttribute("data-vxs-cover", cover)
     document.documentElement.removeAttribute("data-vxs-cover")
+  })
+  createEffect(() => {
+    const shell = windowCovered() && document.querySelector("[data-vxs-shell]")
+    if (shell) onCleanup(followQuestion(shell))
   })
   onCleanup(() => {
     setWindowCovered(false)

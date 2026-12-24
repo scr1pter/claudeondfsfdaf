@@ -7,11 +7,13 @@ import { createEffect, createSignal, on, onCleanup } from "solid-js"
 import type { FrameContext } from "../registry/context"
 import { parsePlacePath } from "../registry/places"
 import { canBack, historyBack } from "../sidebar/top/history"
+import { coverOpener } from "../frame/window-cover"
 import { returnFocus } from "./return-focus"
 
 /** Call it as the place opens: what has the focus then gets it back in the end. */
 export function createLeave(ctx: Pick<FrameContext, "navigate" | "trigger">, id: string) {
-  const opener = document.activeElement
+  // A place that covers the window may be drawn after the sidebar's gear has gone and dropped the focus.
+  const opener = document.activeElement === document.body ? (coverOpener() ?? document.body) : document.activeElement
   const location = useLocation()
   const routing = useIsRouting()
   const [leaving, setLeaving] = createSignal(false)

@@ -108,6 +108,8 @@ export default [
       // has none of them. Settings, which takes the whole window, has the pill in its own first row.
       if (ctx.sidebar.mode() === "hidden" && !windowCovered() && !document.querySelector("[data-vxs-header]"))
         ctx.sidebar.setMode("expanded")
+      // Nothing is live, so there is no pill: the hidden sidebar must not open its own.
+      if (windowCovered() && !document.querySelector('[data-vxs-part="live-pill"]')) return
       ctx.requestLive()
     },
   }),

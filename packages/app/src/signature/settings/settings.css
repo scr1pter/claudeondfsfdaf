@@ -31,6 +31,8 @@ html[data-shell="signature"] [data-vxs-settings="body"] {
   min-width: 0;
   min-height: 0;
   display: flex;
+  box-sizing: border-box;
+  padding-top: var(--vxs-cover-top, 0px);
   background: var(--vxs-main);
 }
 
@@ -40,6 +42,11 @@ html[data-shell="signature"] [data-vxs-settings="drag"] {
   height: 44px;
   pointer-events: none;
   app-region: drag;
+}
+
+/* A question over the page has its buttons in those 44 px (frame/window-cover.css); the navigation's row still drags. */
+html[data-shell="signature"] [data-vxs-shell]:has(> [data-component="prompt-trust-banner"]) [data-vxs-settings="drag"] {
+  display: none;
 }
 
 html[data-shell="signature"]

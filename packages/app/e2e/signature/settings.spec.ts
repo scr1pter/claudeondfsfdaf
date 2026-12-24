@@ -116,6 +116,28 @@ test("Escape clears a search first, then closes; Close goes back past every Sett
   await expect(page).toHaveURL(session)
 })
 
+test("Escape on a row clears the search before it leaves Settings, in a wide and a narrow window", async ({ page }) => {
+  await open(page)
+  await search(page).fill("short")
+  await row(page, "Keyboard shortcuts").focus()
+  await page.keyboard.press("Escape")
+  await expect(search(page)).toHaveValue("")
+  await expect(search(page)).toBeFocused()
+  await expect(root(page)).toBeVisible()
+
+  // The navigation stays open over the page while it has the keyboard.
+  await page.setViewportSize({ width: 700, height: 860 })
+  await search(page).fill("short")
+  await row(page, "Keyboard shortcuts").focus()
+  await page.keyboard.press("Escape")
+  await expect(search(page)).toHaveValue("")
+  await expect(search(page)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect.poll(() => width(page)).toBe(52)
+  await expect(nav(page).getByRole("button", { name: "Search settings" })).toBeFocused()
+  await expect(root(page)).toBeVisible()
+})
+
 test("narrow windows: the navigation gives way to 224 px, then to an icon rail", async ({ page }) => {
   await open(page)
   expect(await width(page)).toBe(383)

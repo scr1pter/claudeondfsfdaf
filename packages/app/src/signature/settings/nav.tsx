@@ -1,7 +1,7 @@
 // The Settings navigation, in the sidebar's place (Settings-General 378-431, shell=takeover): Back, whose Settings these
 // are, search, the grouped rows, and the foot with the version. In a narrow window it is an icon rail, whose Search
-// opens the whole navigation over the page. Its rows come from search-index.tsx and the page registry; which of them this account and this
-// computer have is in facts.ts.
+// opens the whole navigation over the page. Its rows come from search-index.tsx and the page registry; which of them
+// this account and this computer have is in facts.ts.
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
@@ -48,8 +48,9 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
   const rows = createMemo(() => shownSettingsRows(ctx))
   const groups = createMemo(() => filterSettingsRows(rows(), pages(), query(), ctx.t))
   const clear = () => {
-    setQuery("")
+    // The field first: the full list moves the rows, and one that loses the keyboard as it moves would fold a narrow nav.
     input?.focus()
+    setQuery("")
   }
 
   const pick = (id: string) => {
@@ -63,9 +64,16 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
     }
     props.onPick(id)
   }
-  // Escape in the open navigation of a narrow window folds it, before it leaves Settings.
+  // Escape clears the search first, from anywhere in the navigation. In a narrow window the next one folds the
+  // navigation, and only then one leaves Settings.
   const fold = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || !over()) return
+    if (event.key !== "Escape" || event.defaultPrevented) return
+    if (query()) {
+      event.preventDefault()
+      setHeld(true)
+      return clear()
+    }
+    if (!over()) return
     event.preventDefault()
     setHeld(false)
     opener?.focus()
@@ -75,6 +83,8 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
     <nav
       onKeyDown={fold}
       onFocusOut={(event) => {
+        // Another app in front is not another place here: the navigation stays as it was.
+        if (!document.hasFocus()) return
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHeld(false)
       }}
       ref={nav}
@@ -140,11 +150,6 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
           onFocus={() => setHeld(true)}
           onInput={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key === "Escape" && query()) {
-              // The first Escape clears the search, the next one closes Settings (shell.tsx).
-              event.preventDefault()
-              return setQuery("")
-            }
             const first = groups()[0]?.pages[0]
             if (event.key !== "Enter" || event.isComposing || !query().trim() || !first) return
             event.preventDefault()
