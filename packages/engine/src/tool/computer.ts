@@ -391,7 +391,10 @@ export const ComputerTool = Tool.define(
                   )
                   .pipe(Effect.orDie),
               )?.info
-              if (last?.role === "assistant")
+              // The Stop itself is remembered too: a message sent while Vector still worked is newer than the answer it
+              // cut off, and between two answers there is none to mark.
+              const halted = yield* computer.haltedAt(ctx.sessionID)
+              if (last?.role === "assistant" || (halted !== undefined && !(last && last.time.created > halted)))
                 return yield* new Refusal({
                   code: "stopped",
                   message: `The user stopped this conversation. ${Hands.NAME} waits until they write here again.`,
