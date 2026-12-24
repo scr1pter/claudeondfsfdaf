@@ -5,6 +5,7 @@ import type { InstanceContext } from "@/project/instance-context"
 import { InstanceStore } from "@/project/instance-store"
 import { SessionStatus } from "@/session/status"
 import { Clock, Effect, Option, RcMap } from "effect"
+import { PtyHold } from "@vectordevai/core/pty/hold"
 import { LocationServiceMap } from "@vectordevai/core/location-service-map"
 import { Event } from "./event"
 
@@ -22,6 +23,8 @@ export const disposeAllInstancesAndEmitGlobalDisposed = Effect.fn("Server.dispos
   function* (options?: { swallowErrors?: boolean }) {
     const store = yield* InstanceStore.Service
     yield* Effect.gen(function* () {
+      // A running terminal (a dev server) outlives the reload, so it must stay listed and stoppable after it.
+      PtyHold.carryAll()
       const locations = yield* Effect.serviceOption(LocationServiceMap.Service)
       if (Option.isSome(locations)) {
         const keys = yield* RcMap.keys(locations.value.rcMap)
