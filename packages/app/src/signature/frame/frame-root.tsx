@@ -4,13 +4,14 @@
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
-import { createEffect, createMemo, on, onCleanup } from "solid-js"
+import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { SignatureSidebar } from "../sidebar/sidebar"
+import { HiddenNavOrder } from "../sidebar/tree/nav"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
@@ -107,6 +108,9 @@ export function SignatureFrame() {
     <>
       <SignatureSidebar />
       {surface() ? null : <HiddenSidebarChrome />}
+      <Show when={!surface() && sidebar.mode() !== "expanded"}>
+        <HiddenNavOrder />
+      </Show>
       <SignatureOverlays />
       <SignatureFeeds />
       {surface() ? null : <SessionTabs />}
