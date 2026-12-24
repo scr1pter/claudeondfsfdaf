@@ -123,7 +123,8 @@ function engine(
   const shells: { command: string; messageID?: string }[] = []
   const received = new Set<string>()
   const known = options.commands ?? []
-  const state = { hang: false }
+  // `mode`: what the engine answers when it is told the conversation's mode, and how often it was told.
+  const state = { hang: false, mode: true, told: 0 }
   const take = async (messageID: string | undefined) => {
     if (messageID) received.add(messageID)
     if (state.hang) await new Promise(() => {})
@@ -191,6 +192,11 @@ function engine(
       serverSync: serverSync as unknown as SendInput["serverSync"],
       item,
       messageID,
+      t: (key) => key,
+      settle: async () => {
+        state.told++
+        return state.mode
+      },
     })
   return { client, prompts, commands, shells, received, known, state, statuses, writes, send, sendQueued }
 }
@@ -471,6 +477,37 @@ describe("follow-up drainer", () => {
     fake.statuses[SESSION] = "idle"
     expect(await drain.send(SESSION, "item_1")).toBe(false)
     expect(fake.writes).toEqual(["busy", "idle"])
+    drain.dispose()
+  })
+
+  test("a queued message goes out only once the engine has the mode the message box shows; until then it is kept", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const failures: unknown[] = []
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        send: (item, id) => fake.sendQueued(item, id),
+        failed: (_item, error) => failures.push(error),
+      }),
+    })
+    await add(store, queue.queuedItem(draft("run the migration"), "item_1"))
+    fake.state.mode = false
+    expect(await drain.attempt(SESSION)).toBe("failed")
+    expect(fake.state.told).toBe(1)
+    expect(fake.prompts).toEqual([])
+    expect(fake.writes).toEqual([])
+    expect(failures).toEqual([new Error("toast.permissions.mode.failed.title")])
+    expect((await store.read(SERVER, SESSION))?.failed).toBe("item_1")
+    // It waits for the person, and does not ask the engine again by itself.
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(fake.state.told).toBe(1)
+
+    fake.state.mode = true
+    expect(await drain.send(SESSION, "item_1")).toBe(true)
+    expect(fake.state.told).toBe(2)
+    expect(fake.prompts).toHaveLength(1)
     drain.dispose()
   })
 
