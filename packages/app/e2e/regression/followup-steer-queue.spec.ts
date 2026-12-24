@@ -271,6 +271,41 @@ for (const how of ["the message's button", "/undo"])
     await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
   })
 
+test("a message that joins or leaves the queue leaves the keyboard where it is in the others", async ({ page }) => {
+  const { app } = await busySession(page, { followup: "queue" })
+  for (const text of ["First, the parser", "Then the tests"]) {
+    await type(page, text)
+    await page.keyboard.press("Enter")
+    await expect(row(page).filter({ hasText: text })).toHaveCount(1)
+  }
+  const remove = (text: string) => row(page).filter({ hasText: text }).getByRole("button").last()
+  await remove("Then the tests").focus()
+  // The other row goes without the keyboard: its button is pressed by script, so the focus stays where the person is.
+  await remove("First, the parser").evaluate((button: HTMLElement) => button.click())
+  await expect(row(page)).toHaveCount(1)
+  await expect(remove("Then the tests")).toBeFocused()
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("a queued message that goes out by itself hands the keyboard on its row to the message box", async ({
+    page,
+  }) => {
+    const { app, idle } = await busySession(page, { followup: "queue" })
+    await type(page, "Then the tests")
+    await page.keyboard.press("Enter")
+    await expect(row(page)).toHaveCount(1)
+    await row(page).getByRole("button").last().focus()
+    await expect(row(page).getByRole("button").last()).toBeFocused()
+    await idle()
+    await expect(followups(page)).toHaveCount(0)
+    expect(posts(app.capture.session, prompt)).toHaveLength(1)
+    await expect(composer(page)).toBeFocused()
+  })
+})
+
 test("a failed drain says so and offers Open session", async ({ page }) => {
   const { idle } = await busySession(page, { followup: "queue" })
   const sent: unknown[] = []
