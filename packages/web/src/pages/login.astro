@@ -1,60 +1,26 @@
 ---
 import { AuthPage } from "../components/marketing/account/AuthPage"
-import BoardDemo from "../components/marketing/BoardDemo.astro"
+import Backdrop from "../components/marketing/Backdrop.astro"
 import MarketingLayout from "../components/marketing/MarketingLayout.astro"
-import picture from "../assets/boards/Chat-session.webp?url"
-import pictureLarge from "../assets/boards/Chat-session@2x.webp?url"
-import vectorMark from "../assets/vector-mark.webp"
 import { wordmarkCells, wordmarkWidth } from "../lib/wordmark"
 import "../components/marketing/account/account.css"
 
 export const prerender = true
-
-// The width account.css and BoardDemo.astro give the whole window. A phone shows 470 of its 1520 pixels.
-const sizes = "(max-width: 568px) 323vw, (max-width: 1262px) 1094px, min(calc(98vw - 157px), 2136px)"
 ---
 
 <MarketingLayout title="Sign in to Vector" description="Sign in or create a free Vector account to download the desktop app and use the CLI." noindex>
-  {/* Beside the form the picture is the first thing seen, so it is asked for early. Below the form it can wait. */}
-  <link
-    rel="preload"
-    as="image"
-    type="image/webp"
-    media="(min-width: 960px)"
-    imagesrcset={`${picture} 1520w, ${pictureLarge} 3040w`}
-    imagesizes={sizes}
-    fetchpriority="high"
-  />
   <div class="signin">
-    <header class="signin-top">
-      <a class="signin-logo" href="/" aria-label="Vector home">
-        <img src={vectorMark.src} alt="" width="26" height="26" />
-        <svg viewBox={`0 0 ${wordmarkWidth} 7`} fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
-          {wordmarkCells.map((cell) => <rect x={cell.x} y={cell.y} width="1" height="1" />)}
-        </svg>
-      </a>
-    </header>
+    <Backdrop />
+    {/* The falling characters spell the name here. The drawn one shows where they cannot. */}
+    <a class="signin-mark" data-mark href="/" aria-label="Vector home">
+      <svg viewBox={`0 0 ${wordmarkWidth} 7`} fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
+        {wordmarkCells.map((cell) => <rect x={cell.x} y={cell.y} width="1" height="1" />)}
+      </svg>
+    </a>
     <main class="signin-panel">
       <AuthPage client:only="react">
         <div slot="fallback" class="signin-form signin-loading" role="status">Loading sign-in…</div>
       </AuthPage>
     </main>
-    <div class="signin-art">
-      {/* account.css shows the line for what the form is doing. */}
-      <p class="signin-line">
-        <span>Welcome back.</span>
-        <span>Meet Vector.</span>
-      </p>
-      {/* No story: nothing moves beside a form someone is filling in. The app is still theirs to click. */}
-      <BoardDemo
-        class="signin-demo"
-        board="Chat"
-        state="session"
-        label="A change Vector made and reviewed"
-        focus={{ x: 576, y: 44, width: 470, height: 856 }}
-        sizes={sizes}
-        main
-      />
-    </div>
   </div>
 </MarketingLayout>

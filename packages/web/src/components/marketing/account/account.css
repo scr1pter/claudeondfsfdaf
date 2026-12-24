@@ -333,120 +333,67 @@
 }
 
 /* ---- sign-in page (/login) ------------------------------------------------ */
-/* The app on the left, the form on the right, on two shared rows: the line and the form's heading stand on one baseline,
-   and the window and the form's first control start at one height, --top. The logo, the line and the app's own chat
-   share a left edge. The window runs off the screen to the left and at the bottom. */
+/* The name, spelled by the falling characters behind the page, and the form on a card under it. */
 
 .signin {
-  --edge: 48px;
-  --art: min(60vw, 1400px, 100vw - 424px);
-  /* The window is drawn on 1520 x 900, with its chat from 592 to 1312: this is its whole width on the page. */
-  --wide: clamp(1094px, (var(--art) - 2 * var(--edge)) * 1.638, 2136px);
-  /* The screen cuts the window above its message box, so spare height goes above the window. */
-  --top: max(196px, 100svh - var(--wide) * 0.5211);
   position: relative;
   min-height: 100vh;
   min-height: 100svh;
-  display: grid;
-  grid-template-columns: var(--art) minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(32px, 6svh, 56px);
+  padding: 40px 16px;
   color: #f5f2f8;
   color-scheme: dark;
-  background: var(--page);
+  isolation: isolate;
+  background:
+    radial-gradient(52rem 34rem at 50% 42%, rgba(152, 146, 184, 0.12), transparent 74%),
+    var(--page);
   font-family: var(--font-landing);
 }
 
-.signin-top {
-  position: absolute;
-  top: 40px;
-  left: var(--edge);
-  z-index: 2;
+/* Eighteen pixels to a square of the letters, or eight on a phone, which is two characters across or one. */
+.signin-mark {
+  width: 320px;
+  color: #cbbcf5;
+  border-radius: 8px;
 }
 
-.signin-logo {
-  min-height: 44px;
-  margin: -9px 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  color: #f5f2f8;
-  border-radius: 10px;
-  text-decoration: none;
-}
-
-.signin-logo img {
+.signin-mark svg {
   display: block;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 100%;
+  height: auto;
 }
 
-.signin-logo svg {
-  display: block;
-  width: 80px;
-  height: 14px;
+[data-raining] .signin-mark svg {
+  opacity: 0;
 }
 
-.signin-art {
-  position: sticky;
-  top: 0;
-  grid-area: 1 / 1;
-  min-width: 0;
-  height: 100vh;
-  height: 100svh;
-  padding-top: var(--top);
-  overflow: clip;
+@media (min-width: 800px) {
+  .signin-mark {
+    width: 720px;
+  }
 }
 
-.signin-line {
-  position: absolute;
-  left: var(--edge);
-  bottom: calc(100% - var(--top) + 30px);
-  margin: 0;
-  color: #f5f2f8;
-  font-size: 44px;
-  font-weight: 600;
-  line-height: 48px;
-  letter-spacing: -0.022em;
-}
-
-.signin:not(:has([data-mode="register"])) .signin-line span + span,
-.signin:has([data-mode="register"]) .signin-line span:first-child {
-  display: none;
-}
-
-/* The demo leaves the window's sidebar out, so it is 1137 of the window's 1520 wide, and its chat starts 209 in. */
-.signin-art .signin-demo {
-  width: calc(var(--wide) * 0.74803);
-  margin-left: calc(var(--edge) - var(--wide) * 0.1375);
-}
-
-/* The window's own edge is enough on this ground. */
-.signin-art .signin-demo .frame {
-  box-shadow: none;
-}
-
+/* The card is the one the page's bottom bar has. */
 .signin-panel {
-  grid-area: 1 / 2;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 0 32px 48px;
+  width: min(440px, 100%);
+  padding: 36px;
+  background: rgb(19 17 25);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 24px;
+  box-shadow: 0 32px 96px rgba(3, 2, 10, 0.6);
 }
 
 .signin-form {
-  width: min(384px, 100%);
   display: flex;
   flex-direction: column;
 }
 
-/* It ends where the form's first control starts, and a longer heading grows upwards. */
 .signin-head {
-  min-height: var(--top);
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  padding: 88px 0 30px;
+  margin-bottom: 24px;
 }
 
 .signin-form h1 {
@@ -468,7 +415,7 @@
 
 /* Only a slow start gets to show this. */
 .signin-loading {
-  padding-top: calc(var(--top) - 64px);
+  min-height: 392px;
   color: rgba(245, 242, 248, 0.64);
   font-size: 15px;
   line-height: 34px;
@@ -764,47 +711,10 @@
   text-decoration-color: currentColor;
 }
 
-/* Here the window is wider than its column, so the screen's middle cuts it too. */
-@media (max-width: 1262px) {
-  .signin {
-    --edge: 40px;
-  }
-}
-
-/* No room side by side: the form comes first, and the app starts below it on the form's left edge and runs off the
-   screen to the right and at the bottom. */
-@media (max-width: 959px), (max-aspect-ratio: 1/1) {
-  .signin {
-    --edge: 24px;
-    --top: clamp(172px, 24svh, 260px);
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(420px, 1fr);
-  }
-
-  .signin-top {
-    top: 24px;
-  }
-
+@media (max-width: 640px) {
   .signin-panel {
-    grid-area: 1 / 1;
-    padding: 0 24px 56px;
-  }
-
-  .signin-art {
-    position: relative;
-    grid-area: 2 / 1;
-    height: auto;
-    padding: 1px 0 0 var(--edge);
-  }
-
-  .signin-art .signin-demo {
-    position: absolute;
-    width: calc(100% - var(--edge) + 16px);
-    margin: 0;
-  }
-
-  .signin-line {
-    display: none;
+    padding: 28px 20px;
+    border-radius: 20px;
   }
 
   /* 16px keeps iOS from zooming into the field. */

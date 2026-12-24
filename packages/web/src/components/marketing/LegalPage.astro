@@ -32,11 +32,11 @@ const { title, description, eyebrow, updated = "August 4, 2026" } = Astro.props
 <style is:global>
   .legal-page { min-height: 100vh; background: rgba(8, 6, 13, .62); }
   .legal-page main { width: min(900px, calc(100% - 44px)); margin: 0 auto; padding: 86px 0 110px; }
-  .legal-page header { padding: 20px 0 56px; border-bottom: 1px solid var(--line); }
+  .legal-page main > header { padding: 20px 0 56px; border-bottom: 1px solid var(--line); }
   .legal-page .eyebrow { margin: 0 0 17px; color: var(--accent-strong); font-size: 11px; font-weight: 670; text-transform: uppercase; }
   .legal-page h1 { margin: 0; color: var(--ink); font-size: clamp(46px, 7vw, 72px); font-weight: 560; line-height: 1; }
-  .legal-page header > p:not(.eyebrow) { max-width: 680px; margin: 24px 0 0; color: var(--muted-strong); font-size: 15px; line-height: 1.7; }
-  .legal-page header > span { margin-top: 18px; display: block; color: var(--muted); font-size: 10px; }
+  .legal-page main > header > p:not(.eyebrow) { max-width: 680px; margin: 24px 0 0; color: var(--muted-strong); font-size: 15px; line-height: 1.7; }
+  .legal-page main > header > span { margin-top: 18px; display: block; color: var(--muted); font-size: 10px; }
   .legal-page article { padding: 56px 0; }
   .legal-page article section { padding: 0 0 38px; }
   .legal-page article #codium { scroll-margin-top: 100px; }

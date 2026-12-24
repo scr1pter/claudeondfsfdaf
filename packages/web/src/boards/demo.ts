@@ -34,6 +34,9 @@ class BoardDemo extends HTMLElement {
       { rootMargin: "700px 0px" },
     )
     this.#near.observe(this)
+    // Someone who goes through the page by keyboard can be here before the demo is.
+    view.tabIndex = 0
+    view.addEventListener("focus", () => this.#load().catch(() => {}), { once: true, signal: this.#ending.signal })
   }
 
   disconnectedCallback() {

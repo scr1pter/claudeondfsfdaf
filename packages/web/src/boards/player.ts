@@ -77,7 +77,6 @@ export function createPlayer(element: HTMLElement, config: DemoConfig, board: Bo
   resized.observe(stage)
   place()
   element.dataset.live = ""
-  view.tabIndex = 0
   view.setAttribute("aria-label", view.dataset.live!)
 
   function settle(scene: Scene) {
@@ -162,10 +161,13 @@ export function createPlayer(element: HTMLElement, config: DemoConfig, board: Bo
     pointer.style.translate = ""
     offer()
   }
-  /** The replay control is there once there is a story to bring back and nothing is being told. */
+  /**
+   * The replay control is there once there is a story to bring back and nothing is being told. While someone's keyboard
+   * is on it, it stays, because hiding it would lose their place in the page.
+   */
   const offer = () => {
     if (!replay) return
-    replay.hidden = telling || !beats.length || (!seen && !calm.matches)
+    replay.hidden = !beats.length || (telling ? document.activeElement !== replay : !seen && !calm.matches)
     part("replay-word")!.textContent = seen ? "Replay" : "Play"
   }
   /** A person is here: the story stops where it is, and the board is theirs. */
@@ -269,7 +271,12 @@ export function createPlayer(element: HTMLElement, config: DemoConfig, board: Bo
     view,
     "pointerdown",
     (event) => {
-      if (event.pointerType === "touch") return pause()
+      if (event.pointerType === "touch") {
+        // An iPhone zooms the page into a field with small text. A field that cannot be typed in leaves it alone.
+        const field = event.composedPath()[0]
+        if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.readOnly = true
+        return pause()
+      }
       take()
       hands(true)
     },
@@ -280,7 +287,8 @@ export function createPlayer(element: HTMLElement, config: DemoConfig, board: Bo
   let from = 0
   on(view, "touchstart", () => (from = view.scrollLeft), { passive: true })
   on(view, "pointercancel", () => window.setTimeout(() => (view.scrollLeft === from ? resume() : take()), 80))
-  on(view, "pointerleave", (event) => event.pointerType === "mouse" && !mounted.root.activeElement && hands(false))
+  const typing = () => mounted.root.activeElement?.matches("input, textarea")
+  on(view, "pointerleave", (event) => event.pointerType === "mouse" && !typing() && hands(false))
   on(view, "focusin", (event) => {
     take()
     if (event.target === host) enter()
@@ -310,7 +318,10 @@ export function createPlayer(element: HTMLElement, config: DemoConfig, board: Bo
   })
   on(view, "keyup", (event) => event.target !== view && event.stopPropagation())
   on(view, "keypress", (event) => event.target !== view && event.stopPropagation())
-  if (replay) on(replay, "click", play)
+  if (replay) {
+    on(replay, "click", play)
+    on(replay, "blur", () => queueMicrotask(offer))
+  }
   for (const tab of tabs)
     on(tab, "click", () => {
       take()

@@ -1,15 +1,15 @@
 ---
 // The home page. The app is the picture: seven of its screens play here, each one reason for the people it is made for.
 //
-// Everything sits on the app's own two columns. A window is 1520 wide and its sidebar takes 383 of that, so the words
-// stand where the sidebar would be, or over the window with their second line where its main part starts, and every
-// screen is drawn at the same size. The comparison near the end stands on the same columns.
+// The words stand right beside a window that is small enough for both to be seen at once. Behind it all the characters
+// fall, and each window throws its light toward the words next to it.
 import type { BoardName } from "../boards/load"
 import { preview, release121 } from "../data/vector-releases"
 import { wordmarkCells, wordmarkWidth } from "../lib/wordmark"
+import { ArrowRight } from "lucide-react"
+import Backdrop from "./marketing/Backdrop.astro"
 import BoardDemo from "./marketing/BoardDemo.astro"
 import MarketingNav from "./marketing/MarketingNav.astro"
-import Rain from "./marketing/Rain.astro"
 import SiteFooter from "./marketing/SiteFooter.astro"
 
 type Scene = {
@@ -19,7 +19,7 @@ type Scene = {
   /** A small line in the row below the window. */
   note?: string
   /** Where the words stand. */
-  words: "left" | "right" | "over"
+  words: "left" | "right"
   board: BoardName
   story: string
   label: string
@@ -29,7 +29,7 @@ const scenes: Scene[] = [
   {
     id: "plan",
     title: "You stay the engineer",
-    text: "Ask for a plan, and nothing changes until you say go.",
+    text: "Plan first. The edit tools stay locked until you say go.",
     words: "left",
     board: "Plan",
     story: "approve",
@@ -38,7 +38,7 @@ const scenes: Scene[] = [
   {
     id: "research",
     title: "Research while you run the company",
-    text: "Agents read the web and your documents, and every claim links to its source.",
+    text: "Agents read the web and your documents, then cite the exact quotes.",
     note: "Deep research is a preview.",
     words: "right",
     board: "Research",
@@ -47,8 +47,8 @@ const scenes: Scene[] = [
   },
   {
     id: "memory",
-    title: "It remembers your codebase",
-    text: "Vector Brain learns each repository and can search your documents by meaning, on your computer.",
+    title: "It remembers your decisions",
+    text: "Vector Brain keeps each repository’s lessons and can search documents by meaning, on your computer.",
     words: "left",
     board: "Brain",
     story: "remember",
@@ -58,7 +58,7 @@ const scenes: Scene[] = [
     id: "agents",
     title: "A team without the headcount",
     text: "Run agents side by side, each in its own copy of the repository.",
-    words: "over",
+    words: "right",
     board: "AgentDashboard",
     story: "agents",
     label: "Every agent on one board",
@@ -66,8 +66,8 @@ const scenes: Scene[] = [
   {
     id: "review",
     title: "Checked before you merge",
-    text: "Vectorscope reviews the code, and an LLM judge can check the work against your request.",
-    words: "right",
+    text: "Vectorscope can review code, and an LLM judge can check the work against your request.",
+    words: "left",
     board: "Vectorscope-Review",
     story: "review",
     label: "Vectorscope reviewing a pull request",
@@ -76,10 +76,10 @@ const scenes: Scene[] = [
     id: "why",
     title: "Your code stays yours. So does your money.",
     text: [
-      "With Vector Local, the model runs on your own computer and no AI company sees your prompts.",
+      "Run a model on your own computer with Vector Local, and no AI company sees your prompts.",
       "The app is free. Bring your own keys, and you pay your provider and nothing to Vector.",
     ],
-    words: "left",
+    words: "right",
     board: "Models",
     story: "private",
     label: "Choosing a model on this computer",
@@ -101,7 +101,7 @@ const compared: { what: string; cells: [string, string, string] }[] = [
   {
     what: "Local models",
     cells: [
-      "Vector Local, with a log of what was sent",
+      "Through Ollama, LM Studio, vLLM and others",
       "Through Ollama. Anthropic does not support it.",
       "Through Ollama or LM Studio",
     ],
@@ -110,8 +110,8 @@ const compared: { what: string; cells: [string, string, string] }[] = [
     what: "Zero data retention",
     cells: [
       release121.shipped
-        ? "A mode that allows only your computer and providers you confirmed keep nothing"
-        : "In the next version, a mode that allows only your computer and providers you confirmed keep nothing",
+        ? "Local models, or providers you confirmed keep nothing. Anthropic and OpenAI must approve you."
+        : "Next version: local models, or providers you confirmed keep nothing. Anthropic and OpenAI must approve you.",
       "Enterprise and API accounts Anthropic approves",
       "API accounts OpenAI approves",
     ],
@@ -120,8 +120,8 @@ const compared: { what: string; cells: [string, string, string] }[] = [
     what: "Price",
     cells: [
       "Free app. You pay your provider by use.",
-      "$20 a month, $17 billed yearly, or pay by use",
-      "Free to start, then from $8 a month",
+      "$20 a month with usage included, $17 billed yearly, or pay by use",
+      "Free to start, then from $8 a month, or pay by use",
     ],
   },
 ]
@@ -132,6 +132,7 @@ const sources: { maker: string; pages: [string, string][] }[] = [
       ["models", "https://code.claude.com/docs/en/llm-gateway"],
       ["Ollama", "https://docs.ollama.com/integrations/claude-code"],
       ["data retention", "https://code.claude.com/docs/en/zero-data-retention"],
+      ["API", "https://platform.claude.com/docs/en/manage-claude/api-and-data-retention"],
       ["price", "https://claude.com/pricing"],
     ],
   },
@@ -144,15 +145,27 @@ const sources: { maker: string; pages: [string, string][] }[] = [
     ],
   },
 ]
+
+// How the headline can end. Each one finishes the same sentence and is true of the app people download today.
+const endings = [
+  "has an agent of its own.",
+  "remembers what you decided.",
+  "can have a judge check its work.",
+  "can review code before you merge.",
+  "runs agents side by side.",
+  "works on your own keys.",
+  "works with a model on your computer.",
+  "hosts Claude Code and Codex too.",
+]
 ---
 
 <div class="home">
+  <Backdrop />
   <MarketingNav active="home" />
 
   <main>
     <section class="hero" aria-labelledby="hero-title">
       <div class="opening">
-        <Rain class="patch" />
         <svg
           class="wordmark"
           viewBox={`0 0 ${wordmarkWidth} 7`}
@@ -161,45 +174,52 @@ const sources: { maker: string; pages: [string, string][] }[] = [
           role="img"
           aria-label="Vector"
         >
-          {wordmarkCells.map((cell) => <rect x={cell.x} y={cell.y} width="1" height="1" />)}
+          {wordmarkCells.map((cell) => <rect x={cell.x} y={cell.y} width="0.92" height="0.92" />)}
         </svg>
-        <h1 id="hero-title">The devtool for solopreneurs and micro-startups</h1>
-        <p class="lead">Built for people who write code and work with agents. Not for vibe coding.</p>
-        <div class="start">
-          <a class="get" href="/login">Get Vector</a>
-          <p class="note">Free with a Vector account, on macOS, Windows and Linux.</p>
+        <div data-quiet>
+          <h1 id="hero-title">
+            The devtool for solopreneurs and micro-startups&nbsp;that{" "}
+            <span class="ending" data-endings={JSON.stringify(endings)} aria-hidden="true">{endings[0]}</span>
+            <span class="sr-only">{endings.map((ending) => ending.slice(0, -1)).join(", ")}.</span>
+          </h1>
+          <p class="lead">Built for people who write code and work with agents. Not for vibe coding.</p>
         </div>
+        <a class="get" href="/login">
+          Get Vector
+          <ArrowRight size={18} strokeWidth={2} aria-hidden="true" />
+        </a>
+        <p class="note" data-quiet>Free with a Vector account, on macOS, Windows and Linux.</p>
       </div>
       <BoardDemo board="Chat" story="prompt" label="From one sentence to a reviewed change" priority>
-        {preview && <p class="note">{preview}</p>}
+        {preview && <p class="note" data-quiet>{preview}</p>}
       </BoardDemo>
     </section>
 
     {
       scenes.map((scene) => (
         <section id={scene.id} class:list={["scene", scene.words]} aria-labelledby={`${scene.id}-title`}>
-          <div class="words">
+          <div class="words" data-quiet>
             <h2 id={`${scene.id}-title`}>{scene.title}</h2>
             {[scene.text].flat().map((text) => (
               <p>{text}</p>
             ))}
           </div>
-          <BoardDemo board={scene.board} story={scene.story} label={scene.label} main={scene.words !== "over"}>
-            {scene.note && <p class="note">{scene.note}</p>}
+          <BoardDemo board={scene.board} story={scene.story} label={scene.label} main>
+            {scene.note && <p class="note" data-quiet>{scene.note}</p>}
           </BoardDemo>
         </section>
       ))
     }
 
     <section class="compare" aria-labelledby="compare-title">
-      <div class="words">
+      <div class="words" data-quiet>
         <h2 id="compare-title">Why not just Claude Code or Codex?</h2>
         <p>
-          No Claude or ChatGPT plan you can buy by yourself comes with zero data retention. Both makers offer it only to
-          customers they approve.
+          No Claude or ChatGPT plan you can buy by yourself comes with zero data retention. A model on your own computer
+          needs nobody’s approval.
         </p>
       </div>
-      <table role="table">
+      <table role="table" data-quiet>
         <thead role="rowgroup">
           <tr role="row">
             <td role="cell"></td>
@@ -219,7 +239,7 @@ const sources: { maker: string; pages: [string, string][] }[] = [
           }
         </tbody>
       </table>
-      <p class="note sources">
+      <p class="note sources" data-quiet>
         Checked on {checked}.
         {
           sources.map((source) => (
@@ -234,33 +254,120 @@ const sources: { maker: string; pages: [string, string][] }[] = [
     </section>
 
     <section class="closing" aria-labelledby="closing-title">
-      <Rain class="patch" />
-      <h2 id="closing-title">The only engineering workspace you need</h2>
-      <p class="lead">Agents, editor, terminal, browser, code review and memory in one app.</p>
-      <a class="get" href="/login">Get Vector</a>
+      <div data-quiet>
+        <h2 id="closing-title">The only engineering workspace you need</h2>
+        <p class="lead">Agents, editor, terminal, browser, code review and memory in one app.</p>
+      </div>
     </section>
   </main>
 
   <SiteFooter />
 </div>
 
+<script>
+  // The end of the headline changes: the next one is typed out of a short run of loose characters. Its line, or two on a
+  // phone, is kept free, so nothing below moves. For people who asked for less motion the first one stays.
+  const LOOSE = "abcdefghijklmnopqrstuvwxyz<>{}/\\=+*"
+  const node = document.querySelector<HTMLElement>("[data-endings]")
+  if (node && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const endings: string[] = JSON.parse(node.dataset.endings!)
+    let index = 0
+    let frame = 0
+    const type = () => {
+      const target = endings[index]!
+      frame++
+      const shown = Math.max(0, Math.floor(((frame - 6) / (target.length + 10)) * target.length))
+      const loose = Math.min(target.length - shown, 9)
+      node.textContent =
+        target.slice(0, shown) +
+        Array.from({ length: Math.max(0, loose) }, () => LOOSE[Math.floor(Math.random() * LOOSE.length)]).join("")
+      if (shown < target.length) return requestAnimationFrame(type)
+      node.textContent = target
+      frame = 0
+      setTimeout(next, 3600)
+    }
+    const next = () => {
+      if (document.hidden) return setTimeout(next, 1000)
+      index = (index + 1) % endings.length
+      requestAnimationFrame(type)
+    }
+    setTimeout(next, 2400)
+  }
+</script>
+
 <style>
   .home {
     --edge: clamp(16px, 3.4vw, 48px);
-    --site-grid: min(1520px, calc(100% - 2 * var(--edge)));
-    --between: clamp(104px, 13vw, 208px);
+    --site-grid: min(1240px, calc(100% - 2 * var(--edge)));
+    --between: clamp(96px, 11vw, 168px);
+    --light: 152, 146, 184;
+    position: relative;
+    isolation: isolate;
     color: var(--ink);
     background: var(--page);
     font-family: var(--font-landing);
     overflow-x: clip;
   }
 
+  main,
+  .home > :global(footer) {
+    position: relative;
+    z-index: 1;
+  }
+
   .hero,
   .scene,
   .compare,
   .closing {
+    position: relative;
     width: var(--site-grid);
     margin-inline: auto;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* ---- light ---- */
+
+  /* A soft, nearly grey light: a little from above, and a little behind each window. */
+  .hero::before,
+  .scene::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  .hero::before {
+    top: -120px;
+    left: 50%;
+    width: 100vw;
+    height: 1100px;
+    transform: translateX(-50%);
+    background:
+      radial-gradient(60rem 26rem at 50% 0, rgba(var(--light), 0.1), transparent 72%),
+      radial-gradient(min(56rem, 80vw) 24rem at 50% 64%, rgba(var(--light), 0.13), transparent 72%);
+  }
+
+  .scene::before {
+    inset: -14% -10%;
+    background: radial-gradient(46% 50% at 62% 50%, rgba(var(--light), 0.12), transparent 74%);
+  }
+
+  .right::before {
+    background: radial-gradient(46% 50% at 38% 50%, rgba(var(--light), 0.12), transparent 74%);
+  }
+
+  .home :global(.board-demo .frame) {
+    box-shadow:
+      0 0 0 1px rgba(236, 232, 248, 0.13),
+      0 24px 70px rgba(3, 2, 10, 0.7);
   }
 
   /* ---- words ---- */
@@ -274,107 +381,97 @@ const sources: { maker: string; pages: [string, string][] }[] = [
   h1,
   h2 {
     font-weight: 600;
-    letter-spacing: -0.022em;
+    letter-spacing: -0.025em;
     text-wrap: balance;
-  }
-
-  h1,
-  .closing h2 {
-    font-size: clamp(32px, 3.6vw, 52px);
-    line-height: 1.1;
-  }
-
-  h2 {
-    font-size: clamp(28px, 2.4vw, 36px);
+    font-size: clamp(28px, 3.1vw, 40px);
     line-height: 1.14;
   }
 
   .lead,
   .words p {
-    color: rgba(245, 242, 248, 0.64);
+    color: rgba(245, 242, 248, 0.76);
     font-size: 18px;
-    line-height: 1.5;
+    line-height: 1.55;
     text-wrap: pretty;
   }
 
   .note {
-    color: rgba(245, 242, 248, 0.5);
+    color: rgba(245, 242, 248, 0.56);
     font-size: 14px;
     line-height: 20px;
     text-wrap: pretty;
   }
 
   .get {
-    height: 48px;
-    padding: 0 24px;
+    min-height: 48px;
+    padding: 0 20px 0 24px;
     display: inline-flex;
-    flex: none;
     align-items: center;
+    gap: 20px;
     color: #120d17;
-    background: #ddd0ff;
-    border-radius: 12px;
+    background: linear-gradient(180deg, rgba(245, 240, 255, 0.98), rgba(207, 184, 255, 0.94));
+    border: 1px solid rgba(255, 255, 255, 0.62);
+    border-radius: 16px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.82),
+      0 12px 32px rgba(3, 2, 10, 0.5);
     font-size: 16px;
     font-weight: 600;
     text-decoration: none;
-    transition: background-color 140ms ease-out;
+    transition: background 180ms ease;
   }
 
   .get:hover {
-    background: #ece4ff;
+    background: linear-gradient(180deg, #f7f2ff, #c9b0ff);
   }
 
-  /* The falling characters, in the empty half beside the first and the last words. */
-  .opening,
-  .closing {
-    position: relative;
+  .get :global(svg) {
+    transition: transform 180ms ease;
   }
 
-  .home :global(.patch) {
-    display: none;
-  }
-
-  @media (min-width: 900px) {
-    .home :global(.patch) {
-      position: absolute;
-      top: 0;
-      right: 0;
-      display: block;
-      width: 19%;
-      height: calc(100% - 40px);
-      opacity: 0.6;
-      -webkit-mask-image: linear-gradient(to right, transparent, #000 70%), linear-gradient(transparent, #000 30%, #000 40%, transparent);
-      mask-image: linear-gradient(to right, transparent, #000 70%), linear-gradient(transparent, #000 30%, #000 40%, transparent);
-      -webkit-mask-composite: source-in;
-      mask-composite: intersect;
-    }
+  .get:hover :global(svg) {
+    transform: translateX(3px);
   }
 
   /* ---- the first screen ---- */
 
   .opening {
-    padding: 32px 0 40px;
+    width: min(960px, 100%);
+    margin-inline: auto;
+    padding: clamp(36px, 4.4vw, 64px) 0 clamp(40px, 4.4vw, 60px);
   }
 
   .wordmark {
     display: block;
-    width: 200px;
+    width: min(252px, 56vw);
     height: auto;
+    margin-bottom: 28px;
     color: #b79aff;
-  }
+      }
 
-  h1 {
-    margin-top: 24px;
+  .ending {
+    display: block;
+    min-height: 1.14em;
+    color: #c9b0ff;
+    font-variant-ligatures: none;
+    white-space: nowrap;
   }
 
   .lead {
-    margin-top: 10px;
+    margin-top: 16px;
   }
 
-  .start {
-    margin-top: 24px;
-    display: flex;
-    align-items: center;
-    gap: 20px;
+  .get {
+    margin-top: 28px;
+  }
+
+  .opening .note {
+    margin-top: 16px;
+  }
+
+  .hero :global(.board-demo) {
+    width: min(960px, 100%);
+    margin-inline: auto;
   }
 
   /* ---- the rest ---- */
@@ -385,50 +482,29 @@ const sources: { maker: string; pages: [string, string][] }[] = [
   }
 
   .words p {
-    margin-top: 12px;
+    margin-top: 16px;
   }
 
   @media (min-width: 1000px) {
     .scene {
       display: grid;
-      grid-template-columns: minmax(0, 383fr) minmax(0, 1137fr);
-    }
-
-    .left .words {
-      padding-right: 40px;
+      grid-template-columns: minmax(0, 40fr) minmax(0, 76fr);
+      column-gap: clamp(36px, 4.4vw, 64px);
+      align-items: center;
     }
 
     .right {
-      grid-template-columns: minmax(0, 1137fr) minmax(0, 383fr);
+      grid-template-columns: minmax(0, 76fr) minmax(0, 40fr);
     }
 
     .right .words {
       order: 1;
-      padding-left: 40px;
     }
 
-    .over :global(.board-demo) {
-      grid-column: 1 / -1;
-    }
-
-    .over .words,
     .compare .words {
-      grid-column: 1 / -1;
-      display: grid;
-      grid-template-columns: minmax(0, 383fr) minmax(0, 1137fr);
-      align-items: baseline;
-      margin-bottom: 40px;
-    }
-
-    .over .words p,
-    .compare .words p {
-      max-width: 720px;
-      margin: 0;
-    }
-
-    .over h2,
-    .compare h2 {
-      padding-right: 40px;
+      width: min(720px, 100%);
+      margin: 0 auto 40px;
+      text-align: center;
     }
   }
 
@@ -439,14 +515,9 @@ const sources: { maker: string; pages: [string, string][] }[] = [
   }
 
   @media (max-width: 640px) {
-    .opening {
-      padding: 32px 0 36px;
-    }
-
-    .start {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 16px;
+    .ending {
+      min-height: 2.28em;
+      white-space: normal;
     }
   }
 
@@ -503,11 +574,11 @@ const sources: { maker: string; pages: [string, string][] }[] = [
 
   @media (min-width: 1000px) {
     thead td {
-      width: calc(383 / 1520 * 100%);
+      width: 20%;
     }
 
     .sources {
-      margin-left: calc(383 / 1520 * 100%);
+      margin-left: 20%;
     }
   }
 
@@ -559,10 +630,7 @@ const sources: { maker: string; pages: [string, string][] }[] = [
   /* ---- the end ---- */
 
   .closing {
-    margin-block: var(--between);
-  }
-
-  .closing .get {
-    margin-top: 28px;
+    margin-block: var(--between) clamp(40px, 5vw, 72px);
+    text-align: center;
   }
 </style>

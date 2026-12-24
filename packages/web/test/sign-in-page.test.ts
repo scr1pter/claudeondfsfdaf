@@ -61,41 +61,24 @@ test("a sign-in before deleting the account still says why it is asked for", () 
   expect(html).toContain("Vector asks for a fresh sign-in before it deletes your account.")
 })
 
-test("/login shows the app itself beside the form, with one line for logging in and one for signing up", async () => {
+test("/login is the name in falling characters with the form on a card under it", async () => {
   const page = await Bun.file(`${web}src/pages/login.astro`).text()
-  expect(page).toContain('<a class="signin-logo" href="/" aria-label="Vector home">')
+  expect(page).toContain('<a class="signin-mark" data-mark href="/" aria-label="Vector home">')
   expect(page).toContain('<main class="signin-panel">')
   expect(page).toContain('<AuthPage client:only="react">')
   expect(page).toContain('role="status">Loading sign-in…</div>')
-  expect(page).toMatch(/<BoardDemo\s+class="signin-demo"\s+board="Chat"\s+state="session"/)
-  // Nothing plays by itself beside a form someone is filling in.
-  expect(page).not.toMatch(/\bstory=/)
-  expect(page.match(/<p class="signin-line">([^]*?)<\/p>/)?.[1]?.replace(/\s+/g, "")).toBe(
-    "<span>Welcomeback.</span><span>MeetVector.</span>",
-  )
-  // The form comes before the app in the page, which is the order a phone and a screen reader get them in.
-  expect(page.indexOf('class="signin-panel"')).toBeLessThan(page.indexOf('class="signin-art"'))
-  expect(page).not.toContain("MatrixRain")
+  expect(page).toContain("<Backdrop />")
+  expect(page.indexOf('class="signin-mark"')).toBeLessThan(page.indexOf('class="signin-panel"'))
 
+  // The name is drawn as well, and only gives way once the characters are really falling.
   const css = await Bun.file(`${web}src/components/marketing/account/account.css`).text()
-  expect(css).toMatch(/\.signin-form \{[^}]*width: min\(384px, 100%\);/)
-  // Which of the two lines shows follows what the form is doing, by the attribute it sets.
-  expect(css).toContain('.signin:has([data-mode="register"]) .signin-line span:first-child')
-  expect(visit("")).toContain('data-mode="signin"')
-  // On small screens the form is the first row and the app is the second, inside the small-screen block itself.
-  const start = css.indexOf("@media (max-width: 959px), (max-aspect-ratio: 1/1) {")
-  expect(start).toBeGreaterThan(-1)
-  let depth = 0
-  let end = start
-  for (let index = css.indexOf("{", start); index < css.length; index++) {
-    if (css[index] === "{") depth++
-    if (css[index] === "}" && --depth === 0) {
-      end = index
-      break
-    }
-  }
-  expect(css.slice(start, end)).toMatch(/\.signin-panel \{\s*grid-area: 1 \/ 1;/)
-  expect(css.slice(start, end)).toMatch(/\.signin-art \{[^}]*grid-area: 2 \/ 1;/)
+  expect(css).toMatch(/\[data-raining\] \.signin-mark svg \{\s*opacity: 0;/)
+  const backdrop = await Bun.file(`${web}src/components/marketing/Backdrop.astro`).text()
+  expect(backdrop.indexOf('document.documentElement.dataset.raining = ""')).toBeGreaterThan(
+    backdrop.indexOf('canvas.getContext("webgl"'),
+  )
+  // 16px keeps iOS from zooming into a field.
+  expect(css).toMatch(/@media \(max-width: 640px\) \{[^@]*\.signin-input \{\s*font-size: 16px;/)
 })
 
 test("a field that is filled in wrong says so under itself, and a refused sign-in says no more than the account service", async () => {

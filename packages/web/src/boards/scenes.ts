@@ -30,8 +30,8 @@ export type Step = { at: number } & (
 export type Focus = { x: number; y: number; width: number; height: number }
 
 export type BoardScenes = {
-  /** What the picture shows, for people who cannot see it. */
-  about: string
+  /** What the picture of a state shows, for people who cannot see it. */
+  about: Record<string, string>
   /** The first one is the one a demo starts from unless it says otherwise. */
   states: Record<string, Scene>
   /** Each story starts from a named state, and on a phone from a named focus. */
@@ -55,12 +55,14 @@ const PROMPT =
 
 export const boards: Record<BoardName, BoardScenes> = {
   Chat: {
-    about: "A Vector session. The agent has edited two files, run the typecheck and had the change reviewed.",
+    about: {
+      new: "A new session in Vector: a message box under the words What should we build?",
+      session: "A Vector session. The agent has edited two files, run the typecheck and had the change reviewed.",
+    },
     states: {
       session: { props: { view: "session" } },
       new: { props: { view: "new" } },
       running: { props: { view: "running" } },
-      permission: { props: { view: "permission" } },
       changes: { props: { view: "session" }, press: ["Toggle review  ⌘⇧R"] },
       terminal: { props: { view: "session" }, press: ["Toggle terminal  ⌃`"] },
     },
@@ -73,29 +75,9 @@ export const boards: Record<BoardName, BoardScenes> = {
           { at: 900, type: PROMPT, into: "main textarea" },
           { at: 5200, press: "Send" },
           { at: 7000, show: "running" },
-          { at: 9000, show: "permission" },
-          { at: 10800, press: "Allow once" },
-          { at: 12400, show: "session" },
-          { at: 14200, press: "Apply fix" },
-          { at: 15200, scroll: 900, in: "main .vx-scroll" },
-        ],
-      },
-      // The review's fix, then the files behind it.
-      review: {
-        from: "session",
-        steps: [
-          { at: 1400, press: "Apply fix" },
-          { at: 2600, scroll: 900, in: "main .vx-scroll" },
-          { at: 4400, press: "Toggle review  ⌘⇧R" },
-          { at: 4900, look: 988 },
-          { at: 6400, press: "#review-panel >> stock-state.ts" },
-        ],
-      },
-      permission: {
-        from: "permission",
-        steps: [
-          { at: 1600, press: "Allow once" },
-          { at: 3600, show: "session" },
+          { at: 9800, show: "session" },
+          { at: 11600, press: "Apply fix" },
+          { at: 12600, scroll: 900, in: "main .vx-scroll" },
         ],
       },
     },
@@ -107,7 +89,7 @@ export const boards: Record<BoardName, BoardScenes> = {
     },
   },
   Plan: {
-    about: "A plan beside the chat: five steps with their files, waiting to be approved.",
+    about: { ready: "A plan beside the chat: five steps with their files, waiting to be approved." },
     states: {
       ready: { props: { state: "ready" } },
       drafting: { props: { state: "drafting" } },
@@ -124,74 +106,11 @@ export const boards: Record<BoardName, BoardScenes> = {
           { at: 5000, show: "done" },
         ],
       },
-      write: {
-        from: "drafting",
-        steps: [
-          { at: 2400, show: "ready" },
-          { at: 4600, press: "aside >> Approve and run" },
-          { at: 7600, show: "done" },
-        ],
-      },
     },
     focus: { plan: { x: 866, y: 44, width: 470, height: 856 } },
   },
-  Changes: {
-    about: "The files an agent changed, beside the chat, each with its added and removed lines.",
-    states: {
-      list: { props: { view: "list" } },
-      expanded: { props: { view: "expanded" } },
-      reader: { props: { view: "reader" } },
-      done: { props: { view: "empty" } },
-    },
-    stories: {
-      // Open a file where it is, then read it on its own.
-      read: {
-        from: "list",
-        steps: [
-          { at: 1400, press: "packages/app/src/features/shopping-cart/cart-item.ts" },
-          { at: 3800, press: "Open the diff of cart-item.ts" },
-          { at: 6600, press: "Back to Changes" },
-        ],
-      },
-    },
-    focus: { files: { x: 984, y: 44, width: 470, height: 856 } },
-  },
-  "Browser-A": {
-    about:
-      "Vector's browser beside the chat. The agent is typing into a page, and each of its steps is listed below it.",
-    states: {
-      driving: { props: { state: "driving" } },
-      waiting: { props: { state: "waiting" } },
-      control: { props: { state: "control" } },
-      done: { props: { state: "idle" } },
-    },
-    stories: {
-      // The agent asks before it sends a form, and carries on when it is allowed to.
-      allow: {
-        from: "waiting",
-        focus: "permission",
-        steps: [
-          { at: 1800, press: "Allow once" },
-          { at: 2700, look: 969 },
-          { at: 4000, press: "Show Vector’s tab" },
-          { at: 7000, show: "done" },
-        ],
-      },
-      takeover: {
-        from: "driving",
-        steps: [
-          { at: 2000, press: "Take over" },
-          { at: 4600, press: "Give back" },
-        ],
-      },
-    },
-    focus: {
-      page: { x: 969, y: 44, width: 470, height: 856 },
-      permission: { x: 468, y: 44, width: 470, height: 856 },
-    },
-  },
   "Vectorscope-Review": {
-    about: "Vectorscope's review of a pull request: a risk score, a short summary and four findings.",
+    about: { running: "Vectorscope's page for a pull request while its review runs." },
     states: {
       done: { props: { state: "done" } },
       running: { props: { state: "running" } },
@@ -213,7 +132,7 @@ export const boards: Record<BoardName, BoardScenes> = {
     focus: { review: { x: 700, y: 80, width: 480, height: 820 } },
   },
   AgentDashboard: {
-    about: "The Agent Dashboard: eight agents in three columns, running, waiting for you and done.",
+    about: { board: "The Agent Dashboard: eight agents in three columns, running, waiting for you and done." },
     states: {
       board: { props: { view: "board" } },
       list: { props: { view: "list" } },
@@ -234,33 +153,11 @@ export const boards: Record<BoardName, BoardScenes> = {
     },
     focus: { board: { x: 396, y: 44, width: 480, height: 800 } },
   },
-  Commands: {
-    about: "Vector Hands typing a list into Notes, with the session that asked for it behind.",
-    states: {
-      running: { props: { state: "running" } },
-      menu: { props: { state: "menu" } },
-      palette: { props: { state: "palette" } },
-      firstrun: { props: { state: "firstrun" } },
-      cloud: { props: { state: "cloud" } },
-    },
-    stories: {
-      // Ask for the computer, turn Vector Hands on, and it writes the note.
-      computer: {
-        from: "menu",
-        steps: [
-          { at: 1000, type: "computer", into: "main textarea" },
-          { at: 2600, press: "/computer" },
-          { at: 3000, look: 520 },
-          { at: 5000, press: "Turn on Vector Hands" },
-          { at: 5500, look: 752 },
-        ],
-      },
-    },
-    focus: { chat: { x: 580, y: 0, width: 480, height: 900 } },
-  },
   Brain: {
-    about:
-      "What Vector remembers about a repository: two new entries waiting for your review, and what it already uses.",
+    about: {
+      memory:
+        "What Vector remembers about a repository: two new entries to look at, and what it already uses.",
+    },
     states: {
       memory: { props: { tab: "memory" } },
       documents: { props: { tab: "documents" } },
@@ -283,8 +180,7 @@ export const boards: Record<BoardName, BoardScenes> = {
     focus: { page: { x: 690, y: 60, width: 480, height: 840 } },
   },
   Research: {
-    about:
-      "Deep research beside the chat: three researchers read web pages, and each source lists the notes taken from it.",
+    about: { plan: "Deep research beside the chat: a plan with its questions, waiting to be started." },
     states: {
       plan: { props: { view: "plan" } },
       running: { props: { view: "running" } },
@@ -310,22 +206,22 @@ export const boards: Record<BoardName, BoardScenes> = {
     },
   },
   Models: {
-    about:
-      "The model picker: models from several companies on your own keys, free models, and models on your computer.",
+    about: {
+      local: "The model picker with Vector Local on: the models on this computer, with every company's models left out.",
+    },
     states: {
       picker: { props: { account: "keys", view: "picker" } },
-      local: { props: { account: "keys", view: "picker", local: true } },
-      sent: { props: { account: "keys", view: "sent" } },
+      local: { props: { account: "free", view: "picker", local: true } },
+      sent: { props: { account: "free", view: "sent" } },
     },
     stories: {
-      // From a company's model to one on this computer, and what was sent where.
+      // Pick another model on this computer, then see what was sent where.
       private: {
-        from: "picker",
+        from: "local",
         steps: [
-          { at: 2200, press: "Vector Local" },
-          { at: 4200, press: "GPT OSS 20B" },
-          { at: 6000, look: 580 },
-          { at: 6400, show: "sent" },
+          { at: 2200, press: "GPT OSS 20B" },
+          { at: 4000, look: 580 },
+          { at: 4400, show: "sent" },
         ],
       },
     },

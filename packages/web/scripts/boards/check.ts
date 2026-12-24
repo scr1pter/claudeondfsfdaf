@@ -22,11 +22,8 @@ import { withStage, type Stage } from "./stage"
 const STATES: Record<string, Record<string, unknown[]>> = {
   Chat: { view: ["session", "running", "permission", "new"], sidebar: ["hidden", "rail"], pickers: ["inside"] },
   Plan: { state: ["ready", "drafting", "running", "done", "stopped", "empty"], edit: [true] },
-  Changes: { view: ["list", "expanded", "reader", "empty"], mode: ["branch", "turn"] },
-  "Browser-A": { state: ["empty", "idle", "driving", "control", "waiting"], steps: [false], tabs: [false] },
   "Vectorscope-Review": { state: ["done", "running", "posted"], filter: ["blocking"], menu: ["dismiss", "runs"] },
   AgentDashboard: { view: ["board", "list", "empty", "agent", "opening"], card: ["review"], picker: [true] },
-  Commands: { state: ["menu", "palette", "firstrun", "running", "cloud"], mode: ["alongside"] },
   Brain: {
     tab: ["skills", "memory", "insights", "documents", "document", "backup", "chat", "consent"],
     guard: [true],

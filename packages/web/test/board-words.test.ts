@@ -28,6 +28,9 @@ const INSIDE = [
 /** What waits until after the release, a new session's old headline, and a plan in the account row. None is on sale. */
 const LATER = [/on-call/i, /simulator/i, /Give Vector one/, /Account: You,/, /"Codium Max"/, /in Codium Max/]
 
+/** What the boards say to the people who build them. */
+const NOTES = [/drawn on/i, /not drawn/i, /mockup/i, /the build shows/i]
+
 const sources: Record<string, string> = Object.fromEntries(
   await Promise.all(boardNames.map(async (name) => [name, await readBoard(name)] as const)),
 )
@@ -77,7 +80,7 @@ describe("sample words", () => {
       const text = boardText(board).replace(/^\s*\/\/.*$/gm, "")
       expect([
         name,
-        ...LATER.flatMap((rule) => text.match(new RegExp(`.{0,40}${rule.source}.{0,20}`, rule.flags)) ?? []),
+        ...[...LATER, ...NOTES].flatMap((rule) => text.match(new RegExp(`.{0,40}${rule.source}.{0,20}`, rule.flags)) ?? []),
       ]).toEqual([name])
     }
   })

@@ -1,0 +1,257 @@
+---
+// The falling characters behind a whole page, and a fine grain that keeps the page's soft light smooth.
+//
+// Every place on the screen holds a character, drawn by the graphics card in one pass, so a full screen of them costs no
+// more than a few. They stay put while the page scrolls, thin out behind words, which carry data-quiet, and rest while the
+// tab is hidden. For people who asked for less motion they stand still. Without WebGL there is only the page's colour.
+//
+// An element with data-mark is where they spell VECTOR: the ones inside the letters are lit.
+//
+// The page's own root has to be isolated, so they stay above its colour and below the rest.
+---
+
+<div class="backdrop" aria-hidden="true">
+  <canvas data-backdrop></canvas>
+</div>
+
+<script>
+  import { wordmarkCells, wordmarkWidth } from "../../lib/wordmark"
+
+  const GLYPHS = "01VECTOR{}[]<>/\\+=:*"
+  const COLUMN = 9
+  const ROW = 11
+  // The most blocks of words a screen shows at once.
+  const QUIET = 8
+
+  const corners = `
+    attribute vec2 corner;
+    void main() { gl_Position = vec4(corner, 0.0, 1.0); }`
+
+  const paint = `
+    precision highp float;
+    uniform vec2 size;
+    uniform float ratio;
+    uniform float time;
+    uniform sampler2D sheet;
+    uniform sampler2D letters;
+    uniform vec4 quiet[${QUIET}];
+    uniform vec4 mark;
+
+    float hash(vec2 p) {
+      vec3 q = fract(vec3(p.xyx) * 0.1031);
+      q += dot(q, q.yzx + 33.33);
+      return fract((q.x + q.y) * q.z);
+    }
+
+    // One of a column's streams: how lit this row is, and whether it is the stream's first character.
+    vec2 stream(float column, float row, float seed, float shortest, float longest) {
+      float every = floor(mix(shortest, longest, hash(vec2(column, seed))));
+      float place = floor(hash(vec2(column, seed + 1.0)) * every) - row;
+      float behind = mod(place, every);
+      float light = mix(0.26, 0.8, hash(vec2(column, floor(place / every) + seed)));
+      float fade = max(0.0, 1.0 - behind / (every * 0.74));
+      return vec2(fade * fade * light, step(behind, 0.5));
+    }
+
+    void main() {
+      vec2 at = vec2(gl_FragCoord.x, size.y * ratio - gl_FragCoord.y) / ratio;
+      float column = floor(at.x / ${COLUMN}.0);
+      // A column moves by whole pixels of the screen, which keeps its characters sharp.
+      float fallen = floor(time * mix(16.0, 58.0, hash(vec2(column, 3.0))) * ratio) / ratio;
+      float down = at.y - fallen;
+      float row = floor(down / ${ROW}.0);
+
+      vec2 first = stream(column, row, 5.0, 26.0, 58.0);
+      vec2 second = stream(column, row, 9.0, 40.0, 90.0);
+      float head = max(first.y, second.y);
+      float still = hash(vec2(column, row));
+      float strength = max(max(first.x, second.x), still * still * 0.34);
+      strength = min(0.9, strength + head * 0.22);
+
+      // Calmer in the middle, where the page's own things are.
+      strength *= mix(0.62, 1.0, smoothstep(0.3, 0.95, abs(at.x / size.x - 0.5) * 2.0));
+      for (int index = 0; index < ${QUIET}; index++) {
+        vec4 words = quiet[index];
+        float away = length(max(max(words.xy - at, at - words.zw), 0.0));
+        strength *= mix(0.07, 1.0, smoothstep(0.0, 84.0, away));
+      }
+
+      vec3 colour = mix(vec3(0.57, 0.49, 0.83), vec3(0.89, 0.87, 0.97), head);
+      vec2 cell = vec2(fract(at.x / ${COLUMN}.0), fract(down / ${ROW}.0));
+      vec2 name = vec2(column, row);
+      float behind = 0.0;
+      if (mark.z > mark.x) {
+        float away = length(max(max(mark.xy - at, at - mark.zw), 0.0));
+        strength *= mix(0.22, 1.0, smoothstep(0.0, 70.0, away));
+        vec2 inside = at - floor(mark.xy + 0.5);
+        float square = (mark.z - mark.x) / ${wordmarkWidth}.0;
+        vec2 letter = inside / (square * vec2(${wordmarkWidth}.0, 7.0));
+        if (letter.x > 0.0 && letter.y > 0.0 && letter.x < 1.0 && letter.y < 1.0 && texture2D(letters, letter).a > 0.5) {
+          // The letters have a grid of their own that stands still, as many characters to a square as fit. The light
+          // goes on falling through them.
+          float side = square / max(1.0, floor(square / ${COLUMN}.0 + 0.1));
+          name = floor(inside / side);
+          cell = (fract(inside / side) - 0.5) * side / vec2(${COLUMN}.0, ${ROW}.0) + 0.5;
+          float wave = fract(name.y / 14.0 - time * 0.22 + hash(vec2(name.x, 11.0)));
+          strength = 0.74 + 0.26 * wave * wave;
+          colour = mix(vec3(0.72, 0.62, 1.0), vec3(0.95, 0.93, 1.0), wave * wave * wave);
+          still = hash(name + 31.0);
+          behind = 0.11;
+        }
+      }
+
+      // Each place turns to another character now and then.
+      float turn = floor(time * 0.9 + still * 40.0);
+      float glyph = floor(hash(vec2(name.x + turn * 7.0, name.y)) * ${GLYPHS.length}.0);
+      cell = clamp(cell, 0.0, 0.999);
+      float alpha = mix(behind, 1.0, strength * texture2D(sheet, vec2((glyph + cell.x) / ${GLYPHS.length}.0, cell.y)).a);
+      gl_FragColor = vec4(colour * alpha, alpha);
+    }`
+
+  function backdrop(canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext("webgl", { antialias: false, powerPreference: "low-power" })
+    if (!gl) return
+    const less = matchMedia("(prefers-reduced-motion: reduce)")
+    const program = gl.createProgram()
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, corners],
+      [gl.FRAGMENT_SHADER, paint],
+    ] as const) {
+      const shader = gl.createShader(type)
+      if (!shader) return
+      gl.shaderSource(shader, source)
+      gl.compileShader(shader)
+      gl.attachShader(program, shader)
+    }
+    gl.linkProgram(program)
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return
+    gl.useProgram(program)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+    const corner = gl.getAttribLocation(program, "corner")
+    gl.enableVertexAttribArray(corner)
+    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0)
+    const place = (name: string) => gl.getUniformLocation(program, name)
+    const at = {
+      size: place("size"),
+      ratio: place("ratio"),
+      time: place("time"),
+      quiet: place("quiet"),
+      mark: place("mark"),
+    }
+    gl.uniform1i(place("sheet"), 0)
+    gl.uniform1i(place("letters"), 1)
+
+    // A picture of characters or letters, at the size it is drawn.
+    const picture = (unit: number, width: number, height: number, draw: (ink: CanvasRenderingContext2D) => void) => {
+      const drawn = document.createElement("canvas")
+      drawn.width = width
+      drawn.height = height
+      draw(drawn.getContext("2d")!)
+      gl.activeTexture(gl.TEXTURE0 + unit)
+      gl.bindTexture(gl.TEXTURE_2D, textures[unit]!)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawn)
+      for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.NEAREST)
+      for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+        gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE)
+    }
+    const textures = [gl.createTexture(), gl.createTexture()]
+    picture(1, wordmarkWidth, 7, (ink) => wordmarkCells.forEach((cell) => ink.fillRect(cell.x, cell.y, 1, 1)))
+
+    let quiet: Element[] = []
+    const mark = document.querySelector("[data-mark]")
+    const survey = () => {
+      quiet = Array.from(document.querySelectorAll("[data-quiet]"))
+    }
+
+    const build = () => {
+      const ratio = Math.min(devicePixelRatio || 1, 2)
+      canvas.width = Math.round(canvas.clientWidth * ratio)
+      canvas.height = Math.round(canvas.clientHeight * ratio)
+      gl.viewport(0, 0, canvas.width, canvas.height)
+      gl.uniform2f(at.size, canvas.width / ratio, canvas.height / ratio)
+      gl.uniform1f(at.ratio, ratio)
+      const wide = Math.round(COLUMN * ratio)
+      const high = Math.round(ROW * ratio)
+      picture(0, wide * GLYPHS.length, high, (ink) => {
+        ink.font = `500 ${9.5 * ratio}px ui-monospace, SFMono-Regular, Menlo, Monaco, monospace`
+        ink.textAlign = "center"
+        ink.textBaseline = "middle"
+        Array.from(GLYPHS).forEach((glyph, index) => ink.fillText(glyph, (index + 0.5) * wide, high / 2))
+      })
+      survey()
+    }
+
+    const draw = (seconds: number) => {
+      const zones = quiet
+        .map((node) => node.getBoundingClientRect())
+        .filter((box) => box.width > 0 && box.bottom > -90 && box.top < innerHeight + 90)
+        .slice(0, QUIET)
+        .flatMap((box) => [box.left, box.top, box.right, box.bottom])
+      // A block far off the screen leaves everything as it is.
+      gl.uniform4fv(at.quiet, Float32Array.from({ length: QUIET * 4 }, (_, index) => zones[index] ?? -9999))
+      const box = mark?.getBoundingClientRect()
+      gl.uniform4f(at.mark, box?.left ?? 0, box?.top ?? 0, box?.right ?? 0, box?.bottom ?? 0)
+      gl.uniform1f(at.time, seconds)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    }
+
+    // About 30 drawings a second. Sleeping through most of the gap keeps the page from waking for every display frame.
+    // It starts well into the fall, so the first picture is already full.
+    const seconds = () => (less.matches ? 60 : 60 + performance.now() / 1000)
+    let timer = 0
+    const frame = () => {
+      draw(seconds())
+      if (document.hidden || less.matches) return
+      timer = window.setTimeout(() => requestAnimationFrame(frame), 24)
+    }
+    const run = () => {
+      clearTimeout(timer)
+      if (!document.hidden) requestAnimationFrame(frame)
+    }
+
+    new ResizeObserver(() => {
+      build()
+      draw(seconds())
+    }).observe(canvas)
+    new ResizeObserver(survey).observe(document.body)
+    // Standing still, the characters are drawn again as the words move over them.
+    addEventListener("scroll", () => less.matches && requestAnimationFrame(() => draw(seconds())), { passive: true })
+    document.addEventListener("visibilitychange", run)
+    less.addEventListener("change", run)
+    canvas.addEventListener("webglcontextlost", () => {
+      clearTimeout(timer)
+      delete document.documentElement.dataset.raining
+    })
+    build()
+    run()
+    document.documentElement.dataset.raining = ""
+  }
+
+  document.querySelectorAll<HTMLCanvasElement>("[data-backdrop]").forEach(backdrop)
+</script>
+
+<style>
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Dark gradients fall into visible steps on most screens. A little noise over them hides the steps. */
+  .backdrop::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+</style>

@@ -47,7 +47,7 @@ test("the brain's release labels say coming in desktop 1.99.110 until that relea
 // code and work with agents, and not for vibe coding, which is said once.
 test("the home page says who Vector is for, and who it is not for, once", async () => {
   const source = await Bun.file(path.join(web, "src/pages/index.astro")).text()
-  expect(lander).toContain('<h1 id="hero-title">The devtool for solopreneurs and micro-startups</h1>')
+  expect(lander).toContain('<h1 id="hero-title"> The devtool for solopreneurs and micro-startups&nbsp;that{" "}')
   expect(lander.match(/<h1/g)).toHaveLength(1)
   expect(lander).toContain(
     '<p class="lead">Built for people who write code and work with agents. Not for vibe coding.</p>',
@@ -64,11 +64,34 @@ test("the home page says who Vector is for, and who it is not for, once", async 
 })
 
 // The screens are Vector 2's, which is not out. The line that says so leaves by itself with that release.
+// The end of the headline changes, as it did on the page before this one. Each ending has to be true of the app people
+// download today, and a screen reader gets all of them at once instead of a line that keeps changing.
+test("every ending of the headline finishes its sentence and is true today", async () => {
+  const endings = Array.from(
+    lander.match(/const endings = \[(.*?)\]/)![1]!.matchAll(/"([^"]+)"/g),
+    (match) => match[1]!,
+  )
+  expect(endings).toEqual([
+    "has an agent of its own.",
+    "remembers what you decided.",
+    "can have a judge check its work.",
+    "can review code before you merge.",
+    "runs agents side by side.",
+    "works on your own keys.",
+    "works with a model on your computer.",
+    "hosts Claude Code and Codex too.",
+  ])
+  expect(lander).toMatch(/<span class="ending" data-endings=\{JSON\.stringify\(endings\)\} aria-hidden="true">/)
+  expect(lander).toContain('<span class="sr-only">{endings.map(')
+  // It stands still for people who asked for less motion.
+  expect(lander).toContain('!matchMedia("(prefers-reduced-motion: reduce)").matches')
+})
+
 test("the home page says its screens show the next version until that version is the one to download", () => {
   for (const version of ["1.99.112", "1.99.121", "1.100.0"])
     expect(previewCopy(version)).toBe("The screens on this page show the next version of Vector.")
   for (const version of ["2.0.0", "2.1.0"]) expect(previewCopy(version)).toBeUndefined()
-  expect(lander).toContain('{preview && <p class="note">{preview}</p>}')
+  expect(lander).toContain('{preview && <p class="note" data-quiet>{preview}</p>}')
   expect(lander).toContain("Deep research is a preview.")
 })
 
@@ -78,7 +101,7 @@ test("the comparison is dated, linked and fair to Claude Code and Codex", () => 
   expect(lander).toContain('const checked = "23 December 2026"')
   expect(lander).toContain("Checked on {checked}.")
   expect(lander).toContain(
-    "No Claude or ChatGPT plan you can buy by yourself comes with zero data retention. Both makers offer it only to customers they approve.",
+    "No Claude or ChatGPT plan you can buy by yourself comes with zero data retention. A model on your own computer needs nobody’s approval.",
   )
   expect(compare.match(/what: "/g)!.length).toBeLessThanOrEqual(5)
   // Each maker's answer is there when it has the feature.
@@ -88,14 +111,16 @@ test("the comparison is dated, linked and fair to Claude Code and Codex", () => 
     "Through Ollama. Anthropic does not support it.",
     "Through Ollama or LM Studio",
     "OpenAI’s. Others through a settings file.",
-    "$20 a month, $17 billed yearly, or pay by use",
-    "Free to start, then from $8 a month",
+    "$20 a month with usage included, $17 billed yearly, or pay by use",
+    "Free to start, then from $8 a month, or pay by use",
   ])
     expect(compare).toContain(cell)
   // Vector's ZDR mode is not in the published release, so its cell says the next version until the release switch turns.
-  expect(compare).toMatch(/release121\.shipped \? "A mode that allows only [^"]*" : "In the next version, a mode that/)
+  // A key from either maker needs the same approval inside Vector, and the cell says that too.
+  expect(compare).toMatch(/release121\.shipped \? "Local models, or [^"]*" : "Next version: local models, or /)
+  expect(compare.match(/keep nothing\. Anthropic and OpenAI must approve you\."/g)).toHaveLength(2)
   const links = Array.from(compare.matchAll(/"(https:[^"]*)"/g), (match) => new URL(match[1]!).hostname)
-  expect(links).toHaveLength(7)
+  expect(links).toHaveLength(8)
   expect(links.filter((host) => !/(?:^|\.)(?:claude\.com|chatgpt\.com|openai\.com|ollama\.com)$/.test(host))).toEqual(
     [],
   )
@@ -115,11 +140,12 @@ test("the page says whose prompts and data they are, and no more", async () => {
   expect(memory).toContain('action: "undo"')
   expect(memory).toContain("current.memory.erase(")
   expect(lander).toContain(
-    "Vector Brain learns each repository and can search your documents by meaning, on your computer.",
+    "Vector Brain keeps each repository’s lessons and can search documents by meaning, on your computer.",
   )
-  expect(lander).toContain(
-    "With Vector Local, the model runs on your own computer and no AI company sees your prompts.",
-  )
+  expect(lander).toContain("Run a model on your own computer with Vector Local, and no AI company sees your prompts.")
+  // Plan mode locks the edit tools, not the shell, and a report cites quotes without citing every sentence.
+  expect(lander).toContain("Plan first. The edit tools stay locked until you say go.")
+  expect(lander).not.toMatch(/nothing changes until|every claim/i)
   expect(lander).toContain("The app is free. Bring your own keys, and you pay your provider and nothing to Vector.")
   expect(page).not.toMatch(/\bfully\b|controlled only by you|only you control|your prompts never/i)
   expect(lander).not.toMatch(/Vector (now )?(learns|remembers)[^.]*today/i)

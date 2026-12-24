@@ -5,10 +5,7 @@ import type { Board } from "./types"
 const boards = {
   AgentDashboard: () => import("virtual:board/AgentDashboard"),
   Brain: () => import("virtual:board/Brain"),
-  "Browser-A": () => import("virtual:board/Browser-A"),
-  Changes: () => import("virtual:board/Changes"),
   Chat: () => import("virtual:board/Chat"),
-  Commands: () => import("virtual:board/Commands"),
   Models: () => import("virtual:board/Models"),
   Plan: () => import("virtual:board/Plan"),
   Research: () => import("virtual:board/Research"),

@@ -3,13 +3,27 @@
 // what it replaces, so nothing moves, and only words change: board-words.test.ts checks that each board keeps its tree,
 // that every swap here is still needed, and that none of the inside names is left.
 //
-// Names of the product itself (Vector, Vectorscope, Codium, Vector Hands) stay.
+// Names of the product itself (Vector, Vectorscope, Vector Hands) stay.
 
 type Swap = [find: string | RegExp, say: string]
 
 /** Swaps for one board, made before the shared ones. */
 const only: Record<string, Swap[]> = {
   Chat: [
+    // What this session cost on a key of one's own.
+    ["'Codium Auto': 73", "'Claude Sonnet 5.5': 108"],
+    ["Codium sessions count toward your plan, not a bill.", "You pay it to the company whose key you use."],
+    ["{ label: 'This run', value: 'Codium' }", "{ label: 'This run', value: '$0.18' }"],
+    ["{ label: 'Tokens', value: 'Codium' }", "{ label: 'Tokens', value: '58.7k' }"],
+    ["{ label: 'Helpers', value: 'Codium'", "{ label: 'Helpers', value: '$0.03'"],
+    ["{ label: 'Subagents', value: 'Codium'", "{ label: 'Subagents', value: '$0.11'"],
+    ["value: 'Codium'", "value: '$0.42'"],
+    ['Tokens</span><span style="color: {{t.text}}">Codium<', 'Tokens</span><span style="color: {{t.text}}">58.7k<'],
+    ["Subagent spend · Codium", "Subagent spend · $0.11"],
+    ["pnpm install --frozen-lockfile</span>", "cp ../market-site/logo.svg assets/</span>"],
+    ["cmd: 'pnpm install --frozen-lockfile'", "cmd: 'cp ../market-site/logo.svg assets/'"],
+    ["2 agents · Codium", "2 agents · $0.11"],
+    ["3s · Codium · Thinking", "3s · $0.01 · Thinking"],
     // The chat measures its chips by a table of how wide each name is.
     [
       "{ vector: 35.9, 'vector-codium': 82.7, 'vector-hands': 75.5, 'vectordev.ai': 68.6,",
@@ -31,19 +45,14 @@ const only: Record<string, Swap[]> = {
     ["Explore model evidence call sites", "Explore where stock counts are used"],
     ["Also check that rebased branches show the stale note.", "Also check that saved carts show the stale note."],
   ],
-  Changes: [
-    ["Older than the head commit counts as stale.", "Older than the cart counts as stale."],
-    [
-      "Compare with the head commit time, not the branch’s first commit.",
-      "Compare with the time the cart was opened, not the last sale.",
-    ],
-    ["A finding keeps the location the reviewer saw.", "An item keeps the name the customer saw."],
-    ["  const location = resolveLocation(raw, ctx.files)", "  const product = findProduct(raw.id, ctx.products)"],
-    ["  if (!location) return orphanFinding(raw)", "  if (!product) return unlistedItem(raw)"],
-    ["'    evidence,'", "'    stock,'"],
-    ["'    location,'", "'    product,'"],
-  ],
   "Vectorscope-Review": [
+    ["Vector Codium · Vector Codium plan usage", "Anthropic · your API key"],
+    ["Vector Codium plan usage", "Your API key"],
+    ["Codium so far", "$0.06 so far"],
+    [" · Vector Codium · ", " · $0.09 · "],
+    ["Codium Auto · Codium<br>", "Claude Sonnet 5.5 · $0.07<br>"],
+    ["Codium Auto · Codium</div>", "Claude Sonnet 5.5 · $0.02</div>"],
+    ["Vector Codium", "Anthropic"],
     [
       "The CLI report reads `evidence` from findings saved before it existed",
       "The receipt reads `stock` from orders saved before the field existed",
@@ -135,51 +144,14 @@ const only: Record<string, Swap[]> = {
     ["packages/engine/src/cli/cmd/", "packages/server/src/orders/"],
     ["packages/engine/test/cli/", "packages/server/test/orders/"],
   ],
-  "Browser-A": [
-    // The page the agent is looking at.
-    [/(<span style="[^"]*">)Vector<\/span>/g, "$1Market</span>"],
-    [/(<(?:span|div) style="[^"]*">)Browser(<\/(?:span|div)>\s*<(?:span|div) style="[^"]*"><\/)/g, "$1Stores$2"],
-    [">Vector Codium<", ">Market plans<"],
-    ["Coding models included in one plan.", "Everything a shop needs in one plan."],
-    ["Docs · Models · Codium · Download", "Docs · Stories · Pricing · Help"],
-    [">Models</span>\n", ">Stories</span>\n"],
-    [">Download</span>\n", ">Help</span>\n"],
-    [/(<span style="[^"]*">)Codium<\/span>/g, "$1Pricing</span>"],
-    [
-      "['Getting started', 'Agents', 'Browser', 'Vectorscope', 'Codium']",
-      "['Getting started', 'Orders', 'Stores', 'Payments', 'Pricing']",
-    ],
-    ["label === 'Browser'", "label === 'Stores'"],
-    [">Site permissions<", ">Staff permissions<"],
-    ["site permissions", "staff permissions"],
-    ["'site permis'", "'staff permis'"],
-    ["docs-site-permissions", "docs-staff-permissions"],
-    ["codium-plan-cards", "pricing-plan-cards"],
-    ["['Plus', 'Pro', 'Max', 'Ultra']", "['Solo', 'Pro', 'Team', 'Studio']"],
-    ["nm === 'Max' || nm === 'Ultra'", "nm === 'Team' || nm === 'Studio'"],
-    ["nm === 'Max'", "nm === 'Team'"],
-    ["“Max”", "“Team”"],
-    ["The Max and Ultra cards", "The Team and Studio cards"],
-    [
-      "under Settings › Browser: a new site asks before Vector opens it, Allow always remembers that site, and local servers never ask. I can stop the Max and Ultra buttons",
-      "under Settings › Stores: new staff can only see orders, managers can also change prices, and owners can do both everywhere. I can stop the Team and Studio buttons",
-    ],
-    ["localhost:4321/codium", "localhost:4321/pricing"],
-    ["path: '/codium'", "path: '/pricing'"],
-    ["Codium · localhost:4321", "Pricing · localhost:4321"],
-    ["the Codium page", "the pricing page"],
-    ["the Codium plan cards", "the pricing plan cards"],
-    ["vector-web", "market-web"],
-    ["/docs/browser", "/docs/stores"],
-    ["['localhost:4321', 'vectordev.ai']", "['localhost:4321', 'market.example']"],
-    ["host: 'vectordev.ai'", "host: 'market.example'"],
-    ["Browser · vectordev.ai", "Stores · market.example"],
-    ["vectordev.ai/docs", "market.example/docs"],
-    ["Open vectordev.ai?", "Open market.example?"],
-    ["Wants to open vectordev.ai", "Wants to open market.example"],
-    [/(<strong[^>]*>)vectordev\.ai</g, "$1market.example<"],
-  ],
   AgentDashboard: [
+    ["Reviews send the diff to Vector Codium.", "Reviews send the diff to Anthropic."],
+    ["4 files changed · Codium", "4 files changed · $0.24"],
+    ["foot: 'Codium', footR: 'Group", "foot: '$0.11', footR: 'Group"],
+    ["foot: 'Codium', footR: ''", "foot: '$0.06', footR: ''"],
+    ["act: 'Checks failed · 3', foot: 'Codium'", "act: 'Checks failed · 3', foot: '$0.14'"],
+    ["act: '1 finding', foot: 'Codium'", "act: '1 finding', foot: '$0.09'"],
+    ["foot: 'Codium'", "foot: '$0.42'"],
     [
       "Shorten the Windows installer’s progress copy to one line per step.",
       "Shorten the checkout confirmation copy to one line per step.",
@@ -190,16 +162,20 @@ const only: Record<string, Swap[]> = {
     ["Running the packaging dry run", "Running the slow network test"],
     ["'Recheck keyboard focus'", "'Check keyboard focus'"],
   ],
-  Commands: [
-    ["Plan name wraps under its badge on phones", "Promo code field wraps on small phones"],
-    ["Ultra card has no label yet in plan-card.ts", "Pay button has no label yet in pay-form.ts"],
-    ["Max and Ultra buttons wrap at tablet width", "Total and tax lines wrap at tablet width"],
-    ["codium-bugs.md", "checkout-bugs.md"],
-    ["five Codium bugs", "five checkout bugs"],
-    ["the Codium bugs", "the checkout bugs"],
-    ["Codium bugs", "Checkout bugs"],
-  ],
   Brain: [
+    // Said as the app of today works: a lesson is used from the next request on, and a document stays with its owner.
+    ["Anything new waits for your review.", "Undo anything it learned in one click."],
+    ["Vector will learn as it works. New entries wait for your review before it uses them.", "Vector learns as it works."],
+    [
+      "Documents are read on this computer and stay private.",
+      "Documents are read on this computer and kept from guests and from models that may train on prompts.",
+    ],
+    [
+      "These helpers send bounded excerpts to a qualified model with zero data retention.",
+      "These helpers send short excerpts to a Codium model, only if you turn this on.",
+    ],
+    ["Runs on Codium Auto (Codium).", "Runs on Claude Sonnet 5.5."],
+    ["for less of your Codium.", "for less money."],
     ["Vector 2.0", "Vector"],
     ["Codium tiers v3.pdf", "Store returns v3.pdf"],
     ["What people ask about Codium", "What people ask about returns"],
@@ -333,6 +309,10 @@ const only: Record<string, Swap[]> = {
     ],
   ],
   Models: [
+    // With Vector Local on, the web is off as well.
+    ["Vector Local: your network", "Vector Local: no web"],
+    ["Local · your network", "Local · no web"],
+    ["Web: 2 pages, 3 other hosts they loaded, 1 search", "Web: nothing yet"],
     // The design leaves most names out. These are models from the site's own list (vectordev.ai/models/api.json), with
     // the sizes it gives, on 23 December 2026. The three on this computer are ones LM Studio serves.
     [
@@ -371,6 +351,16 @@ const only: Record<string, Swap[]> = {
 }
 
 const shared: Swap[] = [
+  // Codium is not on sale yet, so the screens run on a key of one's own: a model by name, what it cost, and no allowance.
+  ["Wants to run pnpm install --frozen-lockfile", "Wants to read ../market-site/logo.svg"],
+  ["Session usage: Codium", "Session usage: $0.42"],
+  [">Codium</span>", ">$0.42</span>"],
+  [" · Codium · ", " · $0.42 · "],
+  ["Codium Auto", "Claude Sonnet 5.5"],
+  [
+    /(aria-label="Codium: 64% of this month left, renews December 1" style="height: 24px; (?:flex: none; )?display: )inline-flex/g,
+    "$1none",
+  ],
   [/Release 1\.99\.\d+ checklist/g, "Winter release checklist"],
   // Projects and their branches
   [/@vector\/app@1\.99\.\d+/g, "@market/app@2.14.0"],
@@ -454,11 +444,6 @@ const shared: Swap[] = [
   ["packages/core/test/review", "packages/core/test/stock"],
   // Its code
   ['"review.finding.dismiss": "Dismiss"', '"cart.item.remove": "Remove"'],
-  ['"review.finding.verified": "Double-checked"', '"cart.item.checked": "Stock checked"'],
-  [
-    '"review.evidence.missing": "No evidence on record for this finding"',
-    '"cart.stock.missing": "No stock count on record for this item"',
-  ],
   ['"review.evidence.', '"cart.stock.'],
   ['"Evidence checked"', '"Stock checked"'],
   ['"Evidence missing"', '"Stock count missing"'],
@@ -473,17 +458,7 @@ const shared: Swap[] = [
   ["evidenceLabel", "stockLabel"],
   ["EvidenceNote", "StockNote"],
   ["EVIDENCE_LABEL", "STOCK_LABEL"],
-  ["evidenceFor(model: ModelRef, now: Date)", "stockFor(product: Product, now: Date)"],
-  ["certificates.find((item) => item.model === model.id)", "counts.find((item) => item.sku === product.sku)"],
-  ['status: "unvetted"', 'status: "unknown"'],
-  [
-    'toFinding(raw, context({ verifiedAt: "2026-11-01", head: "2026-11-08" }))',
-    'toCartItem(raw, context({ countedAt: "2026-11-01", openedAt: "2026-11-08" }))',
-  ],
-  ["toFinding(raw: RawFinding, ctx: ReviewContext): Finding", "toCartItem(raw: RawItem, ctx: CartContext): CartItem"],
   ["FindingRow(props: FindingRowProps)", "CartRow(props: CartRowProps)"],
-  ["FindingCard(props: { finding: Finding })", "CartCard(props: { item: CartItem })"],
-  ["<FindingHeader finding={props.finding} />", "<CartItemPhoto item={props.item} />"],
   ["<FindingLocation finding={props.finding} />", "<CartItemPrice item={props.item} />"],
   ["<FindingBody finding={props.finding} />", "<CartItemName item={props.item} />"],
   ["props.finding.evidence", "props.item.stock"],
@@ -492,21 +467,11 @@ const shared: Swap[] = [
   ["finding.evidence", "item.stock"],
   ["modelEvidence", "stockCount"],
   ["ModelEvidence", "StockCount"],
-  ["staleEvidence", "staleStock"],
   ["evidenceAt", "countedAt"],
-  ["const finding = ", "const item = "],
-  ["ctx.verify.get(raw.id)", "ctx.counts.get(raw.id)"],
-  ["summarize(findings: Finding[])", "summarize(items: CartItem[])"],
-  ["findings.filter((f) => f.verified)", "items.filter((item) => item.counted)"],
-  ["findings.filter((f) => f.evidence", "items.filter((item) => item.stock"],
-  ["total: findings.length", "total: items.length"],
-  ["const evidence = ", "const stock = "],
   ["const verified = ", "const counted = "],
   ["!verified", "!counted"],
-  ["= verified ?", "= counted ?"],
   ["verified.ok === false", "counted.ok === false"],
   ["verified.at", "counted.at"],
-  ["verified?.at", "counted?.at"],
   ["ctx.head.committedAt", "ctx.cart.openedAt"],
 ]
 

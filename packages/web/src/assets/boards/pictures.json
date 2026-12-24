@@ -1,18 +1,9 @@
 {
-  "AgentDashboard/board": "b26c57538821f623",
-  "Brain/memory": "d09219728f0e9151",
-  "Browser-A/driving": "5140b361338d3a80",
-  "Browser-A/waiting": "8bb50c6455c4b842",
-  "Changes/list": "70a33f4fa190ac92",
-  "Chat/new": "ae5b58cfc32c1407",
-  "Chat/permission": "396ecd91b150d09a",
-  "Chat/session": "17e464ee073ec0dc",
-  "Commands/menu": "cf4ad95c712dd174",
-  "Commands/running": "4db00d0e593a4816",
-  "Models/picker": "57304e827666ac99",
-  "Plan/drafting": "f89440fa99eb8253",
-  "Plan/ready": "757857d4d56bb971",
-  "Research/plan": "172c84ac99989694",
-  "Vectorscope-Review/done": "235604ded4e0b892",
-  "Vectorscope-Review/running": "8fbb18ad3eb843a2"
+  "AgentDashboard/board": "e2ca7c643e445784",
+  "Brain/memory": "0e0a2cd0df3e5710",
+  "Chat/new": "614abf65ab541ceb",
+  "Models/local": "70b6eb81f0eb68b4",
+  "Plan/ready": "23ccb471f865721b",
+  "Research/plan": "140341c173eb2c41",
+  "Vectorscope-Review/running": "99dc86529047f966"
 }

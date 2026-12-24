@@ -1,10 +1,11 @@
-// What the owner decided after the boards were drawn (docs/vector/design/signature/PLAN.md, December 2026). The boards
+// What the owner decided after the boards were drawn (docs/vector/design/signature/PLAN.md on the redesign branch). The boards
 // are not redrawn, so the site changes them on the way in, as the app does when it is built from them:
 //
 // - On-call and the iOS Simulator come after the release. Artifacts is the fourth row of the sidebar, without a count,
 //   and nothing opens a simulator.
 // - A new session asks "What should we build?".
 // - No plan is on sale yet, so the account row says "You" and names none.
+// - A page or a tab that a board only names, with a note on where it is drawn, does not open.
 //
 // test/board-words.test.ts checks that no board shows any of it.
 
@@ -35,5 +36,13 @@ export function siteDecisions(source: string) {
       .replaceAll("You · Codium Max", "You")
       .replace(/<span style="color: [^"]*"> · <\/span><span style="color: [^"]*">Codium Max<\/span>/g, "")
       .replaceAll("Included in Codium Max.", "Included with Codium.")
+      .replace("pick: () => this.put({ page: it[0], menu: null })", "pick: () => this.put({ menu: null })")
+      .replace(/const VIEWS = \[\['learned', 'Learned'\],.*\];/, "const VIEWS = [['learned', 'Learned']];")
+      .replace(/<p [^>]*>Not drawn: [^<]*<\/p>\n/g, "")
+      .replace(/note: 'Drawn on ' \+[^\n]*/, "note: '',")
+      .replace(/ \(drawn on [^)']*\)/g, "")
+      .replaceAll(" (the build shows today’s name)", "")
+      .replaceAll(" (name not shown in this mockup)", "")
+      .replaceAll("Name not shown in this mockup", "A model")
   )
 }
