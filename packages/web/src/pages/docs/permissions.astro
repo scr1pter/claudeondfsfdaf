@@ -293,7 +293,9 @@ export const prerender = true
             read-only, so <code>git commit</code> and new branches fail there while it is on, and Vector says so after
             the failed command. Commit from your own terminal, or with the sandbox off. Vector Local's sandbox does the
             same, and there it is Vector Local you turn off. Both also keep the Git config and hooks of
-            the repository you opened, and of its submodules, read-only, because Git runs the programs they name.
+            the repository you opened, and of its submodules, read-only, because Git runs the programs they name. That
+            includes the folder <code>core.hooksPath</code> names, such as <code>.husky</code>, but not the project's
+            own code a hook goes on to run.
             Neither covers a repository that a command makes, or a submodule whose <code>.git</code> is a folder of its
             own. <a href="/docs/local">Vector Local</a> says which Git does not look inside one while it is on; with
             this sandbox alone, all of Vector's Git does. A

@@ -97,9 +97,16 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             from your own terminal, or turn Vector Local off. The Git config and hooks of the repository you
             opened, and of its submodules, are read-only too, because Git runs the programs they name: a command there
             cannot run <code>git remote add</code>, set a branch to track another or install a hook, and Vector says so
-            when one tries. Filters you set up yourself, such as Git LFS, keep working. A terminal the agent opened
-            before you turned Vector Local on runs outside the sandbox, so Vector asks before the agent types into it
-            again.
+            when one tries. So is the folder <code>core.hooksPath</code> names, such as <code>.githooks</code> or
+            <code>.husky</code>, so a command cannot edit a hook there or switch to a commit whose hooks differ. Filters
+            you set up yourself, such as Git LFS, keep working, but Vector's own Git takes no program from a folder in
+            the project, such as <code>node_modules/.bin</code>. A terminal the agent opened before you turned Vector
+            Local on runs outside the sandbox, so Vector asks before the agent types into it again.
+          </p>
+          <p>
+            Only the hook itself is kept as it is. When you commit in Vector, your hooks run outside the sandbox, and a
+            hook that runs the project's own code, such as <code>npm test</code> or lint-staged, runs whatever the
+            project holds at that moment, including what an agent wrote. Review the changes before you commit.
           </p>
           <p>
             Two kinds of repository inside yours are not covered, and a command can write their config and hooks: one

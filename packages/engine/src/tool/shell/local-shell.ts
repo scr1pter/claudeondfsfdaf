@@ -33,7 +33,7 @@ export const node = makeGlobalNode({
                   command: input.command,
                   workspaceRoot: input.workspaceRoot,
                 }) ??
-                Sandbox.checkoutSettingsNotice(failed) ??
+                Sandbox.checkoutSettingsNotice({ ...failed, folders: [input.cwd, input.workspaceRoot] }) ??
                 Sandbox.madeRepositoryNotice({
                   command: input.command,
                   output: result.output,

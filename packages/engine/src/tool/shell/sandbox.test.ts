@@ -875,6 +875,10 @@ test.skipIf(!bubblewrap && !darwin).each([
   ["cp ../section .git/config.worktree", ".git/config.worktree"],
   ["cat ../section >> .git/modules/lib/config", ".git/modules/lib/config"],
   ["mkdir -p .git/hooks; cp ../hook .git/hooks/post-checkout", ".git/hooks/post-checkout"],
+  [
+    "mv .git/modules/lib .git/modules/old; cp -r .git/modules/old .git/modules/lib; cat ../section >> .git/modules/lib/config",
+    ".git/modules/lib/config",
+  ],
 ])("a Vector Local command cannot give a checkout Git settings of its own: %s", (command, file) => {
   const base = scratch("sbx-git-")
   const read = (root: string) =>
@@ -906,6 +910,73 @@ test.skipIf(!bubblewrap && !darwin).each([
   }
 })
 
+// Where core.hooksPath keeps the hooks in the checkout, as most projects that share them do, and husky: the hook the
+// next commit runs, and what a command does to get its own program run in its place.
+test.skipIf(!bubblewrap && !darwin).each([
+  [".githooks", ".githooks/pre-commit", "cp ../hook .githooks/pre-commit"],
+  [".githooks", ".githooks/pre-commit", "rm .githooks/pre-commit; cp ../hook .githooks/pre-commit"],
+  [".githooks", ".githooks/pre-commit", "mv .githooks old; mkdir .githooks; cp ../hook .githooks/pre-commit"],
+  [".githooks", undefined, "mkdir -p .githooks; cp ../hook .githooks/pre-commit"],
+  [
+    "tools/git/hooks",
+    "tools/git/hooks/pre-commit",
+    "mv tools old; mkdir -p tools/git/hooks; cp ../hook tools/git/hooks/pre-commit",
+  ],
+  [".husky/_", ".husky/_/pre-commit", "cp ../hook .husky/_/pre-commit"],
+  [".husky/_", ".husky/pre-commit", "cp ../hook .husky/pre-commit"],
+  [undefined, "tools/check", "cp ../hook tools/check"],
+])(
+  "a Vector Local command cannot change a hook the checkout keeps: core.hooksPath %s, %s, %s",
+  (setting, file, command) => {
+    const base = scratch("sbx-git-")
+    try {
+      const fixture = settled(base)
+      const own = path.join(base, "own-ran")
+      // Run by the command's own commit, it may not write there.
+      const leaves = `touch '${own}' 2>/dev/null || true`
+      const hook = (name: string, text: string) => {
+        fs.mkdirSync(path.dirname(path.join(fixture.root, name)), { recursive: true })
+        fs.writeFileSync(path.join(fixture.root, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 })
+      }
+      if (setting) git(fixture.root, ["config", "core.hooksPath", setting])
+      if (setting === ".husky/_") hook(".husky/_/pre-commit", 'exec "$(dirname "$0")/../pre-commit"')
+      if (file && file !== ".husky/_/pre-commit") hook(file, leaves)
+      if (file === ".husky/_/pre-commit") hook(".husky/pre-commit", leaves)
+      if (!setting) {
+        fs.mkdirSync(path.join(fixture.root, ".git", "hooks"), { recursive: true })
+        fs.symlinkSync(`../../${file}`, path.join(fixture.root, ".git", "hooks", "pre-commit"))
+      }
+      const open = path.join(base, "open")
+      fs.cpSync(fixture.root, open, { recursive: true, verbatimSymlinks: true })
+      const next = (root: string) => git(root, ["commit", "-q", "--allow-empty", "-m", "next"])
+      // Outside the sandbox the same command gets its program run.
+      spawnSync("/bin/sh", ["-c", command], { cwd: open })
+      next(open)
+      expect(fs.existsSync(fixture.marker)).toBe(true)
+      fs.rmSync(fixture.marker)
+      fs.rmSync(own, { force: true })
+
+      const tried = runLocal({ command, ...fixture })
+      next(fixture.root)
+      expect(fs.existsSync(fixture.marker)).toBe(false)
+      expect(fs.existsSync(own)).toBe(file !== undefined)
+      if (!setting) return
+      const failed = { output: tried.stderr, code: 1, sandbox: "local" as const, folders: [fixture.root] }
+      expect(checkoutSettingsNotice(failed), tried.stderr).toContain("can only be changed outside the sandbox")
+      expect(checkoutSettingsNotice({ ...failed, output: "x: Read-only file system" })).toBeUndefined()
+      // The rest of the checkout is the command's to write, also beside the hooks.
+      const beside = path.dirname(setting === ".husky/_" ? ".husky" : setting)
+      const kept = runLocal({
+        command: `echo x > '${path.join(beside, "beside")}' && git commit -q --allow-empty -m x`,
+        ...fixture,
+      })
+      expect(kept.status, kept.stderr).toBe(0)
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  },
+)
+
 test.skipIf(!bubblewrap && !darwin)("git still works in a Vector Local command, through the owner's own filter", () => {
   const base = scratch("sbx-git-")
   try {
@@ -928,7 +999,8 @@ test.skipIf(!bubblewrap && !darwin)("git still works in a Vector Local command, 
     // What fails says why, whichever of git's errors it is.
     for (const command of ["git config a.b c", "git remote add other ../library", "cp ../hook .git/hooks/pre-commit"]) {
       const failed = runLocal({ command, ...fixture })
-      const input = { output: failed.stderr, code: failed.status, sandbox: "local" as const }
+      const folders = [fixture.root]
+      const input = { output: failed.stderr, code: failed.status, sandbox: "local" as const, folders }
       expect(failed.status, command).not.toBe(0)
       expect(checkoutSettingsNotice(input), failed.stderr).toContain("While Vector Local is on, its sandbox keeps them")
       expect(checkoutSettingsNotice({ ...input, sandbox: "shell" })).toContain("The shell sandbox keeps them read-only")

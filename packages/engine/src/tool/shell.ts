@@ -2165,7 +2165,7 @@ export const ShellTool = Tool.define(
               ...failed,
               command: input.command,
               workspaceRoot: input.workspaceRoot,
-            }) ?? Sandbox.checkoutSettingsNotice(failed))
+            }) ?? Sandbox.checkoutSettingsNotice({ ...failed, folders: [input.cwd, input.workspaceRoot] }))
           : undefined
       if (linked) meta.push(linked)
       const made =

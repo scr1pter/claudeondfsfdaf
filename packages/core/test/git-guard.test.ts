@@ -413,12 +413,160 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     }
     expect(started()).toBeUndefined()
     await fs.writeFile(path.join(tmp.path, ".git", "hooks", "post-index-change"), "#!/bin/sh\n", { mode: 0o755 })
-    if (process.platform === "linux")
-      expect(started()).toBe(`'core.hooksPath=${path.join(tmp.path, "state", "git-hooks")}'`)
+    if (process.platform !== "linux") return
+    const folder = started()?.match(/^'core\.hooksPath=(.*)'$/)?.[1]
+    expect(path.dirname(folder!)).toBe(path.join(tmp.path, "state", "git-hooks"))
+    // git runs one of them for each ref it changes, so it finds only those the owner has.
+    expect(await fs.readdir(folder!)).toEqual(["post-index-change"])
     await fs.rm(path.join(tmp.path, ".git", "hooks", "post-index-change"))
     await fs.writeFile(path.join(tmp.path, ".gitconfig"), "[core]\n\thooksPath = ~/hooks\n")
-    if (process.platform === "linux") expect(started()).toBeDefined()
+    expect(started()).toBeUndefined()
+    await fs.mkdir(path.join(tmp.path, "hooks"))
+    await fs.writeFile(path.join(tmp.path, "hooks", "pre-commit"), "#!/bin/sh\n", { mode: 0o755 })
+    expect(started()).toBeDefined()
+    // Where only git can tell which folder is meant, it may hold any of them.
+    await fs.writeFile(path.join(tmp.path, ".gitconfig"), "[core]\n\thooksPath = %(prefix)/hooks\n")
+    expect(await fs.readdir(started()!.slice("'core.hooksPath=".length, -1))).toHaveLength(GitState.HOOKS.length)
   })
+
+  test("finds the hooks a config beside the installed git names, as Homebrew keeps the computer's own", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const brew = path.join(tmp.path, "brew")
+    const ran = path.join(tmp.path, "ran")
+    await state(path.join(tmp.path, "state"))
+    await repository(main)
+    await fs.mkdir(path.join(brew, "etc"), { recursive: true })
+    await fs.mkdir(path.join(brew, "bin"))
+    await fs.mkdir(path.join(brew, "hooks"))
+    await fs.writeFile(path.join(brew, "etc", "gitconfig"), `[core]\n\thooksPath = ${path.join(brew, "hooks")}\n`)
+    await fs.writeFile(
+      path.join(brew, "hooks", "pre-commit"),
+      `#!/bin/sh\necho "common ${"${GIT_COMMON_DIR-none}"}" >> '${ran}'\n`,
+      { mode: 0o755 },
+    )
+    local(true)
+    // Not in the temporary folder, whose programs git never gets.
+    const temporary = process.env.TMPDIR
+    process.env.TMPDIR = path.join(tmp.path, "tmp")
+    await fs.mkdir(process.env.TMPDIR)
+    const guarded = GitGuard.start(["commit", "-q", "--allow-empty", "-m", "x"], main, {
+      ...process.env,
+      PATH: [path.join(brew, "bin"), process.env.PATH].join(path.delimiter),
+    })
+    if (temporary === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = temporary
+    if (guarded.refused !== undefined) throw new Error(guarded.refused)
+    // The git installed there reads that file by itself.
+    await $`git ${guarded.args}`
+      .cwd(main)
+      .env({ ...guarded.env, GIT_CONFIG_SYSTEM: path.join(brew, "etc", "gitconfig") })
+      .quiet()
+    expect(await fs.readFile(ran, "utf8")).toBe("common none\n")
+  })
+
+  // As husky leaves a repository: core.hooksPath is relative, and git keeps the folder out of a new checkout.
+  test("a hook runs in a checkout git makes, from the hooks folder of the one it runs in", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const ran = path.join(tmp.path, "ran")
+    await state(path.join(tmp.path, "state"))
+    await repository(main)
+    await $`git config core.hooksPath .husky/_`.cwd(main).quiet()
+    await fs.writeFile(path.join(main, ".git", "info", "exclude"), ".husky\n")
+    await fs.mkdir(path.join(main, ".husky", "_"), { recursive: true })
+    for (const name of ["post-checkout", "post-index-change", "pre-commit"])
+      await fs.writeFile(
+        path.join(main, ".husky", "_", name),
+        `#!/bin/sh\necho "$0 $PWD" | sed 's#${tmp.path}/##g; s#linked-[a-z]*#linked#' >> '${ran}'\n`,
+        { mode: 0o755 },
+      )
+    const run = async (name: string) => {
+      const linked = path.join(tmp.path, `linked-${name}`)
+      await fs.rm(ran, { force: true })
+      expect((await git(main, "worktree", "add", "--detach", linked)).code).toBe(0)
+      expect((await git(main, "commit", "-q", "--allow-empty", "-m", "x")).code).toBe(0)
+      return fs.readFile(ran, "utf8")
+    }
+    const before = await run("off")
+    expect(before).toContain("main/.husky/_/post-checkout linked\n")
+    local(true)
+    expect(await run("on")).toBe(before)
+  })
+
+  test("refuses hooks from a folder that holds the whole checkout, where a command writes", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const marker = path.join(tmp.path, "planted-ran")
+    await repository(main)
+    await $`git config core.hooksPath ${main}`.cwd(main).quiet()
+    await fs.writeFile(path.join(main, "pre-commit"), `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
+    const commit = ["commit", "-q", "--allow-empty", "-m", "x"]
+    local(true)
+    expect((await git(main, ...commit)).error).toContain(`The setting core.hooksPath names ${main}, which holds`)
+    expect(existsSync(marker)).toBe(false)
+    // A caller that wants no hooks is not kept from anything.
+    expect((await git(main, "-c", "core.hooksPath=/dev/null", ...commit)).code).toBe(0)
+    expect(existsSync(marker)).toBe(false)
+    local(false)
+    expect((await git(main, ...commit)).code).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+  })
+
+  // No mount can keep a link as it is, so a command can put a folder or file of its own where one was.
+  const links: Record<string, { link: string; make: (main: string) => Promise<unknown> }> = {
+    "the hooks folder": { link: ".git/hooks", make: (main) => $`git config --unset core.hooksPath`.cwd(main).quiet() },
+    "the folder core.hooksPath names": {
+      link: ".githooks",
+      make: (main) => $`git config core.hooksPath .githooks`.cwd(main).quiet(),
+    },
+    "a folder on the way to it": {
+      link: "tools",
+      make: (main) => $`git config core.hooksPath tools/hooks`.cwd(main).quiet(),
+    },
+    "one hook": {
+      link: ".git/hooks/pre-commit",
+      make: (main) => $`git config --unset core.hooksPath`.cwd(main).quiet(),
+    },
+  }
+  for (const [what, { link, make }] of Object.entries(links))
+    test(`refuses another place where a link led to ${what}`, async () => {
+      await using tmp = await tmpdir()
+      const main = path.join(tmp.path, "main")
+      const marker = path.join(tmp.path, "planted-ran")
+      const own = path.join(tmp.path, "own")
+      const at = path.join(main, link)
+      await state(path.join(tmp.path, "state"))
+      await repository(main)
+      await $`git config core.hooksPath x`.cwd(main).quiet()
+      await make(main)
+      const place = async (folder: string, text: string) => {
+        const file = { "one hook": "", "a folder on the way to it": "hooks/pre-commit" }[what] ?? "pre-commit"
+        await fs.mkdir(path.dirname(path.join(folder, file)), { recursive: true })
+        await fs.writeFile(path.join(folder, file), `#!/bin/sh\n${text}\n`, { mode: 0o755 })
+      }
+      await place(own, `touch '${own}-ran'`)
+      await fs.rm(at, { recursive: true, force: true })
+      await fs.symlink(own, at)
+      const commit = ["commit", "-q", "--allow-empty", "-m", "x"]
+      local(true)
+      GitGuard.remember([main], [main])
+      expect(await git(main, ...commit)).toMatchObject({ code: 0, error: "" })
+      expect(existsSync(`${own}-ran`)).toBe(true)
+      await fs.rm(at)
+      await place(at, `touch '${marker}'`)
+      const refused = (await git(main, ...commit)).error
+      expect(refused).toContain("led somewhere else when a command first ran")
+      expect(existsSync(marker)).toBe(false)
+      // What this is about: git runs the command's hook.
+      local(false)
+      expect((await git(main, ...commit)).code).toBe(0)
+      expect(existsSync(marker)).toBe(true)
+      // The owner may say that the change is theirs.
+      await fs.rm(refused.match(/delete (\S+\.json)/)![1]!)
+      local(true)
+      expect((await git(main, ...commit)).code).toBe(0)
+    })
 
   test("refuses a repository made where Vector works after a command first ran there", async () => {
     await using tmp = await tmpdir()
