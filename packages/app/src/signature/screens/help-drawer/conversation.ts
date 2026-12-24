@@ -16,7 +16,19 @@ const [conversation, setConversation] = createStore({
 })
 
 export { conversation }
-export const setHelpDraft = (text: string) => setConversation("draft", text)
+
+/** An engine to ask; undefined for one that cannot be asked. */
+type Engine = VectorClient | undefined
+
+// The engines beside whose session the text in the box was written, or that held it. They are asked wherever it is sent
+// from, until it goes out or the box is empty.
+const beside = new Set<Engine>()
+
+export function setHelpDraft(text: string, engines: Engine[]) {
+  if (!text.trim()) beside.clear()
+  if (text.trim()) engines.forEach((engine) => beside.add(engine))
+  setConversation("draft", text)
+}
 
 export async function askHelp(input: {
   question: string
@@ -54,16 +66,22 @@ export async function askHelp(input: {
 
 /**
  * Holds a question while zero data retention is on, or while an engine does not say (`unread`), which counts as on: the
- * assistant is a model no agreement covers. `engines` are those of the servers on screen; each is read at the moment of
- * every question, and again when another one came on screen meanwhile.
+ * assistant is a model no agreement covers. `engines` are those of servers.ts. Each is read at the moment of every
+ * question, and all again when another one came on screen meanwhile.
  */
-export const retentionHold = (engines: () => (VectorClient | undefined)[], unread: string) => {
+export const retentionHold = (engines: () => Engine[], unread: string) => {
   const hold = async (): Promise<string | undefined> => {
-    const asked = engines()
-    if (asked.length === 0) return unread
-    const held = await Promise.all(asked.map((engine) => (engine ? engineHold(engine, unread) : unread)))
-    if (held.some(Boolean)) return held.includes(ZDR_REFUSAL) ? ZDR_REFUSAL : unread
-    return engines().every((engine) => asked.includes(engine)) ? undefined : hold()
+    const asked = [...new Set([...engines(), ...beside])]
+    const answers = await Promise.all(
+      asked.map(async (engine) => ({ engine, held: engine ? await engineHold(engine, unread) : unread })),
+    )
+    const held = answers.filter((answer) => answer.held)
+    held.forEach((answer) => beside.add(answer.engine))
+    if (held.length > 0) return held.find((answer) => answer.held === ZDR_REFUSAL)?.held ?? unread
+    if (!engines().every((engine) => asked.includes(engine))) return hold()
+    // A held question can still stand there while a suggestion goes out.
+    if (!conversation.draft.trim()) beside.clear()
+    return undefined
   }
   return hold
 }

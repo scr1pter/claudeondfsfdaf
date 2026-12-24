@@ -3,14 +3,9 @@
 // and not a dialog: anything marked as a dialog takes Escape from the panels and pages beside it. Questions, answers
 // and their limits are today's (features/help).
 import { Tabs } from "@kobalte/core/tabs"
-import { useParams, useSearchParams } from "@solidjs/router"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from "solid-js"
-import { useGlobal } from "@/context/global"
 import { usePlatform } from "@/context/platform"
-import { resolveRouteServer, useServer } from "@/context/server"
-import { useTabs } from "@/context/tabs"
-import { decode64 } from "@/utils/base64"
 import { useFrameContext } from "../frame/frame-context"
 import { closeSignatureOverlay } from "../frame/overlays"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
@@ -18,6 +13,7 @@ import { hideBrowserPages, returnFocus, takeFocus } from "../screens/dialogs/bor
 import { askHelp, conversation, retentionHold, setHelpDraft } from "../screens/help-drawer/conversation"
 import { contextFor, drawerDocs } from "../screens/help-drawer/docs"
 import { FreeModels } from "../screens/help-drawer/free-models"
+import { useEngines } from "../screens/help-drawer/servers"
 
 const SITE = "https://vectordev.ai/docs"
 const SUGGESTIONS = ["vxs.help.suggest.parallel", "vxs.help.suggest.editor", "vxs.help.suggest.provider"] as const
@@ -41,11 +37,7 @@ globalThis.window?.addEventListener(
 function HelpDrawer(props: OverlayProps) {
   const ctx = useFrameContext()
   const platform = usePlatform()
-  const global = useGlobal()
-  const server = useServer()
-  const tabs = useTabs()
-  const params = useParams<{ serverKey?: string }>()
-  const [search] = useSearchParams<{ draftId?: string }>()
+  const engines = useEngines()
   const id = createUniqueId()
   const docs = createMemo(() => drawerDocs(ctx))
   const [opened, setOpened] = createSignal<string>()
@@ -55,17 +47,6 @@ function HelpDrawer(props: OverlayProps) {
   returnFocus(() => drawer)
   takeFocus(() => field)
   hideBrowserPages()
-
-  // The server of the session or the draft on screen: the sidebar opens another server's without connecting to it.
-  const shown = () => {
-    if (params.serverKey) return [resolveRouteServer(global.servers.list(), decode64(params.serverKey))]
-    return tabs.store
-      .filter((tab) => tab.type === "draft" && tab.draftID === search.draftId)
-      .map((tab) => resolveRouteServer(global.servers.list(), tab.server))
-  }
-  const engines = () => [
-    ...new Set([server.current, ...shown()].map((item) => item && global.ensureServerCtx(item).sdk.client)),
-  ]
 
   const ask = (question: string) => {
     if (!question.trim() || conversation.busy) return
@@ -164,7 +145,7 @@ function HelpDrawer(props: OverlayProps) {
                 aria-label={ctx.t("vxs.help.field")}
                 placeholder={ctx.t("vxs.help.placeholder")}
                 value={conversation.draft}
-                onInput={(event) => setHelpDraft(event.currentTarget.value)}
+                onInput={(event) => setHelpDraft(event.currentTarget.value, engines())}
                 onKeyDown={(event) => {
                   // An Enter that ends an input method's word is not a question.
                   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return

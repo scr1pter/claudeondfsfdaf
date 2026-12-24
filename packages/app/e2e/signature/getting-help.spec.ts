@@ -692,59 +692,111 @@ test.describe("the Help drawer", () => {
     expect(asked).toHaveLength(1)
   })
 
-  test("another server's session on screen has its say too, also when it comes up during the question", async ({
-    page,
-  }) => {
+  test.describe("two servers, the other one with zero data retention on", () => {
     // The app's own server is at the other of the two addresses.
     const other = { url: "http://localhost:4096", name: "Build server" }
-    const engine = { gate: Promise.resolve() }
-    const asked = await noteQuestions(page)
-    await open(page, {
-      other,
-      zdr: async (route) => {
-        const on = route.request().url().startsWith(other.url)
-        if (!on) await engine.gate
-        await route.fulfill({ json: status(on), headers: CORS })
-      },
+    const isOther = (url: string) => url.startsWith(other.url)
+    const retention = /\/zdr(?:\?|$)/
+    const start = async (page: Page) => {
+      const engine = { gate: Promise.resolve() }
+      const asked = await noteQuestions(page)
+      await open(page, {
+        other,
+        zdr: async (route) => {
+          const on = isOther(route.request().url())
+          if (!on) await engine.gate
+          await route.fulfill({ json: status(on), headers: CORS })
+        },
+      })
+      const own = page.url()
+      const go = async () => {
+        await page
+          .locator('[data-vxs-part="tree-host"]')
+          .filter({ hasText: other.name })
+          .locator('[data-component="vxs-tree-row"]')
+          .filter({ hasText: "Recheck keyboard" })
+          .first()
+          .click()
+        await expect(page).not.toHaveURL(own)
+      }
+      const back = async () => {
+        await page.goBack()
+        await expect(page).toHaveURL(own)
+      }
+      const send = async (question: string) => {
+        await field(page).fill(question)
+        await field(page).press("Enter")
+      }
+      return { asked, engine, go, back, send }
+    }
+    const held = (page: Page) =>
+      expect(help(page).getByRole("alert")).toContainText("off while zero data retention is on")
+
+    test("its session on screen has its say, also when it comes up during the question", async ({ page }) => {
+      const { asked, engine, go, back, send } = await start(page)
+      await go()
+      await openHelp(page)
+      await send("Where is Settings?")
+      await held(page)
+
+      // The app's own server says off, but the other one's session is there before it has said so.
+      await back()
+      await field(page).fill("")
+      const gate = Promise.withResolvers<void>()
+      engine.gate = gate.promise
+      const read = page.waitForRequest((request) => retention.test(request.url()) && !isOther(request.url()))
+      await send("Where is the terminal?")
+      await read
+      await expect(help(page).getByRole("alert")).toHaveCount(0)
+      await go()
+      gate.resolve()
+      await held(page)
+      await expect(field(page)).toHaveValue("Where is the terminal?")
+      expect(asked).toHaveLength(0)
+
+      await back()
+      await field(page).fill("")
+      await send("Where is Settings?")
+      await expect(help(page).getByRole("log")).toContainText("Answer 1")
+      expect(asked).toHaveLength(1)
     })
-    const own = page.url()
-    const row = page
-      .locator('[data-vxs-part="tree-host"]')
-      .filter({ hasText: other.name })
-      .locator('[data-component="vxs-tree-row"]')
-      .filter({ hasText: "Recheck keyboard" })
-      .first()
-    await row.click()
-    await expect(page).not.toHaveURL(own)
-    await openHelp(page)
-    await page.keyboard.type("Where is Settings?")
-    await page.keyboard.press("Enter")
-    const alert = help(page).getByRole("alert")
-    await expect(alert).toContainText("off while zero data retention is on")
 
-    // The app's own server says off, but the other one's session is there before it has said so.
-    await page.goBack()
-    await expect(page).toHaveURL(own)
-    const gate = Promise.withResolvers<void>()
-    engine.gate = gate.promise
-    const read = page.waitForRequest(
-      (request) => /\/zdr(?:\?|$)/.test(request.url()) && !request.url().startsWith(other.url),
-    )
-    await field(page).press("Enter")
-    await read
-    await expect(alert).toHaveCount(0)
-    await row.click()
-    await expect(page).not.toHaveURL(own)
-    gate.resolve()
-    await expect(alert).toContainText("off while zero data retention is on")
-    await expect(field(page)).toHaveValue("Where is Settings?")
-    expect(asked).toHaveLength(0)
+    test("a page that covers its session holds the question too", async ({ page }) => {
+      const { asked, go, send } = await start(page)
+      await go()
+      await openHelp(page)
+      await send("Where is Settings?")
+      await held(page)
+      await page.keyboard.press("Escape")
+      // The message above gives a reason to go to Settings.
+      await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Settings", exact: true }).click()
+      await expect(page).toHaveURL(/\/place\/settings/)
+      await openHelp(page)
+      await expect(field(page)).toHaveValue("Where is Settings?")
+      await field(page).press("Enter")
+      await held(page)
+      await field(page).fill("")
+      await send("A new question over Settings")
+      await held(page)
+      expect(asked).toHaveLength(0)
+    })
 
-    await page.goBack()
-    await expect(page).toHaveURL(own)
-    await field(page).press("Enter")
-    await expect(help(page).getByRole("log")).toContainText("Answer 1")
-    expect(asked).toHaveLength(1)
+    test("what was written beside its session is not sent from another one", async ({ page }) => {
+      const { asked, go, back, send } = await start(page)
+      await go()
+      await openHelp(page)
+      await field(page).fill("Where is Settings?")
+      await back()
+      await field(page).press("Enter")
+      await held(page)
+      await expect(field(page)).toHaveValue("Where is Settings?")
+      expect(asked).toHaveLength(0)
+      // Emptied, the box has nothing of that session any more.
+      await field(page).fill("")
+      await send("Where is the terminal?")
+      await expect(help(page).getByRole("log")).toContainText("Answer 1")
+      expect(asked).toHaveLength(1)
+    })
   })
 
   test("a suggestion leaves a held question in the box", async ({ page }) => {
