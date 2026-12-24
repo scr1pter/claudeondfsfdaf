@@ -15,6 +15,7 @@ import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useLocal } from "@/context/local"
 import { usePermission } from "@/context/permission"
+import { mayLeave } from "@/context/permission-mode"
 import { usePlanMode } from "@/context/plan-mode"
 import { usePlatform } from "@/context/platform"
 import { type ContextItem, type ImageAttachmentPart, type Prompt, type usePrompt } from "@/context/prompt"
@@ -1350,13 +1351,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     session: Session,
     directory: string,
     draft: { id: string; server: DraftTab["server"] } | undefined,
-    autoAccept: boolean,
+    box: { full: boolean; plan: boolean },
     model?: { providerID: string; modelID: string },
   ) => {
     seed(directory, session)
-    if (autoAccept) permission.startWith(session.id, directory, true)
-    // The folder it starts in may be another one than the box spoke for, with Full access of its own.
-    if (input.askInSession?.() || (!input.autoAccept() && permission.wantsAutoAccept(session.id, directory)))
+    if (box.full && !box.plan) permission.startWith(session.id, directory, true)
+    // Manual when it was sent, or chosen since. The folder it starts in may be another one than the box spoke for, with
+    // Full access of its own, or have got that since.
+    const manual = !box.full || !input.autoAccept()
+    if (input.askInSession?.() || (manual && permission.wantsAutoAccept(session.id, directory)))
       permission.startWith(session.id, directory, false)
     local.session.promote(directory, session.id, model)
     input.onBegin?.(session.id)
@@ -1409,7 +1412,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const from = { ...(draft ? { draft } : {}), directory: destination.directory }
     const selection = input.newSessionWorktree?.() || "main"
     // As the box shows it now: it can change, and leaving the page ends Plan mode, while the session is being made.
-    const autoAccept = !planMode.enabled() && input.autoAccept()
+    const shows = { full: input.autoAccept(), plan: planMode.enabled() }
     const directory = await startFolder(destination, selection)
     if (!directory) return first.release()
     const client =
@@ -1434,7 +1437,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const pass = passUnsent(box, { id: session.id, directory })
     const open = !!shown.get(box)?.length
     if (open) started.set(box, pass)
-    openSession(session, directory, draft, autoAccept)
+    openSession(session, directory, draft, shows)
     if (!open) pass(false)
   }
 
@@ -1901,7 +1904,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const projectDirectory = destination.directory
 
     const isNewSession = !!first
-    const shouldAutoAccept = !isPlanMode && isNewSession && input.autoAccept()
+    const shows = { full: input.autoAccept(), plan: isPlanMode }
 
     let sessionDirectory = projectDirectory
     let client = destination.client
@@ -1954,7 +1957,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         session = created
         // Read before the page changes, which starts the new session's box as a message box.
         shellBox = input.mode() === "shell"
-        openSession(created, sessionDirectory, from.draft, shouldAutoAccept, upgraded)
+        openSession(created, sessionDirectory, from.draft, shows, upgraded)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
       }
     }
@@ -2126,7 +2129,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(async () => (await reachable()) && allowed())
+      .then(
+        async () => (await reachable()) && mayLeave(allowed, () => permission.changing(session.id, sessionDirectory)),
+      )
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })

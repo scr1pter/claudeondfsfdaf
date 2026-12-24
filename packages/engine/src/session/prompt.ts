@@ -5314,9 +5314,16 @@ const layer = Layer.effect(
         return yield* refusePlan(input.sessionID, "This command runs on another agent. Leave Plan mode to use it.")
 
       const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
+      const manual = planning
+        ? Effect.succeed(false)
+        : Manual.mode(sessions, currentSession).pipe(Effect.map((mode) => mode === "manual"))
+      const settings = yield* config.get()
+      const global = yield* config.getGlobal()
       const shell = planning
-        ? PlanShell.own(yield* config.getGlobal())
-        : Shell.acceptable((yield* config.get()).shell)
+        ? PlanShell.own(global)
+        : (yield* manual)
+          ? PlanShell.computers(settings, global)
+          : Shell.acceptable(settings.shell)
       const prepared = prepareCommandTemplate(yield* Effect.promise(async () => cmd.template), input.arguments, shell)
       // A command from the user's own config (global, or a project they trusted) runs its snippets when they invoke
       // it, without a prompt, except in Manual, where every command asks; only an explicit deny stops one. Snippets from
@@ -5335,9 +5342,6 @@ const layer = Layer.effect(
               ...ruleset.map((rule) => (rule.action === "ask" ? { ...rule, action: "allow" as const } : rule)),
             ]
           : ruleset
-      const manual = planning
-        ? Effect.succeed(false)
-        : Manual.mode(sessions, currentSession).pipe(Effect.map((mode) => mode === "manual"))
 
       // Shell snippets belong to the command template: an argument never creates a new snippet, and inside one each
       // argument is a quoted literal, so it cannot become shell syntax.
