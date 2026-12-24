@@ -499,6 +499,31 @@ const dock = (page: Page, kind: "permission" | "question") =>
     ? page.getByRole("button", { name: "Allow once" })
     : page.locator('[data-component="dock-prompt"][data-kind="question"]')
 
+for (const by of ["key", "pointer"] as const)
+  test(`Archive in the header's menu, by ${by}, puts the keyboard in the message box of what comes next`, async ({
+    page,
+  }) => {
+    const server = archiveServer()
+    await open(page, server)
+    const was = page.url()
+    const more = page.getByRole("button", { name: "More options" })
+    const item = page.getByRole("menuitem", { name: "Archive", exact: true })
+    if (by === "key") {
+      await more.focus()
+      await page.keyboard.press("Enter")
+      await item.focus()
+      await page.keyboard.press("Enter")
+    } else {
+      await more.click()
+      await item.click()
+    }
+    await expect(page).not.toHaveURL(was)
+    await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+    // And it stays there: what is typed is the next session's.
+    await page.keyboard.type("next")
+    await expect(page.locator('[data-component="prompt-input"]')).toHaveText("next")
+  })
+
 test("the open session keeps its chat, its approval and Stop while it is archived and works on", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)

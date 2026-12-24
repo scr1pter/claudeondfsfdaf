@@ -101,10 +101,13 @@ async function writeClipboard(text: string): Promise<boolean> {
     textarea.style.position = "fixed"
     textarea.style.opacity = "0"
     textarea.style.pointerEvents = "none"
+    const focused = document.activeElement
     body.appendChild(textarea)
     textarea.select()
     const copied = document.execCommand("copy")
     body.removeChild(textarea)
+    // The box took the keyboard from the button that was pressed.
+    if (focused instanceof HTMLElement && focused !== body) focused.focus({ preventScroll: true })
     if (copied) return true
   }
 
