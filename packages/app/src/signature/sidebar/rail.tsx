@@ -1,7 +1,7 @@
 // The collapsed rail (FRAME 3.12; Chat 348-383): Show sidebar, New session, Search, Live (rail-live.tsx) and
 // Vectorscope, then one tile per session that needs you, runs or is unread, and the account and Settings at the foot.
 // The tiles come from the tree's data (tree/use-tree.ts), in the order the tree lists them.
-import { For, Match, Show, Switch } from "solid-js"
+import { Match, Show, Switch } from "solid-js"
 import { sidebarFacts } from "../data/sidebar-facts"
 import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
@@ -10,11 +10,12 @@ import { DiamondGlyph, NewSessionGlyph, SearchGlyph, VectorscopeGlyph } from "./
 import { shortcut } from "./keys"
 import { RailLive } from "./rail-live"
 import { GearGlyph, RunningMark, ShowSidebarGlyph } from "./tree/glyphs"
-import { useTree } from "./tree/use-tree"
+import { Keyed } from "./tree/keyed"
+import type { Tree } from "./tree/use-tree"
 
-export function SidebarRail() {
+export function SidebarRail(props: { tree: Tree }) {
   const ctx = useFrameContext()
-  const tree = useTree()
+  const tree = props.tree
   const account = useAccountRow().row
   const pulls = () => sidebarFacts().vectorscopeOpen ?? 0
   const signedIn = () => {
@@ -80,42 +81,43 @@ export function SidebarRail() {
       <Show when={tree.tiles().length}>
         <div aria-hidden="true" data-vxs-part="rail-rule" />
         <div data-vxs-part="rail-tiles">
-          <For each={tree.tiles()}>
+          <Keyed each={tree.tiles()} by={(tile) => tile.id}>
             {(tile) => (
               <button
                 type="button"
                 data-component="vxs-rail-tile"
                 data-vxs-rail-tile
-                data-kind={tile.kind}
-                aria-current={tile.id === tree.selected() ? "page" : undefined}
+                data-kind={tile().kind}
+                aria-current={tile().id === tree.selected() ? "page" : undefined}
                 aria-label={ctx.t("vxs.tree.rail.tile", {
-                  title: tile.title,
+                  title: tile().title,
                   state:
-                    tile.kind === "unread"
+                    tile().kind === "unread"
                       ? ctx.t("vxs.tree.row.unread")
-                      : tree.word(tile.kind === "needs" ? "needs" : "running"),
+                      : tree.word(tile().kind === "needs" ? "needs" : "running"),
                 })}
-                title={ctx.t("vxs.tree.rail.tileTip", { title: tile.title, project: tile.project })}
+                title={ctx.t("vxs.tree.rail.tileTip", { title: tile().title, project: tile().project })}
                 onClick={() => {
-                  if (tile.href) ctx.navigate(tile.href)
+                  const href = tile().href
+                  if (href) ctx.navigate(href)
                 }}
               >
                 <span aria-hidden="true" data-slot="glyph">
                   <Switch>
-                    <Match when={tile.kind === "needs"}>
+                    <Match when={tile().kind === "needs"}>
                       <DiamondGlyph size={14} />
                     </Match>
-                    <Match when={tile.kind === "running"}>
+                    <Match when={tile().kind === "running"}>
                       <RunningMark size={14} />
                     </Match>
-                    <Match when={tile.kind === "unread"}>
+                    <Match when={tile().kind === "unread"}>
                       <span data-slot="dot" />
                     </Match>
                   </Switch>
                 </span>
               </button>
             )}
-          </For>
+          </Keyed>
         </div>
       </Show>
       <div data-vxs-part="rail-fill" />

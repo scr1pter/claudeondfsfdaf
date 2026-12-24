@@ -424,6 +424,96 @@ test("Option Down goes on through the rows that Show N more has opened", async (
   }
 })
 
+for (const mode of ["rail", "hidden"] as const)
+  test(`with the sidebar ${mode === "rail" ? "a rail" : "hidden"}, Option Up and Down keep the order it has when wide`, async ({
+    page,
+  }) => {
+    await openTree(page, mode)
+    // The header counts what the wide sidebar would list in Live.
+    await expect(page.locator('[data-vxs-part="live-pill"]')).toHaveAccessibleName("Live: 1 needs you, 1 running")
+    const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+    const visited: (string | undefined)[] = []
+    for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) {
+      const from = await open()
+      await page.keyboard.press(`Alt+${key}`)
+      await expect.poll(open).not.toBe(from)
+      visited.push(await open())
+    }
+    expect(visited).toEqual(["ses_sim", "ses_hands_review", "ses_swarm2", "ses_recheck", "ses_p8"])
+  })
+
+test("Option Down goes on through the rows Show N more has opened once the sidebar is hidden", async ({ page }) => {
+  await openTree(page)
+  await page.getByRole("button", { name: "Show 7 more" }).click()
+  const rows = page.locator(`[data-vxs-part="tree-host"] [data-vxs-part="tree-row"]`)
+  await expect(rows).toHaveCount(11)
+  const keys = await rows.evaluateAll((list) => list.map((item) => item.getAttribute("data-vxs-key")))
+  expect(keys[1]).toBe(WARN_ID)
+  await page.keyboard.press("Meta+b")
+  await expect(page.locator('[data-vxs-part="hidden-chrome"]')).toBeVisible()
+  const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+  for (const key of keys.slice(2)) {
+    await page.keyboard.press("Alt+ArrowDown")
+    await expect.poll(open).toBe(key)
+  }
+})
+
+test("Option Shift Down goes to the repository after the open one, also with the sidebar hidden", async ({ page }) => {
+  await openTree(page, "hidden")
+  const repository = page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="project"]')
+  // The open session is the first repository's.
+  await page.keyboard.press("Alt+Shift+ArrowDown")
+  await expect(repository).toHaveText("vector-codium")
+  await page.keyboard.press("Alt+Shift+ArrowDown")
+  await expect(repository).toHaveText("vector-hands")
+})
+
+test("a click on a Pinned row counts when a session event comes in the middle of it", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  const count = page.locator('[data-vxs-part="live"] [data-slot="count"]')
+  await expect(count).toHaveText("2")
+  const pin = page.locator('[data-vxs-part="tree-pinned"] [data-vxs-key]')
+  const id = await pin.getAttribute("data-vxs-key")
+  await pin.hover()
+  await page.mouse.down()
+  feed.status("ses_recheck", "idle")
+  await expect(count).toHaveText("1")
+  await page.mouse.up()
+  await expect(page).toHaveURL(new RegExp(`/session/${id}$`))
+})
+
+test("a session event leaves the focus on a rail tile", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "rail", feed.change)
+  const tile = page.getByRole("button", { name: "Shorten Windows installer progress copy, unread" })
+  await tile.focus()
+  feed.status(WARN_ID, "busy")
+  await expect(page.locator("[data-vxs-rail-tile]")).toHaveCount(5)
+  await expect(tile).toBeFocused()
+})
+
+test("Mark as unread on the open session shows once another one is open", async ({ page }) => {
+  await openTree(page)
+  const row = page.locator(`[data-vxs-part="tree-host"] [data-vxs-key="${WARN_ID}"]`)
+  await row.hover()
+  await row.getByRole("button", { name: "More for Warn on review model evidence" }).click()
+  await page.getByRole("menuitem", { name: "Mark as unread" }).click()
+  await page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_sim"] [data-component="vxs-tree-row"]').click()
+  await expect(page).toHaveURL(/ses_sim/)
+  await expect(row.locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    "Warn on review model evidence, Ready to review, unread",
+  )
+  // Opening it again reads it.
+  await row.locator('[data-component="vxs-tree-row"]').click()
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_sim"] [data-component="vxs-tree-row"]').click()
+  await expect(page).toHaveURL(/ses_sim/)
+  await expect(row.locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    "Warn on review model evidence, Ready to review",
+  )
+})
+
 test("a session that stops while the pointer is on the rows moves once the pointer has left", async ({ page }) => {
   const feed = live()
   await openTree(page, "expanded", feed.change)
