@@ -17,10 +17,22 @@ import { join } from "node:path"
 const MAIN = import.meta.dir
 
 // How a file starts git: `helper` is ./git itself, `command` starts what gitCommand returns, `inside` starts a program
-// that starts git itself, with an environment from ./git, and `none` starts none.
-type Entry = { git: "helper" | "command" | "inside" | "none"; starts: number; why: string }
+// that starts git itself, with an environment from ./git, and `none` starts none. A process is out of sight of what
+// holds back Vector Local's requests, so each says too how Vector Local decides where it goes (`asks`, ASKS).
+type Entry = { git: "helper" | "command" | "inside"; asks: keyof typeof ASKS; starts: number; why: string }
+type Other = { git: "none"; starts: number; why: string }
 
-const INVENTORY: Record<string, Entry> = {
+// The question each kind of start asks before it: git by the address it would really use, the GitHub CLI as GitHub, and
+// Brain Vault by the one address it has. `never` is for a program whose git connects nowhere. What
+// the Vercel CLI itself sends is named where every sender is (core local-mode/sources.ts, vector-cloud).
+const ASKS = {
+  connect: /\bconnectRefusal\(/,
+  gh: /\bghRefusal\(/,
+  vault: /\bEgress\.decide\(\{\s*source: "git-remote"/,
+  never: /^/,
+}
+
+const INVENTORY: Record<string, Entry | Other> = {
   "apps.ts": { git: "none", starts: 1, why: "where or which, to find an installed app." },
   "computer-helper.ts": { git: "none", starts: 2, why: "The computer-use helper, and codesign to check whose it is." },
   "computer-startup.ts": { git: "none", starts: 1, why: "whoami.exe, to know whether Vector runs elevated." },
@@ -34,15 +46,22 @@ const INVENTORY: Record<string, Entry> = {
     starts: 4,
     why: "The coding agents' and editors' CLIs by the path found for each, whose git is their own, and taskkill.",
   },
-  "git.ts": { git: "helper", starts: 1, why: "execGit, which every other git goes through." },
-  "github-access.ts": { git: "inside", starts: 1, why: "gh auth token, in no project." },
+  "git.ts": { git: "helper", asks: "connect", starts: 1, why: "execGit, which every other git goes through." },
+  "github-access.ts": {
+    git: "inside",
+    asks: "never",
+    starts: 1,
+    why: "gh auth token, in no project, which reads this computer's own sign-in and connects nowhere.",
+  },
   "github-clone.ts": {
     git: "command",
+    asks: "connect",
     starts: 2,
     why: "git clone, which reports progress and is stopped with everything it started, and taskkill for that.",
   },
   "github.ts": {
     git: "inside",
+    asks: "gh",
     starts: 1,
     why: "gh, which reads the project's remotes and pushes with git; with Vector Local on never gh pr create, whose git status looks inside the repositories in it.",
   },
@@ -52,6 +71,7 @@ const INVENTORY: Record<string, Entry> = {
   "mac-update-installer.ts": { git: "none", starts: 1, why: "The macOS update installer script." },
   "publish.ts": {
     git: "inside",
+    asks: "never",
     starts: 1,
     why: "The project's build, whose git is its own, and the Vercel CLI, which runs git status in the project: with Vector Local on it finds no repository.",
   },
@@ -63,6 +83,7 @@ const INVENTORY: Record<string, Entry> = {
   "shell-env.ts": { git: "none", starts: 1, why: "The person's login shell, for its environment." },
   "vault-github.ts": {
     git: "command",
+    asks: "vault",
     starts: 1,
     why: "Brain Vault's git, which core reads as bytes and feeds on stdin.",
   },
@@ -96,6 +117,8 @@ const NAMED: Record<string, readonly string[]> = {
   "parallel-workspaces.ts": Array(2).fill('kind: "git"'),
   "vault-github.ts": ['"git took too long and was stopped."'],
 }
+// An execGit that is told not to ask: only for the background jobs' git, which asks about its one address itself.
+const DECIDED = /\bdecided:\s*true\b/
 // A line of a log that says which git ./git ran.
 const LOGGED = /\brecord\(\s*["'`]git /g
 
@@ -118,7 +141,12 @@ const IMPORTED = /\bfrom\s*"[^"]*"|\bimport\(\s*"[^"]*"\s*\)/g
 const TS = new Bun.Transpiler({ loader: "ts" })
 
 /** What is wrong with a file of main's, as sentences for whoever added it. */
-function problems(file: string, source: string, entry: Entry | undefined = INVENTORY[file], named = NAMED[file] ?? []) {
+function problems(
+  file: string,
+  source: string,
+  entry: Entry | Other | undefined = INVENTORY[file],
+  named = NAMED[file] ?? [],
+) {
   const code = TS.transformSync(source)
   const starts = countStarts(code)
   const stray = named
@@ -135,6 +163,12 @@ function problems(file: string, source: string, entry: Entry | undefined = INVEN
     ...(entry?.git === "inside" && !/\b(?:gitEnvironment|outsideEnvironment)\(/.test(code)
       ? [`${file} does not take the environment of a program that starts git from ./git`]
       : []),
+    ...(entry && entry.git !== "none" && !ASKS[entry.asks].test(code)
+      ? [`${file} does not ask Vector Local where its git or GitHub CLI goes`]
+      : []),
+    ...(DECIDED.test(code) && file !== "everywhere-git.ts"
+      ? [`${file} tells execGit that it has asked Vector Local itself`]
+      : []),
   ]
 }
 
@@ -143,7 +177,9 @@ function startsCommand(code: string) {
   const asked = [...code.matchAll(/(?:\bconst (\w+) = )?\bgitCommand\(/g)].map((match) => match[1])
   return (
     asked.length > 0 &&
-    asked.every((name) => new RegExp(`\\bspawn\\([\\w.]+, ${name}\\.args, \\{[^{}]*\\benv: ${name}\\.env\\b`).test(code))
+    asked.every((name) =>
+      new RegExp(`\\bspawn\\([\\w.]+, ${name}\\.args, \\{[^{}]*\\benv: ${name}\\.env\\b`).test(code),
+    )
   )
 }
 
@@ -243,6 +279,7 @@ describe("git starts in desktop main", () => {
       problems(
         file,
         `import { spawn } from "node:child_process"
+Egress.decide({ source: "git-remote", url })
 const command = gitCommand(args, cwd, env)
 spawn(command.file, ${args}, { cwd, env: ${env}, windowsHide: true })`,
         INVENTORY[file],
@@ -252,6 +289,22 @@ spawn(command.file, ${args}, { cwd, env: ${env}, windowsHide: true })`,
     expect(start("command.args", "command.env")).toEqual([])
     expect(start("[...args]", "command.env")).toEqual(found)
     expect(start("command.args", "env")).toEqual(found)
+  })
+
+  test("a git or a GitHub CLI that starts without asking Vector Local where it goes is found", async () => {
+    const without = async (file: string, question: string) => {
+      const source = await Bun.file(join(MAIN, file)).text()
+      expect(source).toContain(question)
+      return problems(file, source.replaceAll(question, "nothing("))
+    }
+    const found = (file: string) => [`${file} does not ask Vector Local where its git or GitHub CLI goes`]
+    expect(await without("git.ts", "connectRefusal(")).toEqual(found("git.ts"))
+    expect(await without("github-clone.ts", "connectRefusal(")).toEqual(found("github-clone.ts"))
+    expect(await without("github.ts", "ghRefusal(")).toEqual(found("github.ts"))
+    expect(await without("vault-github.ts", "Egress.decide(")).toEqual(found("vault-github.ts"))
+    expect(problems("ci-watch.ts", 'execGit(["fetch"], { cwd, decided: true })', undefined, [])).toEqual([
+      "ci-watch.ts tells execGit that it has asked Vector Local itself",
+    ])
   })
 
   test("a program that starts git itself with an environment of its own is found", () => {
