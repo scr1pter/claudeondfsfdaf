@@ -3415,6 +3415,22 @@ describe("a message sent before the engine has said what zero data retention all
     expect(toasts.map((toast) => toast.description)).toEqual([refusal])
   })
 
+  test("words typed while the rest was checked never go without an Enter of their own", async () => {
+    params = { id: "session-1" }
+    open = true
+    const folder = Promise.withResolvers<void>()
+    folderCheck = folder.promise
+    void submit({ conversation: "session-1" }).handleSubmit(event())
+    await settle()
+    promptValue = typed("Summarize the report, but not the")
+    open = false
+    folder.resolve()
+    await settle()
+    await answer(true)
+    nothingLeft()
+    expect(toasts).toEqual([dropped])
+  })
+
   test("never goes to a conversation opened while the rest was checked", async () => {
     params = { id: "session-here" }
     open = true

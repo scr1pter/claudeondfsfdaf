@@ -1110,6 +1110,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       sending = own
     }
 
+    // Whether the box still holds this message: starting over sends what is in it.
+    const kept = () =>
+      isPromptEqual(target.current(), currentPrompt) && (planMode.enabled() || input.mode() !== "shell")
+
     // A shell command asks no model. Anything else waits until what zero data retention allows is known, then starts
     // over with the model and settings as they are by then. A draft edited meanwhile, turned into a shell command or
     // left for another conversation, is not sent.
@@ -1119,8 +1123,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (sending !== own) return
       own.waiting = false
       input.zdrGate.done()
-      const kept = isPromptEqual(target.current(), currentPrompt) && (planMode.enabled() || input.mode() !== "shell")
-      if (!own.here() || !kept) return notSent("prompt.zdr.dropped.description")
+      if (!own.here() || !kept()) return notSent("prompt.zdr.dropped.description")
       if (!known) return notSent("prompt.zdr.unknown.description")
       return submit(own, alternate)
     }
@@ -1303,7 +1306,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // retention allows may have changed or be on its way again, which starts this over. Nothing is created before this.
     if (!own.here()) return notSent("prompt.zdr.dropped.description")
     if (sending !== own) return
-    if (mode !== "shell" && input.zdrGate && !input.zdrGate.open()) return submit(own, alternate)
+    if (mode !== "shell" && input.zdrGate && !input.zdrGate.open())
+      return kept() ? submit(own, alternate) : notSent("prompt.zdr.dropped.description")
     if (refused()) return
 
     input.addToHistory(currentPrompt, mode)
