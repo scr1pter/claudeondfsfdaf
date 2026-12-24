@@ -1164,9 +1164,9 @@ export function createComputerSession(input: {
       publish()
       void pump()
     },
-    release(value: SessionScope) {
+    release(value: SessionScope, stopped = false) {
       const run = requireRun(value)
-      retire(run, "done", true)
+      retire(run, stopped ? "stopped" : "done", true)
       return Promise.resolve()
     },
     heartbeat(value: SessionScope) {

@@ -1184,7 +1184,8 @@ export const BridgeCommands = {
     request: command("acquire", { title: Safe(256), wait: optional(Schema.Boolean), asked: optional(NonNegativeInt) }),
     response: AcquireResponse,
   },
-  release: { request: command("release", { lease: Lease }), response: Ok },
+  /** `stopped`: the person ended the run rather than Vector finishing it, so the desktop says so. */
+  release: { request: command("release", { lease: Lease, stopped: optional(Schema.Boolean) }), response: Ok },
   access: {
     /** `liftDeny` turns a recorded deny back into `ask`, never into a grant. */
     request: command("access", { lease: Lease, app: OpenTarget, liftDeny: optional(Schema.Boolean) }),

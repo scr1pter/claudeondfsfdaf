@@ -2805,6 +2805,22 @@ toolTests.instance("Stop at a check-in cancels the task before the next input", 
       })
       expect(bridge.commands()).not.toContain("act")
       expect(bridge.commands()).toContain("cancel")
+      // The desktop says "stopped", not "finished".
+      yield* computer.release(sessionID)
+      expect(bridge.calls().find((call) => call.body.command === "release")?.body).toMatchObject({ stopped: true })
+    }),
+  ),
+)
+
+toolTests.instance("a run that Vector finishes is given back without a word of a stop", () =>
+  toolCase(({ execute, sessionID, bridge }) =>
+    Effect.gen(function* () {
+      yield* execute({ action: "screenshot", app: "Notes" })
+      const computer = yield* ComputerSession.Service
+      yield* computer.release(sessionID)
+      const release = bridge.calls().find((call) => call.body.command === "release")?.body
+      expect(release).toBeDefined()
+      expect(release).not.toHaveProperty("stopped")
     }),
   ),
 )

@@ -1,3 +1,4 @@
+import type { Message, Part } from "@vectordevai/sdk/v2"
 import { isInternalSession } from "@/utils/internal-sessions"
 
 export function createNotificationEventGate(limit = 500) {
@@ -41,6 +42,25 @@ export function eventInView(
   if (!view.active) return false
   if (view.directory && directory !== view.directory) return false
   return !sessionID || sessionID === view.session
+}
+
+/**
+ * Whether the person ended the last run, with Stop anywhere or at a question of Vector Hands, so that nothing calls it
+ * finished.
+ */
+export function stoppedByPerson(messages: readonly Message[] | undefined, parts: Record<string, Part[] | undefined>) {
+  const last = messages?.findLast((message) => message.role === "assistant")
+  if (last?.role !== "assistant") return false
+  return (
+    last.error?.name === "MessageAbortedError" ||
+    !!parts[last.id]?.some(
+      (part) =>
+        part.type === "tool" &&
+        part.tool === "computer" &&
+        part.state.status === "completed" &&
+        part.state.metadata.ended === true,
+    )
+  )
 }
 
 export function sessionNotificationAllowed(

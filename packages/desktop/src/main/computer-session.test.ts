@@ -906,6 +906,16 @@ describe("lease lifetime and queue isolation", () => {
       expect(fake.session.state().problem).toBeUndefined()
     })
 
+  test("a run the person ended at a question says stopped, and one that Vector finished says done", async () => {
+    for (const stopped of [true, false]) {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.release(scope, stopped)
+      expect(fake.session.state().phase).toBe(stopped ? "stopped" : "done")
+      expect(fake.state.visible).toBe(true)
+    }
+  })
+
   test("a helper that ends stops the turn, and a failed abort is said unless the turn ended", async () => {
     for (const ended of [false, true]) {
       const fake = fixture()
