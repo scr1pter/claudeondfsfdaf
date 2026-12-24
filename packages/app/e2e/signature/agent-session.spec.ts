@@ -1125,3 +1125,14 @@ test("with the switch off, today's workspace shows", async ({ page }) => {
   await expect(page.locator("section.vector-agent-workspace")).toBeVisible()
   await expect(page.locator("[data-vxs-agent]")).toHaveCount(0)
 })
+
+test("the page's own commands are marked as the shell's, so today's Shortcuts leaves them out", async ({ page }) => {
+  await open(page)
+  await expect(session(page)).toBeVisible()
+  const kept = (id: string) =>
+    page.evaluate((id) => {
+      const saved = Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "{}"
+      return (JSON.parse(saved) as Record<string, { shell?: boolean }>)[id]
+    }, id)
+  for (const id of ["agentSession.browser", "panels.toggle"]) await expect.poll(() => kept(id)).toMatchObject({ shell: true })
+})

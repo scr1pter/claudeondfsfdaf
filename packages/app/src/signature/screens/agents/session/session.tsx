@@ -168,6 +168,7 @@ function Stage(props: {
       title: language.t("vxs.header.panels.toggle"),
       category: language.t("vxs.frame.group.navigation"),
       keybind: PANELS_TOGGLE_KEYBIND,
+      shell: true,
       onSelect: toggleSide,
     },
     {
@@ -175,6 +176,7 @@ function Stage(props: {
       title: language.t("vxs.panels.browser"),
       category: language.t("command.category.view"),
       keybind: "mod+alt+2",
+      shell: true,
       onSelect: () => show("browser"),
     },
     ...(props.record.parentSessionId
