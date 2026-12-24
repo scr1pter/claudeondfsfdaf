@@ -24,7 +24,12 @@ const decide = async (...args: string[]) => {
 }
 const local = (...allow: string[]) =>
   Egress.configure(
-    LocalPolicy.resolve({ global: { enabled: true, allow: allow.map((source) => ({ source, reason: "a test" })) } }),
+    LocalPolicy.resolve({
+      global: {
+        enabled: true,
+        allow: allow.map((source) => ({ source, reason: "a test", added_at: 1, added_by: "app" as const })),
+      },
+    }),
   )
 
 beforeEach(async () => {
