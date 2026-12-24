@@ -57,5 +57,8 @@ export function linkHostedRun(link: HostedLink) {
   channel?.postMessage(link)
 }
 
+/** The chat that started a run, when this computer knows. */
+export const chatOf = (run: string) => (state.links ?? []).find((item) => item.run === run)
+
 export const runFor = (server: string | undefined, session: string | undefined) =>
   newestRun(state.links ?? [], server, session)

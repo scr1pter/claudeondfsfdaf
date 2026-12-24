@@ -95,15 +95,39 @@ export function modelPicker(page: Page) {
   return page.locator(".vector-select-model-dialog, .vector-model-popover, [data-vxs-picker]")
 }
 
-/** The search of the open list of models. */
+/** The search field of the open list of models. */
 export function modelSearch(page: Page) {
-  return modelPicker(page).getByPlaceholder("Search models")
+  const picker = modelPicker(page)
+  return picker.getByRole("searchbox").or(picker.getByRole("textbox", { name: "Search models", exact: true }))
 }
 
-/** The headers of the open list of models that open and close their rows, or the one named `label`. */
-export function modelSections(page: Page, label?: string) {
-  const heads = modelPicker(page).locator('button[data-model-section-toggle], button[data-slot="head"]')
-  return label ? heads.filter({ hasText: label }) : heads
+/** The headers in the open list of models that open and close their section: all of them, or the one that says `label`. */
+export function modelSections(page: Page, label?: string | RegExp) {
+  const headers = modelPicker(page).locator('button[data-model-section-toggle], button[data-slot="head"]')
+  return label ? headers.filter({ hasText: label }) : headers
+}
+
+/** The open list of models, top to bottom: the words of each header or caption with the keys of the rows under it. */
+export function listedModels(page: Page) {
+  return modelPicker(page)
+    .locator(
+      [
+        '[data-slot="menu-v2-group-label"]:not(button)',
+        '[data-slot="caption"]',
+        '[data-slot="model-section-name"]',
+        '[data-slot="head"] [data-slot="name"]',
+        '[data-option-key]:not([data-model-section-toggle], [data-option-key^="action:"], [data-slot="head"], [data-slot="more"])',
+      ].join(", "),
+    )
+    .evaluateAll((all) =>
+      all.reduce<{ label: string; rows: string[] }[]>((sections, element) => {
+        const key = element.getAttribute("data-option-key")
+        if (!key) return [...sections, { label: element.textContent!.trim(), rows: [] }]
+        return sections.map((section, index) =>
+          index === sections.length - 1 ? { ...section, rows: [...section.rows, key] } : section,
+        )
+      }, []),
+    )
 }
 
 /** A model in the open list by its accessible name, such as "Opus (latest), Claude Code". */

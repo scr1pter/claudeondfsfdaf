@@ -502,6 +502,36 @@ const FAILED = "Vector could not read the models. Try again in a moment."
 const refuse = (route: Route) =>
   route.fulfill({ status: 500, json: {}, headers: { "access-control-allow-origin": "*" } })
 
+test("flag on: a double click on a section of Manage models never turns the model that comes under the pointer", async ({
+  page,
+}) => {
+  await open(page)
+  const dialog = await openManage(page)
+  await headOf(groupOf(dialog, "Vector Codium")).click()
+  const free = headOf(groupOf(dialog, "Free models inside of Vector"))
+  await expect(free).toHaveAttribute("aria-expanded", "false")
+  await expect(free).toContainText("6 of 6 in the picker")
+  const head = (await free.boundingBox())!
+  const point = { x: Math.round(head.x + head.width - 30), y: Math.round(head.y + head.height / 2) }
+  await page.mouse.click(point.x, point.y)
+  // The dialog has grown and a model's switch stands where the header was.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (at) => !!document.elementFromPoint(at.x, at.y)?.closest('[data-slot="row"] [data-component="vxs-switch"]'),
+        point,
+      ),
+    )
+    .toBe(true)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await expect(free).toHaveAttribute("aria-expanded", "true")
+  await expect(free).toContainText("6 of 6 in the picker")
+  // A click of its own turns it.
+  await page.mouse.click(point.x, point.y)
+  await expect(free).toContainText("5 of 6 in the picker")
+})
+
 test("flag on: when the engine can't list the models, the picker opens, reads them again and says so", async ({
   page,
 }) => {

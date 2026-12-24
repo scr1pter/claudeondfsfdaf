@@ -6,7 +6,13 @@ import { createSignal, createUniqueId, Show, Suspense } from "solid-js"
 import { EXTERNAL_RUNTIME_IDS, isExternalRuntime } from "@/features/agents/external-runtimes"
 import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { AgentRuntime } from "@/features/agents/agent-runtime-copy"
-import { canStart, filterHostRows, hostLocallyZdr, type HostRow } from "@/features/agents/host-locally-model"
+import {
+  canStart,
+  filterHostRows,
+  HOST_FOOTNOTE,
+  hostLocallyZdr,
+  type HostRow,
+} from "@/features/agents/host-locally-model"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
 import { OffInZdr } from "@/features/zdr/off-in-zdr"
@@ -77,7 +83,16 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
   const name = () => model.current()?.name ?? t("vxs.launcher.model.none")
   const hostLine = () => {
     const row = runtime.chosen()
-    if (row) return `${row.agent.name} · ${t(hostStatus(row))}`
+    const own = t("vxs.launcher.model", {
+      name: runtime.form().hostModel.current()?.name ?? t("vxs.launcher.model.default"),
+    })
+    // The board names neither the chosen agent nor its model here. That it is ready goes without saying.
+    if (row)
+      return [
+        row.agent.name,
+        ...(canStart(row) ? [own] : []),
+        ...(row.state === "ready" && canStart(row) ? [] : [t(hostStatus(row))]),
+      ].join(" · ")
     return t("vxs.launcher.runtime.hostAbout")
   }
   const hostTip = () => {
@@ -347,6 +362,10 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
         <p data-part="note">{t("vxs.launcher.runtime.desktop")}</p>
       </Show>
       <p data-part="note">{t("vxs.launcher.hosts.about")}</p>
+      {/* Not on the board: today's legal line, which has to stand under this list. */}
+      <p data-part="note" data-slot="host-footnote">
+        {HOST_FOOTNOTE}
+      </p>
       <RuntimeLimits />
     </>
   )

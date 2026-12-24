@@ -20,7 +20,7 @@ import { showToast } from "@/utils/toast"
 import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
-import { extractPromptFromParts } from "@/utils/prompt"
+import { takenBack } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useTabs } from "@/context/tabs"
@@ -44,6 +44,7 @@ import {
   type WorkflowOpenDetail,
 } from "@/features/background-tasks/workflow-model"
 import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
+import { contextPopup } from "@/components/session/session-context-popup-state"
 
 export type SessionCommandContext = {
   navigateMessageByOffset: (offset: number) => void
@@ -334,14 +335,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       )
     })
 
-  const toggleAutoAccept = () => {
+  const toggleAutoAccept = async () => {
     const sessionID = params.id
-    if (sessionID) permission.toggleAutoAccept(sessionID, sdk().directory)
-    else permission.toggleAutoAcceptDirectory(sdk().directory)
-
-    const active = sessionID
-      ? permission.isAutoAccepting(sessionID, sdk().directory)
-      : permission.isAutoAcceptingDirectory(sdk().directory)
+    const directory = sdk().directory
+    const active = !isAutoAcceptActive()
+    if (!sessionID) permission.toggleAutoAcceptDirectory(directory)
+    // The engine did not take it, and the person was told why.
+    if (sessionID && !(await permission.toggleAutoAccept(sessionID, directory))) return
     showToast({
       title: active
         ? language.t("toast.permissions.autoaccept.on.title")
@@ -374,7 +374,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       prompt: promptSession,
       request: () => client.session.revert({ sessionID, messageID: message.id }),
       updatePrompt: (promptSession) => {
-        if (parts) promptSession.set(extractPromptFromParts(parts, { directory }))
+        if (!parts) return
+        promptSession.set(takenBack(parts, { directory }))
+        // A message again, whatever the box held.
+        promptSession.setShell(false)
       },
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
     })
@@ -550,15 +553,16 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const contextCmds = () => [
     contextCommand({
       id: "context.window.open",
-      title: "Open Context Window",
-      description: "Open only the session context window without switching to Codespace review.",
+      title: language.t("command.context.show"),
+      description: language.t("command.context.show.description"),
       slash: "context",
-      onSelect: () => {
-        view().reviewPanel.open("context-button")
-        layout.fileTree.close()
-        void tabs().open("context")
-        tabs().setActive("context")
-      },
+      // The palette goes as this opens, so the focus goes back to the message and not to the palette's own field.
+      onSelect: (source) =>
+        contextPopup.open(
+          source === "palette"
+            ? (document.querySelector<HTMLElement>('[data-component="prompt-input"]') ?? undefined)
+            : undefined,
+        ),
     }),
     contextCommand({
       id: "context.addSelection",

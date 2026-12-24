@@ -20,7 +20,7 @@ import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { bundledLanguages } from "shiki"
 import { awaitsColours, keepColours, lateColours, limitColours } from "./markdown-colours"
 import { createGate } from "./markdown-gate"
-import { canReusePendingBlock, type Block, type Projection } from "./markdown-stream"
+import { keptBlocks, type Block, type Projection } from "./markdown-stream"
 import {
   disposeStreamingCode,
   highlightStreamingCode,
@@ -550,9 +550,11 @@ function pendingBlocks(
   if (!result) return []
   if (!projection || result.text === projection.text) return result.blocks
   const initial = result.blocks.length === 1 && result.blocks[0]?.key === "initial"
+  const stays = initial ? undefined : keptBlocks(result, projection)
+  if (stays?.all) return result.blocks
   return projection.blocks.map((block, index) => {
-    const current = initial ? undefined : result.blocks[index]
-    if (current && canReusePendingBlock(current, block)) return current
+    const current = stays?.kept[index]
+    if (current) return current
     const key = markdownBlockKey(owner, cacheKey, index, block.mode)
     if (block.mode !== "code")
       return {

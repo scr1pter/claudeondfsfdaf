@@ -133,14 +133,18 @@ export function useArtifactActions(input: {
       const name = fileName(item, input.title(item))
       const blob = item.source.type === "file" ? input.loader.file(item.source.path) : picture(item).then(imageBlob)
       void attempt(
-        blob.then((value) => saveBlob(value, name)),
-        t("vxs.artifacts.saved", { file: name }),
+        blob.then((value) => {
+          if (!value) return input.notify(t("vxs.artifacts.body.missing"), true)
+          saveBlob(value, name)
+          input.notify(t("vxs.artifacts.saved", { file: name }))
+        }),
       )
     },
     downloadReport: report,
     /** Copies the link to the message in a session that is already public; otherwise the share dialog asks first. */
     copy(item: Artifact.Info) {
       const sessionID = item.sessionID
+      const from = input.ctx.pathname()
       void attempt(
         (async () => {
           const info = (await sdk().client.session.get({ sessionID }, { throwOnError: true })).data
@@ -149,7 +153,10 @@ export function useArtifactActions(input: {
             ? (await sdk().client.session.sharePreview({ sessionID }, { throwOnError: false })).data
             : undefined
           const index = archive?.messages.findIndex((message) => message.id === item.messageID) ?? -1
-          if (!url || index < 0) return session.share(sessionID)
+          if (!url || index < 0) {
+            if (input.ctx.pathname() === from) session.share(sessionID)
+            return
+          }
           await navigator.clipboard.writeText(`${url}#message-${index + 1}`)
           input.notify(t("vxs.artifacts.copied"))
         })(),
@@ -195,6 +202,7 @@ export function useArtifactActions(input: {
     },
     /** The transcript scrolls to a person's message, so this goes to the one that led to the artifact. */
     async showInSession(item: Artifact.Info) {
+      const from = input.ctx.pathname()
       const loaded = data.message(item.sessionID)?.find((message) => message.id === item.messageID)
       const message =
         loaded ??
@@ -208,6 +216,8 @@ export function useArtifactActions(input: {
         .message(item.sessionID)
         ?.findLast((entry) => entry.role === "user" && entry.time.created <= item.created)
       const id = message?.role === "assistant" ? message.parentID : (message ?? before)?.id
+      // The person went somewhere else while the message was read.
+      if (input.ctx.pathname() !== from) return
       input.ctx.navigate(`${session.href(item.sessionID)}${id ? `#message-${id}` : ""}`)
     },
     sources(item: Artifact.Info, cited?: Cited) {

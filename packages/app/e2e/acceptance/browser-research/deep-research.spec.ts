@@ -168,13 +168,19 @@ test("a Focused run: chips, the plan card's edit, the reads, the cited report, S
 
   // The next plan carries it, marked as the user's preference.
   await model.queue(plan(), { text: "Stopped as you asked." })
+  // A repository remembers Deep research as its last mode, so its next new session opens ready to research, without
+  // picking it again (and without the "Ask anything" composer newSession waits for).
   await openProject(page, project)
-  await newSession(page)
-  await pickMode(page, "Deep research")
+  await page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" }).click()
+  await expect(page.getByText("What should Vector research?").filter({ visible: true }).first()).toBeVisible()
   await sendResearch(page, "Research what heat pumps cost to run in Norway.")
   const next = page.locator('[data-component="research-plan-card"]')
   await expect(next).toBeVisible()
-  await expect(next).toContainText("from your preferences")
+  const format = next.locator('[data-slot="research-field"]', {
+    has: page.getByRole("group", { name: "Format", exact: true }),
+  })
+  await expect(format.getByRole("button", { name: "Brief", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(format).toContainText("From your preferences")
   await next.getByRole("button", { name: "Cancel", exact: true }).click()
   await waitForIdle(page)
 })

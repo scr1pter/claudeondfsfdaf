@@ -12,6 +12,7 @@ import { makeGlobalNode } from "./effect/app-node"
 import { isDeepStrictEqual } from "node:util"
 import { Durable } from "@vectordevai/schema/durable-event-manifest"
 import { ComputerRetention } from "./computer/retention"
+import { SessionMode } from "./session/mode"
 import { ComputerScreenshotEvents } from "./computer/screenshot-events"
 
 export const ID = Event.ID
@@ -314,11 +315,16 @@ export const layerWith = (options?: LayerOptions) =>
                             .get()
                             .pipe(Effect.orDie)
                           const latest = row?.seq ?? -1
-                          const data = yield* ComputerRetention.normalize(
+                          const kept = yield* ComputerRetention.normalize(
                             db,
                             event.type,
                             event.data as Record<string, unknown>,
                           )
+                          // An exact retry is compared as it came, and is not projected again.
+                          const data =
+                            input && input.seq <= latest
+                              ? kept
+                              : yield* SessionMode.normalize(db, event.type, kept, input)
                           const encoded = Schema.encodeUnknownSync(definition.data)(data) as Record<string, unknown>
                           if (input?.strictOwner && row?.ownerID && row.ownerID !== input.ownerID) {
                             yield* Effect.die(

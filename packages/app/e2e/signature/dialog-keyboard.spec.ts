@@ -1,0 +1,166 @@
+// Who has the keyboard when a dialog of today's app opens above one of the new design's, and when a menu's row opens
+// something (U53). Run: bunx playwright test e2e/signature/dialog-keyboard.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import runsScenario from "../tools/signature-scenarios/workflow-runs"
+import reviewScenario from "../tools/signature-scenarios/workflow-review"
+import { seedSignature } from "./flag"
+
+type Setup = ReturnType<typeof runsScenario> | ReturnType<typeof reviewScenario>
+
+async function start(page: Page, setup: Setup, settings?: Record<string, unknown>) {
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { settings, storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const add = (page: Page) => page.locator('[data-vxs-part="tree-host"]').getByRole("button", { name: /^New session on/ })
+const launcherOf = (page: Page) => page.getByRole("dialog", { name: "New isolated agent" })
+
+const holds = (panel: Locator) =>
+  expect.poll(() => panel.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+
+/** Around the whole dialog once and further, both ways. */
+async function keepsTab(page: Page, panel: Locator) {
+  const stops = await panel.locator("button, input, a[href], textarea, [tabindex='0']").count()
+  for (const key of ["Tab", "Shift+Tab"])
+    for (const _ of Array.from({ length: Math.min(stops, 12) + 2 })) {
+      await page.keyboard.press(key)
+      expect(await panel.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    }
+}
+
+/** In today's dialog: what is typed goes into its focused box, and Tab stays in the dialog. */
+async function types(page: Page, panel: Locator, field: Locator, words: string) {
+  await expect(field).toBeFocused()
+  await page.keyboard.type(words)
+  await expect(field).toHaveValue(words)
+  await keepsTab(page, panel)
+  await field.focus()
+}
+
+test("a provider can be connected by keyboard above the agent launcher, and Escape closes only that", async ({
+  page,
+}) => {
+  // One the person has not connected yet, for today's list to offer.
+  const setup = runsScenario({})
+  const given = setup.mock.provider as { all: object[] }
+  const anthropic = { id: "anthropic", name: "Anthropic", source: "api", models: {} }
+  await start(page, { ...setup, mock: { ...setup.mock, provider: { ...given, all: [...given.all, anthropic] } } })
+  await add(page).click()
+  await page.getByRole("menuitem", { name: /^New workspace…/ }).click()
+  const launcher = launcherOf(page)
+  await expect(launcher.getByLabel("Agent instructions")).toBeFocused()
+  await page.keyboard.type("Fix the focus order.")
+  const model = launcher.getByRole("button", { name: /^Model: / })
+  await model.click()
+  await page.getByRole("button", { name: "Connect a provider…" }).click()
+
+  const list = page.getByRole("dialog", { name: "Connect provider", exact: true })
+  await types(page, list, list.getByPlaceholder("Search providers"), "anthropic")
+  await page.keyboard.press("Enter")
+  const form = page.getByRole("dialog").filter({ hasText: "Connect Anthropic" })
+  // Today's form starts on itself, a Tab before its box.
+  await holds(form)
+  const key = form.getByRole("textbox", { name: "Anthropic API key" })
+  await key.click()
+  await types(page, form, key, "not a real key")
+
+  await page.keyboard.press("Escape")
+  await expect(form).toHaveCount(0)
+  await expect(launcher).toBeVisible()
+  await holds(launcher)
+  await expect(launcher.getByLabel("Agent instructions")).toHaveValue("Fix the focus order.")
+  await keepsTab(page, launcher)
+
+  await page.keyboard.press("Escape")
+  await expect(launcher).toHaveCount(0)
+  await expect(add(page)).toBeFocused()
+})
+
+for (const reducedMotion of ["no-preference", "reduce"] as const)
+  test(`a dialog opened from a menu gives the keyboard back to the menu's button, motion: ${reducedMotion}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion })
+    await start(page, runsScenario({}))
+    await add(page).focus()
+    await page.keyboard.press("Enter")
+    const item = page.getByRole("menuitem", { name: /^New workspace…/ })
+    await item.focus()
+    await page.keyboard.press("Enter")
+    await expect(launcherOf(page).getByLabel("Agent instructions")).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(launcherOf(page)).toHaveCount(0)
+    await expect(add(page)).toBeFocused()
+  })
+
+test("a menu opened again while it closes has the keyboard", async ({ page }) => {
+  await start(page, runsScenario({}))
+  await add(page).click()
+  await page.keyboard.press("Escape")
+  await add(page).click()
+  const menu = page.getByRole("menu")
+  await expect(menu).toBeVisible()
+  await holds(menu)
+  await page.keyboard.press("End")
+  await expect(menu.getByRole("menuitem").last()).toBeFocused()
+})
+
+for (const by of ["Enter", "click"] as const)
+  test(`a row that has the focus while its menu still opens, by ${by}, is the one a key acts on`, async ({ page }) => {
+    await start(page, runsScenario({}))
+    // The last row takes the focus in the turn that draws it, before the menu gives its own first focus.
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const row = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].at(-1)
+        if (!row) return
+        observer.disconnect()
+        row.focus()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    })
+    await add(page).focus()
+    if (by === "Enter") await page.keyboard.press("Enter")
+    if (by === "click") await add(page).click()
+    const rows = page.getByRole("menu").getByRole("menuitem")
+    // The menu's own first focus has come and gone by the time it stands still.
+    for (const _ of [1, 2, 3])
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))))
+    await expect(rows.last()).toBeFocused()
+    await page.keyboard.press("ArrowUp")
+    await expect(rows.nth(-2)).toBeFocused()
+  })
+
+test("a shortcut opens nothing above the review sheet, which keeps the keyboard", async ({ page }) => {
+  const setup = reviewScenario({})
+  await start(page, setup, { keybinds: { "session.fork": "mod+shift+y" } })
+  const fork = page.getByRole("dialog", { name: /fork/i })
+  // The session's own commands are there once its messages are.
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+Shift+y")
+    await expect(fork).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await page.keyboard.press("Escape")
+  await expect(fork).toHaveCount(0)
+
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^More/ }).click()
+  await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
+  await page.getByRole("button", { name: "Review and merge Swarm worker 2" }).click()
+  const sheet = page.getByRole("dialog", { name: "Review Swarm worker 2" })
+  await expect(sheet).toBeFocused()
+  await page.keyboard.press("Tab")
+  const name = await sheet.locator(":focus").textContent()
+
+  // The fork dialog, and a new session, which would take the sheet away with what was looked at in it.
+  await page.keyboard.press("ControlOrMeta+Shift+y")
+  await page.keyboard.press("ControlOrMeta+n")
+  // Longer than the dialog took to open above.
+  await page.waitForTimeout(500)
+  await expect(fork).toHaveCount(0)
+  await expect(sheet).toBeVisible()
+  await expect(sheet.locator(":focus")).toHaveText(name!)
+  await keepsTab(page, sheet)
+})

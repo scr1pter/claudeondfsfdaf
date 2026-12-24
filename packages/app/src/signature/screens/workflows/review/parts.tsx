@@ -1,15 +1,18 @@
 // What the review sheet and the selective review share: the modal they sit in, their buttons and their one status line.
 import { Dialog } from "@kobalte/core/dialog"
 import { onCleanup, Show, splitProps, type JSX, type ParentProps } from "solid-js"
+import { useLayersAbove } from "@vectordevai/ui/context/dialog"
 import { VxsButton, type VxsButtonProps } from "@vectordevai/ui/signature/recipes/button"
 import { useLanguage } from "@/context/language"
-import { reviewNote } from "./actions"
+import { readingAgain, reviewNote } from "./actions"
 import { CloseGlyph } from "./glyphs"
 
 /** The keyboard starts on the panel itself, so a screen reader reads its title; it goes back where it was on close. */
 export function ReviewModal(
   props: ParentProps<{ kind: "sheet" | "dialog"; close: () => void; ref?: (element: HTMLElement) => void }>,
 ) {
+  let panel: HTMLElement | undefined
+  useLayersAbove({ panel: () => panel })
   const before = document.activeElement
   onCleanup(() =>
     // After Kobalte's own focus work, which only knows a trigger.
@@ -25,7 +28,10 @@ export function ReviewModal(
         <Dialog.Overlay data-vxs="scrim" />
         <div class="vxs-rv-frame" data-kind={props.kind}>
           <Dialog.Content
-            ref={(element: HTMLElement) => props.ref?.(element)}
+            ref={(element: HTMLElement) => {
+              panel = element
+              props.ref?.(element)
+            }}
             data-vxs-review={props.kind}
             tabIndex={-1}
             onOpenAutoFocus={(event) => {
@@ -69,7 +75,7 @@ export function ActionButton(props: VxsButtonProps & { off?: boolean; press: () 
   )
 }
 
-export function ReviewNoteLine(props: { id: string; fallback?: JSX.Element }) {
+export function ReviewNoteLine(props: { id: string; retry?: () => void; fallback?: JSX.Element }) {
   const language = useLanguage()
   return (
     <Show when={reviewNote(props.id)} fallback={props.fallback}>
@@ -81,6 +87,13 @@ export function ReviewNoteLine(props: { id: string; fallback?: JSX.Element }) {
         return (
           <div class="vxs-rv-note" data-tone={note().tone} role="alert">
             {text()}
+            <Show when={note().unread && props.retry}>
+              {(retry) => (
+                <VxsButton kind="ghost" size={24} onKeyDown={onePress} onClick={() => retry()()}>
+                  {language.t(readingAgain(props.id) ? "vxs.review.refreshingMain" : "vxs.review.tryAgain")}
+                </VxsButton>
+              )}
+            </Show>
           </div>
         )
       }}

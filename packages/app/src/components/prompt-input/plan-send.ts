@@ -44,6 +44,7 @@ export function planTarget(message: PlanMessage): PromptTarget {
     current: () => prompt,
     cursor: () => undefined,
     dirty: () => true,
+    terminal: () => false,
     shell: () => false,
     setShell: () => {},
     context: {

@@ -89,31 +89,40 @@ test.describe("smoke: session timeline", () => {
     await expect.poll(positions).toEqual(before)
   })
 
-  test("preserves the timeline gap above the composer", async ({ page }) => {
-    await mockVectorServer(page, {
-      sessions: fixture.sessions,
-      provider: fixture.provider,
-      directory: fixture.directory,
-      project: fixture.project,
-      pageMessages,
-    })
-    await configureSmokePage(page, fixture.directory)
+  // The room between the last row and the message box: 64 px in the old design, 28 on the new one's board.
+  for (const [design, gap] of [
+    ["old", 64],
+    ["new", 28],
+  ] as const)
+    test.describe(`the ${design} design`, () => {
+      test.use({ design })
 
-    await navigateToSession(page, fixture.directory, fixture.targetID, fixture.expected.targetTitle)
-    await waitForTimelineStable(page)
-    const scroller = timelineScroller(page)
-    await scroller.evaluate((element) => {
-      element.scrollTop = element.scrollHeight
-    })
-    await waitForTimelineStable(page)
+      test("preserves the timeline gap above the composer", async ({ page }) => {
+        await mockVectorServer(page, {
+          sessions: fixture.sessions,
+          provider: fixture.provider,
+          directory: fixture.directory,
+          project: fixture.project,
+          pageMessages,
+        })
+        await configureSmokePage(page, fixture.directory)
 
-    const spacer = scroller.locator('[data-timeline-row="bottom-spacer"]')
-    await expect(spacer).toBeVisible()
-    expect(await spacer.evaluate((element) => element.getBoundingClientRect().height)).toBe(64)
-    await expect
-      .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
-      .toBeLessThanOrEqual(1)
-  })
+        await navigateToSession(page, fixture.directory, fixture.targetID, fixture.expected.targetTitle)
+        await waitForTimelineStable(page)
+        const scroller = timelineScroller(page)
+        await scroller.evaluate((element) => {
+          element.scrollTop = element.scrollHeight
+        })
+        await waitForTimelineStable(page)
+
+        const spacer = scroller.locator('[data-timeline-row="bottom-spacer"]')
+        await expect(spacer).toBeVisible()
+        expect(await spacer.evaluate((element) => element.getBoundingClientRect().height)).toBe(gap)
+        await expect
+          .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
+          .toBeLessThanOrEqual(1)
+      })
+    })
 
   test("loads older history when task navigation lands on a short initial page", async ({ page }) => {
     const loaded: string[] = []

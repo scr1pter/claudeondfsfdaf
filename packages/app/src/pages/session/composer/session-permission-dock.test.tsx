@@ -169,9 +169,9 @@ describe("Hands permission dock", () => {
   test("renders the app identity and fixed copy without stealing focus or exposing patterns", () => {
     const view = mount()
     expect(document.activeElement).toBe(view.composer)
-    expect(view.host.querySelector('[role="heading"]')?.textContent).toBe(`Allow ${Hands.NAME} to use Notes?`)
+    expect(view.host.querySelector('[role="heading"]')?.textContent).toBe(`Allow ${Hands.NAME} to use “Notes”?`)
     expect(view.host.textContent).toContain("From Apple Inc.")
-    expect(view.host.textContent).toContain("You mentioned Notes in your message.")
+    expect(view.host.textContent).toContain("You mentioned “Notes” in your message.")
     expect(view.host.textContent).toContain("The agent says: “Summarize the meeting.”")
     expect(view.host.textContent).not.toContain("window:42:0")
     expect(view.host.textContent).not.toContain(appKey)
@@ -322,6 +322,30 @@ describe("Hands permission dock", () => {
     expect(view.button("Allow once").disabled).toBe(false)
     pointer(view.button("Allow once"))
     expect(view.replies).toEqual(["once"])
+  })
+
+  test("a browser action that asks every time shows what it would do in the engine's words", () => {
+    const pattern = "https://shop.example.com:click:#buy"
+    const ask = { ...app("buy"), permission: "browser_sensitive", patterns: [pattern], always: [] }
+    const metadata = { action: "click", description: "Click “Buy now” on shop.example.com" }
+    const view = mount({ ...ask, metadata })
+    expect(view.host.querySelector('[data-slot="permission-hint"]')?.textContent).toBe(metadata.description)
+    expect(view.host.textContent).toContain(pattern)
+    expect(view.button("Allow always")).toBeUndefined()
+    // Only this ask's description is the engine's sentence; any other permission keeps its fixed text.
+    const other = mount({ ...app("other"), permission: "bash", patterns: ["ls"], always: [], metadata })
+    expect(other.host.textContent).not.toContain("Buy now")
+  })
+
+  test("an edit's question shows its diff, or the command that writes the file, and others show neither", () => {
+    const patch = (metadata: Record<string, unknown>, permission = "edit") =>
+      mount({ ...app(), permission, patterns: ["notes.txt"], always: ["*"], metadata }).host.querySelector(
+        '[data-component="connect-permission-patch"]',
+      )?.textContent
+    expect(patch({ filepath: "notes.txt", diff: "-before\n+after" })).toBe("Changes to apply-before\n+after")
+    expect(patch({ command: "echo hi > notes.txt" })).toBe("Commandecho hi > notes.txt")
+    expect(patch({ filepath: "notes.txt" })).toBeUndefined()
+    expect(patch({ command: "echo hi", diff: "+x" }, "bash")).toBeUndefined()
   })
 
   test("another tool's permission that shares the computer_ prefix keeps the ordinary dock", () => {

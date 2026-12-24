@@ -108,6 +108,32 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
         }),
       )
       .handle(
+        "pty.failure",
+        Effect.fn(function* (ctx) {
+          const pty = yield* Pty.Service
+          return yield* response(
+            pty.failure(ctx.params.ptyID).pipe(
+              Effect.catchTag(
+                "Pty.NotFoundError",
+                () =>
+                  new PtyNotFoundError({
+                    ptyID: ctx.params.ptyID,
+                    message: `PTY session not found: ${ctx.params.ptyID}`,
+                  }),
+              ),
+              Effect.catchTag(
+                "Pty.NoFailureError",
+                () =>
+                  new PtyNotFoundError({
+                    ptyID: ctx.params.ptyID,
+                    message: `PTY session has no failed command: ${ctx.params.ptyID}`,
+                  }),
+              ),
+            ),
+          )
+        }),
+      )
+      .handle(
         "pty.remove",
         Effect.fn(function* (ctx) {
           const pty = yield* Pty.Service

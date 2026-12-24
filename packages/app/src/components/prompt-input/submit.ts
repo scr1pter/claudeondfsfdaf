@@ -53,10 +53,13 @@ import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import type { FollowupPreference } from "@/context/settings"
+import { withoutShots, withShots } from "@/features/preview-inspect/preview-inspect-model"
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
 import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/features/background-tasks/stop-helpers"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
+import { readSignatureMirror } from "@/signature/flag"
+import { fromToast, MESSAGE_BOX, TASKS_PANE } from "@/signature/frame/toast-focus"
 
 type PendingPrompt = {
   abort: AbortController
@@ -190,7 +193,8 @@ export function isCommand(text: string, commands: readonly { name: string }[]) {
   return commands.some((item) => item.name === name)
 }
 
-const draftImages = (prompt: Prompt) => prompt.filter((part): part is ImageAttachmentPart => part.type === "image")
+const draftImages = (prompt: Prompt) =>
+  withShots(prompt.filter((part): part is ImageAttachmentPart => part.type === "image"))
 
 // What a message carries besides its text, as the engine counts it when it sizes the message: a greeting with a
 // screenshot, a file, a named subagent or a computer pill is never a bare reply.
@@ -802,6 +806,9 @@ const PLAN_CLOSE_MS = 3_000
 // First sends of a new session that are under way, by draft. Kept outside the composer: a draft that is left and opened
 // again while its worktree or its session is being made gets a new composer, and must not send a second time.
 const [firstSends, setFirstSends] = createSignal<ReadonlySet<string>>(new Set())
+/** The conversations whose engine is being told the mode before a message goes out. */
+const settling = new Set<string>()
+
 /** How many sends of each draft have ended. One that began before the last of them ended is the same send again. */
 const endedSends = new Map<string, number>()
 
@@ -1079,8 +1086,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       actions: [
         // The session this Stop was for, never whichever one is open when the button is clicked. Its queue is already
         // paused and its todos cleared by the Stop above.
-        { label: language.t("prompt.toast.helpersLeft.stopAll"), onClick: () => void stopAll(target) },
-        { label: language.t("prompt.toast.helpersLeft.showTasks"), onClick: () => backgroundTasksPane.open() },
+        {
+          label: language.t("prompt.toast.helpersLeft.stopAll"),
+          onClick: () => fromNotice(() => void stopAll(target), MESSAGE_BOX),
+        },
+        {
+          label: language.t("prompt.toast.helpersLeft.showTasks"),
+          onClick: () => fromNotice(() => backgroundTasksPane.open(), TASKS_PANE),
+        },
       ],
     })
     return stopped
@@ -1099,6 +1112,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         commentID: item.commentID,
         commentOrigin: item.commentOrigin,
         preview: item.preview,
+        diff: item.diff,
         plan: item.plan,
       })
     }
@@ -1140,11 +1154,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     directory: string,
     draft: { id: string; server: DraftTab["server"] } | undefined,
     autoAccept: boolean,
+    model?: { providerID: string; modelID: string },
   ) => {
     seed(directory, session)
-    if (autoAccept) permission.enableAutoAccept(session.id, directory)
-    if (input.askInSession?.()) permission.disableAutoAccept(session.id, directory)
-    local.session.promote(directory, session.id)
+    if (autoAccept) void permission.enableAutoAccept(session.id, directory)
+    if (input.askInSession?.()) void permission.disableAutoAccept(session.id, directory)
+    local.session.promote(directory, session.id, model)
     layout.handoff.setTabs(base64Encode(directory), session.id)
     if (draft) return tabs.promoteDraft(draft.id, { server: draft.server, sessionId: session.id })
     navigate(`/${base64Encode(directory)}/session/${session.id}`)
@@ -1190,15 +1205,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const pass = (terminal: boolean) => {
       started.delete(box)
       // The session's box would send a terminal command as a message.
-      if (terminal) input.addToHistory(box.current(), "shell")
-      if (!terminal) {
+      const command = terminal || box.shell()
+      if (command) input.addToHistory(box.current(), "shell")
+      if (!command) {
         next.set(box.current(), promptWords(box.current()).length)
         box.context.items().forEach(next.context.add)
         restorePastes(next, "", drafts.get(box))
       }
       drafts.delete(box)
       box.reset()
-      return !terminal
+      return !command
     }
     const open = !!shown.get(box)?.length
     if (open) started.set(box, pass)
@@ -1544,6 +1560,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       modelID: routed.model.id,
       providerID: routed.model.provider.id,
     }
+    // The picture of an element picked in Preview goes only to a model that reads images, and never picks the model.
+    const shots = routeModelForImages({ current: routed.model, available: [] }).model !== undefined
     // A session can remember the hidden `plan` agent after Plan Mode is turned
     // off. Never carry that read-only agent into an ordinary build submission.
     const resolvedAgent = resolveSubmissionAgent({
@@ -1629,6 +1647,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
 
+    const upgraded = (routed.image || routed.task) && routed.model.id !== currentModel.id ? model : undefined
     let session = isNewSession ? undefined : input.info()
     let shellBox = false
     if (!session && isNewSession) {
@@ -1662,7 +1681,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         session = created
         // Read before the page changes, which starts the new session's box as a message box.
         shellBox = input.mode() === "shell"
-        openSession(created, sessionDirectory, from.draft, shouldAutoAccept)
+        openSession(created, sessionDirectory, from.draft, shouldAutoAccept, upgraded)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
       }
     }
@@ -1677,9 +1696,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // A toast disappears; the composer chip is what the user reads before every
     // subsequent prompt. Leaving it on the model they picked while sending to a
     // different one meant they could not tell what they were being billed for.
-    if ((routed.image || routed.task) && routed.model.id !== currentModel.id) {
-      local.model.set({ providerID: routed.model.provider.id, modelID: routed.model.id }, { recent: true })
-    }
+    // A new session was promoted with the model: the route is still the draft's
+    // here, so this alone would leave the session on the model they picked.
+    if (upgraded) local.model.set(upgraded, { recent: true })
     if (routed.image) {
       showToast({
         title: "Vector selected an image-capable model",
@@ -1700,7 +1719,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
-      prompt: currentPrompt,
+      prompt: shots ? currentPrompt : withoutShots(currentPrompt),
       context,
       agent,
       model,
@@ -1720,8 +1739,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // This box has started its session: what is in it now, or written there later, belongs to that one.
     const follow = (terminal = false) => {
       if (!first) return
-      const pass = (shell: boolean) => {
+      const pass = (left: boolean) => {
         started.delete(target)
+        const shell = left || target.shell()
         const words = target.current()
         const there = submission.target()
         const command =
@@ -1792,6 +1812,24 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         input.queueScroll()
       })
       return true
+    }
+
+    // Queued or sent, now or later: from here on the engine asks as the mode on the box says. The words are still in the
+    // box meanwhile, so a second Enter is the same message again.
+    if (settling.has(session.id)) {
+      restorePastes(target, "", marks)
+      return
+    }
+    const conversation = session.id
+    settling.add(conversation)
+    const taken = await permission
+      .settle(conversation, sessionDirectory, client)
+      .finally(() => settling.delete(conversation))
+    // The words never left their box. Those of a first message go on to the session that was made for it.
+    if (!taken) {
+      restorePastes(target, "", marks)
+      follow(mode === "shell")
+      return
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
@@ -1870,7 +1908,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             ...(judge ? { judge } : {}),
             ...(secondOpinion ? { secondOpinion } : {}),
             ...(codeReview ? { codeReview } : {}),
-            parts: images.map((attachment) => ({
+            parts: (shots ? withShots(images) : images).map((attachment) => ({
               id: Identifier.ascending("part"),
               type: "file" as const,
               mime: attachment.mime,
@@ -2028,4 +2066,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     openUnsent,
     sending,
   }
+}
+
+// Today's app leaves the focus where the notice's button did.
+function fromNotice(act: () => void, next: string[]) {
+  if (!readSignatureMirror()) return act()
+  fromToast(act, next)
 }

@@ -1,6 +1,7 @@
 // The search palette (Search board; Commands board, state=palette): one field, and under it what it finds, grouped.
 // The focus stays in the field, which names the selected row; ↑ and ↓ go around, Enter opens, ⌘P keeps to files.
 import { Dialog } from "@kobalte/core/dialog"
+import { useLayersAbove } from "@vectordevai/ui/context/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsKbd } from "@vectordevai/ui/signature/recipes/kbd"
 import {
@@ -85,6 +86,8 @@ export function Palette(props: { close(): void }) {
   const [end, setEnd] = createSignal(true)
   const before = document.activeElement
   const state = { chosen: false, preview: undefined as (() => void) | void }
+  let panel: HTMLElement | undefined
+  useLayersAbove({ panel: () => panel })
   let input: HTMLInputElement | undefined
   let list: HTMLDivElement | undefined
 
@@ -197,6 +200,7 @@ export function Palette(props: { close(): void }) {
         <Dialog.Overlay data-vxs="scrim" />
         <div data-vxs="dialog-frame" data-vxs-palette="frame">
           <Dialog.Content
+            ref={panel}
             data-vxs-screen="palette"
             aria-label={ctx.t("vxs.palette.title")}
             onOpenAutoFocus={(event) => {

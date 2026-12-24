@@ -1146,6 +1146,63 @@ test("the first message makes one worktree, however often it is sent; after a fa
   expect(sent.created).toEqual([made])
 })
 
+for (const ready of [true, false])
+  test(`the first message in a new worktree ${ready ? "goes out as soon as the worktree is ready" : "says at once that the worktree could not be made"}`, async ({
+    page,
+  }) => {
+    const headers = { "access-control-allow-origin": "*" }
+    const made = `${HOME}/vector-worktrees/calm-river`
+    const report = {
+      directory: made,
+      payload: ready
+        ? { type: "worktree.ready", properties: { name: "calm-river", branch: "calm-river" } }
+        : { type: "worktree.failed", properties: { message: "The disk is full" } },
+    }
+    const engine = { reports: false }
+    const sent = await open(
+      page,
+      {},
+      {
+        before: async () => {
+          await page.route(/\/experimental\/worktree(?:\?|$)/, (route) =>
+            route.request().method() === "POST"
+              ? route.fulfill({ json: { name: "calm-river", directory: made }, headers })
+              : route.fallback(),
+          )
+          // What the engine tells every window, whatever screen is open.
+          await page.route(/\/global\/event(?:\?|$)/, (route) =>
+            route.fulfill({
+              headers: { ...headers, "content-type": "text/event-stream" },
+              body: `retry: 200\n\n${engine.reports ? `data: ${JSON.stringify(report)}\n\n` : ": ok\n\n"}`,
+            }),
+          )
+        },
+      },
+    )
+    await chip(page, "branch").click()
+    await page.getByRole("menu").getByRole("menuitemradio", { name: "New worktree…" }).click()
+    await editor(page).click()
+    await page.keyboard.type("Warn when a finding has no evidence")
+    await page.keyboard.press("Enter")
+    await expect(page).toHaveURL(/ses_new/)
+    expect(sent.created).toEqual([made])
+    // Its files are still being written: the message waits.
+    await page.waitForTimeout(1_000)
+    expect(sent.prompts).toEqual([])
+    engine.reports = true
+    if (ready) {
+      await expect.poll(() => sent.prompts.length).toBe(1)
+      expect(new URL(sent.prompts[0]!.url).searchParams.get("directory")).toBe(made)
+      expect(sent.prompts[0]!.body).toContain("Warn when a finding has no evidence")
+      return
+    }
+    await expect(page.getByText("The disk is full").first()).toBeVisible()
+    await expect(page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()).toHaveText(
+      "Warn when a finding has no evidence",
+    )
+    expect(sent.prompts).toEqual([])
+  })
+
 test("a draft moved to another repository during a failed start does not take the worktree that was made", async ({
   page,
 }) => {

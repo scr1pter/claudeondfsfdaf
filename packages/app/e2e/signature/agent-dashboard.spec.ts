@@ -2,27 +2,52 @@
 // a workspace, and what today's dashboard also does. The desktop bridge, the engine and the reviews are stand-ins.
 // Run: bunx playwright test e2e/signature/agent-dashboard.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { NOW } from "../tools/signature-scenarios/base"
 import scenario, { ASK, json, RUN, type AgentDashboardOptions } from "../tools/signature-scenarios/agent-dashboard"
 import { installScenario } from "../tools/signature-scenarios/base"
+import { servePlatform } from "../tools/signature-scenarios/cloud"
 import states from "../tools/signature-states/AgentDashboard"
 import { SIDEBAR_KEY, stateFor } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
+import { answerRetention, type Retention } from "./retention"
 
-type Setup = { width?: number; sidebar?: number; route?: (page: Page) => Promise<unknown> }
+type Setup = {
+  storage?: object
+  width?: number
+  sidebar?: number
+  route?: (page: Page) => Promise<unknown>
+  /** What the engine says about zero data retention. Default: it has none. */
+  retention?: Retention
+}
 
 async function open(page: Page, options: AgentDashboardOptions = {}, setup: Setup = {}) {
-  const data = scenario(options)
+  const inner = scenario(options)
+  const data = setup.retention
+    ? {
+        ...inner,
+        mock: { ...inner.mock, capabilities: { ...inner.mock.capabilities, zeroDataRetention: true } },
+      }
+    : inner
   const state = stateFor(states, options.empty ? { view: "empty" } : {})
   await page.setViewportSize({ width: setup.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await page.clock.setFixedTime(new Date(NOW))
   await installScenario(page, data, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (setup.retention) await answerRetention(page, setup.retention)
   await setup.route?.(page)
   await seedSignature(page, {
     storage: {
       ...data.storage,
       ...state.storage,
+      ...(setup.storage
+        ? {
+            "vector.global.dat:server": JSON.stringify({
+              ...(JSON.parse(data.storage!["vector.global.dat:server"]!) as object),
+              ...setup.storage,
+            }),
+          }
+        : {}),
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: setup.sidebar ?? 383 }),
     },
   })
@@ -533,6 +558,65 @@ test.describe("opening and closing", () => {
     await expect.poll(async () => (await shown(page)).sort()).toEqual(all)
   })
 
+  test("with another server open, an agent opens on this computer's own", async ({ page }) => {
+    // https: the app's security policy allows plain http to this computer only.
+    const box = "https://build-box.test"
+    const asked: string[] = []
+    await open(
+      page,
+      {},
+      {
+        storage: { list: [box] },
+        route: async (page) => {
+          await page.route(`${box}/**`, (route) => {
+            const url = new URL(route.request().url())
+            asked.push(url.pathname)
+            const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+            if (url.pathname.endsWith("/event"))
+              return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+            const session = {
+              id: "ses_box",
+              slug: "ses_box",
+              projectID: "p",
+              directory: "/srv/vector",
+              title: "Box",
+              version: "dev",
+              time: { created: 1, updated: 1 },
+            }
+            const answers: Record<string, unknown> = {
+              "/global/health": { healthy: true, version: "2.0.0" },
+              "/session": [session],
+              "/session/ses_box": session,
+              "/global/config": {},
+              "/config": {},
+              "/session/status": {},
+              "/provider/auth": {},
+              "/mcp": {},
+              "/provider": { all: [], connected: [], default: {} },
+            }
+            if (url.pathname.startsWith("/session/ses_warn")) return route.fulfill({ status: 404, json: {}, headers })
+            return route.fulfill({ json: answers[url.pathname] ?? [], headers })
+          })
+          await page.addInitScript(() => {
+            const fake = (window as unknown as { agentDashboard: { records: Record<string, unknown>[] } })
+              .agentDashboard
+            fake.records = fake.records.map((item) =>
+              item.id === "pw_hands_review" ? { ...item, agentSessionId: "ses_warn" } : item,
+            )
+          })
+        },
+      },
+    )
+    // The server the app opens with.
+    await page.evaluate((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
+    await page.goto("/place/agent-dashboard")
+    await expect(card(page, "pw_hands_review")).toBeVisible({ timeout: 30_000 })
+    await card(page, "pw_hands_review").click()
+    await expect(page).toHaveURL(/\/session\/ses_warn/)
+    await expect(page).not.toHaveURL(new RegExp(base64Encode(box)))
+    expect(asked.filter((path) => path.startsWith("/session/ses_warn"))).toEqual([])
+  })
+
   test("a merged agent's card opens it to be read", async ({ page }) => {
     await open(page)
     await page.evaluate(() => {
@@ -639,6 +723,9 @@ test.describe("the review of a workspace", () => {
       await group.getByRole("button", { name: button, exact: true }).click()
       await expect(group).toHaveCount(0)
       await expect(review(page).getByRole("status")).toHaveText("Queued for Vectorscope")
+      // The question leaves the screen at once, its answer a moment later. A second answer would follow within that time.
+      await expect.poll(() => sent.length).toBeGreaterThan(0)
+      await page.waitForTimeout(500)
       expect(sent).toEqual([[`/permission/${ASK.id}/reply`, answer]])
     })
 
@@ -733,14 +820,14 @@ test.describe("a cloud session that needs the person", () => {
       (window as unknown as { cloud: { calls: string[] } }).cloud.calls.filter((call) => call !== "status"),
     )
 
-  // The web build has no account bridge, so it is found on the prototype the platform inherits from.
-  const cloud = (page: Page, handoff: boolean) =>
-    page.addInitScript(
-      ({ id, handoff }) => {
+  const cloud = async (page: Page, handoff: boolean, taken = false) => {
+    await servePlatform(page)
+    await page.addInitScript(
+      ({ id, handoff, taken }) => {
         const now = Date.now()
         const session = {
           id,
-          state: "running",
+          state: taken ? "takeover" : "running",
           computer: 1,
           size: "standard",
           title: "Order the test phones",
@@ -748,6 +835,7 @@ test.describe("a cloud session that needs the person", () => {
           runningAt: now - 60_000,
           deadline: now + 3_600_000,
           ...(handoff ? { handoff: { reason: "credential", since: now } } : {}),
+          ...(taken ? { takeover: { since: now, until: now + 600_000 } } : {}),
         } as Record<string, unknown>
         const calls: string[] = []
         Object.assign(window, { cloud: { calls } })
@@ -768,14 +856,13 @@ test.describe("a cloud session that needs the person", () => {
           },
         }
         const plan = { signedIn: true, listed: ["computer"], entitlements: { hosted: {} } }
-        Object.defineProperty(Object.prototype, "hosted", { value: hosted, writable: true })
-        Object.defineProperty(Object.prototype, "vectorAccount", {
-          value: { status: async () => ({ authenticated: false }), onChange: () => () => {}, codium: async () => plan },
-          writable: true,
-        })
+        const account = { status: async () => ({ authenticated: false }), onChange: () => () => {} }
+        const vectorAccount = { ...account, codium: async () => plan }
+        Object.assign(window, { __hostedPlatform: { hosted, vectorAccount } })
       },
-      { id: ID, handoff },
+      { id: ID, handoff, taken },
     )
+  }
 
   test("its card asks first; only Take over takes over, and Give back ends it", async ({ page }) => {
     await cloud(page, true)
@@ -795,6 +882,43 @@ test.describe("a cloud session that needs the person", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await expect(card(page, `cloud:${ID}`)).toBeFocused()
     await expect(dashboard(page)).toBeVisible()
+  })
+
+  test("under zero data retention it is watched and not taken over", async ({ page }) => {
+    await cloud(page, true)
+    await open(page, {}, { retention: () => ({ enabled: true, web: false }) })
+    await card(page, `cloud:${ID}`).click()
+    const dialog = page.getByRole("dialog", { name: "Order the test phones needs you" })
+    await dialog.getByRole("button", { name: "Take over" }).click()
+    await expect(dialog.getByRole("alert")).toHaveText("Zero data retention is on, so you can only watch.")
+    expect(await asked(page)).toEqual([])
+    await dialog.getByRole("button", { name: "Watch" }).click()
+    await expect.poll(() => asked(page)).toEqual(["view"])
+  })
+
+  test("in control under zero data retention its screen opens to watch, and Give back stays", async ({ page }) => {
+    await cloud(page, false, true)
+    await open(page, {}, { retention: () => ({ enabled: true, web: false }) })
+    await card(page, `cloud:${ID}`).click()
+    const dialog = page.getByRole("dialog", { name: "You have control of Order the test phones" })
+    await expect(dialog).toContainText("Zero data retention is on, so you can only watch.")
+    await expect(dialog.getByRole("button", { name: "Open control" })).toHaveCount(0)
+    await dialog.getByRole("button", { name: "Watch" }).click()
+    await expect.poll(() => asked(page)).toEqual(["view"])
+    await dialog.getByRole("button", { name: "Give back" }).click()
+    await expect.poll(() => asked(page)).toEqual(["view", "release"])
+  })
+
+  test("a zero data retention that cannot be read counts as on", async ({ page }) => {
+    await cloud(page, true)
+    await open(page, {}, { retention: () => undefined })
+    await card(page, `cloud:${ID}`).click()
+    const dialog = page.getByRole("dialog", { name: "Order the test phones needs you" })
+    await dialog.getByRole("button", { name: "Take over" }).click()
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "Vector could not read zero data retention, so you can only watch.",
+    )
+    expect(await asked(page)).toEqual([])
   })
 
   test("one that needs nothing opens the live view at once", async ({ page }) => {

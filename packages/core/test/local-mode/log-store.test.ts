@@ -59,6 +59,24 @@ describe("EgressLogStore.open", () => {
     expect((await store.read({ since: NOW + 1 })).map((item) => item.id)).toEqual(["event-2"])
   })
 
+  test("reads the latest events back over the days, and no further than it needs to", async () => {
+    await using dir = await tmpdir()
+    const directory = path.join(dir.path, "local")
+    const store = EgressLogStore.open({ directory, now: () => NOW })
+    const of = (index: number, session: string, time = NOW) => ({ ...event(index, time), session_id: session })
+    ;[of(1, "ses_a", NOW - 2 * DAY), of(2, "ses_a", NOW - DAY), of(3, "ses_b"), of(4, "ses_a")].forEach(store.append)
+    const ids = async (input: Partial<Parameters<typeof store.latest>[0]>) =>
+      (await store.latest({ limit: 10, keep: () => true, ...input })).map((item) => item.id)
+    expect(await ids({})).toEqual(["event-1", "event-2", "event-3", "event-4"])
+    expect(await ids({ limit: 2 })).toEqual(["event-3", "event-4"])
+    expect(await ids({ limit: 2, holding: '"ses_a"' })).toEqual(["event-2", "event-4"])
+    expect(await ids({ keep: (item) => item.id !== "event-4", limit: 1 })).toEqual(["event-3"])
+    fs.appendFileSync(path.join(directory, "egress-2026-10-21.jsonl"), 'not json\n{"id":1}\n')
+    expect(await ids({ limit: 1 })).toEqual(["event-4"])
+    await store.clear()
+    expect(await ids({})).toEqual([])
+  })
+
   test("tightens existing POSIX permissions and skips a line that is not an event", async () => {
     await using dir = await tmpdir()
     const directory = path.join(dir.path, "local")

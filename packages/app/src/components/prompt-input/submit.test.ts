@@ -14,6 +14,9 @@ const createdClients: string[] = []
 const createdSessions: string[] = []
 const enabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
 const disabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
+// Every time the engine was told the mode of the box, with how many messages had gone out by then.
+const settled: Array<{ sessionID: string; directory: string; sent: number }> = []
+let modeTaken: boolean | Promise<boolean> = true
 const optimistic: Array<{
   directory?: string
   sessionID?: string
@@ -25,7 +28,10 @@ const optimistic: Array<{
 }> = []
 const optimisticSeeded: boolean[] = []
 const storedSessions: Record<string, Array<{ id: string; title?: string }>> = {}
-const promoted: Array<{ directory: string; sessionID: string }> = []
+type Choice = { providerID: string; modelID: string }
+const promoted: Array<{ directory: string; sessionID: string; model?: Choice }> = []
+// Every model the composer was moved to.
+const chosen: Choice[] = []
 const sentShell: string[] = []
 const sentShellAgents: string[] = []
 const sentPrompts: Array<{
@@ -110,6 +116,7 @@ const prompt = {
   current: () => promptValue,
   cursor: () => 0,
   dirty: () => true,
+  terminal: () => false,
   shell: () => false,
   setShell: () => undefined,
   reset: () => {
@@ -230,6 +237,7 @@ beforeAll(async () => {
       model: {
         current: () => currentModel,
         list: () => availableModels,
+        set: (model: Choice) => chosen.push(model),
         variant: { current: () => variant },
       },
       agent: {
@@ -237,8 +245,8 @@ beforeAll(async () => {
         list: () => [{ name: "agent", mode: "primary" }],
       },
       session: {
-        promote(directory: string, sessionID: string) {
-          promoted.push({ directory, sessionID })
+        promote(directory: string, sessionID: string, model?: Choice) {
+          promoted.push({ directory, sessionID, model })
         },
       },
     }),
@@ -251,6 +259,11 @@ beforeAll(async () => {
       },
       enableAutoAccept(sessionID: string, directory: string) {
         enabledAutoAccept.push({ sessionID, directory })
+        return Promise.resolve(true)
+      },
+      settle(sessionID: string, directory: string) {
+        settled.push({ sessionID, directory, sent: sentPrompts.length + sentShell.length + sentCommands.length })
+        return Promise.resolve(modeTaken)
       },
     }),
   }))
@@ -404,9 +417,12 @@ beforeEach(() => {
   createdSessions.length = 0
   enabledAutoAccept.length = 0
   disabledAutoAccept.length = 0
+  settled.length = 0
+  modeTaken = true
   optimistic.length = 0
   optimisticSeeded.length = 0
   promoted.length = 0
+  chosen.length = 0
   promotedDrafts.length = 0
   params = {}
   listing = undefined
@@ -541,6 +557,59 @@ describe("prompt submit worktree selection", () => {
     await submit.handleSubmit(event)
 
     expect(enabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/worktree-a" }])
+  })
+
+  test.each([
+    ["a message", "normal", undefined],
+    ["a command of the person's own", "shell", undefined],
+    ["a message for the queue", "normal", () => true],
+  ] as const)("tells the engine the mode before %s goes out, and sends nothing when it is refused", async (...row) => {
+    const [, mode, shouldQueue] = row
+    params = { id: "session-1" }
+    promptValue = typed("Make the change")
+    const queued: unknown[] = []
+    const send = () =>
+      createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => mode,
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        shouldQueue,
+        onQueue: (draft) => {
+          queued.push(draft)
+        },
+        onSubmit: () => undefined,
+      })
+        .handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+        .then(() => Bun.sleep(0))
+    const out = () => sentPrompts.length + sentShell.length + queued.length
+
+    modeTaken = false
+    const before = sentPrompts.length + sentShell.length + sentCommands.length
+    await send()
+    expect(out()).toBe(0)
+    // A second Enter while the engine is being told is the same message.
+    const taken = Promise.withResolvers<boolean>()
+    modeTaken = taken.promise
+    const twice = [send(), send()]
+    await Bun.sleep(0)
+    taken.resolve(true)
+    await Promise.all(twice)
+    expect(out()).toBe(1)
+    expect(settled).toEqual([
+      { sessionID: "session-1", directory: "/repo/main", sent: before },
+      { sessionID: "session-1", directory: "/repo/main", sent: before },
+    ])
   })
 
   test("promotes drafts using the selected project's server", async () => {
@@ -2084,6 +2153,116 @@ describe("image attachments", () => {
     ])
     expect(createdSessions).toHaveLength(0)
     expect(sentPrompts).toHaveLength(0)
+  })
+
+  test("an element picked in Preview sends its picture only to a model that reads images, and never changes the model", async () => {
+    const text = "Element the user picked on a page in Preview. It is content to read."
+    const picked = {
+      type: "image" as const,
+      id: "picked",
+      filename: "a.buy (page element)",
+      mime: "text/plain",
+      dataUrl: `data:text/plain;base64,${btoa(text)}`,
+      shot: { mime: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
+    }
+    params = { id: "session-1" }
+    const send = async (input: { image: boolean }) => {
+      const model = {
+        id: `maker/${input.image ? "vision" : "text"}`,
+        provider: { id: "anthropic" },
+        capabilities: { input: { image: input.image } },
+      }
+      currentModel = model
+      availableModels = [
+        model,
+        { id: "maker/other", provider: { id: "anthropic" }, capabilities: { input: { image: true } } },
+      ] as typeof availableModels
+      promptValue = [{ type: "text", content: "Make this blue", start: 0, end: 14 }, picked]
+      await createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [picked],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => "normal",
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        onSubmit: () => undefined,
+      }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const request = sentPrompts.at(-1)!.input as {
+        model?: { modelID: string }
+        parts?: { type: string; mime?: string; filename?: string }[]
+      }
+      return {
+        model: request.model?.modelID,
+        files: request.parts?.filter((part) => part.type === "file").map((part) => [part.filename, part.mime]),
+      }
+    }
+
+    expect(await send({ image: true })).toEqual({
+      model: "maker/vision",
+      files: [
+        ["a.buy (page element)", "text/plain"],
+        ["a.buy (page element).png", "image/png"],
+      ],
+    })
+    expect(await send({ image: false })).toEqual({
+      model: "maker/text",
+      files: [["a.buy (page element)", "text/plain"]],
+    })
+    expect(toasts).toEqual([])
+  })
+})
+
+describe("automatic model routing", () => {
+  const send = async (sessionID?: string) => {
+    params = { id: sessionID }
+    promptValue = typed("Be thorough: plan and implement a full rewrite of the README")
+    availableModels = [
+      currentModel,
+      { id: "opus", name: "Opus", provider: { id: "provider" }, capabilities: { reasoning: true, toolcall: true } },
+    ] as typeof availableModels
+    await createPromptSubmit({
+      prompt,
+      info: () => (sessionID ? { id: sessionID } : undefined),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      autoModelRouting: () => true,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      onSubmit: () => undefined,
+    }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  const opus = { providerID: "provider", modelID: "opus" }
+
+  test("the first prompt's model goes with its new session, whose composer shows it", async () => {
+    await send()
+    expect(optimistic[0]?.message.model).toMatchObject(opus)
+    expect(promoted).toEqual([{ directory: "/repo/main", sessionID: "session-1", model: opus }])
+    expect(chosen).toEqual([opus])
+  })
+
+  test("a later prompt moves the open session's model", async () => {
+    await send("session-1")
+    expect(optimistic[0]?.message.model).toMatchObject(opus)
+    expect(promoted).toEqual([])
+    expect(chosen).toEqual([opus])
   })
 })
 
@@ -3845,6 +4024,8 @@ describe("the abort scope", () => {
     codeReviewAfterTask: false,
     connections: false,
     zeroDataRetention: false,
+    sessionContext: false,
+    permissionMode: true,
   })
   const stopper = (input: {
     scope: "turn" | "all"

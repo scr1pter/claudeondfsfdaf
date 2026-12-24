@@ -43,10 +43,11 @@ export function subcommand(args: readonly string[]) {
 
 /**
  * Why Vector Local blocks a git request to `remote` before git starts, or undefined when it may go. A remote on this
- * computer (a path, which only tests use) is never decided. Nothing is decided with Vector Local off.
+ * computer (a path, which only tests use) is never decided. With Vector Local off nothing is refused, and the request is
+ * only logged, while zero data retention is on.
  */
 export function remoteRefusal(remote: string) {
-  if (!Egress.policy().enabled) return undefined
+  if (!Egress.recording()) return undefined
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(remote) || !URL.canParse(remote)) return undefined
   const url = new URL(remote)
   const decided = Egress.decide({ source: "git-remote", url: `https://${url.host}/` })

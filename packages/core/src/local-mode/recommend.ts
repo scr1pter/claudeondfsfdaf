@@ -2,7 +2,8 @@ export * as LocalRecommend from "./recommend"
 
 import { Option, Schema } from "effect"
 import type { LocalProbe } from "./probe"
-import bundled from "./recommend-table.json"
+// The type is named for Node, which loads this module too: the browser tests do.
+import bundled from "./recommend-table.json" with { type: "json" }
 
 // Which models to suggest. Two questions: what to install for a given amount of memory (this computer's, or the GPU
 // memory of a server a company runs), from a bundled table of dated examples, and which of the models a server

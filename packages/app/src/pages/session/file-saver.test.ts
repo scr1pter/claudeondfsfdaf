@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import { createFileSaver } from "./file-saver"
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+/** Waits in small steps: on a busy machine a timer that another one starts still gets its turn. */
+const wait = async (ms: number) => {
+  for (const step of Array(Math.ceil(ms / 5)).fill(5)) await new Promise((resolve) => setTimeout(resolve, step))
+}
 
 let count = 0
 

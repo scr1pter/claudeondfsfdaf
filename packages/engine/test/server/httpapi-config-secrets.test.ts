@@ -576,3 +576,28 @@ describe("permission rules whose patterns look like secret names", () => {
     })
   })
 })
+
+describe("a setting put back to its default", () => {
+  for (const name of ["vector.json", "vector.jsonc"] as const) {
+    test(`reset takes the auto-compact limit out of ${name} and leaves the rest`, async () => {
+      await using tmp = await tmpdir({ config: { formatter: false, lsp: false } })
+      await withGlobalConfig(tmp.path, name, { compaction: { prune: false } }, async (file) => {
+        const set = await patch("/global/config", tmp.path, { compaction: { max_context: 100_000 } })
+        expect((await set.json()).compaction).toEqual({ prune: false, max_context: 100_000 })
+        expect((await Bun.file(file).json()).compaction).toEqual({ prune: false, max_context: 100_000 })
+
+        const reset = await patch("/global/config?reset=compaction.max_context", tmp.path, { compaction: {} })
+        expect(reset.status).toBe(200)
+        expect((await reset.json()).compaction).toEqual({ prune: false })
+        const saved = await Bun.file(file).json()
+        expect(saved.compaction).toEqual({ prune: false })
+        expect(saved.username).toBe("seeded")
+      })
+    })
+  }
+
+  test("no other setting can be named", async () => {
+    await using tmp = await tmpdir({ config: { formatter: false, lsp: false } })
+    expect((await patch("/global/config?reset=permission", tmp.path, {})).status).toBe(400)
+  })
+})
