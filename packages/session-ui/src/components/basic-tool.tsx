@@ -58,8 +58,8 @@ export interface BasicToolProps {
   clickable?: boolean
   /** Signature only: the right-aligned result, such as "passed · 41s". */
   result?: string
-  /** Signature only: the call found nothing, so there is nothing to open. */
-  empty?: boolean
+  /** Signature only: there is nothing to open yet, or the call found nothing, so the row is no button. */
+  still?: boolean
   /** Signature only: the user stopped this call, so the stop square takes the glyph's place. */
   stopped?: boolean
 }
@@ -115,7 +115,7 @@ export function BasicTool(props: BasicToolProps) {
   const hasChildren = () => (props.defer ? "children" in props : props.children)
   // Signature: only a row with something to open, or that leads somewhere, is a control.
   const opens = createMemo(
-    () => !props.hideDetails && !props.locked && !pending() && !(vxs() && props.empty) && !!hasChildren(),
+    () => !props.hideDetails && !props.locked && !pending() && !(vxs() && props.still) && !!hasChildren(),
   )
   const acts = () => opens() || (!!props.onTriggerClick && props.clickable !== false)
   const contentId = createUniqueId()
@@ -307,7 +307,7 @@ export function BasicTool(props: BasicToolProps) {
           <div
             data-slot="collapsible-trigger"
             data-hide-details={props.hideDetails ? "true" : undefined}
-            data-still={acts() ? undefined : ""}
+            data-vxs-still={acts() ? undefined : ""}
             role={acts() ? "button" : undefined}
             tabIndex={acts() ? 0 : undefined}
             aria-expanded={opens() ? open() : undefined}

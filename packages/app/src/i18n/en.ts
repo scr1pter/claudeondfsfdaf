@@ -781,6 +781,7 @@ export const dict = {
   "notification.action.goToSession": "Go to session",
 
   "notification.session.responseReady.title": "Response ready",
+  "notification.session.stopped.title": "Stopped",
   "notification.session.error.title": "Session error",
   "notification.session.error.fallbackDescription": "An error occurred",
 

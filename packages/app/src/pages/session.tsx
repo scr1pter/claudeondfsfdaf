@@ -42,6 +42,7 @@ import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { RouteStage } from "@/signature/frame/route-stage"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureHeader } from "@/signature/header"
 import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
@@ -82,6 +83,7 @@ import {
 import { cameInFront, inFront, promptWords, same } from "@/components/prompt-input/submission-state"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { openComputerSetup } from "@/features/computer/open-setup"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { useGlobal } from "@/context/global"
 import { firstSteerNotice, steerSupported } from "@/features/background-tasks/engine-capabilities"
 import { lastRunEnded, previewText } from "@/features/followup/followup-model"
@@ -2201,6 +2203,7 @@ export default function Page() {
     if (!busy(sessionID)) return Promise.resolve()
     // As Stop does: a queued message sent now would make the undo final.
     void followups.pause(followupServer(), sessionID, "aborted")
+    stopComputer(platform, sessionID)
     return sdk()
       .client.session.abort({ sessionID })
       .catch(() => {})
@@ -2268,9 +2271,10 @@ export default function Page() {
     const focused = document.activeElement !== document.body
     return revertMutation.mutateAsync(input).finally(() => {
       if (!signature() || !focused) return
-      // The button goes with the turn it took back; the keyboard follows the message into the box.
+      // The button goes with the turn it took back; the keyboard follows the message into the box. A second Enter was
+      // meant for the button: sent from the box, the message would make the undo final.
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body) inputRef?.focus()
+        if (document.activeElement === document.body) giveToBox(inputRef)
       })
     })
   }

@@ -5,8 +5,7 @@
 import { Dialog } from "@kobalte/core/dialog"
 import { useLayersAbove } from "@vectordevai/ui/context/dialog"
 import type { JSX, ParentProps } from "solid-js"
-import { openSignatureOverlays } from "../../frame/overlays"
-import { hideBrowserPages, returnFocus, suspendShortcuts } from "./borrow"
+import { drawnOverlays, hideBrowserPages, returnFocus, suspendShortcuts } from "./borrow"
 
 export function BoardDialog(
   props: ParentProps<{
@@ -29,8 +28,8 @@ export function BoardDialog(
   if (props.stays) useLayersAbove({ panel: () => panel })
   // An overlay opened later, such as a sign-in, stands on the recipe's lower layer; this one goes down to it, and the
   // later one is drawn over it.
-  const opened = openSignatureOverlays().length
-  const over = () => (openSignatureOverlays().length > opened ? undefined : "")
+  const opened = drawnOverlays().length
+  const over = () => (drawnOverlays().length > opened ? undefined : "")
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
