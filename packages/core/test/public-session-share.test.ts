@@ -2318,6 +2318,16 @@ for (const engine of ["v1", "v2"] as const) {
           location: { directory: AbsolutePath.make("/tmp") },
         })
         expect((yield* archives.export(older)).ancillaryUsage?.[0]?.timestamp).toEqual(DateTime.makeUnsafe(3))
+        // No other text is taken for a time.
+        for (const timestamp of ["3", "", "Dec 24", "1970-01-01T00:00:00"]) {
+          const guessed = yield* archives
+            .import({
+              archive: { ...encoded, ancillaryUsage: [{ ...encoded.ancillaryUsage![0], timestamp }] },
+              location: { directory: AbsolutePath.make("/tmp") },
+            })
+            .pipe(Effect.exit)
+          expect([timestamp, Exit.isFailure(guessed)]).toEqual([timestamp, true])
+        }
       }
       const duplicate = yield* archives
         .import({

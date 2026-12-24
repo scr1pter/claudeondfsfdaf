@@ -77,10 +77,18 @@ function withTimes(archive: unknown) {
     ...archive,
     ancillaryUsage: archive.ancillaryUsage.map((usage: unknown) =>
       Predicate.hasProperty(usage, "timestamp") && typeof usage.timestamp === "string"
-        ? { ...usage, timestamp: Date.parse(usage.timestamp) }
+        ? { ...usage, timestamp: written(usage.timestamp) }
         : usage,
     ),
   }
+}
+
+// Only the form it wrote: Date.parse makes a date of nearly any text, and the import refuses what stays text.
+function written(time: string) {
+  const parsed = DateTime.make(time)
+  return Option.isSome(parsed) && DateTime.formatIso(parsed.value) === time
+    ? DateTime.toEpochMillis(parsed.value)
+    : time
 }
 
 const invalid = () =>
