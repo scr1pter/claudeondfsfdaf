@@ -18,6 +18,7 @@ export const settingsPlaybooks = {
   "vxs.settings.playbooks.before.text": "Whether a plan within these limits waits for your approval.",
   "vxs.settings.playbooks.limits": "Workflow limits",
   "vxs.settings.playbooks.reset": "Reset to defaults",
+  "vxs.settings.playbooks.reset.keeps": "Reset to defaults keeps your spend and token limits.",
   "vxs.settings.playbooks.save": "Save workflow limits",
   "vxs.settings.playbooks.list": "Vector Playbooks",
   "vxs.settings.playbooks.list.text":
