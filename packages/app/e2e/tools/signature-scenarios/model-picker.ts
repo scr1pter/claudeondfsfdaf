@@ -151,12 +151,17 @@ const box = () =>
   provider("gpu-box", "GPU box", "config", [
     model("gpu-box", "coder-large", "coder-large", { context: 128_000 }),
     model("gpu-box", "coder-medium", "coder-medium", { context: 64_000 }),
+    // It can't chat: only Manage models lists it.
+    model("gpu-box", "embed-small", "embed-small", {
+      capabilities: { toolcall: false, input: { text: true }, output: { text: true } },
+    }),
   ])
 const here = () =>
   provider("ollama", "Ollama", "config", [model("ollama", "coder-small", "coder-small", { context: 32_000 })])
 const hosted = [
   { providerID: "gpu-box", modelID: "coder-large", origin: "http://gpu-box:8000", local: false },
   { providerID: "gpu-box", modelID: "coder-medium", origin: "http://gpu-box:8000", local: false },
+  { providerID: "gpu-box", modelID: "embed-small", origin: "http://gpu-box:8000", local: false },
   { providerID: "ollama", modelID: "coder-small", origin: "http://127.0.0.1:11434", local: true },
 ]
 
@@ -250,6 +255,7 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
                 off(CODIUM, OFF_IN_LOCAL.vector),
                 off("vector", OFF_IN_LOCAL.vector),
                 off("anthropic", OFF_IN_LOCAL.cloud("https://api.anthropic.com")),
+                off("acme-gateway", OFF_IN_LOCAL.cloud("https://models.acme.test")),
                 ...((options.extra ?? []) as { id: string }[]).map((item) =>
                   off(item.id, OFF_IN_LOCAL.cloud(`https://api.${item.id}.test`)),
                 ),

@@ -384,10 +384,7 @@ describe("the Signature skin", () => {
     const contrast = "\n@media (forced-colors: active) { .layer { forced-color-adjust: none; } }"
     for (const [name, html] of PAGES) expect(html.split(contrast), name).toHaveLength(name.startsWith("glow") ? 2 : 1)
     const hash = (html: string) =>
-      new Bun.CryptoHasher("sha256")
-        .update(html.replace(added, "").replace(contrast, ""))
-        .digest("hex")
-        .slice(0, 16)
+      new Bun.CryptoHasher("sha256").update(html.replace(added, "").replace(contrast, "")).digest("hex").slice(0, 16)
     expect(PAGES.map(([name, html]) => [name, hash(html)])).toEqual([
       ["glow top", "1f79bf470a6be2da"],
       ["glow right", "a995313116c29d98"],
@@ -499,8 +496,11 @@ test("a question of wide characters gets the lines it needs", () => {
     ["\u0bf5", 27],
     ["😀", 16],
     ["漢", 12],
-  ] as const)
+  ] as const) {
     expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(Math.ceil((40 * width) / 380))
+    // And no fewer than a label of W, which is 12 px wide, that takes the same room.
+    expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(lines("W".repeat((40 * width) / 12)))
+  }
   // The words people do read are not blown up.
   expect(lines("設定を保存")).toBeLessThanOrEqual(2)
   expect(lines("Größe übernehmen")).toBeLessThanOrEqual(2)

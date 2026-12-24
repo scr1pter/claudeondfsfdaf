@@ -535,10 +535,10 @@ describe("what a second reading of the words found", () => {
       "Suche oder Websitename eingeben",
       "搜索或输入网站名称",
     ])
-      expect([
+      expect([name, why({ kind: "type", text: "javascript:alert(1)" }, target(name, {}, "AXTextField"))]).toEqual([
         name,
-        why({ kind: "type", text: "javascript:alert(1)" }, target(name, {}, "AXTextField")),
-      ]).toEqual([name, "refuse"])
+        "refuse",
+      ])
   })
 
   test("an ordinary click goes on in a translated code editor", () => {

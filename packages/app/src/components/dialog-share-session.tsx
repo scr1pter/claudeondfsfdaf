@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js"
+import { For, onMount, Show } from "solid-js"
 import { Hands } from "@vectordevai/schema/hands"
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { Button } from "@vectordevai/ui/button"
@@ -8,6 +8,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { useSignature } from "@/signature/flag"
+import { focusBack, keepFocus } from "@/signature/screens/session-dialogs/focus"
 import { ShareDialog } from "@/signature/screens/session-dialogs/share"
 import { createShareSession } from "./session/share-session"
 
@@ -27,12 +28,26 @@ function ShareSession(props: { sessionID: string }) {
   const t = (key: Parameters<typeof language.t>[0]) => language.t(key, { name: Hands.NAME })
   // Destructured so the markup below stays as it was before the logic moved out.
   const { state, setState, refresh, publish, unshare, previewText, computer, copy, signIn } = createShareSession(props)
+  // The button of the menu it was picked from names that menu. Any other opener is gone or has the message box.
+  const menu = document.activeElement?.closest('[role="menu"]')?.getAttribute("aria-labelledby")
+  focusBack(
+    () =>
+      document.getElementById(menu ?? "") ??
+      [...document.querySelectorAll<HTMLElement>('[data-component="prompt-input"]')].find((el) => el.checkVisibility()),
+  )
 
   return (
     <Dialog title="Share session publicly" fit>
       <div
         class="flex flex-col gap-4 px-6 pb-5 max-w-[640px] max-h-[75vh] overflow-auto"
         data-component="share-session-dialog"
+        // A button that is off while it works, or goes away with its answer, would leave the keyboard on the page.
+        ref={(el) =>
+          onMount(() => {
+            const panel = el.closest<HTMLElement>('[role="dialog"]')
+            if (panel) keepFocus(panel)
+          })
+        }
       >
         <p class="text-14-regular">
           Anyone with the link can read and save the public copy. It includes conversation text, reasoning, code, and

@@ -108,7 +108,7 @@ function quota(error: unknown) {
   return false
 }
 
-type Evict = { key: string; size: number }
+type Evict = { key: string; value: string }
 
 function evict(storage: Storage, keep: string, value: string) {
   const total = storage.length
@@ -122,10 +122,10 @@ function evict(storage: Storage, keep: string, value: string) {
     if (name.startsWith(FOLLOWUP_PREFIX)) continue
     if (name === keep) continue
     const stored = storage.getItem(name)
-    items.push({ key: name, size: stored?.length ?? 0 })
+    items.push({ key: name, value: stored ?? "" })
   }
 
-  items.sort((a, b) => b.size - a.size)
+  items.sort((a, b) => b.value.length - a.value.length)
 
   for (const item of items) {
     storage.removeItem(item.key)
@@ -140,7 +140,19 @@ function evict(storage: Storage, keep: string, value: string) {
     }
   }
 
+  // It fits nowhere, so nothing is lost for it: the drafts and settings that made room come back.
+  putBack(storage, items)
   return false
+}
+
+/** Each on its own: one the storage refuses does not cost the rest. */
+function putBack(storage: Storage, items: Evict[]) {
+  for (const item of items) {
+    try {
+      storage.setItem(item.key, item.value)
+      cacheSet(item.key, item.value)
+    } catch {}
+  }
 }
 
 function write(storage: Storage, key: string, value: string) {
@@ -152,6 +164,7 @@ function write(storage: Storage, key: string, value: string) {
     if (!quota(error)) throw error
   }
 
+  const former = storage.getItem(key)
   try {
     storage.removeItem(key)
     cacheDelete(key)
@@ -163,6 +176,7 @@ function write(storage: Storage, key: string, value: string) {
   }
 
   const ok = evict(storage, key, value)
+  if (!ok && former !== null) putBack(storage, [{ key, value: former }])
   return ok
 }
 

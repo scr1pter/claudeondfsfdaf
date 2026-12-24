@@ -1143,7 +1143,15 @@ const layer = Layer.effect(
             ctx.sessionID,
             Effect.gen(function* () {
               const from = start ?? (opening ? yield* result(opening) : undefined)
-              if (from) yield* recordPatch(from)
+              if (!from || !(yield* recordPatch(from))) return
+              // No closing snapshot was recorded for this step, so the request's changes are counted up to now.
+              yield* summary
+                .summarize({
+                  sessionID: ctx.sessionID,
+                  messageID: ctx.assistantMessage.parentID,
+                  to: yield* snapshot.track(),
+                })
+                .pipe(Effect.ignore)
             }),
           )
           yield* Fiber.await(work)
@@ -1417,6 +1425,7 @@ const layer = Layer.effect(
                 provider: input.model.providerID,
                 parse,
                 set: (info) => {
+                  admission?.retrying?.()
                   return status.set(ctx.sessionID, {
                     type: "retry",
                     attempt: info.attempt,

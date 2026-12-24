@@ -418,7 +418,8 @@ test("the branch, host and repository chips open, and the repository's path copi
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Repository: vector", exact: true }).click()
   await page.getByRole("menuitem", { name: "Copy path" }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.sourcePath)
+  // The copy is written a moment after the press.
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.sourcePath)
 })
 
 test("Add files says why it can't in a window without file paths", async ({ page }) => {
@@ -1074,6 +1075,33 @@ test("with another server open, the agent's page asks this computer about its fi
   expect(asked.map(decodeURIComponent).filter((path) => path.includes(WORKTREE))).toEqual([])
 })
 
+test("with another server open, the agent's page tells of the prompt files held on this computer", async ({ page }) => {
+  const writes: string[] = []
+  await open(
+    page,
+    {},
+    {
+      path: PLACE,
+      route: async (page) => {
+        await otherServer([])(page)
+        await page.route(/\/config\/prompt-trust(?:\/approve)?(?:\?|$)/, (route) => {
+          const url = new URL(route.request().url())
+          const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+          if (route.request().method() === "POST") writes.push(url.origin)
+          const path = url.origin === otherBox ? "/root/night.md" : "/home/you/AGENTS.md"
+          return route.fulfill({ json: { held: [path], files: [{ path, fingerprint: "one" }], approved: 1 }, headers })
+        })
+      },
+    },
+  )
+  const banner = page.locator('[data-component="prompt-trust-banner"]')
+  await banner.getByRole("button", { name: "Show files" }).click()
+  await expect(banner.getByRole("listitem")).toHaveText(["/home/you/AGENTS.md"])
+  await banner.getByRole("button", { name: "Approve" }).click()
+  await expect.poll(() => writes).toHaveLength(1)
+  expect(writes[0]).not.toBe(otherBox)
+})
+
 test("with another server open, a merged agent leads back to its task on this computer", async ({ page }) => {
   await open(page, {}, { view: "changes", route: otherServer([]) })
   await pane(page).getByRole("button", { name: "Merge all" }).click()
@@ -1082,6 +1110,24 @@ test("with another server open, a merged agent leads back to its task on this co
   await expect(page).toHaveURL(new RegExp(`/session/${PARENT_ID}`))
   await expect(page).not.toHaveURL(new RegExp(base64Encode(otherBox)))
   await expect(page.getByText("Main agent unavailable")).toHaveCount(0)
+})
+
+test("with another server open, a merged Vector agent's own chat leads back to its task", async ({ page }) => {
+  const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+  const scope = new URLSearchParams({ project: boardRecord.sourcePath, parentSession: PARENT_ID })
+  await open(
+    page,
+    { record: { runtime: "vector", agentSessionId: "ses_packaging" } },
+    { path: `/server/${base64Encode(here)}/session/ses_packaging?${scope}`, route: otherServer([]) },
+  )
+  // The window has the agent's record once it offers the review of its work.
+  await expect(page.getByRole("button", { name: /Review/ }).first()).toBeVisible()
+  await page.waitForTimeout(2_000)
+  await page.evaluate(() => {
+    const record = (window as unknown as { agentSession: { record: Record<string, unknown> } }).agentSession.record
+    Object.assign(record, { mergeState: "merged", status: "merged", revision: Number(record.revision) + 1 })
+  })
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(here)}/session/${PARENT_ID}`))
 })
 
 test.describe("the main working tree in Changes", () => {
@@ -1217,5 +1263,6 @@ test("the page's own commands are marked as the shell's, so today's Shortcuts le
       const saved = Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "{}"
       return (JSON.parse(saved) as Record<string, { shell?: boolean }>)[id]
     }, id)
-  for (const id of ["agentSession.browser", "panels.toggle"]) await expect.poll(() => kept(id)).toMatchObject({ shell: true })
+  for (const id of ["agentSession.browser", "panels.toggle"])
+    await expect.poll(() => kept(id)).toMatchObject({ shell: true })
 })

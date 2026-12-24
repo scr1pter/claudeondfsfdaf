@@ -66,6 +66,19 @@ test("shows a comment button when a line number is hovered", async ({ page }) =>
   await expect(review.getByRole("textbox")).toBeVisible()
 })
 
+test("the keys of an input method do not send or cancel a comment", async ({ page }) => {
+  const review = page.locator('[data-component="session-review-v2"]')
+  await review.getByText("export const value = 'after'", { exact: true }).click()
+  const editor = review.getByRole("textbox")
+  await editor.fill("Half a word")
+  for (const key of ["Enter", "Escape"])
+    await editor.dispatchEvent("keydown", { key, isComposing: true, bubbles: true, composed: true, cancelable: true })
+  await expect(editor).toHaveValue("Half a word")
+  await editor.press("Enter")
+  await expect(editor).toHaveCount(0)
+  await expect(review.getByText("Half a word", { exact: true })).toBeVisible()
+})
+
 test("stages a submitted line comment in the prompt context", async ({ page }) => {
   const requests: string[] = []
   page.on("request", (request) => {

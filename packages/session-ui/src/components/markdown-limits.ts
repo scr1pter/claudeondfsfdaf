@@ -5,7 +5,7 @@ import type { Token } from "marked"
 
 const MAX = { tags: 400, formulas: 200, math: 8 * 1024, blocks: 400, cells: 20_000 }
 // Columns, effects and animations can cost any amount of time, and new ones come, so only these are drawn.
-const STYLE =
+export const STYLE =
   /^(?:color|background(?:-color)?|opacity|display|float|clear|gap|flex(?:-[a-z]+)?|justify-content|align-[a-z]+|vertical-align|text-[a-z]+|font(?:-[a-z]+)?|line-height|letter-spacing|white-space|word-(?:break|wrap)|overflow(?:-[a-z]+)?|list-style(?:-[a-z]+)?|(?:min-|max-)?(?:width|height)|(?:margin|padding|border)(?:-[a-z]+)*)\s*:/i
 const EFFECT = /filter|mask|shadow|clip-path|blend|animation|url|image|&|\\/i
 

@@ -98,7 +98,7 @@ function GithubPush(props: { projectPath: string }) {
     authStatus,
     connected,
     signOut,
-    repos,
+    shownRepos,
     repoError,
     loadRepos,
     search,
@@ -166,9 +166,9 @@ function GithubPush(props: { projectPath: string }) {
               />
 
               <GithubRepoOptions
-                repos={repos()}
+                repos={shownRepos()}
                 error={repoError()}
-                query={search()}
+                query=""
                 selected={selectedRepo()}
                 disabled={pushing()}
                 emptyText={
