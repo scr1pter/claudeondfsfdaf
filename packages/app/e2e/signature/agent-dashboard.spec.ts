@@ -365,14 +365,14 @@ test.describe("the menu of an agent", () => {
     page,
   }) => {
     await open(page)
-    const sheet = page.getByRole("heading", { name: "Review Warn on review model evidence" })
+    const sheet = page.getByRole("dialog", { name: "Review Warn on review model evidence" })
     const shut = page.getByRole("button", { name: "Close review" })
     for (const leave of ["button", "Escape"]) {
       await card(page, "pw_warn").hover()
       await actions(page, "pw_warn").click()
       await page.getByRole("menuitem", { name: "Review & merge" }).click()
       await expect(sheet).toBeVisible()
-      await expect(shut).toBeFocused()
+      await expect(sheet).toBeFocused()
       // Above the dashboard: what is under the pointer at its button is the sheet.
       await shut.click({ trial: true })
       await expect(dashboard(page)).toBeVisible()
@@ -547,13 +547,14 @@ test.describe("opening and closing", () => {
     )
     await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
     await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
-    const drawer = page.getByRole("heading", { name: "Multi-agent orchestration" })
+    const drawer = page.getByRole("dialog", { name: "Coordinated runs" })
     await expect(drawer).toBeVisible()
-    await drawer.click()
+    await drawer.getByRole("heading", { name: "Coordinated runs" }).first().click()
     await page.keyboard.press("Escape")
     await expect(drawer).toHaveCount(0)
     await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
-    await expect(dashboard(page)).toBeFocused()
+    // The drawer gives the focus back to the button of the menu that opened it.
+    await expect(page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]')).toBeFocused()
     await page.keyboard.press("Escape")
     await expect(page).toHaveURL(/\/session\/ses_warn/)
   })
