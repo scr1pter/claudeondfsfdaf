@@ -179,6 +179,13 @@ describe("steps", () => {
     expect(rowCall(messages, partsOf, { action: "click" })).toBeUndefined()
   })
 
+  test("a call's own row says what it does while it runs", () => {
+    const input = { action: "open_url", url: "https://vectordev.ai/docs" }
+    const row = rowCall([{ id: "msg_a" }], () => [running("a", input)], input)
+    expect(row?.verb).toBe("vxs.browser.step.opening")
+    expect(row?.target).toBe("vectordev.ai/docs")
+  })
+
   test("a call that was refused, failed or waits for an answer is no step", () => {
     const steps = browserSteps(
       turn(

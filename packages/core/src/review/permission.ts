@@ -55,6 +55,9 @@ type Listed = readonly { readonly reason: HoldbackReason; readonly patterns: rea
 /** The files an agent asks about before it reads them. */
 export const ASKED_FILES: Listed = SECRETS.map((held) => ({ reason: held.reason, patterns: held.asked }))
 
+/** The asked name that is a plain word of a command too (`grep credentials src`): it names a file only where one is. */
+export const ASKED_WORDS: readonly string[] = Object.freeze(["credentials", "*/credentials"])
+
 /** The files a review holds back (heldReason): those an agent asks about, and what only a review leaves out. */
 export const HELD_FILES: Listed = SECRETS.map((held) => ({
   reason: held.reason,
