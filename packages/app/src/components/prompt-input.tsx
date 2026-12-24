@@ -97,7 +97,7 @@ import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptRemember } from "./prompt-input/remember-chips"
 import { documentKind, pasteKept, pasteName } from "./prompt-input/remember"
 import { refusal, refusalLabel } from "./settings-v2/memory-documents-model"
-import { ServerConnection, useServer } from "@/context/server"
+import { ServerConnection } from "@/context/server"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { FreeModelStart } from "./prompt-input/free-model-start"
 import { promptPlaceholder } from "./prompt-input/placeholder"
@@ -1977,11 +1977,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   // A PDF attached from this computer, to the app's own engine, is counted by the engine (pages and tokens), so the
   // composer can suggest remembering it instead of sending every page. Anything else is judged by its size.
-  const server = useServer()
   const probed = new Set<string>()
   createEffect(() => {
-    const builtin = !!server.current && ServerConnection.builtin(server.current)
-    if (!builtin) return
+    // Of the chat's server: another one has no file at that path, or one of its own.
+    if (!ServerConnection.builtin(serverSDK().server)) return
     for (const attachment of imageAttachments()) {
       if (documentKind(attachment) !== "pdf" || !attachment.sourcePath || attachment.probe || probed.has(attachment.id))
         continue

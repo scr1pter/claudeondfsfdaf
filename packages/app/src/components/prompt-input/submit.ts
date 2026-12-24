@@ -25,7 +25,7 @@ import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
-import { ScopedKey } from "@/utils/server-scope"
+import { ScopedKey, ServerScope } from "@/utils/server-scope"
 import { createPromptSubmissionState, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
@@ -170,6 +170,8 @@ export function queues(
 
 type FollowupSendInput = {
   client: DirectorySDK["client"]
+  /** The server `client` asks. Only this computer's own engine is told the full path of an attached file. */
+  scope?: ServerScope
   serverSync: ServerSync
   sync: DirectorySync
   draft: FollowupDraft
@@ -358,6 +360,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
           sessionID: input.draft.sessionID,
           messageID,
           sessionDirectory: input.draft.sessionDirectory,
+          paths: input.scope === ServerScope.local,
           syntheticSlots: SYNTHETIC_SLOTS,
         }),
         agent === RESEARCH ? input.draft.research : undefined,
@@ -1896,6 +1899,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const sending = sendFollowupDraft({
       client,
+      scope: destination.scope,
       sync: sync(),
       serverSync: serverSync(),
       draft,

@@ -30,6 +30,11 @@ type BuildRequestPartsInput = {
   messageID: string
   sessionID: string
   sessionDirectory: string
+  /**
+   * The message goes to the engine on this computer, which is told where an attached file lies. Any other server gets the
+   * file's name only: the path says nothing there, and shows the names of this computer's user and folders.
+   */
+  paths?: boolean
   /** How many ids to hold right after the typed text for hidden instructions added later by `withSyntheticText`. */
   syntheticSlots?: number
 }
@@ -234,7 +239,7 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       type: "file",
       mime: attachment.mime,
       url: attachment.dataUrl,
-      filename: attachment.sourcePath ?? attachment.filename,
+      filename: (input.paths ? attachment.sourcePath : undefined) ?? attachment.filename,
     } satisfies PromptRequestPart
     const mode = modeFor(attachment)
     return mode ? [file, marker(Identifier.ascending("part"), file.id, mode) satisfies PromptRequestPart] : [file]

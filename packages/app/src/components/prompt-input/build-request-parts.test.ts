@@ -292,29 +292,32 @@ describe("buildRequestParts", () => {
     expect(files.map((part) => (part.type === "file" ? part.filename : ""))).toEqual(["a.png", "b.pdf"])
   })
 
-  test("preserves an external attachment source path for the model", () => {
-    const result = buildRequestParts({
-      prompt: [],
-      context: [],
-      images: [
-        {
-          type: "image",
-          id: "img_external",
-          filename: "vector.global.dat",
-          sourcePath: "C:\\Users\\Luke\\AppData\\Roaming\\ai.vector.desktop.beta\\vector.global.dat",
-          mime: "text/plain",
-          dataUrl: "data:text/plain;base64,AAA",
-        },
-      ],
-      text: "inspect this",
-      messageID: "msg_external",
-      sessionID: "ses_external",
-      sessionDirectory: "C:\\Repos\\sst\\vector",
-    })
+  test("tells this computer's own engine where an attached file lies, and any other server its name only", () => {
+    const sourcePath = "C:\\Users\\Luke\\AppData\\Roaming\\ai.vector.desktop.beta\\vector.global.dat"
+    const sent = (paths?: boolean) =>
+      buildRequestParts({
+        prompt: [],
+        context: [],
+        images: [
+          {
+            type: "image",
+            id: "img_external",
+            filename: "vector.global.dat",
+            sourcePath,
+            mime: "text/plain",
+            dataUrl: "data:text/plain;base64,AAA",
+          },
+        ],
+        text: "inspect this",
+        messageID: "msg_external",
+        sessionID: "ses_external",
+        sessionDirectory: "C:\\Repos\\sst\\vector",
+        paths,
+      })
 
-    expect(result.requestParts.find((part) => part.type === "file")?.filename).toBe(
-      "C:\\Users\\Luke\\AppData\\Roaming\\ai.vector.desktop.beta\\vector.global.dat",
-    )
+    expect(sent(true).requestParts.find((part) => part.type === "file")?.filename).toBe(sourcePath)
+    expect(sent(false).requestParts.find((part) => part.type === "file")?.filename).toBe("vector.global.dat")
+    expect(JSON.stringify(sent())).not.toContain("Luke")
   })
 
   test("preserves reference aliases as directory file parts", () => {
@@ -415,7 +418,9 @@ describe("buildRequestParts", () => {
     expect(result.requestParts.filter((part) => part.type === "file" && part.url.includes("Plan"))).toEqual([])
     const note = result.requestParts.find((part) => part.type === "text" && part.synthetic)
     expect(note).toMatchObject({ metadata: { vectorComment: { comment: "Use @src/words.ts", plan } } })
-    expect(note?.type === "text" && note.text).toContain('step 3 of the plan (id step-3, "Show a note on the finding card")')
+    expect(note?.type === "text" && note.text).toContain(
+      'step 3 of the plan (id step-3, "Show a note on the finding card")',
+    )
   })
 
   test("handles Windows paths correctly (simulated on macOS)", () => {
