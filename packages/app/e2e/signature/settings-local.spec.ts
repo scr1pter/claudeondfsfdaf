@@ -9,7 +9,7 @@ import { seedSignature } from "./flag"
 
 type Local = NonNullable<Parameters<typeof scenario>[0]>["local"]
 
-async function open(page: Page, local: Local = {}, input: { width?: number; sidebar?: number } = {}) {
+async function open(page: Page, local: Local = {}, input: { width?: number } = {}) {
   const asked: LocalRequest[] = []
   const setup = scenario({ local, asked })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
@@ -18,7 +18,7 @@ async function open(page: Page, local: Local = {}, input: { width?: number; side
     on: true,
     storage: {
       ...setup.storage,
-      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await page.goto(setup.paths.session)
@@ -473,9 +473,9 @@ test("a guest is told whose settings these are and sees none", async ({ page }) 
   await expect(root(page).getByRole("switch")).toHaveCount(0)
 })
 
-for (const sidebar of [228, 460]) {
-  test(`the page fits with the sidebar at ${sidebar} px`, async ({ page }) => {
-    await open(page, {}, { sidebar, width: 1000 })
+for (const width of [772, 540]) {
+  test(`the page fits in a window of ${width} px`, async ({ page }) => {
+    await open(page, {}, { width })
     await button(page, "Add server").click()
     await button(page, "Show more roles").click()
     await button(page, "What Vector Local covers").click()
@@ -488,6 +488,6 @@ for (const sidebar of [228, 460]) {
         .map((item) => `${item.getAttribute("data-part") ?? item.tagName} ${item.textContent?.slice(0, 40)}`)
     })
     expect(overflow).toEqual([])
-    await page.screenshot({ path: test.info().outputPath(`local-${sidebar}.png`) })
+    await page.screenshot({ path: test.info().outputPath(`local-${width}.png`) })
   })
 }

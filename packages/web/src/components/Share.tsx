@@ -64,7 +64,10 @@ export default function Share() {
       } else {
         const latest = result.snapshot
         if (!latest) return unavailable()
+        const first = !state.snapshot
         if (!state.snapshot || latest.revision > state.snapshot.revision) setState({ snapshot: latest })
+        // The browser looked for the message a link names before there was one.
+        if (first) document.getElementById(window.location.hash.slice(1))?.scrollIntoView()
         if (latest.revision === state.snapshot?.revision) {
           // The same revision carries the same transcript, so only its details are merged. Replacing the snapshot
           // would rebuild every message and close any step a reader has opened, along with its screenshots.

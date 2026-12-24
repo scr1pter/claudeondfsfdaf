@@ -7,8 +7,11 @@
 
 export type Viewport = { width: number; height: number }
 
-/** A rectangle in window pixels (the cropped shot's own coordinates) that the comparison ignores. */
-export type Mask = { x: number; y: number; width: number; height: number; note?: string }
+/**
+ * A rectangle in window pixels (the cropped shot's own coordinates) that the comparison ignores. With `words` only the
+ * copy check ignores it: its pixels are still compared.
+ */
+export type Mask = { x: number; y: number; width: number; height: number; note?: string; words?: boolean }
 
 /** A step run in the app after it has loaded and before the shot. */
 export type Action =
@@ -35,6 +38,8 @@ export type StatePatch = {
   actions?: Action[]
   /** Regions the comparison ignores, in window pixels. Patches add to the list. */
   masks?: Mask[]
+  /** The page's words are text again here, so the masks of other tweaks that leave words out are dropped. */
+  allWords?: boolean
   /** The state is the page's own launch screen (features/launch), so the shot does not wait for it to leave. */
   launching?: boolean
   /** The other tweaks' patches are left out: this state starts from `base`, not from what the default view sets up. */
@@ -47,7 +52,7 @@ export type BoardStates = {
   viewport: Viewport
   /** Every tweak's default value, as the board's data-props gives it (strings). */
   defaults: Record<string, string>
-  /** Tweak values the board is drawn with in every state, where the app is built like another value than its default. */
+  /** Values the board always gets, where the version the app follows is not the board's own default. */
   always?: Record<string, string>
   /** Applied to every state first. */
   base: StatePatch
@@ -65,7 +70,7 @@ export type State = {
   board: string
   /** The tweak values that differ from the default. */
   props: Record<string, string>
-  /** What the board is shot with: these and the board's `always`. */
+  /** What the board is shot with: `props`, and the values it always gets. */
   drawn: Record<string, string>
   viewport: Viewport
   route: Route
@@ -142,6 +147,7 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     if (patch.storage) state.storage = { ...state.storage, ...patch.storage }
     if (patch.settings) state.settings = merge(state.settings, patch.settings)
     if (patch.actions) state.actions = [...state.actions, ...patch.actions]
+    if (patch.allWords) state.masks = state.masks.filter((mask) => !mask.words)
     if (patch.masks) state.masks = [...state.masks, ...patch.masks]
     if (patch.launching !== undefined) state.launching = patch.launching
   }

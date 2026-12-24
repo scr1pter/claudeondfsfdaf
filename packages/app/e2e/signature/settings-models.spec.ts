@@ -13,7 +13,7 @@ const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 async function open(
   page: Page,
   input: ModelsOptions & {
-    sidebar?: number
+    width?: number
     on?: boolean
     capabilities?: Record<string, unknown>
     failing?: boolean
@@ -21,14 +21,14 @@ async function open(
 ) {
   const setup = scenario({ ...input, settings: "models" })
   if (input.capabilities) setup.mock.capabilities = input.capabilities
-  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
     on: input.on ?? true,
     storage: {
       ...setup.storage,
       ...modelsSample(settingsSample("general").storage ?? {}),
-      [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+      [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await page.goto(setup.paths.session)
@@ -178,6 +178,25 @@ test("a job's model is saved under the config key Vector Local's Roles uses, and
     { agent: { review: { model: "this-computer/cs-32" } } },
     { agent: { review: { model: "" } } },
   ])
+})
+
+test("a free model that may train on prompts says so wherever the page offers it", async ({ page }) => {
+  await open(page, { free: true })
+  const label = "May train on your prompts"
+  await chip(page, "Titles and summaries").click()
+  const row = menu(page).getByRole("button", { name: /^Free model 1/ })
+  await expect(row).toContainText(label)
+  await expect(menu(page).getByRole("button", { name: /^Free model 2/ })).not.toContainText(label)
+  await row.hover()
+  await expect(menu(page).locator('[data-part="foot"]')).toHaveText("Sends this job's requests to Vector")
+  await page.keyboard.press("Escape")
+  await expect(menu(page)).toHaveCount(0)
+
+  await page.getByRole("textbox", { name: "Search models" }).fill("Free model")
+  const listed = (name: string) => view(page).locator('[data-part="model"]').filter({ hasText: name })
+  await expect(listed("Free model 1")).toContainText(label)
+  await expect(listed("Free model 2")).toBeVisible()
+  await expect(listed("Free model 2")).not.toContainText(label)
 })
 
 test("the keys of a word an input method is still writing do nothing else on the page", async ({ page }) => {
@@ -388,9 +407,9 @@ test("a review.json that could not be read is not said to set nothing", async ({
   await expect(review(page)).toContainText("vector sets none.")
 })
 
-for (const sidebar of [228, 383, 460]) {
-  test(`the page fits beside a ${sidebar} px sidebar`, async ({ page }) => {
-    await open(page, { sidebar })
+for (const width of [1132, 977, 900]) {
+  test(`the page fits in a window of ${width} px`, async ({ page }) => {
+    await open(page, { width })
     await card(page, "Custom provider").click()
     for (const width of [1360, 900]) {
       await page.setViewportSize({ width, height: 860 })

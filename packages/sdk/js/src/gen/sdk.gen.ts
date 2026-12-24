@@ -726,6 +726,9 @@ import type {
   SessionResumeFreeModelsData,
   SessionResumeFreeModelsErrors,
   SessionResumeFreeModelsResponses,
+  SessionRevertChangedData,
+  SessionRevertChangedErrors,
+  SessionRevertChangedResponses,
   SessionRevertData,
   SessionRevertErrors,
   SessionRevertResponses,
@@ -5190,14 +5193,29 @@ export class Session2 extends HeyApiClient {
   }
 
   /**
+   * List files changed since an undo
+   *
+   * List the files of the pending undo that changed since it. Restoring the messages, or, with a messageID, reverting to that message, leaves these files as they are unless its overwrite list names them.
+   */
+  public revertChanged<ThrowOnError extends boolean = false>(options: Options<SessionRevertChangedData, ThrowOnError>) {
+    return (options.client ?? this.client).get<SessionRevertChangedResponses, SessionRevertChangedErrors, ThrowOnError>(
+      { url: "/session/{id}/revert/changed", ...options },
+    )
+  }
+
+  /**
    * Restore reverted messages
    *
-   * Restore all previously reverted messages in a session.
+   * Restore all previously reverted messages in a session. Files that changed since the undo stay as they are, unless overwrite names them.
    */
   public unrevert<ThrowOnError extends boolean = false>(options: Options<SessionUnrevertData, ThrowOnError>) {
     return (options.client ?? this.client).post<SessionUnrevertResponses, SessionUnrevertErrors, ThrowOnError>({
       url: "/session/{id}/unrevert",
       ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
     })
   }
 }

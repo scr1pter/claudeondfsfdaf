@@ -86,7 +86,7 @@ const states: BoardStates = {
         ],
       },
     },
-    local: { true: { scenarioOptions: { local: true } } },
+    local: { true: { scenarioOptions: { local: true, sent: {} } } },
     limit: { true: { scenarioOptions: { limit: true } } },
   },
   pairs: [{ local: "true", view: "sent" }],
