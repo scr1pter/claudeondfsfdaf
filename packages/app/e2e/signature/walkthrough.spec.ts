@@ -212,7 +212,7 @@ test("does not start while a session waits for an answer", async ({ page }) => {
 })
 
 test("does not start under the Editor, and does back in the session", async ({ page }) => {
-  // So narrow that the Editor's message box, which it has with a file open, lies over the session's own.
+  // The Editor keeps the session's message box beside it, so nothing lies over the box here.
   const session = await open(page, { viewport: { width: 900, height: 860 } })
   const headers = { "access-control-allow-origin": "*" }
   const file = { name: "README.md", path: "README.md", absolute: "/tmp/README.md", type: "file", ignored: false }
@@ -224,21 +224,18 @@ test("does not start under the Editor, and does back in the session", async ({ p
     route.fulfill({ json: { type: "text", content: "# Vector\n" }, headers }),
   )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  const editor = page.locator("[data-vector-codespace]").first()
-  await editor
-    .getByRole("button", { name: /README\.md/ })
-    .first()
-    .click()
-  await expect(editor.locator("[data-vxs-prompt]")).toBeVisible()
+  const editor = page.locator("[data-vxs-code-editor]").first()
+  await editor.getByText("README.md", { exact: true }).first().click()
+  await expect(page.locator("[data-vxs-prompt]")).toBeVisible()
   // Its toast must not be what keeps the tour away.
-  const toasts = page.locator('[data-component="toast-v2"]')
+  const toasts = page.locator('[data-vxs="toast"]')
   await expect(toasts).toHaveCount(0, { timeout: 10_000 })
   await session.finish()
   await wait(page)
   await expect(card(page)).toHaveCount(0)
 
-  await editor.getByRole("button", { name: /^Back to / }).click()
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  await page.getByRole("button", { name: /^Back to / }).click()
+  await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
   await session.work()
   await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
@@ -250,10 +247,10 @@ test("comes in a session that was reached by going back from another one's Edito
   await page.locator("[data-vxs-sidebar]").getByText("Recheck keyboard focus across menu reads").first().click()
   await expect(page).not.toHaveURL(url)
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await expect(page.locator("[data-vector-codespace]").first()).toBeVisible()
+  await expect(page.locator("[data-vxs-code-editor]").first()).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL(url)
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
   await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
 })
@@ -261,15 +258,14 @@ test("comes in a session that was reached by going back from another one's Edito
 test("a toast over the message box does not keep it away", async ({ page }) => {
   const session = await open(page)
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await page
-    .locator("[data-vector-codespace]")
-    .first()
-    .getByRole("button", { name: /^Back to / })
-    .click()
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
-  // The Editor's toast and the file list's, which has no answer here: together they reach the middle of the box. Held
-  // under the pointer, they stay for the whole test.
-  await page.locator('[data-component="toast-v2"]').first().hover()
+  await page.getByRole("button", { name: /^Back to / }).click()
+  await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
+  // A toast stands clear of the box by itself, so this one is put over it. Held under the pointer, it stays for the
+  // whole test.
+  await page.addStyleTag({
+    content: 'html [data-vxs="toast-region"][data-vxs] { top: auto !important; bottom: 40px !important }',
+  })
+  await page.locator('[data-vxs="toast"]').first().hover()
   const covered = () =>
     page.evaluate(() => {
       const box = document.querySelector("[data-vxs-prompt]")!.getBoundingClientRect()
