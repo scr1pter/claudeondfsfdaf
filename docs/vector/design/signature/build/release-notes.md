@@ -22,6 +22,10 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - New session has one name and one shortcut, Ctrl+N or Cmd+N, in the search box, in Settings and in the menu.
 - Repositories in the sidebar can be dragged, or moved with Ctrl or Cmd, Shift and the arrow keys, while they are sorted by hand.
 - "Ask the agent" on a finding in a chat puts it into the message box, and you send it.
+- The model list names the cheapest plan each Codium model is in, for example "Plus and up".
+- Inspect shows a page in light while Vector stays dark, and lists the server's output beside the page's own.
+- A dev server that Vector started can be restarted from the address bar's menu.
+- A session that waits to open a site says which one in the sidebar.
 
 ## Works differently
 
@@ -93,6 +97,9 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Enter sends a message that ends in an address, a version or a path. (both)
 - Changes that could not be read are never called clean, and can be read again.
 - GitLab's sign-in drops an old code at once. (both)
+- A page that logs without end no longer slows Vector's browser down, and more kinds of keys are hidden in its log. (both)
+- The first Escape after a dialog or menu closes what is under it, and a quick Enter is never swallowed.
+- Search finds the free automatic model by the name it is shown with.
 
 ## Limits to name
 
