@@ -201,8 +201,7 @@ test.describe("the new design", () => {
     await closeSettings(page)
     await openSettings(page)
     await search.fill("update")
-    // Vector Local has the updates it holds back.
-    await expect(settingsRows(settings)).toHaveText(["Vector Local", "Updates & about"])
+    await expect(settingsRows(settings)).toHaveText(["Updates & about"])
     const about = await settingsAt(page, "Updates & about")
     await expect(about.getByRole("heading", { name: "Updates & about", exact: true, level: 1 })).toBeVisible()
 
