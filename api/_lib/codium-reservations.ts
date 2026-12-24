@@ -1,22 +1,22 @@
 import type { ModelPlanModel } from "./model-plan-config.js"
 
+export type CapturedReservation = {
+  tag: string
+  contextLength: number
+  maxOutputTokens: number
+  /** The highest captured rates, cache writes and long prompts included. */
+  inputPrice: number
+  outputPrice: number
+  /** The highest rates of a prompt shorter than `promptTokens`, where the route prices long prompts higher. */
+  below?: { promptTokens: number; inputPrice: number; outputPrice: number }
+}
+
 /** Historical bounds only: exact bytes are pinned by the A15 manifest. They do not certify live route acceptance. */
 export const RESERVATION_CAPTURE = {
   date: "2026-10-23",
   sha256: "3c37e89169bc4ccb0a4792f5bbb65ce97340731fcf1dcf6018ee95d7805889e0",
 } as const
-export const CAPTURED_RESERVATIONS: Readonly<
-  Record<
-    string,
-    {
-      tag: string
-      contextLength: number
-      maxOutputTokens: number
-      inputPrice: number
-      outputPrice: number
-    }
-  >
-> = {
+export const CAPTURED_RESERVATIONS: Readonly<Record<string, CapturedReservation>> = {
   "deepseek/deepseek-v4.1-flash-1017": {
     tag: "nebius/fp8",
     contextLength: 1048576,
@@ -30,6 +30,7 @@ export const CAPTURED_RESERVATIONS: Readonly<
     maxOutputTokens: 128000,
     inputPrice: 1,
     outputPrice: 2.5,
+    below: { promptTokens: 100000, inputPrice: 0.2, outputPrice: 0.5 },
   },
   "openai/gpt-6-luna": {
     tag: "azure",
@@ -37,6 +38,7 @@ export const CAPTURED_RESERVATIONS: Readonly<
     maxOutputTokens: 128000,
     inputPrice: 0.25,
     outputPrice: 0.75,
+    below: { promptTokens: 272000, inputPrice: 0.125, outputPrice: 0.5 },
   },
   "google/gemini-4-argon": {
     tag: "google-vertex/global",
@@ -48,12 +50,84 @@ export const CAPTURED_RESERVATIONS: Readonly<
 }
 
 /**
- * Full native input window plus the configured maximum reply, at the maximum of every captured base/override/cache
- * rate. Counting the full context as input deliberately leaves the reply inside that context uncredited. This avoids
- * deriving a money bound from the gateway's approximate token/framing estimate. Round up to whole micro-dollars.
+ * The largest request Codium takes for each model: `input` in tokens as Vector counts them (four bytes each), which is
+ * where Vector's clients compact a conversation, and `output`, the longest reply. The gateway refuses a longer prompt,
+ * lowers a longer reply to `output`, and never sets aside more than this request can cost.
+ *
+ * Most entries are the model's whole window less its reply. Terra, Grok, Opus, Astra and Fable are smaller, so that one
+ * request, with the second attempt Max and Ultra may make, fits the smallest day of the lowest plan that has the model:
+ * a normal Plus day, and a new Max plan's day before its first 72 hours are over (POOL_RAMP).
+ *
+ * To undo the policy, empty this table: a model that is not in it sets aside its whole native window for every request,
+ * and only its catalog window limits it.
  */
-export function capturedReservationMicro(model: ModelPlanModel) {
-  const captured = CAPTURED_RESERVATIONS[model.upstream ?? model.id]
+export const LARGEST_REQUESTS: Readonly<Record<string, { input: number; output: number }>> = {
+  "deepseek/deepseek-v4.1-flash-1017": { input: 245_760, output: 16_384 },
+  "deepseek/deepseek-v4.1-flash-1017:long": { input: 751_616, output: 16_384 },
+  "anthropic/claude-haiku-5.5": { input: 48_000, output: 16_000 },
+  "openai/gpt-6-luna": { input: 247_808, output: 8_192 },
+  "openai/gpt-6.1-terra": { input: 100_000, output: 8_192 },
+  "x-ai/grok-4.7": { input: 70_000, output: 8_192 },
+  "google/gemini-4-argon": { input: 119_808, output: 8_192 },
+  "google/gemini-4-argon:long": { input: 759_808, output: 8_192 },
+  "google/gemini-4-argon:fast": { input: 119_808, output: 8_192 },
+  "anthropic/claude-sonnet-5.5": { input: 183_616, output: 16_384 },
+  "openai/gpt-6.1-sol": { input: 119_808, output: 8_192 },
+  "openai/gpt-6.1-sol:deep": { input: 111_616, output: 16_384 },
+  "openai/gpt-6.1-sol:deepest": { input: 223_232, output: 32_768 },
+  "anthropic/claude-opus-5.5": { input: 144_000, output: 32_768 },
+  "openai/gpt-6-astra": { input: 55_000, output: 16_384 },
+  "anthropic/claude-fable-5.1": { input: 55_000, output: 16_384 },
+}
+
+/**
+ * The bytes of JSON one input token of the limit allows: the four bytes Vector counts, and a tenth more for JSON's
+ * escapes, which the window check leaves out.
+ */
+const REQUEST_BYTES_PER_TOKEN = 4.4
+/** What a provider adds around the messages and tools of one request, in tokens. */
+const FRAMING_TOKENS = 2_000
+/** Amounts set aside for smaller requests lie this far apart: the estimate's step (P2). */
+const HOLD_STEP = 1.5
+
+/** The most a request may bill: prompt and reply in tokens. */
+export type RequestSize = { prompt: number; output: number }
+
+/**
+ * The most tokens a provider can bill for the prompt of `body`, the JSON the gateway sends, without knowing its
+ * tokenizer: one for each byte. A token stands for at least one byte, and what a provider builds from the messages,
+ * tools and signed reasoning is no longer than their JSON. Some tokenizers first replace compatibility characters
+ * (NFKC), which can make text longer, so the longer of the two forms counts. Real text is about a quarter of this.
+ */
+export function billablePrompt(body: unknown) {
+  const text = JSON.stringify(body)
+  return Math.max(Buffer.byteLength(text), Buffer.byteLength(text.normalize("NFKC"))) + FRAMING_TOKENS
+}
+
+/**
+ * `model`'s largest request: its longest reply, its window (prompt and reply, as Vector counts them) and, for a model
+ * in LARGEST_REQUESTS, the most its prompt may bill.
+ */
+export function largestRequest(model: ModelPlanModel) {
+  const limit = LARGEST_REQUESTS[model.id]
+  if (!limit) return { output: model.maxOutputTokens, window: model.contextLength }
+  const output = Math.min(model.maxOutputTokens, limit.output)
+  const input = Math.min(model.contextLength - output, limit.input)
+  return { output, window: input + output, prompt: Math.floor(input * REQUEST_BYTES_PER_TOKEN) + FRAMING_TOKENS }
+}
+
+/**
+ * What one attempt sets aside, in whole micro-dollars: the largest request `model` takes, or `request` when it is
+ * smaller. The prompt counts in full at the highest captured input or cache-write rate its length can reach, and never
+ * more tokens than the native window holds; the reply counts at its limit. A smaller request's amount is rounded up to
+ * a step, so a client that varies one request reads what is left no finer than the estimate shows it. Undefined without
+ * captured evidence for the route.
+ */
+export function capturedReservationMicro(
+  model: ModelPlanModel,
+  request?: RequestSize,
+  captured = CAPTURED_RESERVATIONS[model.upstream ?? model.id],
+) {
   if (
     !captured ||
     !Number.isFinite(model.inputPrice) ||
@@ -66,11 +140,21 @@ export function capturedReservationMicro(model: ModelPlanModel) {
     model.maxOutputTokens > captured.maxOutputTokens
   )
     return undefined
-  const micro = Math.ceil(
-    captured.contextLength * Math.max(captured.inputPrice, model.inputPrice) +
-      model.maxOutputTokens * Math.max(captured.outputPrice, model.outputPrice),
-  )
-  return Number.isSafeInteger(micro) && micro > 0 ? micro : undefined
+  const price = (size: RequestSize) => {
+    const prompt = Math.min(size.prompt, captured.contextLength)
+    const rates = captured.below && prompt < captured.below.promptTokens ? captured.below : captured
+    return Math.ceil(
+      prompt * Math.max(rates.inputPrice, model.inputPrice) +
+        size.output * Math.max(rates.outputPrice, model.outputPrice),
+    )
+  }
+  const largest = largestRequest(model)
+  const most = price({ prompt: largest.prompt ?? captured.contextLength, output: largest.output })
+  if (!Number.isSafeInteger(most) || most < 1) return undefined
+  if (!request || largest.prompt === undefined) return most
+  const cost = price(request)
+  const step = Math.ceil(HOLD_STEP ** Math.ceil(Math.log(cost) / Math.log(HOLD_STEP)))
+  return Math.min(most, Math.max(cost, step))
 }
 
 /**

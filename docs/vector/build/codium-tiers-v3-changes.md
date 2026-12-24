@@ -91,29 +91,32 @@ The owner, 23 Dec, for the page: "make sure the first two plans get Terra, DeepS
 - **Grok:** no ZDR endpoint is recorded. The entry has no provider tag, so the audit must find one.
 - **Fable:** Anthropic lists it as needing 30-day retention and not available under ZDR. As long as that holds, it can be on the list but is refused. The page calls every model planned and gives no date; before sales open, either a ZDR route exists or the owner takes Fable off both lists.
 
-**Open for the owner: the daily allowance is too small for some of these models.** Before a request starts, the gateway sets aside the model's whole native window at its highest price (A17), once per possible attempt: one on Plus and Pro, two on Max and Ultra. With the planned allowances and daily shares:
+**A largest request per model (decided 24 Dec under the owner's delegation).** Before a request starts, the gateway sets aside the most it can cost, once per possible attempt: one on Plus and Pro, two on Max and Ultra. Until 24 Dec that was the model's whole native window for every request, so a plan's day could refuse a model the plan includes. Now each model has a largest request (`LARGEST_REQUESTS` in `api/_lib/codium-reservations.ts`), the gateway refuses anything longer, and the amount set aside is the price of that request, or of the real one when it is smaller. With the planned allowances and daily shares:
 
-| Model             | Set aside             | Day on the lowest plan that lists it | Result                                                             |
-| ----------------- | --------------------- | ------------------------------------ | ------------------------------------------------------------------ |
-| Gemini 4 Argon    | 2.18 (captured)       | Plus: 1.50                           | refused on Plus, fine on Pro                                       |
-| GPT-6.1 Terra     | about 3.2             | Plus: 1.50                           | refused on Plus, fine on Pro                                       |
-| Grok 4.7          | about 2.31            | Plus: 1.50                           | refused on Plus, fine on Pro                                       |
-| GPT-6 Astra       | about 55 to 60        | Max: 28.80                           | refused on Max; on Ultra only until about 60% of the month is used |
-| Claude Fable 5.1  | about 29.3            | Max: 28.80                           | refused on Max, fits on Ultra                                      |
-| Sol, Opus, Sonnet | about 11.8, 12.4, 5.9 | Max: 28.80                           | fine                                                               |
+| Model                         | Largest prompt / reply (tokens) | Set aside, one attempt  | Smallest day of the lowest plan that lists it |
+| ----------------------------- | ------------------------------- | ----------------------- | --------------------------------------------- |
+| DeepSeek V4.1 Flash           | 245,760 / 16,384                | 0.33 (captured)         | Plus: 1.50                                    |
+| Claude Haiku 5.5              | 48,000 / 16,000                 | 0.25 (captured)         | Plus: 1.50                                    |
+| GPT-6 Luna                    | 247,808 / 8,192                 | 0.14 to 0.27 (captured) | Plus: 1.50                                    |
+| Gemini 4 Argon                | 119,808 / 8,192                 | 1.14 (captured)         | Plus: 1.50                                    |
+| GPT-6.1 Terra                 | 100,000 / 8,192                 | 1.42                    | Plus: 1.50                                    |
+| Grok 4.7                      | 70,000 / 8,192                  | 1.47                    | Plus: 1.50                                    |
+| Argon Long                    | 759,808 / 8,192                 | 2.18 (captured)         | Pro: 8.25                                     |
+| Argon Fast                    | 119,808 / 8,192                 | 2.05                    | Max, first 72 hours: 8.64 for two attempts    |
+| DeepSeek Long                 | 751,616 / 16,384                | 0.33 (captured)         | Max, first 72 hours: 8.64 for two attempts    |
+| Claude Sonnet 5.5             | 183,616 / 16,384                | 2.41                    | Max, first 72 hours: 8.64 for two attempts    |
+| GPT-6.1 Sol                   | 119,808 / 8,192                 | 3.09                    | Max, first 72 hours: 8.64 for two attempts    |
+| Sol Deep                      | 111,616 / 16,384                | 3.07                    | Max, first 72 hours: 8.64 for two attempts    |
+| Claude Opus 5.5               | 144,000 / 32,768                | 4.22                    | Max, first 72 hours: 8.64 for two attempts    |
+| GPT-6 Astra, Claude Fable 5.1 | 55,000 / 16,384                 | 4.26                    | Max, first 72 hours: 8.64 for two attempts    |
+| Sol Deepest                   | 223,232 / 32,768                | 6.13                    | Ultra, first 72 hours: 18.00 for two attempts |
 
-Only Argon's figure comes from captured evidence. The others use the price ceilings in the catalog and a native window of about a million tokens: the public list prices with 10% for regional endpoints, except Terra, whose 1.50 / 6 is the ceiling the 27 Oct notes record for its one `azure/eu` route (`codium-tiers-v3.md` §1a). GPT figures count the doubled input price above 272,000 tokens. Grok's counts its base price; if the captured endpoint has xAI's doubled price from 200,000 tokens, it is about 4.6. The choices are a higher daily share on Plus and Max, a smaller amount set aside per request, or moving those models up a plan (and changing the page). Until the owner chooses, the reservation and pool rules stay as they are.
-
-**New Max and Ultra plans start with less.** When the first payment was not authenticated with 3-D Secure, the key holds 30% of the month for 72 hours, and Ultra has a daily share of 40% for its first period (`POOL_RAMP`). Then these do not fit either:
-
-- **Max, first 72 hours:** a day of 8.64, so Sol (about 11.8) and Opus (about 12.4) are refused as well as Astra and Fable. Sonnet, Gemini and Terra fit; Grok does at its base price.
-- **Ultra, first 72 hours:** a day of 18.00, so Fable (about 29.3) is refused as well as Astra.
-- **Ultra, rest of the first period:** a day of 60.00, so Astra (about 55 to 60) fits at most once a day, or not at all if its captured price is at the top of that range.
-
-What the code does meanwhile (23 Dec): a model whose one request is more than the account's day is chosen by name only there, so swarms, routing and older clients never pick it (`exceedsPlanDay`; Terra lost its own `manualOnly` in this change). The day is the account's own: the credits its subscription was sold, and the starting limits while they last. A person who picks such a model gets `MODEL_PLAN_UPGRADE_REQUIRED` with the reason, not "Try again tomorrow"; if only the starting limits are in the way, the answer says that instead and does not suggest a larger plan. A request larger than the whole temporary pool (Astra, and Fable on Max) gets `MODEL_PLAN_EXHAUSTED`, because admission checks the month before the day. The pricing page gives no task estimate for a model the plan's normal day cannot start.
-
-The largest allowance Plus may have by the public usage multiples is 8, or a day of 2.00, so Gemini (2.18) does not fit an ordinary Plus plan without a higher daily share or a smaller set-aside. A founding Plus plan would have 8.80 then, or a day of 2.20, which Gemini just fits; at the planned 6 its day is 1.65.
-
-One cloud-agent run also has a ceiling of a tenth of the month (0.60 on Plus, 3.30 on Pro, 7.20 on Max, 15.00 on Ultra), whatever the daily share. On Plus only DeepSeek and Luna fit in a run: Haiku (1.04), Gemini, Terra and Grok do not. On Pro, Terra fits with little to spare, and Grok only at its base price. On Max, Sol, Sol Deep, Opus, Astra and Fable do not fit, nor do Astra and Fable on Ultra (see `codium-a17-context-decision.md`).
+- **Every model starts on every plan that lists it**, a new plan's first 72 hours included (`POOL_RAMP`). A test holds this at the planned allowances. A full-length request to Terra or Grok on Plus, or to Opus, Astra or Fable in a new Max plan's first 72 hours, needs nearly the whole day, so it starts only while little of that day is used. Shorter ones set aside less.
+- **The rule for the numbers:** a model keeps its present window wherever that fits. Five are shorter: Terra (its window goes from 128,000 to 108,192 tokens), Grok (from 104,000 to 78,192), Opus (from 200,000 to 176,768), Astra (from 128,000 to 71,384) and Fable (from 200,000 to 71,384). Clients read the window from `/models` and compact at it.
+- **What the amount covers.** The gateway has no tokenizer, so it counts one token for each byte of the request, the most any provider can bill, although real text is about a quarter of that. A test per model compares the amount with the worst bill for eight kinds of prompt.
+- **Not captured yet:** Terra, Grok, Sol, Astra, Fable, Opus, Sonnet and Argon Fast use the price ceilings in the catalog, and twice those where the vendor charges more for long prompts. If a captured price is higher, its table entry must be lowered; the test shows it.
+- **A smaller allowance than planned** can still leave a model's largest request above a day. Then the model is chosen by name only on that plan (`exceedsPlanDay`), the pricing page gives no task estimate for it, and a request that does not fit gets the reason and is asked to shorten the conversation.
+- **A cloud-agent run** also has a ceiling of a tenth of the month (0.60 on Plus, 3.30 on Pro, 7.20 on Max, 15.00 on Ultra). The largest requests of DeepSeek, Luna and Haiku fit on Plus, every model's on Pro and Ultra, and all but Opus, Astra and Fable on Max. The others run there while their conversation is short.
+- **To undo it,** empty `LARGEST_REQUESTS`: every model sets aside its whole native window again. The table's tests and the amounts pinned in others fail then, on purpose.
 
 **Two more things to know before sales.** On Pro, Argon judges every other lab's models and Terra judges only Argon's: switching Gemini off takes Second opinion off every plan's listing until it is back. And before Terra, Astra or Sol (30 minutes) or Fable, Opus or Sonnet (5 minutes) is served, the owner must approve wording for their explicit prompt caches on the privacy page, which today names only Haiku, Gemini and Luna.

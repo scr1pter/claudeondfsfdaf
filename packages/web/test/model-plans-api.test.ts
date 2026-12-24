@@ -180,8 +180,13 @@ const state = {
   upstreamStatus: 200,
   streamMode: "normal",
   charge: 0,
+  /** Prices each request the provider gets, answered or not, in place of `charge`; `billed` adds them up. */
+  bill: undefined as ((body: Record<string, unknown>) => number) | undefined,
+  billed: 0,
   keyReadDelay: 0,
   chatDelay: 0,
+  /** A catalog model served as in production: with its captured prices and largest request, not a fixture amount. */
+  captured: undefined as ModelPlanModel | undefined,
   gatewayModels: undefined as readonly ModelPlanModel[] | undefined,
   gatewayFetcher: undefined as typeof fetch | undefined,
   runVerifiers: undefined as ReturnType<typeof createRunVerifierRegistry> | undefined,
@@ -340,12 +345,14 @@ const upstream = Bun.serve({
     }
     if (url.pathname === "/api/v1/chat/completions") {
       expect(request.headers.get("authorization")).toBe(`Bearer ${keys.values().next().value?.secret}`)
+      const charge = state.bill ? state.bill(body) : state.charge
+      state.billed += charge
       const status = state.upstreamStatuses.shift() ?? state.upstreamStatus
       if (status !== 200) return Response.json({ error: { message: "PRIVATE fixture-paid-secret-1" } }, { status })
       // The provider bills a request, and the key's usage grows, only once it finishes.
       if (state.chatDelay) await Bun.sleep(state.chatDelay)
       const charged = keys.values().next().value
-      if (charged && state.charge) charged.data.usage = Number(charged.data.usage ?? 0) + state.charge
+      if (charged && charge) charged.data.usage = Number(charged.data.usage ?? 0) + charge
       const mode = state.streamMode
       return new Response(
         new ReadableStream({
@@ -363,10 +370,10 @@ const upstream = Bun.serve({
                 encoder.encode('data: {"error":{"code":402,"message":"PRIVATE fixture-paid-secret-1"}}\n\n'),
               )
             if (mode === "invalid") controller.enqueue(encoder.encode("data: not-json\n\n"))
-            if (state.charge)
+            if (charge)
               controller.enqueue(
                 encoder.encode(
-                  `data: ${JSON.stringify({ provider: "PRIVATE-PROVIDER", choices: [], usage: { prompt_tokens: 200, completion_tokens: 6, total_tokens: 206, cost: state.charge, is_byok: false, cost_details: { upstream_inference_cost: state.charge } } })}\n\n`,
+                  `data: ${JSON.stringify({ provider: "PRIVATE-PROVIDER", choices: [], usage: { prompt_tokens: 200, completion_tokens: 6, total_tokens: 206, cost: charge, is_byok: false, cost_details: { upstream_inference_cost: charge } } })}\n\n`,
                 ),
               )
             if (mode !== "truncated") controller.enqueue(encoder.encode("data: [DONE]\n\n"))
@@ -403,15 +410,17 @@ const fixtureReservation = (selected: ModelPlanModel, plan: Parameters<typeof mo
 // test; ordinary active-model requests retain the production qualification guard. Chat, /models and status read the
 // same served catalog, as in production.
 const catalogOptions = (): ModelPlanCatalogOptions => ({
-  models: state.gatewayModels,
+  models: state.captured ? [state.captured] : state.gatewayModels,
   runVerifiers: state.runVerifiers,
   qualify: (selected) =>
-    state.gatewayModels
-      ? state.gatewayModels.some((model) => model.id === selected.id)
-      : selected.id === model.id || verifiedGatewayModel(selected),
-  reservation: (selected, plan) =>
-    !state.gatewayModels && selected.id !== model.id
-      ? modelPlanReservation(selected, plan)
+    state.captured
+      ? selected.id === state.captured.id
+      : state.gatewayModels
+        ? state.gatewayModels.some((model) => model.id === selected.id)
+        : selected.id === model.id || verifiedGatewayModel(selected),
+  reservation: (selected, plan, request) =>
+    state.captured || (!state.gatewayModels && selected.id !== model.id)
+      ? modelPlanReservation(selected, plan, request)
       : fixtureReservation(selected, plan),
 })
 const server = createServer((request, response) => {
@@ -508,8 +517,11 @@ beforeEach(async () => {
     upstreamStatus: 200,
     streamMode: "normal",
     charge: 0,
+    bill: undefined,
+    billed: 0,
     keyReadDelay: 0,
     chatDelay: 0,
+    captured: undefined,
     gatewayModels: undefined,
     gatewayFetcher: undefined,
     runVerifiers: undefined,
@@ -1344,7 +1356,7 @@ describe("model plan HTTP inference", () => {
       error: {
         code: "MODEL_PLAN_EXHAUSTED",
         message:
-          "This month's Vector Codium usage cannot cover this model's largest request right now. Wait for running requests to finish, or choose a lighter model. Your Codium usage renews each billing period.",
+          "This month's Vector Codium usage cannot cover this request right now. Wait for running requests to finish, or choose a lighter model. Your Codium usage renews each billing period.",
       },
     }
     // The fixture model's largest request, 8,192 context tokens at $1 and 2,048 output tokens at $2 per million,
@@ -1413,7 +1425,7 @@ describe("model plan HTTP inference", () => {
       error: {
         code: "MODEL_PLAN_EXHAUSTED",
         message:
-          "This month's Vector Codium usage cannot cover this model's largest request right now. Wait for running requests to finish, or choose a lighter model. Your Codium usage renews each billing period.",
+          "This month's Vector Codium usage cannot cover this request right now. Wait for running requests to finish, or choose a lighter model. Your Codium usage renews each billing period.",
       },
     })
     // Finished requests keep only what they were charged, for a moment, until the key's usage shows it.
@@ -2178,7 +2190,7 @@ describe("A17 admission and chat", () => {
     const payload = await refused.json()
     expect(payload).toMatchObject({ error: { code: "MODEL_PLAN_UPGRADE_REQUIRED" } })
     expect(payload.error.message).toBe(
-      "One request to this model needs more than your Codium plan allows in a day. Choose another model or a larger plan.",
+      "This request needs more than your Codium plan allows in a day. Shorten the conversation, or choose another model or a larger plan.",
     )
     privateFree(payload)
     expect(chats()).toHaveLength(0)
@@ -2201,7 +2213,7 @@ describe("A17 admission and chat", () => {
     expect(refused.headers.get("retry-after")).toBeNull()
     const text = await refused.text()
     const message =
-      "A new Codium plan can start with lower limits, and one request to this model does not fit yours yet. Choose another model for now."
+      "A new Codium plan can start with lower limits, and this request does not fit yours yet. Shorten the conversation or choose another model for now."
     expect(JSON.parse(text)).toEqual({ error: { code: "MODEL_PLAN_DAILY_LIMIT", message } })
     privateFree(JSON.parse(text))
     // The clients show the sentence as it is, with no step after it, and do not send the request again.
@@ -2213,6 +2225,92 @@ describe("A17 admission and chat", () => {
     keys.clear()
     await subscribed(price)
     expect((await chat(body)).status).toBe(200)
+  })
+
+  // The most Google could charge for a request to Gemini, from the captured prices alone: every byte of the messages'
+  // JSON as a token, and the whole reply that was allowed.
+  const gemini = CODIUM_MODELS.find((item) => item.id === "google/gemini-4-argon")!
+  const worst = (body: Record<string, unknown>) =>
+    (Math.min(1_048_576, Buffer.byteLength(JSON.stringify(body.messages)) + 1_000) * 2 + Number(body.max_tokens) * 10) /
+    1_000_000
+  const conversation = (bytes: number, reply: number) => ({
+    model: gemini.id,
+    max_tokens: reply,
+    messages: [{ role: "user", content: "x".repeat(bytes) }],
+  })
+  // Waves of requests of every size at once, each billed at its worst and some refused by the provider first, until
+  // nothing more is admitted. Returns what the provider was asked to do in dollars.
+  async function drain() {
+    state.captured = gemini
+    state.bill = worst
+    state.chatDelay = 50
+    const requests = [
+      [470_000, 8_192],
+      [60_000, 8_192],
+      [300_000, 1_000],
+      [5_000, 8_192],
+      [470_000, 2_000],
+      [150_000, 8_192],
+      [1_000, 8_192],
+      [230_000, 1_000],
+      [20_000, 8_192],
+      [470_000, 8_192],
+    ] as const
+    const statuses = new Set<number>()
+    for (let wave = 0; wave < 12; wave++) {
+      // A 429 before any byte costs Max and Ultra their second attempt.
+      state.upstreamStatuses = [429]
+      const answers = await Promise.all(requests.map(([bytes, reply]) => chat(conversation(bytes, reply))))
+      await Promise.all(answers.map((answer) => answer.text()))
+      for (const answer of answers) statuses.add(answer.status)
+      if (answers.every((answer) => answer.status !== 200)) return statuses
+    }
+    throw new Error("The allowance never ran out")
+  }
+
+  test("requests of every size at once cannot spend more than the day, even billed at their worst", async () => {
+    // A new Max plan without 3-D Secure: 30% of 60, and 40% of that a day.
+    await subscribed(100, "attempt_acknowledged")
+    const statuses = await drain()
+    expect(statuses).toContain(200)
+    expect(statuses).toContain(429)
+    expect(chats().length).toBeGreaterThan(5)
+    expect(state.billed).toBeLessThanOrEqual(7.2)
+    // The day is used, not merely guarded: what is left is less than the largest request sets aside.
+    expect(state.billed).toBeGreaterThan(7.2 / 2)
+    expect(await readModelSpendDay(user.id, "hash_fixture1", Date.now(), fetcher)).toBeLessThanOrEqual(7_200_000)
+  }, 60_000)
+
+  test("requests of every size at once cannot spend more than the month, even billed at their worst", async () => {
+    // Ultra has no daily limit, so its month is what ends. This one was sold with 6.
+    await subscribed(200, "authenticated", "6")
+    const statuses = await drain()
+    expect(statuses).toContain(200)
+    expect(statuses).toContain(402)
+    expect(state.billed).toBeLessThanOrEqual(6)
+    expect(state.billed).toBeGreaterThan(3)
+    expect(Number(keys.get("hash_fixture1")!.data.usage)).toBeLessThanOrEqual(6)
+  }, 60_000)
+
+  test("a request past the model's limit is refused before anything is set aside, and a long reply is lowered", async () => {
+    await subscribed(50)
+    state.captured = gemini
+    state.bill = worst
+    const refused = await chat(conversation(119_808 * 4, 8_192))
+    expect(refused.status).toBe(400)
+    const payload = await refused.json()
+    expect(payload).toEqual({
+      error: {
+        code: "MODEL_PLAN_CONTEXT",
+        message: "This request may exceed the model context limit. Shorten the conversation or requested response.",
+      },
+    })
+    expect(chats()).toHaveLength(0)
+    expect(await redis(["ZCARD", heldKey])).toBe(0)
+    const served = await chat(conversation(1_000, 900_000))
+    expect(served.status).toBe(200)
+    await served.text()
+    expect(chats()[0]!.body.max_tokens).toBe(8_192)
   })
 
   test("the day is measured on the month a subscription was sold, not on today's allowance", async () => {

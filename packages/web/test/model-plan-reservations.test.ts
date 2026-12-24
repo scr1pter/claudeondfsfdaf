@@ -1,13 +1,30 @@
 import { createHash } from "node:crypto"
 import { expect, test } from "bun:test"
 import { CODIUM_MODELS, CODIUM_TIER_MODELS } from "../../../api/_lib/codium-catalog"
+import { ENTITLEMENTS } from "@vectordevai/schema/codium-entitlements"
+import { CodiumPlan } from "@vectordevai/schema/codium-plan"
+import { POOL_RAMP } from "../../../api/_lib/codium-limits"
 import {
+  billablePrompt,
   CAPTURED_RESERVATIONS,
+  LARGEST_REQUESTS,
+  largestRequest,
   RESERVATION_CAPTURE,
   ROUTE_ACCEPTANCES,
   capturedReservationMicro,
+  type CapturedReservation,
 } from "../../../api/_lib/codium-reservations"
-import { modelPlanRequestCredits, nominalModelPlanRequestCredits } from "../../../api/_lib/model-plan-config"
+import { modelPlanRequest, requireModelPlanContext } from "../../../api/_lib/model-plan-chat"
+import {
+  configuredPlanModels,
+  effectiveModel,
+  modelAccess,
+  modelPlanAttempts,
+  modelPlanRequestCredits,
+  modelPlanReservation,
+  nominalModelPlanRequestCredits,
+  type ModelPlanModel,
+} from "../../../api/_lib/model-plan-config"
 import { gatewayPlanModels, verifiedGatewayModel } from "../../../api/_lib/model-plan-catalog-policy"
 import snapshot from "./fixtures/codium-endpoints-2026-10-23.json"
 
@@ -33,15 +50,31 @@ test("reservation bounds match the pinned historical bytes and every captured na
     )
     expect(bound.inputPrice).toBe(Math.max(...input))
     expect(bound.outputPrice).toBe(Math.max(...output))
+    // A route with a higher price for long prompts also gives the rates below its threshold; every other has one tier.
+    const override = tiers.length > 1 ? tiers[1]! : undefined
+    const rate = (match: (key: string) => boolean) =>
+      Math.max(
+        ...Object.entries(pricing)
+          .filter(([key]) => match(key))
+          .map(([, price]) => Number((Number(price) * 1_000_000).toFixed(6))),
+      )
+    expect(tiers.length).toBeLessThanOrEqual(2)
+    expect(bound.below).toEqual(
+      override && {
+        promptTokens: Number(override.min_prompt_tokens),
+        inputPrice: rate((key) => key === "prompt" || key.startsWith("input_cache_")),
+        outputPrice: rate((key) => key === "completion" || key === "internal_reasoning"),
+      },
+    )
   }
 })
 
 test.each([
   { index: 0, micro: 334234 },
-  { index: 1, micro: 1040000 },
-  { index: 2, micro: 268644 },
-  { index: 3, micro: 2179072 },
-])("active model $index uses one larger fixed reservation rounded up to $micro micro-dollars", ({ index, micro }) => {
+  { index: 1, micro: 253200 },
+  { index: 2, micro: 138433 },
+  { index: 3, micro: 1140230 },
+])("active model $index sets aside $micro micro-dollars at most for one attempt", ({ index, micro }) => {
   const model = CODIUM_MODELS[index]!
   expect(capturedReservationMicro(model)).toBe(micro)
   for (const plan of ["vector-10", "vector-50", "vector-100", "vector-200"] as const)
@@ -49,6 +82,226 @@ test.each([
       (micro * (plan === "vector-100" || plan === "vector-200" ? 2 : 1)) / 1_000_000,
     )
   expect(modelPlanRequestCredits(model)).toBe((micro * 2) / 1_000_000)
+})
+
+test("a model outside the table of largest requests sets aside its whole native window, whatever the request", () => {
+  // What emptying the table gives every model back.
+  const model = { ...CODIUM_MODELS[3]!, id: "fixture/argon", upstream: "google/gemini-4-argon" }
+  expect(capturedReservationMicro(model)).toBe(2_179_072)
+  expect(capturedReservationMicro(model, { prompt: 3_000, output: 1 })).toBe(2_179_072)
+  expect(largestRequest(model)).toEqual({ output: 8192, window: 128000 })
+})
+
+// The price table of every tier model. Four routes are captured. The others are priced here at the catalog's ceilings,
+// and at twice those from the length at which the vendor's price rises, which is more than any of them publishes. A
+// route is served only once its own prices are captured, so these rows are for this test and never set anything aside.
+const tiered = () => configuredPlanModels({ tiered: true })
+const prices = (model: ModelPlanModel): CapturedReservation =>
+  (model.id.endsWith(":fast") ? undefined : CAPTURED_RESERVATIONS[model.upstream ?? model.id]) ?? {
+    tag: "planned",
+    contextLength: model.lab === "xai" ? 2_000_000 : model.lab === "openai" ? 1_050_000 : 1_048_576,
+    maxOutputTokens: 128_000,
+    inputPrice: model.inputPrice * (model.promptTokenLimit ? 2 : 1),
+    outputPrice: model.outputPrice * (model.promptTokenLimit ? 2 : 1),
+    ...(model.promptTokenLimit
+      ? {
+          below: {
+            promptTokens: model.promptTokenLimit,
+            inputPrice: model.inputPrice,
+            outputPrice: model.outputPrice,
+          },
+        }
+      : {}),
+  }
+const reserve = (model: ModelPlanModel, request?: { prompt: number; output: number }) =>
+  capturedReservationMicro({ ...model, providerOnly: undefined }, request, prices(model))!
+
+/** The most a provider could charge for `body`: one token for each byte of its text and of its JSON, and the reply. */
+function worstBill(model: ModelPlanModel, body: ReturnType<typeof modelPlanRequest>) {
+  const row = prices(model)
+  const strings: string[] = []
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") strings.push(value)
+    else if (Array.isArray(value)) value.forEach(walk)
+    else if (value && typeof value === "object") Object.values(value).forEach(walk)
+  }
+  const visible = { messages: body.messages, tools: "tools" in body ? body.tools : [] }
+  walk(visible)
+  const read = strings.join("")
+  const framing = 1_000 + body.messages.length * 12
+  const tokens = Math.min(
+    row.contextLength,
+    Math.max(
+      Buffer.byteLength(JSON.stringify(visible)) + 1_000,
+      Buffer.byteLength(read) + framing,
+      Buffer.byteLength(read.normalize("NFKC")) + framing,
+    ),
+  )
+  const long = row.below === undefined || tokens >= row.below.promptTokens
+  const output = Number("max_tokens" in body ? body.max_tokens : body.max_completion_tokens)
+  return (
+    tokens * Math.max(model.inputPrice, long ? row.inputPrice : row.below!.inputPrice) +
+    output * Math.max(model.outputPrice, long ? row.outputPrice : row.below!.outputPrice)
+  )
+}
+
+// Prompts whose tokens, bytes and JSON differ as much as they can, in units of 4 to 24 KB.
+const prompt = (text: string) => (count: number) => ({ messages: [{ role: "user", content: text.repeat(count) }] })
+const SHAPES: Record<string, (count: number) => Record<string, unknown>> = {
+  "plain text": prompt("x".repeat(4_000)),
+  "one-byte symbols": prompt("{}[]();:".repeat(500)),
+  "line breaks and quotes": prompt('\n"'.repeat(2_000)),
+  "control characters": prompt("\u0001".repeat(4_000)),
+  "wide characters": prompt("界😀".repeat(570)),
+  "characters some tokenizers expand": prompt("\ufdfa".repeat(1_300)),
+  "many short messages": (count) => ({
+    messages: Array.from({ length: count * 100 }, (_, index) => ({
+      role: index % 2 ? "assistant" : "user",
+      content: "ok",
+    })),
+  }),
+  tools: (count) => ({
+    messages: [{ role: "user", content: "x" }],
+    tools: Array.from({ length: count }, (_, index) => ({
+      type: "function",
+      function: { name: `tool_${index}`, description: 'a "b" '.repeat(600), parameters: { type: "object" } },
+    })),
+  }),
+}
+
+test("every tier model has a largest request, within its catalog window and reply", () => {
+  expect(Object.keys(LARGEST_REQUESTS).sort()).toEqual(CODIUM_TIER_MODELS.map((model) => model.id).sort())
+  for (const model of tiered()) {
+    const limit = LARGEST_REQUESTS[model.id]!
+    expect(limit.output).toBe(model.maxOutputTokens)
+    expect(limit.input + limit.output).toBeLessThanOrEqual(
+      Math.max(model.contextLength, ...Object.values(model.tierContext ?? {})),
+    )
+    for (const plan of CodiumPlan.PLANS.filter((plan) => modelAccess(model, plan.id))) {
+      // What the list tells clients is what the gateway takes: they compact at the window less the reply.
+      const effective = effectiveModel(model, plan.id)
+      expect(effective.contextLength - effective.maxOutputTokens).toBeLessThanOrEqual(limit.input)
+      expect(largestRequest(effective)).toMatchObject({
+        window: effective.contextLength,
+        output: effective.maxOutputTokens,
+      })
+    }
+  }
+})
+
+test.each(tiered().map((model) => ({ id: model.id, model })))(
+  "$id: no request the gateway takes can cost more than it sets aside",
+  ({ model }) => {
+    const variants = new Map(
+      CodiumPlan.PLANS.filter((plan) => modelAccess(model, plan.id)).map((plan) => {
+        const effective = effectiveModel(model, plan.id)
+        return [effective.contextLength, effective]
+      }),
+    )
+    for (const effective of variants.values()) {
+      const largest = reserve(effective)
+      const check = (shape: string, count: number, maximum: number) => {
+        const body = modelPlanRequest({ model: model.id, ...SHAPES[shape]!(count), max_tokens: maximum }, [effective])
+        try {
+          requireModelPlanContext(body, effective)
+        } catch (error) {
+          expect(error).toMatchObject({ statusCode: 400, code: "MODEL_PLAN_CONTEXT" })
+          return false
+        }
+        const output = Number("max_tokens" in body ? body.max_tokens : body.max_completion_tokens)
+        const held = reserve(effective, { prompt: billablePrompt(body), output })
+        const bill = worstBill(effective, body)
+        expect({ shape, count, enough: held >= bill }).toEqual({ shape, count, enough: true })
+        expect(held).toBeLessThanOrEqual(largest)
+        // Never more than a step above what the request can cost.
+        expect(held).toBeLessThanOrEqual(Math.ceil(reserveExactly(effective, billablePrompt(body), output) * 1.5) + 1)
+        return true
+      }
+      for (const shape of Object.keys(SHAPES)) {
+        // 4 MB is more than any model takes.
+        const refused = Math.ceil(4_000_000 / Buffer.byteLength(JSON.stringify(SHAPES[shape]!(1))))
+        // The longest prompt of this shape that passes, to one unit, with the longest and the shortest reply.
+        for (const maximum of [1_000_000, 1]) {
+          const range = { taken: 0, refused }
+          expect(check(shape, range.refused, maximum)).toBe(false)
+          while (range.refused - range.taken > 1) {
+            const count = Math.floor((range.taken + range.refused) / 2)
+            if (check(shape, count, maximum)) range.taken = count
+            else range.refused = count
+          }
+          expect(range.taken).toBeGreaterThan(0)
+        }
+      }
+    }
+  },
+  60_000,
+)
+
+/** The price of one request at the bound itself, worked out from the price row alone. */
+function reserveExactly(model: ModelPlanModel, tokens: number, output: number) {
+  const row = prices(model)
+  const counted = Math.min(tokens, row.contextLength)
+  const rates = row.below && counted < row.below.promptTokens ? row.below : row
+  return (
+    counted * Math.max(rates.inputPrice, model.inputPrice) + output * Math.max(rates.outputPrice, model.outputPrice)
+  )
+}
+
+test("a longer reply than the limit is lowered to it, and a prompt past the limit is refused in plain words", () => {
+  const opus = effectiveModel(tiered().find((model) => model.id === "anthropic/claude-opus-5.5")!, "vector-100")
+  const body = (bytes: number) =>
+    modelPlanRequest(
+      { model: opus.id, messages: [{ role: "user", content: "x".repeat(bytes) }], max_tokens: 1_000_000 },
+      [opus],
+    )
+  expect(body(10)).toHaveProperty("max_tokens", 32_768)
+  // 144,000 tokens of input at four bytes each, less what the rest of the JSON takes.
+  expect(() => requireModelPlanContext(body(144_000 * 4 - 1_500), opus)).not.toThrow()
+  expect(() => requireModelPlanContext(body(144_000 * 4), opus)).toThrow(
+    "This request may exceed the model context limit. Shorten the conversation or requested response.",
+  )
+})
+
+test("smaller requests set aside less, on steps shared by every model, and the price rises at the captured length", () => {
+  const steps = new Set(Array.from({ length: 60 }, (_, step) => Math.ceil(1.5 ** step)))
+  for (const model of CODIUM_MODELS) {
+    const amounts = [1_000, 10_000, 50_000, 99_999, 100_000, 200_000, 271_999, 272_000, 500_000, 2_000_000].map(
+      (prompt) => capturedReservationMicro(model, { prompt, output: 1_000 })!,
+    )
+    expect(amounts).toEqual(amounts.toSorted((left, right) => left - right))
+    expect(amounts[0]!).toBeLessThan(capturedReservationMicro(model)! / 50)
+    for (const amount of amounts) expect(steps.has(amount) || amount === capturedReservationMicro(model)).toBe(true)
+  }
+  // Haiku's whole request costs five times as much from 100,000 tokens.
+  const haiku = CODIUM_MODELS[1]!
+  expect(capturedReservationMicro(haiku, { prompt: 99_999, output: 1 })).toBeLessThan(33_000)
+  expect(capturedReservationMicro(haiku, { prompt: 100_000, output: 1 })).toBeGreaterThanOrEqual(100_002)
+  // Max and Ultra may send a second attempt, so they set the request's amount aside twice.
+  const small = { prompt: 20_000, output: 1_000 }
+  const once = modelPlanReservation(CODIUM_MODELS[3]!, "vector-50", small)
+  expect(modelPlanReservation(CODIUM_MODELS[3]!, "vector-200", small)).toEqual({
+    attemptMicro: once.attemptMicro,
+    attempts: 2,
+    requiredMicro: once.attemptMicro * 2,
+  })
+})
+
+test("at the planned allowances the largest request to every model fits the smallest day of every plan that has it", () => {
+  // Plus is planned at 6; the public multiples give the other plans. A new Max or Ultra plan can start with 30% of the
+  // month and a 40% day (POOL_RAMP).
+  for (const plan of CodiumPlan.PLANS) {
+    const month = 6_000_000 * ENTITLEMENTS[plan.id].usageMultiple
+    const share = ENTITLEMENTS[plan.id].dailyShare ?? POOL_RAMP.ultraDailyShare
+    const day = Math.floor(month * (CodiumPlan.rank(plan.id) >= 3 ? POOL_RAMP.creditsShare : 1) * share)
+    for (const model of tiered().filter((model) => modelAccess(model, plan.id))) {
+      const required = reserve(effectiveModel(model, plan.id)) * modelPlanAttempts(plan.id)
+      expect({ plan: plan.id, model: model.id, fits: required <= day }).toEqual({
+        plan: plan.id,
+        model: model.id,
+        fits: true,
+      })
+    }
+  }
 })
 
 test("historical bounds never fabricate acceptance or a native bound for absent models and fast routes", () => {

@@ -198,9 +198,9 @@ test("a full Grok window stays under the prompt size where its price doubles", (
 describe("captured reservations and unqualified nominal estimates", () => {
   test.each([
     { id: ids.luna, plan: "vector-10", hold: "0.269" },
-    { id: ids.terra, plan: "vector-10", hold: "0.241" },
-    { id: ids.grok, plan: "vector-10", hold: "0.283" },
-    { id: ids.argon, plan: "vector-10", hold: "2.179" },
+    { id: ids.terra, plan: "vector-10", hold: "0.211" },
+    { id: ids.grok, plan: "vector-10", hold: "0.226" },
+    { id: ids.argon, plan: "vector-10", hold: "1.140" },
     { id: ids.sol, plan: "vector-100", hold: "0.442" },
     { id: `${ids.argon}:long`, plan: "vector-50", hold: "2.179" },
     { id: `${ids.argon}:long`, plan: "vector-100", hold: "4.358" },
@@ -210,9 +210,9 @@ describe("captured reservations and unqualified nominal estimates", () => {
     { id: ids.sonnet, plan: "vector-100", hold: "0.730" },
     { id: `${ids.sol}:deep`, plan: "vector-100", hold: "0.532" },
     { id: `${ids.argon}:fast`, plan: "vector-100", hold: "0.608" },
-    { id: ids.opus, plan: "vector-100", hold: "1.821" },
-    { id: ids.astra, plan: "vector-100", hold: "2.661" },
-    { id: ids.fable, plan: "vector-100", hold: "3.651" },
+    { id: ids.opus, plan: "vector-100", hold: "1.693" },
+    { id: ids.astra, plan: "vector-100", hold: "1.883" },
+    { id: ids.fable, plan: "vector-100", hold: "1.883" },
     { id: `${ids.sol}:deepest`, plan: "vector-200", hold: "1.064" },
   ])(
     "$id on $plan reports $hold; unqualified entries remain nominal and cannot authorize a request",

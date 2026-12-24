@@ -155,7 +155,7 @@ describe("A17 admission adapter", () => {
         statusCode: 429,
         code: "MODEL_PLAN_DAILY_LIMIT",
         message:
-          "A new Codium plan can start with lower limits, and one request to this model does not fit yours yet. Choose another model for now.",
+          "A new Codium plan can start with lower limits, and this request does not fit yours yet. Shorten the conversation or choose another model for now.",
         retryAfterSeconds: undefined,
       })
     const upgrade = { statusCode: 403, code: "MODEL_PLAN_UPGRADE_REQUIRED" }

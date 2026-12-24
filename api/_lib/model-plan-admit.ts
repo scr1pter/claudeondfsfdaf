@@ -157,7 +157,7 @@ export async function admitModelPlan(
 }
 
 /**
- * One request larger than the whole day allowed now, so "tomorrow" would be refused as well. The answer names the plan
+ * A request larger than the whole day allowed now, so "tomorrow" would be refused as well. The answer names the plan
  * only when the plan's normal day, on the month as sold, is too small too. A new Max or Ultra subscription can start
  * with a smaller pool, and Ultra with a smaller daily share (POOL_RAMP), and test mode caps the pool: a larger plan is
  * not what those need. None of them ends at the next midnight, so this 429 gives no retry-after.
@@ -174,12 +174,12 @@ function dayTooSmall(input: ModelPlanAdmission) {
     return new ApiError(
       429,
       "MODEL_PLAN_DAILY_LIMIT",
-      "A new Codium plan can start with lower limits, and one request to this model does not fit yours yet. Choose another model for now.",
+      "A new Codium plan can start with lower limits, and this request does not fit yours yet. Shorten the conversation or choose another model for now.",
     )
   return new ApiError(
     403,
     "MODEL_PLAN_UPGRADE_REQUIRED",
-    "One request to this model needs more than your Codium plan allows in a day. Choose another model or a larger plan.",
+    "This request needs more than your Codium plan allows in a day. Shorten the conversation, or choose another model or a larger plan.",
   )
 }
 

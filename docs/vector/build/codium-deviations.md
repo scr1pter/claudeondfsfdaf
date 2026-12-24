@@ -7498,3 +7498,15 @@ and the red-before/green-after regressions are in `v2-p0/codium-run-headroom.md`
   sentence and no retry-after; the 403 above is only for one that does not fit the normal day either. `/models` measures
   the same day from the account's key, so such a model is manual-only until the limit ends. This adds one store read to
   `/models`, which §4.12 had limited to the snapshot and the switches.
+
+## 24 Dec 2026: a largest request per model
+
+- **Decided under the owner's delegation.** A request no longer sets aside its model's whole native window (A17). Each
+  model has a largest request, prompt and reply (`LARGEST_REQUESTS`, `api/_lib/codium-reservations.ts`). The gateway
+  refuses a longer prompt with the existing `MODEL_PLAN_CONTEXT` sentence, lowers a longer reply, and sets aside the price
+  of that request, or of the real one when it is smaller, rounded up to a 1.5x step so that it shows no exact balance.
+- **Never less than the bill.** It counts one token for each byte, at the highest price the prompt's length can reach.
+  `model-plan-reservations.test.ts` proves it per model, and `model-plans-api.test.ts` that parallel requests stay within
+  the day and the month. Every model now starts on every plan that lists it (`codium-tiers-v3-changes.md` §9).
+- **Shorter windows:** Terra, Grok, Opus, Astra and Fable. **Unchanged:** pools, daily shares, prices, the public page and
+  all flags. **Undo:** empty the table.

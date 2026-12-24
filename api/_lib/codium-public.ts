@@ -76,7 +76,7 @@ export async function publicCodiumTiers(fetcher: typeof fetch = fetch, options: 
         multiple,
         caps: publicEntitlements(id, listed),
         // Null where the plan has no typical month of tasks to promise: it does not include the model, no range was
-        // reviewed, or the model's one request is more than the plan's day, so that none ever starts.
+        // reviewed, or the model's largest request is more than the plan's day.
         tasks: models.map((model) => {
           const range = CODIUM_TASK_RANGES[model.id]
           const served = runtime?.[0].find((item) => item.id === model.id)

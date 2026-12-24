@@ -12,6 +12,7 @@ import { beforeAdmit, afterSettle, type GatewayHookOptions } from "./model-plan-
 import { requireEntitlement, requireUsableSnapshot, reconcileOnDemand } from "./codium-entitlements.js"
 import { readDisabledSet } from "./codium-switches.js"
 import { CODIUM_TIER_MODELS } from "./codium-catalog.js"
+import { billablePrompt, largestRequest } from "./codium-reservations.js"
 import { usdToMicroCeil } from "./codium-pool.js"
 import { modelSpendStale } from "./codium-spend-ledger.js"
 import {
@@ -107,6 +108,8 @@ export function modelPlanRequest(body: unknown, models: readonly ModelPlanModel[
   const maximum = body.max_tokens ?? body.max_completion_tokens ?? Math.min(8192, model.maxOutputTokens)
   if (typeof maximum !== "number" || !Number.isSafeInteger(maximum) || maximum < 1)
     throw new ApiError(400, "MODEL_PLAN_OUTPUT", "The requested response length is invalid.")
+  // A longer reply than the model's largest request allows is lowered to it, never refused.
+  const output = Math.min(maximum, largestRequest(model).output)
   // With require_parameters, OpenRouter routes only to endpoints that accept every option sent, so a model whose
   // endpoints refuse some options keeps only the ones they accept.
   const options = model.options ?? MODEL_PLAN_OPTIONS
@@ -148,8 +151,8 @@ export function modelPlanRequest(body: unknown, models: readonly ModelPlanModel[
     // Catalog policy owns effort; client overrides cannot silently increase spend or change reviewed quality.
     reasoning: model.reasoningEffort ? { effort: model.reasoningEffort } : undefined,
     ...(model.outputTokenParameter === "max_completion_tokens"
-      ? { max_completion_tokens: Math.min(maximum, model.maxOutputTokens) }
-      : { max_tokens: Math.min(maximum, model.maxOutputTokens) }),
+      ? { max_completion_tokens: output }
+      : { max_tokens: output }),
     stream: true,
     stream_options: { include_usage: true },
     plugins: ["web", "file-parser", "response-healing", "context-compression", "auto-router", "pareto-router"].map(
@@ -208,12 +211,12 @@ function cacheBreakpoints(messages: Record<string, unknown>[], style?: "openai")
 }
 
 /**
- * Rejects a request the model's context window cannot hold and returns its estimated input tokens. The credit check
- * does not use them: it holds the model's largest request (modelPlanRequestCredits), so a refusal never depends on the
- * request's size. The gateway has no tokenizer, so it estimates tokens as Vector's clients do, at four bytes of
- * content per token. A JSON escape stands for one character the model reads, so only the bytes it adds are left out:
- * one for \n, \" or \\, five for \u0001. Counting each byte as a token rejected conversations at about a quarter of
- * the window the catalog lists.
+ * Rejects a request the model's context window cannot hold, or one past the model's largest request (LARGEST_REQUESTS),
+ * and returns its estimated input tokens. The credit check does not use them: it counts the most the prompt can be
+ * billed (billablePrompt), and so does the second limit here. The gateway has no tokenizer, so it estimates tokens as
+ * Vector's clients do, at four bytes of content per token. A JSON escape stands for one character the model reads, so
+ * only the bytes it adds are left out: one for \n, \" or \\, five for \u0001. Counting each byte as a token rejected
+ * conversations at about a quarter of the window the catalog lists.
  */
 export function requireModelPlanContext<T extends { max_tokens?: number; max_completion_tokens?: number }>(
   body: T,
@@ -224,7 +227,10 @@ export function requireModelPlanContext<T extends { max_tokens?: number; max_com
   const escapes = (text.match(/\\(?:u[0-9a-fA-F]{4}|.)/g) ?? []).reduce((total, escape) => total + escape.length - 1, 0)
   const inputTokens = Math.ceil((bytes - escapes) / 4)
   const output = body.max_tokens ?? body.max_completion_tokens
-  if (output === undefined || inputTokens + output > model.contextLength) throw contextError()
+  const largest = largestRequest(model)
+  if (output === undefined || inputTokens + output > largest.window) throw contextError()
+  if (output > largest.output || (largest.prompt !== undefined && billablePrompt(body) > largest.prompt))
+    throw contextError()
   if (model.promptTokenLimit !== undefined && promptBound(text, bytes, escapes) >= model.promptTokenLimit)
     throw contextError()
   return inputTokens
@@ -455,7 +461,10 @@ export async function handleModelPlanChat(
         : []
     await beforeAdmit(caller, { snapshot: current, model: effective, toolNames }, options)
     if (controller.signal.aborted) throw new ApiError(499, "MODEL_PLAN_CANCELLED", "The request was cancelled.")
-    const reservation = (options.reservation ?? modelPlanReservation)(effective, current.plan)
+    const reservation = (options.reservation ?? modelPlanReservation)(effective, current.plan, {
+      prompt: billablePrompt(body),
+      output: Number("max_tokens" in body ? body.max_tokens : body.max_completion_tokens),
+    })
     if (
       !Number.isSafeInteger(reservation.attemptMicro) ||
       reservation.attemptMicro < 1 ||

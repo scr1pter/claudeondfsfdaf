@@ -114,12 +114,14 @@ test("Haiku takes a conversation until Vector compacts it, and its prompt bound 
     expect.objectContaining({ code: "MODEL_PLAN_CONTEXT" }),
   )
   // A short reply does not let a longer prompt within reach of 100,000 tokens, where Haiku bills the whole request
-  // at five times the price.
+  // at five times the price: its largest request refuses that prompt, and so does the prompt bound alone.
   const over = { ...turn(4, haiku).body, max_tokens: 1_000 }
-  expect(() => requireModelPlanContext(over, { ...haiku, promptTokenLimit: undefined })).not.toThrow()
-  expect(() => requireModelPlanContext(over, haiku)).toThrow(
-    expect.objectContaining({ statusCode: 400, code: "MODEL_PLAN_CONTEXT" }),
-  )
+  const unlisted = { ...haiku, id: "fixture/haiku" }
+  expect(() => requireModelPlanContext(over, { ...unlisted, promptTokenLimit: undefined })).not.toThrow()
+  for (const limited of [haiku, { ...haiku, promptTokenLimit: undefined }, unlisted])
+    expect(() => requireModelPlanContext(over, limited)).toThrow(
+      expect.objectContaining({ statusCode: 400, code: "MODEL_PLAN_CONTEXT" }),
+    )
   // The other models are not held to Haiku's prompt bound.
   expect(() => requireModelPlanContext(turn(5).body, model)).not.toThrow()
 })

@@ -33,8 +33,8 @@ const environment: Record<string, string> = {
     [10, 50, 100, 200].map((price) => [`STRIPE_MODEL_PLAN_${price}_PRICE_ID`, `price_fixture${price}`]),
   ),
   // Made-up fixture allowances that keep the public usage multiples (5.5x, 12x and 25x Plus), which Codium's
-  // configuration requires; a markup alone scales by price and cannot. Plus's day (a quarter) fits every live model's one
-  // request but Gemini's.
+  // configuration requires; a markup alone scales by price and cannot. Plus's day (a quarter) fits every live model's
+  // largest request.
   ...Object.fromEntries(
     [
       [10, "8"],
@@ -232,23 +232,20 @@ test("Plus sees its models, Max's locked with the plan that unlocks them, and Co
 
 test("old clients get only usable models in the four-field shape, Plus's set without a plan, and no Auto", async () => {
   service({}, { qualify: everything })
-  expect(await models(undefined, false)).toEqual({
-    status: 200,
-    body: {
-      enabled: true,
-      // Without Gemini, whose one request is more than Plus's day: these clients would pick it by themselves.
-      models: configuredPlanModels()
-        .slice(0, 3)
-        .map((model) => ({
-          id: model.id,
-          name: model.name,
-          contextLength: model.contextLength,
-          maxOutputTokens: model.maxOutputTokens,
-        })),
-    },
-  })
+  const four = configuredPlanModels().map((model) => ({
+    id: model.id,
+    name: model.name,
+    contextLength: model.contextLength,
+    maxOutputTokens: model.maxOutputTokens,
+  }))
+  expect(await models(undefined, false)).toEqual({ status: 200, body: { enabled: true, models: four } })
   service({}, { models: tiered(), qualify: everything })
-  expect(ids((await models(undefined, false)).body)).toEqual([DEEPSEEK, HAIKU, LUNA, TERRA, GROK])
+  expect(ids((await models(undefined, false)).body)).toEqual([DEEPSEEK, HAIKU, LUNA, TERRA, GROK, ARGON])
+  // With 1 a day on Plus, Gemini's largest request does not fit: these clients would pick it by themselves.
+  allowances(4)
+  service({}, { qualify: everything })
+  expect((await models(undefined, false)).body.models).toEqual(four.slice(0, 3))
+  Object.assign(process.env, environment)
   // A Pro catalog with manual-only variants: an old client cannot keep those out of helpers and routing.
   service({ plan: "vector-50" }, { models: tiered(), qualify: everything })
   const pro = (await models(undefined, false)).body
@@ -310,7 +307,9 @@ test("Auto, judges and review keep only served models: with Sol staged, Max's ce
   expect(ids((await models()).body)).not.toContain("vector/codium-auto")
 })
 
-test("a model whose one request is more than the plan's day is chosen by name only, on that plan alone", async () => {
+test("a model whose largest request is more than the plan's day is chosen by name only, on that plan alone", async () => {
+  // 4 on Plus: 1 a day, and Gemini's largest request sets aside 1.14.
+  allowances(4)
   service({ plan: "vector-10" }, { qualify: everything })
   const plus = (await models()).body
   expect(find(plus, ARGON)).toMatchObject({ manualOnly: true })
@@ -327,27 +326,40 @@ test("a model whose one request is more than the plan's day is chosen by name on
 const DEEP = "openai/gpt-6.1-sol:deep"
 const DEEPEST = "openai/gpt-6.1-sol:deepest"
 // Only Gemini has a captured price among the advanced models, so it stands in for the strongest one on every plan. The
-// reply decides the size of a request: 2.10 for the window, and 10 for each million tokens of reply.
-const strongest = (maxOutputTokens: number) =>
-  [ARGON, DEEP, DEEPEST].map((id) => ({
-    ...configuredPlanModels().find((model) => model.id === ARGON)!,
-    id,
-    minPlan: id === DEEPEST ? ("vector-200" as const) : id === DEEP ? ("vector-100" as const) : ("vector-10" as const),
-    ...(id === ARGON ? {} : { upstream: ARGON }),
-    contextLength: Math.max(262_144, maxOutputTokens),
-    maxOutputTokens,
-  }))
-const large = (maxOutputTokens: number) => ({
-  models: [...configuredPlanModels().filter((model) => model.id !== ARGON), ...strongest(maxOutputTokens)],
+// largest request then sets aside 2.31 for Deep and 4.59 for Deepest, both attempts together.
+const strongest: ModelPlanCatalogOptions = {
+  models: [
+    ...configuredPlanModels(),
+    ...tiered()
+      .filter((model) => model.id === DEEP || model.id === DEEPEST)
+      .map((model) => ({
+        ...configuredPlanModels().find((item) => item.id === ARGON)!,
+        id: model.id,
+        minPlan: model.minPlan,
+        upstream: ARGON,
+        contextLength: model.contextLength,
+        maxOutputTokens: model.maxOutputTokens,
+      })),
+  ],
   qualify: everything,
-})
+}
+/** Allowances of another size, in the ratios the public multiples require: `plus` a month on Plus, 25 times it on Ultra. */
+const allowances = (plus: number) => {
+  for (const [price, multiple] of [
+    [10, 1],
+    [50, 5.5],
+    [100, 12],
+    [200, 25],
+  ] as const)
+    process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Math.round(plus * multiple * 100) / 100)
+}
 
 test("without the account's key to read, the snapshot's own ramp counts, and passes with its date", async () => {
-  // One request sets aside 12.20, over a day of the first 72 hours (30% of 96, then 40%: 11.52) and not of the rest.
-  const options = large(400_000)
-  service({ plan: "vector-100", poolUntil: Date.now() + 60_000 }, options)
+  // 12 on Max: 1.44 a day for the first 72 hours (30% of it, then 40%), 4.80 after.
+  allowances(1)
+  service({ plan: "vector-100", poolUntil: Date.now() + 60_000 }, strongest)
   expect(find((await models()).body, DEEP)).toMatchObject({ manualOnly: true })
-  service({ plan: "vector-100", poolUntil: Date.now() - 60_000 }, options)
+  service({ plan: "vector-100", poolUntil: Date.now() - 60_000 }, strongest)
   expect(find((await models()).body, DEEP)).toMatchObject({ role: "ceiling" })
 })
 
@@ -446,10 +458,10 @@ describe("the day an account has now", () => {
   }
 
   test("Max without 3-D Secure: the strongest model is chosen by name only until the pool ramp ends", async () => {
-    // One request sets aside 6.82: more than a day of the first 72 hours (30% of 48, then 40%: 5.76), and well within the
-    // normal 19.20.
-    current.options = large(131_072)
-    const max = await paid(100, "attempt_acknowledged")
+    // 12 on Max: 1.44 a day for the first 72 hours, 4.80 after. The largest request sets aside 2.31.
+    allowances(1)
+    current.options = strongest
+    const max = await paid(100, "attempt_acknowledged", "12")
     const ramped = await max.list()
     expect(find(ramped, DEEP)).toMatchObject({ manualOnly: true })
     expect(find(ramped, DEEP)?.locked).toBeUndefined()
@@ -465,33 +477,31 @@ describe("the day an account has now", () => {
     expect(find(full, "vector/codium-auto")?.auto?.ceiling).toBe(DEEP)
     expect(full.review.confirm).toBe(DEEP)
     // A payment that was authenticated never had those limits.
-    expect(find(await (await paid(100, "authenticated")).list(), DEEP)).toMatchObject({ role: "ceiling" })
+    expect(find(await (await paid(100, "authenticated", "12")).list(), DEEP)).toMatchObject({ role: "ceiling" })
   })
 
-  test("Ultra's first period: a request over the lower daily share stays out until the next period", async () => {
-    // Smaller allowances than the fixtures': 37.50 on Ultra. One request sets aside 9.44, over a day of the first 72
-    // hours (4.50) and under one of the rest of that period (15); 17.30 is over both. A normal Ultra has no daily limit.
-    for (const price of [10, 50, 100, 200] as const)
-      process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) * 0.375)
-    const wide = large(655_360)
-    const ultra = await paid(200, "attempt_acknowledged", "37.5")
-    const ceiling = async (options: ModelPlanCatalogOptions) => {
-      current.options = options
-      return find(await ultra.list(), DEEPEST)
-    }
-    expect(await ceiling(large(262_144))).toMatchObject({ manualOnly: true })
-    ultra.at((await readModelPlanAccount(ultra.id, ultra.fakes.fetcher))!.poolRamp!.until)
-    await drainOutbox({ now: ultra.fakes.clock.now, fetcher: ultra.fakes.fetcher })
-    expect(await ceiling(large(262_144))).toMatchObject({ role: "ceiling" })
-    expect(await ceiling(wide)).toMatchObject({ manualOnly: true })
-    expect((await ceiling(wide))?.role).toBeUndefined()
-    await ultra.renew()
-    expect(await ceiling(wide)).toMatchObject({ role: "ceiling" })
-    expect((await ceiling(wide))?.manualOnly).toBeUndefined()
+  // The largest request sets aside 4.59. A normal Ultra has no daily limit; its first period without 3-D Secure has 40% of
+  // the month a day, and 40% of 30% for the first 72 hours.
+  test.each([
+    { ultra: 25, days: "3.00 then 10.00", after: { role: "ceiling" } },
+    { ultra: 10, days: "1.20 then 4.00", after: { manualOnly: true } },
+  ])("Ultra's first period, $days a day: the strongest model waits until it fits", async ({ ultra, after }) => {
+    allowances(ultra / 25)
+    current.options = strongest
+    const account = await paid(200, "attempt_acknowledged", String(ultra))
+    const ceiling = async () => find(await account.list(), DEEPEST)
+    expect(await ceiling()).toMatchObject({ manualOnly: true })
+    expect((await ceiling())?.role).toBeUndefined()
+    account.at((await readModelPlanAccount(account.id, account.fakes.fetcher))!.poolRamp!.until)
+    await drainOutbox({ now: account.fakes.clock.now, fetcher: account.fakes.fetcher })
+    expect(await ceiling()).toMatchObject(after)
+    await account.renew()
+    expect(await ceiling()).toMatchObject({ role: "ceiling" })
+    expect((await ceiling())?.manualOnly).toBeUndefined()
   })
 
   test("the credits a subscription was sold decide, not today's allowance", async () => {
-    // Gemini's one request sets aside 2.18. Today's Plus has 4, or 1 a day; this one was sold with 10, or 2.50 a day.
+    // Gemini's largest request sets aside 1.14. Today's Plus has 4, or 1 a day; this one was sold with 10, or 2.50 a day.
     current.options = { qualify: everything }
     expect(find(await (await paid(10, "authenticated", "10")).list(), ARGON)?.manualOnly).toBeUndefined()
     expect(find(await (await paid(10, "authenticated")).list(), ARGON)).toMatchObject({ manualOnly: true })

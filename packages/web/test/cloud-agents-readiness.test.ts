@@ -152,7 +152,7 @@ test("unaccepted, missing, manual-only or locked catalogs do not become availabl
   expect(io.fake.openRouter.calls).toEqual([])
 })
 
-test("a model whose one request is more than the plan's day makes no plan's agents ready by itself", async () => {
+test("a model whose largest request is more than the plan's day makes no plan's agents ready by itself", async () => {
   const io = transport()
   const argon = CODIUM_TIER_MODELS.find((entry) => entry.id === "google/gemini-4-argon")!
   const ready = (minPlan: ModelPlanModel["minPlan"]) =>

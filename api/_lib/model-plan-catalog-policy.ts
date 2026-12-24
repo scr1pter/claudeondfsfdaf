@@ -42,8 +42,8 @@ export async function servedPlanModels(options: ModelPlanCatalogOptions, fetcher
  * How a served model appears on `plan`: whether the plan may use it, the plan its lock names (Ultra while a preview
  * runs, as chat's 403 says), the routing variant that plan would get (a locked model at its lock plan), and whether that
  * variant is itself qualified, which chat checks again before reserving anything. `manualOnly` says that Vector never
- * picks it there by itself: the catalog says so, or its one request is more than the day (`day` for an account, else the
- * plan's normal one) and would be refused every time.
+ * picks it there by itself: the catalog says so, or its largest request is more than the day (`day` for an account, else
+ * the plan's normal one), so a long conversation there would end in refusals.
  */
 export function planView(
   model: ModelPlanModel,

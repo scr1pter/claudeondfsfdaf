@@ -300,10 +300,10 @@ describe("A27 qualified public catalog", () => {
     expect(invalid.plans.map((plan) => plan.multiple)).toEqual([1, 5.5, 12, 25])
   })
 
-  test("a model whose one request is more than a plan's day promises that plan no tasks", async () => {
+  test("a model whose largest request is more than a plan's day promises that plan no tasks", async () => {
     const argon = CODIUM_TIER_MODELS.find((entry) => entry.id === "google/gemini-4-argon")!
     const result = await publicCodiumTiers(codiumFakes().fetcher, { models: [argon], qualify: () => true })
-    // Every plan includes Gemini, but no request to it fits a Plus day at the fixture's allowance.
+    // Every plan includes Gemini, but its largest request does not fit a Plus day at the fixture's allowance.
     expect(result.models[0]!.plans).toEqual(["vector-10", "vector-50", "vector-100", "vector-200"])
     expect(result.plans.map((plan) => plan.tasks[0] === null)).toEqual([true, false, false, false])
     // With an allowance whose day has room, Plus has its range as the others do.
@@ -351,14 +351,11 @@ describe("A35 Second opinion and review panel readiness", () => {
   const ARGON = "google/gemini-4-argon"
   const HAIKU = "anthropic/claude-haiku-5.5"
 
-  // Made-up allowances, twice the fixture's, whose Plus day fits one request to Haiku, its panel judge.
-  beforeEach(() => {
+  test("not ready while a plan's day is too small for its reviewers", async () => {
+    // A quarter of the fixture's allowances: 0.25 a day on Plus, where the largest request to Haiku, the panel judge,
+    // sets aside 0.2532.
     for (const price of FIXTURE_PRICES)
-      process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) * 2)
-  })
-
-  test("not ready while a plan's day is too small for its panel judge", async () => {
-    for (const price of FIXTURE_PRICES) process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = FIXTURE_CREDITS[price]
+      process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) / 4)
     expect(await reviewPanelServed(codiumFakes().fetcher, { models: tiers, qualify: () => true })).toBe(false)
   })
 
