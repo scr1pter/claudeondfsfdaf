@@ -743,7 +743,8 @@ const layer: Layer.Layer<
           updated: Date.now(),
         },
       }
-      yield* Effect.logInfo("created", result)
+      // Never the title or metadata: they carry the person's words, and the log outlives a deleted session.
+      yield* Effect.logInfo("created", { sessionID: id, parentID: input.parentID, projectID: ctx.project.id })
 
       yield* events
         .publish(
