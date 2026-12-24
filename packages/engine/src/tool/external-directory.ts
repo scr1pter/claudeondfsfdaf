@@ -7,6 +7,7 @@ import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { containsPath, type InstanceContext } from "../project/instance-context"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
+import { askedAbout } from "@vectordevai/core/review/holdback"
 
 type Kind = "file" | "directory"
 
@@ -95,6 +96,16 @@ export function readPatterns(worktree: string, target: string) {
   return requested === real ? [requested] : [requested, real]
 }
 
+/**
+ * The link's own name and the file behind it, when an agent asks before it reads that file and the link does not say
+ * so: whoever picked `notes.txt` did not pick `.env`.
+ */
+export function heldLink(worktree: string, target: string) {
+  const [name, real] = readPatterns(worktree, target)
+  if (real === undefined || askedAbout(name) || !askedAbout(real)) return undefined
+  return { name, target: real }
+}
+
 /** Whether `rules` let the read tool read the file without a question: neither its name nor its folder asks. */
 export function readsUnasked(rules: PermissionV1.Ruleset, ins: InstanceContext, target: string) {
   const allowed = (permission: string, pattern: string) =>
@@ -104,6 +115,18 @@ export function readsUnasked(rules: PermissionV1.Ruleset, ins: InstanceContext, 
     (contained(FSUtil.realpath(target), ins) || allowed("external_directory", asGlob(path.dirname(target))))
   )
 }
+
+/**
+ * The edit permission patterns for a file. In Manual, where the person's own rule may let a change through unasked, a
+ * link counts as the file it leads to as well.
+ */
+export const editPatterns = Effect.fn("Tool.editPatterns")(function* (
+  ctx: Pick<Tool.Context, "manual">,
+  worktree: string,
+  target: string,
+) {
+  return ctx.manual && (yield* ctx.manual()) ? readPatterns(worktree, target) : [path.relative(worktree, target)]
+})
 
 /** Restricted review listings expose only resources without an explicit read denial. */
 export function filterReadListing<T>(

@@ -39,11 +39,11 @@ function withPicture(setup: Scenario): Scenario {
   }
 }
 
-async function open(page: Page, on = true) {
+async function open(page: Page, on = true, uiScale = 1) {
   await page.setViewportSize({ width: 1520, height: 900 })
   const setup = withPicture(composer())
   await installScenario(page, setup, test.info().project.use.baseURL!)
-  await seedSignature(page, { on, storage: setup.storage })
+  await seedSignature(page, { on, storage: setup.storage, settings: { accessibility: { uiScale } } })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -119,4 +119,18 @@ test("flag off: today's preview", async ({ page }) => {
   await expect(dialog.locator('[data-component="vxs-icon-button"]')).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
+})
+
+test("with the UI at 135 % the preview and its Close button stay inside a small window", async ({ page }) => {
+  await open(page, true, 1.35)
+  await page.setViewportSize({ width: 1200, height: 640 })
+  await page.locator("[data-vxs-transcript]").getByRole("button", { name: "panel.svg" }).press("Enter")
+  // Playwright's boxes are the window's own pixels.
+  for (const part of [preview(page), preview(page).getByRole("button", { name: "Close" })]) {
+    const box = (await part.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.y).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(1200)
+    expect(box.y + box.height).toBeLessThanOrEqual(640)
+  }
 })

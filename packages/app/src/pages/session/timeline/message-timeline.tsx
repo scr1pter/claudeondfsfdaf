@@ -307,9 +307,9 @@ export function MessageTimeline(props: {
     settings.general.newLayoutDesigns() ? !!sessionID() : !!(titleValue() || parentID()),
   )
   // The sticky title row's height plus the gap under it; the virtual rows start below it. Signature draws a
-  // 32 px row, and its list starts 7 px higher (signature.css), so the row, the scroll margin and the sticky stop
+  // 32 px row, and its list starts 8 px higher (signature.css), so the row, the scroll margin and the sticky stop
   // change together.
-  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT - 7 : 64) : 0)
+  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT - 8 : 64) : 0)
   // The room under the last row: 28 px on the boards.
   const endSpace = () => (vxs() ? 28 : 64)
   // The session opened with older messages still to load. It stays true once they are there, or could not be read, so a

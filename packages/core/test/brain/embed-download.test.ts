@@ -181,6 +181,20 @@ describe("downloading the search model", () => {
     expect(result.vectors).toHaveLength(1)
   }, 60_000)
 
+  test("asks for a file and says nothing else, not even the engine's trace ids", async () => {
+    const headers: string[][] = []
+    const result = await download({
+      handler: (request, response, file) => {
+        headers.push(Object.keys(request.headers).toSorted())
+        send(request, response, file)
+      },
+    })
+    expect(result.outcome).toMatchObject({ ok: true })
+    expect(headers).toEqual(
+      Object.keys(FILES).map(() => ["accept", "accept-encoding", "connection", "host", "user-agent"]),
+    )
+  }, 60_000)
+
   test("goes to Hugging Face for a file the copy does not have or gives wrong", async () => {
     const result = await download({
       handler: (request, response, file, name) => {
@@ -303,9 +317,32 @@ describe("downloading the search model", () => {
     expect(Number(/^bytes=(\d+)-$/.exec(asked[1]!.range ?? "")?.[1])).toBeGreaterThan(0)
   }, 60_000)
 
-  test("a server that never answers is given up on, and the page says it stopped", async () => {
-    const result = await download({ extra: { stall: 200, attempts: 1 }, handler: () => undefined })
-    expect(!result.outcome.ok && result.outcome.error.reason).toBe("network")
+  test("a slow server that keeps sending is waited for, however long the whole file takes", async () => {
+    const graph = FILES["onnx/model_quantized.onnx"]
+    const stall = 500
+    const started = performance.now()
+    const result = await download({
+      extra: { stall, attempts: 1 },
+      handler: (request, response, file, name) => {
+        if (name !== "onnx/model_quantized.onnx" || !file) return send(request, response, file)
+        response.writeHead(200, { "content-length": graph.byteLength })
+        const size = Math.ceil(graph.byteLength / 12)
+        const next = (at: number) => {
+          if (at >= graph.byteLength) return response.end()
+          response.write(graph.subarray(at, at + size))
+          setTimeout(() => next(at + size), 100)
+        }
+        next(0)
+      },
+    })
+    expect(result.outcome).toMatchObject({ ok: true, status: { state: "ready", source: "mirror" } })
+    expect(performance.now() - started).toBeGreaterThan(2 * stall)
+  }, 60_000)
+
+  test("a server that never answers is asked once in each place, and the page says it stopped", async () => {
+    const result = await download({ extra: { stall: 200 }, handler: () => undefined })
+    expect(!result.outcome.ok && result.outcome.error.reason).toBe("stalled")
+    expect(result.requests.map((request) => request.url.split("/")[1])).toEqual(["mirror", "hf"])
     expect(result.status).toMatchObject({ state: "absent" })
     expect(result.status.error).toContain("stopped answering")
   }, 60_000)

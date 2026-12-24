@@ -11,8 +11,9 @@ import { batch, createComponent } from "solid-js"
 import { produce } from "solid-js/store"
 import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { useLanguage } from "@/context/language"
+import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
-import { ServerConnection } from "@/context/server"
+import { ServerConnection, serverName } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
@@ -69,6 +70,7 @@ export function useSessionActions(
   const pinned = useShellPinned()
   const { params } = useSessionKey()
   const serverSDK = useServerSDK()
+  const platform = usePlatform()
   const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
   const errorMessage = (err: unknown) => {
@@ -266,6 +268,19 @@ export function useSessionActions(
 
   const pinServer = () => serverKey() ?? "local"
 
+  // The desktop app pushes a folder of this computer. For a chat of another server that would be whatever lies at the
+  // same path here: files that chat has never seen. A localhost address can be a tunnel, so there only its own engine counts.
+  const canPush = () =>
+    platform.platform === "desktop"
+      ? ServerConnection.builtin(serverSDK().server)
+      : ServerConnection.local(serverSDK().server)
+  const refusePush = () =>
+    showToast({
+      variant: "error",
+      title: language.t("vxs.dialogs.push.elsewhere", { server: serverName(serverSDK().server) }),
+      description: language.t("vxs.dialogs.push.elsewhere.description"),
+    })
+
   return {
     share,
     title,
@@ -306,13 +321,19 @@ export function useSessionActions(
       const { DialogFork } = await import("@/components/dialog-fork")
       dialog.show(() => createComponent(DialogFork, {}))
     },
+    canPush,
     pushToGitHub: async () => {
+      if (!canPush()) return void refusePush()
+      // Read before the wait: another chat can be on screen after it.
+      const projectPath = sdk().directory
       const { DialogGithubPush } = await import("@/components/session-github-push")
-      dialog.show(() => createComponent(DialogGithubPush, { projectPath: sdk().directory }))
+      dialog.show(() => createComponent(DialogGithubPush, { projectPath }))
     },
     pushToGitLab: async () => {
+      if (!canPush()) return void refusePush()
+      const projectPath = sdk().directory
       const { DialogGitlabPush } = await import("@/components/session-gitlab-push")
-      dialog.show(() => createComponent(DialogGitlabPush, { projectPath: sdk().directory }))
+      dialog.show(() => createComponent(DialogGitlabPush, { projectPath }))
     },
     transcriptView: () =>
       transcriptView({

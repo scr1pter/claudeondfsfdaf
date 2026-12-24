@@ -346,6 +346,32 @@ test("asked while a bug report is being written, it lies over the report, which 
   ).toBeFocused()
 })
 
+test("asked while a bug report is on its way, Done has the focus after it", async ({ page }) => {
+  const app = await open(page)
+  const engine = Promise.withResolvers<void>()
+  app.held.until = engine.promise
+  const service = Promise.withResolvers<void>()
+  await page.route("**/api/support/bug-report", async (route) => {
+    await service.promise
+    return route.fulfill({ json: { delivered: true } })
+  })
+  await authorize(page).click()
+  await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Send feedback", exact: true }).click()
+  const report = page.locator('[data-vxs-dialog="feedback"]')
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await report.getByRole("textbox").fill("The panel jumps")
+  await report.getByRole("button", { name: "Send report" }).click()
+  engine.resolve()
+  await expect(field(page)).toBeFocused()
+  service.resolve()
+  await expect(report).toContainText("Thanks — report sent")
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(ask(page)).toHaveCount(0)
+  await expect(report.getByRole("button", { name: "Done" })).toBeFocused()
+})
+
 test("asked while the tour is shown, it ends the tour and has the focus", async ({ page }) => {
   const app = await open(page)
   const engine = Promise.withResolvers<void>()

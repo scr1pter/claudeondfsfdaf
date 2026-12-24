@@ -76,7 +76,7 @@ import {
   type ModelSubject,
 } from "@vectordevai/core/review/model-evidence"
 import { packChanges, verifyHeadFiles } from "@vectordevai/core/review/pack"
-import { reviewPermissionRules } from "@vectordevai/core/review/permission"
+import { reviewPermissionRules, reviewUnreadable } from "@vectordevai/core/review/permission"
 import { decideRoute, type RouteRefusal } from "@vectordevai/core/review/privacy"
 import { REDACTED, redactSecrets } from "@vectordevai/core/review/redact"
 import {
@@ -2200,7 +2200,7 @@ async function relatedCode(
         line: match.line_number,
         text: match.lines.text.trim().slice(0, MAX_HIT_CHARS),
       }))
-      .filter((hit) => !ignored(hit.path) && !(hit.path === symbol.path && hit.line === symbol.line))
+      .filter((hit) => !ignored(hit.path) && !reviewUnreadable(hit.path) && !(hit.path === symbol.path && hit.line === symbol.line))
       .slice(0, MAX_HITS)
     return hits.length ? [{ symbol: symbol.name, path: symbol.path, hits }] : []
   })

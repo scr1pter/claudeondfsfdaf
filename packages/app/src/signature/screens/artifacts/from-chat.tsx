@@ -1,5 +1,6 @@
-// "Open in Artifacts" on the chat's own rows: a file the agent created, and a screenshot it took. The rows stay
-// session-ui's; this wraps whatever draws them, and with the flag off it adds nothing to the page.
+// "Open in Artifacts" on the chat's own rows: a screenshot the agent took, and a file it created, on its row of the
+// Edited-files card. The rows stay session-ui's; this wraps whatever draws them, and with the flag off it adds nothing
+// to the page.
 import { SessionArtifacts } from "@vectordevai/core/session/artifacts"
 import { GenericTool } from "@vectordevai/session-ui/basic-tool"
 import { ToolRegistry, type ToolProps } from "@vectordevai/session-ui/message-part"
@@ -15,21 +16,19 @@ import { useFrameContext } from "../../frame/frame-context"
 import { openArtifact } from "./open"
 
 export function registerArtifactRows() {
-  for (const name of ["write", "browser"]) {
-    const plain = ToolRegistry.render(name) ?? GenericTool
-    ToolRegistry.register({
-      name,
-      render: (props) => {
-        const signature = useSignature()
-        const row = () => <Dynamic component={plain} {...props} />
-        return (
-          <Show when={signature()} fallback={row()}>
-            <Row {...props}>{row()}</Row>
-          </Show>
-        )
-      },
-    })
-  }
+  const plain = ToolRegistry.render("browser") ?? GenericTool
+  ToolRegistry.register({
+    name: "browser",
+    render: (props) => {
+      const signature = useSignature()
+      const row = () => <Dynamic component={plain} {...props} />
+      return (
+        <Show when={signature()} fallback={row()}>
+          <Row {...props}>{row()}</Row>
+        </Show>
+      )
+    },
+  })
 }
 
 /** The same button on a row of the Edited-files card, for a file the agent created there. */
@@ -114,7 +113,7 @@ function Row(props: ToolProps & { children: JSX.Element }) {
         },
       ],
       { root: sdk().directory },
-    ).find((item) => item.kind !== "page" || item.source.type === "file"),
+    ).find((item) => item.kind !== "page"),
   )
   const open = (id: string) => {
     const part = root?.closest<HTMLElement>("[data-timeline-part-id]")?.dataset.timelinePartId

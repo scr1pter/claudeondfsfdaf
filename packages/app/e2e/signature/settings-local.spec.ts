@@ -273,6 +273,32 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   await expect(log.getByText("The network log is erased.")).toBeVisible()
   await expect(log.getByText("Nothing yet. The log records requests while Vector Local is on.")).toBeVisible()
   expect(asked("clear")).toHaveLength(1)
+  // The question says it erases the counters too, and the page behind it shows them.
+  await page.keyboard.press("Escape")
+  await expect(log).toHaveCount(0)
+  await expect(root(page).getByText("Model calls: none yet")).toBeVisible()
+})
+
+test("a log erased in another window leaves the keyboard in the dialog", async ({ page }) => {
+  await open(page)
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await log.getByRole("button", { name: "Web reads" }).focus()
+  await page.evaluate((url) => fetch(url, { method: "DELETE" }), "http://127.0.0.1:4096/local/egress")
+  await expect(log.getByText("Nothing yet.")).toBeVisible({ timeout: 12_000 })
+  await expect.poll(() => log.evaluate((node) => node.contains(document.activeElement))).toBe(true)
+  await page.keyboard.press("Tab")
+  await expect.poll(() => log.evaluate((node) => node.contains(document.activeElement))).toBe(true)
+})
+
+test("in a narrow window the log's columns line up", async ({ page }) => {
+  await open(page)
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  await page.setViewportSize({ width: 700, height: 900 })
+  const names = page.getByRole("dialog", { name: "What Vector sent" }).locator('[data-part="what"]')
+  await expect(names).toHaveCount(6)
+  const lefts = await names.evaluateAll((all) => all.map((node) => Math.round(node.getBoundingClientRect().left)))
+  expect(new Set(lefts).size).toBe(1)
 })
 
 test("a log that zero data retention writes to as well names both settings, also before Clear", async ({ page }) => {
@@ -310,6 +336,14 @@ test("the log renews itself without taking the focus, and Escape still closes it
   await page.keyboard.press("Escape")
   await expect(log).toHaveCount(0)
   await expect(root(page)).toBeVisible()
+})
+
+test("after a restart the log still lists what it kept on this computer", async ({ page }) => {
+  await open(page, { restarted: true })
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log.getByRole("row")).toHaveCount(7)
+  await expect(log.getByText("Nothing yet.")).toHaveCount(0)
 })
 
 test("a log that cannot be read is not called empty", async ({ page }) => {

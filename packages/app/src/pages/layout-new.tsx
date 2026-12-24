@@ -123,9 +123,7 @@ import {
   serverName,
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
-import { useTabs } from "@/context/tabs"
-import { carryPrompt } from "@/context/prompt"
-import { promoteDraftChoice } from "@/context/local"
+import { useTabs, type DraftTab } from "@/context/tabs"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -1122,10 +1120,9 @@ export default function NewLayout(props: ParentProps) {
 
   // An agent's copy and its session are on this computer, whichever server is open.
   const agentEngine = createMemo(() => {
-    const local = signature()
-      ? (server.list.find(ServerConnection.builtin) ??
-        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
-      : undefined
+    const local =
+      server.list.find(ServerConnection.builtin) ??
+      (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item)))
     if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
     const context = global.ensureServerCtx(local)
     return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
@@ -1430,35 +1427,49 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
+  // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
+  const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
     const target = taskServer()
-    const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
-    return materializeParallelWorkspaceParent({
+    const draftID = activeDraftID()
+    const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
+    const under = draft && materializing.get(draft.draftID)
+    if (under) return under
+    const made = materializeParallelWorkspaceParent({
       scope,
-      draftID: activeDraftID(),
+      draftID: draft?.draftID,
       createSession: async (sourcePath) => {
-        const session = await target?.sdk
-          .createClient({ directory: sourcePath, throwOnError: true })
-          .session.create()
-          .then((result) => result.data ?? undefined)
-        if (!target || !session) throw new Error("Vector could not create the parent task for this agent workspace.")
-        // The draft was not sent. Its copy is deleted once it is this session.
-        if (draft?.type === "draft") {
-          const { movePastes } = await import("@/components/prompt-input/submit")
-          const carried = await carryPrompt(tabs, draft, session, target.sdk.scope)
-          movePastes(carried.from, carried.to)
-          promoteDraftChoice(draft.draftID, session.directory, session.id)
-        }
+        const { draftSession } = await import("@/components/prompt-input/carry-draft")
+        const session =
+          target &&
+          draft &&
+          (await draftSession({
+            tabs,
+            draft,
+            scope: target.sdk.scope,
+            create: () =>
+              target.sdk
+                .createClient({ directory: sourcePath, throwOnError: true })
+                .session.create()
+                .then((result) => result.data ?? undefined),
+          }))
+        if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
       },
       rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
-        const draft = tabs.draft(draftID)
+        if (!draft) return
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
         else launchedDraft = signature()
       },
+    })
+    if (!draft) return made
+    materializing.set(draft.draftID, made)
+    return made.catch((error: unknown) => {
+      materializing.delete(draft.draftID)
+      throw error
     })
   }
 
@@ -1528,7 +1539,8 @@ export default function NewLayout(props: ParentProps) {
   // Only for what belongs to the agents: the rest of the window asks its own server about its own repositories.
   const localTask = () => {
     const engine = agentEngine()
-    if (engine.key === server.key) return undefined
+    // Over an agent's page the way back names the session from before it, not its task.
+    if (engine.key === server.key || coveredWorkspace()) return undefined
     const path = onPlace() ? fullscreenReturnPath() : location.pathname
     const routed = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1])
     if (routed && routed !== engine.key) return undefined
@@ -1543,15 +1555,22 @@ export default function NewLayout(props: ParentProps) {
     }
     const taskId = sessionIDFromRouteValue(contextSearch().get("parentSession") ?? of("parentSessionId")) || session?.id
     if (!taskId) return undefined
-    return { taskId, projectPath: contextSearch().get("project") ?? of("sourcePath") ?? session?.directory ?? "" }
+    // The address can be old, or made up: its repository counts only when that computer has it for this task.
+    const asked = validatedRouteProjectPath(
+      contextSearch().get("project") ?? "",
+      true,
+      engine.sync.session.get(taskId)?.directory,
+      [],
+    )
+    const folder = session && !isInternalProjectPath(session.directory) ? session.directory : ""
+    return { taskId, projectPath: asked || of("sourcePath") || folder }
   }
-  const activeTaskScope = (): TaskScope => {
+  // The task and repository as the window's own server knows them.
+  const windowScope = (): TaskScope => {
     const routedWorkspace = routedWorkspaceScope()
     // The page of one agent is about that agent's task, also when Back leads to it from another task.
     if (agentPlaceID() && routedWorkspace)
       return { projectPath: routedWorkspace.sourcePath, taskId: routedWorkspace.parentSessionId }
-    const local = localTask()
-    if (local?.projectPath) return local
     return {
       projectPath:
         routeContextProjectPath() ||
@@ -1563,9 +1582,19 @@ export default function NewLayout(props: ParentProps) {
         routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
+  const activeTaskScope = (): TaskScope => {
+    if (agentPlaceID() && routedWorkspaceScope()) return windowScope()
+    const local = localTask()
+    return local?.projectPath ? local : windowScope()
+  }
   const activeWorkspaceScope = () => ({
     sourcePath: activeTaskScope().projectPath,
     parentSessionId: activeTaskScope().taskId,
+  })
+  // For what runs on the window's own server: that one is never given a folder or a session of this computer's task.
+  const windowTask = () => ({
+    sourcePath: windowScope().projectPath,
+    parentSessionId: localTask() ? undefined : windowScope().taskId,
   })
   // The open project's .vector/review.json when it opts into model evidence ("modelEvidence": "warn", VS-07): the
   // automatic-review set-up then warns about its model under these settings. Read only once the set-up card asks for
@@ -1610,14 +1639,16 @@ export default function NewLayout(props: ParentProps) {
   }
   /**
    * The folder Vectorscope shows, reviews and writes its fixes to: the task's own, which for one in a worktree is not
-   * the repository. None over a task of another server, whose folder the server in use does not have.
+   * the repository. None over a task of another server, whose folder the server in use does not have, and never the
+   * folder of an agent or a task of this computer while another server is in use.
    */
   const reviewFolder = () => {
-    if (!signature()) return activeWorkspaceScope().sourcePath
+    if (!signature()) return windowTask().sourcePath
     if (otherServer()) return ""
-    const directory = taskDirectory()
+    const away = !!localTask() || (!!coveredWorkspace() && agentEngine().key !== server.key)
+    const directory = away ? undefined : taskDirectory()
     if (isUsableProjectPath(directory) && !isInternalProjectPath(directory)) return directory
-    return activeWorkspaceScope().sourcePath
+    return windowTask().sourcePath
   }
   const taskDirectoryState = () => {
     const covered = coveredWorkspace()
@@ -1895,13 +1926,13 @@ export default function NewLayout(props: ParentProps) {
   const mainAgentLabel = () => {
     const id = mainTaskSessionID()
     if (!id) return "Main agent"
-    const title = serverSync().session.get(id)?.title?.trim()
+    const title = (localTask() ? agentEngine().sync : serverSync()).session.get(id)?.title?.trim()
     return title && title !== "New session" ? title : "Main agent"
   }
   const mainBranch = () => {
     const path = activeTaskScope().projectPath
     if (!path) return undefined
-    return serverSync().child(path, { bootstrap: false })[0].vcs?.branch
+    return (localTask() ? agentEngine().sync : serverSync()).child(path, { bootstrap: false })[0].vcs?.branch
   }
   const scopeForParallelRecord = (record: ParallelWorkspaceRecord) => {
     const run = record.swarmRunId ? swarmRuns().find((item) => item.id === record.swarmRunId) : undefined
@@ -3099,9 +3130,9 @@ export default function NewLayout(props: ParentProps) {
     showToast({ variant: "error", title: "The agent did not start as asked", description: parallelError() })
     setParallelError("")
   }
-  /** Never for another server's session. */
+  /** Never for another server's session. Without the desktop app the launch itself says that it needs one. */
   const submitParallelLaunch = async () => {
-    const elsewhere = launchElsewhere()
+    const elsewhere = (parallelApi() ?? swarmApi()) && launchElsewhere()
     if (elsewhere) {
       setParallelError(elsewhere)
       return
@@ -3283,7 +3314,11 @@ export default function NewLayout(props: ParentProps) {
     const resolved = (parent ? await find(engine) : undefined) ?? (await find(own))
     const home = resolved?.from ?? (parent ? engine : own)
     const projects = home.key === own.key ? server.projects : server.projects.forServer(home.key)
-    const projectPath = resolved?.root.directory || routeContextProjectPath() || (await resolveActiveProjectPath())
+    const projectPath =
+      resolved?.root.directory ||
+      localTask()?.projectPath ||
+      routeContextProjectPath() ||
+      (await resolveActiveProjectPath())
     if (projectPath) {
       projects.open(projectPath)
       projects.touch(projectPath)
@@ -5048,7 +5083,7 @@ export default function NewLayout(props: ParentProps) {
               }
             >
               <Show when={serverSync().capabilities().vectorscopeRuns}>
-                <LocalReviewPanel parentID={activeWorkspaceScope().parentSessionId} directory={reviewFolder()} />
+                <LocalReviewPanel parentID={windowTask().parentSessionId} directory={reviewFolder()} />
               </Show>
               <Show
                 when={
@@ -5077,7 +5112,7 @@ export default function NewLayout(props: ParentProps) {
                 pr={input.pr()}
                 dismissed={input.dismissed()}
                 applied={input.applied()}
-                parentID={activeWorkspaceScope().parentSessionId}
+                parentID={windowTask().parentSessionId}
                 directory={reviewFolder()}
               />
             </Suspense>
@@ -5091,7 +5126,7 @@ export default function NewLayout(props: ParentProps) {
       if (!directory) throw new Error("Open a repository before running a review.")
       // The reviewers run as hidden helper sessions. Their spend counts towards the open task when there is one,
       // and the panel shows it live either way.
-      const parentID = activeWorkspaceScope().parentSessionId
+      const parentID = windowTask().parentSessionId
       const spend = trackReviewSpend((value) => input.onProgress?.({ type: "spend", ...value }))
       const stop = serverSDK().event.listen((event) => spend.observe(event.details))
       return runReview(
@@ -5317,7 +5352,7 @@ export default function NewLayout(props: ParentProps) {
         navigate("/")
       },
       newSession: (input) => {
-        const directory = activeWorkspaceScope().sourcePath
+        const directory = windowTask().sourcePath
         if (input?.worktree && directory) {
           tabs.newDraft({ server: server.key, directory, worktree: input.worktree }, "")
           return

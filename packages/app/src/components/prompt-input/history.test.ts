@@ -160,6 +160,14 @@ describe("prompt-input history", () => {
     expect(canNavigateHistoryAtCursor("down", "abc", 1, true)).toBe(false)
   })
 
+  test("up is not offered while a picture or a comment waits in the box without words", () => {
+    expect(canNavigateHistoryAtCursor("up", "", 0, false, true)).toBe(false)
+    expect(canNavigateHistoryAtCursor("up", "", 0, false, false)).toBe(true)
+    // A message that came from the history can hold them: on from there as before.
+    expect(canNavigateHistoryAtCursor("up", "", 0, true, true)).toBe(true)
+    expect(canNavigateHistoryAtCursor("down", "", 0, true, true)).toBe(true)
+  })
+
   test("computer history clones app identities and restores them without sharing mutable names", () => {
     const part: ComputerPart = {
       type: "computer",

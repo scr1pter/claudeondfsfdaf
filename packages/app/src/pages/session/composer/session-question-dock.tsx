@@ -309,8 +309,11 @@ export function createQuestionDock(props: QuestionDockProps & { focusFirst?: () 
     focus(store.focus + step)
   }
 
+  // Enter and Escape of an input method end the word being written; keyCode 229 is how some browsers say so.
+  const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229
+
   const nav = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) return
+    if (event.defaultPrevented || composing(event)) return
 
     if (event.key === "Escape") {
       event.preventDefault()
@@ -380,6 +383,7 @@ export function createQuestionDock(props: QuestionDockProps & { focusFirst?: () 
   }
 
   const customKey = (event: KeyboardEvent) => {
+    if (composing(event)) return
     if (event.key === "Escape") {
       event.preventDefault()
       setStore("editing", false)

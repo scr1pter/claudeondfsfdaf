@@ -52,6 +52,15 @@ const fileQuery = (selection: FileSelection | undefined) =>
 
 const mention = /(^|[\s([{"'])@(\S+)/g
 
+/**
+ * The "@" that opens the list, with what stands between it and the caret: `before` is the text up to there. One inside
+ * a word belongs to it (git@github.com, react@18.2.0, a page's address). Chinese and Japanese put no space before it.
+ */
+export function typedMention(before: string) {
+  const query = before.match(/(?:^|[^\w./%+\u00c0-\u024f-])@(\S*)$/)?.[1]
+  return query === undefined ? undefined : { query, start: before.length - query.length - 1 }
+}
+
 const parseCommentMentions = (comment: string) => {
   return Array.from(comment.matchAll(mention)).flatMap((match) => {
     const path = (match[2] ?? "").replace(/[.,!?;:)}\]"']+$/, "")
@@ -242,7 +251,8 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       type: "file",
       mime: attachment.mime,
       url: attachment.dataUrl,
-      filename: (input.paths ? attachment.sourcePath : undefined) ?? attachment.filename,
+      // A message taken back holds the whole path as its file's name.
+      filename: input.paths ? (attachment.sourcePath ?? attachment.filename) : getFilename(attachment.filename),
     } satisfies PromptRequestPart
     const mode = modeFor(attachment)
     return mode ? [file, marker(Identifier.ascending("part"), file.id, mode) satisfies PromptRequestPart] : [file]

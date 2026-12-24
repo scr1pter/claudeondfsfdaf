@@ -16,6 +16,16 @@ import { decode64 } from "@/utils/base64"
 import { hasActiveVerification } from "@/utils/session-activity"
 import { sessionActivity } from "./session-actions-model"
 
+/** How many files a session changed, for the header's Changes button and the Changes pane's name in the menus. */
+export function useChangedFiles(sessionID: () => string | undefined) {
+  const sync = useSync()
+  return createMemo(() => {
+    const id = sessionID()
+    // The list comes with a session's next change; until then the session itself says how many files it changed.
+    return id ? (sync().data.session_diff[id]?.length ?? sync().session.get(id)?.summary?.files ?? 0) : 0
+  })
+}
+
 export function useSessionHeaderState() {
   const layout = useLayout()
   const sync = useSync()
@@ -38,10 +48,7 @@ export function useSessionHeaderState() {
   })
   const session = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
   const branch = createMemo(() => sync().data.vcs?.branch || "main")
-  // The list comes with a session's next change; until then the session itself says how many files it changed.
-  const changedFiles = createMemo(() =>
-    params.id ? (sync().data.session_diff[params.id]?.length ?? session()?.summary?.files ?? 0) : 0,
-  )
+  const changedFiles = useChangedFiles(() => params.id)
   const working = createMemo(() => (params.id ? sync().data.session_working(params.id) : false))
   const testing = createMemo(() => {
     if (!params.id) return false

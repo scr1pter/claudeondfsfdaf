@@ -52,7 +52,7 @@ Nothing they rely on disappears when the new design is switched on. A feature ma
 | spend-limits | Settings › Spend limits; stop row | U40, U34 | |
 | usage | Settings › Usage & streak | U42, U42A | |
 | workspaces: create, switch | New session's branch chip | U11 | `built` |
-| workspaces: reset, delete | Nowhere, today either | U56.17 | **NO HOME**, see 9 |
+| workspaces: reset, delete | Nowhere. Today: a right click on a workspace in the new session's Run session in menu | U56.17 | **NO HOME**, see 9 |
 | `mcp-plugins`: acp | Other editors; no screen | none needed | same |
 | mcp-local, mcp-remote | More › MCP | U31, U56.11 | |
 | plugins | More › Plugins | U31 | |
@@ -176,7 +176,7 @@ test.use({ design: "old" })                  // pins a file or a describe block 
 |---|---|---|---|---|---|---|---|
 | U56.15 | ⌘O and ⌘⇧W | `S/commands/repository.command.ts`, `host-add.tsx`; the two bridge lines if U07B left them out | U07B; U14 for the worktree part | picker | fast; a second agent reviews | 90 | ⌘O yes |
 | U56.16 | Account popover over the footer row (`Chat` board, lines 300-330; BLEND 3.3) | `S/sidebar/footer/account-popover.tsx` | none | account | fast; a second agent reviews | 200 | yes |
-| U56.17 | Delete a workspace, only if the owner says yes | `S/sidebar/menus/` | U56.4 | server | strong | 160 | no |
+| U56.17 | Reset and delete a workspace, only if the owner says yes | `S/sidebar/menus/` | U56.4 | server | strong | 160 | no |
 | U53B.1 | Flag switch and both-design helpers | `e2e/utils/test.ts`, `E/helpers.ts`, `E/README.md` | M2A, U17 | none | strong | 250 | the switch, on a branch |
 | U53B.2 | Baseline: sort the 32 failures with the flag off | new `status/u53b.md` | none | none | strong | 0 | yes, off the owner's Mac |
 | U53B.3 | New selectors in the specs listed in 8 | those specs | U53B.1 and each screen | none | fast | 350 | no |
@@ -240,7 +240,7 @@ One run at a time per checkout. The last full run (December 5, old design): 229 
 
 | Question | Default | Why |
 |---|---|---|
-| **Owner: reset and delete a workspace?** | Leave out, as today | No board draws it and no screen has it. Deleting removes files, so it needs a real design |
+| **Owner: reset and delete a workspace?** | Open. Until the owner answers, only today's design has both | No board draws it and no new screen has it. Deleting removes files, so it needs a real design |
 | Home's automations line | Gone | The Automations verb is always in the sidebar |
 | Unread-session shortcuts | Not carried | Today's app does not have them; the Live strip shows unread |
 | Run acceptance in CI | No | Slow, and 32 failures are unsorted; run it before U54 |
