@@ -200,8 +200,8 @@ test.describe("the new design", () => {
     await closeSettings(page)
     await openSettings(page)
     await search.fill("update")
-    // Vector Local has the updates it holds back.
-    await expect(settingsRows(settings)).toHaveText(["Vector Local", "Updates & about"])
+    // Vector Local has the updates it holds back, GitHub the button "Update GitHub permissions".
+    await expect(settingsRows(settings)).toHaveText(["Vector Local", "GitHub", "Updates & about"])
     const about = await settingsAt(page, "Updates & about")
     await expect(about.getByRole("heading", { name: "Updates & about", exact: true, level: 1 })).toBeVisible()
 
@@ -226,7 +226,8 @@ test.describe("the new design", () => {
     await expect(settings).toBeVisible()
     await closeSettings(page)
     await expect(page).toHaveURL(/\/new-session\?/)
-    await page.goBack()
+    // The app's own Back: Settings is a page of the new design, so the browser's Back shows it again.
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
     await expectSessionTitle(page, "Settings workspace regression")
     await page.keyboard.press(shortcut)
     await expect(settings).toBeVisible()

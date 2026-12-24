@@ -175,7 +175,8 @@ for (const on of [true, false]) {
     made.resolve()
     await page.keyboard.type("after the day it was made, ", { delay: 30 })
     await expect(box(page)).toHaveText("Then name the file after the day it was made,")
-    await expect(page).toHaveURL(/\/new-session\?/)
+    // Without the session's messages today's design stays where it is; the new one is on the session's page already.
+    await expect(page).toHaveURL(on ? /\/session\/ses_new$/ : /\/new-session\?/)
     messages.resolve()
     await page.keyboard.type("and tell me what you did with the rest of it", { delay: 30 })
     await expectSession(page)

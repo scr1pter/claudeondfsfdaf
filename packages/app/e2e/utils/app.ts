@@ -4,7 +4,7 @@
 import { expect, type Locator, type Page } from "@playwright/test"
 
 /** The pages of the new design's Settings whose row may still open today's dialog. Built? Take the name out. */
-const TODAYS = ["Memory", "Spend limits", "Environment & servers", "Repository trust"]
+const TODAYS = ["Memory"]
 
 /** Whether the page is in the new design. Ask once it shows something: the design is set while the app starts. */
 export async function signature(page: Page) {
