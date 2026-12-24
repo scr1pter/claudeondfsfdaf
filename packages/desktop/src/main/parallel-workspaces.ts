@@ -28,7 +28,7 @@ import {
 import { getStore } from "./store"
 import { engineFailure } from "./engine-failure"
 import { createStoreCache } from "./store-cache"
-import { commitStaged, execGit, stageAll } from "./git"
+import { commitStaged, execGit, findStaged, stageAll } from "./git"
 import { createPullRequest } from "./github"
 import { checkPost } from "./posting-check"
 import {
@@ -3366,7 +3366,7 @@ export async function mergeParallelWorkspace(id: string, force = false, commit?:
     lastAction: "Merged; removing the isolated copy",
     lastActivityAt: now(),
   }))
-  await cleanupIsolation(record)
+  const left = await cleanupIsolation(record)
 
   // Optional real commit: the merge already landed in main's working tree
   // (checkpoint + untracked backups preserved). Committing is a separate,
@@ -3392,11 +3392,10 @@ export async function mergeParallelWorkspace(id: string, force = false, commit?:
           )
           if (added.error) throw added.error
           // With Vector Local on git is not asked to find out that nothing is staged (commitStaged).
-          if (
-            Egress.policy().enabled &&
-            !(await runGit(["diff", "--cached", "--quiet"], record.sourcePath, { allowFailure: true })).failed
-          )
-            throw new Error("nothing to commit")
+          if (Egress.policy().enabled) {
+            const staged = await findStaged({ cwd: record.sourcePath, timeoutMs: 25_000 })
+            if (!staged.any) throw new Error(staged.failed ?? "nothing to commit")
+          }
           await runGit(await buildCommitArgs(record.sourcePath, commitStaged(message)), record.sourcePath)
           const sha = (
             await runGit(["rev-parse", "--short", "HEAD"], record.sourcePath, { allowFailure: true })
@@ -3427,11 +3426,12 @@ export async function mergeParallelWorkspace(id: string, force = false, commit?:
       `Merged ${record.changedFiles.length} changed file${record.changedFiles.length === 1 ? "" : "s"} into ${mergeTarget(record)}.`,
       commitNote,
       commitError,
+      left,
     ]
       .filter(Boolean)
       .join(" "),
     logs: [
-      `Merged at ${now()}. Worktree cleaned up. Main checkpoint: ${checkpointPath}`,
+      `Merged at ${now()}. ${left ? "" : "Worktree cleaned up. "}Main checkpoint: ${checkpointPath}`,
       ...(commitNote ? [commitNote] : []),
       ...(commitError ? [commitError] : []),
       ...current.logs,
@@ -3462,7 +3462,7 @@ const finishingMerges = new Set<string>()
 // closed, and committing everything in it would sweep those changes in.
 async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
   finishingMerges.add(record.id)
-  await cleanupIsolation(record)
+  const left = await cleanupIsolation(record)
   const skipped = record.pendingCommit
     ? "Vector closed before it made the commit you asked for, so nothing was committed. Commit the merged changes yourself if you still want them committed."
     : ""
@@ -3477,11 +3477,14 @@ async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
       finalSummary: [
         `Merged ${current.changedFilesCount} changed file${current.changedFilesCount === 1 ? "" : "s"} into ${mergeTarget(current)}.`,
         skipped,
+        left,
       ]
         .filter(Boolean)
         .join(" "),
       logs: [
-        `Vector closed while this merge was removing the isolated copy; the cleanup finished at ${now()}.`,
+        left
+          ? `Vector closed while this merge was removing the isolated copy, and could not remove it at ${now()}.`
+          : `Vector closed while this merge was removing the isolated copy; the cleanup finished at ${now()}.`,
         ...(skipped ? [skipped] : []),
         ...current.logs,
       ].slice(0, 80),
@@ -3674,7 +3677,7 @@ export async function mergeParallelWorkspaceSelection(id: string, selection: Uni
   const remaining = await refreshParallelWorkspace(id)
   const acceptedCount = (selection.hunkIds?.length ?? 0) + (selection.files?.length ?? 0)
   const complete = remaining.changedFiles.length === 0
-  if (complete) await cleanupIsolation(remaining)
+  const left = complete ? await cleanupIsolation(remaining) : undefined
   const updated = updateRecord(id, (current) => ({
     ...current,
     status: complete ? "merged" : "needs review",
@@ -3686,7 +3689,7 @@ export async function mergeParallelWorkspaceSelection(id: string, selection: Uni
     lastActivityAt: now(),
     summaryBeforeMerge: current.summaryBeforeMerge ?? current.finalSummary,
     finalSummary: complete
-      ? `All approved changes were merged into ${mergeTarget(current)}.`
+      ? [`All approved changes were merged into ${mergeTarget(current)}.`, left].filter(Boolean).join(" ")
       : `${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? "" : "s"} remain in isolated review.`,
     logs: [
       `Merged ${acceptedCount} approved review item${acceptedCount === 1 ? "" : "s"} at ${now()}. Checkpoint: ${checkpointPath}`,
@@ -3709,17 +3712,18 @@ export async function discardParallelWorkspace(id: string) {
   active?.controller.abort()
   queued?.controller.abort()
   if (active?.sessionId) await interruptEngineSession(active.engine, active.sessionId, logTo(id))
-  await cleanupIsolation(record)
+  const left = await cleanupIsolation(record)
   const discarded = updateRecord(id, (current) => ({
     ...current,
     status: "discarded",
     progress: 100,
     mergeState: "discarded",
-    lastAction: "Discarded isolated workspace",
+    error: left ?? current.error,
+    lastAction: left ? "Discarded; the isolated copy is still on this computer" : "Discarded isolated workspace",
     lastActivityAt: now(),
     logs: [`Discarded at ${now()}.`, ...current.logs].slice(0, 80),
   }))
-  syncBackgroundTask(discarded, "Parallel workspace discarded.")
+  syncBackgroundTask(discarded, left ?? "Parallel workspace discarded.")
   return discarded
 }
 

@@ -1,4 +1,5 @@
 import type { ExternalAgent } from "@vectordevai/schema/external-agent"
+import { desktopErrorText } from "@/utils/desktop-error"
 import { sessionHref } from "@/utils/session-route"
 import { taskScopeSearch, type TaskScope } from "@/utils/task-scope"
 
@@ -26,6 +27,24 @@ export type ParallelWorkspaceView = "chat" | "files" | "changes" | "terminal" | 
 export function parallelWorkspacePresentation(runtime: ParallelWorkspaceRuntime) {
   if (runtime === "vector") return "session" as const
   return "external-workspace" as const
+}
+
+/**
+ * What a merge would bring in, read again just before it, or why there is none. A workspace Vector could not read says
+ * so: the count it had before may be zero only because nothing has read it yet.
+ */
+export async function mergeCandidate<T extends { changedFilesCount: number }>(refresh: () => Promise<T>) {
+  return refresh().then(
+    (record) => {
+      if (record.changedFilesCount) return { record, blocked: undefined }
+      const description = "There are no isolated changes to merge."
+      return { record: undefined, blocked: { title: "Nothing to merge", description } }
+    },
+    (error: unknown) => {
+      const description = desktopErrorText(error, "Vector could not read this isolated workspace.")
+      return { record: undefined, blocked: { variant: "error" as const, title: "Merge blocked", description } }
+    },
+  )
 }
 
 export function parallelWorkspaceIDFromPath(pathname: string) {

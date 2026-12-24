@@ -146,6 +146,7 @@ import {
 import {
   editorWorkspacePreparation,
   materializeParallelWorkspaceParent,
+  mergeCandidate,
   parallelWorkspaceComposerAvailable,
   parallelWorkspaceIDFromPath,
   parallelWorkspaceNavigation,
@@ -2785,14 +2786,14 @@ export default function NewLayout(props: ParentProps) {
       title: committing ? "Committing workspace" : "Merging workspace",
       description: "Vector is validating the isolated changes before updating main.",
     })
-    const current = await api.refresh(record.id).catch(() => record)
-    if (!current.changedFilesCount) {
+    const candidate = await mergeCandidate(() => api.refresh(record.id))
+    if (!candidate.record) {
       setParallelBusy(false)
-      const message = "There are no isolated changes to merge."
-      setParallelError(message)
-      showToast({ title: "Nothing to merge", description: message })
+      setParallelError(candidate.blocked.description)
+      showToast(candidate.blocked)
       return
     }
+    const current = candidate.record
     const merged = await api.merge(current.id, force, commit).catch((error: unknown) => {
       const message = error instanceof Error && error.message ? error.message : String(error)
       setParallelError(message)

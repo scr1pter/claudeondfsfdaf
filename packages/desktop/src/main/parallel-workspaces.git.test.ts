@@ -4,7 +4,15 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
-import { git, plantCommondir, plantGit, plantInside, repository, temporary } from "./git.fixture"
+import {
+  git,
+  installFailingCheck,
+  plantCommondir,
+  plantGit,
+  plantInside,
+  repository,
+  temporary,
+} from "./git.fixture"
 
 // Parallel workspaces on a repository an agent has written in, with a real git and Vector's own store in memory.
 let userData = ""
@@ -110,6 +118,17 @@ describe.skipIf(process.platform === "win32")("parallel workspaces in a reposito
     expect(existsSync(marker)).toBe(false)
   })
 
+  test("make no commit when git cannot say whether anything is staged", async () => {
+    await using tmp = await temporary()
+    local(true)
+    const { root, id } = await workspace(tmp.path, async () => undefined)
+    process.env.PATH = await installFailingCheck(join(tmp.path, "git"))
+    const merged = await mergeParallelWorkspace(id, false, { message: "Take the edit" })
+    expect(merged.status).toBe("merged")
+    expect(merged.error).toContain("nothing was committed. fatal: the disk is slow")
+    expect(git(root, "log", "-1", "--format=%s")).toBe("initial\n")
+  })
+
   test("say why when Vector Local does not let git start", async () => {
     await using tmp = await temporary()
     local(true)
@@ -124,7 +143,13 @@ describe.skipIf(process.platform === "win32")("parallel workspaces in a reposito
 
     // Nothing of a workspace goes while git cannot take its checkout out of the repository, and it says so.
     const discarded = await discardParallelWorkspace(id)
-    expect(discarded.logs.join("\n")).toContain(`Vector left the isolated copy in ${isolatedPath}. Vector did not run`)
+    const left = `Vector left the isolated copy in ${isolatedPath}. Vector did not run`
+    expect(discarded.logs.join("\n")).toContain(left)
+    expect(discarded).toMatchObject({
+      status: "discarded",
+      error: expect.stringContaining(left),
+      lastAction: "Discarded; the isolated copy is still on this computer",
+    })
     await expect(removeParallelWorkspaceRecord(id)).rejects.toThrow(planted)
     expect(existsSync(isolatedPath)).toBe(true)
     await rm(planted)
