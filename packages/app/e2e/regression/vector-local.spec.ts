@@ -574,6 +574,8 @@ test("a connected model with no context size is said in the composer, which lead
 
   await note.getByRole("button", { name: "Set context size" }).click()
   const dialog = page.getByRole("dialog")
+  // One line to type a number in, not a tall box.
+  expect((await dialog.getByRole("textbox").boundingBox())!.height).toBeLessThan(48)
   await dialog.getByRole("textbox").fill("4096")
   await expect(dialog).toContainText("needs about 19,000")
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled()
