@@ -140,6 +140,9 @@ async function reload(page: Page) {
   await expect(page.locator("[data-vxs-header]")).toBeVisible()
 }
 
+const codeEditor = (page: Page) => page.getByRole("complementary", { name: "Code editor", exact: true })
+const leaveEditor = (page: Page) => page.getByRole("button", { name: "Back to Vector Agent" }).click()
+
 /** Long enough for a tour that should not come: the reply settles for 600 ms, and the page asks for news every 100. */
 const wait = (page: Page) => page.waitForTimeout(1500)
 
@@ -212,7 +215,7 @@ test("does not start while a session waits for an answer", async ({ page }) => {
 })
 
 test("does not start under the Editor, and does back in the session", async ({ page }) => {
-  // So narrow that the Editor's message box, which it has with a file open, lies over the session's own.
+  // The session's own message box stays beside the code, also in a window this narrow.
   const session = await open(page, { viewport: { width: 900, height: 860 } })
   const headers = { "access-control-allow-origin": "*" }
   const file = { name: "README.md", path: "README.md", absolute: "/tmp/README.md", type: "file", ignored: false }
@@ -224,12 +227,11 @@ test("does not start under the Editor, and does back in the session", async ({ p
     route.fulfill({ json: { type: "text", content: "# Vector\n" }, headers }),
   )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  const editor = page.locator("[data-vector-codespace]").first()
-  await editor
-    .getByRole("button", { name: /README\.md/ })
-    .first()
+  await codeEditor(page)
+    .getByRole("treeitem", { name: /README\.md/ })
     .click()
-  await expect(editor.locator("[data-vxs-prompt]")).toBeVisible()
+  await expect(codeEditor(page).locator(".view-line", { hasText: "Vector" })).toBeVisible()
+  await expect(page.locator("[data-vxs-prompt]")).toBeVisible()
   // Its toast must not be what keeps the tour away.
   const toasts = page.locator('[data-component="toast-v2"]')
   await expect(toasts).toHaveCount(0, { timeout: 10_000 })
@@ -237,8 +239,8 @@ test("does not start under the Editor, and does back in the session", async ({ p
   await wait(page)
   await expect(card(page)).toHaveCount(0)
 
-  await editor.getByRole("button", { name: /^Back to / }).click()
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  await leaveEditor(page)
+  await expect(codeEditor(page)).toHaveCount(0)
   await session.work()
   await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
@@ -250,25 +252,30 @@ test("comes in a session that was reached by going back from another one's Edito
   await page.locator("[data-vxs-sidebar]").getByText("Recheck keyboard focus across menu reads").first().click()
   await expect(page).not.toHaveURL(url)
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await expect(page.locator("[data-vector-codespace]").first()).toBeVisible()
+  await expect(codeEditor(page)).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL(url)
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  await expect(codeEditor(page)).toHaveCount(0)
   await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
 })
 
 test("a toast over the message box does not keep it away", async ({ page }) => {
   const session = await open(page)
+  // The file list's error, in a message long enough for its toast to reach the middle of the box.
+  const message = "The file list of this repository could not be read: the folder is on a disk that went to sleep. "
+  await page.route(/\/file(?:\?|$)/, (route) =>
+    route.fulfill({
+      status: 500,
+      json: { name: "UnknownError", data: { message: message.repeat(3) } },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await page
-    .locator("[data-vector-codespace]")
-    .first()
-    .getByRole("button", { name: /^Back to / })
-    .click()
-  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
-  // The Editor's toast and the file list's, which has no answer here: together they reach the middle of the box. Held
-  // under the pointer, they stay for the whole test.
+  await expect(codeEditor(page)).toBeVisible()
+  await leaveEditor(page)
+  await expect(codeEditor(page)).toHaveCount(0)
+  // Held under the pointer, it stays for the whole test.
   await page.locator('[data-component="toast-v2"]').first().hover()
   const covered = () =>
     page.evaluate(() => {

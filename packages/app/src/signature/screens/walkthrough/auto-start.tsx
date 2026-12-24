@@ -14,9 +14,12 @@ import { shouldStart } from "./should-start"
 
 /** The reply settles first: a follow-up in the queue starts within this. */
 const SETTLE = 600
-/** What has the person's attention: dialogs, menus, and a message being dictated. */
-const FLOATING =
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], .vector-dictation-indicator'
+/**
+ * What has the person's attention: dialogs, menus, a message being dictated, and the Editor. The Editor keeps the
+ * session's message box beside the code, and the bridge's mode can still say Editor after it was left by going back.
+ */
+const TAKEN =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], .vector-dictation-indicator, [data-vxs-code-editor]'
 const FIELD = 'input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])'
 
 export function WalkthroughAutoStart() {
@@ -39,10 +42,7 @@ function Watch() {
       (sync().data.message[id] ?? []).map((info) => ({ info, parts: sync().data.part[info.id] ?? [] })),
     )
   const working = (id?: string) => Boolean(id && sync().data.session_working(id))
-  /**
-   * The Editor, Getting started and today's sheets have no dialog's role: something lies over the session's message box
-   * then. The Editor has a message box too, and the bridge's mode can still say Editor after it was left by going back.
-   */
+  /** Getting started and today's sheets have no dialog's role: something lies over the session's message box then. */
   const covered = () => {
     const box = document.querySelector("[data-vxs-prompt]")
     if (!box) return true
@@ -57,7 +57,7 @@ function Watch() {
     openSignatureOverlays().length > 0 ||
     live.summary().needs > 0 ||
     covered() ||
-    Array.from(document.querySelectorAll(FLOATING)).some((element) => element.checkVisibility())
+    Array.from(document.querySelectorAll(TAKEN)).some((element) => element.checkVisibility())
   const typing = () => {
     const field = document.activeElement?.closest(FIELD)
     return prompt.dirty() || Boolean(field && !field.closest("[data-vxs-prompt]"))
