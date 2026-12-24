@@ -337,7 +337,10 @@ export default function scenario(options: Options = {}): Scenario {
         return id === WARN_ID ? { ...page, items: transcript(page.items, busy, now()) } : page
       },
       events: () => [
-        ...(inner.mock.events?.() ?? []),
+        // One list of changed files: with the header sample's six as well, every count changes with each connection.
+        ...(inner.mock.events?.() ?? []).filter(
+          (event) => (event as { payload?: { type?: string } }).payload?.type !== "session.diff",
+        ),
         { directory, payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff: changed } } },
         ...(busy
           ? [
