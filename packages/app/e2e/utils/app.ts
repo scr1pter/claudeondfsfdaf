@@ -2,7 +2,6 @@
 // the page is in, so one spec runs in both. Prefer a plain role and name in the spec: most of the app needs no helper.
 
 import { expect, type Locator, type Page } from "@playwright/test"
-import { Hands } from "@vectordevai/schema/hands"
 
 /** The pages of the new design's Settings whose row may still open today's dialog. Built? Take the name out. */
 const TODAYS = [
@@ -11,7 +10,6 @@ const TODAYS = [
   "Memory",
   "Vector Local",
   "Spend limits",
-  Hands.NAME,
   "Default models",
   "Environment & servers",
   "Repository trust",
@@ -58,6 +56,16 @@ export function settingsRows(settings: Locator, tab?: string) {
   // The old dialog keeps the tab of a page this computer does not have, hidden.
   const rows = settings.locator('[role="tab"], [data-settings-page]').filter({ visible: true })
   return tab ? rows.filter({ has: settings.page().getByText(tab, { exact: true }) }) : rows
+}
+
+/** The word on the Hands page of Settings that says whether it is ready. */
+export function handsStatus(settings: Locator) {
+  return settings.locator('[data-computer-status] [role="status"], [data-vxs-hands] [data-vxs-settings="status"]')
+}
+
+/** A part of the Hands page of Settings: "working", "always", "company", "blocked" or "screenshots". */
+export function handsSection(settings: Locator, name: string) {
+  return settings.locator(`[data-section="${name}"], [data-section="vxs.settings.hands.${name}"]`)
 }
 
 /** The messages waiting for the running turn to end. */
