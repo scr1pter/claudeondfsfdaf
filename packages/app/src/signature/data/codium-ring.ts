@@ -1,5 +1,5 @@
 // The Codium ring (B9): the share of this month's Codium usage left, for the parts that draw it (the composer's chip, the
-// model picker). Only the desktop's account bridge knows it; everywhere else `left()` is undefined and nothing is drawn.
+// model picker, Settings' Default models). Only the desktop's account bridge knows it; everywhere else `left()` is undefined and nothing is drawn.
 // Pure helpers are exported for tests.
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { createSignal, onCleanup } from "solid-js"
@@ -31,17 +31,21 @@ const FOCUS_EVERY_MS = 60_000
 export function useCodiumRing() {
   const platform = usePlatform()
   const [status, setStatus] = createSignal<ModelPlanStatus.Status>()
-  const reads = { latest: 0, at: 0 }
+  // `said` is the read whose answer stands: only a later one may replace it.
+  const reads = { started: 0, said: 0, at: 0 }
   const read = () => {
     const codium = platform.vectorAccount?.codium
     if (!codium) return
-    const current = ++reads.latest
+    const current = ++reads.started
     reads.at = Date.now()
     void codium()
       .catch(() => undefined)
       .then((next) => {
-        // Only the newest read counts, and one that failed leaves what the last one said about the same account.
-        if (current !== reads.latest || !next || (next.signedIn && next.error && status())) return
+        if (current <= reads.said || !next) return
+        // One that failed leaves what the last one said about the same account, and shuts out no other answer.
+        const failed = next.signedIn && !!next.error
+        if (failed && status()) return
+        if (!failed) reads.said = current
         setStatus(next)
       })
   }
@@ -49,7 +53,11 @@ export function useCodiumRing() {
   const account: { heard?: boolean; email?: string } = {}
   onCleanup(
     platform.vectorAccount?.onChange((next) => {
-      if (!account.heard || next.email !== account.email) setStatus(undefined)
+      if (!account.heard || next.email !== account.email) {
+        // The reads on their way asked about the old account.
+        reads.said = reads.started
+        setStatus(undefined)
+      }
       Object.assign(account, { heard: true, email: next.email })
       read()
     }) ?? (() => {}),

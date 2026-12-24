@@ -556,11 +556,9 @@ test("flag on: the agent launcher's list opens over it, also with something off 
   )
   const launcher = page.getByRole("dialog", { name: "New isolated agent" })
   await launcher.locator("[data-vector-host-locally-tile]").click()
-  const host = page.getByRole("dialog", { name: "Coding agents" })
-  await host.getByRole("button", { name: /^Claude Code,/ }).click()
-  await host.getByRole("button", { name: "Use Claude Code", exact: true }).click()
-  const control = launcher.getByRole("button", { name: "Claude Code model: Agent default", exact: true })
-  await control.click()
+  // The agent that is ready here is the one chosen, with its own models beside its name.
+  await expect(launcher.getByRole("radio", { name: /^Claude Code/ })).toBeChecked()
+  await launcher.getByRole("button", { name: "Claude Code model: Agent default", exact: true }).click()
   const picker = pickerOf(page)
   await expect(headOf(picker, "off")).toBeVisible()
   const covered = await picker.evaluate((el) => {
@@ -598,8 +596,13 @@ test("flag on: in Settings, Escape closes the picker and leaves Settings open", 
   await seedSignature(page)
   await app.open()
   await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await page.locator(".settings-v2-workspace").getByRole("tab", { name: "Agents", exact: true }).click()
-  const field = page.getByRole("button", { name: "VectorScope model", exact: true })
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await settings.getByRole("navigation").getByRole("button", { name: "Agents", exact: true }).click()
+  await settings
+    .locator("[data-vxs-link-row]", { hasText: "Vectorscope reviews" })
+    .getByRole("button", { name: "Open", exact: true })
+    .click()
+  const field = settings.getByRole("button", { name: /^Model, / })
   await field.click()
   const picker = pickerOf(page)
   await expect(searchOf(picker)).toBeFocused()
@@ -615,7 +618,7 @@ test("flag on: in Settings, Escape closes the picker and leaves Settings open", 
   await expect(manage).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(manage).toHaveCount(0)
-  await expect(page.locator(".settings-v2-workspace")).toBeVisible()
+  await expect(settings).toBeVisible()
   await field.click()
   await picker.locator('[data-option-key="anthropic:maker/text"]').click()
   await expect(field).toContainText("Maker Text")
@@ -640,9 +643,7 @@ for (const width of [228, 460])
     expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 
-test("flag on: on the New session page the picker opens above the box, and below it when there is little room", async ({
-  page,
-}) => {
+test("flag on: on the New session page the picker opens on the side of the box with more room", async ({ page }) => {
   await open(page, {}, { route: "new-session" })
   const picker = await openPicker(page)
   const box = page.locator('[data-vxs-composer="box"]')
@@ -651,10 +652,22 @@ test("flag on: on the New session page the picker opens above the box, and below
     const of = await box.evaluate((el) => el.getBoundingClientRect().toJSON())
     return at.bottom <= of.top ? "above" : at.top >= of.bottom ? "below" : "over"
   }
+  const manage = picker.getByRole("button", { name: "Manage models…" })
   expect(await side()).toBe("above")
+  // A low window has little room on either side: the picker keeps its search and its last line, and scrolls between.
   await page.setViewportSize({ width: 1000, height: 520 })
+  await expect(searchOf(picker)).toBeInViewport({ ratio: 1 })
+  await expect(manage).toBeInViewport({ ratio: 1 })
+  await expect.poll(side).toBe("above")
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  // The terminal pushes the box up, and the room is under it.
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.locator("[data-vxs-header]").getByRole("button", { name: "Terminal" }).click()
+  await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(320)
+  await openPicker(page)
   await expect.poll(side).toBe("below")
-  await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
+  await expect(manage).toBeInViewport({ ratio: 1 })
 })
 
 test("flag on: the Codium ring stays beside a local model", async ({ page }) => {
@@ -752,6 +765,23 @@ for (const on of [true, false]) {
     await pickSpecialist(page)
   })
 }
+
+test("flag on: picking the agent in use again keeps it and the person's model", async ({ page }) => {
+  await open(page, {}, { agents })
+  await pickSpecialist(page)
+  await openAndRead(page)
+  await pickHaiku(page)
+  await pickAgent(page, "specialist")
+  await expect(editorOf(page)).toBeFocused()
+  await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+  // By keyboard: the menu opens on the agent in use.
+  await page.locator('[data-action="prompt-agent"]').filter({ visible: true }).press("Enter")
+  await expect(page.getByRole("option", { name: "specialist", exact: true })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(editorOf(page)).toBeFocused()
+  await expect(page.locator('[data-action="prompt-agent"]').filter({ visible: true })).toContainText("specialist")
+  await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+})
 
 test("flag on: an agent added while the picker is open leaves the picker and the model as they are", async ({
   page,

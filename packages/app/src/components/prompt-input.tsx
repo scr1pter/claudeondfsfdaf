@@ -2341,7 +2341,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // That took the focus, which closed an open model picker, and put the agent's own model over the person's.
   const selectAgent = (value: string | undefined) => {
     if (value === props.controls.agents.current) return
-    props.controls.agents.select(value)
+    // Nothing is named when the person picks the agent in use again: it stays, with the model they gave it.
+    if (value !== undefined || !signature()) props.controls.agents.select(value)
     restoreFocus()
   }
   const agentControlState = createMemo<ComposerAgentControlState>(() => ({

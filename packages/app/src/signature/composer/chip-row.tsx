@@ -56,8 +56,7 @@ export function SignatureChipRow(props: {
 }) {
   const [row, setRow] = createSignal<HTMLElement>()
   const [where, setWhere] = createStore<WhereLabels>({})
-  const account = useRing()
-  const ring = () => (props.compact ? undefined : account())
+  const ring = props.compact ? () => undefined : useRing()
   const effort = () => !props.model.loading && props.effort.visible()
   const labels = createMemo<ChipLabels>(() => ({
     model: props.model.name,
