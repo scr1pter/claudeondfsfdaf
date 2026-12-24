@@ -516,6 +516,123 @@ test("flag on: the @ list tells a screen reader which row is active, and that no
   expect(await editor.getAttribute("aria-activedescendant")).toBeNull()
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: in the @ list the arrow keys stay on the rows it shows`, async ({ page }) => {
+    const setup = searchScenario()
+    const many = async () => {
+      await page.route(/\/find\/file(?:\?|$)/, (route) =>
+        route.fulfill({
+          json: Array.from({ length: 14 }, (_, index) => `src/model-${String(index + 1).padStart(2, "0")}.ts`),
+          headers: { "access-control-allow-origin": "*" },
+        }),
+      )
+    }
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    await many()
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    await editor.click()
+    await page.keyboard.type("@model")
+    await expect(page.getByText("model-10.ts").first()).toBeVisible()
+    await expect(page.getByText("model-11.ts")).toHaveCount(0)
+    // Up from the first row is the last one to be seen.
+    await page.keyboard.press("ArrowUp")
+    await page.keyboard.press("Enter")
+    await expect(editor.locator('[data-type="file"]')).toHaveText(/model-10\.ts/)
+  })
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: words typed after a press on a file's name in the message are kept`, async ({
+    page,
+  }) => {
+    const setup = searchScenario()
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    const chip = editor.locator('[data-type="file"]')
+    await editor.click()
+    await page.keyboard.type("see @model")
+    await expect(page.getByText("model-evidence.ts").first()).toBeVisible()
+    await page.keyboard.press("Enter")
+    await expect(chip).toHaveCount(1)
+    const name = await chip.innerText()
+    const size = (await chip.boundingBox())!
+    await chip.click({ position: { x: size.width - 12, y: size.height / 2 } })
+    await page.keyboard.type("behind")
+    await expect(editor).toContainText(`${name}behind`)
+    await chip.click({ position: { x: 12, y: size.height / 2 } })
+    await page.keyboard.type("front")
+    await expect(editor).toContainText(`front${name}behind`)
+    await expect(chip).toHaveText(name)
+    // A part of the name that is selected gives way as well.
+    await chip.dblclick({ position: { x: size.width - 12, y: size.height / 2 } })
+    await page.keyboard.type("too")
+    await expect(editor).toContainText("too")
+    await expect(chip).toHaveText(name)
+  })
+
+/** This computer's file manager, as the desktop app has it. It refuses. */
+async function fileManager(page: Page) {
+  await page.addInitScript(() => {
+    const open = async () => {
+      throw new Error("The folder is gone")
+    }
+    Object.defineProperty(Object.prototype, "openPath", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? open : undefined
+      },
+      set(value) {
+        Object.defineProperty(this, "openPath", { configurable: true, enumerable: true, writable: true, value })
+      },
+    })
+  })
+}
+
+test("flag on: the repository's menu says when its folder could not be shown", async ({ page }) => {
+  await fileManager(page)
+  await open(page)
+  await page.locator('[data-chip="project"]').click()
+  await page.getByRole("menuitem", { name: /Finder|File Explorer|file manager/ }).click()
+  await expect(page.locator('[data-component="toast-v2"], [data-component="toast"]').first()).toContainText(
+    "The folder is gone",
+  )
+})
+
+test("flag on: a repository on another computer has no row to show its folder on this one", async ({ page }) => {
+  await fileManager(page)
+  const setup = scenario({})
+  const box = "https://build-box.local:4096"
+  await page.addInitScript((url) => localStorage.setItem("vector.settings.dat:defaultServerUrl", url), box)
+  await open(
+    page,
+    {},
+    {
+      ...setup,
+      storage: {
+        ...setup.storage,
+        "vector.global.dat:server": JSON.stringify({
+          list: [{ type: "http", http: { url: box }, displayName: "build-box" }],
+          projects: { [box]: [{ worktree: setup.directory, expanded: true }] },
+          lastProject: { [box]: setup.directory },
+        }),
+      },
+    },
+  )
+  await expect(page.locator('[data-chip="host"]')).toHaveAccessibleName("build-box")
+  await page.locator('[data-chip="project"]').click()
+  await expect(page.getByRole("menuitem")).not.toHaveCount(0)
+  await expect(page.getByRole("menuitem", { name: /Finder|File Explorer|file manager/ })).toHaveCount(0)
+})
+
 test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
   await open(page, {}, searchScenario())
   const editor = page.locator('[data-component="prompt-input"]')

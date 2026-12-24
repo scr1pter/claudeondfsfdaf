@@ -25,6 +25,8 @@ export const composer = {
   "vxs.composer.branch.heading": "Start from",
   "vxs.composer.branch.local": "Local checkout",
   "vxs.composer.branch.worktree": "New worktree…",
+  "vxs.composer.branch.new": "New worktree",
+  "vxs.composer.branch.none": "No branch",
   "vxs.composer.branch.busy": "Vector is working in this folder. Switch branches once it is done.",
   "vxs.composer.model.aria": "Model: {{name}}",
   "vxs.composer.model.choose": "Choose a model",

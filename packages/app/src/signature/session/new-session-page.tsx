@@ -26,7 +26,7 @@ import { ONBOARDING_UPDATED_EVENT, readOnboardingFlags } from "@/features/onboar
 import { displayName } from "@/pages/layout/helpers"
 import { composerTakes, handoffPrompt } from "@/utils/composer-handoff"
 import { showToast } from "@/utils/toast"
-import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHostName } from "../composer/where-chips"
+import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHomes, useHostName } from "../composer/where-chips"
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
@@ -89,7 +89,7 @@ export function SignatureNewSessionPage(props: {
   const hostName = useHostName()
   const offline = createOffline(() => serverSDK().server)
   const project = () => props.projects.selected()
-  const home = () => serverSync().data.path.home
+  const home = useHomes()
   // The providers have been read and none has a model a session can run on.
   const noModels = createMemo(() => sync().data.provider_loaded && local.model.list().length === 0)
   const selection = withFirstEffort(local.model, noModels)
@@ -200,15 +200,16 @@ export function SignatureNewSessionPage(props: {
     if (!models || props.controls.model.loading || props.controls.agents.loading) return "loading" as const
     return data.agent.length === 0 && props.controls.agents.available.length > 0 ? ("loading" as const) : undefined
   }
-  // Its config can name a model of its own. That comes from another request, which nobody waits for longer than five
-  // seconds after the lists are there.
+  // Its config can name a model of its own, and a chosen new worktree needs to know whether this is a git repository.
+  // Those come from other requests, which nobody waits for longer than five seconds after the lists are there.
+  const facts = () => sync().data.config_read && (props.worktree !== "create" || !!sync().project)
   const [late, setLate] = createSignal(false)
   createEffect(() => {
-    if (lists() || sync().data.config_read) return
+    if (lists() || facts()) return
     const limit = setTimeout(() => setLate(true), 5_000)
     onCleanup(() => clearTimeout(limit))
   })
-  const unread = () => lists() ?? (sync().data.config_read || late() ? undefined : ("loading" as const))
+  const unread = () => lists() ?? (facts() || late() ? undefined : ("loading" as const))
   const waits = new Set<(read: boolean) => void>()
   const answer = (read: boolean) => {
     const all = [...waits]
@@ -273,12 +274,21 @@ export function SignatureNewSessionPage(props: {
     branch: () => props.branch,
     worktrees: () => sync().project?.sandboxes ?? [],
     root: () => props.root,
+    opened: () => sdk().directory,
   })
+
+  // A git repository on no branch (a detached HEAD) still offers its other branches and a worktree.
+  const branch = () => {
+    if (!project()) return undefined
+    if (props.branch) return props.branch
+    const read = serverSync().child(props.root)[0].vcs
+    return read && sync().project?.vcs === "git" ? language.t("vxs.composer.branch.none") : undefined
+  }
 
   const setup = createMemo(() => showsSetup(flags))
   const folder = () => {
     const chosen = project()
-    return chosen ? `${displayName(chosen)} · ${homePath(chosen.worktree, home())}` : undefined
+    return chosen ? `${displayName(chosen)} · ${homePath(chosen.worktree, home(chosen.server?.key))}` : undefined
   }
   const host = () => {
     const server = hostName(serverSDK().server)
@@ -299,7 +309,7 @@ export function SignatureNewSessionPage(props: {
     <SignatureNewSession
       projects={fresh}
       known={props.known}
-      home={home()}
+      home={home}
       offline={offline()}
       setup={setup()}
       card={
@@ -358,14 +368,12 @@ export function SignatureNewSessionPage(props: {
               <ProjectPickerChip
                 controller={projects}
                 startFrom={
-                  <Show when={project() ? props.branch : undefined}>
+                  <Show when={branch()}>
                     {(branch) => <StartFromRows branch={branch()} start={start()} onDone={props.onDone} />}
                   </Show>
                 }
               />
-              <Show when={project() ? props.branch : undefined}>
-                {(branch) => <BranchChip branch={branch()} start={start()} />}
-              </Show>
+              <Show when={branch()}>{(branch) => <BranchChip branch={branch()} start={start()} />}</Show>
             </>
           }
         />

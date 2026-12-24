@@ -40,6 +40,7 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
+import { showToast } from "@/utils/toast"
 import { ChipMenuRadioItem } from "./chip-menu"
 import { homePath } from "./home-path"
 import { useChipRow } from "./chip-row"
@@ -99,6 +100,17 @@ export function useHostName() {
   }
 }
 
+/** Each server's own home folder, which its paths leave out; without a server, the one this page is on. */
+export function useHomes() {
+  const global = useGlobal()
+  const server = useServer()
+  const serverSync = useServerSync()
+  return (key?: string) => {
+    const conn = key ? server.list.find((entry) => ServerConnection.key(entry) === key) : undefined
+    return (conn ? global.ensureServerCtx(conn).sync : serverSync()).data.path.home
+  }
+}
+
 /** The host this composer runs on. Its menu names it and, in a session, offers the move to a cloud computer. */
 export function HostChip(props: {
   /** Left out where there is no session to move (a new session). */
@@ -146,10 +158,35 @@ export function HostChip(props: {
   )
 }
 
+/** "Reveal in Finder" for a repository on this computer: another one's folder, or a WSL distro's, is not in it. */
+export function RevealRow(props: { path: string }) {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const serverSDK = useServerSDK()
+  return (
+    <Show when={ServerConnection.local(serverSDK().server) ? platform.openPath : undefined}>
+      {(open) => (
+        <VxsMenuItem
+          onSelect={() =>
+            void open()(props.path).catch((error: unknown) =>
+              showToast({
+                variant: "error",
+                title: language.t("common.requestFailed"),
+                description: error instanceof Error ? error.message : String(error),
+              }),
+            )
+          }
+        >
+          {language.t(`vxs.composer.project.reveal.${platform.os ?? "macos"}`)}
+        </VxsMenuItem>
+      )}
+    </Show>
+  )
+}
+
 /** A session's project: its name, with the path and what can be done with the folder in the menu. */
 export function ProjectChip() {
   const language = useLanguage()
-  const platform = usePlatform()
   const sdk = useSDK()
   const sync = useSync()
   const serverSync = useServerSync()
@@ -188,13 +225,7 @@ export function ProjectChip() {
           <span data-slot="path">{path()}</span>
         </div>
         <VxsMenuSeparator />
-        <Show when={platform.openPath}>
-          {(open) => (
-            <VxsMenuItem onSelect={() => void open()(root())}>
-              {language.t(`vxs.composer.project.reveal.${platform.os ?? "macos"}`)}
-            </VxsMenuItem>
-          )}
-        </Show>
+        <RevealRow path={root()} />
         <VxsMenuItem onSelect={() => void navigator.clipboard.writeText(root())}>
           {language.t("vxs.composer.project.copy")}
         </VxsMenuItem>
@@ -215,7 +246,7 @@ export function ProjectPickerChip(props: {
   const language = useLanguage()
   const server = useServer()
   const serverSDK = useServerSDK()
-  const serverSync = useServerSync()
+  const home = useHomes()
   const row = useChipRow()
   const hostName = useHostName()
   const name = createMemo(() => {
@@ -359,7 +390,7 @@ export function ProjectPickerChip(props: {
                       onClick={() => props.controller.select(project)}
                     >
                       <span data-slot="name">{displayName(project)}</span>
-                      <span data-slot="path">{homePath(project.worktree, serverSync().data.path.home)}</span>
+                      <span data-slot="path">{homePath(project.worktree, home(project.server?.key))}</span>
                       <Show when={props.controller.selected() === project}>
                         <span data-slot="check" aria-hidden="true">
                           <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
@@ -455,7 +486,9 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
   const language = useLanguage()
   const row = useChipRow()
   const rows = startRows(props)
-  createEffect(() => row?.setWhere("branch", props.branch))
+  // A new worktree is not on the branch it starts from, so the chip names the choice.
+  const label = () => (rows.place() === "create" ? language.t("vxs.composer.branch.new") : props.branch)
+  createEffect(() => row?.setWhere("branch", label()))
   onCleanup(() => row?.setWhere("branch", undefined))
   return (
     <Show when={row?.fit().branch ?? true}>
@@ -471,7 +504,7 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
             <span data-slot="glyph" aria-hidden="true">
               <BranchGlyph size={12} />
             </span>
-            <span data-slot="label">{props.branch}</span>
+            <span data-slot="label">{label()}</span>
             <Chevron />
           </VxsMenuTrigger>
         </VxsTooltip>

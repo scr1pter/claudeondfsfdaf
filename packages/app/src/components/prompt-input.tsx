@@ -50,6 +50,7 @@ import {
   createTextFragment,
   getCursorPosition,
   isNormalizedEditor,
+  leavePill,
   parsePromptFromDOM,
   setCursorPosition,
   setRangeEdge,
@@ -1332,6 +1333,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     key: atKey,
     // App rows and readiness land after the files; they never move a row the user already arrowed or pointed to.
     keepActive: true,
+    limit: AT_ROWS,
     filterKeys: ["display", "search"],
     skipFilter: (item) => item.type === "file" && !item.recent,
     groupBy: (item) => {
@@ -1918,6 +1920,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // learns from it.
   const paste = (event: ClipboardEvent) => {
     rememberPaste(prompt.capture(), event.clipboardData?.getData("text/plain") ?? "")
+    leavePill(editorRef, true)
     return handlePaste(event)
   }
   // A message brought back whole (from history, by Undo, by a fork or from the queue) marks what was pasted into it
@@ -2267,6 +2270,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
 
   const handleKeyDown = (event: KeyboardEvent) => {
+    leavePill(editorRef, !event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.key === "Enter"))
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "u") {
       event.preventDefault()
       if (store.mode !== "normal") return
@@ -2690,6 +2694,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     autocomplete="off"
                     onInput={handleInput}
                     onPaste={paste}
+                    onClick={() => leavePill(editorRef)}
                     onCompositionStart={handleCompositionStart}
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}
@@ -2849,6 +2854,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     autocomplete="off"
                     onInput={handleInput}
                     onPaste={paste}
+                    onClick={() => leavePill(editorRef)}
                     onCompositionStart={handleCompositionStart}
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}
@@ -3289,6 +3295,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   autocomplete="off"
                   onInput={handleInput}
                   onPaste={paste}
+                  onClick={() => leavePill(editorRef)}
                   onCompositionStart={handleCompositionStart}
                   onCompositionEnd={handleCompositionEnd}
                   onFocus={handleFocus}

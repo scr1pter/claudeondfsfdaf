@@ -20,7 +20,7 @@ import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import type { NewSessionWorktreeMade } from "@/components/prompt-input/submit"
-import { sameRepository } from "@/context/draft-tab"
+import { localCheckout, sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { createPromptInputController, createPromptProjectControls } from "@/pages/session/composer"
 import { useSessionKey } from "@/pages/session/session-layout"
@@ -89,6 +89,8 @@ export default function NewSessionPage() {
   const projectControls = createPromptProjectControls()
   const projectController = createPromptProjectController({
     controls: projectControls,
+    // The Signature picker takes the keyboard into its search field itself, once.
+    focusesItself: signature,
     onDone: () => inputRef?.focus(),
   })
 
@@ -113,7 +115,10 @@ export default function NewSessionPage() {
   }
   const newSessionWorktree = createMemo(() => {
     const chosen = chosenWorktree()
-    if (chosen) return chosen
+    // "create" follows a draft into another folder, and only a git repository can have a worktree.
+    const known = sync().project
+    const plain = !!known && (known.id === "global" || known.vcs !== "git")
+    if (chosen && !(chosen === "create" && plain)) return chosen
     const project = repository()
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
@@ -183,7 +188,15 @@ export default function NewSessionPage() {
   )
 
   const changeWorktree = (value: string) =>
-    chooseWorktree(value === "main" && repository()?.worktree !== sdk().directory ? repository()?.worktree : value)
+    chooseWorktree(
+      value === "main"
+        ? localCheckout({
+            opened: sdk().directory,
+            root: repository()?.worktree,
+            worktrees: repository()?.sandboxes ?? [],
+          })
+        : value,
+    )
 
   // Not for a draft that was moved meanwhile: its next message belongs in the repository it is in now.
   const worktreeMade: NewSessionWorktreeMade = (directory, from) => {
