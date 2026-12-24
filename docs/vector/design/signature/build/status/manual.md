@@ -64,8 +64,7 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     command "Auto-accept permissions" (Ctrl or ⌘, Shift, A) or after the answer. The new design keeps the box.
 12. **What the agent types into a running program asks at once,** without waiting for Enter: an editor or lazygit acts on
     a single key. A line at a shell's prompt still asks when it is submitted, and ctrl-c, which only stops a program, does
-    not ask. On Windows Vector cannot tell that a shell is running a program, so there this holds only for a terminal the
-    agent opened with the program itself.
+    not ask. On Windows Vector cannot tell who reads the keys, so there everything the agent types without Enter asks.
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, and agents of other makers started from Host locally. A program that holds the server's
