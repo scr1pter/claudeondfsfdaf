@@ -43,6 +43,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureHeader } from "@/signature/header"
+import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
@@ -189,11 +190,17 @@ function SessionRouteErrorBoundary(
   props: ParentProps<{ sessionID?: string; serverKey?: ServerConnection.Key; padded?: boolean }>,
 ) {
   const settings = useSettings()
+  const signature = useSignature()
   return (
     <ErrorBoundary
-      fallback={(error) =>
-        settings.general.newLayoutDesigns() ? (
+      fallback={(error, reset) => {
+        // One route shows every session of a server: another session starts afresh, not on this one's error.
+        createEffect(on(() => props.sessionID, reset, { defer: true }))
+        return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
+            <Show when={signature()}>
+              <SignatureHeader kind="place" />
+            </Show>
             <SessionPanelFrame newLayout raised={!!props.sessionID}>
               <SessionErrorFallback error={error} sessionID={props.sessionID} serverKey={props.serverKey} />
             </SessionPanelFrame>
@@ -201,7 +208,7 @@ function SessionRouteErrorBoundary(
         ) : (
           <ErrorPage error={error} />
         )
-      }
+      }}
     >
       {props.children}
     </ErrorBoundary>
@@ -212,16 +219,26 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
   const language = useLanguage()
   const server = useServer()
   const tabs = useTabs()
+  const conn = createMemo(() =>
+    server.list.find((item) => ServerConnection.key(item) === (props.serverKey ?? server.key)),
+  )
   const displayServer = createMemo(() => {
-    const key = props.serverKey ?? server.key
-    const conn = server.list.find((item) => ServerConnection.key(item) === key)
-    return conn ? serverName(conn) : key
+    const found = conn()
+    return found ? serverName(found) : (props.serverKey ?? server.key)
   })
+  const signature = useSignature()
+  const navigate = useNavigate()
   const closeTab = () => {
     if (!props.sessionID) return
-    tabs.removeSessionTab({ server: props.serverKey ?? server.key, sessionId: props.sessionID })
+    const key = props.serverKey ?? server.key
+    // A link to a session that was never found has no tab, so there is none to go on to.
+    if (!tabs.store.some((tab) => tab.type === "session" && tab.server === key && tab.sessionId === props.sessionID))
+      return navigate("/")
+    tabs.removeSessionTab({ server: key, sessionId: props.sessionID })
   }
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
+    if (signature())
+      return <SessionNotFound server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />
     return (
       <div class="flex-1 min-h-0 overflow-hidden">
         <div class="h-full px-6 pb-42 -mt-4 flex flex-col items-center justify-center text-center gap-4">
@@ -1506,7 +1523,8 @@ export default function Page() {
       return reviewFooterV2()
     },
     diffs: reviewDiffs,
-    diffsReady: reviewReady,
+    // A list still being read again may not have the file that "Open diff" was pressed on.
+    diffsReady: () => reviewReady() && !(signature() && vcsQuery.isFetching),
     get activeFile() {
       return tree.activeDiff
     },
@@ -2370,7 +2388,13 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
-    return <SessionErrorFallback error={error} sessionID={params.id} />
+    return (
+      <SessionErrorFallback
+        error={error}
+        sessionID={params.id}
+        serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
+      />
+    )
   }
 
   const sessionPanelContent = () => (

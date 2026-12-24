@@ -26,12 +26,20 @@ export const MENU = "packages/app/src/components/menu.tsx"
 /** Every file and folder the Explorer lists, in the board's order. */
 const TREE: Record<string, string[]> = {
   "": [".vector/", "packages/", "package.json", "README.md"],
-  ".vector": [],
+  ".vector": ["config.json"],
   packages: ["app/", "core/", "ui/"],
+  "packages/core": ["package.json"],
+  "packages/ui": ["package.json"],
   "packages/app": ["src/"],
   "packages/app/src": ["components/", "features/", "i18n/"],
   "packages/app/src/components": ["menu.tsx"],
   "packages/app/src/features": ["background-tasks/", "computer/", "github-agents/", "pull-requests/", "research/"],
+  // What the board draws folded: something to see once it is opened.
+  "packages/app/src/i18n": ["en.ts"],
+  "packages/app/src/features/background-tasks": ["tasks-pane.tsx"],
+  "packages/app/src/features/computer": ["computer-card.tsx"],
+  "packages/app/src/features/github-agents": ["bindings-list.tsx"],
+  "packages/app/src/features/research": ["plan-card.tsx"],
   [FEATURE]: ["ai-review.test.ts", "ai-review.ts", "evidence-state.ts", "pull-request-actions.ts", "pull-requests.tsx"],
 }
 

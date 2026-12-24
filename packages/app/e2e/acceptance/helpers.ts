@@ -344,13 +344,22 @@ async function pickFolder(page: Page, relative: string) {
 
 /** From an opened project's Home, a new session's empty composer. */
 export async function newSession(page: Page) {
-  if (!(await newHome(page).isVisible()))
-    await page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" }).click()
+  const button = page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" })
+  // Either shows a moment after Settings closes.
+  await expect(newHome(page).or(button).first()).toBeVisible()
+  if (!(await newHome(page).isVisible())) await button.click()
   await expect(composer(page)).toBeVisible()
 }
 
 export function composer(page: Page) {
   return page.getByRole("textbox", { name: /^(Ask anything|Message Vector)/ })
+}
+
+/** The composer as a shell. Its name says so in the old design; in the new one its hint does, and the name stays. */
+export function terminal(page: Page) {
+  return page
+    .getByRole("textbox", { name: /^Run a terminal command/ })
+    .or(composer(page).and(page.locator('[aria-placeholder^="Run a terminal command"]')))
 }
 
 export function transcript(page: Page) {
@@ -438,6 +447,20 @@ export function engineRequests(page: Page) {
   }
 }
 
+// The pages of the new design's Settings whose title is not their name in the list.
+const TITLES: Record<string, string> = {
+  Accessibility: "Readable by default",
+  Agents: "Subagents and subagent specialists",
+  "Default models": "Models",
+  Notifications: "Alerts",
+  "Providers & keys": "Providers",
+}
+
+/** The title over a page of the new design's Settings, by the page's name in the list. */
+export function settingsTitle(name: string) {
+  return TITLES[name] ?? name
+}
+
 /** Opens Settings from the page's Settings button, then `tab` when given; returns Settings (utils/app.ts). */
 export async function openSettings(page: Page, tab?: string): Promise<Locator> {
   await page.getByRole("button", { name: "Settings", exact: true }).first().click()
@@ -452,7 +475,7 @@ export async function openSettings(page: Page, tab?: string): Promise<Locator> {
   await expect(
     today
       ? dialog.getByRole("tabpanel", { name: tab })
-      : place.getByRole("heading", { level: 1, name: tab, exact: true }),
+      : place.getByRole("heading", { level: 1, name: settingsTitle(tab), exact: true }),
   ).toBeVisible()
   return settings
 }
@@ -465,7 +488,7 @@ export async function escapeSettings(page: Page) {
 
 /** The open page of Settings, by its name: a tab's panel in the old design, what is beside the list in the new one. */
 export function settingsPanel(settings: Locator, name: string) {
-  const title = settings.page().getByRole("heading", { level: 1, name, exact: true })
+  const title = settings.page().getByRole("heading", { level: 1, name: settingsTitle(name), exact: true })
   return settings
     .getByRole("tabpanel", { name, exact: true })
     .or(settings.locator('[data-vxs-settings="content"]').filter({ has: title }))
@@ -501,6 +524,18 @@ export async function setSwitch(scope: Locator, title: string, on: boolean) {
   else await expect(input).not.toBeChecked()
 }
 
+/** Clicks a switch of Settings, found by its own name, where a user does, on its track, and checks it moved. */
+export async function flip(settings: Locator, name: string, on: boolean) {
+  const input = settings.getByRole("switch", { name, exact: true })
+  await settings
+    .locator('[data-component="switch"], [data-component="vxs-switch"]')
+    .filter({ has: settings.page().getByRole("switch", { name, exact: true }) })
+    .locator('[data-slot="switch-control"], [data-slot="control"]')
+    .click()
+  if (on) await expect(input).toBeChecked()
+  else await expect(input).not.toBeChecked()
+}
+
 /** Picks an option in a Settings select row: opens its list, clicks the option, checks the row shows it. */
 export async function pickOption(scope: Locator, title: string, option: string) {
   const row = settingsRow(scope, title)
@@ -520,6 +555,13 @@ export function selectValue(scope: Locator, title: string) {
   return settingsRow(scope, title).locator(
     '[data-slot="select-v2-value"], [data-vxs-settings="select"] [data-part="value"]',
   )
+}
+
+/** A choice of the agent launcher that is taken: a pressed button in the old design, a picked radio in the new one. */
+export function chosen(launcher: Locator, name: string | RegExp) {
+  return launcher
+    .getByRole("button", { name, pressed: true, exact: true })
+    .or(launcher.getByRole("radio", { name, checked: true, exact: true }))
 }
 
 function escape(value: string) {

@@ -121,14 +121,16 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   const dialog = useDialog()
   let section: HTMLElement | undefined
   // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The menu it
-  // was picked in still holds the focus while it closes, for as long as that takes, so this waits for the menu to go.
+  // was picked in gives the focus to its button once it is gone, in a timer of its own, so this comes after that.
   onMount(() => {
     const timer = setInterval(() => {
-      const on = document.activeElement
-      if (on?.closest('[role="menu"]')) return
+      if (document.querySelector('[role="menu"]')) return
       clearInterval(timer)
-      if (on && on !== document.body && on.checkVisibility()) return
-      section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+      setTimeout(() => {
+        const on = document.activeElement
+        if (on && on !== document.body && on.checkVisibility()) return
+        section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+      })
     }, 50)
     onCleanup(() => clearInterval(timer))
   })
@@ -398,6 +400,9 @@ function TabRow(props: { browser: BrowserController; ctx: PanelContext; onClose(
             >
               {(server) => <ServerRow browser={props.browser} server={server} onOpen={() => setServers(false)} />}
             </For>
+            <Show when={props.browser.servers.rows().length > 0 && props.browser.servers.elsewhere()}>
+              {(server) => <div data-slot="none">{t("vxs.browser.servers.elsewhere", { server: server() })}</div>}
+            </Show>
           </VxsPopoverContent>
         </VxsPopover>
         <VxsMenu open={menu()} onOpenChange={setMenu} placement="bottom-end">
@@ -879,9 +884,13 @@ function BlankPage(props: { browser: BrowserController }) {
             {(server) => <ServerRow card browser={props.browser} server={server} />}
           </For>
         </div>
-        <Show when={!props.browser.desktop}>
+        <Show when={!props.browser.desktop || props.browser.servers.elsewhere()}>
           <div data-slot="wait">
-            <span>{t("vxs.browser.desktopOnly")}</span>
+            <span>
+              {props.browser.desktop
+                ? t("vxs.browser.servers.elsewhere", { server: props.browser.servers.elsewhere() ?? "" })
+                : t("vxs.browser.desktopOnly")}
+            </span>
           </div>
         </Show>
       </Show>
@@ -894,11 +903,11 @@ function ServerRow(props: { browser: BrowserController; server: Server; card?: b
   const name = () => props.server.name
   const act = () => {
     const status = props.server.status()
-    const opens = props.card || props.browser.blank()
+    const opens = !props.server.elsewhere() && (props.card || props.browser.blank())
     if (status === "starting")
       return { label: t("vxs.browser.servers.startingNamed", { name: name() }), glyph: "spin", run: () => {} }
     // Also one that never answered: it still runs in its terminal tab.
-    if (props.server.ours() && (status === "stopped" || !props.card))
+    if (props.server.ours() && (status === "stopped" || !props.card || props.server.elsewhere()))
       return { label: t("vxs.browser.servers.stop", { name: name() }), glyph: "stop", run: props.server.stop }
     if (status === "running")
       return {
@@ -919,7 +928,9 @@ function ServerRow(props: { browser: BrowserController; server: Server; card?: b
   }
   // Any program can hold the port, so only a server started here is said to run.
   const answering = () =>
-    props.server.ours()
+    props.server.elsewhere()
+      ? t("vxs.browser.servers.startedOn", { server: props.server.elsewhere()! })
+      : props.server.ours()
       ? t("vxs.browser.servers.running")
       : t("vxs.browser.servers.answering", { address: props.server.address })
   return (

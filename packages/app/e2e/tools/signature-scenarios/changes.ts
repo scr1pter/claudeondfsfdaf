@@ -194,7 +194,7 @@ function wholeFile(file: string, hunks: Hunk[], length: number) {
   return `diff --git a/${file} b/${file}\n${patch(file, [{ old: 1, new: 1, lines: body }])}`
 }
 
-const CHANGED = HUNKS.map(({ hunks, ...item }) => ({
+export const CHANGED = HUNKS.map(({ hunks, ...item }) => ({
   ...item,
   patch: item.file === AI_REVIEW ? wholeFile(item.file, hunks, 195) : patch(item.file, hunks),
 }))
