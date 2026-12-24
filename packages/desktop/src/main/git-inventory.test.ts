@@ -5,15 +5,20 @@ import { join } from "node:path"
 // first (see there). This is a lint over main's source that keeps it so: every file that can start a process is listed
 // below with what it starts and in how many places, and none but ./git may name git as the program. A file that starts
 // one more process fails here until someone has read it, and so does a listed file that no longer does. If the new
-// process is git, use execGit (or gitCommand, for a caller that must hold the process) instead of changing a count.
+// process is git, use execGit (or gitCommand, for a caller that must hold the process) instead of changing a count. If
+// it starts git by name itself, it is `inside`: it takes its environment from ./git, and must not run in a repository a
+// git that looks inside the ones in it (gitEnvironment).
 //
-// Each file is transpiled first, so comments and types drop out. A program held in a variable cannot be told apart from
-// any other, which is why the places are counted. What a dependency starts is not covered.
+// Each file is transpiled first, so comments and types drop out. Every text that names git as a program or starts a
+// command line with it counts, wherever it stands, so a call of a helper that starts what it is given is found too. A
+// program held in a variable cannot be told apart from any other, which is why the places are counted; one whose name
+// is put together from pieces is not found. What a dependency starts is not covered.
 
 const MAIN = import.meta.dir
 
-// How a file starts git: `helper` is ./git itself, `command` starts what gitCommand returns, `none` starts none.
-type Entry = { git: "helper" | "command" | "none"; starts: number; why: string }
+// How a file starts git: `helper` is ./git itself, `command` starts what gitCommand returns, `inside` starts a program
+// that starts git itself, with an environment from ./git, and `none` starts none.
+type Entry = { git: "helper" | "command" | "inside" | "none"; starts: number; why: string }
 
 const INVENTORY: Record<string, Entry> = {
   "apps.ts": { git: "none", starts: 1, why: "where or which, to find an installed app." },
@@ -22,24 +27,28 @@ const INVENTORY: Record<string, Entry> = {
   "external-agents.ts": {
     git: "none",
     starts: 4,
-    why: "The coding agents' and editors' CLIs by the path found for each, and taskkill.",
+    why: "The coding agents' and editors' CLIs by the path found for each, whose git is their own, and taskkill.",
   },
   "git.ts": { git: "helper", starts: 1, why: "execGit, which every other git goes through." },
-  "github-access.ts": { git: "none", starts: 1, why: "gh auth token, in no project." },
+  "github-access.ts": { git: "inside", starts: 1, why: "gh auth token, in no project." },
   "github-clone.ts": {
     git: "command",
     starts: 2,
     why: "git clone, which reports progress and is stopped with everything it started, and taskkill for that.",
   },
   "github.ts": {
-    git: "none",
+    git: "inside",
     starts: 1,
-    why: "gh, which starts git by name itself, so in a project with gitEnvironment.",
+    why: "gh, which reads the project's remotes and pushes with git; with Vector Local on never gh pr create, whose git status looks inside the repositories in it.",
   },
   "image-convert.ts": { git: "none", starts: 1, why: "The system's image converter." },
   "ipc.ts": { git: "none", starts: 1, why: "The system's opener for a file or an app." },
   "mac-update-installer.ts": { git: "none", starts: 1, why: "The macOS update installer script." },
-  "publish.ts": { git: "none", starts: 1, why: "The project's build and the hosting service's CLI." },
+  "publish.ts": {
+    git: "inside",
+    starts: 1,
+    why: "The project's build, whose git is its own, and the Vercel CLI, which runs git status in the project: with Vector Local on it finds no repository.",
+  },
   "runtime-bootstrap.ts": {
     git: "none",
     starts: 1,
@@ -61,32 +70,73 @@ const INVENTORY: Record<string, Entry> = {
   "wsl/sidecar.ts": { git: "none", starts: 1, why: "The engine inside WSL." },
 }
 
-// `git` as a word of its own in a string that is not the program of a process.
+// Texts that name git as a program would be named, or as a command line starts, and start none: each stands for one place.
 const NAMED: Record<string, readonly string[]> = {
-  // The candidates for git, of which only one outside every repository is taken; and the account in an SSH address.
-  "github-clone.ts": ['agentCandidatePaths("git"', 'url.username !== "git"'],
+  // Commands the person may run in a terminal.
+  "ci-watch.ts": [
+    'command: "git init"',
+    'command: "git remote add origin https://github.com/<owner>/<repo>.git"',
+    'command: "git remote set-url origin https://github.com/<owner>/<repo>.git"',
+    'command: "git switch -c <branch>"',
+  ],
+  "cloud-console.ts": ["Stop tracking it with \\`git rm --cached .env\\`"],
+  "cloud-supabase-keys.ts": ["Stop tracking it with `git rm --cached .env`"],
+  // What the search for a git outside every repository is for, what git says of its version, and the account in an SSH
+  // address.
+  "github-clone.ts": ['outsideAgentPath("git"', "/git version (", 'url.username !== "git"'],
+  "github.ts": Array(2).fill("`git push exited with code"),
+  "gitlab.ts": ["`git push exited with code"],
+  "vault-github.ts": ['"git took too long and was stopped."'],
 }
+// A line of a log that says which git ./git ran.
+const LOGGED = /\brecord\(\s*["'`]git /g
 
 const PROCESS_MODULE =
   /["'`](?:(?:node:)?child_process|(?:@lydell\/)?node-pty|bun-pty|cross-spawn|execa|simple-git)["'`]/
 const BUN = /\bBun\s*\.\s*(?:spawn|spawnSync|\$)(?![\w$])|\bfrom\s*["'`]bun["'`]/
 const BINDING = /\bimport\s*\{([^{}]*)\}\s*from\s*["'`](?:node:)?child_process["'`]\s*;?/g
-const GIT_WORD = /["'`]git(?:\.exe|\.com|\.cmd)?["'`]/g
-const GIT_LINE = /(?:\b(?:exec|execSync|spawn|spawnSync)\s*\(|["'`]-l?i?c["'`]\s*,)\s*["'`]git(?:\.exe)?\s/
+const GIT = "git(?:\\.(?:exe|com|cmd|bat))?"
+const NAMES_GIT = new RegExp(
+  [
+    // As a whole text, or as the first word of one.
+    `["'\`]${GIT}["'\`\\s]`,
+    // By a path.
+    `[\\\\/]${GIT}["'\`\\s]`,
+    // Further on in a command line: after another command, a variable's value or a program that starts the one it names.
+    `(?:(?:[;&|\n]|\\$\\()\\s*|\\w=\\S*\\s+|\\b(?:command|do|else|env|exec|nohup|sudo|then|time|xargs)\\s+)${GIT}\\s+[a-z-]`,
+  ].join("|"),
+)
+const IMPORTED = /\bfrom\s*"[^"]*"|\bimport\(\s*"[^"]*"\s*\)/g
 const TS = new Bun.Transpiler({ loader: "ts" })
 
 /** What is wrong with a file of main's, as sentences for whoever added it. */
 function problems(file: string, source: string, entry: Entry | undefined = INVENTORY[file], named = NAMED[file] ?? []) {
   const code = TS.transformSync(source)
   const starts = countStarts(code)
-  const stray = named.reduce((rest, text) => rest.replace(text, ""), code)
+  const stray = named
+    .reduce((rest, text) => rest.replace(text, ""), code)
+    .replace(LOGGED, "")
+    .replace(IMPORTED, "")
+    .replace(/\\[nrt]/g, " ; ")
   return [
     ...(starts > 0 && !entry ? [`${file} starts a process and is not listed`] : []),
     ...(entry && starts !== entry.starts ? [`${file} starts ${starts} processes, not ${entry.starts}`] : []),
     ...(opaque(code) ? [`${file} reaches a process module other than by importing plain names from it`] : []),
-    ...(stray.match(GIT_WORD) || GIT_LINE.test(stray) ? [`${file} names git itself, not through ./git`] : []),
-    ...(entry?.git === "command" && !/\bgitCommand\s*\(/.test(code) ? [`${file} does not ask gitCommand`] : []),
+    ...(entry?.git !== "helper" && NAMES_GIT.test(stray) ? [`${file} names git itself, not through ./git`] : []),
+    ...(entry?.git === "command" && !startsCommand(code) ? [`${file} does not start what gitCommand returned`] : []),
+    ...(entry?.git === "inside" && !/\b(?:gitEnvironment|outsideEnvironment)\(/.test(code)
+      ? [`${file} does not take the environment of a program that starts git from ./git`]
+      : []),
   ]
+}
+
+// Whether every answer of gitCommand's is started with its own arguments and environment.
+function startsCommand(code: string) {
+  const asked = [...code.matchAll(/(?:\bconst (\w+) = )?\bgitCommand\(/g)].map((match) => match[1])
+  return (
+    asked.length > 0 &&
+    asked.every((name) => new RegExp(`\\bspawn\\([\\w.]+, ${name}\\.args, \\{[^{}]*\\benv: ${name}\\.env\\b`).test(code))
+  )
 }
 
 // Every use of a name bound from child_process, called or handed on, and a terminal's or Bun's own spawn.
@@ -127,6 +177,12 @@ describe("git starts in desktop main", () => {
     expect([...Object.keys(INVENTORY), ...Object.keys(NAMED)].filter((file) => !sources.includes(file))).toEqual([])
   })
 
+  test.each(Object.entries(NAMED))("%s still has each text listed for it", async (file, named) => {
+    const code = TS.transformSync(await Bun.file(join(MAIN, file)).text())
+    const places = (text: string) => code.split(text).length - 1
+    expect(named.filter((text) => places(text) !== named.filter((other) => other === text).length)).toEqual([])
+  })
+
   test.each([
     ["by name", `import { execFile } from "node:child_process"\nexecFile("git", ["status"], () => {})`],
     [
@@ -139,6 +195,15 @@ describe("git starts in desktop main", () => {
     ["on Windows", `import { spawnSync } from "node:child_process"\nspawnSync("git.exe", [])`],
     ["through Bun", `Bun.spawn(["git", "status"])`],
     ["through a list", `const command = ["git", "status"]\nrun(command)`],
+    ["by its path", `import { runCli } from "./external-agents"\nrunCli("/usr/bin/git", ["status"], 1000)`],
+    ["by its path on Windows", String.raw`runCli("C:\\Program Files\\Git\\cmd\\git.exe", ["status"], 1000)`],
+    ["in a folder found before", "runCli(`${folder}/git`, ['status'], 1000)"],
+    ["in a line handed to a helper", `runBuild("git status --porcelain", directory)`],
+    ["in a line held for a helper", `runProcess({ command: "git diff --check", cwd: directory, shell: true })`],
+    ["after another command", `runBuild("cd app && git status", directory)`],
+    ["after a variable's value", `runBuild("LC_ALL=C git status", directory)`],
+    ["on a later line", "runBuild(`set -e\n  git status`, directory)"],
+    ["in a shell of Bun's", "Bun.$`git status`"],
   ])("a git started %s is found, in a new file and in a listed one", (_, source) => {
     expect(problems("new.ts", source)).toContain("new.ts names git itself, not through ./git")
     expect(problems("github-clone.ts", source)).toContain("github-clone.ts names git itself, not through ./git")
@@ -164,10 +229,36 @@ describe("git starts in desktop main", () => {
     )
   })
 
+  test("a git started with other arguments or another environment than gitCommand gave is found", () => {
+    const file = "vault-github.ts"
+    const start = (args: string, env: string) =>
+      problems(
+        file,
+        `import { spawn } from "node:child_process"
+const command = gitCommand(args, cwd, env)
+spawn(command.file, ${args}, { cwd, env: ${env}, windowsHide: true })`,
+        INVENTORY[file],
+        [],
+      )
+    const found = [`${file} does not start what gitCommand returned`]
+    expect(start("command.args", "command.env")).toEqual([])
+    expect(start("[...args]", "command.env")).toEqual(found)
+    expect(start("command.args", "env")).toEqual(found)
+  })
+
+  test("a program that starts git itself with an environment of its own is found", () => {
+    const source = `import { execFile } from "node:child_process"\nexecFile(gh, args, { env: ENV }, done)`
+    expect(problems("github-access.ts", source.replace("ENV", "outsideEnvironment(project, env)"))).toEqual([])
+    expect(problems("github-access.ts", source.replace("ENV", "agentEnvironment()"))).toEqual([
+      "github-access.ts does not take the environment of a program that starts git from ./git",
+    ])
+  })
+
   test("types, comments and words about git are not starts", () => {
     const source = `import type { ChildProcess } from "node:child_process"
 // execFile("git", ["status"]) is what this file must not do.
-export const message = "git took too long and was stopped."
+export const message = "The git remote is not the allowed one."
+export const label = "GitHub's git"
 export const run = (git: Deps["git"], child: ChildProcess) => git(child)`
     expect(problems("new.ts", source)).toEqual([])
   })
