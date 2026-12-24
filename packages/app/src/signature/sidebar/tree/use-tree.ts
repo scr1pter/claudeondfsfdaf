@@ -28,6 +28,7 @@ import type { CloudHost } from "../../data/cloud-host"
 import { projectFolders, useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
+import { pinNames } from "../../frame/pinned-store"
 import { sent } from "../../frame/sent"
 import { useShellPinned, useShellTree } from "../../frame/stores"
 import { createHold } from "./hold"
@@ -678,10 +679,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     window.removeEventListener("pointerdown", move, true)
     window.removeEventListener("wheel", pointed.scroll, true)
   })
-  // The names this server's pins are kept under (model.ts, pinnedSessions): its key, the segment a server route
-  // carries for it, and "local" for a session opened by its folder's route.
-  const pinServers = () => [server.key, base64Encode(server.key), "local"]
-  const pinnedIDs = createMemo(() => pinnedSessions(pinned.keys(), pinServers()))
+  const pinnedIDs = createMemo(() => pinnedSessions(pinned.keys(), pinNames(server.key, true)))
   // The app holds each repository's recent sessions only; a pinned one from before that is read on its own. The
   // server's session store keeps it, so what happens to it later reaches its row; a reconnect reads it again.
   const pinnedOlder = createMemo(
@@ -829,9 +827,6 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       const session = read[id]
       if (session && !serverSync().session.get(id)) serverSync().session.remember(copySession(unwrap(session)))
     },
-    isPinned: (id: string) => pinnedIDs().includes(id),
-    /** Takes the pin away under every name the server has, so the row leaves Pinned whichever route pinned it. */
-    unpin: (id: string) => pinServers().forEach((name) => pinned.unpin(name, id)),
     isUnread: (id: string) => marks().unseenCount(id) > 0 || state.unread.includes(id),
     markUnread: (id: string) => setState("unread", (list) => (list.includes(id) ? list : [...list, id])),
     markRead: (id: string) => {

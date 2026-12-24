@@ -54,7 +54,7 @@ export function ChangesPane(props: {
   const settled = () => props.record.mergeState === "none" && !running()
   const label = (key: string, armed: string, rest: string) =>
     props.host.armed(`${key}-${props.record.id}`) ? armed : rest
-  const confirm = (key: string, run: () => void) => props.host.confirm(`${key}-${props.record.id}`, run)
+  const confirm = (key: string, run: () => void) => props.host.confirm(`${key}-${props.record.id}`, run, props.record)
 
   // The review has no anchors of its own: each file is a section that names its path.
   createEffect(() => {

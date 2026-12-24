@@ -1,7 +1,7 @@
 // The sidebar's list of sessions on a server that keeps its own (audit 1: 4, 33, 34, 35, 42 and 47): it comes from
 // every folder of a repository, reaches every session the server has, follows what happens to them elsewhere, and
 // says so when a read fails.
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, minutes, projects, type Scenario } from "../tools/signature-scenarios/base"
 import treeScenario from "../tools/signature-scenarios/sidebar"
@@ -435,6 +435,58 @@ test("Pinned leaves out an archived session and follows one that changes elsewhe
   server.archive("ses_x_pin")
   await expect.poll(() => pinned(page)).toEqual([])
 })
+
+for (const name of ["the folder's route", "the server's route"] as const)
+  test(`Pin in the header of a session opened by ${name}, and in its row, are one pin`, async ({ page }) => {
+    const server = serve([session("ses_x_pin", "Release checklist", 90), session("ses_x_other", "Hover cards", 95)], {
+      storage: { "vector.global.dat:shell.pinned": JSON.stringify({ keys: [] }) },
+    })
+    const byServer = `/server/${base64Encode("http://127.0.0.1:4096")}/session/`
+    const byFolder = `/${base64Encode(codium.directory)}/session/`
+    const [here, there] = name === "the folder's route" ? [byFolder, byServer] : [byServer, byFolder]
+    await open(page, server, `${here}ses_x_pin`)
+    await expect(row(page, "ses_x_pin")).toBeVisible()
+    const header = page.getByRole("button", { name: "More options", exact: true })
+    const dots = row(page, "ses_x_pin").locator('[data-vxs-part="tree-actions"] button').last()
+    const says = async (trigger: Locator, item: "Pin" | "Unpin") => {
+      // A row draws its buttons once it has the focus.
+      if (trigger === dots) await row(page, "ses_x_pin").locator('[data-component="vxs-tree-row"]').focus()
+      await trigger.focus()
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("menuitem", { name: item, exact: true })).toBeVisible()
+      await expect(page.getByRole("menuitem", { name: item === "Pin" ? "Unpin" : "Pin", exact: true })).toHaveCount(0)
+    }
+    const choose = async (trigger: Locator, item: "Pin" | "Unpin") => {
+      await says(trigger, item)
+      await page.getByRole("menuitem", { name: item, exact: true }).focus()
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("menu")).toHaveCount(0)
+    }
+
+    // By keyboard, in the header: the row says so too.
+    await choose(header, "Pin")
+    await expect.poll(() => pinned(page)).toEqual(["Release checklist, Done"])
+    await expect(header).toBeFocused()
+    await says(dots, "Unpin")
+    await page.keyboard.press("Escape")
+
+    // The other kind of route shows the same pin and takes it away.
+    await page.evaluate((path) => {
+      history.pushState(null, "", path)
+      dispatchEvent(new PopStateEvent("popstate"))
+    }, `${there}ses_x_pin`)
+    await expect(row(page, "ses_x_pin").locator('[aria-current="page"]')).toBeVisible()
+    await expect.poll(() => pinned(page)).toEqual(["Release checklist, Done"])
+    await choose(header, "Unpin")
+    await expect.poll(() => pinned(page)).toEqual([])
+
+    // By keyboard in the row, then by mouse in the header.
+    await choose(dots, "Pin")
+    await expect.poll(() => pinned(page)).toEqual(["Release checklist, Done"])
+    await header.click()
+    await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
+    await expect.poll(() => pinned(page)).toEqual([])
+  })
 
 test("a pinned session that is gone is not asked for again with every change", async ({ page }) => {
   const server = serve([session("ses_x_new", "Port the hover cards", 30)], {
