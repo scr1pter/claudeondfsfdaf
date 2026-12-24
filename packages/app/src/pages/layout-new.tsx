@@ -1633,6 +1633,14 @@ export default function NewLayout(props: ParentProps) {
   const reviewFolder = () => {
     if (!signature()) return windowTask().sourcePath
     if (otherServer()) return ""
+    // With nothing open: the newest repository of the server in use. The one the window itself remembers can be another
+    // server's.
+    if (!taskOpen())
+      return (
+        [recentProjectPath(), presentLastRepository()].find(
+          (path): path is string => isUsableProjectPath(path) && !isInternalProjectPath(path),
+        ) ?? ""
+      )
     const away = !!localTask() || (!!coveredWorkspace() && agentEngine().key !== server.key)
     const directory = away ? undefined : taskDirectory()
     if (isUsableProjectPath(directory) && !isInternalProjectPath(directory)) return directory

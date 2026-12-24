@@ -405,10 +405,28 @@ test("over a task in a worktree the screen shows the worktree's changes, and a r
   expect(asked()).toEqual([worktree])
 })
 
+const box = "https://build-box.test"
+/** A second server that has nothing to say, and is never reached. */
+const buildBox = (page: Page) =>
+  page.route(`${box}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+    if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+    const answers: Record<string, unknown> = {
+      "/global/health": { healthy: true, version: "2.0.0" },
+      "/provider": { all: [], connected: [], default: {} },
+      "/path": { directory: "/srv/packaging", worktree: "/srv/packaging", home: "/srv", state: "", config: "" },
+    }
+    return route.fulfill({ json: answers[path] ?? (/(config|status|auth|mcp)$/.test(path) ? {} : []), headers })
+  })
+const withBuildBox = (setup: { storage?: Record<string, string> }) => {
+  const saved = JSON.parse(setup.storage!["vector.global.dat:server"]!) as object
+  setup.storage!["vector.global.dat:server"] = JSON.stringify({ ...saved, list: [box] })
+}
+
 test("over a draft for another server it names no repository of this computer, and asks it nothing", async ({
   page,
 }) => {
-  const box = "https://build-box.test"
   const asked = folders(page)
   await open(page, { noRuns: true }, undefined, {
     path: "/new-session?draftId=away",
@@ -417,25 +435,31 @@ test("over a draft for another server it names no repository of this computer, a
         { type: "draft", draftID: "away", server: box, directory: "/srv/packaging" },
       ]),
     },
-    change: (setup) => {
-      const saved = JSON.parse(setup.storage!["vector.global.dat:server"]!) as object
-      setup.storage!["vector.global.dat:server"] = JSON.stringify({ ...saved, list: [box] })
-    },
-    before: () =>
-      page.route(`${box}/**`, (route) => {
-        const path = new URL(route.request().url()).pathname
-        const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
-        if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
-        const answers: Record<string, unknown> = {
-          "/global/health": { healthy: true, version: "2.0.0" },
-          "/provider": { all: [], connected: [], default: {} },
-          "/path": { directory: "/srv/packaging", worktree: "/srv/packaging", home: "/srv", state: "", config: "" },
-        }
-        return route.fulfill({ json: answers[path] ?? (/(config|status|auth|mcp)$/.test(path) ? {} : []), headers })
-      }),
+    change: withBuildBox,
+    before: () => buildBox(page),
   })
   await expect(card(page).getByText("Open a repository to review its changes")).toBeVisible()
   await expect(card(page).getByRole("button", { name: "Review my changes" })).toBeDisabled()
   await expect(screen(page).getByText(/^(vector|packaging) · /)).toHaveCount(0)
+  expect(asked()).toEqual([])
+})
+
+test("on another server with no repository, and nothing open, it does not take this computer's last one", async ({
+  page,
+}) => {
+  const asked = folders(page)
+  await open(page, { noRuns: true }, undefined, {
+    // Started on a page, as after a reload: no task and no draft is under it.
+    path: "/place/artifacts",
+    storage: {
+      "vector.settings.dat:defaultServerUrl": box,
+      "vector.last-active-project-path.v1": projects[0]!.directory,
+    },
+    change: withBuildBox,
+    before: () => buildBox(page),
+  })
+  await expect(card(page).getByText("Open a repository to review its changes")).toBeVisible()
+  await expect(card(page).getByRole("button", { name: "Review my changes" })).toBeDisabled()
+  await expect(screen(page).getByText(/^vector · /)).toHaveCount(0)
   expect(asked()).toEqual([])
 })
