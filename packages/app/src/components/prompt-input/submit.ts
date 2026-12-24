@@ -912,6 +912,9 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 // The last question before the words leave, by session, until it has its answer.
 const lastAsked = new Map<string, Promise<boolean>>()
 
+// How often Stop was pressed in each session, which takes back a message that still waits for that answer.
+const stops = new Map<string, number>()
+
 // The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
 const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
 /** Whether what this box holds, or what is typed into it now, goes to the terminal. */
@@ -944,7 +947,7 @@ export type NewSessionWorktreeMade = (
 
 type PromptSubmitInput = {
   prompt: ReturnType<typeof usePrompt>
-  info: Accessor<{ id: string } | undefined>
+  info: Accessor<{ id: string; revert?: { messageID: string } } | undefined>
   imageAttachments: Accessor<ImageAttachmentPart[]>
   commentCount: Accessor<number>
   autoAccept: Accessor<boolean>
@@ -1204,6 +1207,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     stopWaiting((own) => own.here())
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
+    stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
     // Read before anything is awaited: another session can be open by the time a plan has closed.
     const target = stopTarget(sessionID)
     const todos = serverSync().session
@@ -2065,6 +2069,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
+    // What follows can take seconds. Stop takes the message back meanwhile, and so does an undo, which it would make final.
+    const rolled = () => (isNewSession ? undefined : input.info()?.revert?.messageID)
+    const before = { stops: stops.get(session.id), rolled: rolled() }
+    const takenBack = () => stops.get(session.id) !== before.stops || (!!rolled() && rolled() !== before.rolled)
     // Queued or sent, now or later: from here on the engine asks as the mode on the box says. A plan's button and a typed
     // message can both be here: the engine is told for one after the other, and they go out in that order.
     const taken = await permission.settle(session.id, sessionDirectory, client)
@@ -2097,8 +2105,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })
     lastAsked.set(session.id, answer)
+    const goes = async () => {
+      if (!(await answer) || astray()) return false
+      if (!takenBack()) return true
+      dropped()
+      return false
+    }
     // The words are still in their box, and those of a first message go on to the session that was made for it.
-    if (!(await answer) || astray()) {
+    if (!(await goes())) {
       restorePastes(target, "", marks)
       follow(mode === "shell")
       return
