@@ -426,17 +426,20 @@ test("an Enter works at once after a dialog that Escape closed, also when Enter 
   await pick(page, "Share publicly…")
   // Until its menu has faded out, the focus passes through the button once more.
   await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
-  // What takes the focus gets an Enter in the same moment.
+  // What takes the focus gets two in the same moment: one on a button, one on a row of its menu.
   await trigger(page).evaluate((button) => {
-    button.setAttribute("data-next", "dropped")
-    button.addEventListener("keydown", () => button.setAttribute("data-next", "through"))
-    button.addEventListener("focus", () =>
-      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+    button.setAttribute("data-next", "0")
+    button.addEventListener("keydown", () =>
+      button.setAttribute("data-next", String(Number(button.getAttribute("data-next")) + 1)),
     )
+    button.addEventListener("focus", () => {
+      for (const _ of [1, 2])
+        button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+    })
   })
   await dialog(page, "share").getByRole("radio", { name: "Whole session" }).press("Enter")
   await page.keyboard.press("Escape")
-  await expect(trigger(page)).toHaveAttribute("data-next", "through")
+  await expect(trigger(page)).toHaveAttribute("data-next", "2")
 })
 
 test("share: the menu leaves out what an undo took back and says where older messages are", async ({ page }) => {

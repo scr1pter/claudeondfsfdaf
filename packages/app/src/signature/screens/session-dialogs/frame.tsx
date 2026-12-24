@@ -19,7 +19,8 @@ const OPENER = '[data-vxs-part="session-menu-trigger"]'
  * the one pressed; in a text area it writes lines. And the panel is on the page until it has faded out: a second press
  * does nothing then. It still lands on the panel, so it does not reach the chat behind it. A second Enter right after
  * the one that closed the dialog goes where the focus went, and the message box would send what is in it: until a
- * moment after the panel is gone it does nothing. After any other press Enter works at once.
+ * moment after the panel is gone it does nothing. After any other press Enter works at once, and as often as it is
+ * pressed: Escape, then Enter on a button and Enter on a row of its menu.
  */
 function answerOnce(panel: HTMLElement, isOpen: () => boolean) {
   const drop = (event: Event) => {
@@ -41,7 +42,7 @@ function answerOnce(panel: HTMLElement, isOpen: () => boolean) {
   const press = (event: Event) => {
     const enter = event instanceof KeyboardEvent && event.key === "Enter"
     if (enter && entered && !isOpen()) return drop(event)
-    entered = enter
+    entered = enter && isOpen()
   }
   for (const name of ["keydown", "pointerdown"]) window.addEventListener(name, press, true)
   onCleanup(() =>
