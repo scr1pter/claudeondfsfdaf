@@ -14,8 +14,13 @@ function validSessionParent(value?: string) {
   return value?.startsWith("ses") ? value : undefined
 }
 
+/** The conversation a workspace's agent works for. A coordinated run's agent names the run before it. */
+export function parallelSessionParent(input: { parentSessionId?: string; engineParentSessionId?: string }) {
+  return validSessionParent(input.engineParentSessionId) ?? validSessionParent(input.parentSessionId)
+}
+
 export function parallelSessionCreateRequest(input: ParallelSessionScopeInput) {
-  const parentID = validSessionParent(input.engineParentSessionId) ?? validSessionParent(input.parentSessionId)
+  const parentID = parallelSessionParent(input)
   const query = new URLSearchParams({ directory: input.isolatedPath })
   return {
     path: `/session?${query.toString()}`,
