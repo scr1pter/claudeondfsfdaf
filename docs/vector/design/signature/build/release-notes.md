@@ -19,6 +19,9 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A right click or the menu key opens the menu of a session, a repository or a server in the sidebar.
 - In Vectorscope, "Ask the agent" shows the message before it goes to your task.
 - Notifications can be cleared and marked unread.
+- New session has one name and one shortcut, Ctrl+N or Cmd+N, in the search box, in Settings and in the menu.
+- Repositories in the sidebar can be dragged, or moved with Ctrl or Cmd, Shift and the arrow keys, while they are sorted by hand.
+- "Ask the agent" on a finding in a chat puts it into the message box, and you send it.
 
 ## Works differently
 
@@ -64,6 +67,15 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - UI scaling is one value for the whole app and holds after a restart.
 - Getting started no longer opens by itself; the "Get set up" card leads to it on the first start.
 - The first press opens a two-step button, a held key or a double click never confirms it. (both)
+- Quit, Restart and a downloaded update ask first while an agent works, also one in Vector's terminal. (both)
+- A push stops, and says why, when Git could not stage or commit, and asks for a branch while the repository is on none. (both)
+- A corrected commit message is the one that is committed, and Cancel while it is checked commits nothing. (both)
+- Undo during a running turn holds the queue until you press Resume, and words you had not sent stay. (both)
+- A message that still waits for the last check of zero data retention stays in its box after Stop or an undo. (both)
+- Making room for new sessions never drops words you had not sent. (both)
+- A shared link to one message opens at that message, and a fork opens on its chat's server. (both)
+- Escape stops an inline edit and keeps its words. (both)
+- In Manual, a program that the repository names as its shell never runs what you allow. (both)
 
 ## Faster or repaired
 
@@ -76,6 +88,11 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The number on Changes counts what is left after an undo or a restore. (both)
 - A terminal command that was typed but not sent stays a terminal command, also after a restart. (both)
 - Erased memory leaves the disk too. (both)
+- Code in an answer stands at once; its colours follow. (both)
+- Opening a menu, hiding the sidebar and opening Settings are faster on a full screen.
+- Enter sends a message that ends in an address, a version or a path. (both)
+- Changes that could not be read are never called clean, and can be read again.
+- GitLab's sign-in drops an old code at once. (both)
 
 ## Limits to name
 

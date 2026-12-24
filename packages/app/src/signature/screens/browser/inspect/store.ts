@@ -7,6 +7,8 @@ export type Tool = "console" | "network" | "server"
 type Settings = {
   device: DeviceId
   rotated: boolean
+  /** The page is told that the person likes light. */
+  light: boolean
   open: boolean
   tool: Tool
   /** By the page's tab. */
@@ -18,6 +20,7 @@ type Settings = {
 const START: Settings = {
   device: "phone",
   rotated: false,
+  light: false,
   open: true,
   tool: "console",
   cleared: { console: {}, network: {} },

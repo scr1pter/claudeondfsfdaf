@@ -84,7 +84,7 @@ class FakeDebugger extends Emitter {
   }
   async sendCommand(method: string, params?: unknown) {
     // As measured in Electron: asked before a tab's first page, this is never answered and does nothing.
-    if (method.startsWith("Emulation.setDevice") && !this.hasPage()) return new Promise<never>(() => undefined)
+    if (/^Emulation\.set(Device|EmulatedMedia)/.test(method) && !this.hasPage()) return new Promise<never>(() => undefined)
     this.sent.push({ method, ...(params === undefined ? {} : { params }) })
     return {}
   }
@@ -1677,6 +1677,36 @@ describe("the request log", () => {
     await run({ contextId: "ses_long", command: "closeBrowser" })
   })
 
+  test("a page that logs without end costs the app little, and Inspect gets its newest lines first", async () => {
+    await run({ contextId: "ses_loop", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const slow = "a.".repeat(20_000)
+    const say = (level: string, message: string) =>
+      page.emit("console-message", { level, message, sourceId: "", lineNumber: 1 })
+    const spent = (work: () => void) => {
+      const started = performance.now()
+      work()
+      return performance.now() - started
+    }
+    say("info", "first token=leaked")
+    expect(spent(() => Array.from({ length: 198 }, (_, index) => say("info", `${index} ${slow}`)))).toBeLessThan(500)
+    expect(spent(() => Array.from({ length: 120 }, (_, index) => say("error", `${index} ${slow}`)))).toBeLessThan(500)
+    Array.from({ length: 198 }, (_, index) => say("info", `${index} ${slow}`))
+    say("info", "last token=leaked")
+    const read = () => agent.readBrowserAgentLogs("ses_loop").console
+    const first = { rows: [] as ReturnType<typeof read> }
+    expect(spent(() => (first.rows = read()))).toBeLessThan(500)
+    expect(first.rows).toHaveLength(200)
+    expect(first.rows.at(-1)!.message).toBe("last token=[REDACTED]")
+    expect(first.rows[0]!.message).toBe("…")
+    // Each read goes on where the one before it stopped, and a line keeps its id.
+    const all = Array.from({ length: 200 }, read).at(-1)!
+    expect(all.map((entry) => entry.id)).toEqual(first.rows.map((entry) => entry.id))
+    expect(all.filter((entry) => entry.message === "…")).toEqual([])
+    expect(JSON.stringify(all)).not.toContain("leaked")
+    await run({ contextId: "ses_loop", command: "closeBrowser" })
+  })
+
   test("the agent gets the requests of the page it is on, not of a site the tab was on before", async () => {
     const contextId = "ses_before"
     await run({ contextId, command: "openUrl", url: "https://mail.example.com/", allowExternal: true })
@@ -1822,6 +1852,40 @@ describe("the device Inspect shows the page as", () => {
     await measure({})
     expect([asked(latest().webContents), latest().radius]).toEqual([[on, "off"], 0])
     await run({ contextId: "ses_device", command: "closeBrowser" })
+  })
+
+  test("the page answers light only while it is in the frame and asked to", async () => {
+    const light = { ...device, light: true }
+    const told = (contents: FakeContents) =>
+      contents.debugger.sent.flatMap((item) => (item.method === "Emulation.setEmulatedMedia" ? [item.params] : []))
+    const on = { features: [{ name: "prefers-color-scheme", value: "light" }] }
+    const off = { features: [] }
+    await run({ contextId: "ses_light", command: "openUrl", url: "http://localhost:3000/" })
+    const first = latest().webContents
+    const measure = await show("ses_light")
+    await measure({ device })
+    expect(told(first)).toEqual([])
+    await measure({ device: light })
+    await measure({ device: light })
+    expect(told(first)).toEqual([on])
+    await measure({ device })
+    expect(told(first)).toEqual([on, off])
+    await measure({ device: light })
+    // Something else took the debugger, which ends it: it is asked for again.
+    first.debugger.emit("detach", {}, "canceled_by_user")
+    await measure({ device: light })
+    expect(told(first)).toEqual([on, off, on, on])
+    // Another tab in front has it from its first page on, and the one behind no longer.
+    await run({ contextId: "ses_light", command: "openTab", url: "http://localhost:3000/two" })
+    const second = latest().webContents
+    expect([told(first).at(-1), told(second)]).toEqual([off, [on]])
+    // Inspect is off, or the panel is closed.
+    await measure({})
+    expect(told(second)).toEqual([on, off])
+    await measure({ device: light })
+    await run({ contextId: "ses_light", command: "detach" })
+    expect(told(second).at(-1)).toEqual(off)
+    await run({ contextId: "ses_light", command: "closeBrowser" })
   })
 
   test("closing the panel puts the page back", async () => {
@@ -2496,9 +2560,7 @@ describe("navigation rules", () => {
     page.gives.set(file, "nothing")
     const errors = async () => (await run({ contextId, command: "readLogs" })).networkErrors
     const downloads = () =>
-      partitions
-        .get("persist:vector-browser")!
-        .emit("will-download", preventable({}), { getURL: () => file }, page)
+      partitions.get("persist:vector-browser")!.emit("will-download", preventable({}), { getURL: () => file }, page)
     await run({ contextId, command: "openUrl", url: file, allowExternal: true }, event)
     downloads()
     const site = "https://bank.example.com"
