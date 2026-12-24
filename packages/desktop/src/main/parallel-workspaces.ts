@@ -3960,7 +3960,9 @@ async function everyFile(root: string, folder: string): Promise<string[]> {
 async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: string) {
   if (inRepositoryItself(record) || !(await stat(record.isolatedPath).catch(() => undefined)))
     return { note: "", cleared: true }
-  const found = await leftBehind(record).catch(() => undefined)
+  // With what each file is now, also once the record says merged.
+  const look = () => leftBehind({ ...record, mergeState: "none" }).catch(() => undefined)
+  const found = await look()
   if (!found)
     return {
       note: `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`,
@@ -3979,17 +3981,26 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     if (copied) room.left -= size
     ;(copied ? kept : lost).push(file)
   }
+  // Copying can take seconds. What was made or edited there meanwhile is in no copy, so the folder stays.
+  const late = !lost.length && (await look())?.seen !== found.seen
+  const removal =
+    record.swarmRole === "coordinator"
+      ? "Delete that folder yourself when you no longer need them"
+      : "Removing this agent from the list deletes it"
   const note = [
     kept.length
       ? `Not merged, because git ignores them or they were not in the review: ${names(kept)}. They are kept in ${join(dirname(checkpointPath), "left-behind")}.`
       : "",
     lost.length
-      ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. ${record.swarmRole === "coordinator" ? "Delete that folder yourself when you no longer need them" : "Removing this agent from the list deletes it"}.`
+      ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. ${removal}.`
+      : "",
+    late
+      ? `Files were made or edited in the agent's folder during the merge, so it was not deleted: ${record.isolatedPath}. ${removal}.`
       : "",
   ]
     .filter(Boolean)
     .join(" ")
-  return { note, cleared: !lost.length }
+  return { note, cleared: !lost.length && !late }
 }
 
 async function builtFiles(root: string, folder = root): Promise<string[]> {
@@ -4577,19 +4588,20 @@ async function mergeWorkSelection(
       : Object.keys(record.baselineHashes ?? {}),
   )
   // The folder goes next, and an agent that was sent on in its own chat since the merge still works in it.
-  const idle = await requireIdle(remaining).then(
-    () => true,
-    () => false,
-  )
+  const idle = () =>
+    requireIdle(remaining).then(
+      () => true,
+      () => false,
+    )
   const open = (work: ParallelWorkspaceRecord) =>
     work.changedFiles.some((file) => reviewed.has(file) || known.has(file))
-  const finished = idle && !open(remaining)
+  const finished = (await idle()) && !open(remaining)
   const kept = finished
     ? await keepLeftBehind({ ...remaining, changedFiles: [] }, checkpointPath)
     : { note: "", cleared: false }
   const leftBehind = kept.note
-  // Copying can take seconds, and work that arrived during it would go with the folder.
-  const complete = finished && !open(await refreshParallelWorkspace(id))
+  // Copying can take seconds, and work that arrived or began during it would go with the folder.
+  const complete = finished && (await idle()) && !open(await refreshParallelWorkspace(id))
   if (complete) closeGroup(sharing(record), record.name, checkpointPath)
   if (complete && kept.cleared) await cleanupIsolation(remaining)
   const updated = updateRecord(id, (current) => ({
