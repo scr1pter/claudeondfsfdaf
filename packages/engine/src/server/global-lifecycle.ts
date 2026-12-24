@@ -5,7 +5,9 @@ import type { InstanceContext } from "@/project/instance-context"
 import { InstanceStore } from "@/project/instance-store"
 import { SessionStatus } from "@/session/status"
 import { Clock, Effect, Option, RcMap } from "effect"
+import { Location } from "@vectordevai/core/location"
 import { PtyHold } from "@vectordevai/core/pty/hold"
+import { AbsolutePath } from "@vectordevai/core/schema"
 import { LocationServiceMap } from "@vectordevai/core/location-service-map"
 import { Event } from "./event"
 
@@ -24,7 +26,7 @@ export const disposeAllInstancesAndEmitGlobalDisposed = Effect.fn("Server.dispos
     const store = yield* InstanceStore.Service
     yield* Effect.gen(function* () {
       // A running terminal (a dev server) outlives the reload, so it must stay listed and stoppable after it.
-      PtyHold.carryAll()
+      PtyHold.carry()
       const locations = yield* Effect.serviceOption(LocationServiceMap.Service)
       if (Option.isSome(locations)) {
         const keys = yield* RcMap.keys(locations.value.rcMap)
@@ -50,10 +52,15 @@ const disposeIdleInstances = Effect.fnUntraced(function* (store: InstanceStore.I
 
 // The same wait for one instance, for a reload that only brings new settings to its folder, such as approving its trust.
 export const disposeWhenIdle = Effect.fnUntraced(function* (store: InstanceStore.Interface, ctx: InstanceContext) {
+  keepTerminals(ctx.directory)
   const busy = yield* busyCheck
   if (!busy || !(yield* busy(ctx))) return yield* store.dispose(ctx)
   yield* deferDispose(store, ctx, busy)
 })
+
+/** Before a folder reloads: its running terminals stay listed and stoppable afterwards. */
+export const keepTerminals = (directory: string) =>
+  PtyHold.carry(Location.Ref.make({ directory: AbsolutePath.make(directory) }))
 
 /** Whether disposeWhenIdle would wait for work running in the folder instead of disposing it now. */
 export const working = (ctx: InstanceContext) =>
@@ -101,6 +108,8 @@ function deferDispose(
     Effect.andThen(Effect.suspend(() => idle)),
     // Disposing by directory reloads whatever instance is there by then, which publishes server.instance.disposed so
     // clients refetch it.
+    // Also the terminals started while the reload waited.
+    Effect.andThen(Effect.sync(() => keepTerminals(ctx.directory))),
     Effect.andThen(store.disposeDirectory(ctx.directory)),
     Effect.ensuring(Effect.sync(() => deferred.delete(ctx.directory))),
     Effect.ignore,

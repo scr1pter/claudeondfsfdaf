@@ -50,7 +50,7 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>, id?: PtyID) {
       const ref = Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })
       // A terminal that outlived a reload is run by the folder's earlier service.
-      const earlier = PtyHold.carried(ref).find((entry) => entry.id === id)?.pty
+      const earlier = PtyHold.carried(locations, ref).find((entry) => entry.id === id)?.pty
       return yield* (earlier ? Effect.provideService(effect, Pty.Service, earlier) : effect).pipe(
         Effect.provide(locations.get(ref)),
       )
@@ -63,10 +63,12 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
     const list = Effect.fn("PtyHttpApi.list")(function* () {
       const sessions = yield* pty(Pty.Service.use((service) => service.list()))
       const ref = Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })
-      const earlier = yield* Effect.forEach(PtyHold.carried(ref), (entry) =>
+      const earlier = yield* Effect.forEach(PtyHold.carried(locations, ref), (entry) =>
         entry.pty.get(entry.id).pipe(Effect.option),
       )
-      return [...earlier.flatMap(Option.toArray), ...sessions].filter(visible)
+      const kept = earlier.flatMap(Option.toArray)
+      // While a reload still waits, the folder's service lists a carried terminal itself.
+      return [...kept, ...sessions.filter((item) => !kept.some((other) => other.id === item.id))].filter(visible)
     })
 
     const create = Effect.fn("PtyHttpApi.create")(function* (ctx: { payload: typeof Pty.CreateInput.Type }) {
@@ -186,7 +188,7 @@ export const ptyConnectHandlers = HttpApiBuilder.group(PtyConnectApi, "pty-conne
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>, id?: PtyID) {
       const ref = Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })
       // A terminal that outlived a reload is run by the folder's earlier service.
-      const earlier = PtyHold.carried(ref).find((entry) => entry.id === id)?.pty
+      const earlier = PtyHold.carried(locations, ref).find((entry) => entry.id === id)?.pty
       return yield* (earlier ? Effect.provideService(effect, Pty.Service, earlier) : effect).pipe(
         Effect.provide(locations.get(ref)),
       )

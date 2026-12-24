@@ -128,19 +128,21 @@ export function createDevServers(input: {
               setBeginningServer(id, undefined)
               void terminal.close(tab).then(check)
             }
+            const failed = () =>
+              showVxsToast({
+                title: language.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
+                variant: "pill",
+                duration: 4000,
+              })
             // Forgotten only once it is closed: a Stop that failed keeps its button.
             void sdk()
-              .client.pty.remove({ ptyID: tab }, { throwOnError: true })
-              .then(forget)
-              .catch(() => {
-                // Nothing answers any more, so there is nothing left to stop.
-                if (!state.up[id]) return forget()
-                showVxsToast({
-                  title: language.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
-                  variant: "pill",
-                  duration: 4000,
-                })
+              .client.pty.remove({ ptyID: tab }, { throwOnError: false })
+              .then((result) => {
+                // Gone already (the engine restarted, say) is as good as closed.
+                if (result.response?.ok || result.response?.status === 404) return forget()
+                failed()
               })
+              .catch(() => failed())
           },
           open: () => input.open(`http://${address(server)}`),
         }

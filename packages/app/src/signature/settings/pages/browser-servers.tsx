@@ -80,23 +80,23 @@ export function LocalServers() {
       setBeginningServer(started.key, undefined)
     }
     if (!started) return gone()
+    const failed = () =>
+      showVxsToast({
+        title: ctx.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
+        variant: "pill",
+        duration: 4000,
+      })
     // Forgotten only once it is closed: a Stop that failed (another engine server is selected) keeps its button.
     void sdk()
       .ensureDirSdkContext(started.directory)
-      .client.pty.remove({ ptyID: started.terminal }, { throwOnError: true })
-      .then(() => {
+      .client.pty.remove({ ptyID: started.terminal }, { throwOnError: false })
+      .then((result) => {
+        // Gone already (the engine restarted, say) is as good as closed.
+        if (!result.response?.ok && result.response?.status !== 404) return failed()
         gone()
         check()
       })
-      .catch(() => {
-        // Nothing answers any more, so there is nothing left to stop (the engine restarted, say).
-        if (!state.up[id]) return gone()
-        showVxsToast({
-          title: ctx.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
-          variant: "pill",
-          duration: 4000,
-        })
-      })
+      .catch(() => failed())
   }
 
   return (
