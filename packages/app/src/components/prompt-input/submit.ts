@@ -57,6 +57,8 @@ import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-
 import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/features/background-tasks/stop-helpers"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
+import { readSignatureMirror } from "@/signature/flag"
+import { fromToast, MESSAGE_BOX, TASKS_PANE } from "@/signature/frame/toast-focus"
 
 type PendingPrompt = {
   abort: AbortController
@@ -1075,8 +1077,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       actions: [
         // The session this Stop was for, never whichever one is open when the button is clicked. Its queue is already
         // paused and its todos cleared by the Stop above.
-        { label: language.t("prompt.toast.helpersLeft.stopAll"), onClick: () => void stopAll(target) },
-        { label: language.t("prompt.toast.helpersLeft.showTasks"), onClick: () => backgroundTasksPane.open() },
+        {
+          label: language.t("prompt.toast.helpersLeft.stopAll"),
+          onClick: () => fromNotice(() => void stopAll(target), MESSAGE_BOX),
+        },
+        {
+          label: language.t("prompt.toast.helpersLeft.showTasks"),
+          onClick: () => fromNotice(() => backgroundTasksPane.open(), TASKS_PANE),
+        },
       ],
     })
     return stopped
@@ -1887,4 +1895,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     handleSubmit,
     sending,
   }
+}
+
+// Today's app leaves the focus where the notice's button did.
+function fromNotice(act: () => void, next: string[]) {
+  if (!readSignatureMirror()) return act()
+  fromToast(act, next)
 }
