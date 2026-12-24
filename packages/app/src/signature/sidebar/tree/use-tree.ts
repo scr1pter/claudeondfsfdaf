@@ -83,6 +83,8 @@ export type TreeHost = {
   running: number
   needs: number
   counts: ReturnType<typeof hostCounts>
+  /** It answers, but takes no work: its dot is hollow, without the word Offline. */
+  idle?: boolean
   /** Said in place of its sessions: the app cannot list a cloud computer's jobs, only count them. */
   note?: string
 }
@@ -170,12 +172,13 @@ export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {})
         kind: "cloud",
         name: host.name(),
         online: state !== "unreached",
+        idle: state === "off",
         current: false,
         open: open("cloud"),
         groups: [],
         running: host.running(),
         needs: host.needs(),
-        counts: { needs: host.needs(), active: host.running() },
+        counts: { needs: host.needs(), active: host.running() + host.needs() },
         note: notes[state],
       },
     ]

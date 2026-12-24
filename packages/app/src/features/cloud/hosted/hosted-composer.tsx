@@ -612,13 +612,12 @@ export function useHostedStart(
   const start = async () => {
     if (busy()) return
     const outcome = closed ? undefined : await send()
-    if (closed && outcome !== "shut" && (problem() || !sent)) input.onLate?.()
+    if (closed && outcome !== "shut" && (problem() || unsure() || !sent)) input.onLate?.()
   }
 
   /** "shut" when zero data retention kept the job here, which `shut` has said. */
   const send = async () => {
     setProblem(undefined)
-    setUnsure(false)
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
     setBusy(true)
@@ -651,6 +650,7 @@ export function useHostedStart(
         // It may have been shut while the engine answered.
         if (await shut()) return "shut"
         if (closed && signature()) return
+        setUnsure(false)
         sent = true
         const answer = await computer.request({
           kind: "queue",

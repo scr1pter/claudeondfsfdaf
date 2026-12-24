@@ -515,6 +515,37 @@ test("the form closed while zero data retention is asked queues nothing, and say
   expect(await calls(page, "queue")).toHaveLength(0)
 })
 
+for (const lost of [false, true])
+  test(`the form closed while the engine is asked where the report goes queues nothing${lost ? " more after an answer that was lost" : ""}, and says so`, async ({
+    page,
+  }) => {
+    await open(page, lost ? { refuse: { queue: { message: "Vector could not reach vectordev.ai." } } } : {})
+    await openForm(page)
+    await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+    await form(page)
+      .getByLabel(/Success criteria/)
+      .fill("It builds")
+    const queue = form(page).getByRole("button", { name: "Queue it" })
+    if (lost) {
+      await queue.click()
+      await expect(form(page).getByRole("alert")).toContainText("Look under Queued jobs and reports")
+    }
+    const held: (() => void)[] = []
+    await page.route(/\/hosted-jobs(?:\?|$)/, async (route) => {
+      await new Promise<void>((done) => held.push(done))
+      await route.fallback()
+    })
+    await queue.click()
+    await expect.poll(() => held.length).toBeGreaterThan(0)
+    await page.keyboard.press("Escape")
+    await expect(form(page)).toHaveCount(0)
+    held.forEach((done) => done())
+    await expect(toast(page)).toContainText(
+      lost ? "Vector could not tell whether the job was queued" : "The job was not queued",
+    )
+    expect(await calls(page, "queue")).toHaveLength(lost ? 1 : 0)
+  })
+
 test("Try again on an old message says nothing about a job that is queued since", async ({ page }) => {
   const turns = codiumTurns()
   const off = { enabled: false, web: false }

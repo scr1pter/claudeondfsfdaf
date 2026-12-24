@@ -36,7 +36,11 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
           <SwitchGlyph />
         </span>
       </Show>
-      <span aria-hidden="true" data-vxs-part="tree-dot" data-offline={props.host.online ? undefined : ""} />
+      <span
+        aria-hidden="true"
+        data-vxs-part="tree-dot"
+        data-offline={props.host.online && !props.host.idle ? undefined : ""}
+      />
       <Show when={!props.host.online}>
         <span data-slot="offline">{ctx.t("vxs.tree.host.offline")}</span>
       </Show>
