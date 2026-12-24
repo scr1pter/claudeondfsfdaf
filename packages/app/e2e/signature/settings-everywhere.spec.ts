@@ -81,6 +81,8 @@ test("offered, every setting saves together and survives a reload", async ({ pag
   await page.getByRole("button", { name: "Save settings" }).click()
   await expect.poll(async () => (await writes(page)).length).toBe(2)
   expect((await writes(page))[1]).toMatchObject({ enabled: true, minutes: 25, wait_for_computer: wait })
+  // The button is on again once the save has its answer.
+  await expect(page.getByRole("button", { name: "Save settings" })).toBeEnabled()
   await page.reload()
   await expect(page.getByRole("spinbutton", { name: "Minutes per job" })).toHaveValue("25")
   await expect(page.getByRole("switch", { name: "Wait for my computer" })).toBeChecked({ checked: wait })
