@@ -2711,7 +2711,9 @@ const layer = Layer.effect(
         yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
 
         return {
-          config: result,
+          // A copy of its own: a plugin's config hook changes this one in place, and the merges above share objects with
+          // the user's settings, which every other folder reads and Manual trusts as the person's own rules.
+          config: structuredClone(result),
           repositoryLocal,
           directories,
           loaded,

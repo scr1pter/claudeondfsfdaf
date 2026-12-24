@@ -1260,17 +1260,20 @@ const layer = Layer.effect(
       if (yield* ReviewMcp.blocked) return new Set<string>()
       const s = yield* InstanceState.get(state)
       const own = (yield* cfgSvc.getGlobal()).mcp ?? {}
-      const listed = yield* Effect.forEach(Object.keys(s.clients), (name) =>
+      const listed = yield* Effect.forEach(yield* reachable(), ({ name, set }) =>
         getMcpConfig(name).pipe(
-          Effect.map((entry) => (entry && isDeepEqual(entry, own[name]) ? (s.defs[name] ?? []) : [])),
-          Effect.map((tools) =>
-            tools
-              .filter((item) => item.annotations?.readOnlyHint === true)
-              .map((item) => McpCatalog.toolName(name, item.name)),
+          Effect.map((entry) => set === s && entry !== undefined && isDeepEqual(entry, own[name])),
+          Effect.map((mine) =>
+            (set.defs[name] ?? []).map((item) => ({
+              key: McpCatalog.toolName(name, item.name),
+              reads: mine && item.annotations?.readOnlyHint === true,
+            })),
           ),
         ),
       )
-      return new Set(listed.flat())
+      // Two servers' tools can share a name (`my` + `db_read`, `my_db` + `read`), and the call reaches only one of them.
+      const others = new Set(listed.flat().flatMap((item) => (item.reads ? [] : [item.key])))
+      return new Set(listed.flat().flatMap((item) => (others.has(item.key) ? [] : [item.key])))
     })
 
     function collectFromConnected<T extends { name: string }>(

@@ -92,6 +92,18 @@ export function readPatterns(worktree: string, target: string) {
   return requested === real ? [requested] : [requested, real]
 }
 
+/**
+ * The edit permission patterns for a file. In Manual, where the person's own rule may let a change through unasked, a
+ * link counts as the file it leads to as well.
+ */
+export const editPatterns = Effect.fn("Tool.editPatterns")(function* (
+  ctx: Pick<Tool.Context, "manual">,
+  worktree: string,
+  target: string,
+) {
+  return ctx.manual && (yield* ctx.manual()) ? readPatterns(worktree, target) : [path.relative(worktree, target)]
+})
+
 /** Restricted review listings expose only resources without an explicit read denial. */
 export function filterReadListing<T>(
   ctx: Tool.Context,
