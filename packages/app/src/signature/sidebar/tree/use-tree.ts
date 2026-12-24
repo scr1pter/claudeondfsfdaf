@@ -359,7 +359,7 @@ export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {})
     if (done) return
     // Folded again, so "Show N more" is there to try once more.
     batch(() => {
-      if (!complete().includes(directory)) patch(dropActive(read, (item) => item === directory))
+      if (!complete().includes(directory)) patch(dropActive(read, (item) => pathKey(item) === pathKey(directory)))
       setUnfolded((list) => list.filter((item) => item !== directory))
     })
   }
@@ -374,8 +374,8 @@ export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {})
     const others = servers.hosts().flatMap((host) => host.groups.map((group) => group.key))
     batch(() => {
       setUnfolded((list) => list.filter((key) => own.includes(key) || others.includes(key)))
-      const open = unfolded()
-      patch(dropActive(read, (directory) => !open.includes(directory)))
+      const open = unfolded().map(pathKey)
+      patch(dropActive(read, (directory) => !open.includes(pathKey(directory))))
       if (!showsArchived()) patch(dropArchived(read))
       setComplete([])
     })

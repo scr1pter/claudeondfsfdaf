@@ -5,6 +5,7 @@
 import type { Session } from "@vectordevai/sdk/v2/client"
 import type { ServerSDK } from "@/context/server-sdk"
 import { isInternalSession } from "@/utils/internal-sessions"
+import { pathKey } from "@/utils/path-key"
 
 export type ReadSessions = Readonly<Record<string, Session>>
 /** What changes in the sessions kept: a session's new state, or undefined for one that is gone. */
@@ -63,9 +64,10 @@ export function mergeFolder(
   changed: ReadonlySet<string>,
 ): ReadPatch {
   const ids = new Set(rows.map((row) => row.id))
+  const main = pathKey(directory)
   return Object.fromEntries([
     ...Object.values(kept)
-      .filter((session) => session.directory === directory && !ids.has(session.id) && !changed.has(session.id))
+      .filter((session) => pathKey(session.directory) === main && !ids.has(session.id) && !changed.has(session.id))
       .map((session) => [session.id, undefined]),
     ...rows
       .filter((row) => listed(row) && !changed.has(row.id) && (row.time.archived || kept[row.id]))
@@ -82,7 +84,7 @@ export function mergeOlder(
 ): ReadPatch {
   const fresh = rows.filter((row) => listed(row) && !row.time.archived && !changed.has(row.id))
   return {
-    ...dropActive(kept, (id) => id === directory, changed),
+    ...dropActive(kept, (item) => pathKey(item) === pathKey(directory), changed),
     ...Object.fromEntries(fresh.map((row) => [row.id, row])),
   }
 }
