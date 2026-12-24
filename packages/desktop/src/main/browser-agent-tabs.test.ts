@@ -2415,6 +2415,19 @@ describe("the agent browser's activity and lifetime", () => {
     await run({ contextId: "ses_stopped", command: "closeBrowser" })
   })
 
+  test("a page the user keeps private stays open out of sight, however long", async () => {
+    const { event } = panel()
+    await run({ contextId: "ses_kept", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_kept", command: "openUrl", url: "http://localhost:3000/notes" }, event)
+    await run({ contextId: "ses_kept", command: "setShared", shared: false }, event)
+    await run({ contextId: "ses_kept", command: "detach" }, event)
+    const later = Date.now() + agent.IDLE_CLOSE_MS + 1
+    expect(agent.closeIdleContexts(later)).not.toContain("ses_kept")
+    expect((await run({ contextId: "ses_kept", command: "listTabs" }, event)).tabs).toMatchObject([{ private: true }])
+    await run({ contextId: "ses_kept", command: "setShared", shared: true }, event)
+    expect(agent.closeIdleContexts(later + agent.IDLE_CLOSE_MS)).toContain("ses_kept")
+  })
+
   test("a browser idle past IDLE_CLOSE_MS that no Preview shows is closed; one a Preview shows stays", async () => {
     await run({ contextId: "ses_idle", command: "openUrl", url: "http://localhost:3000/" })
     const { event } = panel()

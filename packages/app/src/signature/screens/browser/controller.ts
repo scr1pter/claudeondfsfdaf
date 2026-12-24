@@ -55,9 +55,11 @@ function readSaved(key: string) {
   }
 }
 
-function save(key: string, url: string) {
+/** Without an address it forgets the one it has. */
+function save(key: string, url: string | undefined) {
   try {
-    localStorage.setItem(key, url)
+    if (url) localStorage.setItem(key, url)
+    if (!url) localStorage.removeItem(key)
   } catch {
     // Local convenience only.
   }
@@ -142,6 +144,9 @@ export function createBrowserController(input: {
   const agentTab = createMemo(() => open().find((tab) => tab.active))
   /** The page on screen, which has no address yet while a new tab loads: what the Private switch is for. */
   const shown = createMemo(() => state.tabs.find((tab) => tab.active))
+  /** Keeps where the page is, to open there next time. That page is a shared one, so a private one's is not kept. */
+  const remember = () => save(storageKey, shown()?.private ? undefined : shown()?.url)
+  createEffect(on(() => !!shown()?.private, remember, { defer: true }))
 
   const phase = createMemo(() => {
     const last = turn().tools.at(-1)
@@ -314,7 +319,7 @@ export function createBrowserController(input: {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
       setState({ blank: false, loading: true })
     })
-    save(storageKey, url)
+    if (beside || !shown()?.private) save(storageKey, url)
     // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
     syncBounds()
     requestAnimationFrame(syncBounds)
@@ -593,7 +598,7 @@ export function createBrowserController(input: {
           )
       })
       if (event.crashed && !input.watching) failed("vxs.browser.crashed", t("vxs.browser.crashed.detail"))
-      if (event.url) save(storageKey, event.url)
+      if (event.url) remember()
       requestAnimationFrame(syncBounds)
     })
     // While a blank tab is in front the page events stop, and this is how the panel hears of Vector's tabs. A report

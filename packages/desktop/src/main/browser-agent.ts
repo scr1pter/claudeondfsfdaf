@@ -683,13 +683,15 @@ let idleTimer: ReturnType<typeof setInterval> | undefined
 
 /**
  * Closes the browsers idle for IDLE_CLOSE_MS that no Preview shows and no command is using, as the research browsers
- * close when idle. A Preview showing one keeps it open. Returns the ids it closed.
+ * close when idle. A Preview showing one keeps it open, and so does a page the user keeps private: opened again, it
+ * would be shared. Returns the ids it closed.
  */
 export function closeIdleContexts(at = Date.now()) {
   const idle = Array.from(contexts.values()).filter(
     (context) =>
       context.busy === 0 &&
       !(context.hostWindow && !context.hostWindow.isDestroyed()) &&
+      !context.tabs.some((tab) => tab.private) &&
       at - context.lastUsedAt >= IDLE_CLOSE_MS,
   )
   idle.forEach(destroyContext)

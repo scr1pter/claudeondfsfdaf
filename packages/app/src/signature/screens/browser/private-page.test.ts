@@ -1,0 +1,90 @@
+import { afterEach, beforeAll, expect, mock, test } from "bun:test"
+
+// The browser's own controller over a desktop that answers as the main process does, with Solid's browser build, whose
+// effects run. The session's contexts say nothing here: no message was sent.
+const browserSolid = "solid-js/dist/solid.js"
+const solid: typeof import("solid-js") = await import(browserSolid)
+mock.module("solid-js", () => solid)
+const browserStore = "solid-js/store/dist/store.js"
+const store: typeof import("solid-js/store") = await import(browserStore)
+mock.module("solid-js/store", () => store)
+
+const nothing = () => undefined
+mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({}) }))
+mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
+mock.module("@/context/platform", () => ({ usePlatform: () => ({ openLink: nothing }) }))
+mock.module("@/context/prompt", () => ({ usePrompt: () => ({}) }))
+mock.module("@/context/sdk", () => ({ useSDK: () => () => ({ directory: "/work", client: {} }) }))
+mock.module("@/context/sync", () => ({
+  useSync: () => () => ({
+    data: { message: {}, part: {}, permission: {}, question: {}, session_working: () => false },
+  }),
+}))
+mock.module("@/features/onboarding/onboarding-progress", () => ({ setOnboardingFlag: nothing }))
+mock.module("@/pages/session/preview-panel", () => ({
+  openPanels: new Map<string, number>(),
+  PREVIEW_PROBE_PORTS: [],
+  PREVIEW_URL_STORAGE_PREFIX: "preview:",
+  probePreviewUrl: async () => false,
+}))
+mock.module("@/utils/toast", () => ({ showToast: nothing }))
+mock.module("./use-dev-servers", () => ({ createDevServers: () => ({ elsewhere: () => false }) }))
+
+const NOTES = "http://localhost:3000/notes"
+const desktop = {
+  page: { id: "tab_1", url: NOTES, title: "Notes", active: true, loading: false, private: false },
+  tell: undefined as undefined | ((event: object) => void),
+  goes(url: string) {
+    desktop.page.url = url
+    desktop.tell?.({ contextId: "ses_a", tabId: "tab_1", url, title: "Notes", loading: false })
+  },
+}
+const saved = () => localStorage.getItem("preview:ses_a")
+const loaded = { create: undefined as unknown as typeof import("./controller").createBrowserController }
+beforeAll(async () => {
+  window.api = {
+    runBrowserAgent: async (input: { command: string; shared?: boolean }) => {
+      if (input.command === "setShared") {
+        desktop.page.private = !input.shared
+        // The page event comes before the answer, and does not say that the page is private.
+        desktop.goes(desktop.page.url)
+      }
+      const { private: hidden, ...page } = desktop.page
+      return { ok: true, tabs: [hidden ? { ...page, private: true } : page] }
+    },
+    onBrowserAgentPageEvent: (tell: (event: object) => void) => {
+      desktop.tell = tell
+      return nothing
+    },
+  } as unknown as typeof window.api
+  loaded.create = (await import("./controller")).createBrowserController
+})
+const running: { end?: () => void } = {}
+afterEach(() => {
+  running.end?.()
+  localStorage.clear()
+})
+
+test("a page made Private leaves no address to open again as a shared page", async () => {
+  const browser = solid.createRoot((dispose) => {
+    running.end = dispose
+    return loaded.create({
+      ctx: { t: (key: string) => key, session: { id: "ses_a" } },
+      contextId: "ses_a",
+      sessionKey: "ses_a",
+    } as unknown as Parameters<typeof loaded.create>[0])
+  })
+  await Bun.sleep(20)
+  desktop.goes(NOTES)
+  expect(saved()).toBe(NOTES)
+  browser.share(false)
+  await Bun.sleep(20)
+  expect(browser.private()).toBe(true)
+  expect(saved()).toBeNull()
+  desktop.goes("http://localhost:3000/notes/2")
+  expect(saved()).toBeNull()
+  // Shared again, it opens again as before.
+  browser.share(true)
+  await Bun.sleep(20)
+  expect(saved()).toBe("http://localhost:3000/notes/2")
+})
