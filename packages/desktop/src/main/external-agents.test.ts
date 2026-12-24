@@ -24,6 +24,7 @@ import {
   externalModelValue,
   modelRejected,
   externalAgentOffInLocal,
+  outsideAgentPath,
   resolveAgentPath,
   runCli,
   runExternalCodingAgent,
@@ -35,6 +36,7 @@ import {
   windowsTaskkillArguments,
 } from "./external-agents"
 import { agentTurnFinished, createAgentChat, sessionFromAgentLine } from "./external-agent-events"
+import { temporary } from "./git.fixture"
 
 // A real executable in a real directory: the bug being guarded is a CLI that
 // exists but is invisible to a GUI-launched app, so nothing here may be faked.
@@ -828,6 +830,31 @@ describe("external agent resolution", () => {
     expect(await resolveAgentPath("mise-agent", environment, "darwin")).toBe(mise)
     expect(await resolveAgentPath("pnpm-agent", environment, "darwin")).toBe(pnpm)
   })
+
+  // Every command may write the package caches, and the sandbox keeps only their folders on PATH as they are. The search
+  // also looks in ones that are not, such as ~/.bun/bin.
+  test.skipIf(process.platform === "win32")(
+    "a CLI in a package cache is taken only where its folder is on PATH, and only for a caller that asks",
+    async () => {
+      await using tmp = await temporary()
+      const home = process.env.VECTOR_TEST_HOME
+      const own = join(tmp.path, "home")
+      const bin = join(own, ".bun", "bin")
+      const cli = await installFakeCli(bin, "vector-cached-cli")
+      const find = (PATH: string, installed: boolean) =>
+        outsideAgentPath("vector-cached-cli", undefined, { HOME: own, PATH }, { installed })
+      try {
+        process.env.VECTOR_TEST_HOME = own
+        expect(await resolveAgentPath("vector-cached-cli", { HOME: own, PATH: "/usr/bin" })).toBe(cli)
+        expect(await find("/usr/bin", true)).toBeUndefined()
+        expect(await find(`/usr/bin:${bin}`, true)).toBe(cli)
+        expect(await find(`/usr/bin:${bin}`, false)).toBeUndefined()
+      } finally {
+        if (home === undefined) delete process.env.VECTOR_TEST_HOME
+        else process.env.VECTOR_TEST_HOME = home
+      }
+    },
+  )
 
   test("a missing CLI resolves to undefined instead of throwing", async () => {
     expect(
