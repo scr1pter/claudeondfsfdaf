@@ -139,6 +139,8 @@ test("what is written there is saved as typed, listed, sent with the next prompt
   await waitForReply(page, "Noted.")
   expect(JSON.stringify(await model.chats())).toContain("Ornithomimus calendar")
 
+  // What a crash in the middle of a save leaves beside the file goes with it.
+  await writeFile(`${file()}.${crypto.randomUUID()}.tmp`, "- I live by the Ornithomimus calendar")
   await filePanel(page)
   await press(own, "Erase local memory")
   await press(own, "Erase everything")
