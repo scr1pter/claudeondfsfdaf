@@ -1512,6 +1512,71 @@ describe("Review.run", () => {
       TIMEOUT,
     )
 
+  // The provider asks for 20 seconds before the next request of review, whose share is then as good as spent.
+  // Security's next turn does not fit beside it, its finalizer does.
+  it.instance(
+    "refuses a pass at once when only a review in its retry pause stands in the way, so Stop in that pause keeps its report",
+    () =>
+      Effect.gen(function* () {
+        const { llm, directory } = yield* useServer(PRICE)
+        const passes = yield* followPasses({})
+        const paused = Promise.withResolvers<void>()
+        const read = (input: number) =>
+          reply()
+            .tool("read", { filePath: path.join(directory, "src/list.ts") })
+            .usage({ input, output: 100 })
+        yield* llm.pushMatch(
+          REVIEW,
+          read(50_000),
+          httpError(503, { error: { message: "unavailable" } }, { "retry-after": "20" }),
+        )
+        yield* llm.pushMatch(SECURITY, read(30_000).wait(paused.promise))
+        yield* llm.pushMatch(
+          FINALIZE,
+          reply()
+            .tool("StructuredOutput", report([finding()]))
+            .usage({ input: 1_000, output: 100 }),
+        )
+        const controller = new AbortController()
+        const outcome = yield* Review.run(
+          input(directory, {
+            model: priced,
+            stopSignal: controller.signal,
+            // By then 0.50 is billed for review and 0.54 may be, 0.30 is billed for security. Review keeps 0.54 for a
+            // finalizer. Security's turn and finalizer need 0.34 each: 2.55 with both, 2.21 with the finalizer alone.
+            config: config({ maxCostUsd: 2.35, security: "always" }),
+            observe(event) {
+              passes.observe(event)
+              if (event.type !== "settle") return
+              if (event.pass === "review" && !event.complete) paused.resolve()
+              // Stop comes once security has reported, or in the pause all the same when it still waits.
+              if (event.pass === "security" && event.phase === "turn") setTimeout(() => controller.abort(), 10_000)
+            },
+            onProgress(event) {
+              if (event.type === "specialist" && event.name === "security" && event.status !== "running")
+                controller.abort()
+            },
+          }),
+        ).pipe(Effect.ensuring(Effect.sync(() => paused.resolve())))
+        expect(passes.log.filter((entry) => entry.startsWith("security"))).toEqual([
+          "security admitted",
+          "security settled",
+          "security refused",
+          "security admitted",
+          "security settled",
+        ])
+        expect(outcome.specialists).toEqual([
+          { name: "review", status: "stopped", steps: 1, detail: "timeout" },
+          { name: "security", status: "stopped", steps: 2, detail: "budget" },
+        ])
+        expect(outcome.report.findings).toHaveLength(1)
+        // Stop ended the pause: review never sent its third request.
+        expect((yield* llm.hits).filter(REVIEW)).toHaveLength(2)
+        expect(mostHeld(passes.spend)).toBeLessThanOrEqual(2.35)
+      }),
+    TIMEOUT,
+  )
+
   it.instance(
     "releases unused finalization reservations after both reports complete before admitting verification",
     () =>

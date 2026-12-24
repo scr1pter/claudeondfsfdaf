@@ -736,8 +736,8 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
   const firstRequestLimits = new Map<string, number>()
   const tracks = new Map<string, Track>()
   // `undecided` is set while a pass has no request out and may be about to give its share back: from the moment its
-  // request is over, or its next one refused, until it reserves again, waits for another pass or ends. Only its own
-  // bookkeeping runs in between, and the pause before a retry.
+  // request is over, or its next one refused, until it reserves again, waits for another pass, pauses before a retry or
+  // ends. Only its own bookkeeping runs in between, so no pass waits long for another.
   const reservations = new Map<string, Share>()
   // Completed and replaced after every change of a share, which is when a waiting pass asks again.
   let changed = Deferred.makeUnsafe<void>()
@@ -1203,6 +1203,9 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       let firstBudgetRefused = false
       const policy: SessionAdmission.Policy = {
         sessionID: session.id,
+        // The pause can last as long as the provider asks for, and the share is most likely needed again after it. So a
+        // pass that waits for it is refused now, while its finalizer still has the time to report.
+        retrying: () => decideShare(track),
         admit: (request) => {
           if (firstBudgetRefused) return
           const phase: Phase = track.finalizing ? "finalize" : "turn"
