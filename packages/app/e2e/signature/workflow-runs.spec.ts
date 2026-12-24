@@ -362,14 +362,14 @@ test("a coordinated run takes its name, goal, routing and amounts, and opens the
 test("the model chip opens the model list inside the launcher", async ({ page }) => {
   const launcher = await openLauncher(page)
   await launcher.getByRole("button", { name: "Model: Codium Auto" }).click()
+  const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
+  await expect(picker.getByRole("textbox", { name: "Search models" })).toBeFocused()
   // Any other model of the scenario: its name is read from the list, then typed into the search.
-  await page.locator('.vector-model-popover [aria-expanded="false"]').first().click()
-  const names = page.locator('.vector-model-popover [role="menuitemradio"] [data-slot="model-row-name"]')
-  await expect(names.first()).toBeVisible()
+  const names = picker.locator('[data-slot="row"] [data-slot="name"]')
+  await expect.poll(() => names.count()).toBeGreaterThan(1)
   const other = (await names.allTextContents()).map((name) => name.trim()).find((name) => name !== "Codium Auto")!
   await page.keyboard.type(other)
-  await expect(names).toHaveCount(1)
-  await names.click()
+  await picker.locator('[data-slot="row"]').filter({ hasText: other }).first().click()
   await expect(launcher.getByRole("button", { name: `Model: ${other}` })).toBeFocused()
 })
 

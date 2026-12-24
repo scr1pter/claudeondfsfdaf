@@ -525,9 +525,8 @@ test("flag on: the agent launcher's list opens over it, also with something off 
   )
   const launcher = page.getByRole("dialog", { name: "New isolated agent" })
   await launcher.locator("[data-vector-host-locally-tile]").click()
-  const host = page.getByRole("dialog", { name: "Coding agents" })
-  await host.getByRole("button", { name: /^Claude Code,/ }).click()
-  await host.getByRole("button", { name: "Use Claude Code", exact: true }).click()
+  // The agents of this computer are listed inside the launcher.
+  await launcher.getByRole("radio", { name: /^Claude Code,/ }).click()
   const control = launcher.getByRole("button", { name: "Claude Code model: Agent default", exact: true })
   await control.click()
   const picker = pickerOf(page)
