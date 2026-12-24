@@ -45,6 +45,8 @@ export const composer = {
   "vxs.composer.speed.heading": "Mode",
   "vxs.composer.ring.title": "Codium · {{share}} of this month left · renews {{date}}",
   "vxs.composer.ring.aria": "Codium: {{share}} of this month left, renews {{date}}",
+  "vxs.composer.ring.used.title": "Codium · this month’s Codium is used · renews {{date}}",
+  "vxs.composer.ring.used.aria": "Codium: this month’s Codium is used, renews {{date}}",
   "vxs.composer.send.run": "Run command",
   "vxs.composer.send.runTip": "Run",
   "vxs.composer.key.esc": "esc",
@@ -109,4 +111,7 @@ export const composer = {
   "vxs.composer.research.capTip":
     "What stops this research: your own run cap when you set one, otherwise Deep research's default for the depth.",
   "vxs.composer.zdr.use": "Use {{name}}",
+  "vxs.composer.settings.elsewhere": "This setting belongs to {{server}}",
+  "vxs.composer.settings.elsewhere.about":
+    "Settings shows the server selected in the app, which is {{selected}}. Select {{server}} to change this.",
 }

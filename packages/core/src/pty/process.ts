@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import path from "node:path"
 import { Effect } from "effect"
 import { untrustedChildEnvironment } from "../child-environment"
 
@@ -46,27 +47,42 @@ export function signal(pid: number, name: "SIGINT" | "SIGTERM" | "SIGKILL") {
 }
 
 /**
+ * What `/bin/ps` says about a process, on macOS and Linux alike, with the untrusted-child environment: never a `ps` found
+ * on PATH, which a repository's folder may lead with (F8). Undefined when it cannot be read, and on Windows.
+ */
+function ps(pid: number, ...columns: string[]) {
+  if (process.platform === "win32" || !usable(pid)) return
+  try {
+    return execFileSync("/bin/ps", [...columns.flatMap((column) => ["-o", `${column}=`]), "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: 2000,
+      env: untrustedChildEnvironment(),
+      killSignal: "SIGKILL",
+      maxBuffer: 4096,
+    }).trim()
+  } catch {
+    return
+  }
+}
+
+/**
  * The terminal's foreground process group: the job an interactive shell runs right now (its own group, apart from the
- * shell's), or the program's own group when nothing else holds the terminal. Read with `/bin/ps -o tpgid=`, on macOS
- * and Linux alike, with the untrusted-child environment: never a `ps` found on PATH, which a repository's folder may
- * lead with (F8). The program's pid when that cannot be read. Never on Windows.
+ * shell's), or the program's own group when nothing else holds the terminal. The program's pid when that cannot be read.
+ * Never on Windows.
  */
 export function foreground(pid: number) {
-  if (process.platform === "win32" || !usable(pid)) return pid
-  try {
-    const group = Number(
-      execFileSync("/bin/ps", ["-o", "tpgid=", "-p", String(pid)], {
-        encoding: "utf8",
-        timeout: 2000,
-        env: untrustedChildEnvironment(),
-        killSignal: "SIGKILL",
-        maxBuffer: 4096,
-      }).trim(),
-    )
-    return usable(group) ? group : pid
-  } catch {
-    return pid
-  }
+  const group = Number(ps(pid, "tpgid"))
+  return usable(group) ? group : pid
+}
+
+/**
+ * Whether a terminal's shell reads what is typed there itself: no job it runs holds the terminal, and no program took
+ * its place (`exec`). False when that cannot be read, and on Windows.
+ */
+export function prompting(pid: number, shell: string) {
+  const [group, ...command] = (ps(pid, "tpgid", "comm") ?? "").split(/\s+/)
+  // A login shell's name starts with a dash, and macOS gives the whole path.
+  return Number(group) === pid && path.basename(command.join(" ")).replace(/^-/, "").toLowerCase() === shell
 }
 
 /** Waits up to `polls` × 20 ms for the program to end. */

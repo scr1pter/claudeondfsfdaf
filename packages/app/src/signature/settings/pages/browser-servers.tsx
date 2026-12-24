@@ -11,7 +11,7 @@ import { useFrameContext } from "../../frame/frame-context"
 import { setBeginningServer, setStartedServer, startedServer } from "../../screens/browser/control-store"
 import { devServers, elsewhereOf, packageManager, startedOn, type DevServer } from "../../screens/browser/dev-servers"
 import { endedThere } from "../../screens/browser/use-dev-servers"
-import { useSettingsRepository } from "../page-data"
+import { useSettingsRepository, useTaskDirectory } from "../page-data"
 import { SettingsCard, SettingsCardRow, SettingsSection } from "../parts"
 import { startedUnder } from "./browser-model"
 
@@ -21,6 +21,7 @@ export function LocalServers() {
   const ctx = useFrameContext()
   const sdk = useServerSDK()
   const repository = useSettingsRepository()
+  const directory = useTaskDirectory()
   const [state, setState] = createStore({
     up: {} as Record<string, boolean>,
     stopped: {} as Record<string, boolean>,
@@ -56,9 +57,7 @@ export function LocalServers() {
   const place = createMemo(() => elsewhereOf(sdk().server))
   const remembered = (key: string) => `${startedOn(sdk().server)}${key}`
   const startedHere = (server: DevServer) =>
-    startedUnder([ctx.bridge.sessionDirectory(), found.latest?.directory], server.script, (key) =>
-      startedServer(remembered(key)),
-    )
+    startedUnder([directory(), found.latest?.directory], server.script, (key) => startedServer(remembered(key)))
   const key = (server: DevServer) => `${found.latest?.directory}\n${server.script}`
   // The sample draws the board's server as one Vector started, for the board comparison of the web build.
   const ours = (server: DevServer) =>

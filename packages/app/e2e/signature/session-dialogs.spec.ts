@@ -882,6 +882,14 @@ test("status: the chip says when the server does not answer, and when it does ag
   expect(await color()).toBe(ready)
 })
 
+test("status: the chip says that the session waits for the person", async ({ page }) => {
+  await open(page, { permission: true })
+  const chip = page.locator('[data-vxs-part="header-status"]')
+  await expect(chip).toHaveText("Waiting for you")
+  await expect(chip.locator('[data-vxs-part="header-status-orbit"]')).toHaveCount(0)
+  await expect(chip.locator('[data-vxs-part="header-status-dot"]')).toBeVisible()
+})
+
 test("status: an MCP server that failed shows on the chip", async ({ page }) => {
   await open(page, { mcp: { docs: { status: "failed", error: "Connection refused" } } })
   const chip = page.getByRole("button", { name: "Status: Ready. An MCP server failed. Server configurations" })
@@ -898,6 +906,16 @@ test("status: a plugin that did not start says so, in a toast and in its tab", a
   await popover.getByRole("tab", { name: "Plugins" }).click()
   await expect(popover.locator('[data-part="row"]').first()).toContainText("Failed")
   await expect(popover.locator('[data-part="row"]').last()).not.toContainText("Failed")
+})
+
+test("status: a plugin that did not start in a repository not on screen says so too", async ({ page }) => {
+  const message = "Failed to load plugin vector-notify@1.2.0: no default export"
+  const live: { fail?: (directory: string, message: string) => void } = {}
+  await open(page, { live })
+  live.fail?.("/Users/you/vector-codium", message)
+  live.fail?.("/Users/you/vector-hands", message)
+  await expect(page.getByText("A plugin did not start")).toBeVisible()
+  await expect(page.getByText(message)).toBeVisible()
 })
 
 test("find: matches light up in the chat alone, step with Enter and go when it closes", async ({ page }) => {

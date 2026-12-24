@@ -1,4 +1,5 @@
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
+import { formatPatch, structuredPatch } from "diff"
 import { Cause, Effect, Exit } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { ModelV2 } from "@vectordevai/core/model"
@@ -144,3 +145,39 @@ it.instance("summary diff decodes quoted Git paths without changing stored metad
     expect(yield* MessageV2.getInfo({ sessionID: session.id, messageID })).toMatchObject({ summary: { diffs } })
   }),
 )
+
+const patch = (file: string, before: string, after: string) => ({
+  file,
+  patch: formatPatch(structuredPatch(file, file, before, after, "", "", { context: Number.MAX_SAFE_INTEGER })),
+  additions: 1,
+  deletions: 1,
+  status: "modified" as const,
+})
+
+test("a session's changes count a file once, by how it differs from how it was", () => {
+  const first = patch("src/tax.ts", "a\n\nrate 20\nb\n", "a\n\nrate 25\nb\n")
+  const other = { ...patch("notes.md", "x\n", "y\n"), additions: 4, deletions: 2 }
+  const summary = (...requests: Parameters<typeof SessionSummary.total>[0]) =>
+    SessionSummary.total(requests).map((item) => [item.file, item.status, item.additions, item.deletions])
+
+  expect(summary([first, other])).toEqual([
+    ["src/tax.ts", "modified", 1, 1],
+    ["notes.md", "modified", 4, 2],
+  ])
+  // Changed twice in one line, then one more line, then back to how it was.
+  expect(summary([first], [patch("src/tax.ts", "a\n\nrate 25\nb\n", "a\n\nrate 30\nb\n")])).toEqual([
+    ["src/tax.ts", "modified", 1, 1],
+  ])
+  expect(summary([first], [patch("src/tax.ts", "a\n\nrate 25\nb\n", "a\n\nrate 30\nb\nc\n")])).toEqual([
+    ["src/tax.ts", "modified", 2, 1],
+  ])
+  expect(summary([first], [patch("src/tax.ts", "a\n\nrate 25\nb\n", "a\n\nrate 20\nb\n")])).toEqual([])
+  const added = { ...patch("new.ts", "", "one\n"), status: "added" as const, deletions: 0 }
+  expect(summary([added], [patch("new.ts", "one\n", "one\ntwo\n")])).toEqual([["new.ts", "added", 2, 0]])
+  expect(summary([added], [{ ...patch("new.ts", "one\n", ""), status: "deleted" }])).toEqual([])
+  // Without its text, as for a picture, a file's counts are added up.
+  const bare = { file: "logo.png", patch: "", additions: 0, deletions: 0, status: "modified" as const }
+  expect(summary([bare], [bare])).toEqual([["logo.png", "modified", 0, 0]])
+  // Nothing sent to the windows carries file text.
+  expect(SessionSummary.total([[first]])[0]?.patch).toBe("")
+})

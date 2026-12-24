@@ -13,7 +13,7 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, For, Match, Show, Switch, type ComponentProps } from "solid-js"
+import { createMemo, Match, Show, Switch, type ComponentProps } from "solid-js"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
@@ -25,6 +25,7 @@ import { panelKey } from "../registry/panel-key"
 import { panelKeyCommand, type PanelBadge, type PanelDefinition } from "../registry/panels"
 import { LiveOrbit } from "./live-popover"
 import { panelsActive, panelsMenu } from "./panels-menu"
+import { Keyed } from "../sidebar/tree/keyed"
 
 /** The command that shows or hides the side panel (⌥⌘0; Ctrl+Shift+0 off a Mac). */
 export const PANELS_TOGGLE_KEYBIND = panelKey(0)
@@ -110,6 +111,9 @@ export function usePanelsMenu(ctx: PanelContext, state: () => { open: boolean; a
   return { openable, rows }
 }
 
+const rowOf = <T extends PanelsMenuRow["type"]>(row: PanelsMenuRow, type: T) =>
+  row.type === type ? (row as Extract<PanelsMenuRow, { type: T }>) : undefined
+
 /**
  * The menu itself, inside a VxsMenu: the heading, a radio row per pane, then the row that hides or shows the side
  * panel. `surface` names the sheet that sets the menu's text rendering (header.css or panel-host.css).
@@ -135,10 +139,10 @@ export function PanelsMenuContent(props: {
         onChange={(id) => props.onPick(id)}
       >
         <VxsMenuHeading>{language.t("vxs.header.panels.heading")}</VxsMenuHeading>
-        <For each={props.rows}>
+        <Keyed each={props.rows} by={(row) => (row.type === "toggle" ? row.type : `${row.type} ${row.id}`)}>
           {(row) => (
             <Switch>
-              <Match when={row.type === "panel" && row}>
+              <Match when={rowOf(row(), "panel")}>
                 {(panel) => (
                   <VxsMenuRadioItem
                     value={panel().id}
@@ -158,10 +162,10 @@ export function PanelsMenuContent(props: {
                   </VxsMenuRadioItem>
                 )}
               </Match>
-              <Match when={row.type === "separator"}>
+              <Match when={row().type === "separator"}>
                 <VxsMenuSeparator />
               </Match>
-              <Match when={row.type === "toggle" && row}>
+              <Match when={rowOf(row(), "toggle")}>
                 {(toggle) => (
                   <VxsMenuItem
                     icon={<VxsIcon name="panel-right" size={14} />}
@@ -174,7 +178,7 @@ export function PanelsMenuContent(props: {
               </Match>
             </Switch>
           )}
-        </For>
+        </Keyed>
       </VxsMenuRadioGroup>
     </VxsMenuContent>
   )

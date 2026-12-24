@@ -25,7 +25,7 @@ import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
-import { ScopedKey } from "@/utils/server-scope"
+import { ScopedKey, ServerScope } from "@/utils/server-scope"
 import { cameInFront, createPromptSubmissionState, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
@@ -171,6 +171,8 @@ export function queues(
 
 type FollowupSendInput = {
   client: DirectorySDK["client"]
+  /** The server `client` asks. Only this computer's own engine is told the full path of an attached file. */
+  scope?: ServerScope
   serverSync: ServerSync
   sync: DirectorySync
   draft: FollowupDraft
@@ -360,6 +362,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
           sessionID: input.draft.sessionID,
           messageID,
           sessionDirectory: input.draft.sessionDirectory,
+          paths: input.scope === ServerScope.local,
           syntheticSlots: SYNTHETIC_SLOTS,
         }),
         agent === RESEARCH ? input.draft.research : undefined,
@@ -536,6 +539,12 @@ export function restorePastes(draft: object, text: string, marked: readonly stri
   if (found.length === 0) return
   const known = drafts.get(draft) ?? []
   drafts.set(draft, newest([...known, ...found.filter((item) => !known.includes(item))]))
+}
+
+/** What a draft held stands in another one now, and what was pasted into it with it. */
+export function movePastes(from: object, to: object) {
+  restorePastes(to, "", drafts.get(from))
+  drafts.delete(from)
 }
 
 /** What a sent text part says the user pasted into it (BrainSchema.PASTED), as text. */
@@ -839,8 +848,9 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 
 // The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
 const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
-/** Whether what is typed into this box now goes to the terminal. */
-export const terminalBox = (box: object) => !!shown.get(box)?.some((mode) => mode() === "shell")
+/** Whether what this box holds, or what is typed into it now, goes to the terminal. */
+export const terminalBox = (box: { shell: () => boolean }) =>
+  box.shell() || !!shown.get(box)?.some((mode) => mode() === "shell")
 // Boxes still shown after their first message went out, with what gives their session the words written there since.
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()
@@ -1204,15 +1214,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const pass = (terminal: boolean) => {
       started.delete(box)
       // The session's box would send a terminal command as a message.
-      if (terminal) input.addToHistory(box.current(), "shell")
-      if (!terminal) {
+      const command = terminal || box.shell()
+      if (command) input.addToHistory(box.current(), "shell")
+      if (!command) {
         next.set(box.current(), promptWords(box.current()).length)
         box.context.items().forEach(next.context.add)
         restorePastes(next, "", drafts.get(box))
       }
       drafts.delete(box)
       box.reset()
-      return !terminal
+      return !command
     }
     const open = !!shown.get(box)?.length
     if (open) started.set(box, pass)
@@ -1737,8 +1748,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // This box has started its session: what is in it now, or written there later, belongs to that one.
     const follow = (terminal = false) => {
       if (!first) return
-      const pass = (shell: boolean) => {
+      const pass = (left: boolean) => {
         started.delete(target)
+        const shell = left || target.shell()
         const words = target.current()
         const there = submission.target()
         const command =
@@ -1749,8 +1761,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           target.reset()
         }
         if (!submission.carry()) return false
-        restorePastes(there, "", drafts.get(target))
-        drafts.delete(target)
+        movePastes(target, there)
         return true
       }
       if (!shown.get(target)?.length) return void pass(false)
@@ -1822,8 +1833,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const taken = await permission
       .settle(conversation, sessionDirectory, client)
       .finally(() => settling.delete(conversation))
+    // What follows asks the page for its queue, its plan and its comments, and they are those of the session open now: a
+    // message whose page is gone stays in its box. A first message left its page itself, and goes to its own session.
+    const astray = () => !isNewSession && strayed(true)
     // The words never left their box. Those of a first message go on to the session that was made for it.
-    if (!taken) {
+    if (!taken || astray()) {
       restorePastes(target, "", marks)
       follow(mode === "shell")
       return
@@ -1859,6 +1873,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
         restorePastes(target, "", marks)
         follow(mode === "shell")
+        return
+      }
+      if (astray()) {
+        restorePastes(target, "", marks)
         return
       }
     }
@@ -1999,6 +2017,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const sending = sendFollowupDraft({
       client,
+      scope: destination.scope,
       sync: sync(),
       serverSync: serverSync(),
       draft,
