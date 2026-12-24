@@ -53,13 +53,15 @@ export function SignatureChipRow(props: {
     note?: string
     keys: string
     selection: ModelSelectorModelState
-    /** The providers are still loading: the model and effort chips wait. */
+    /** The providers are still loading, or the chat that has a model of its own: the model and effort chips wait. */
     loading: boolean
     onClose: () => void
   }
   mode: ReturnType<typeof createComposerMode>
   effort: ReturnType<typeof createEffort>
   speed: ReturnType<typeof createSpeed>
+  /** The chat is still being read: the speed chip waits, unless its speed is known. */
+  coming: boolean
   /** Zero data retention, while it holds here. */
   retention?: Retention
   /** Terminal mode: the model, mode and effort dim and the speed chip leaves. */
@@ -79,11 +81,12 @@ export function SignatureChipRow(props: {
   // Read each time: the chat card over the Browser's full view turns compact and back while the row stays.
   const ring = () => (props.compact ? undefined : account())
   const effort = () => !props.model.loading && props.effort.visible()
+  const speed = () => !props.terminal && (!props.coming || props.speed.known())
   const labels = createMemo<ChipLabels>(() => ({
     model: props.model.name,
     mode: props.mode.meta().label,
     effort: effort() ? props.effort.label() : undefined,
-    speed: props.terminal
+    speed: !speed()
       ? undefined
       : {
           label: props.speed.meta().label,
@@ -133,7 +136,7 @@ export function SignatureChipRow(props: {
             <Show when={effort()}>
               <EffortChip effort={props.effort} quiet={fit().step >= 3} />
             </Show>
-            <Show when={!props.terminal}>
+            <Show when={speed()}>
               <SpeedChip speed={props.speed} quiet={fit().step >= 3} dot={fit().step >= 4} cut={!!fit().tight} />
             </Show>
           </div>

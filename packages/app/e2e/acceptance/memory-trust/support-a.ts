@@ -9,15 +9,15 @@ import {
   newProject,
   newSession,
   openProject,
-  openSettings,
   sendPrompt,
   textOf,
   waitForReply,
   type Hit,
   type ModelServer,
 } from "../helpers"
+import { listed } from "./panel"
 
-// Steps the memory specs share: Settings > Memory in either design, the engine's memory routes, brain.db as it is on
+// Steps the memory specs share: the rows of Settings > Memory (panel.ts opens it), the engine's memory routes, brain.db as it is on
 // disk, what a request to the model carried, and the second window.
 
 export type Entry = {
@@ -131,25 +131,14 @@ export function sent(hit: Hit) {
     .join("\n")
 }
 
-/** Settings > Memory, at one of its sections. */
-export async function openMemory(page: Page, section = "Memory") {
-  const settings = await openSettings(page, "Memory")
-  const memory = settings.locator(".settings-memory")
-  await expect(memory).toBeVisible()
-  if (section !== "Memory") await memorySection(memory, section)
-  return memory
-}
-
-/** Moves the open Memory page to another of its sections. */
-export async function memorySection(memory: Locator, section: string) {
-  const tab = memory.getByRole("tablist", { name: "Memory sections" }).getByRole("tab", { name: section, exact: true })
-  await tab.click()
-  await expect(tab).toHaveAttribute("aria-selected", "true")
-}
-
 /** The listed entries that hold `text`, on the Memory section. */
 export function memoryRow(memory: Locator, text: string | RegExp) {
-  return memory.locator('[data-component="settings-memory-entry"]').filter({ hasText: text })
+  return listed(memory).filter({ hasText: text })
+}
+
+/** The listed entry with this ID: today's row shows it, the new design's only carries it. */
+export function memoryEntry(memory: Locator, id: string) {
+  return memory.locator(`[data-entry="${id}"]`).or(memoryRow(memory, id))
 }
 
 /** A word no other test uses, so what is found on disk or in a request is this test's. */
@@ -172,24 +161,6 @@ export async function secondWindow(page: Page) {
 export async function focusWindow(page: Page) {
   await page.bringToFront()
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-}
-
-/** Adds an entry through the Memory page's own box and returns the row it becomes. */
-export async function add(memory: Locator, text: string, kind?: string) {
-  if (kind) await memory.getByLabel("Kind of memory").selectOption(kind)
-  await memory.getByLabel("New memory").fill(text)
-  await memory.getByRole("button", { name: "Remember", exact: true }).click()
-  await expect(memory.getByLabel("New memory")).toHaveValue("")
-}
-
-/** Forgets an entry from its row, answering the page's question. */
-export async function forget(memory: Locator, text: string) {
-  const row = memoryRow(memory, text)
-  await row.getByRole("button", { name: "Forget", exact: true }).click()
-  await expect(row.getByText("Forget this for good? Vector will not learn it again.")).toBeVisible()
-  await row.getByRole("button", { name: "Forget", exact: true }).click()
-  await expect(memory.getByRole("status").filter({ hasText: "Forgotten." })).toBeVisible()
-  await expect(row).toHaveCount(0)
 }
 
 /** A repository of the test's own, open on a new session. */

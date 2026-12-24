@@ -1,4 +1,4 @@
-import { createSignal, onMount } from "solid-js"
+import { createSignal, onMount, Show, type JSX } from "solid-js"
 import { produce } from "solid-js/store"
 import type { Session } from "@vectordevai/sdk/v2/client"
 import { getFilename } from "@vectordevai/core/util/path"
@@ -12,10 +12,12 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { clearWorkspaceTerminals } from "@/context/terminal"
 import { errorMessage } from "@/pages/layout/helpers"
+import { useSignature } from "@/signature/flag"
+import { WorkspaceDialog } from "@/signature/screens/session-dialogs/workspace"
 import { showToast } from "@/utils/toast"
 
 // Delete and Reset of a workspace (a git worktree of a project), with the dialogs that ask first: the new-session page's
-// "Run session in" menu and the legacy sidebar offer both.
+// "Run session in" menu, the branch menu of the new design and the legacy sidebar offer both.
 
 export function useWorkspaceActions() {
   const serverSDK = useServerSDK()
@@ -130,43 +132,23 @@ function useWorkspaceStatus(directory: string) {
 }
 
 export function DialogDeleteWorkspace(props: { directory: string; onDelete: () => void }) {
-  const dialog = useDialog()
   const language = useLanguage()
   const workspace = useWorkspaceStatus(props.directory)
 
   return (
-    <Dialog title={language.t("workspace.delete.title")} fit>
-      <div class="flex flex-col gap-4 pl-6 pr-2.5 pb-3">
-        <div class="flex flex-col gap-1">
-          <span class="text-14-regular text-text-strong">
-            {language.t("workspace.delete.confirm", { name: workspace.name })}
-          </span>
-          <span class="text-12-regular text-text-weak">{workspace.description()}</span>
-        </div>
-        <div class="flex justify-end gap-2">
-          <Button variant="ghost" size="large" onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </Button>
-          <Button
-            variant="primary"
-            size="large"
-            disabled={workspace.checking()}
-            onClick={() => {
-              dialog.close()
-              props.onDelete()
-            }}
-          >
-            {language.t("workspace.delete.button")}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
+    <WorkspaceQuestion
+      title={language.t("workspace.delete.title")}
+      question={language.t("workspace.delete.confirm", { name: workspace.name })}
+      note={workspace.description()}
+      confirm={language.t("workspace.delete.button")}
+      checking={workspace.checking()}
+      onConfirm={props.onDelete}
+    />
   )
 }
 
 export function DialogResetWorkspace(props: { directory: string; onReset: () => void }) {
   const serverSDK = useServerSDK()
-  const dialog = useDialog()
   const language = useLanguage()
   const workspace = useWorkspaceStatus(props.directory)
   const [sessions, setSessions] = createSignal(0)
@@ -186,33 +168,68 @@ export function DialogResetWorkspace(props: { directory: string; onReset: () => 
   }
 
   return (
-    <Dialog title={language.t("workspace.reset.title")} fit>
-      <div class="flex flex-col gap-4 pl-6 pr-2.5 pb-3">
-        <div class="flex flex-col gap-1">
-          <span class="text-14-regular text-text-strong">
-            {language.t("workspace.reset.confirm", { name: workspace.name })}
-          </span>
-          <span class="text-12-regular text-text-weak">
-            {workspace.description()} {archived()} {language.t("workspace.reset.note")}
-          </span>
-        </div>
-        <div class="flex justify-end gap-2">
-          <Button variant="ghost" size="large" onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </Button>
-          <Button
-            variant="primary"
-            size="large"
-            disabled={workspace.checking()}
-            onClick={() => {
-              dialog.close()
-              props.onReset()
-            }}
-          >
-            {language.t("workspace.reset.button")}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
+    <WorkspaceQuestion
+      title={language.t("workspace.reset.title")}
+      question={language.t("workspace.reset.confirm", { name: workspace.name })}
+      note={
+        <>
+          {workspace.description()} {archived()} {language.t("workspace.reset.note")}
+        </>
+      }
+      confirm={language.t("workspace.reset.button")}
+      checking={workspace.checking()}
+      onConfirm={props.onReset}
+    />
+  )
+}
+
+export type WorkspaceQuestionProps = {
+  title: string
+  question: string
+  /** What the action would lose. */
+  note: JSX.Element
+  confirm: string
+  /** The changes are still being read, so nothing can be confirmed yet. */
+  checking: boolean
+  onConfirm: () => void
+}
+
+function WorkspaceQuestion(props: WorkspaceQuestionProps) {
+  const dialog = useDialog()
+  const language = useLanguage()
+  const signature = useSignature()
+
+  return (
+    <Show
+      when={signature()}
+      fallback={
+        <Dialog title={props.title} fit>
+          <div class="flex flex-col gap-4 pl-6 pr-2.5 pb-3">
+            <div class="flex flex-col gap-1">
+              <span class="text-14-regular text-text-strong">{props.question}</span>
+              <span class="text-12-regular text-text-weak">{props.note}</span>
+            </div>
+            <div class="flex justify-end gap-2">
+              <Button variant="ghost" size="large" onClick={() => dialog.close()}>
+                {language.t("common.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                size="large"
+                disabled={props.checking}
+                onClick={() => {
+                  dialog.close()
+                  props.onConfirm()
+                }}
+              >
+                {props.confirm}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      }
+    >
+      <WorkspaceDialog {...props} />
+    </Show>
   )
 }

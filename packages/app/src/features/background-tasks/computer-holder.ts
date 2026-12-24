@@ -12,6 +12,7 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { computerAsk } from "@/features/computer/ask-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
+import { stopWaits } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { latestShot, type HolderCard } from "./computer-card-model"
 
@@ -63,6 +64,7 @@ export function createHolder(props: {
   // shows only when that abort fails too.
   const stop = () => {
     const holder = props.card.holder
+    stopWaits(holder.sessionID)
     const elsewhere =
       props.anyFolder && holder.directory && holder.directory !== sdk().directory ? { directory: holder.directory } : {}
     const abort = () => sdk().client.session.abort({ sessionID: holder.sessionID, ...elsewhere })
