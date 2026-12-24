@@ -250,3 +250,33 @@ test("large content stays readable as inert text", async ({ page }) => {
   await expect(page.locator("article pre")).toHaveText(text)
   await expect(page.locator("article img")).toHaveCount(0)
 })
+
+test("a link to a message opens there once, and an update leaves the reader where they are", async ({ page }) => {
+  let revision = 1
+  const [first, second] = snapshot().archive.messages
+  const long = { type: "text", text: Array.from({ length: 200 }, (_, line) => `Line ${line + 1}`).join("\n\n") }
+  await page.route(api, (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: {
+        ...snapshot(),
+        revision,
+        archive: {
+          ...snapshot().archive,
+          title: `Revision ${revision}`,
+          messages: [
+            { ...first, parts: [long] },
+            { ...second, parts: [long] },
+          ],
+        },
+      },
+    }),
+  )
+  await page.goto(`/s/${id}#message-2`)
+  await expect(page.getByRole("heading", { name: "Revision 1", exact: true })).toBeAttached()
+  await expect(page.locator("#message-2 h2")).toBeInViewport()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  revision = 2
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+  await expect(page.getByRole("heading", { name: "Revision 2", exact: true })).toBeInViewport()
+})
