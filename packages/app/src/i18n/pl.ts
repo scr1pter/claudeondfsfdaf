@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Sugerowane",
   "command.category.view": "Widok",
@@ -404,7 +405,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Tylko główny worktree jest wyświetlany na pasku bocznym",
   "toast.permissions.autoaccept.on.title": "Automatyczne akceptowanie uprawnień",
   "toast.permissions.autoaccept.on.description":
-    "Żądania uprawnień są zatwierdzane automatycznie. Zmiany kont Vector Cloud, wrażliwe działania w przeglądarce, sterowanie komputerem i powtarzane wywołania narzędzi nadal wymagają zgody.",
+    `Żądania uprawnień są zatwierdzane automatycznie. Zmiany kont Vector Cloud, wrażliwe działania w przeglądarce, ${Hands.NAME} i powtarzane wywołania narzędzi nadal wymagają zgody.`,
   "toast.permissions.autoaccept.off.title": "Zatrzymano automatyczne akceptowanie uprawnień",
   "toast.permissions.autoaccept.off.description": "Żądania uprawnień będą wymagały zatwierdzenia",
   "toast.permissions.mode.failed.title": "Vector nie mógł zmienić trybu",

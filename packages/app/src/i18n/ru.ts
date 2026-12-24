@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Предложено",
   "command.category.view": "Просмотр",
@@ -431,7 +432,7 @@ export const dict = {
 
   "toast.permissions.autoaccept.on.title": "Разрешения принимаются автоматически",
   "toast.permissions.autoaccept.on.description":
-    "Запросы на разрешения одобряются автоматически. Изменения аккаунтов Vector Cloud, чувствительные действия в браузере, управление компьютером и повторяющиеся вызовы инструментов по-прежнему требуют подтверждения.",
+    `Запросы на разрешения одобряются автоматически. Изменения аккаунтов Vector Cloud, чувствительные действия в браузере, ${Hands.NAME} и повторяющиеся вызовы инструментов по-прежнему требуют подтверждения.`,
   "toast.permissions.autoaccept.off.title": "Автоматическое принятие разрешений остановлено",
   "toast.permissions.autoaccept.off.description": "Запросы на разрешения будут требовать одобрения",
   "toast.permissions.mode.failed.title": "Vector не удалось сменить режим",
