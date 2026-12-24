@@ -52,6 +52,7 @@ import {
   createPill,
   createTextFragment,
   getCursorPosition,
+  getTextLength,
   isNormalizedEditor,
   leavePill,
   parsePromptFromDOM,
@@ -1905,7 +1906,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         continue
       }
       if (part.type === "file" || part.type === "agent" || part.type === "computer") {
-        editorRef.appendChild(createPill(part))
+        editorRef.appendChild(pillOf(part))
       }
     }
 
@@ -1986,6 +1987,34 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       { defer: true },
     ),
   )
+
+  const pillOf = (part: Parameters<typeof createPill>[0]) =>
+    createPill(
+      part,
+      signature()
+        ? {
+            label: language.t("vxs.composer.attachment.remove", { name: part.content.replace(/^@/, "") }),
+            title: language.t("vxs.composer.attachment.removeTip"),
+          }
+        : undefined,
+    )
+
+  /** A press on a pill's × takes it out, with the space behind it; anywhere else on a pill the caret goes beside it. */
+  const pressPill = (event: MouseEvent) => {
+    const pill =
+      event.target instanceof Element && event.target.closest('[data-slot="pill-remove"]')?.closest("[data-type]")
+    if (!pill) return leavePill(editorRef)
+    const next = pill.nextSibling
+    const before = document.createRange()
+    before.selectNodeContents(editorRef)
+    before.setEndBefore(pill)
+    const position = getTextLength(before.cloneContents())
+    pill.remove()
+    if (next instanceof Text && next.data.startsWith(" ")) next.deleteData(0, 1)
+    editorRef.focus()
+    setCursorPosition(editorRef, position)
+    handleInput()
+  }
 
   const handleInput = () => {
     const rawParts = parsePromptFromDOM(editorRef)
@@ -2070,7 +2099,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .join("")
       const textBeforeCursor = rawText.substring(0, cursorPosition)
       const mention = typedMention(textBeforeCursor)
-      const pill = createPill(part)
+      const pill = pillOf(part)
       const gap = document.createTextNode(" ")
 
       if (mention) {
@@ -2999,7 +3028,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     autocomplete="off"
                     onInput={handleInput}
                     onPaste={paste}
-                    onClick={() => leavePill(editorRef)}
+                    onClick={pressPill}
                     onCompositionStart={handleCompositionStart}
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}

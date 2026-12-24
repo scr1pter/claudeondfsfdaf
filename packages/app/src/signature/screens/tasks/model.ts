@@ -6,7 +6,7 @@ import {
   type TaskPhase,
 } from "@/features/background-tasks/subagent-model"
 import { taskCost } from "@/features/background-tasks/task-board-model"
-import { cardModel, type CardModel } from "@/features/background-tasks/computer-card-model"
+import { cardModel, type CardModel, type HolderCard } from "@/features/background-tasks/computer-card-model"
 import type { Computer } from "@vectordevai/schema/computer"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import type { SignatureSample } from "@/signature/data/sample"
@@ -80,6 +80,23 @@ export function handsCard(
   if (!state?.holder || !rootID) return
   const other = cardModel(state, state.holder.sessionID)
   return other?.kind === "holder" && other.stop ? { card: other, from: state.holder.title } : undefined
+}
+
+/** The person's Stop, or Deny (`app` is what they denied), on the Hands card, with the run as it was then. */
+export type HandsPress = { card: HolderCard; from?: string; at: number; app?: string }
+
+/**
+ * What became of the run the person pressed Stop or Deny on. The desktop forgets a run once it has ended, so the card
+ * says how it ended. "over" is that; "none" is a run that finished by itself, went on after Deny, or made way for
+ * another one, and then neither sentence would be true.
+ */
+export function handsOutcome(state: Computer.ComputerState, press: HandsPress): "running" | "over" | "none" {
+  const holder = state.holder
+  if (!holder) return press.app === undefined && state.phase === "done" ? "none" : "over"
+  if (holder.sessionID !== press.card.holder.sessionID || holder.startedAt !== press.card.startedAt) return "none"
+  if (press.app === undefined) return "running"
+  const asksAgain = !!state.ask && state.ask.requestID !== press.card.ask?.requestID
+  return asksAgain || holder.actions > press.card.actions ? "none" : "running"
 }
 
 /**

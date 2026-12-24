@@ -461,6 +461,26 @@ test("opening another session during the Hands check sends nothing and opens no 
   await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
 })
 
+test("the pill's × takes it out with its space, and what is typed next goes where it stood", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  await type(page, "/hands")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("open Notes")
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
+  await expect(pill(page)).toHaveCSS("height", "20px")
+  await pill(page)
+    .getByRole("button", { name: `Remove ${Hands.MENTION}` })
+    .click()
+  await expect(pill(page)).toHaveCount(0)
+  await expect(editor(page)).toHaveText("open Notes")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("please ")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  expect(words(sends[0])).toBe("please open Notes")
+})
+
 test("in Quick mode the message with the pill goes out in Normal and says so; the next one is Quick again", async ({
   page,
 }) => {

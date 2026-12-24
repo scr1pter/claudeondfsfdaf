@@ -80,7 +80,7 @@ export function toRequestError(error: Error) {
       return RequestError.authRequired(
         { providerId: error.providerId },
         error.providerId === ModelPlanStatus.PROVIDER_ID
-          ? "Vector Codium is available, but Vector never chooses it for you. Set model to vector-plan/<model> in your Vector config to use your Codium credits, or connect another provider."
+          ? "Vector Codium is available, but Vector never chooses it for you. Set model to vector-plan/<model> in your Vector config to use your Codium plan, or connect another provider."
           : "Connect a provider with vector auth login, or sign in to Vector to use available free models.",
       )
     case "ACPUnknownAuthMethodError":

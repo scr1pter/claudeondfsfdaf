@@ -1,5 +1,7 @@
 # C-SOL record: Sol in; Terra and Astra out
 
+**23 Dec:** the model lists, plan roles, catalog date and default audit manifest are superseded by [codium-tiers-v3-changes.md](codium-tiers-v3-changes.md) §9. The text below is kept as written.
+
 This work applies the owner's decision of 30 Oct to the Codium lane. It starts from the A17 commit `66007529` on
 `codium-next` (the coordinator reported its Vector Codium push run 41008803316 as successful; this record does not
 restate CI it did not see). It is committed on `codium-next` after the gate below, on top of `ae14a755`, a separate

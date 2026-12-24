@@ -173,7 +173,11 @@ export function setRangeEdge(parent: HTMLElement, range: Range, edge: "start" | 
   }
 }
 
-export function createPill(part: FileAttachmentPart | AgentPart | ComputerPart) {
+/** `remove`: the redesign's chip for Vector Hands and its apps: no "@" to be seen, and a press on this takes it out. */
+export function createPill(
+  part: FileAttachmentPart | AgentPart | ComputerPart,
+  remove?: { label: string; title: string },
+) {
   const pill = document.createElement("span")
   pill.textContent = part.content
   pill.setAttribute("data-type", part.type)
@@ -192,6 +196,23 @@ export function createPill(part: FileAttachmentPart | AgentPart | ComputerPart) 
   if (part.type === "computer" && part.app) {
     pill.setAttribute("data-app-key", part.app.key)
     pill.setAttribute("data-app-name", part.app.name)
+  }
+  if (part.type === "computer" && remove && part.content.startsWith("@")) {
+    // The "@" stays in the text: drafts, history and what is sent count its letters.
+    const sigil = document.createElement("span")
+    sigil.dataset.slot = "pill-sigil"
+    sigil.textContent = "@"
+    const name = document.createElement("span")
+    name.dataset.slot = "pill-name"
+    name.textContent = part.content.slice(1)
+    // Not in the Tab order: by keyboard Backspace takes a pill out.
+    const button = document.createElement("button")
+    button.type = "button"
+    button.tabIndex = -1
+    button.dataset.slot = "pill-remove"
+    button.setAttribute("aria-label", remove.label)
+    button.title = remove.title
+    pill.replaceChildren(sigil, name, button)
   }
   pill.setAttribute("contenteditable", "false")
   pill.style.userSelect = "text"

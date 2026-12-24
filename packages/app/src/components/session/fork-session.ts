@@ -1,6 +1,6 @@
 // Forking a session from one of the user's messages. Both fork dialogs use it: today's (components/dialog-fork.tsx) and
 // the Signature one (signature/screens/session-dialogs/fork.tsx).
-import { createMemo } from "solid-js"
+import { createMemo, onCleanup } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { useSync } from "@/context/sync"
 import { useSDK } from "@/context/sdk"
@@ -30,6 +30,8 @@ export function createForkSession() {
   const sdk = useSDK()
   const prompt = usePrompt()
   const language = useLanguage()
+  const dialogGone = { value: false }
+  onCleanup(() => (dialogGone.value = true))
 
   const messages = createMemo(() => (params.id ? userMessages(sync().data, params.id) : []))
 
@@ -59,14 +61,12 @@ export function createForkSession() {
           showToast({ title: language.t("common.requestFailed") })
           return
         }
-        close()
-        prompt.set(restored, undefined, { dir, id: forked.data.id })
+        // Closed by hand meanwhile, there can be another dialog in its place.
+        if (!dialogGone.value) close()
+        const id = forked.data.id
+        prompt.set(restored, undefined, { dir, id })
         if (params.id === sessionID && params.serverKey === server)
-          navigate(
-            server
-              ? sessionHref(requireServerKey(server), forked.data.id)
-              : legacySessionHref(directory, forked.data.id),
-          )
+          navigate(server ? sessionHref(requireServerKey(server), id) : legacySessionHref(directory, id))
         done?.()
       })
       .catch((err: unknown) => {
