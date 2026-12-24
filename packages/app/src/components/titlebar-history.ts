@@ -28,12 +28,15 @@ export function applyPath(state: TitlebarHistory, current: string, max = MAX_TIT
 const draftOf = (path: string) =>
   path.startsWith("/new-session?") ? new URLSearchParams(path.slice(path.indexOf("?"))).get("draftId") : null
 
+/** The old layout's addresses by folder, `/:dir/session` and `/:dir/session/:id`, which redirect (app.tsx). */
+const redirects = (path: string) => /^\/[^/]+\/session(?:[/?#]|$)/.test(path)
+
 /**
- * applyPath with the Signature shell on. Home is a new session there and a sent draft is its session, so neither is a
- * page to come back to: the page they led to takes their place, and Back and Forward pass over them. A "/" the window
- * started from stays, since Back to it opens a new session. `drafts` are the drafts that still exist, or undefined
- * while they have not been read. `sentTo` is the session of a draft that was sent while another page lay over it: that
- * session never was on screen, so it takes the draft's place here.
+ * applyPath with the Signature shell on. Home is a new session there, a sent draft is its session and an old address
+ * only redirects, so none of them is a page to come back to: the page they led to takes their place, and Back and
+ * Forward pass over them. A "/" the window started from stays, since Back to it opens a new session. `drafts` are the
+ * drafts that still exist, or undefined while they have not been read. `sentTo` is the session of a draft that was sent
+ * while another page lay over it: that session never was on screen, so it takes the draft's place here.
  */
 export function followPath(
   given: TitlebarHistory,
@@ -50,7 +53,7 @@ export function followPath(
     : given
   const passed = (path: string) => {
     const draft = draftOf(path)
-    return path === "/" || (!!draft && !!drafts && !drafts.includes(draft))
+    return path === "/" || redirects(path) || (!!draft && !!drafts && !drafts.includes(draft))
   }
   const active = state.stack[state.index]
   const led =

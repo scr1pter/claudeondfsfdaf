@@ -9,12 +9,21 @@ function setup(start: Record<string, string> = { a: "base" }) {
   const disk = new Map(Object.entries(start))
   const writes: [string, string][] = []
   const slow = { write: 0, read: 0, fail: false }
-  const seen = { conflicts: [] as string[], failures: 0, outdated: 0, drafts: new Map<string, string | undefined>() }
+  const seen = {
+    conflicts: [] as string[],
+    useDisk: () => {},
+    failures: 0,
+    outdated: 0,
+    drafts: new Map<string, string | undefined>(),
+  }
   const saver = createFileSaver({
     delay: 20,
     changed: (path, state) => seen.drafts.set(path, state.draft),
     outdated: () => (seen.outdated += 1),
-    conflicted: (path) => seen.conflicts.push(path),
+    conflicted: (path, useDisk) => {
+      seen.conflicts.push(path)
+      seen.useDisk = useDisk
+    },
     failed: () => (seen.failures += 1),
     busy: () => undefined,
   })
@@ -314,5 +323,125 @@ describe("file saver", () => {
     await it.saver.put("a", "renamed", it.file("a"))
     await wait(40)
     expect(it.writes).toEqual([["a", "renamed"]])
+  })
+
+  test("taking back what was typed after a conflict shows the disk's text and writes nothing", async () => {
+    const it = setup()
+    it.saver.typed("a", "base1")
+    it.saver.typed("a", "base12")
+    it.disk.set("a", "agent")
+    await it.saver.save("a")
+    expect(it.seen.conflicts).toEqual(["a"])
+    // Undo, one step at a time: the first already answers the conflict.
+    it.saver.typed("a", "base1")
+    it.saver.typed("a", "base")
+    expect(it.seen.drafts.get("a")).toBe("base")
+    await wait(60)
+    expect(it.seen.drafts.get("a")).toBe("agent")
+    expect(it.writes).toEqual([])
+    // And the next key lands on it.
+    it.saver.typed("a", "agent!")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("agent!")
+  })
+
+  test("the version on disk can be asked for, before and after the draft was saved over it", async () => {
+    const it = setup()
+    it.saver.typed("a", "mine")
+    it.disk.set("a", "agent")
+    await it.saver.save("a")
+    it.seen.useDisk()
+    await wait(60)
+    expect(it.seen.drafts.get("a")).toBe("agent")
+    expect(it.writes).toEqual([])
+
+    it.saver.typed("a", "mine")
+    it.disk.set("a", "agent again")
+    await it.saver.save("a")
+    it.saver.typed("a", "mine!")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("mine!")
+    it.seen.useDisk()
+    await wait(60)
+    expect(it.disk.get("a")).toBe("agent again")
+  })
+
+  test("text that cannot be saved is reported once, and tried again when it changes, when asked, or on retry", async () => {
+    const it = setup({ a: "base", b: "other" })
+    it.slow.fail = true
+    it.saver.typed("a", "base1")
+    await wait(60)
+    for (let index = 0; index < 4; index += 1) await it.saver.sync()
+    expect(it.seen.failures).toBe(1)
+    it.saver.typed("a", "base12")
+    await wait(60)
+    expect(it.seen.failures).toBe(1)
+    await it.saver.save("a")
+    expect(it.seen.failures).toBe(2)
+    it.slow.fail = false
+    await it.saver.sync()
+    expect(it.disk.get("a")).toBe("base")
+    await it.saver.retry()
+    expect(it.disk.get("a")).toBe("base12")
+  })
+
+  test("a sync for one file leaves the others to their own time", async () => {
+    const it = setup({ a: "base", b: "other" })
+    it.saver.typed("a", "base1")
+    it.saver.typed("b", "other1")
+    await it.saver.sync("a")
+    expect(it.writes).toEqual([["a", "base1"]])
+  })
+
+  test("back at the start after a save over the other text, the user is asked and their work can be redone", async () => {
+    const it = setup()
+    it.saver.typed("a", "base1")
+    it.disk.set("a", "agent")
+    await it.saver.save("a")
+    it.saver.typed("a", "base1 and an hour of work")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("base1 and an hour of work")
+    it.saver.typed("a", "base")
+    await wait(60)
+    expect(it.seen.conflicts).toEqual(["a", "a"])
+    expect(it.seen.drafts.get("a")).toBe("base")
+    it.saver.typed("a", "base1 and an hour of work")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("base1 and an hour of work")
+    it.saver.typed("a", "base")
+    await wait(60)
+    it.seen.useDisk()
+    await wait(60)
+    expect(it.disk.get("a")).toBe("agent")
+  })
+
+  test("taken back over two conflicts before any save, the last text from outside is shown", async () => {
+    const it = setup()
+    it.saver.typed("a", "base1")
+    it.disk.set("a", "agent")
+    await it.saver.save("a")
+    it.saver.typed("a", "base12")
+    it.disk.set("a", "agent again")
+    await it.saver.save("a")
+    it.saver.typed("a", "base1")
+    it.saver.typed("a", "base")
+    await wait(60)
+    expect(it.seen.drafts.get("a")).toBe("agent again")
+    expect(it.disk.get("a")).toBe("agent again")
+  })
+
+  test("a failure is said again once its text was taken back, and when the editor closes with text left", async () => {
+    const it = setup()
+    it.slow.fail = true
+    it.saver.typed("a", "base1")
+    await wait(60)
+    expect(it.seen.failures).toBe(1)
+    it.saver.typed("a", "base")
+    await wait(60)
+    it.saver.typed("a", "a long text")
+    await wait(60)
+    expect(it.seen.failures).toBe(2)
+    await it.saver.close()
+    expect(it.seen.failures).toBe(3)
   })
 })

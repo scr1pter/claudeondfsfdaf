@@ -321,9 +321,8 @@ test("flag on: a message sent from the code editor while an ask is open waits in
 test("flag on: Stop beside the code editor says above the box that the queue is paused", async ({ page }) => {
   await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
   await openEditor(page)
-  const editor = editorBox(page)
-  await editor.fill("While you wait, check the labels too")
-  await editor.press("Enter")
+  await editorBox(page).fill("While you wait, check the labels too")
+  await editorBox(page).press("Enter")
   const queue = page.getByRole("region", { name: "Follow-up queue" })
   await expect(queue.locator('[data-slot="row"]')).toHaveCount(1)
   await page.locator('[data-vector-session-conversation] [data-action="prompt-submit"]').click()
@@ -332,7 +331,7 @@ test("flag on: Stop beside the code editor says above the box that the queue is 
   await expect(queue).not.toContainText("Queue paused")
 })
 
-test("flag on: in a helper's session the code editor has no message box, so no words wait that nothing would send", async ({
+test("flag on: a helper's session has no message box beside the code, so no message can wait unsent", async ({
   page,
 }) => {
   const setup = composer({ status: "busy", permission: true })
@@ -344,6 +343,7 @@ test("flag on: in a helper's session the code editor has no message box, so no w
   await open(page, {}, withReadme(setup))
   await openEditor(page, "sidebar")
   await expect(page.locator('[data-vxs-composer="child"]')).toBeVisible()
+  await expect(page.getByRole("button", { name: "Talk to this subagent" })).toBeVisible()
   await expect(page.locator('[data-component="prompt-input"]')).toHaveCount(0)
   await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
 })
@@ -434,6 +434,42 @@ test("flag on: the @ list tells a screen reader which row is active, and that no
   await expect(list).toContainText("No results")
   await expect(page.locator('[data-slot="editor"] [role="status"]')).toHaveText("No results")
   expect(await editor.getAttribute("aria-activedescendant")).toBeNull()
+})
+
+test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
+  await open(page, {}, searchScenario())
+  const editor = page.locator('[data-component="prompt-input"]')
+  const chip = editor.locator('[data-type="file"]')
+  await editor.click()
+  await page.keyboard.type("first line")
+  await page.keyboard.press("Shift+Enter")
+  await page.keyboard.type("see @model")
+  await expect(page.getByRole("listbox", { name: "Agents and files" }).getByRole("option")).toHaveCount(3)
+  await page.keyboard.press("Enter")
+  await expect(chip).toHaveCount(1)
+  const file = await chip.innerText()
+  const toggle = async (on: boolean) => {
+    await page.keyboard.press("Meta+Shift+p")
+    await page.getByRole("dialog").locator("input").first().fill("Signature")
+    await page.getByRole("dialog").getByText(/Signature/).first().click()
+    await expect(page.locator('html[data-shell="signature"]')).toHaveCount(on ? 1 : 0)
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+  }
+  const kept = async (more: string) => {
+    await expect(chip).toHaveText(file)
+    await expect(editor).toContainText("first line")
+    await editor.click()
+    await page.keyboard.press("ControlOrMeta+End")
+    await page.keyboard.type(more)
+    await expect(editor).toContainText(more)
+    await expect(editor).toContainText("first line")
+    await expect(chip).toHaveText(file)
+  }
+  await toggle(false)
+  await kept("x1")
+  await toggle(true)
+  await kept("x2")
+  await expect(editor).toContainText("x1")
 })
 
 test("flag on: a comment's chip opens its file by keyboard, and Remove stays beside it", async ({ page }) => {

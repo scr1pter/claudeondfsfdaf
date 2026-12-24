@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { followups } from "../utils/app"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
@@ -52,7 +53,7 @@ test("an app ask preserves composer focus and arms one explicit approval after 7
   await expect(fixture.composer).toContainText("hello")
   await page.keyboard.press("Enter")
   await expect(dock).toBeVisible()
-  await expect(page.locator('[data-component="session-followup-dock"]')).toContainText("hello")
+  await expect(followups(page)).toContainText("hello")
   expect(fixture.prompts).toEqual([])
   expect(fixture.replies).toEqual([])
 
@@ -87,7 +88,7 @@ test("Plan mode queues composer text while a computer ask stays open", async ({ 
   await expect(fixture.composer).toContainText("hello")
   await page.keyboard.press("Enter")
   await expect(fixture.dock).toBeVisible()
-  await expect(page.locator('[data-component="session-followup-dock"]')).toContainText("hello")
+  await expect(followups(page)).toContainText("hello")
   await expect(page.locator('[data-action="prompt-mode"]')).toHaveText("Plan")
   expect(fixture.prompts).toEqual([])
   expect(fixture.replies).toEqual([])
@@ -221,7 +222,11 @@ async function openAsk(page: Page, request: PermissionRequest, options: { plan?:
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: events.splice(0).map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") || ": ok\n\n",
+      body:
+        events
+          .splice(0)
+          .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+          .join("") || ": ok\n\n",
     })
   })
   await page.route(/\/(?:permission\/[^/]+\/reply|session\/[^/]+\/permissions\/[^/?]+)(?:\?|$)/, async (route) => {
@@ -253,11 +258,14 @@ async function openAsk(page: Page, request: PermissionRequest, options: { plan?:
   if (options.plan) {
     // Plan mode is task-local rather than persisted: use the same mode menu as the person composing the message.
     const modeTrigger = page.locator('[data-action="prompt-mode"]')
-    const modeGroup = page.getByRole("group", { name: "Mode", exact: true })
+    const plan = page
+      .getByRole("group", { name: "Mode", exact: true })
+      .getByRole("button", { name: /^Plan\b/ })
+      .or(page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio", { name: /^Plan\b/ }))
     await modeTrigger.click()
-    await modeGroup.getByRole("button", { name: /^Plan\b/ }).click()
+    await plan.click()
     await expect(modeTrigger).toHaveText("Plan")
-    await modeGroup.waitFor({ state: "detached" })
+    await plan.waitFor({ state: "detached" })
     // Menu unmount restores trigger focus on a deferred timer; finish that before focusing the composer.
     await expect(modeTrigger).toBeFocused()
   }

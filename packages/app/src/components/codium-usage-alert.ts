@@ -8,7 +8,15 @@ import { usageShare } from "./settings-v2/codium-usage-model"
  * What every check in this app has sent this app's lifetime, shared by Settings → Usage and the app-wide watcher, so
  * reopening Settings or a check from either never repeats an alert for this account and billing period.
  */
-export const usageAlertsSent = { periods: new Set<string>(), phone: new Set<string>() }
+export const usageAlertsSent = { periods: new Set<string>(), phone: new Set<string>(), shown: new Set<string>() }
+
+const listeners = new Set<() => void>()
+
+/** Calls `listener` when an alert goes to this computer, so the Signature shell can say it in the app too. */
+export function onUsageAlert(listener: () => void) {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
 
 /**
  * Checks the 80% usage alert while the app runs, not only while Settings → Usage is open: 15 seconds after a Codium
@@ -21,7 +29,7 @@ export function watchUsageAlerts(input: {
   desktop: () => boolean
   phone: () => boolean
   sendPhone: (alert: PhoneAlert) => Promise<boolean>
-  sent?: { periods: Set<string>; phone: Set<string> }
+  sent?: typeof usageAlertsSent
   schedule?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>
   cancel?: (timer: ReturnType<typeof setTimeout>) => void
 }) {
@@ -80,13 +88,16 @@ export function watchUsageAlerts(input: {
  * alert went or is on its way, so that retry never repeats the phone alert (F28). Its key is added before the send, so
  * overlapping reads cannot send twice, and removed only when `sendPhoneAlert` held the alert back or the send failed,
  * so a later retry (while the desktop notification keeps failing) tries the phone again, as before.
+ *
+ * `onUsageAlert` listeners hear of this computer's notification as it goes. Like the phone alert, a period is said once
+ * (`sent.shown`), whatever becomes of the notification.
  */
 export function sendUsageAlert(input: {
   status: ModelPlanStatus.Status | undefined
   identity: string | undefined
   desktop: boolean
   phone: boolean
-  sent: { periods: Set<string>; phone: Set<string> }
+  sent: typeof usageAlertsSent
   platform: Pick<Platform, "notify">
   sendPhone: (alert: PhoneAlert) => Promise<boolean>
 }) {
@@ -112,6 +123,10 @@ export function sendUsageAlert(input: {
     })
   }
   if (!input.desktop) return
+  if (listeners.size > 0 && !input.sent.shown.has(key)) {
+    input.sent.shown.add(key)
+    listeners.forEach((listener) => listener())
+  }
   return input.platform
     .notify(
       "Vector Codium usage",

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 
 // WP A42 (contract: "e2e in CI with a virtual WebAuthn authenticator pairing and approving"). Settings → Remote on the
 // desktop's real link and the phone app's real Pair and Approvals pages, in one page, meet through an in-memory relay

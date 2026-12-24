@@ -233,10 +233,15 @@ for (const way of WAYS) {
     await type(page, way.text)
     if (way.row) await page.locator(way.row).click()
     if (!way.row) await page.keyboard.press("Enter")
-    const dialog = page.getByRole("dialog")
-    await expect(dialog.getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
-    await expect(dialog.getByText("Another app may be using the Stop shortcut. Choose another.").first()).toBeVisible()
-    await expect(dialog.getByRole("button", { name: "Not now" })).toHaveCount(0)
+    const settings = page.locator('[data-vxs-settings="content"]')
+    await expect(settings.getByRole("heading", { level: 1, name: Hands.NAME, exact: true })).toBeVisible()
+    await expect(
+      settings.getByText("Another app may be using the Stop shortcut. Choose another.").first(),
+    ).toBeVisible()
+    // The setting alone: none of the setup's questions.
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(settings).toHaveCount(0)
     await expect(editor(page)).toHaveText(`@${Hands.MENTION}${way.words}`)
     expect(sends).toEqual([])
   })
@@ -712,6 +717,119 @@ for (const on of [true, false]) {
   })
 }
 
+// With the switch off, today's dialog cannot start a job any more once the message box is gone.
+for (const enabled of [false, true])
+  test(`a question in the message box's place leaves Start its answer: retention ${enabled ? "on" : "off"}`, async ({
+    page,
+  }) => {
+    const engine = { fails: false, enabled: false, asked: false }
+    await open(
+      page,
+      {
+        cloud: {},
+        zeroDataRetention: () => (engine.fails ? undefined : { ...RETENTION_OFF, enabled: engine.enabled }),
+      },
+      {
+        change: (setup) => {
+          const question = {
+            id: "que_place",
+            sessionID: setup.sessionID,
+            questions: [
+              { header: "Order", question: "Which one first?", options: [{ label: "The first", description: "" }] },
+            ],
+          }
+          return {
+            ...setup,
+            mock: {
+              ...setup.mock,
+              eventRetry: 200,
+              questions: () => (engine.asked ? [question] : []),
+              events: () =>
+                engine.asked
+                  ? [{ directory: setup.directory, payload: { type: "question.asked", properties: question } }]
+                  : [],
+            },
+          }
+        },
+      },
+    )
+    await type(page, "/cloud")
+    await page.keyboard.press("Enter")
+    await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
+    engine.asked = true
+    await expect(page.locator('[data-slot="question-text"]')).toHaveText("Which one first?")
+    await expect(editor(page)).toHaveCount(0)
+    const start = page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
+    const sent = async () =>
+      (await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)
+    engine.fails = true
+    await start.click()
+    await expect(page.getByText(/could not read zero data retention/).first()).toBeVisible()
+    expect(await sent()).toEqual([])
+    engine.fails = false
+    engine.enabled = enabled
+    await start.click()
+    if (enabled) {
+      await expect(page.getByText(/Zero data retention is on and the web is off/)).toBeVisible()
+      await expect(page.getByRole("dialog")).toBeVisible()
+      expect(await sent()).toEqual([])
+      return
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(await sent()).toEqual(["run the slow tests"])
+  })
+
+test("a question that comes while Start asks about zero data retention does not cost the answer", async ({ page }) => {
+  const engine: { step: "open" | "reload" | "asked"; held?: Promise<void> } = { step: "open" }
+  await open(
+    page,
+    { cloud: {}, zeroDataRetention: async () => (await engine.held, RETENTION_OFF) },
+    {
+      change: (setup) => {
+        const question = {
+          id: "que_place",
+          sessionID: setup.sessionID,
+          questions: [
+            { header: "Order", question: "Which one first?", options: [{ label: "The first", description: "" }] },
+          ],
+        }
+        return {
+          ...setup,
+          mock: {
+            ...setup.mock,
+            eventRetry: 200,
+            questions: () => (engine.step === "asked" ? [question] : []),
+            events: () => {
+              if (engine.step === "reload") return [{ payload: { type: "global.disposed", properties: {} } }]
+              if (engine.step === "asked")
+                return [{ directory: setup.directory, payload: { type: "question.asked", properties: question } }]
+              return []
+            },
+          },
+        }
+      },
+    },
+  )
+  await type(page, "/cloud")
+  await page.keyboard.press("Enter")
+  await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
+  const read = Promise.withResolvers<void>()
+  engine.held = read.promise
+  const asked = page.waitForRequest(/\/zdr(?:\?|$)/)
+  engine.step = "reload"
+  await asked
+  engine.step = "asked"
+  await page.getByRole("dialog").getByRole("button", { name: "Start", exact: true }).click()
+  await expect(page.getByText("Checking zero data retention…").first()).toBeVisible()
+  await expect(editor(page)).toHaveCount(0)
+  read.resolve()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page.getByText(/could not read zero data retention/)).toHaveCount(0)
+  expect((await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)).toEqual([
+    "run the slow tests",
+  ])
+})
+
 test("a draft longer than a cloud job can hold stays after Start", async ({ page }) => {
   await open(page, { cloud: {} })
   await editor(page).click()
@@ -839,7 +957,8 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
     await expect(settings).toBeVisible({ timeout: 1_000 })
   }).toPass()
   await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
-  await expect(settings.getByText("Toggle sidebar", { exact: true })).toBeVisible()
+  await expect(settings.getByText("Hide Vector sidebar", { exact: true })).toBeVisible()
+  await expect(settings.getByText("Toggle sidebar", { exact: true })).toHaveCount(0)
   await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
   await expect(settings.getByText("Live", { exact: true })).toHaveCount(0)
   // A key that ⌘K does not show can still be changed here, as before the catalog kept `hidden`.

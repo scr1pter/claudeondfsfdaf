@@ -22,8 +22,8 @@ export function withReadme<T extends Scenario>(setup: T): T {
 }
 
 /**
- * Opens the editor with README.md in it, and returns it, in either design: from the message box, or from the sidebar's
- * switch where the chat has no box, as in a helper's session.
+ * Opens the editor with README.md in it, and returns it, in either design: from the message box, or from the
+ * sidebar's switch where the chat has no box, as in a helper's session.
  */
 export async function openEditor(page: Page, from: "box" | "sidebar" = "box") {
   // No language server here: its lists are empty.

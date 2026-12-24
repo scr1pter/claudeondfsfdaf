@@ -47,12 +47,13 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
+    // The folder's terminals, those that outlived a reload included.
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
-      return yield* effect.pipe(
-        Effect.provide(
-          locations.get(Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })),
-        ),
-      )
+      const ref = Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })
+      return yield* Effect.gen(function* () {
+        const terminals = PtyHold.over(locations, ref, yield* Pty.Service)
+        return yield* effect.pipe(Effect.provideService(Pty.Service, terminals))
+      }).pipe(Effect.provide(locations.get(ref)))
     })
 
     const shells = Effect.fn("PtyHttpApi.shells")(function* () {
@@ -171,12 +172,13 @@ export const ptyConnectHandlers = HttpApiBuilder.group(PtyConnectApi, "pty-conne
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
+    // The folder's terminals, those that outlived a reload included.
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
-      return yield* effect.pipe(
-        Effect.provide(
-          locations.get(Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })),
-        ),
-      )
+      const ref = Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })
+      return yield* Effect.gen(function* () {
+        const terminals = PtyHold.over(locations, ref, yield* Pty.Service)
+        return yield* effect.pipe(Effect.provideService(Pty.Service, terminals))
+      }).pipe(Effect.provide(locations.get(ref)))
     })
 
     return handlers.handleRaw(

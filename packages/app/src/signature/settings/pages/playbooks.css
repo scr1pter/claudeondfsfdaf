@@ -56,7 +56,7 @@ html[data-shell="signature"] [data-vxs-playbooks] [data-part="buttons"] {
   margin-top: 12px;
 }
 
-html[data-shell="signature"] [data-vxs-playbooks] [data-component="vxs-button"][data-kind="ghost"] {
+html[data-shell="signature"] [data-vxs-playbooks] [data-component="vxs-button"][data-kind="ghost"]:not(:hover) {
   color: var(--vxs-text-2);
 }
 

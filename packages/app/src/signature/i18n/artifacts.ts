@@ -1,6 +1,10 @@
 // Artifacts pane copy (U45), from the Artifacts board; the states the board does not draw are from artifacts.md 3.
 export const artifacts = {
   "vxs.artifacts.title": "Artifacts",
+  "vxs.artifacts.badge.one": "1 artifact",
+  "vxs.artifacts.badge.other": "{{count}} artifacts",
+  "vxs.artifacts.badge.session.one": "1 artifact in this session",
+  "vxs.artifacts.badge.session.other": "{{count}} artifacts in this session",
   "vxs.artifacts.scope": "Scope",
   "vxs.artifacts.scope.session": "This session",
   "vxs.artifacts.scope.project": "This repository",
@@ -56,8 +60,6 @@ export const artifacts = {
   "vxs.artifacts.delete.title": "Delete from Artifacts?",
   "vxs.artifacts.delete.detail": "{{title}} leaves this list. The file and the chat stay as they are.",
   "vxs.artifacts.delete.confirm": "Delete",
-  "vxs.artifacts.report.label": "Research report",
-  "vxs.artifacts.report.preview": "Preview",
   "vxs.artifacts.report.actions": "Report actions",
   "vxs.artifacts.report.download": "Download the report",
   "vxs.artifacts.report.sources": "Sources",
@@ -88,11 +90,14 @@ export const artifacts = {
   "vxs.artifacts.body.desktop": "Page previews need the Vector desktop app.",
   "vxs.artifacts.body.pdf": "Open this PDF to read it.",
   "vxs.artifacts.body.offline": "Vector is offline.",
+  "vxs.artifacts.place.close": "Close artifacts",
   "vxs.artifacts.place.project": "Repository: {{name}}",
   "vxs.artifacts.place.projects": "Repositories",
   "vxs.artifacts.place.all": "All repositories",
   "vxs.artifacts.place.failed": "Couldn’t load every repository.",
-  "vxs.artifacts.place.guest": "Only the owner can see a whole repository’s artifacts. Open your session to see what it made.",
-  "vxs.artifacts.place.missing": "This server can’t list a repository’s artifacts yet. Open a session to see what it made.",
+  "vxs.artifacts.place.guest":
+    "Only the owner can see a whole repository’s artifacts. Open your session to see what it made.",
+  "vxs.artifacts.place.missing":
+    "This server can’t list a repository’s artifacts yet. Open a session to see what it made.",
   "vxs.artifacts.fromChat": "Open in Artifacts",
 }

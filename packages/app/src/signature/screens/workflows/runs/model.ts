@@ -1,5 +1,6 @@
 // What the coordinated runs drawer and the agent launcher say about a run, a task or an installed agent. Pure: the
 // words are copy keys, so the rules can be tested without a window.
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import type { HostRow } from "@/features/agents/host-locally-model"
 import type { WorkspaceNavigationItem } from "@/components/workspace-navigation"
 import type { ParallelWorkspaceRecord, SwarmRunRecord } from "@/pages/layout-new"
@@ -110,6 +111,48 @@ export const openWorkspaces = (
     return record ? [{ item, record }] : []
   })
 
+export type RunModel = {
+  providerID: string
+  providerName: string
+  modelID: string
+  modelName: string
+  codium?: { locked: boolean; manualOnly: boolean; auto: boolean }
+}
+
+/**
+ * The connected models a run may use beside the chosen one, as the desktop picks them (swarmModelPool in
+ * desktop/src/main/swarm-plan.ts; model.test.ts compares the two): Codium's only when a Codium model was chosen, and
+ * never Auto, a locked one or one that is only used when a person picks it.
+ */
+export const otherRunModels = <T extends RunModel>(
+  models: readonly T[],
+  chosen: { providerID: string; modelID: string },
+) =>
+  models.filter((item) => {
+    if (item.providerID === chosen.providerID && item.modelID === chosen.modelID) return false
+    if (item.providerID !== ModelPlanStatus.PROVIDER_ID) return true
+    return (
+      chosen.providerID === ModelPlanStatus.PROVIDER_ID &&
+      item.modelID !== ModelPlanStatus.AUTO_ID &&
+      !item.codium?.auto &&
+      !item.codium?.locked &&
+      !item.codium?.manualOnly
+    )
+  })
+
+const NAMED = 4
+/** Those models in words: each by name while they are few, then the first ones and how many more, and from whom. */
+export function runModelNames(models: readonly RunModel[]) {
+  const names = models.map((item) => `${item.modelName} (${item.providerName})`)
+  const shown = names.slice(0, names.length > NAMED ? NAMED - 1 : NAMED)
+  return {
+    names: shown.join(", "),
+    more: names.length - shown.length,
+    providers: [...new Set(models.slice(shown.length).map((item) => item.providerName))].join(", "),
+    all: names.join(", "),
+  }
+}
+
 /** An agent row's second line in the launcher's list. */
 export function hostStatus(row: HostRow): VxsKey {
   if (row.state === "ready")
@@ -122,5 +165,5 @@ export function hostStatus(row: HostRow): VxsKey {
 }
 
 // Two names the app fills in itself (pages/layout-new.tsx) use a word the redesign never shows (D6).
-export const groupName = (name: string) => (name === "Agent team" ? undefined : name)
+export const groupName = (name: string) => (["Agent group", "Agent team"].includes(name) ? undefined : name)
 export const memberName = (name: string) => (name === "Teammate" ? undefined : name)

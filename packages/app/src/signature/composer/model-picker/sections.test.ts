@@ -129,9 +129,12 @@ describe("sections", () => {
 
   test("no model is lost between a section's parts", () => {
     const groups = groupsOf(all)
-    expect(groups.flatMap((group) => [...group.lead, ...group.more, ...group.tail]).map((item) => item.id).toSorted()).toEqual(
-      ids(all).toSorted(),
-    )
+    expect(
+      groups
+        .flatMap((group) => [...group.lead, ...group.more, ...group.tail])
+        .map((item) => item.id)
+        .toSorted(),
+    ).toEqual(ids(all).toSorted())
   })
 
   test("a search keeps the section order and puts the best match first in each", () => {
@@ -144,7 +147,11 @@ describe("sections", () => {
 describe("recently used", () => {
   test("three at most, without the current one, without a model that is gone, and each once", () => {
     const wanted = [all[1], all[0], undefined, model("gone", "gone"), all[2], all[2], all[5], all[6]]
-    expect(ids(pickerRecents(all, wanted, "vector-plan:vector/codium-auto"))).toEqual(["plain-one", "plain-two", "free-a"])
+    expect(ids(pickerRecents(all, wanted, "vector-plan:vector/codium-auto"))).toEqual([
+      "plain-one",
+      "plain-two",
+      "free-a",
+    ])
   })
 })
 
@@ -215,7 +222,13 @@ describe("the list", () => {
   test("a host's fixed list has the current model on top and nothing to open or connect", () => {
     const models = ["one", "two", "three"].map((id) => model("agent", id, { source: "config" }))
     const list = fixedEntries({ models, term: "", now: NOW, current: "agent:two" })
-    expect(keys(list)).toEqual(["caption:current", "current:agent:two", "caption:provider:agent", "agent:one", "agent:three"])
+    expect(keys(list)).toEqual([
+      "caption:current",
+      "current:agent:two",
+      "caption:provider:agent",
+      "agent:one",
+      "agent:three",
+    ])
     const recent = fixedEntries({ models, term: "", now: NOW, current: "agent:two", recent: [models[2]] })
     expect(keys(recent)).toEqual([
       "caption:current",

@@ -63,6 +63,10 @@ export type ScheduledAgentRecord = {
   // was pulled forward by a manual run. The following occurrence is computed
   // from this, so running a task by hand never shifts its schedule.
   scheduledFor?: string
+  // How far local time was from UTC at that occurrence, in minutes, as
+  // getTimezoneOffset says it. Another answer for the same moment later means
+  // that the computer changed its time zone. Repeating records only.
+  slotOffset?: number
   status: ScheduledAgentStatus
   createdAt: string
   startedAt?: string
@@ -108,7 +112,7 @@ export type ScheduledAgentsStore = {
 export type ScheduledAgentRequest = (
   engine: ScheduledAgentEngine,
   path: string,
-  init?: { method?: string; body?: unknown },
+  init?: { method?: string; body?: unknown; signal?: AbortSignal },
 ) => Promise<unknown>
 
 // The targets a record runs against. A record from before multi-repo targeting
@@ -140,6 +144,34 @@ export function advanceSchedule(
   return advanceSchedule(recurrence, next, from, skipped + 1)
 }
 
+// The same day and time on the wall as `slot`, where the computer is now. "Every
+// day at 9:00" is a promise about the clock on the wall: taken as a fixed
+// instant, a run saved in New York comes at 6:00 in Los Angeles and a second
+// one at 9:00 on the same day.
+export function slotHere(slot: string, offset: number | undefined) {
+  const at = new Date(slot)
+  if (offset === undefined || !Number.isFinite(at.getTime()) || at.getTimezoneOffset() === offset) return at
+  const wall = new Date(at.getTime() - offset * 60_000)
+  return new Date(
+    wall.getUTCFullYear(),
+    wall.getUTCMonth(),
+    wall.getUTCDate(),
+    wall.getUTCHours(),
+    wall.getUTCMinutes(),
+    wall.getUTCSeconds(),
+  )
+}
+
+// Node reads the computer's time zone once and keeps it, however long Vector stays open, while its windows follow the
+// computer. Taking TZ out of the environment makes Node read the zone again, also when TZ is not in it. On Windows Node
+// then takes the zone Chromium keeps, which follows the computer once a window is open.
+function rereadZone() {
+  if (!process.env.TZ) delete process.env.TZ
+}
+
+const repeats = (record: Pick<ScheduledAgentRecord, "recurrence">) =>
+  !!record.recurrence && record.recurrence.kind !== "once"
+
 // Says out loud that a burst was collapsed, so the tray and the panel can admit
 // the task did not run while the app was closed instead of quietly pretending
 // it kept up.
@@ -154,14 +186,25 @@ export function describeCatchUp(record: Pick<ScheduledAgentRecord, "missedRuns">
 // task a second time. A recurring task is different: its whole purpose is to
 // fire again, and a pause that straddled a run leaves it "completed" (see the
 // `!item.paused` branch in the completion handler), so resuming has to put it
-// back on the schedule.
+// back on the schedule. A run at work stays at work whatever is pressed: called
+// "scheduled" it would count as due again after a restart.
 export function pausedStatus(
   record: Pick<ScheduledAgentRecord, "status" | "recurrence">,
   paused: boolean,
 ): ScheduledAgentStatus {
   if (paused) return record.status === "scheduled" ? "canceled" : record.status
-  if (record.recurrence && record.recurrence.kind !== "once") return "scheduled"
+  if (record.status === "running") return "running"
+  if (repeats(record)) return "scheduled"
   return record.status === "canceled" ? "scheduled" : record.status
+}
+
+// Whether "Resume all" has something to do for this record. A one-time run whose
+// moment has passed is left out: resuming it starts the unattended run at once,
+// and only its own button may ask for that.
+function resumable(record: ScheduledAgentRecord, now: Date) {
+  if (!record.paused) return false
+  if (repeats(record)) return true
+  return pausedStatus(record, false) === "scheduled" && Date.parse(record.runAt) > now.getTime()
 }
 
 function engineHeaders(engine: ScheduledAgentEngine) {
@@ -181,6 +224,7 @@ const engineRequest: ScheduledAgentRequest = async (engine, path, init = {}) => 
     method: init.method ?? "GET",
     headers: engineHeaders(engine),
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: init.signal,
   })
   if (!response.ok) {
     throw engineFailure(response.status, await response.text().catch(() => ""))
@@ -287,7 +331,7 @@ export function createScheduledAgents(
   // The engine's JSON is untrusted, so this is the one place that pretends
   // otherwise: every call site declares the shape it reads and treats every
   // field in it as optional.
-  const request = <T>(engine: ScheduledAgentEngine, path: string, init?: { method?: string; body?: unknown }) =>
+  const request = <T>(engine: ScheduledAgentEngine, path: string, init?: Parameters<ScheduledAgentRequest>[2]) =>
     transport(engine, path, init) as Promise<T>
   const delay =
     deps.delay ?? ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)))
@@ -372,7 +416,7 @@ export function createScheduledAgents(
     // failed only when nothing succeeded anywhere. Partial failures stay
     // visible through `error` and the per-target results.
     const status = (settled ?? []).some((result) => result.status === "completed") || !error ? "completed" : "failed"
-    const anchor = new Date(record.scheduledFor ?? record.runAt)
+    const anchor = slotHere(record.scheduledFor ?? record.runAt, record.slotOffset)
     const advanced =
       record.recurrence && record.recurrence.kind !== "once" && !record.paused
         ? advanceSchedule(record.recurrence, Number.isFinite(anchor.getTime()) ? anchor : clock(), clock())
@@ -390,6 +434,7 @@ export function createScheduledAgents(
       error,
       results: settled,
       runAt: advanced.next.toISOString(),
+      slotOffset: advanced.next.getTimezoneOffset(),
       scheduledFor: undefined,
       missedRuns: advanced.skipped || undefined,
     }
@@ -477,6 +522,18 @@ export function createScheduledAgents(
       throw new Error(
         "This automation was saved without a model. Open Automations and recreate it so Vector can pin your current model before it runs.",
       )
+    }
+    // While zero data retention is on the engine refuses every prompt sent here,
+    // and a session opened for one would stay behind empty after each run. An
+    // engine that does not answer this refuses the prompt itself.
+    if (!target.sessionId) {
+      const policy = await request<{ enabled?: unknown } | undefined>(engine, "/zdr", {
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => undefined)
+      if (policy?.enabled === true) {
+        const { ReviewSessionAdmission } = await import("@vectordevai/core/review/session-admission")
+        throw new Error(ReviewSessionAdmission.GLOBAL_REFUSAL)
+      }
     }
     const sessionId =
       target.sessionId ??
@@ -689,12 +746,33 @@ export function createScheduledAgents(
     }
   }
 
+  // Moves the pending repeating runs to the time zone the computer is in now.
+  // One pulled forward by hand is due at an instant, not at a time of day; its
+  // occurrence is moved when the run ends.
+  function followZone() {
+    rereadZone()
+    const records = readRecords()
+    const moved = records.map((record) => {
+      if (record.status !== "scheduled" || !repeats(record)) return record
+      const slot = new Date(record.scheduledFor ?? record.runAt)
+      // Saved by a version that did not keep the offset: this is the zone it counts from.
+      if (record.slotOffset === undefined && Number.isFinite(slot.getTime()))
+        return { ...record, slotOffset: slot.getTimezoneOffset() }
+      if (record.scheduledFor) return record
+      const at = slotHere(record.runAt, record.slotOffset)
+      if (!Number.isFinite(at.getTime()) || at.getTime() === Date.parse(record.runAt)) return record
+      return { ...record, runAt: at.toISOString(), slotOffset: at.getTimezoneOffset() }
+    })
+    if (moved.some((record, index) => record !== records[index])) writeRecords(moved)
+  }
+
   // Selection and every launch start synchronously — a record is marked running
   // before the first await — so a tick that overlaps another never picks the
   // same record twice, and a six-hour run never stops a later tick from
   // starting other records.
   async function tick() {
     if (!engineProvider) return
+    followZone()
     const provider = engineProvider
     const nowMs = clock().getTime()
     readRecords()
@@ -742,21 +820,23 @@ export function createScheduledAgents(
   }
 
   function setPaused(id: string, paused: boolean) {
-    return updateRecord(id, (record) => ({
-      ...record,
-      paused,
-      // Resuming a recurring task moves it to its next real moment; without this
-      // it would still hold a runAt in the past and fire immediately. The parked
-      // occurrence is abandoned rather than caught up. A run that is still in
-      // flight keeps its current anchor: completion advances that slot itself,
-      // and moving it here as well would skip the next occurrence.
-      runAt:
-        !paused && record.status !== "running" && record.recurrence && record.recurrence.kind !== "once"
-          ? (nextRun(record.recurrence, clock())?.toISOString() ?? record.runAt)
-          : record.runAt,
-      scheduledFor: paused || record.status === "running" ? record.scheduledFor : undefined,
-      status: pausedStatus(record, paused),
-    }))
+    rereadZone()
+    return updateRecord(id, (record) => {
+      const next = !paused && record.status !== "running" && repeats(record) && nextRun(record.recurrence!, clock())
+      return {
+        ...record,
+        paused,
+        // Resuming a recurring task moves it to its next real moment; without this
+        // it would still hold a runAt in the past and fire immediately. The parked
+        // occurrence is abandoned rather than caught up. A run that is still in
+        // flight keeps its current anchor: completion advances that slot itself,
+        // and moving it here as well would skip the next occurrence.
+        runAt: next ? next.toISOString() : record.runAt,
+        slotOffset: next ? next.getTimezoneOffset() : record.slotOffset,
+        scheduledFor: paused || record.status === "running" ? record.scheduledFor : undefined,
+        status: pausedStatus(record, paused),
+      }
+    })
   }
 
   return {
@@ -799,8 +879,7 @@ export function createScheduledAgents(
         nextRunAt: upcoming.length === 0 ? undefined : Math.min(...upcoming),
         // A paused record only counts as resumable if resuming would actually
         // re-arm it; one that already ran to completion never will.
-        pausedTasks: records.filter((record) => record.paused === true && pausedStatus(record, false) === "scheduled")
-          .length,
+        pausedTasks: records.filter((record) => resumable(record, clock())).length,
       }
     },
 
@@ -828,11 +907,7 @@ export function createScheduledAgents(
 
     setAllPaused(paused: boolean) {
       return readRecords()
-        .filter((record) =>
-          paused
-            ? record.status === "scheduled" && !record.paused
-            : record.paused === true && pausedStatus(record, false) === "scheduled",
-        )
+        .filter((record) => (paused ? record.status === "scheduled" && !record.paused : resumable(record, clock())))
         .map((record) => setPaused(record.id, paused))
     },
 
@@ -850,6 +925,8 @@ export function createScheduledAgents(
 
       // Past times are clamped to now so the record fires on the next scheduler
       // tick instead of being rejected.
+      const runAt = new Date(Math.max(parsed, clock().getTime()))
+      rereadZone()
       const record: ScheduledAgentRecord = {
         id: randomUUID(),
         title: input.title?.trim() || prompt.split("\n")[0]?.slice(0, 80),
@@ -862,7 +939,8 @@ export function createScheduledAgents(
         recurrence: input.recurrence,
         paused: false,
         parentSessionId: input.parentSessionId?.trim() || undefined,
-        runAt: new Date(Math.max(parsed, clock().getTime())).toISOString(),
+        runAt: runAt.toISOString(),
+        slotOffset: repeats(input) ? runAt.getTimezoneOffset() : undefined,
         status: "scheduled",
         createdAt: nowIso(),
       }
