@@ -2514,6 +2514,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
 
     if (event.key === "Escape") {
+      // The input method takes it, to drop the word being composed.
+      if (isImeComposing(event)) return
       if (store.popover) {
         closePopover()
         event.preventDefault()
@@ -2529,7 +2531,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       }
 
       if (working()) {
-        void abort()
+        // Held down, it has closed a list or left the terminal already.
+        if (!event.repeat) void abort()
         event.preventDefault()
         event.stopPropagation()
         return

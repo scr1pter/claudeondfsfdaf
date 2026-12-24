@@ -331,6 +331,45 @@ test("flag on: the stop menu takes the keyboard, Escape hands focus back and a p
   await expect(menu).toHaveCount(0)
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: Escape for a word being composed, or held on from a list, stops no turn`, async ({
+    page,
+  }) => {
+    const setup = scenario({ status: "busy" })
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const stops: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/abort")) stops.push(request.url())
+    })
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    await expect(page.locator('[data-action="prompt-submit"]').first()).toHaveAccessibleName("Stop")
+    await editor.click()
+    const session = await page.context().newCDPSession(page)
+    await session.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+    await expect(editor).toHaveText("にほ")
+    await page.keyboard.press("Escape")
+    await session.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 })
+    await expect(editor).toHaveText("")
+
+    await page.keyboard.type("/")
+    const list = page.getByText("/compact", { exact: true }).first()
+    await expect(list).toBeVisible()
+    await page.keyboard.down("Escape")
+    await expect(list).toHaveCount(0)
+    await page.keyboard.down("Escape")
+    await page.keyboard.up("Escape")
+    await page.keyboard.press("Backspace")
+    await expect(editor).toHaveText("")
+    expect(stops).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect.poll(() => stops.length).toBe(1)
+  })
+
 test("flag on: the work line says how long, which model, how many tasks and the running task's step", async ({
   page,
 }) => {
