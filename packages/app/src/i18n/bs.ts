@@ -872,6 +872,7 @@ export const dict = {
     "Pokretanje shell komande izvan shell sandboxa. Uvijek dozvoli pušta svaku sljedeću komandu koja se ne može pokrenuti u sandboxu da radi izvan njega bez pitanja",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Otvaranje terminala izvan shell sandboxa. Pita svaki put",
+  "session.permission.read.link": "{{name}} je veza na {{target}}",
   "session.permission.unsandboxed.command": "Komanda",
 
   "session.delete.failed.title": "Neuspjelo brisanje sesije",

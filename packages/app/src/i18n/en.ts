@@ -1557,6 +1557,7 @@ export const dict = {
     "Run a shell command outside the shell sandbox. Allow always lets every later command that cannot be sandboxed run outside it without asking",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Open a terminal outside the shell sandbox. It asks every time",
+  "session.permission.read.link": "{{name}} is a link to {{target}}",
   "session.permission.unsandboxed.command": "Command",
   "settings.permissions.tool.research_keep.description":
     "Keep this research in the repository's brain, so later requests can recall its report. It was written from web pages, so keep only research you trust",

@@ -45,7 +45,7 @@ import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import { assertExternalDirectoryEffect, readPatterns, readsUnasked } from "@/tool/external-directory"
+import { assertExternalDirectoryEffect, heldLink, readPatterns, readsUnasked } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "../mcp"
@@ -2203,9 +2203,56 @@ const layer = Layer.effect(
           }
           if (keptInstead(input.parts, part)) return [{ ...part, messageID: info.id, sessionID: input.sessionID }]
           const url = new URL(part.url)
+          // A file the user attached is theirs to share, wherever it lives. A file part written by a model, a
+          // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
+          const attachedByUser = options?.userFile?.(part.url) === true
+          const instance = yield* InstanceState.context
+          const askRead = (
+            request: Parameters<Tool.Context["ask"]>[0],
+            link?: ReturnType<typeof heldLink>,
+          ) =>
+            permission
+              .ask({
+                ...request,
+                metadata: { ...request.metadata, ...(link ? { link } : {}) },
+                sessionID: input.sessionID,
+                ruleset: Permission.merge(ag.permission, current.permission ?? []),
+              })
+              .pipe(Effect.orDie)
           switch (url.protocol) {
             case "data:":
               if (part.mime === "text/plain") {
+                // A file dropped on the message comes with its text, and with its path as its name.
+                const file = part.filename
+                const admitted = yield* Effect.suspend(() => {
+                  const link =
+                    attachedByUser && file && path.isAbsolute(file) ? heldLink(instance.worktree, file) : undefined
+                  if (!link) return Effect.void
+                  return askRead(
+                    { permission: "read", patterns: [link.name, link.target], always: ["*"], metadata: {} },
+                    link,
+                  )
+                }).pipe(Effect.exit)
+                if (Exit.isFailure(admitted)) {
+                  const error = Cause.squash(admitted.cause)
+                  yield* Effect.logError("failed to read file", { error, filepath: file })
+                  const message = error instanceof Error ? error.message : String(error)
+                  yield* events.publish(Session.Event.Error, {
+                    sessionID: input.sessionID,
+                    error: new NamedError.Unknown({ message }).toObject(),
+                  })
+                  // Carries the client part's id, as a refused binary file does below, and never its data.
+                  return [
+                    {
+                      id: part.id,
+                      messageID: info.id,
+                      sessionID: input.sessionID,
+                      type: "text",
+                      synthetic: true,
+                      text: `Read tool failed to read ${file} with the following error: ${message}`,
+                    },
+                  ]
+                }
                 return [
                   {
                     messageID: info.id,
@@ -2232,15 +2279,12 @@ const layer = Layer.effect(
 
               const { read } = yield* registry.named()
               const controller = new AbortController()
-              // A file the user attached is theirs to share, wherever it lives. A file part written by a model, a
-              // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
-              const attachedByUser = options?.userFile?.(part.url) === true
               // A guest family's attachment passes the same private-folder and output checks as its Read calls.
               const access = PrivateAccess.make({
                 sessionID: input.sessionID,
                 audience: privacy,
                 git,
-                instance: yield* InstanceState.context,
+                instance,
               })
               // Reading this file for a plan starts no language server, as the plan agent's own reading does not.
               const planning =
@@ -2261,16 +2305,10 @@ const layer = Layer.effect(
                 assertReadable: (request) =>
                   access.read(request.files, { ancestors: request.recursive }).pipe(Effect.orDie),
                 assertOutput: (value) => access.output(value).pipe(Effect.asVoid, Effect.orDie),
-                ask: (request) =>
-                  attachedByUser
-                    ? Effect.void
-                    : permission
-                        .ask({
-                          ...request,
-                          sessionID: input.sessionID,
-                          ruleset: Permission.merge(ag.permission, current.permission ?? []),
-                        })
-                        .pipe(Effect.orDie),
+                ask: (request) => {
+                  const link = heldLink(instance.worktree, filepath)
+                  return attachedByUser && !link ? Effect.void : askRead(request, link)
+                },
               }
               const execRead = (args: Parameters<typeof read.execute>[0]) =>
                 read.execute(args, readContext).pipe(Effect.onInterrupt(() => Effect.sync(() => controller.abort())))
@@ -2414,7 +2452,6 @@ const layer = Layer.effect(
               // Binary attachments skip the Read tool's text handling, never its boundary: the same
               // outside-directory and read permission checks run before any byte leaves the disk.
               const bytes = yield* Effect.gen(function* () {
-                const instance = yield* InstanceState.context
                 yield* access.read([filepath]).pipe(Effect.orDie)
                 yield* assertExternalDirectoryEffect(readContext, filepath, { bypass: attachedByUser })
                 yield* readContext.ask({

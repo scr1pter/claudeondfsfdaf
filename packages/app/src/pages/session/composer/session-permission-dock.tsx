@@ -44,6 +44,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
     if (value === key) return ""
     return value
   }
+  const link = () => PermissionPolicy.readLink(props.request)
   const cloudScope = () => cloudPermissionScope(props.request)
   const statements = () => permissionStatements(props.request)
   const terminalScope = () => terminalPermissionScope(props.request)
@@ -121,6 +122,15 @@ function GenericPermissionDock(props: PermissionDockProps) {
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-hint">{toolDescription()}</div>
         </div>
+      </Show>
+
+      <Show when={link()}>
+        {(link) => (
+          <div data-slot="permission-row">
+            <span data-slot="permission-spacer" aria-hidden="true" />
+            <div data-slot="permission-hint">{language.t("session.permission.read.link", link())}</div>
+          </div>
+        )}
       </Show>
 
       <Show when={connectConsentDetails(props.request)}>

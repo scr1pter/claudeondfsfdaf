@@ -19,6 +19,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { afterAll, expect, test } from "bun:test"
 import { $ } from "bun"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Stream } from "effect"
+import { symlink } from "fs/promises"
 import path from "path"
 import { dynamicTool, jsonSchema, type Tool } from "ai"
 import { fileURLToPath, pathToFileURL } from "url"
@@ -4344,6 +4345,95 @@ noLLMServer.instance(
       expect(JSON.stringify(msg.parts)).toContain("user-notes")
     }),
   { trusted: true, config: cfg },
+)
+
+unixNoLLMServer(
+  "the user's attachment asks only when its name is a link to a file that holds secrets",
+  () =>
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      yield* writeText(path.join(dir, ".env"), "ATTACHED_VALUE=made-up")
+      yield* writeText(path.join(dir, "certs", "server.pem"), "attached-key-body")
+      yield* writeText(path.join(dir, "guide.md"), "ordinary-guide")
+      yield* Effect.promise(async () => {
+        await symlink(".env", path.join(dir, "notes.txt"))
+        await symlink(path.join("certs", "server.pem"), path.join(dir, "photo.bin"))
+        await symlink("guide.md", path.join(dir, "readme.txt"))
+      })
+      const { prompt, sessions } = yield* boot()
+      const permission = yield* Permission.Service
+      const send = Effect.fnUntraced(function* (part: { mime: string; filename: string; url: string }) {
+        const session = yield* sessions.create({})
+        const fiber = yield* prompt
+          .prompt(
+            {
+              sessionID: session.id,
+              agent: "build",
+              model: ref,
+              noReply: true,
+              parts: [{ id: PartID.ascending(), type: "file", ...part }],
+            },
+            { userFile: () => true },
+          )
+          .pipe(Effect.forkChild)
+        const asked = yield* pollWithTimeout(
+          Effect.gen(function* () {
+            const items = yield* permission.list()
+            if (items.length > 0) return items
+            return fiber.pollUnsafe() ? [] : undefined
+          }),
+          "the attachment neither asked nor was stored",
+          "20 seconds",
+        )
+        yield* Effect.forEach(asked, (item) => permission.reply({ requestID: item.id, reply: "reject" }))
+        const sent = yield* Fiber.join(fiber)
+        return {
+          asked: asked.map((item) => ({ permission: item.permission, patterns: item.patterns, link: item.metadata.link })),
+          text: JSON.stringify(sent.parts),
+        }
+      })
+      const mention = (name: string, mime = "text/plain") =>
+        send({ mime, filename: name, url: pathToFileURL(path.join(dir, name)).href })
+      const env = {
+        permission: "read",
+        patterns: ["notes.txt", ".env"],
+        link: { name: "notes.txt", target: ".env" },
+      }
+
+      const link = yield* mention("notes.txt")
+      expect(link.asked).toEqual([env])
+      expect(link.text).not.toContain("ATTACHED_VALUE")
+
+      // A file dropped on the message comes with its text already read, and its path as its name.
+      const body = Buffer.from("ATTACHED_VALUE=made-up").toString("base64")
+      const drop = (name: string) =>
+        send({ mime: "text/plain", filename: path.join(dir, name), url: `data:text/plain;base64,${body}` })
+      const dropped = yield* drop("notes.txt")
+      expect(dropped.asked).toEqual([env])
+      expect(dropped.text).not.toContain("ATTACHED_VALUE")
+      expect(dropped.text).not.toContain(body)
+
+      const binary = yield* mention("photo.bin", "application/octet-stream")
+      expect(binary.asked).toEqual([
+        {
+          permission: "read",
+          patterns: ["photo.bin", "certs/server.pem"],
+          link: { name: "photo.bin", target: "certs/server.pem" },
+        },
+      ])
+      expect(binary.text).not.toContain(Buffer.from("attached-key-body").toString("base64"))
+
+      // The user named this file, or a link to a file like any other.
+      for (const own of [yield* mention(".env"), yield* drop(".env")]) {
+        expect(own.asked).toEqual([])
+        expect(own.text).toContain("ATTACHED_VALUE")
+      }
+      const ordinary = yield* mention("readme.txt")
+      expect(ordinary.asked).toEqual([])
+      expect(ordinary.text).toContain("ordinary-guide")
+    }),
+  { trusted: true, git: true, config: cfg },
+  90_000,
 )
 
 noLLMServer.instance(

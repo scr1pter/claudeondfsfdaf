@@ -879,6 +879,7 @@ export const dict = {
     "Kabuk komutunu kabuk korumalı alanının dışında çalıştır. Her zaman izin ver, korumalı alana alınamayan sonraki her komutun sormadan bu alanın dışında çalışmasına izin verir",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Kabuk korumalı alanının dışında bir terminal aç. Her seferinde sorar",
+  "session.permission.read.link": "{{name}}, {{target}} dosyasına giden bir bağlantıdır",
   "session.permission.unsandboxed.command": "Komut",
 
   "session.delete.failed.title": "Oturum silinemedi",

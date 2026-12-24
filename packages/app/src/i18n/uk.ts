@@ -991,6 +991,7 @@ export const dict = {
     "Виконати команду оболонки поза пісочницею оболонки. «Дозволяти завжди» дозволяє кожній наступній команді, яку не можна запустити в пісочниці, виконуватися поза нею без запиту",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Відкрити термінал поза пісочницею оболонки. Запитує щоразу",
+  "session.permission.read.link": "{{name}} — це посилання на {{target}}",
   "session.permission.unsandboxed.command": "Команда",
 
   "session.delete.failed.title": "Не вдалося видалити сесію",
