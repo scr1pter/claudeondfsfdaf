@@ -16,6 +16,7 @@ import type { ProviderMetadata, Usage } from "@vectordevai/llm"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Database } from "@vectordevai/core/database/database"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventV2 } from "@vectordevai/core/event"
 import { EventTable } from "@vectordevai/core/event/sql"
@@ -1016,12 +1017,7 @@ const layer: Layer.Layer<
         .get()
         .pipe(Effect.orDie)
       if (!row) return
-      return {
-        ...row.data,
-        id: row.id,
-        sessionID: row.session_id,
-        messageID: row.message_id,
-      } as SessionV1.Part
+      return MessageV2.part(row)
     })
 
     const create = Effect.fn("Session.create")(function* (
@@ -1099,7 +1095,7 @@ const layer: Layer.Layer<
           ...(parentID && { parentID }),
         })
 
-        for (const part of msg.parts) {
+        for (const part of msg.parts.map(MemoryWords.leaving)) {
           const p: SessionV1.Part = {
             ...(part.type === "step-finish"
               ? {

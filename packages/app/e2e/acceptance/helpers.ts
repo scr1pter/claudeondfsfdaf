@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
 import { ONBOARDING_KEY } from "../signature/flag"
-import { settingsAt, signature } from "../utils/app"
+import { readPermission, settingsAt, signature } from "../utils/app"
 import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
 import { lastUserText, type Hit, type Reply } from "./model-server"
@@ -436,13 +436,8 @@ export async function waitForIdle(page: Page, status: "ready" | "waiting" = "rea
   )
 }
 
-/**
- * Waits until the question on screen takes an answer. In the new design it takes none in its first moment, so that a
- * press meant for something else does not answer it.
- */
-export async function questionTakesAnswer(page: Page) {
-  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
-}
+/** Waits until the question on screen takes an answer: in both designs it takes none in its first moment. */
+export const questionTakesAnswer = readPermission
 
 /**
  * Answers the permission the session is waiting on, from the dock above the composer. The engine remembers `always`
@@ -450,7 +445,6 @@ export async function questionTakesAnswer(page: Page) {
  */
 export async function answerPermission(page: Page, answer: "once" | "always" | "deny") {
   const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
-  await expect(dock).toBeVisible()
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
   await questionTakesAnswer(page)
   await dock.getByRole("button", { name: label, exact: true }).click()
@@ -497,6 +491,7 @@ const TITLES: Record<string, string> = {
   "Environment & servers": "Servers",
   Notifications: "Alerts",
   "Providers & keys": "Providers",
+  "Repository trust": "Decide what a repository may run",
 }
 
 /** The title over a page of the new design's Settings, by the page's name in the list. */

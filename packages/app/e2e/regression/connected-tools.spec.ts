@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from "../utils/test"
-import { openSettings } from "../utils/app"
+import { openSettings, readPermission } from "../utils/app"
 import { reviewRun } from "../../src/features/connect/test-fixture"
 import { assistantMessage, child, directory, openTasks, rootID, setup, task, userMessage } from "../utils/multiagent"
 
@@ -68,8 +68,7 @@ test("connected write approval shows the full patch as text before an explicit o
     (request) =>
       request.method() === "POST" && new URL(request.url()).pathname === "/permission/per_connected_write/reply",
   )
-  // The new design counts no press in an ask's first moment, so that none is given by accident.
-  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+  await readPermission(page)
   await dock.getByRole("button", { name: "Allow once", exact: true }).click()
   expect((await approval).postDataJSON()).toEqual({ reply: "once", confirm: true })
 })

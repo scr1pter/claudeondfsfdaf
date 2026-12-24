@@ -392,6 +392,26 @@ test("Tab stays inside, Back and the dots move, and nothing under the tour is re
   await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
 })
 
+test("a shortcut pressed right after Escape works, however busy the window is", async ({ page }) => {
+  await open(page)
+  await prompt(page).click()
+  await replay(page)
+  // Both in one turn: a busy window hands over waiting keys before its timers run.
+  await page.evaluate(
+    (mac) => {
+      const press = (key: string, more?: KeyboardEventInit) =>
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }),
+        )
+      press("Escape")
+      press("b", { code: "KeyB", metaKey: mac, ctrlKey: !mac })
+    },
+    (await mod(page)) === "Meta",
+  )
+  await expect(card(page)).toHaveCount(0)
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
+})
+
 for (const mode of ["hidden", "rail"] as const)
   test(`opens the sidebar from ${mode} for the stops, and Escape gives it and the focus back`, async ({ page }) => {
     const session = await open(page, { sidebar: { mode, width: 300 } })

@@ -46,7 +46,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const dialog = useDialog()
   // This belongs to the trigger, which stays, so the rows are there before the picker opens.
   const directory = usePickerDirectory()
-  const zdr = useNotZdr(directory, { wait: false })
+  const zdr = useNotZdr(directory, { wait: false, started: () => model.started?.() === true })
   const [own, setOwn] = createSignal(false)
   const [trigger, setTrigger] = createSignal<HTMLElement>()
   const [surface, setSurface] = createSignal<HTMLElement>()
@@ -175,7 +175,7 @@ export function SignatureModelDialog(props: { provider?: string; model?: ModelSe
   const language = useLanguage()
   const dialog = useDialog()
   const directory = usePickerDirectory()
-  const zdr = useNotZdr(directory, { wait: false })
+  const zdr = useNotZdr(directory, { wait: false, started: () => model.started?.() === true })
   return (
     <Dialog.Content
       data-vxs="popover"

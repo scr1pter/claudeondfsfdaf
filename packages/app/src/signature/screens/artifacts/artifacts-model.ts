@@ -1,7 +1,8 @@
 // The Artifacts pane's rules with no component in them: what the list holds, its order, its filters and its times.
 import type { Artifact } from "@vectordevai/schema/artifact"
 import type { PartRow } from "@vectordevai/core/session/artifacts"
-import type { Message, Part } from "@vectordevai/sdk/v2/client"
+import type { Message, Part, Session } from "@vectordevai/sdk/v2/client"
+import { Option, Schema } from "effect"
 
 export type Scope = "session" | "project"
 export type TypeFilter = "all" | Artifact.Kind
@@ -35,10 +36,46 @@ export function partRows(messages: readonly Message[], parts: (messageID: string
 }
 
 /** Whether an undo took this call away: its named message and all after it, from the named part on when there is one. */
-export function undone(row: PartRow, revert: { messageID: string; partID?: string } | undefined) {
+export function undone(
+  row: Pick<PartRow, "id" | "messageID">,
+  revert: { messageID: string; partID?: string } | undefined,
+) {
   if (!revert || row.messageID < revert.messageID) return false
   return row.messageID > revert.messageID || !revert.partID || row.id >= revert.partID
 }
+
+type Family = {
+  root: string
+  session: (id: string) => Pick<Session, "parentID" | "revert" | "metadata"> | undefined
+  messages: (sessionID: string) => readonly Pick<Message, "id">[]
+  parts: (messageID: string) => readonly Part[]
+}
+
+/**
+ * The message from which on a helper's work is undone: it goes with the call that started the helper last, also once
+ * the next prompt has removed that call. The engine's list has the same rule (handlers/artifact.ts).
+ */
+export function undoneSince(id: string, family: Family): string | undefined {
+  const session = family.session(id)
+  const record = Option.getOrUndefined(decodeLaunch(session?.metadata))?.subagent
+  if (id === family.root || !session?.parentID || !record) return
+  const launch = record.parentMessageID
+  const messages = family.messages(session.parentID)
+  const parts = family.parts(launch)
+  const call = parts.find((part) => part.type === "tool" && part.callID === record.callID)
+  // Only what is loaded says that something is gone.
+  if (messages[0] && messages[0].id < launch && !messages.some((message) => message.id === launch)) return launch
+  if (parts.length > 0 && record.callID && !call) return launch
+  if (undone({ id: call?.id ?? "", messageID: launch }, family.session(session.parentID)?.revert)) return launch
+  const above = undoneSince(session.parentID, family)
+  return above !== undefined && launch >= above ? launch : undefined
+}
+
+const decodeLaunch = Schema.decodeUnknownOption(
+  Schema.Struct({
+    subagent: Schema.Struct({ parentMessageID: Schema.String, callID: Schema.optional(Schema.String) }),
+  }),
+)
 
 /**
  * One session's artifacts: what its loaded messages show, over what the engine listed. The engine alone knows whether a
