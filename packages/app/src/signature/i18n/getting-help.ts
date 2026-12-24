@@ -59,7 +59,7 @@ export const gettingHelp = {
   "vxs.where.tools": "MCP and plugins",
   "vxs.where.tools.at": "Sidebar › More",
   "vxs.where.push": "Push to GitHub",
-  "vxs.where.push.at": "Ask Vector to push, or use the terminal",
+  "vxs.where.push.at": "Session … › Push to GitHub…",
   "vxs.where.host": "Models you host",
   "vxs.where.host.at": "Settings › Vector Local",
   "vxs.where.settings.at": "The gear at the foot of the sidebar",
@@ -108,7 +108,7 @@ export const gettingHelp = {
   "vxs.help.doc.browser.body":
     "A real controlled browser beside the chat. You can use it directly, and Vector can inspect and operate that exact same visible page while reading DOM state, console output, runtime failures, and network errors.",
   "vxs.help.doc.push.body":
-    "Ask in the message box, for example “Commit this and push it”. Vector runs git in your repository, and asks first where your permissions say so. The push uses the git sign-in of the computer the repository is on, the same as when you push from the terminal yourself.",
+    "In the desktop app this commits your changes and pushes them to a repository on your account. For GitLab, look for Push to GitLab… in Search. You can also ask in the message box, for example “Commit this and push it”: Vector then runs git in your repository, asks first where your permissions say so, and uses the git sign-in of the computer the repository is on.",
   "vxs.help.doc.terminal.body":
     "A real shell in your repository’s folder, opened as a panel under the session. Run the dev server, git commands, package installs, anything you’d type into any terminal, without leaving Vector.",
 

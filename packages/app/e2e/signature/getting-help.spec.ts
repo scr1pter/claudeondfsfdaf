@@ -191,7 +191,7 @@ test.describe("Getting started", () => {
     await expect(dialog).not.toContainText(/deploy|vector cloud|\bprojects?\b|\bteam\b/i)
   })
 
-  test("says what the Panels menu shows, and where several agents start, by menu and by keys", async ({ page }) => {
+  test("names the Panels menu, the push and where several agents start as they are", async ({ page }) => {
     await open(page)
     await openStarting(page)
     const place = (name: string) =>
@@ -209,6 +209,11 @@ test.describe("Getting started", () => {
     // The menu hands the focus back as it goes.
     await expect(menu).toHaveCount(0)
     await expect(panels).toBeFocused()
+
+    await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+    await expect(menu.getByRole("menuitem", { name: "Push to GitHub…" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(menu).toHaveCount(0)
 
     const launcher = page.getByRole("dialog", { name: "New isolated agent" })
     await page.keyboard.press(words.endsWith("⇧⌘W") ? "Meta+Shift+KeyW" : "Control+Shift+KeyW")
@@ -1089,7 +1094,7 @@ test.describe("the Help drawer", () => {
     await expect(entry(/^Terminal/)).toHaveAttribute("aria-expanded", "false")
     await expect(help(page).getByRole("button", { name: /Deploy|Vector Cloud/ })).toHaveCount(0)
     await entry(/^Push to GitHub/).click()
-    await expect(help(page)).toContainText("Ask Vector to push, or use the terminal")
+    await expect(help(page)).toContainText("Session … › Push to GitHub…")
     await entry(/^Scheduled runs/).click()
     await expect(help(page)).toContainText("Sidebar › Automations")
     await help(page).getByRole("button", { name: "Open the docs site" }).click()

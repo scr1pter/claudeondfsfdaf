@@ -93,7 +93,5 @@ test("the Panels line names the plan pane once that is there", () => {
 })
 
 test("pushing to GitHub has an answer", () => {
-  expect(contextFor("How do I push to GitHub?", drawerDocs(context, ownKeys))).toContain(
-    "Ask Vector to push, or use the terminal",
-  )
+  expect(contextFor("How do I push to GitHub?", drawerDocs(context, ownKeys))).toContain("Session … › Push to GitHub…")
 })
