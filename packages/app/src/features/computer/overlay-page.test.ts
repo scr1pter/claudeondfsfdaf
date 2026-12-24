@@ -273,6 +273,9 @@ describe("views", () => {
     expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "stop_shortcut" }))!.line).toBe(
       "Stopped — another app may be using the Stop shortcut",
     )
+    expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "turn_running" }))!.line).toBe(
+      "Stopped — the conversation may still be running",
+    )
     expect(actions({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual(["check-input", "stop"])
     expect(actions({ phase: "asking", ask: ask("check_in") })).toEqual(["keep-going", "stop"])
     expect(actions({ phase: "paused", pause: "pointer", ask: ask("pointer") })).toEqual([
@@ -327,7 +330,7 @@ describe("views", () => {
     expect(line({ phase: "handoff" })).toBe("Your turn")
     expect(line({ phase: "paused", pause: "input" })).toBe("Paused — you have control")
     expect(line({ phase: "paused", pause: "secure_input", secureInputHolder: "Mail" })).toBe(
-      "Paused — secure typing is on in Mail",
+      "Paused — secure typing is on in “Mail”",
     )
     expect(line({ phase: "done" })).toBe("Done — your computer is yours again")
     expect(line({ phase: "stopped" })).toBe("Stopped — your computer is yours again")

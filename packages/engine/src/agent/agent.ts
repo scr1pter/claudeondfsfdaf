@@ -1,5 +1,6 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { AgentV2 } from "@vectordevai/core/agent"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { Config } from "@/config/config"
 import { ConfigAgent } from "@/config/agent"
@@ -11,6 +12,7 @@ import { Truncate } from "@/tool/truncate"
 import { Auth } from "../auth"
 import { ProviderTransform } from "@/provider/transform"
 import { SessionCodiumAuto } from "@/session/codium-auto"
+import { PlanFile } from "@/session/plan-file"
 import { Token } from "@/util/token"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 
@@ -328,23 +330,8 @@ const layer = Layer.effect(
           ...Object.fromEntries(whitelistedDirs.map((dir) => [dir, "allow"])),
         } satisfies Record<string, "allow" | "ask" | "deny">
 
-        // mirrors github.com/github/gitignore Node.gitignore pattern for .env files
-        const readDefaults = {
-          "*": "allow",
-          "*.env": "ask",
-          "*.env.*": "ask",
-          "*.env.example": "allow",
-          "*.key": "ask",
-          "*.pem": "ask",
-          ".aws/*": "ask",
-          "**/.aws/*": "ask",
-          ".docker/config.json": "ask",
-          "**/.docker/config.json": "ask",
-          ".kube/*": "ask",
-          "**/.kube/*": "ask",
-          ".ssh/*": "ask",
-          "**/.ssh/*": "ask",
-        } satisfies Record<string, "allow" | "ask" | "deny">
+        // The second engine's own, so both ask about the same files.
+        const readDefaults = Object.fromEntries(AgentV2.readDefaults.map((rule) => [rule.resource, rule.effect]))
 
         const defaults = Permission.fromConfig({
           "*": "allow",
@@ -544,8 +531,7 @@ const layer = Layer.effect(
                 },
                 edit: {
                   "*": "deny",
-                  [path.join(".vector", "plans", "*.md")]: "allow",
-                  [path.relative(ctx.worktree, path.join(Global.Path.data, path.join("plans", "*.md")))]: "allow",
+                  ...Object.fromEntries(PlanFile.patterns(ctx.worktree).map((file) => [file, "allow" as const])),
                 },
               }),
               user,

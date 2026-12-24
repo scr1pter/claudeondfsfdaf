@@ -11,6 +11,11 @@ import type { SessionPlan } from "@vectordevai/schema/session-plan"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import type { InstanceContext } from "@/project/instance-context"
 
+/** The files the plan agent may write its plan to, as patterns of the edit permission. */
+export function patterns(worktree: string) {
+  return [path.join(".vector", "plans", "*.md"), path.relative(worktree, path.join(Global.Path.data, "plans", "*.md"))]
+}
+
 /** The first line of the readable copy. */
 export const NOTICE = "A copy of the plan. Change the plan in Vector's Plan pane."
 

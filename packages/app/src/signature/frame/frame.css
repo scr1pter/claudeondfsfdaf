@@ -47,12 +47,49 @@ html[data-shell="signature"] [data-vxs-sidebar][data-mode="rail"] {
   align-items: center;
 }
 
+/* UI scaling in a browser (page-scale.ts). A viewport unit is scaled as well, so the whole window is that much less. */
+html[data-shell="signature"][data-vxs-scaled] {
+  zoom: var(--vxs-zoom, 1);
+}
+
+html[data-shell="signature"][data-vxs-scaled] :is(#root, .h-dvh, .h-screen) {
+  height: calc(100dvh / var(--vxs-zoom, 1));
+}
+
+html[data-shell="signature"][data-vxs-scaled] .w-screen {
+  width: calc(100vw / var(--vxs-zoom, 1));
+}
+
+/* Parts that are older than the new design and measure the window themselves. */
+html[data-shell="signature"][data-vxs-scaled] [data-component="image-preview"] {
+  [data-slot="image-preview-container"] {
+    width: min(calc(100vw / var(--vxs-zoom, 1) - 32px), calc(90vw / var(--vxs-zoom, 1)));
+    height: min(calc(100vh / var(--vxs-zoom, 1) - 32px), calc(90vh / var(--vxs-zoom, 1)));
+  }
+
+  [data-slot="image-preview-container"] [data-slot="image-preview-content"] [data-slot="image-preview-image"] {
+    max-height: calc(90vh / var(--vxs-zoom, 1) - 100px);
+  }
+}
+
+html[data-shell="signature"][data-vxs-scaled] [data-component="dialog"] {
+  &:not([data-size="large"], [data-size="x-large"]) [data-slot="dialog-container"] {
+    max-width: calc(100vw / var(--vxs-zoom, 1) - 16px);
+    max-height: calc(100vh / var(--vxs-zoom, 1) - 16px);
+  }
+
+  &:is([data-size="large"], [data-size="x-large"]) [data-slot="dialog-container"] {
+    max-width: calc(100vw / var(--vxs-zoom, 1) - 32px);
+    max-height: calc(100vh / var(--vxs-zoom, 1) - 32px);
+  }
+}
+
 html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] {
   flex: none;
   height: 44px;
   display: flex;
   align-items: center;
-  padding: 0 8px 0 78px;
+  padding: 0 8px 0 calc(78px / var(--vxs-lights-zoom, 1));
   app-region: drag;
 }
 

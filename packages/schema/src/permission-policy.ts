@@ -216,3 +216,11 @@ export function canAlwaysApprove(permission?: string, always?: readonly string[]
     Boolean(always?.length)
   )
 }
+
+/** The two ends of the link a read question is about, when the file behind it holds secrets by its name. */
+export function readLink(request: { permission: string; metadata: Record<string, unknown> }) {
+  const link = request.permission === "read" ? request.metadata.link : undefined
+  if (!link || typeof link !== "object" || !("name" in link) || !("target" in link)) return undefined
+  if (typeof link.name !== "string" || typeof link.target !== "string") return undefined
+  return { name: link.name, target: link.target }
+}

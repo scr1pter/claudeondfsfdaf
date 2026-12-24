@@ -229,15 +229,26 @@ export function parse(text: string): Incoming[] {
 export function problem(text: string): "unreadable" | "version" | undefined {
   const data = text.trim()
   if (data.includes("\0")) return "unreadable"
-  if (!data.startsWith("{") || Option.isSome(Schema.decodeUnknownOption(Schema.fromJsonString(File))(data)))
-    return undefined
+  // A page of Markdown can start with "[" too: a link, a note's name, a box to tick.
+  const json =
+    /^(?:\{|\[\s*[{"])/.test(data) || Option.isSome(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(data))
+  if (!json || Option.isSome(Schema.decodeUnknownOption(Schema.fromJsonString(File))(data))) return undefined
   const newer = Schema.decodeUnknownOption(
     Schema.fromJsonString(Schema.Struct({ format: Schema.Literal("vector-memory"), version: Schema.Finite })),
   )(data)
   return Option.isSome(newer) && newer.value.version > 1 ? "version" : "unreadable"
 }
 
+/**
+ * A file's text, or undefined when it is in another encoding (PROBLEM.encoding): read as if it were UTF-8, it would come
+ * in with letters missing.
+ */
+export function decode(bytes: Uint8Array) {
+  return Option.getOrUndefined(Option.liftThrowable(() => new TextDecoder("utf-8", { fatal: true }).decode(bytes))())
+}
+
 export const PROBLEM = {
+  encoding: "This file is not UTF-8 text. Save it as UTF-8, then import it.",
   unreadable: "Vector could not read this file. It may be cut off or damaged, or not be an export of memory.",
   version: "This file needs a newer version of Vector. Update Vector, then import it.",
 } as const

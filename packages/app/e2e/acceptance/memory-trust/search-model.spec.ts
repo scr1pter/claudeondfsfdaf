@@ -285,9 +285,15 @@ test("zero data retention leaves the download as it is: it sends nothing of the 
     await download(panel).click()
     await expect(problem(panel)).toContainText("its sha256 was")
     for (const asked of hosts().asked) {
-      expect(Object.keys(asked.headers).toSorted()).toEqual(
-        expect.arrayContaining(["accept-encoding", "host", "user-agent"]),
-      )
+      // The whole set: a header more would be something more that is said.
+      expect(Object.keys(asked.headers).toSorted()).toEqual([
+        "accept",
+        "accept-encoding",
+        "connection",
+        "host",
+        "user-agent",
+      ])
+      expect(asked.headers["user-agent"]).toMatch(/^Bun\/[\d.]+$/)
       expect(JSON.stringify(asked)).not.toContain(project)
     }
   } finally {

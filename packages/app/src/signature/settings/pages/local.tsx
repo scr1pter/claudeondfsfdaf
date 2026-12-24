@@ -69,7 +69,8 @@ import {
   SettingsSelect,
   SettingsSwitch,
 } from "../parts"
-import { AllowDialog, LoosenDialog, NetworkLogDialog, curly, useLoosening } from "./local-dialogs"
+import { curly } from "../curly"
+import { AllowDialog, LoosenDialog, NetworkLogDialog, useLoosening } from "./local-dialogs"
 import { CheckMark, LocalSetup, plainText, useServerWords } from "./local-setup"
 import "./local.css"
 

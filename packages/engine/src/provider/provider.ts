@@ -99,6 +99,7 @@ import { ProviderError } from "./error"
 import { ResponseTerminal } from "./response-terminal"
 import { ResponseStall } from "./response-stall"
 import { ModelSlots } from "@vectordevai/core/local-mode/model-slots"
+import { EgressAttribution } from "@vectordevai/core/local-mode/attribution"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
@@ -3355,8 +3356,18 @@ const layer = Layer.effect(
       if (!provider || model.providerID === "vector" || model.freeModel) return
       const envs = yield* env.all()
       const origin = requestOrigins(model, provider.options, s.varsLoaders[model.providerID], envs)[0]
+      if (!origin || s.zdr.refusals.has(`${model.providerID}/${model.id}`)) return
+      const policy = Egress.policy()
+      const url = new URL(origin)
+      const source = inferenceSource([model.api.id], origin, policy, holds)
+      if (LocalPolicy.decide(policy, { purpose: "inference", url, source }).decision !== "allow") return
+      // Nothing is sent, so it runs as part of the model call that follows: the network log lists that one, and a line
+      // of its own would count a request nobody made.
+      const grants = EgressGuard.destinations(url, { exempt: LocalPolicy.exempt(policy, url) })
       // A speculative connection must never prevent the SDK from making its actual request.
-      if (origin) yield* Effect.sync(() => preconnectOrigin(origin, envs)).pipe(Effect.catchDefect(() => Effect.void))
+      yield* Effect.sync(() =>
+        EgressAttribution.granted({ source, purpose: "inference", grants }, () => preconnectOrigin(origin, envs)),
+      ).pipe(Effect.catchDefect(() => Effect.void))
     })
 
     const closest = Effect.fn("Provider.closest")(function* (providerID: ProviderV2.ID, query: string[]) {

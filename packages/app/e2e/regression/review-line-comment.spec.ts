@@ -66,6 +66,23 @@ test("shows a comment button when a line number is hovered", async ({ page }) =>
   await expect(review.getByRole("textbox")).toBeVisible()
 })
 
+test("keeps the words of a comment when another line is clicked", async ({ page }) => {
+  const review = page.locator('[data-component="session-review-v2"]')
+  await review.getByText("export const value = 'after'", { exact: true }).click()
+  await review.getByRole("textbox").fill("Use the existing value instead")
+  await review.getByText("export const last = 3", { exact: true }).click()
+
+  const editor = review.locator('[data-component="line-comment-v2"][data-variant="editor"]')
+  await expect(editor).toContainText("line 3")
+  await expect(editor.getByRole("textbox")).toHaveValue("Use the existing value instead")
+
+  // The same line's number again closes an empty editor, not one with words.
+  const lineNumber = review.locator('[data-column-number="3"]').last()
+  await lineNumber.click()
+  await lineNumber.click()
+  await expect(editor.getByRole("textbox")).toHaveValue("Use the existing value instead")
+})
+
 test("the keys of an input method do not send or cancel a comment", async ({ page }) => {
   const review = page.locator('[data-component="session-review-v2"]')
   await review.getByText("export const value = 'after'", { exact: true }).click()

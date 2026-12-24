@@ -261,6 +261,8 @@ function Review(props: {
     )
     if (turn === asked) setMain(next)
   }
+  // The agent's turn can have changed that tree.
+  createEffect(on(working, () => mode() !== "agent" && void readMain(), { defer: true }))
   createEffect(
     on(
       id,

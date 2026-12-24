@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, open, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
@@ -70,6 +70,7 @@ const dependencies = {
 
 const {
   createParallelWorkspace,
+  discardParallelWorkspace,
   engineZeroDataRetention,
   followUpParallelWorkspace,
   getParallelWorkspace,
@@ -962,6 +963,40 @@ describe("sending a follow-up to an external workspace", () => {
     await followUpParallelWorkspace(seeded.id, engine, "first", dependencies)
     await expect(followUpParallelWorkspace(seeded.id, engine, "second")).rejects.toThrow("still working")
   })
+
+  // Windows has no named pipes in its file system to hold the question open with.
+  test.skipIf(process.platform === "win32")(
+    "a message to an agent discarded while the desktop still counts the running agents is refused, and nothing is queued",
+    async () => {
+      // A member of a group leaves its folder behind, so the missing folder cannot be what refuses the message.
+      const isolatedPath = join(userDataPath, "parallel-workspace-runs", "group", "workspace")
+      await mkdir(isolatedPath, { recursive: true })
+      const group = { teamId: "team-1", isolatedPath }
+      const mate = await seed(group)
+      const seeded = await seed(group)
+      store.set("parallel-workspaces-state", new Map([["records", [mate, seeded]]]))
+      started.push(seeded.id)
+      // The desktop reads this mark of an agent in a terminal, and a pipe answers only once it is closed.
+      const mark = join(userDataPath, "external-agent-runs", "held", "terminal-agent.pid")
+      await mkdir(join(userDataPath, "external-agent-runs", "held"), { recursive: true })
+      expect(Bun.spawnSync(["mkfifo", mark]).exitCode).toBe(0)
+
+      const sent = followUpParallelWorkspace(seeded.id, engine, "one more thing", dependencies).then(
+        () => "accepted",
+        (error: Error) => error.message,
+      )
+      // Opens once the desktop is reading.
+      const held = await open(mark, "w")
+      const discarded = await discardParallelWorkspace(seeded.id).finally(() => held.close())
+      expect(discarded.mergeState).toBe("discarded")
+      expect((await stat(seeded.isolatedPath)).isDirectory()).toBe(true)
+
+      expect(await sent).toBe("Merged or discarded workspaces cannot be continued.")
+      expect(getParallelWorkspace(seeded.id)).toEqual(discarded)
+      expect(runningChatAgents()).toBe(0)
+      expect(runCalls).toEqual([])
+    },
+  )
 })
 
 // The rules the legal review of running people's own coding agents asks for: the user's own words go to the agent,

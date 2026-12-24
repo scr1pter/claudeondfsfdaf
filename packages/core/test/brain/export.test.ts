@@ -314,9 +314,24 @@ describe("BrainExport.importText", () => {
     expect(BrainExport.problem("## Preferences\n- I prefer tables")).toBeUndefined()
     expect(BrainExport.problem(json.slice(0, -40))).toBe("unreadable")
     expect(BrainExport.problem('{"hello":"world"}')).toBe("unreadable")
+    // A list, whole or cut off, is no export either.
+    expect(BrainExport.problem('[{"text":"I prefer tables"}]')).toBe("unreadable")
+    expect(BrainExport.problem('[\n  { "text": "I prefer ta')).toBe("unreadable")
+    expect(BrainExport.problem("[]")).toBe("unreadable")
+    // A page of Markdown can start with a link, a note's name or a box to tick.
+    for (const first of ["[Notes](https://example.invalid)", "[[Notes]]", "[ ] Sort these"])
+      expect(BrainExport.problem(`${first}\n\n## Preferences\n- I prefer tables`)).toBeUndefined()
     // What a Windows shell writes for `vector memory export > file`: UTF-16, read as if it were UTF-8.
     expect(BrainExport.problem(Buffer.from(json, "utf16le").toString("utf8"))).toBe("unreadable")
     expect(BrainExport.problem(json.replace('"version": 1', '"version": 2'))).toBe("version")
+  })
+
+  test("a file in another encoding is no text to import, and one in UTF-8 is, whatever it holds", () => {
+    const text = "## Preferences\n- Meet at the café \uFFFD ✅"
+    expect(BrainExport.decode(Buffer.from(text))).toBe(text)
+    expect(BrainExport.decode(Buffer.from(`\uFEFF${text}`))).toBe(text)
+    expect(BrainExport.decode(Buffer.from("- Meet at the café", "latin1"))).toBeUndefined()
+    expect(BrainExport.decode(Buffer.from(`\uFEFF${text}`, "utf16le"))).toBeUndefined()
   })
 
   test("a list whose first line follows a byte order mark is read whole", () => {

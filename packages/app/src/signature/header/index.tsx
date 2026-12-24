@@ -56,7 +56,7 @@ export function SignatureHeader(props: SignatureHeaderProps) {
       data-kind={props.kind}
       data-sidebar={ctx.sidebar.mode()}
       data-scrolled={state.scrolled ? "" : undefined}
-      style={{ "padding-left": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
+      style={{ "padding-left": headerPaddingLeft(ctx.sidebar.mode()) }}
     >
       <Show when={ctx.sidebar.mode() === "hidden"}>
         <span data-vxs-part="header-sidebar-room" />

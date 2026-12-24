@@ -18,13 +18,17 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
   sent from a message box: automations, `vector run`, the terminal agent, the SDK, reviews, old conversations. They run as
   before.
 - **When it is read.** At every question, from the database. A change counts from the next edit or command, also mid-turn.
-- **Helpers** have no mark and follow the nearest conversation above them. A fork copies the mark. Vector's own runs
+- **Helpers** have no mark and follow the nearest conversation above them. A mode chosen in a helper's own view is set on
+  the conversation it works for, so nothing can come between the two. A fork copies the mark. Vector's own runs
   (`internal`) have none. A planning step keeps the Plan rules as its last word.
 - **Who sets it.** Only `POST /session/:id/mode`, for the server's owner. Manual can be loosened only with the key of the
   window that set it. Every other write of the metadata (PATCH, create, replay, a plugin) leaves the mark as it is; that is
   enforced where events are stored (`packages/core/src/session/mode.ts`).
-- **The window** tells the engine before every message it sends, and at once when the mode changes in a conversation that
-  has one. If the engine does not take it, nothing is sent and the text stays.
+- **The window** tells the engine before every message it sends, whatever it believes the engine holds, and at once when
+  the mode changes in a conversation that has one or in which something works. If the engine does not take it, nothing is
+  sent and the text stays.
+- **The box says Manual only where the engine asks.** While the engine has yet to take the choice, and while something
+  works in a conversation that has no mode (an automation, a phone), it says Full access.
 
 | File | What it holds |
 | --- | --- |
@@ -57,17 +61,27 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
    --continue` into such a conversation declines what Manual asks unless it has `--auto`, as it does with any question.
 8. **The edit question shows the diff,** and a shell command that writes a file shows the command. Before, the question
    named only the file.
-9. **The tour's first stop** says the board's words again: "By default, Vector asks before changing files."
-10. **Full access also answers a question from before a reload.** Such a question was hidden and answered by nobody, so
-    the conversation stood still. It was there before; with more questions it would have been met more often.
-11. **Today's design takes the message box away while a question waits,** as before. There the mode is changed with the
+9. **"Always allow" covers what the person saw, and no more.** In Manual a line that may run something the scan does not
+   see (`packages/engine/src/tool/shell/uncertain.ts`), and a key or a line typed to a program that is not the shell, are
+   approved only as written. A link counts as the file it leads to as well. A repository's tool named after an edit or a
+   command has a permission of its own (`custom:edit`), and a terminal that opens the repository's own shell asks.
+10. **The command question shows the whole command** and the folder it runs in, where that is not the conversation's.
+    Before, it showed only the parts the rules match.
+11. **Plan mode in today's design** still saves its own plan file unasked. Its commands ask where the conversation is in
+    Manual; its other edits were and are refused.
+12. **The tour's first stop** says the board's words again: "By default, Vector asks before changing files."
+13. **Full access also answers a question from before a reload.** Such a question was hidden and answered by nobody, so
+    the conversation stood still. It was there before; with more questions it would have been met more often. An answer
+    that does not reach the engine is given again three times; then the question is shown.
+14. **Today's design takes the message box away while a question waits,** as before. There the mode is changed with the
     command "Auto-accept permissions" (Ctrl or ⌘, Shift, A) or after the answer. The new design keeps the box.
-12. **What the agent types into a running program asks at once,** without waiting for Enter: an editor or lazygit acts on
+15. **What the agent types into a running program asks at once,** without waiting for Enter: an editor or lazygit acts on
     a single key. A line at a shell's prompt still asks when it is submitted, and ctrl-c, which only stops a program, does
     not ask. On Windows Vector cannot tell who reads the keys, so there everything the agent types without Enter asks.
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
-already run in the background, and agents of other makers started from Host locally. A program that holds the server's
+already run in the background, agents of other makers started from Host locally, and the language server a repository's
+settings name, which starts when one of its files is read. A program that holds the server's
 password cannot loosen Manual, but it can still answer a single question, as it could before.
 
 ## A person must try

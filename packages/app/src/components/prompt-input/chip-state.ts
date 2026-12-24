@@ -68,8 +68,10 @@ export function createComposerMode(input: {
   plan: Accessor<boolean>
   setPlan: (enabled: boolean) => void
   accepting: Accessor<boolean>
-  /** Flips auto-accept for the session, or for the directory before a session exists. */
-  toggleAccepting: () => void
+  /** What the person chose, where the engine has yet to take it; `accepting` when left out. */
+  wanted?: Accessor<boolean>
+  /** Sets auto-accept for the session, or for the directory before a session exists. */
+  toggleAccepting: (enabled: boolean) => void
   /** What Manual asks here; "mode" when left out. */
   asks?: Accessor<ManualAsks>
 }) {
@@ -83,8 +85,8 @@ export function createComposerMode(input: {
     )
   })
   const setFullAccess = (enabled: boolean) => {
-    if (input.accepting() === enabled) return
-    input.toggleAccepting()
+    if (input.accepting() === enabled && (input.wanted ?? input.accepting)() === enabled) return
+    input.toggleAccepting(enabled)
   }
   return {
     options,
@@ -210,6 +212,9 @@ export function chosenSpeed(input: {
   return sendMode(chosen, input.hosted)
 }
 
+// The speed each session was started with. Its page has another composer than the one its first message was written in.
+const begun = new Map<string, Mode>()
+
 /**
  * The speed is per session. Deep research is sticky: a session whose latest request went to the research agent stays
  * in it, and a new session starts in it when it was the last mode picked in this repository. Normal, Quick and Fast
@@ -232,7 +237,7 @@ export function createSpeed(input: {
   const value = createMemo<Mode>(() => {
     const sessionID = input.sessionID()
     return chosenSpeed({
-      picked: picked[key()],
+      picked: picked[key()] ?? begun.get(key()),
       sessionID,
       messages: sessionID ? input.messages(sessionID) : [],
       remembered: sessionID ? undefined : rememberedMode(storage(), input.directory()),
@@ -255,7 +260,13 @@ export function createSpeed(input: {
     modes: createMemo(() => modesFor(input.hosted(), input.research())),
     value,
     meta: createMemo(() => MODES.find((mode) => mode.id === value()) ?? MODES[0]!),
+    /** The first message has made its session: the speed picked for it stays. */
+    begin(sessionID: string) {
+      const chosen = picked[key()]
+      if (chosen) begun.set(sessionID, chosen)
+    },
     set(mode: Mode) {
+      begun.delete(key())
       setPicked(key(), mode)
       rememberMode(storage(), input.directory(), mode)
     },

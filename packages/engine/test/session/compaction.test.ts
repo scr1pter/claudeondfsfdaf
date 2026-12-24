@@ -1382,6 +1382,54 @@ describe("session.compaction.process", () => {
     { git: true },
   )
 
+  // Vector saved recalled memory's words with the message before, so an old session still holds them.
+  itCompaction.instance(
+    "leaves recalled memory out of the summary's request and of the turn it puts back",
+    () => {
+      const stub = llm()
+      let captured = ""
+      stub.push(reply("summary", (input) => (captured = JSON.stringify(input.messages))))
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        const recalled = Effect.fnUntraced(function* (typed: string, words: string) {
+          const message = yield* createUserMessage(session.id, typed)
+          yield* ssn.updatePart({
+            id: PartID.ascending(),
+            messageID: message.id,
+            sessionID: session.id,
+            type: "text",
+            synthetic: true,
+            text: `<vector_memory_recall>\n- [m3k2a7] decision: ${words}\n</vector_memory_recall>`,
+            metadata: { "vector.memory.recall": { ids: ["m3k2a7"], personal: [], tokens: 9 } },
+          })
+        })
+        yield* recalled("how do deploys work", "Deploys run through kestrel.")
+        yield* recalled("and the checks", "Checks run through plover.")
+        const msg = yield* createUserMessage(session.id, "current")
+
+        yield* SessionCompaction.use.process({
+          parentID: msg.id,
+          messages: yield* ssn.messages({ sessionID: session.id }),
+          sessionID: session.id,
+          auto: true,
+          overflow: true,
+        })
+
+        expect(captured).toContain("how do deploys work")
+        expect(captured).not.toContain("kestrel")
+        const back = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+        const part = back?.parts.find((item) => item.type === "text" && item.synthetic)
+        expect(back?.parts.some((item) => item.type === "text" && item.text === "and the checks")).toBe(true)
+        // Its ids stay, so that each request fills in what the entries say now.
+        expect(part?.type === "text" ? part.metadata : undefined).toMatchObject({
+          "vector.memory.recall": { ids: ["m3k2a7"] },
+        })
+        expect(JSON.stringify(back)).not.toContain("plover")
+      }).pipe(withCompaction({ llm: stub.llmLayer }))
+    },
+  )
+
   itCompaction.instance(
     "allows plugins to disable synthetic continue prompt",
     Effect.gen(function* () {

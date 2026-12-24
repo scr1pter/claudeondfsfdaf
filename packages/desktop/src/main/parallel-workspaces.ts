@@ -1739,16 +1739,19 @@ async function inRepository(sourcePath: string) {
   const folder = await realpath(sourcePath).catch(() => undefined)
   if (!folder) return true
   const above = (path: string): string[] => (dirname(path) === path ? [path] : [path, ...above(dirname(path))])
+  // What may not be read is there all the same.
+  const there = (path: string) =>
+    lstat(path).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => error.code !== "ENOENT" && error.code !== "ENOTDIR",
+    )
   const found = await Promise.all(
     above(folder).map(async (path) => {
       const git = join(path, ".git")
-      if ((await stat(git).catch(() => undefined))?.isFile()) return true
+      const entry = await lstat(git).catch(() => undefined)
+      if (entry && !entry.isDirectory()) return true
       // Git goes past an empty folder of that name, and so does this.
-      return Boolean(
-        await lstat(join(git, "HEAD"))
-          .catch(() => lstat(join(git, "objects")))
-          .catch(() => undefined),
-      )
+      return (await there(join(git, "HEAD"))) || (await there(join(git, "objects")))
     }),
   )
   return found.includes(true)
@@ -1763,7 +1766,9 @@ async function mainBase(root: string) {
   if (!branch) return "HEAD"
   const inside = async (name: string) =>
     resolve(root, (await runGit(["rev-parse", "--git-path", name], root)).stdout.trim())
-  if (await lstat(await inside(branch)).catch(() => undefined)) return "HEAD"
+  // A folder there holds other branches, whose names begin with this one's.
+  const ref = await lstat(await inside(branch)).catch(() => undefined)
+  if (ref && !ref.isDirectory()) return "HEAD"
   const packed = await readFile(await inside("packed-refs"), "utf8").catch(() => "")
   if (packed.split("\n").some((line) => line.endsWith(` ${branch}`))) return "HEAD"
   return (await runGit(["hash-object", "-t", "tree", "--stdin"], root, { input: "" })).stdout.trim()
@@ -3051,6 +3056,10 @@ async function admitParallelWorkspace(
     syncBackgroundTask(refused, ExternalAgent.RUN_LIMIT_MESSAGE)
     throw new Error(ExternalAgent.RUN_LIMIT_MESSAGE)
   }
+  // Asked again: it can have been merged or discarded while the running agents were counted.
+  requireUnsettled(id)
+  if (readRecords().find((record) => record.id === id)?.mergeState !== "none")
+    throw new Error("Merged or discarded workspaces cannot be run again.")
 
   // Only an explicit concurrency choice may retune the shared pool; an
   // undefined value must not stomp a swarm that is already draining.
@@ -3984,12 +3993,9 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     return { note: "", cleared: true }
   // With what each file is now, also once the record says merged.
   const look = () => leftBehind({ ...record, mergeState: "none" }).catch(() => undefined)
+  const unread = `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`
   const found = await look()
-  if (!found)
-    return {
-      note: `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`,
-      cleared: false,
-    }
+  if (!found) return { note: unread, cleared: false }
   const kept: string[] = []
   const lost = [...found.folders]
   const room = { left: LEFT_BEHIND_BYTES }
@@ -4003,8 +4009,11 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     if (copied) room.left -= size
     ;(copied ? kept : lost).push(file)
   }
-  // Copying can take seconds. What was made or edited there meanwhile is in no copy, so the folder stays.
-  const late = !lost.length && (await look())?.seen !== found.seen
+  // Copying can take seconds. What was made or edited there meanwhile is in no copy, so the folder stays. A file that
+  // went away needs none.
+  const before = new Set(found.seen.split("\n"))
+  const again = lost.length ? found : await look()
+  const late = again?.seen.split("\n").some((line) => line && !before.has(line))
   const removal =
     record.swarmRole === "coordinator"
       ? "Delete that folder yourself when you no longer need them"
@@ -4016,13 +4025,14 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     lost.length
       ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. ${removal}.`
       : "",
+    again ? "" : unread,
     late
-      ? `Files were made or edited in the agent's folder during the merge, so it was not deleted: ${record.isolatedPath}. ${removal}.`
+      ? `Something changed during the merge, so the agent's folder was not deleted: ${record.isolatedPath}. ${removal}.`
       : "",
   ]
     .filter(Boolean)
     .join(" ")
-  return { note, cleared: !lost.length && !late }
+  return { note, cleared: !lost.length && Boolean(again) && !late }
 }
 
 async function builtFiles(root: string, folder = root): Promise<string[]> {
