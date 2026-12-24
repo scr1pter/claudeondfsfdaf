@@ -7,7 +7,11 @@ import type { EventV2 } from "../event"
 import { SessionV1 } from "../v1/session"
 import { SessionTable } from "./sql"
 
-/** Serialized events carry no accounting authority. Public snapshots take proof from the committed local row. */
+/**
+ * Serialized events carry no accounting authority. Public snapshots take proof from the committed local row.
+ * An update that neither archives nor unarchives the session says nothing about its archive time, so that comes from the
+ * row too.
+ */
 export const project = Effect.fn("SessionAccountingOutput.project")(function* <E extends EventV2.Payload>(
   db: Database.Interface["db"],
   event: E,
@@ -15,12 +19,19 @@ export const project = Effect.fn("SessionAccountingOutput.project")(function* <E
   if (event.type !== SessionV1.Event.Created.type && event.type !== SessionV1.Event.Updated.type) return event
   const data = event.data as EventV2.Data<typeof SessionV1.Event.Created>
   const row = yield* db.select().from(SessionTable).where(eq(SessionTable.id, data.sessionID)).get().pipe(Effect.orDie)
+  const archived =
+    event.type === SessionV1.Event.Updated.type &&
+    data.info.time.archived === undefined &&
+    !("unarchived" in data && data.unarchived)
+      ? (row?.time_archived ?? undefined)
+      : undefined
   return {
     ...event,
     data: {
       ...data,
       info: {
         ...data.info,
+        ...(archived === undefined ? {} : { time: { ...data.info.time, archived } }),
         ...(row
           ? {
               cost: row.cost,

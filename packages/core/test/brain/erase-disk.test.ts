@@ -181,6 +181,30 @@ describe("erased memory on disk", () => {
     expect(learned).toEqual([])
   })
 
+  test("a line taken out of MEMORY.md, and the whole file erased, leave none of their text in Vector's copy", async () => {
+    const secret = "My badge number is seven wallabies"
+    const other = "I work in the platypus time zone"
+    const [own] = await left([OWN], (setup) =>
+      Effect.gen(function* () {
+        const file = path.join(setup.dir, "config", "MEMORY.md")
+        const data = path.join(setup.dir, "data")
+        const kept = Effect.fnUntraced(function* (content: string | undefined) {
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.dirname(file), { recursive: true })
+            if (content === undefined) return fs.rm(file)
+            return fs.writeFile(file, content)
+          })
+          yield* setup.brain.list(setup.place, { filter: "all" })
+          return yield* Effect.promise(() => Promise.all([holds(data, secret), holds(data, other)]))
+        })
+        expect((yield* kept(`- ${secret}\n- ${other}\n`)).map((files) => files.length > 0)).toEqual([true, true])
+        expect((yield* kept(`- ${other}\n`)).map((files) => files.length > 0)).toEqual([false, true])
+        expect(yield* kept(undefined)).toEqual([[], []])
+      }),
+    )
+    expect(own).not.toEqual([])
+  })
+
   test("removing a document leaves none of its text, nor the original it kept", async () => {
     const [paper] = await left([PAPER], (setup, ids) => setup.knowledge.remove(setup.place, ids.document))
     expect(paper).toEqual([])
@@ -195,4 +219,54 @@ describe("erased memory on disk", () => {
     const [page] = await left([PAGE], (setup, ids) => ids.research.forget(setup.place, ids.run))
     expect(page).toEqual([])
   })
+
+  test("another process reading at that moment holds an erase up for under a second or so, not for the busy timeout", async () => {
+    await using tmp = await tmpdir()
+    const file = path.join(tmp.path, "brain.db")
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const database = yield* BrainDatabase.Service
+        const words = "The numbat ledger closes on Fridays"
+        const log = () => Bun.file(`${file}-wal`).text()
+        yield* database.db.run("CREATE TABLE kept (body text)")
+        yield* database.db.run(`INSERT INTO kept VALUES ('${words}')`)
+        const reader = Bun.spawn(
+          [
+            process.execPath,
+            "-e",
+            `const { Database } = require("bun:sqlite")
+             const db = new Database(${JSON.stringify(file)})
+             db.run("BEGIN")
+             db.query("SELECT count(*) FROM kept").get()
+             console.log("reading")
+             setTimeout(() => {}, 60_000)`,
+          ],
+          { stdout: "pipe" },
+        )
+        yield* Effect.promise(() => reader.stdout.getReader().read())
+        yield* database.db.run("DELETE FROM kept")
+        // How long the thread every session of the engine runs on is held at a stretch.
+        const held = { last: performance.now(), longest: 0 }
+        const timer = setInterval(() => {
+          held.longest = Math.max(held.longest, performance.now() - held.last)
+          held.last = performance.now()
+        }, 5)
+        const started = performance.now()
+        yield* BrainDatabase.scrub(database.db)
+        const took = performance.now() - started
+        yield* Effect.sleep(20)
+        clearInterval(timer)
+        expect(took).toBeLessThan(3_000)
+        expect(held.longest).toBeLessThan(1_500)
+        expect(yield* Effect.promise(log)).toContain(words)
+        // Every other write still waits its five seconds for another process.
+        expect(yield* database.db.get("PRAGMA busy_timeout")).toEqual({ timeout: 5000 })
+
+        reader.kill()
+        yield* Effect.promise(() => reader.exited)
+        yield* BrainDatabase.scrub(database.db)
+        expect(yield* Effect.promise(log)).toBe("")
+      }).pipe(Effect.provide(BrainDatabase.layerFor(file)), Effect.scoped),
+    )
+  }, 60_000)
 })

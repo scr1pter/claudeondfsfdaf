@@ -181,6 +181,9 @@ html[data-shell="signature"] [data-vxs-models="manage"] :is([data-slot="count"],
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="off"] {
+  font-variant-numeric: normal; /* tabular figures widen the spaces too */
+}
 html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="chevron"] {
   display: grid;
   flex: none;

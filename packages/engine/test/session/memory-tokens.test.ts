@@ -510,3 +510,55 @@ it.instance(
     }),
   60_000,
 )
+
+it.instance(
+  "an old session stops sending what was forgotten or archived, and sends an edit's new words",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const llm = yield* TestLLMServer
+      const fs = yield* FSUtil.Service
+      yield* fs.writeWithDirs(path.join(dir, "vector.json"), JSON.stringify(providerConfig(llm.url)))
+      const snapshot = yield* Effect.promise(() => WorkspaceTrust.snapshot(dir, [path.join(dir, "vector.json")]))
+      yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, snapshot))
+      const brain = yield* Brain.Service
+      const place = yield* (yield* Instruction.Service).place()
+      const keep = Effect.fnUntraced(function* (text: string) {
+        const result = yield* brain.propose(place, { kind: "decision", text, scope: "repository", origin: "user" })
+        if (result.type === "refused") return yield* Effect.die(result.reason)
+        return result.entry.id
+      })
+      const forgotten = yield* keep("Staging deploys run through the kestrel workflow in CI.")
+      const archived = yield* keep("Staging deploys need a green plover check first.")
+      const edited = yield* keep("Staging deploys go out on Mondays.")
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Pinned", permission: [{ permission: "*", pattern: "*", action: "allow" }] })
+      const send = Effect.fnUntraced(function* (text: string) {
+        const before = (yield* llm.hits).length
+        yield* llm.text("ok")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          model: ref,
+          size: "standard",
+          parts: [{ type: "text", text }],
+        })
+        return blocks(JSON.stringify((yield* llm.hits)[before]?.body ?? {}), "vector_memory_recall").join("\n")
+      })
+
+      const first = yield* send("How do the staging deploys work?")
+      expect(first).toContain("kestrel workflow")
+      expect(first).toContain("plover check")
+      expect(first).toContain("on Mondays")
+      yield* brain.forget(place, forgotten)
+      yield* brain.update(place, archived, { action: "archive" }, "user")
+      yield* brain.update(place, edited, { text: "Staging deploys go out on Thursdays." }, "user")
+      const second = yield* send("And how do the staging deploys work now?")
+      expect(second).not.toContain("kestrel workflow")
+      expect(second).not.toContain("plover check")
+      expect(second).not.toContain("on Mondays")
+      expect(second).toContain("on Thursdays")
+    }),
+  60_000,
+)

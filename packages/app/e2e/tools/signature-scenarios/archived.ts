@@ -11,6 +11,9 @@ type Info = {
   parentID?: string
   time: { created: number; updated: number; archived?: number }
 }
+/** The engine resolves the folder it is asked for, so a last slash makes no difference to it. */
+const folder = (path: string) => path.replace(/\/+$/, "")
+
 type Event = { directory: string; payload: { type: string; properties: object } }
 
 const archivedSession = (id: string, title: string, days: number, project = projects[0]!): Info => {
@@ -123,8 +126,11 @@ export function archiveServer() {
     },
     forget: (id: string) => sessions.delete(id),
     /** Another client starts a session. */
-    create: (id: string, title: string) => {
-      const info = Object.assign(archivedSession(id, title, 0), { time: { created: minutes(0), updated: minutes(0) } })
+    create: (id: string, title: string, directory?: string) => {
+      const info = Object.assign(archivedSession(id, title, 0), {
+        time: { created: minutes(0), updated: minutes(0) },
+        ...(directory ? { directory } : {}),
+      })
       sessions.set(id, info)
       send("session.created", info.directory, { sessionID: id, info })
     },
@@ -160,7 +166,7 @@ export function archiveServer() {
         if (!request(route) || route.request().method() !== "GET") return route.fallback()
         const directory = url.searchParams.get("directory")
         // The session list sends archived sessions too; the app leaves them out.
-        const rows = [...sessions.values()].filter((row) => !directory || row.directory === directory)
+        const rows = [...sessions.values()].filter((row) => !directory || folder(row.directory) === folder(directory))
         if (!url.pathname.endsWith("/experimental/session")) {
           const recent = rows
             .toSorted((a, b) => b.time.updated - a.time.updated)

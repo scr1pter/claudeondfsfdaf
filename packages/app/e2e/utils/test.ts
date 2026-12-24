@@ -5,7 +5,7 @@
 //   VECTOR_E2E_DESIGN=old bunx playwright test e2e/regression/race.spec.ts   every page opens in the old one
 //
 // Without the variable a page opens in the design the app ships with. A spec that is about one design only pins it
-// for the file or a describe block: `test.use({ design: "old" })`. A spec that writes `shell.signature` into its
+// for the file or a describe block: `test.use({ design: "old" })`. A spec that writes `shell.signatureChoice` into its
 // saved settings itself, as e2e/signature does with signature/flag.ts, keeps what it wrote.
 
 import { test as base, type BrowserContext } from "@playwright/test"
@@ -43,8 +43,8 @@ export async function openIn(context: BrowserContext, design: Design | undefined
       const settings = (storage: Storage) => {
         try {
           const saved = JSON.parse(read.call(storage, settingsKey) ?? "{}")
-          if (typeof saved.shell?.signature === "boolean") return saved
-          return { ...saved, shell: { ...saved.shell, signature: on } }
+          if (typeof saved.shell?.signatureChoice === "boolean") return saved
+          return { ...saved, shell: { ...saved.shell, signatureChoice: on } }
         } catch {
           return undefined
         }
@@ -53,9 +53,9 @@ export async function openIn(context: BrowserContext, design: Design | undefined
         const value = read.call(this, key)
         if (key === settingsKey) return JSON.stringify(settings(this)) ?? value
         // The app removes the mirror in the old design, so a missing one follows the settings, not `on`.
-        if (key === mirrorKey) return value ?? (settings(this)?.shell.signature ? "1" : "0")
+        if (key === mirrorKey) return value ?? (settings(this)?.shell.signatureChoice ? "1" : "0")
         // The new design's quick tour opens over the first finished reply. A spec about it says so in its own flags.
-        if (key === onboardingKey && settings(this)?.shell.signature) {
+        if (key === onboardingKey && settings(this)?.shell.signatureChoice) {
           try {
             return JSON.stringify({ "tour-signature": true, ...JSON.parse(value ?? "{}") })
           } catch {
