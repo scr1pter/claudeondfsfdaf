@@ -495,7 +495,7 @@ export function EraseRow() {
           >
             {what() === "session"
               ? ERASE_SESSION.confirm
-              : `${t(ERASES[what() as keyof typeof ERASES])} ${ABOUT.erase}`}
+              : `${t(ERASES[what() as keyof typeof ERASES])} ${t("vxs.brain.erase.files")} ${ABOUT.erase}`}
           </Confirm>
         </div>
       </Show>

@@ -26,7 +26,7 @@ const loaded: {
   model?: typeof import("./search-model")
   brain?: typeof import("./brain")
 } = {}
-const engine: { memory: Record<string, unknown> } = { memory: {} }
+const engine = { memory: {} as Record<string, unknown>, session: { list: async () => ({ data: [] }) } }
 const cleanups: (() => void)[] = []
 // The whole page reads the learning settings; what they say does not matter here.
 const settings = { get: async () => ({ data: { learning: true } }) }
@@ -315,4 +315,15 @@ test("a save refused because the file changed shows what the file says now, and 
   expect(file.content).toBe("- Use pnpm")
   expect(alert()).toBe("")
   expect(document.querySelector("pre")).toBeNull()
+})
+
+test("what an erase leaves alone is said before it is confirmed", async () => {
+  engine.memory = { settings }
+  open(loaded.tools!.EraseRow)
+  await settle()
+  button("Erase…").click()
+  await settle()
+  expect(document.querySelector('[data-brain="confirm"]')?.textContent).toContain(
+    "Erasing never touches files you or your team wrote.",
+  )
 })
