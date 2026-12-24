@@ -375,7 +375,8 @@ test.describe("the menu of an agent", () => {
         })
       }, other)
     await group({ status: "complete", mergeState: "none" })
-    await expect(actions(page, "pw_packaging")).toHaveCount(1)
+    // The card moves to Done when the list is read again, and a menu opened before that closes with it.
+    await expect(card(page, "pw_packaging")).toHaveAccessibleName(/Merged/)
     await askRemove(page, "pw_packaging")
     await expect(question(page)).toContainText("The files it worked on are shared, so they stay.")
     await group({ status: "discarded", mergeState: "discarded" })
