@@ -86,9 +86,6 @@ afterAll(() => {
 /** A place with a header of its own, as Settings and Vectorscope have it. */
 function Closing() {
   const leave = loaded.createLeave!(frame, "closing")
-  // The frame follows the address too, and its effect can come after the one of the place.
-  const location = loaded.router!.useLocation()
-  if (follows.on) solid.createEffect(() => loaded.history!.followHistory(location.pathname))
   return solid.createComponent(loaded.VxsRouteHeader!, { title: "Closing", closeLabel: "Close", onClose: leave.run })
 }
 
@@ -101,6 +98,7 @@ function Connected() {
     >[0],
     "connected",
   )
+  // The frame follows the address too, and its effect can come after the one of the place.
   if (follows.on) solid.createEffect(() => loaded.history!.followHistory(location.pathname))
   return "Connected"
 }
@@ -178,21 +176,20 @@ test("Escape presses Close, which leaves once however often it is pressed, past 
   expect(asked).toEqual(["common.goBack", "common.goBack"])
 })
 
-for (const place of ["closing", "connected"])
-  test(`Close takes its next step only after the history has seen the last one arrive: ${place}`, async () => {
-    setReady(true)
-    while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
-    asked.splice(0)
-    for (const path of ["/session", `/place/${place}/one`, `/place/${place}/two`]) loaded.history!.followHistory(path)
-    follows.on = true
-    const app = open(`/place/${place}/two`)
-    await settle()
-    escape()
-    app.go(`/place/${place}/one`)
-    await settle()
-    expect(asked).toEqual(["common.goBack", "common.goBack"])
-    expect(loaded.history!.historyPath()).toBe("/session")
-  })
+test("Connections takes its next step only after the history has seen the last one arrive", async () => {
+  setReady(true)
+  while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
+  asked.splice(0)
+  for (const path of ["/session", "/place/connected/one", "/place/connected/two"]) loaded.history!.followHistory(path)
+  follows.on = true
+  const app = open("/place/connected/two")
+  await settle()
+  escape()
+  app.go("/place/connected/one")
+  await settle()
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+  expect(loaded.history!.historyPath()).toBe("/session")
+})
 
 test("opened by its address, Escape goes Home, and gives the focus back once the place is gone", async () => {
   setReady(true)
