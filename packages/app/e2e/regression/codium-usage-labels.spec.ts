@@ -158,7 +158,17 @@ for (const mixed of [false, true]) {
     const ledger = page
       .locator("section")
       .filter({ has: page.getByRole("heading", { name: "Live task ledger", exact: true }) })
-    await expect(ledger).toBeVisible()
+    // The new design's Context pane, in place of the ledger: what fills the window, and the cost.
+    const pane = page.getByRole("complementary", { name: "Context" }).getByRole("region", { name: "Context" })
+    await expect(ledger.or(pane)).toBeVisible()
+    if (await pane.isVisible()) {
+      await expect(pane).toContainText("50% of context used")
+      await expect(pane).not.toContainText(/99,?000|100,?000|200,?000|99K|100K|200K|cost unknown|unpriced/i)
+      const cost = pane.getByRole("definition").filter({ hasText: "Codium" })
+      await expect(cost).toHaveText(mixed ? "$0.12 + Codium" : "Codium")
+      if (!mixed) await expect(pane).not.toContainText(/\$|\btokens?\b/i)
+      return
+    }
     await expect(ledger).toContainText("50%")
     await expect(ledger.getByText("Context limit", { exact: true })).toHaveCount(0)
     await expect(ledger).not.toContainText(/99,?000|100,?000|200,?000|cost unknown|unpriced/i)
