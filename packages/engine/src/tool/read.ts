@@ -6,6 +6,7 @@ import * as Tool from "./tool"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { LSP } from "@/lsp/lsp"
+import { PlanShell } from "@/session/plan-shell"
 import DESCRIPTION from "./read.txt"
 import { InstanceState } from "@/effect/instance-state"
 import { assertExternalDirectoryEffect, filterReadListing, readPatterns } from "./external-directory"
@@ -521,7 +522,8 @@ export const ReadTool = Tool.define<
       }
       output += "\n</content>"
 
-      yield* warm(filepath)
+      // A language server runs the project's own programs, and some build into it. Planning starts none.
+      if (!ctx.extra?.[PlanShell.EXTRA]) yield* warm(filepath)
 
       if (loaded.length > 0) {
         output += `\n\n<system-reminder>\n${loaded.map((item) => (holdback ? holdbackText(item.content) : item.content)).join("\n\n")}\n</system-reminder>`
