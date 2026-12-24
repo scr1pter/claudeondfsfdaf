@@ -557,11 +557,10 @@ export async function interruptEngineSession(
   engine: ParallelWorkspaceEngine,
   sessionId: string,
   note: (message: string) => void,
+  route = `/api/session/${encodeURIComponent(sessionId)}/interrupt`,
 ) {
   interrupting.add(sessionId)
-  const answer = engineRequest(engine, `/api/session/${encodeURIComponent(sessionId)}/interrupt`, {
-    method: "POST",
-  }).then(
+  const answer = engineRequest(engine, route, { method: "POST" }).then(
     () => "",
     (error) =>
       `The engine did not confirm the interrupt, so the session may still be running: ${error instanceof Error ? error.message : String(error)}`,
@@ -583,19 +582,28 @@ export function useWorkspaceEngine(engine: () => Promise<ParallelWorkspaceEngine
   workspaceEngine = engine
 }
 
-// The sessions the engine is running for this workspace: its own, and any other in its folder, such as a subagent or a
-// second chat. A person can continue a finished agent in its own chat, which is no run of Vector's and leaves the
-// record as it was, so only the engine knows.
+// What the engine runs for this workspace: its own session, and any other in its folder, such as a subagent or a second
+// chat. A person can continue a finished agent in its own chat, or open another one in its folder, which is no run of
+// Vector's and leaves the record as it was, so only the engine knows.
 async function workingSessions(record: ParallelWorkspaceRecord) {
-  if (!workspaceEngine && !record.agentSessionId) return []
-  if (!workspaceEngine) throw new Error("Vector's engine has not started.")
-  const engine = await workspaceEngine()
+  return (await Promise.all([workingAgents(record), workingChats(record)])).flat()
+}
+
+async function engineFor(record: ParallelWorkspaceRecord) {
+  if (workspaceEngine) return workspaceEngine()
+  if (record.agentSessionId) throw new Error("Vector's engine has not started.")
+}
+
+async function workingAgents(record: ParallelWorkspaceRecord) {
+  const engine = await engineFor(record)
+  if (!engine) return []
   const signal = AbortSignal.timeout(5_000)
   const active = Object.keys(activeSessionMap(await engineRequest<unknown>(engine, "/api/session/active", { signal })))
   const folder = await realpath(record.isolatedPath).catch(() => record.isolatedPath)
   const sessions = await Promise.all(
     active.map(async (sessionId) => {
-      if (sessionId === record.agentSessionId) return [{ engine, sessionId }]
+      const found = [{ engine, sessionId, stop: `/api/session/${encodeURIComponent(sessionId)}/interrupt` }]
+      if (sessionId === record.agentSessionId) return found
       const session = await engineRequest<{ data?: { location?: { directory?: string } } }>(
         engine,
         `/api/session/${encodeURIComponent(sessionId)}`,
@@ -608,10 +616,29 @@ async function workingSessions(record: ParallelWorkspaceRecord) {
       const directory = session?.data?.location?.directory
       if (!directory) return []
       const inner = relative(folder, await realpath(directory).catch(() => directory))
-      return inner === ".." || inner.startsWith(`..${sep}`) || isAbsolute(inner) ? [] : [{ engine, sessionId }]
+      return inner === ".." || inner.startsWith(`..${sep}`) || isAbsolute(inner) ? [] : found
     }),
   )
   return sessions.flat()
+}
+
+// An ordinary chat, and a command the person runs in the agent's own chat, are no agent's run: the engine's list of
+// those leaves them out and their interrupt does nothing here. It lists them by folder, and refuses one that is gone.
+async function workingChats(record: ParallelWorkspaceRecord) {
+  const engine = await engineFor(record)
+  if (!engine || !(await stat(record.isolatedPath).catch(() => undefined))) return []
+  const statuses = await engineRequest<Record<string, { type?: string }> | undefined>(
+    engine,
+    `/session/status?directory=${encodeURIComponent(record.isolatedPath)}`,
+    { signal: AbortSignal.timeout(5_000) },
+  )
+  return (
+    Object.entries(statuses ?? {})
+      .filter(([, status]) => status.type === "busy" || status.type === "retry")
+      // In the repository itself the other chats are the person's own.
+      .filter(([sessionId]) => sessionId === record.agentSessionId || !inRepositoryItself(record))
+      .map(([sessionId]) => ({ engine, sessionId, stop: `/session/${encodeURIComponent(sessionId)}/abort` }))
+  )
 }
 
 // What is being done with the work in a folder right now. One thing at a time: a Discard during a merge takes away the
@@ -680,13 +707,18 @@ function sharing(record: ParallelWorkspaceRecord) {
 
 // Interrupts what the engine still runs for this workspace. In a folder others share, only the agent's own session.
 async function interruptWorkingSessions(record: ParallelWorkspaceRecord) {
-  const working = await workingSessions(record).catch(() => [])
+  // Where one list cannot be read, what the other one names is stopped all the same.
+  const working = (
+    await Promise.all([workingAgents(record).catch(() => []), workingChats(record).catch(() => [])])
+  ).flat()
   const shared = Boolean(record.teamId) || inUserFolder(record.isolatedPath)
   // An interrupt the engine has not answered yet is still on its way, so Stop and then Discard wait for it only once.
   const own = working.filter(
     (session) => (!shared || session.sessionId === record.agentSessionId) && !interrupting.has(session.sessionId),
   )
-  await Promise.all(own.map((session) => interruptEngineSession(session.engine, session.sessionId, logTo(record.id))))
+  await Promise.all(
+    own.map((session) => interruptEngineSession(session.engine, session.sessionId, logTo(record.id), session.stop)),
+  )
   return own.length
 }
 

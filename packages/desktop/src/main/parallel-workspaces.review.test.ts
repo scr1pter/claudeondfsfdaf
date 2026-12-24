@@ -350,23 +350,43 @@ describe("the review of a managed copy (189)", () => {
   })
 })
 
-// Answers the two calls that say whether an agent's session works, and records what was interrupted.
-async function withEngine<T>(sessions: Record<string, string>, use: (seen: string[]) => Promise<T>) {
+// Answers as the engine does about who works, and records what was interrupted. `sessions` are agents' runs, `chats`
+// ordinary chats and commands typed in an agent's chat, each with its folder. Neither list names the other's, and
+// neither interrupt ends the other's.
+async function withEngine<T>(
+  sessions: Record<string, string>,
+  use: (seen: string[]) => Promise<T>,
+  chats: Record<string, string> = {},
+) {
   const seen: string[] = []
   await using server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request) => {
-      const path = new URL(request.url).pathname
-      if (path === "/api/session/active")
+      const url = new URL(request.url)
+      const id = url.pathname.split("/").at(-2)!
+      if (url.pathname === "/api/session/active")
         return Response.json({ data: Object.fromEntries(Object.keys(sessions).map((id) => [id, { type: "running" }])) })
-      const id = path.split("/")[3]!
-      if (path.endsWith("/interrupt")) {
-        seen.push(id)
+      if (url.pathname === "/session/status")
+        return Response.json(
+          Object.fromEntries(
+            Object.entries(chats)
+              .filter(([, folder]) => folder === url.searchParams.get("directory"))
+              .map(([id]) => [id, { type: "busy" }]),
+          ),
+        )
+      if (url.pathname.endsWith("/interrupt")) {
+        if (sessions[id]) seen.push(id)
         delete sessions[id]
         return new Response(null, { status: 204 })
       }
-      return Response.json({ data: { id, location: { directory: sessions[id] } } })
+      if (url.pathname.endsWith("/abort")) {
+        if (chats[id]) seen.push(id)
+        delete chats[id]
+        return Response.json(true)
+      }
+      const named = url.pathname.split("/").at(-1)!
+      return Response.json({ data: { id: named, location: { directory: sessions[named] } } })
     },
   })
   useWorkspaceEngine(async () => ({ url: server.url.href, username: null, password: null }))
@@ -429,6 +449,35 @@ describe("an agent that works again in its own chat (191)", () => {
       sessions.ses_agent = folder
       expect((await merging).mergeState).toBe("none")
       expect(await exists(folder)).toBe(true)
+    })
+  })
+
+  test.each([
+    ["another chat in its folder", "ses_other"],
+    ["a command in its own chat", "ses_agent"],
+  ])("%s counts too, one elsewhere does not", async (_name, id) => {
+    const record = await finished()
+    const chats = { [id]: record.isolatedPath }
+    await withEngine(
+      {},
+      async (seen) => {
+        await expect(mergeParallelWorkspace(record.id)).rejects.toThrow("still working")
+        await expect(mergeParallelWorkspaceSelection(record.id, { files: ["ok.ts"] })).rejects.toThrow("still working")
+        await expect(openParallelWorkspacePullRequest(record.id)).rejects.toThrow("still working")
+        await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("still working")
+        expect(await exists(record.isolatedPath)).toBe(true)
+        await stopParallelWorkspace(record.id)
+        expect(seen).toEqual([id])
+        chats[id] = record.isolatedPath
+        expect((await discardParallelWorkspace(record.id)).mergeState).toBe("discarded")
+        expect(seen).toEqual([id, id])
+      },
+      chats,
+    )
+    const other = await agent()
+    await writeFile(join(other.isolatedPath, "ok.ts"), "export const half = 1\n")
+    await withEngine({}, async () => expect((await mergeParallelWorkspace(other.id)).status).toBe("merged"), {
+      ses_other: sourcePath,
     })
   })
 
