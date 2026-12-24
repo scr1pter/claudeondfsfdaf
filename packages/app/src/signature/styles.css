@@ -10,6 +10,8 @@
 @import "./composer/chips.css";
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
+@import "./screens/vectorscope/vectorscope.css";
+@import "./screens/vectorscope/review/review.css";
 @import "./screens/session-dialogs/session-dialogs.css";
 @import "./screens/workflows/dialogs/dialogs.css";
 @import "./screens/connections/connections.css";
