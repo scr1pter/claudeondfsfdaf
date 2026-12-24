@@ -3962,12 +3962,9 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     return { note: "", cleared: true }
   // With what each file is now, also once the record says merged.
   const look = () => leftBehind({ ...record, mergeState: "none" }).catch(() => undefined)
+  const unread = `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`
   const found = await look()
-  if (!found)
-    return {
-      note: `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`,
-      cleared: false,
-    }
+  if (!found) return { note: unread, cleared: false }
   const kept: string[] = []
   const lost = [...found.folders]
   const room = { left: LEFT_BEHIND_BYTES }
@@ -3981,8 +3978,11 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     if (copied) room.left -= size
     ;(copied ? kept : lost).push(file)
   }
-  // Copying can take seconds. What was made or edited there meanwhile is in no copy, so the folder stays.
-  const late = !lost.length && (await look())?.seen !== found.seen
+  // Copying can take seconds. What was made or edited there meanwhile is in no copy, so the folder stays. A file that
+  // went away needs none.
+  const before = new Set(found.seen.split("\n"))
+  const again = lost.length ? found : await look()
+  const late = again?.seen.split("\n").some((line) => line && !before.has(line))
   const removal =
     record.swarmRole === "coordinator"
       ? "Delete that folder yourself when you no longer need them"
@@ -3994,13 +3994,14 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     lost.length
       ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. ${removal}.`
       : "",
+    again ? "" : unread,
     late
-      ? `Files were made or edited in the agent's folder during the merge, so it was not deleted: ${record.isolatedPath}. ${removal}.`
+      ? `Something changed during the merge, so the agent's folder was not deleted: ${record.isolatedPath}. ${removal}.`
       : "",
   ]
     .filter(Boolean)
     .join(" ")
-  return { note, cleared: !lost.length && !late }
+  return { note, cleared: !lost.length && Boolean(again) && !late }
 }
 
 async function builtFiles(root: string, folder = root): Promise<string[]> {
