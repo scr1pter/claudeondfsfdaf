@@ -119,10 +119,12 @@ async function open(
       "/mcp": {},
       "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
       "/local/egress/summary": counters,
+      "/local/recommend": { hardware: { summary: "16 GB of memory" }, roles: {}, summary: "Little is free", label: "" },
       "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
       // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time.
-      "/provider": setup.mock.provider,
+      // A new session has none, so that its setup card still offers the ways to one.
+      "/provider": said.draft ? { all: [], connected: [], default: {} } : setup.mock.provider,
       ...said.more,
     }
     return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
@@ -243,11 +245,12 @@ const desktop = async (page: Page) => {
   )
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
     const response = await route.fetch()
-    const body = (await response.text()).replace(
-      "void bootstrap()",
-      "Object.assign(platform, __desktop);\nvoid bootstrap()",
-    )
+    const body = (await response.text())
+      .replace("void bootstrap()", "Object.assign(platform, __desktop);\nvoid bootstrap()")
+      // Its own engine is no address of the list.
+      .replace(/(const server = \{\s*)type: "http",/, '$1type: "sidecar", variant: "base",')
     if (!body.includes("__desktop")) throw new Error("entry.tsx no longer starts with bootstrap()")
+    if (!body.includes('variant: "base"')) throw new Error("entry.tsx no longer declares its server object")
     return route.fulfill({ response, body })
   })
 }
@@ -262,7 +265,7 @@ const words = "run the slow tests"
 test("only a chat on this computer offers to push or open its folder with this computer's programs", async ({
   page,
 }) => {
-  await open(page, { here: "off", box: "off", desktop: true })
+  const paths = await open(page, { here: "off", box: "off", desktop: true })
   const offered = async () => {
     await page.locator('[data-vxs-part="session-menu-trigger"]').click()
     await expect(page.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible()
@@ -281,7 +284,7 @@ test("only a chat on this computer offers to push or open its folder with this c
     return { push, finder, commands }
   }
   expect(await offered()).toEqual({ push: 0, finder: 0, commands: 0 })
-  await page.goto(scenario({ cloud: {} }).paths.session)
+  await page.goto(`/server/${base64Encode("sidecar")}/session/${paths.session.split("/").pop()}`)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   expect(await offered()).toEqual({ push: 1, finder: 1, commands: 2 })
 })

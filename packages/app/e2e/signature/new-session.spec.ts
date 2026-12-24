@@ -28,26 +28,29 @@ async function open(
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await input.before?.()
+  let made: object | undefined
   // The two requests that start a session.
   await page.route(/\/session(?:\?|$)/, (route) => {
     if (route.request().method() !== "POST") return route.fallback()
     const directory = new URL(route.request().url()).searchParams.get("directory") ?? setup.directory
     sent.created.push(directory)
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify({
-        id: "ses_new",
-        slug: "new",
-        projectID: "proj_vector",
-        directory,
-        title: "New session",
-        version: "dev",
-        time: { created: Date.now(), updated: Date.now() },
-      }),
-    })
+    made = {
+      id: "ses_new",
+      slug: "new",
+      projectID: "proj_vector",
+      directory,
+      title: "New session",
+      version: "dev",
+      time: { created: Date.now(), updated: Date.now() },
+    }
+    return route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: made })
   })
+  // The engine knows it from then on.
+  await page.route(/\/session\/ses_new(?:\?|$)/, (route) =>
+    made && route.request().method() === "GET"
+      ? route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: made })
+      : route.fallback(),
+  )
   await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) => {
     sent.prompts.push({ url: route.request().url(), body: route.request().postData() ?? "" })
     return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
