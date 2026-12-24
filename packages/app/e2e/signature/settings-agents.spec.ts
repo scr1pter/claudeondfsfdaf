@@ -246,6 +246,28 @@ test("a switch whose question starts a slow save has the focus again when it is 
   await expect(workflows).toBeFocused()
 })
 
+test("the end of a slow save takes the keyboard from nobody who reads on", async ({ page }) => {
+  await open(page, { settings: "subagents", idle: false })
+  const engine = Promise.withResolvers<void>()
+  await page.route(/\/global\/config(?:\?|$)/, async (route) => {
+    if (route.request().method() === "PATCH") await engine.promise
+    return route.fallback()
+  })
+  const asked = toggle(page, "Workflows")
+  await asked.press("Space")
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save anyway" }).press("Enter")
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await expect(asked).toBeDisabled()
+  const content = page.locator('[data-vxs-settings="content"]')
+  await expect(content).toBeFocused()
+  await page.keyboard.press("End")
+  await page.waitForTimeout(800)
+  engine.resolve()
+  await expect(asked).toBeEnabled()
+  await page.waitForTimeout(300)
+  await expect(content).toBeFocused()
+})
+
 test("a button that is gone after its slow save leaves the keyboard on the page, not nowhere", async ({ page }) => {
   await open(page, {
     settings: "subagents",
