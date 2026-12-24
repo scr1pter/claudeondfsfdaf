@@ -16,12 +16,12 @@ import {
 } from "@/features/cloud/hosted/hosted-model"
 import { onePress, typeset, useNow } from "@/features/cloud/hosted/signature-hosted-bar"
 import { aim, moment } from "./codium-model"
-import { settled } from "./settled"
+import { held } from "@/utils/resource"
 
 export default function Jobs(props: { computer: HostedComputer; close: () => void }) {
   const language = useLanguage()
   const work = useHostedJobs(props.computer)
-  const answer = () => settled(work.jobs)
+  const answer = () => held(work.jobs)
   const list = createMemo(() => answer()?.jobs?.jobs ?? [])
   // Rows keep their place, and the keyboard its button, when an action reads the jobs again.
   const ids = createMemo(() => list().map((job) => job.id), [], {
@@ -78,7 +78,7 @@ function JobCard(props: {
   const [open, setOpen] = createSignal(false)
   // A job that left the list is drawn as it was until its card goes.
   const job = createMemo<HostedJob>((last) => props.job ?? last, props.job!)
-  const connected = () => settled(props.computer.linked)?.some((item) => item.id === job().id) ?? false
+  const connected = () => held(props.computer.linked)?.some((item) => item.id === job().id) ?? false
   const waiting = () => job().state === "queued" || job().state === "running"
   // A waiting job already connected needs no button; one that is not (its queue answer was lost) can be connected here.
   const returns = () =>

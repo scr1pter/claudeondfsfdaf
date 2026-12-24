@@ -28,7 +28,7 @@ import { LIMITS, SIZES, type HostedSize } from "@/features/cloud/hosted/hosted-r
 import { onePress, typeset } from "@/features/cloud/hosted/signature-hosted-bar"
 import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
-import { settled } from "./settled"
+import { held } from "@/utils/resource"
 import { showCodiumToast } from "./toast"
 
 export default function MorningForm(props: {
@@ -72,7 +72,7 @@ export default function MorningForm(props: {
   })
   const status = () => props.computer.status()
   const choices = () => minuteChoices(job.plan()?.jobMinutes)
-  const estimate = () => (job.estimate.loading ? undefined : settled(job.estimate))
+  const estimate = () => (job.estimate.loading ? undefined : held(job.estimate))
   const ceiling = () => {
     if (job.estimate.loading) return language.t("vxs.codium.morning.estimating")
     return typeset(ceilingLine(estimate()?.band) ?? estimate()?.error ?? "")

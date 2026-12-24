@@ -79,6 +79,7 @@ import { NewHome } from "@/pages/home"
 import { CloudHome } from "@/features/cloud/cloud-home"
 import { FollowupQueueProvider } from "@/features/followup/followup-queue"
 import { SignatureRootAttribute, useSignature } from "@/signature/flag"
+import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureStores } from "@/signature/frame/stores"
 import { SignatureHome } from "@/signature/session/home"
 import { PlaceOutlet } from "@/signature/places/outlet"
@@ -88,7 +89,13 @@ import { safely, startupSignature } from "@/signature/screens/startup/startup-mo
 
 const NewSession = lazy(() => import("@/pages/new-session"))
 
-const TargetSessionRoute = () => {
+const TargetSessionRoute = () => (
+  <RouteStage>
+    <TargetSession />
+  </RouteStage>
+)
+
+function TargetSession() {
   const params = useParams<{ serverKey: string; id: string }>()
   const global = useGlobal()
   const language = useLanguage()
@@ -143,7 +150,13 @@ function LegacyServerLayout(props: ParentProps) {
   )
 }
 
-function DraftRoute() {
+const DraftRoute = () => (
+  <RouteStage>
+    <DraftPage />
+  </RouteStage>
+)
+
+function DraftPage() {
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
   const signature = useSignature()
@@ -170,19 +183,21 @@ function ResolvedDraftRoute(props: { draft: DraftTab }) {
 
   return (
     <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
-      <ServerSDKProvider server={conn}>
-        <ServerSyncProvider server={conn}>
-          <DraftServerScopedProviders directory={directory}>
-            <SDKProvider directory={directory}>
-              <DirectoryDataProvider directory={directory} server={serverKey}>
-                <DraftProviders>
-                  <NewSession />
-                </DraftProviders>
-              </DirectoryDataProvider>
-            </SDKProvider>
-          </DraftServerScopedProviders>
-        </ServerSyncProvider>
-      </ServerSDKProvider>
+      <RouteStage>
+        <ServerSDKProvider server={conn}>
+          <ServerSyncProvider server={conn}>
+            <DraftServerScopedProviders directory={directory}>
+              <SDKProvider directory={directory}>
+                <DirectoryDataProvider directory={directory} server={serverKey}>
+                  <DraftProviders>
+                    <NewSession />
+                  </DraftProviders>
+                </DirectoryDataProvider>
+              </SDKProvider>
+            </DraftServerScopedProviders>
+          </ServerSyncProvider>
+        </ServerSDKProvider>
+      </RouteStage>
     </Show>
   )
 }
@@ -937,10 +952,24 @@ function Routes() {
       </Route>
       <Show when={settings.general.newLayoutDesigns()}>
         <Route path="/" component={HomeRoute} />
-        <Route path="/place/:id/*rest" component={PlaceOutlet} />
+        <Route
+          path="/place/:id/*rest"
+          component={() => (
+            <RouteStage>
+              <PlaceOutlet />
+            </RouteStage>
+          )}
+        />
         <Route path="/code" component={() => <Navigate href="/" />} />
         <Route path="/work" component={() => <Navigate href="/" />} />
-        <Route path="/cloud" component={CloudHome} />
+        <Route
+          path="/cloud"
+          component={() => (
+            <RouteStage>
+              <CloudHome />
+            </RouteStage>
+          )}
+        />
         <Route path="/canvas" component={() => <Navigate href="/" />} />
         <Route path="/parallel-workspaces" component={() => null} />
         <Route path="/parallel-workspaces/swarm/:swarmId" component={() => null} />
@@ -959,7 +988,9 @@ function HomeRoute() {
   const signature = useSignature()
   return (
     <Show when={signature()} fallback={<NewHome />}>
-      <SignatureHome />
+      <RouteStage>
+        <SignatureHome />
+      </RouteStage>
     </Show>
   )
 }

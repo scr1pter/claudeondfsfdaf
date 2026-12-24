@@ -12,6 +12,7 @@ import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useSignature } from "@/signature/flag"
 import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { onCodiumChange } from "@/vector-account"
+import { held } from "@/utils/resource"
 import { showToast } from "@/utils/toast"
 import {
   accessLine,
@@ -117,10 +118,10 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     () => platform.vectorAccount?.codium?.().catch(() => undefined),
   )
   onCleanup(onCodiumChange(() => void refetchPlan()))
-  const shown = createMemo(() => Boolean(platform.hosted) && computerShown(plan.latest))
-  const overnight = createMemo(() => shown() && overnightShown(plan.latest))
+  const shown = createMemo(() => Boolean(platform.hosted) && computerShown(held(plan)))
+  const overnight = createMemo(() => shown() && overnightShown(held(plan)))
   // An ended plan's kept disks (H1c): asked about only for a customer with `computer` listed and not in the plan.
-  const candidate = createMemo(() => Boolean(platform.hosted) && !shown() && keptCandidate(plan.latest))
+  const candidate = createMemo(() => Boolean(platform.hosted) && !shown() && keptCandidate(held(plan)))
   const mode = createMemo(() => (shown() ? "computer" : candidate() ? "kept" : undefined))
   const reading = useHostedReading(mode)
   const request = reading.request
@@ -804,7 +805,7 @@ export function DialogRunOnCloudComputer(props: {
         </div>
         <p class="hosted-ceiling" role="status">
           <Show when={!job.estimate.loading} fallback="Working out the most this job can use of your month…">
-            {job.estimate()?.band ? ceilingLine(job.estimate()!.band) : job.estimate()?.error}
+            {held(job.estimate)?.band ? ceilingLine(held(job.estimate)!.band) : held(job.estimate)?.error}
           </Show>
         </p>
         <For each={[accessLine(status()), rampLine(job.plan()), hoursLine(status())].filter(Boolean)}>
@@ -817,7 +818,7 @@ export function DialogRunOnCloudComputer(props: {
           </ButtonV2>
           <ButtonV2
             variant="contrast"
-            disabled={job.busy() || !canStart(status()) || !job.prompt().trim() || job.estimate()?.band?.share === "more than your month"}
+            disabled={job.busy() || !canStart(status()) || !job.prompt().trim() || held(job.estimate)?.band?.share === "more than your month"}
             onClick={() => void job.start()}
           >
             {job.mode() === "now" ? "Start" : "Queue it"}
@@ -896,12 +897,12 @@ export function DialogHostedJobs(props: { computer: HostedComputer }) {
   return (
     <Dialog title="Done by Morning" description="Jobs your cloud computer runs while you are away, and their reports." class="hosted-dialog">
       <div class="hosted-form" data-component="hosted-jobs">
-        <Show when={jobs()?.jobs ? queueLine(jobs()!.jobs) : jobs()?.error}>{(line) => <p class="hosted-muted">{line()}</p>}</Show>
+        <Show when={held(jobs)?.jobs ? queueLine(held(jobs)!.jobs) : held(jobs)?.error}>{(line) => <p class="hosted-muted">{line()}</p>}</Show>
         <Show when={problem()}>{(shown) => <p class="hosted-error">{shown().text}</p>}</Show>
         <Show when={!jobs.loading} fallback={<p class="hosted-muted">Loading…</p>}>
-          <Show when={(jobs()?.jobs?.jobs.length ?? 0) > 0} fallback={<p class="hosted-muted">No jobs yet.</p>}>
+          <Show when={(held(jobs)?.jobs?.jobs.length ?? 0) > 0} fallback={<p class="hosted-muted">No jobs yet.</p>}>
             <ul class="hosted-jobs">
-              <For each={jobs()?.jobs?.jobs ?? []}>
+              <For each={held(jobs)?.jobs?.jobs ?? []}>
                 {(job) => (
                   <li class="hosted-job">
                     <div class="hosted-job-head">
@@ -939,9 +940,9 @@ export function DialogHostedJobs(props: { computer: HostedComputer }) {
                     </Show>
                     <div class="hosted-actions hosted-actions--start">
                       <Show when={props.computer.sessionID()}>
-                        <ButtonV2 variant="ghost" disabled={busy() === job.id || props.computer.linked()?.some((item) => item.id === job.id)}
+                        <ButtonV2 variant="ghost" disabled={busy() === job.id || held(props.computer.linked)?.some((item) => item.id === job.id)}
                           onClick={() => void returnHere(job)}>
-                          {props.computer.linked()?.some((item) => item.id === job.id) ? "Report connected here" : "Return report here"}
+                          {held(props.computer.linked)?.some((item) => item.id === job.id) ? "Report connected here" : "Return report here"}
                         </ButtonV2>
                       </Show>
                       <Show when={job.report?.pullRequest}>

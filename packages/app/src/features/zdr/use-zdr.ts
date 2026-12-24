@@ -4,6 +4,7 @@ import { useGlobal } from "@/context/global"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { capabilitiesChanged } from "@/features/background-tasks/engine-capabilities"
+import { held } from "@/utils/resource"
 
 // Zero data retention as the app reads it: GET /zdr, only from an engine that reports zeroDataRetention, read again when
 // the engine reloads its settings (a change through these routes or by hand reloads it) or the app reconnects. The
@@ -45,8 +46,7 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     )
   })
 
-  // `latest` holds the whole page back (Suspense) until the first answer, so it is not asked before there is one.
-  const latest = () => (read.state === "ready" || read.state === "refreshing" ? read.latest : undefined)
+  const latest = () => held(read)
   /** "read" also for an engine that has none. While it is anything else, zero data retention counts as on. */
   const known = () => {
     const state = serverSync().capabilitiesState()
