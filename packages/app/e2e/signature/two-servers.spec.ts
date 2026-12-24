@@ -117,10 +117,20 @@ async function open(
       "/mcp": {},
       "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
       "/local/egress/summary": counters,
+      "/local/recommend": {
+        hardware: { summary: "32 GB of unified memory", kind: "unified", total: 32e9, usable: 21e9 },
+        tier: "32",
+        summary: "Runs one 30B model",
+        label: "Vector's suggestion",
+        date: "2026-10-23",
+        roles: {},
+        alternatives: [],
+      },
       "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
       // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time.
-      "/provider": setup.mock.provider,
+      // A new session offers the ways to a first model only where there is none yet.
+      "/provider": said.draft ? { all: [], connected: [], default: {} } : setup.mock.provider,
     }
     return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
   })
@@ -230,7 +240,7 @@ const overnight = (page: Page) =>
     }
   })
 
-/** A desktop build, which pushes with this computer's Git and opens folders on it. */
+/** A desktop build with an engine of its own, which pushes with this computer's Git and opens folders on it. */
 const desktop = async (page: Page) => {
   await page.addInitScript(() =>
     Object.assign(window, {
@@ -240,11 +250,11 @@ const desktop = async (page: Page) => {
   )
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
     const response = await route.fetch()
-    const body = (await response.text()).replace(
-      "void bootstrap()",
-      "Object.assign(platform, __desktop);\nvoid bootstrap()",
-    )
+    const body = (await response.text())
+      .replace("void bootstrap()", "Object.assign(platform, __desktop);\nvoid bootstrap()")
+      .replace(/(const server = \{\s*)type: "http",/, '$1type: "sidecar", variant: "base",')
     if (!body.includes("__desktop")) throw new Error("entry.tsx no longer starts with bootstrap()")
+    if (!body.includes('variant: "base"')) throw new Error("entry.tsx no longer declares its server object")
     return route.fulfill({ response, body })
   })
 }
@@ -259,7 +269,7 @@ const words = "run the slow tests"
 test("only a chat on this computer offers to push or open its folder with this computer's programs", async ({
   page,
 }) => {
-  await open(page, { here: "off", box: "off", desktop: true })
+  const own = await open(page, { here: "off", box: "off", desktop: true })
   const offered = async () => {
     await page.locator('[data-vxs-part="session-menu-trigger"]').click()
     await expect(page.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible()
@@ -278,7 +288,7 @@ test("only a chat on this computer offers to push or open its folder with this c
     return { push, finder, commands }
   }
   expect(await offered()).toEqual({ push: 0, finder: 0, commands: 0 })
-  await page.goto(scenario({ cloud: {} }).paths.session)
+  await page.goto(`/server/${base64Encode("sidecar")}/session/${own.session.split("/").pop()}`)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   expect(await offered()).toEqual({ push: 1, finder: 1, commands: 2 })
 })
