@@ -19,6 +19,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
+import { APP_NAMES } from "../shared/app-names"
 import { CHANNEL } from "./constants"
 import { exportDebugLogs, write as writeLog } from "./logging"
 import { loggedAddress } from "./security-redaction"
@@ -284,7 +285,7 @@ export function createMainWindow(id: string = randomUUID()) {
     height: bounds.height,
     show: false,
     autoHideMenuBar: true,
-    title: "Vector",
+    title: APP_NAMES[CHANNEL],
     icon: iconPath(),
     ...(process.platform === "darwin" ? { titleBarStyle: "hidden" as const } : {}),
     ...(process.platform === "win32"
@@ -303,6 +304,7 @@ export function createMainWindow(id: string = randomUUID()) {
   })
 
   if (process.platform === "win32") overlaid.add(win)
+  keepTitle(win)
   allowRendererPermissions(win)
   wireWindowRecovery(win, id)
   keepOnRenderer(win.webContents)
@@ -352,11 +354,12 @@ export function createBrowserWindow(route: string) {
     minHeight: 320,
     show: false,
     autoHideMenuBar: true,
-    title: "Vector",
+    title: APP_NAMES[CHANNEL],
     icon: iconPath(),
     backgroundColor: backgroundColor ?? defaultBackgroundColor(),
     webPreferences: SURFACE_PREFERENCES,
   })
+  keepTitle(win)
   wireWindowRecovery(win, "browser")
   wireZoom(win)
   win.once("ready-to-show", () => win.show())
@@ -364,6 +367,11 @@ export function createBrowserWindow(route: string) {
   win.once("closed", () => lastWindow(win))
   loadSurface(win.webContents, "browser", route)
   return win
+}
+
+/** The page is called "Vector" in every build, so it may not rename the window: Vector Beta runs beside Vector. */
+function keepTitle(win: BrowserWindow) {
+  win.on("page-title-updated", (event) => event.preventDefault())
 }
 
 /** Loads a second copy of the app that shows one part of one session, guarded as a main window's page is. */
