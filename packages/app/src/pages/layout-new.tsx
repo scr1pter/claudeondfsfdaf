@@ -57,6 +57,7 @@ import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { useProviders } from "@/hooks/use-providers"
+import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
 import { useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { DialogSelectMcp } from "@/components/dialog-select-mcp"
@@ -3803,10 +3804,28 @@ export default function NewLayout(props: ParentProps) {
   // A finished session turn (recorded on
   // session.idle above) still marks it verified end to end, and only changes
   // the wording here.
-  const onboardingProviderConnected = () => parallelModelOptions().length > 0
+  const onboardingProviderConnected = () => {
+    const unsized = (key: { providerID: string; modelID: string }) => {
+      const model = byokProviders.connected().find((item) => item.id === key.providerID)?.models[key.modelID]
+      return !!model && !!hostedServer(byokProviders.hosted(), key) && lacksSize(model)
+    }
+    // The model a new session takes: the last one used that is still connected.
+    const recent = byokModels.recent
+      .list()
+      .find((item) => parallelModelOptions().some((o) => o.providerID === item.providerID && o.modelID === item.modelID))
+    return modelReady(recent, parallelModelOptions(), unsized)
+  }
   const onboardingProviderVerified = () => Boolean(onboardingFlags().providerVerified)
   const onboardingProviderDone = () => onboardingProviderVerified() || onboardingProviderConnected()
-  const onboardingProjectDone = () => Boolean(activeProjectPath())
+  const onboardingProjectDone = () => {
+    const draft = signature() && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
+    if (!draft || draft.type !== "draft") return Boolean(activeProjectPath())
+    // The redesign's first run waits in a draft in the engine's own folder, which nobody opened as a repository.
+    const folder = pathKey(draft.directory)
+    return layout.projects
+      .list()
+      .some((project) => [project.worktree, ...(project.sandboxes ?? [])].some((path) => pathKey(path) === folder))
+  }
   const onboardingSteps = () => [
     {
       id: "provider",
