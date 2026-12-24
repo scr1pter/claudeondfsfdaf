@@ -6,6 +6,7 @@ import {
   harness,
   newProject,
   openProject,
+  pickMode,
   restartEngine,
   sendPrompt,
   test,
@@ -72,6 +73,7 @@ test("a plugin from config adds a tool the model runs in the project, and the en
   await enterSession(page)
 
   await model.tool("acceptance_stamp", { note: word }, "Stamped the project.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Stamp the project with ${word}`)
   await waitForReply(page, "Stamped the project.")
   const [ask, after] = await model.chats()

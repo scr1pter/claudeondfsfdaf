@@ -15,8 +15,8 @@ import {
   waitForReply,
 } from "../helpers"
 
-// Shell commands run without asking by default; this engine asks first. Its own project keeps the files out of the
-// shared one.
+// This engine's settings ask before a shell command, whatever the message box's mode (manual.spec.ts has the modes). Its
+// own project keeps the files out of the shared one.
 test.describe("a shell command that asks permission", () => {
   test.beforeAll(() => restartEngine({ config: { permission: { bash: "ask" } } }))
   test.afterAll(() => restartEngine())

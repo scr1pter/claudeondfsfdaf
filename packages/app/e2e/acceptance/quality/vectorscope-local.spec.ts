@@ -7,6 +7,7 @@ import {
   lastUserText,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   sendPrompt,
   test,
@@ -208,6 +209,7 @@ test("code review after each task reviews a finished task's changes", async ({ p
     if (request.method() === "POST" && /\/prompt_async/.test(request.url())) bodies.push(request.postDataJSON())
   })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Changed last().")
   expect(bodies.map((body) => body.codeReview)).toEqual([true])
@@ -248,6 +250,7 @@ test("with code review after each task off, a finished task is not reviewed", as
     if (request.method() === "POST" && /\/prompt_async/.test(request.url())) bodies.push(request.postDataJSON())
   })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Changed last() unreviewed.")
   // The prompt went without the after-task review request.

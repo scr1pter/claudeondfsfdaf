@@ -1,5 +1,5 @@
 import { rmSync, writeFileSync } from "node:fs"
-import { expect, newProject, openProject, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
+import { expect, newProject, openProject, pickMode, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
 import {
   enterSession,
   addRemote,
@@ -81,6 +81,7 @@ test("a remote server takes its bearer token from an environment variable of the
 
   await closeDialog(dialog)
   await model.tool("remote_echo", { text: word }, "The remote server answered.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Call the remote echo with ${word}`)
   await waitForReply(page, "The remote server answered.")
   const [ask, after] = await model.chats()
@@ -162,6 +163,7 @@ test("a server that needs OAuth shows needs auth, and its switch signs in throug
 
   await closeDialog(dialog)
   await model.tool("secure_echo", { text: word }, "The signed-in server answered.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Call the signed-in echo with ${word}`)
   await waitForReply(page, "The signed-in server answered.")
   expect(allText((await model.chats())[1])).toContain(`secure echoed: ${word}`)

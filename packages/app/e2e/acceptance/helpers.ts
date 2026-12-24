@@ -327,6 +327,22 @@ export function transcript(page: Page) {
   return page.getByRole("region", { name: "scrollable content" })
 }
 
+/**
+ * Picks a mode from the message box's Mode menu and waits until its button names it. A new conversation starts in
+ * Manual, where Vector asks before every edit and command; a spec whose agent works by itself picks Full access.
+ */
+export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access") {
+  const trigger = page.locator('[data-action="prompt-mode"]').filter({ visible: true })
+  await trigger.click()
+  // Buttons in today's menu, radio rows in the new design's.
+  await page
+    .getByRole("group", { name: "Mode" })
+    .getByRole("button", { name: new RegExp(`^${mode}`) })
+    .or(page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }))
+    .click()
+  await expect(trigger).toHaveText(mode)
+}
+
 /** Types into the composer and sends with Enter, then waits for the message to show in the transcript. */
 export async function sendPrompt(page: Page, text: string) {
   await composer(page).click()

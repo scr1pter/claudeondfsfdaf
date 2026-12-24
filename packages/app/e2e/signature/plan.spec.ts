@@ -123,6 +123,45 @@ test("ready: with Run in Full access the approval says full", async ({ page }) =
   await expect(mode(page)).toHaveAccessibleName("Mode: Full access")
 })
 
+test("ready: the engine has the run's mode before the approval, and no approval goes out without it", async ({
+  page,
+}) => {
+  const refuse = { mode: true }
+  const told: string[] = []
+  const sent = await open(page, {
+    tune: (mock) => {
+      mock.capabilities = { permissionMode: true }
+    },
+    intercept: (page) =>
+      page.route(new RegExp(`/session/${WARN_ID}/mode(?:\\?|$)`), (route) => {
+        told.push(route.request().postDataJSON().mode)
+        if (!refuse.mode) return route.fallback()
+        return route.fulfill({
+          status: 403,
+          contentType: "application/json",
+          headers: { "access-control-allow-origin": "*" },
+          body: JSON.stringify({ message: "no" }),
+        })
+      }),
+  })
+  await openPane(page)
+  await footer(page).getByRole("button", { name: "Run in Manual", exact: true }).click()
+  await expect(page.getByRole("menuitemradio", { name: /^Manual/ })).toContainText("Ask before editing files")
+  await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+  await footer(page).getByRole("button", { name: "Approve and run", exact: true }).click()
+  await expect(page.getByText("Vector could not change the mode")).toBeVisible()
+  await expect(readyDock(page)).toBeVisible()
+  await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
+  expect(sent).toEqual([])
+
+  refuse.mode = false
+  await footer(page).getByRole("button", { name: "Approve and run", exact: true }).click()
+  const message = await only(sent)
+  expect(message.parts[0]?.metadata?.[KEY]).toEqual({ op: "approve", version: "plan_1", mode: "full" })
+  expect(told).toEqual(["full", "full"])
+  await expect(mode(page)).toHaveAccessibleName("Mode: Full access")
+})
+
 test("ready: the dock opens a closed pane and approves in Manual", async ({ page }) => {
   const sent = await open(page)
   await openPane(page)

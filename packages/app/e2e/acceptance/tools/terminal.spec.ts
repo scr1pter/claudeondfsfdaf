@@ -7,6 +7,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   restartEngine,
   sendPrompt,
@@ -37,6 +38,7 @@ const panelOf = (page: Page) => page.getByRole("region", { name: "Terminal", exa
 async function startSession(page: Page, model: ModelServer) {
   await model.queue({ text: "Ready." })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Get ready")
   await waitForReply(page, "Ready.")
 }

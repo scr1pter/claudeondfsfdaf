@@ -9,6 +9,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   sendPrompt,
   test,
@@ -74,6 +75,7 @@ test("a FAIL sends the work back to the agent, and the repair passes", async ({ 
   await setJudge(page, { on: true })
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Repaired the helper after the judge's findings.")
 
@@ -122,6 +124,7 @@ test("thorough work that changes no file is not judged", async ({ page, model })
   await setJudge(page, { on: true })
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "README.md introduces the project.")
   expect(prompts.map((body) => body.judge)).toEqual(["thorough"])
@@ -142,6 +145,7 @@ test("with the judge off a file change is not judged", async ({ page, model }) =
   await setJudge(page, { on: false })
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Added the helper without a judge.")
   expect(await readFile(file, "utf8")).toBe(helper("unjudged"))
@@ -170,6 +174,7 @@ test("Large tasks leaves ordinary work unjudged and judges work asked to be thor
   await expect(settings).toBeHidden()
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
 
   await sendPrompt(page, ordinary)
   await waitForReply(page, "Added the small helper.")
@@ -204,6 +209,7 @@ test("three FAILs end the run after the third verdict", async ({ page, model }) 
   await openProject(page, project)
   await setJudge(page, { on: true })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Repair two done.")
   const cards = judgeCards(page)
@@ -235,6 +241,7 @@ test("Every task that changes files judges ordinary work", async ({ page, model 
   await setJudge(page, { on: true, scope: "Every task that changes files" })
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Added the helper.")
   expect(prompts.map((body) => body.judge)).toEqual(["changes"])

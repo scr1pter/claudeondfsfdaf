@@ -7,6 +7,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   sendPrompt,
   test,
   waitForReply,
@@ -46,6 +47,7 @@ async function isolatedHelper(page: Page, model: ModelServer, name: string) {
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, `${ask}: add feature.txt in an isolated helper`)
   await waitForReply(page, "The helper's change is ready to review.")
   const root = await rootSession(model)

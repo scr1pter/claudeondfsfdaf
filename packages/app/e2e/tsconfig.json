@@ -45,6 +45,7 @@
     "./regression/hands-run.spec.ts",
     "./regression/hands-settings.spec.ts",
     "./regression/hands-smoke.spec.ts",
+    "./regression/manual-mode.spec.ts",
     "./regression/mock-server-events.spec.ts",
     "./regression/public-share-consent.spec.ts",
     "./regression/public-share-delete.spec.ts",

@@ -5,6 +5,7 @@ import {
   lastUserText,
   newProject,
   openProject,
+  pickMode,
   restartEngine,
   sendPrompt,
   test,
@@ -74,6 +75,7 @@ test("a local server added from the MCP dialog connects, its tool reaches the mo
   // The model gets the server's tool and its answer.
   await closeDialog(dialog)
   await model.tool("echo_echo", { text: word }, "The echo server answered.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Echo ${word} through the MCP server`)
   await waitForReply(page, "The echo server answered.")
   const [ask, after] = await model.chats()
