@@ -340,7 +340,7 @@ html[data-shell="signature"] [data-vxs="toast"]:has([data-vxs-codium="mark"]) {
 /* Its words by name: a star after a `:has()` makes every such rule restyle all that is under what it asks. */
 html[data-shell="signature"]
   [data-vxs="toast"]:has([data-vxs-codium="mark"])
-  :is([data-part="title"], [data-part="description"]) {
+  :is([data-part="title"], [data-part="description"], [data-vxs="toast-action"]) {
   text-rendering: auto;
 }
 

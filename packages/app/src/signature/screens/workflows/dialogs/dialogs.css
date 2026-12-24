@@ -255,7 +255,7 @@ html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-work
 }
 html[data-shell="signature"]
   [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
-  :is([data-part="title"], [data-part="description"], [data-vxs-workflow-started]) {
+  :is([data-part="title"], [data-part="description"], [data-vxs="toast-action"]) {
   text-rendering: auto;
 }
 html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="icon"] {
