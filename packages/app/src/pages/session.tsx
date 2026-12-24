@@ -73,12 +73,13 @@ import { PromptInput } from "@/components/prompt-input"
 import {
   type FollowupDraft,
   isCommand,
+  putBack,
   queueEnabled,
   restorePastes,
   showComputerRefusal,
   terminalBox,
 } from "@/components/prompt-input/submit"
-import { cameInFront, inFront, promptWords } from "@/components/prompt-input/submission-state"
+import { cameInFront, inFront, promptWords, same } from "@/components/prompt-input/submission-state"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { openComputerSetup } from "@/features/computer/open-setup"
 import { useGlobal } from "@/context/global"
@@ -156,15 +157,9 @@ function isCurrentSessionNotFoundError(error: unknown, sessionID: string | undef
   return isSessionNotFoundError(error, sessionID) || isLocalSessionNotFoundError(error, sessionID)
 }
 
-async function runPromptRollbackMutation<T, R>(input: {
-  capturePrompt: () => {
-    current: () => T[]
-    set: (value: T[]) => void
-    reset: () => void
-    terminal: () => boolean
-    setShell: (shell: boolean) => void
-  }
-  optimistic: (prompt: { set: (value: T[]) => void; reset: () => void }) => void
+async function runPromptRollbackMutation<R>(input: {
+  capturePrompt: () => Parameters<typeof putBack>[0]
+  optimistic: (prompt: Parameters<typeof putBack>[0]) => void
   request: () => Promise<R>
   complete: (result: R) => void
   rollback: () => void
@@ -173,17 +168,16 @@ async function runPromptRollbackMutation<T, R>(input: {
   const prompt = input.capturePrompt()
   const previous = prompt.current().slice()
   const terminal = prompt.terminal()
-  batch(() => {
-    input.optimistic(prompt)
-    // What comes back into the box is a message, also where a terminal command stood.
-    prompt.setShell(false)
-  })
+  batch(() => input.optimistic(prompt))
+  const shown = prompt.current().slice()
   await input
     .request()
     .then(input.complete)
     .catch((error) => {
       batch(() => {
         input.rollback()
+        // Words written meanwhile are nowhere else.
+        if (!same(prompt.current(), shown)) return
         prompt.set(previous)
         prompt.setShell(terminal)
       })
@@ -2209,11 +2203,13 @@ export default function Page() {
       const target = sync()
       const last = target.session.get(input.sessionID)?.revert
       const value = back(input.messageID)
+      const parts = target.data.part[input.messageID]
+      const held = last ? userMessages().map((item) => back(item.id)) : []
       await runPromptRollbackMutation({
         capturePrompt: prompt.capture,
         optimistic: (prompt) => {
           roll(input.sessionID, { messageID: input.messageID }, target)
-          prompt.set(value)
+          putBack(prompt, value, held, parts)
         },
         request: () => halt(input.sessionID).then(() => client.session.revert(input)),
         complete: (result) => {
@@ -2234,16 +2230,13 @@ export default function Page() {
       const target = sync()
       const next = userMessages().find((item) => item.id > id)
       const last = target.session.get(sessionID)?.revert
+      const held = userMessages().map((item) => back(item.id))
 
       await runPromptRollbackMutation({
         capturePrompt: prompt.capture,
         optimistic: (promptSession) => {
           roll(sessionID, next ? { messageID: next.id } : undefined, target)
-          if (next) {
-            promptSession.set(back(next.id))
-            return
-          }
-          promptSession.reset()
+          putBack(promptSession, next && back(next.id), held, next && target.data.part[next.id])
         },
         request: () =>
           !next

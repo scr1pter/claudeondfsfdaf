@@ -1,5 +1,5 @@
 import { completionPolicy } from "@/features/judge/verified-completion"
-import type { Message, Session } from "@vectordevai/sdk/v2/client"
+import type { Message, Part, Session } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
 import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 import { base64Encode } from "@vectordevai/core/util/encode"
@@ -26,7 +26,7 @@ import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
-import { cameInFront, createPromptSubmissionState, promptWords, same } from "./submission-state"
+import { cameInFront, createPromptSubmissionState, inFront, ownWords, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
   classifyTaskDifficulty,
@@ -545,6 +545,34 @@ export function restorePastes(draft: object, text: string, marked: readonly stri
 export function movePastes(from: object, to: object) {
   restorePastes(to, "", drafts.get(from))
   drafts.delete(from)
+}
+
+/**
+ * An undo puts the message it took back into the box; with none left (`message` undefined) the box is emptied of it.
+ * Words that were not sent stay, behind the message, which takes the place of the one an undo before put there (`held`:
+ * the messages that can be). A terminal command shares the box with no message.
+ */
+export function putBack(
+  box: ReturnType<ReturnType<typeof usePrompt>["capture"]>,
+  message: Prompt | undefined,
+  held: readonly Prompt[],
+  parts: readonly Part[] = [],
+) {
+  if (!message && terminalBox(box)) return
+  const now = box.current()
+  const own = terminalBox(box) ? undefined : ownWords(now, held)
+  if (!own) {
+    if (message) box.set(message)
+    if (!message) box.reset()
+    // A message, whatever the box was for.
+    return box.setShell(false)
+  }
+  const next = message ? inFront(message, own, promptWords(own) ? "\n" : "") : own
+  cameInFront(box, now, next)
+  box.set(next, promptWords(next).length)
+  if (!message) return
+  const marked = parts.flatMap((part) => (part.type === "text" ? pastedIn(part) : []))
+  restorePastes(box, promptWords(message), marked)
 }
 
 /** What a sent text part says the user pasted into it (BrainSchema.PASTED), as text. */

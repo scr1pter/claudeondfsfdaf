@@ -103,6 +103,22 @@ const blank = (prompt: Prompt) => prompt.every((part) => part.type === "text" &&
 
 export const promptWords = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
 
+/** What the person wrote into the box, without the message an undo put there before (one of `held`). Undefined: nothing. */
+export function ownWords(now: Prompt, held: readonly Prompt[]): Prompt | undefined {
+  const words = promptWords(now)
+  const shown = held
+    .filter((message) => !blank(message))
+    .flatMap((message) => {
+      const text = promptWords(message).trimEnd()
+      // Written on in its own last line, it is the person's by now.
+      const gap = words.startsWith(text) ? words.slice(text.length).match(/^\s*(\n|$)/) : null
+      return gap ? [{ message, text, from: text.length + gap[0].length }] : []
+    })
+    .toSorted((a, b) => b.text.length - a.text.length)[0]
+  const own = shown ? cut(now, shown.message, shown.from) : now
+  return blank(own) ? undefined : own
+}
+
 /** What stands behind the sent message. Undefined when the box does not start with it any more. */
 function without(newer: Prompt, sent: Prompt): Prompt | undefined {
   if (!promptWords(newer).startsWith(promptWords(sent))) return undefined

@@ -20,6 +20,7 @@ import { showToast } from "@/utils/toast"
 import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
+import { putBack } from "@/components/prompt-input/submit"
 import { takenBack } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -354,6 +355,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     })
   }
 
+  /** The messages as an undo writes them into the box: one of them can stand there. */
+  const takenBefore = (messages: UserMessage[]) =>
+    messages.map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
+
   const undo = async () => {
     const sessionID = params.id
     if (!sessionID) return
@@ -366,6 +371,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const message = findLast(messages, (x) => !revert || x.id < revert)
     if (!message) return
     const parts = sync().data.part[message.id]
+    const held = revert ? takenBefore(messages) : []
 
     if (sync().data.session_working(sessionID)) {
       // As Stop does: a queued message sent now would make the undo final.
@@ -379,9 +385,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       request: () => client.session.revert({ sessionID, messageID: message.id }),
       updatePrompt: (promptSession) => {
         if (!parts) return
-        promptSession.set(takenBack(parts, { directory }))
-        // A message again, whatever the box held.
-        promptSession.setShell(false)
+        putBack(promptSession, takenBack(parts, { directory }), held, parts)
       },
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
     })
@@ -400,11 +404,12 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
     const next = messages.find((x) => x.id > revertMessageID)
     if (!next) {
+      const held = takenBefore(messages)
       await runCommand({
         owner,
         prompt: promptSession,
         request: () => client.session.unrevert({ sessionID }),
-        updatePrompt: (promptSession) => promptSession.reset(),
+        updatePrompt: (promptSession) => putBack(promptSession, undefined, held),
         updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id >= revertMessageID)),
       })
       return
