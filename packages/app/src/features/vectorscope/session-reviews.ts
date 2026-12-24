@@ -5,8 +5,8 @@ import { useServerSync } from "@/context/server-sync"
 import { resultFact, sessionReviews, summaryFact, type ReviewFact, type SessionReview } from "./session-reviews-model"
 
 const POLL = 4_000
-/** How often one run, or the list, is asked again after an answer that settles nothing: five minutes. */
-const RETRIES = 75
+/** How long one run, or the list, is asked again while no answer settles anything. */
+const PATIENCE = 5 * 60_000
 
 /** An answer that takes longer counts as none: a dropped connection can leave a request open for ever. */
 const DEADLINE = 30_000
@@ -54,13 +54,13 @@ export function createSessionReviews(input: {
     if (!from) return
     // Finished runs never change, so each result is read once.
     const finished = new Map<string, ReviewFact>()
-    const asked = { tries: new Map<string, number>(), running: new Set<string>() }
+    const asked = { since: new Map<string, number>(), running: new Set<string>() }
     let request: AbortController | undefined
     read = () => {
       request?.abort()
       const current = new AbortController()
       request = current
-      const unanswered = () => ({ facts: undefined, unread: [], again: retry(asked.tries, "list") })
+      const unanswered = () => ({ facts: undefined, unread: [], again: retry(asked.since, "list") })
       void readFacts(from, finished, asked, current.signal, unanswered)
         .catch(unanswered)
         .then((answer) => {
@@ -104,10 +104,11 @@ export function createSessionReviews(input: {
   return createMemo(() => sessionReviews(store.facts, store.unread))
 }
 
-/** Counts one more answer that settled nothing; false once it has been asked often enough. */
-function retry(tries: Map<string, number>, key: string) {
-  tries.set(key, (tries.get(key) ?? 0) + 1)
-  return (tries.get(key) ?? 0) < RETRIES
+/** Whether to ask again after an answer that settled nothing: not for longer than PATIENCE since the first one. */
+function retry(since: Map<string, number>, key: string) {
+  const first = since.get(key) ?? Date.now()
+  since.set(key, first)
+  return Date.now() - first < PATIENCE
 }
 
 /**
@@ -117,7 +118,7 @@ function retry(tries: Map<string, number>, key: string) {
 async function readFacts(
   from: { sdk: ReturnType<ReturnType<typeof useServerSDK>>; parentID: string; directory: string; projectID: string },
   finished: Map<string, ReviewFact>,
-  asked: { tries: Map<string, number>; running: Set<string> },
+  asked: { since: Map<string, number>; running: Set<string> },
   signal: AbortSignal,
   unanswered: () => { facts: undefined; unread: number[]; again: boolean },
 ) {
@@ -135,7 +136,7 @@ async function readFacts(
   // Nothing is counted for a read that another one has taken the place of.
   if (signal.aborted) return { facts: undefined, unread: [], again: false }
   if (Option.isNone(page)) return unanswered()
-  asked.tries.delete("list")
+  asked.since.delete("list")
   const runs = page.value.runs.filter((run) => run.parentID === from.parentID)
   const facts = await Promise.all(
     runs.map(async (run) => {
@@ -165,7 +166,7 @@ async function readFacts(
       const value = await api.get(run.runID, deadline()).catch(() => undefined)
       // The run has ended, and without its result nothing true can be said of it: it is not drawn, and asked for again.
       if (value === undefined) {
-        if (!signal.aborted && retry(asked.tries, run.runID)) missing.add(run.runID)
+        if (!signal.aborted && retry(asked.since, run.runID)) missing.add(run.runID)
         return
       }
       const decoded = await decodeLocalRun(value, { parentID: from.parentID, request: run.request, runID: run.runID })
@@ -193,8 +194,8 @@ async function readFacts(
         (run) =>
           run.status === "running" ||
           (run.status === "unknown" &&
-            (Date.now() - run.startedAt < RETRIES * POLL || asked.running.has(run.runID)) &&
-            retry(asked.tries, run.runID)),
+            (Date.now() - run.startedAt < PATIENCE || asked.running.has(run.runID)) &&
+            retry(asked.since, run.runID)),
       ),
   }
 }
