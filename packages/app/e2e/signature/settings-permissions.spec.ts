@@ -173,6 +173,37 @@ test("while one is removed the others wait, and the focus stays in the list", as
   await expect(approved(page).getByRole("heading", { name: "Allowed always" })).toBeFocused()
 })
 
+test("a double click or a held Enter on Remove takes that one answer away, not the next one too", async ({ page }) => {
+  const server = permissionsServer()
+  await open(page, server)
+  const spot = (await removes(page).first().boundingBox())!
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  // The next row stands under the pointer now.
+  await expect(rows(page)).toHaveCount(2)
+  await expect(removes(page).first()).toBeEnabled()
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await page.waitForTimeout(300)
+  await expect(rows(page)).toHaveCount(2)
+  expect(server.forgotten).toHaveLength(1)
+
+  await removes(page).first().focus()
+  await page.keyboard.down("Enter")
+  await expect(rows(page)).toHaveCount(1)
+  await expect(removes(page).first()).toBeFocused()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await page.waitForTimeout(300)
+  await expect(rows(page)).toHaveCount(1)
+  expect(server.forgotten).toHaveLength(2)
+  // A press of its own counts again.
+  await page.keyboard.press("Enter")
+  await expect(rows(page)).toHaveCount(0)
+})
+
 test("a removal that fails says so, keeps the row and the focus, and can be tried again", async ({ page }) => {
   const server = permissionsServer()
   server.fail.forget = true

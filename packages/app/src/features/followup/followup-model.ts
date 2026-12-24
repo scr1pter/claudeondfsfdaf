@@ -28,8 +28,11 @@ export type FollowupQueue = {
   items: FollowupItem[]
   /** The item whose send failed. The queue holds at it until it is retried or removed. */
   failed?: string
-  /** Set when the queue stopped sending, until the user resumes it (I7). */
-  paused?: { reason: PauseReason; at: number }
+  /**
+   * Set when the queue stopped sending, until the user resumes it (I7). `idle`: nothing ran when it was held, so the
+   * last run was not what stopped it.
+   */
+  paused?: { reason: PauseReason; at: number; idle?: true }
   /** The assistant message whose ending the user accepted by resuming: its error no longer holds the queue. */
   resumed?: string
 }
@@ -98,7 +101,11 @@ export function lastRunEnded(messages: readonly MessageLike[] | undefined): Last
  * while the plan waits they hold the queue until the person resumes it or presses Send now. `plan` is the message that
  * holds the waiting plan, or the request for it.
  */
-export function lastRunBefore(item: Pick<FollowupItem, "id" | "agent">, lastRun: LastRun, plan: string | undefined): LastRun {
+export function lastRunBefore(
+  item: Pick<FollowupItem, "id" | "agent">,
+  lastRun: LastRun,
+  plan: string | undefined,
+): LastRun {
   if (lastRun.ended !== "ok" || plan === undefined || item.agent === "plan" || item.id > plan) return lastRun
   return { ...lastRun, ended: "plan" }
 }
@@ -156,9 +163,14 @@ export function markFailed(queue: FollowupQueue | undefined, id: string): Follow
   return { ...queue, failed: id }
 }
 
-export function pause(queue: FollowupQueue | undefined, reason: PauseReason, at: number): FollowupQueue | undefined {
+export function pause(
+  queue: FollowupQueue | undefined,
+  reason: PauseReason,
+  at: number,
+  idle = false,
+): FollowupQueue | undefined {
   if (!queue) return
-  return { ...queue, paused: { reason, at } }
+  return { ...queue, paused: { reason, at, ...(idle ? { idle } : {}) } }
 }
 
 /** The user resumes the queue, accepting how `lastRunID` ended. A failed head still waits for its own Retry. */
@@ -238,7 +250,11 @@ export function parseQueue(value: unknown): FollowupQueue | undefined {
   if (typeof value.failed === "string" && items.some((item) => item.id === value.failed)) queue.failed = value.failed
   const paused = value.paused
   if (isRecord(paused) && typeof paused.reason === "string" && PAUSE_REASONS.has(paused.reason))
-    queue.paused = { reason: paused.reason as PauseReason, at: typeof paused.at === "number" ? paused.at : 0 }
+    queue.paused = {
+      reason: paused.reason as PauseReason,
+      at: typeof paused.at === "number" ? paused.at : 0,
+      ...(paused.idle === true ? { idle: true } : {}),
+    }
   if (typeof value.resumed === "string") queue.resumed = value.resumed
   return queue
 }

@@ -1,4 +1,5 @@
 import { expect, harness, newSession, openProject, restartEngine, sendPrompt, test, waitForIdle, waitForReply } from "../helpers"
+import { readPermission } from "../../utils/app"
 import {
   answerAsk,
   installPreload,
@@ -183,6 +184,7 @@ test("the order's ask says in words what the click would do", async ({ page, mod
   const dock = permissionDock(page, `${origin}:click:#buy`)
   await expect(dock).toBeVisible()
   const shown = await dock.innerText()
+  await readPermission(page)
   await dock.getByRole("button", { name: "Deny", exact: true }).click()
   await waitForIdle(page)
   expect(shown).toMatch(/buy now|order/i)
