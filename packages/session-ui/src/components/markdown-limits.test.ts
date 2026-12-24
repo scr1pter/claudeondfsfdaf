@@ -36,6 +36,7 @@ test("documents that would hold up the window are not", () => {
     '<div style="fil\\74 er:blur(90px)">a</div>',
     "<div style='fil&#116;er:blur(90px)'>a</div>",
     `<div title='style=' color:red style="columns:1px 9999;height:1px" x=''>a</div>`,
+    '[`<p style="columns:1px 9999">`](a)',
     `\\(${"x_1^2+".repeat(2_000)}\\)`,
     `$$\n${"x+".repeat(5_000)}\n$$`,
     "\\(x\\) ".repeat(300),

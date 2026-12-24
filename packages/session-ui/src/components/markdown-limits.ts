@@ -15,6 +15,8 @@ export function createTally() {
   return {
     see(token: Token) {
       if (token.type === "html") found.html.push(token.raw)
+      // The window's renderer writes a link's words as they are, also those that are code to the parser.
+      if (token.type === "link") found.html.push(token.text)
       // Every block of code gets a copy button.
       if (token.type === "code") found.blocks += 1
       // A formula builds many elements for each character.

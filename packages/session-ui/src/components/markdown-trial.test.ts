@@ -54,6 +54,19 @@ test("one worker takes the texts in turn, and an answer is kept", async () => {
   expect(workers.length).toBe(1)
 })
 
+test("a text that looks slow waits for the others", async () => {
+  const running = readsQuickly("running")
+  const slow = readsQuickly(`[${"``` ".repeat(24)}`)
+  const good = readsQuickly("a good and longer text ".repeat(100))
+  await turn()
+  worker().answer()
+  await running
+  expect(worker().sent.at(-1)?.text.startsWith("a good")).toBe(true)
+  worker().answer()
+  worker().answer({ fits: false })
+  expect(await Promise.all([good, slow])).toEqual([true, false])
+})
+
 test("many elements are too much", async () => {
   const reading = readsQuickly("parts")
   await turn()
@@ -96,7 +109,7 @@ test("the shortest go first, and one whose message is gone does not go at all", 
   const gone = new AbortController()
   const reading = [
     readsQuickly("first"),
-    readsQuickly("a longer one"),
+    readsQuickly("a longer one ".repeat(100)),
     readsQuickly("gone", { signal: gone.signal }),
     readsQuickly("short"),
   ]
@@ -109,7 +122,7 @@ test("the shortest go first, and one whose message is gone does not go at all", 
     worker()
       .sent.slice(before)
       .map((request) => request.text),
-  ).toEqual(["first", "short", "a longer one"])
+  ).toEqual(["first", "short", "a longer one ".repeat(100)])
 })
 
 test("no worker at all leaves the texts unread, and the next one is asked for again", async () => {

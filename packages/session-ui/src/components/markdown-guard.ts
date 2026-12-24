@@ -16,7 +16,10 @@ const SIMPLE = {
   fences: 600,
 }
 const HOPELESS = 50_000_000
-const FENCE = /^( {0,3})(`{3,}(?!.*`)|~{3,})/
+// The parser looks for another ` to the end of its line, also past what a dot stops at (U+2028).
+const FENCE = /^( {0,3})(`{3,}(?![^\n]*`)|~{3,})/
+// What the parser never takes for a table's row or head.
+const NO_ROW = /^(?: {0,3}(?:[>#<]|([-*_])(?: *\1){2,} *$)| {4}|\t)/
 const ITEM = /^( *)([-*+]|\d{1,9}[.)])( +|$)/
 const DELIMITER = /^ {0,3}\|?(?: *:?-+:? *\|)+(?: *:?-+:? *)?$/
 const MARK = /[[\]*_`~$<>&|:@(\\!]|[-+.)]\s|www/gi
@@ -47,6 +50,12 @@ export function looksSimple(text: string) {
     total.code <= SIMPLE.code &&
     total.fences <= SIMPLE.fences
   )
+}
+
+/** True for a text that is likely to use up all the time of its trial, so that others go first. */
+export function looksSlow(text: string) {
+  const total = measure(text.split(/\r\n|\r|\n/), true)
+  return total.bracket && total.spans > 2 * SIMPLE.spans
 }
 
 /** True for a text no trial could find quick, so that it does not hold up the texts behind it. */
@@ -107,12 +116,20 @@ function measure(lines: string[], skipCode: boolean) {
       close()
       state.table = false
     }
+    if (NO_ROW.test(line)) state.table = false
     const table = !blank && !state.table && DELIMITER.test(line) && cells(line) === cells(state.before)
     if (table) state.table = true
     part.length += line.length + 1
     part.marks += line.match(MARK)?.length ?? 0
-    // The parser never takes a line that can be a fence into a paragraph.
-    if (!fence) total.spans += (line.match(/`{2,}/g) ?? []).reduce((sum, run) => sum + (run.length >> 1), 0)
+    // The parser never takes a line that can be a fence into a paragraph, nor one that stands at the start of the open
+    // list item's text, or one further. What comes after the fence counts.
+    const inItem = /^( {4,})`{3,}(?=[^`\n]*$)/.exec(line)
+    const beyond = (inItem?.[1]?.length ?? 0) - (items.at(-1) ?? 0)
+    const opens = fence ?? (items.length && (beyond === 0 || beyond === 1) ? inItem : undefined)
+    total.spans += (line.slice(opens?.[0].length ?? 0).match(/`{2,}/g) ?? []).reduce(
+      (sum, run) => sum + (run.length >> 1),
+      0,
+    )
     total.bracket ||= line.includes("[")
     total.tags += line.match(/<\s{0,20}[a-z/!?]/gi)?.length ?? 0
     total.math ||= line.includes("$$") || line.includes("\\(")
@@ -145,7 +162,7 @@ function startsPart(line: string, items: number[], blank: boolean) {
 
 /** The columns of a table's row; none when a `\` makes that hard to say. */
 function cells(line: string) {
-  if (line.includes("\\") || !line.includes("|") || /^ {4}|\t/.test(line)) return Number.NaN
+  if (/\\|\t/.test(line) || !line.includes("|") || line.trim() === "|" || NO_ROW.test(line)) return Number.NaN
   return line
     .trim()
     .replace(/^\||\|$/g, "")

@@ -1,7 +1,6 @@
 # U45, second part: a message that cannot freeze the chat
 
-**State:** built, tested, reviewed twice; the findings of both reviews are fixed or listed below. **Next step:** a last
-short look by a fresh reviewer.
+**State:** built, tested and reviewed three times; what the reviews found is fixed or listed below. **Next step:** none.
 
 The chat, tool output and today's app read Markdown in the window. Some texts take that seconds, minutes, or for ever
 (80 characters of backticks after a `[` are enough), and nothing could stop it. Now, in both looks:
@@ -35,8 +34,8 @@ server that still gave out an old file.
 Five ordinary texts (16 KB, 60 KB, HTML, long code, 300 small blocks) give the same HTML as before, byte for byte, and
 the same picture, pixel for pixel.
 
-The limits of the guard were found by trying random shapes in Node, each at the largest size let through: about 120,000 different
-shapes, none that hangs, 0.4 s at most to read after the last changes.
+The limits of the guard were found by trying random shapes in Node, each at the largest size let through: about 260,000 different
+shapes. None hangs; with the last version of the guard the slowest of 68,511 took 0.6 s.
 
 ## Tests
 
@@ -57,3 +56,17 @@ tests `markdown-{guard,trial,limits,colours,stream}.test.ts`.
 - A large block in a message opened for the first time waits for the worker to load, so its message can stand as text a
   moment longer than before.
 - Text of a megabyte is slow to draw even as text (about three seconds).
+
+## The third review
+
+Fixed, each with a test:
+
+- A line separator (U+2028) behind a fence hid what follows from the guard: 87 characters took 5 s.
+- A link's title or address could end its attribute and give the link a style of its own, also one that covers the window.
+  This was there before the guard. Quotes and angle brackets in them are now escaped; what a reader sees is the same.
+- A message that got its colours late asked again for the ones no worker could give, without an end. Such code is now
+  remembered and drawn plain.
+- Lines after a table (a quote, a rule, a heading) counted as its rows.
+- Many short hostile texts went before a good long one. They now go last.
+- Numbered steps from 10 up with code in them were tried first and stood raw for a moment. They are drawn at once.
+- A message with more coloured code than the window can draw keeps the colours of its first 1.2 MB of HTML.

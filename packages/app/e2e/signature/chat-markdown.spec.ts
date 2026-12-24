@@ -57,6 +57,7 @@ const hostile = [
     name: "a style behind another attribute's quotes",
     text: `START\n\n<div title='style=' color:red style="columns:1px 9999;height:1px" x=''>${"a ".repeat(20_000)}</div>`,
   },
+  { name: "a fence with a line separator behind it", text: `START [a\n\`\`\`\u2028${"``` ".repeat(24)}` },
   { name: "nested items on one line", text: `START\n\n${"+\t".repeat(31_500)}` },
   {
     name: "a page of columns",
@@ -126,4 +127,28 @@ test("code that waits behind code nobody gets through has its colours later", as
   const last = page.locator('[data-component="markdown"]', { hasText: "START" }).locator("pre").last()
   await expect(last).toContainText("const a: number", { timeout: 20_000 })
   await expect(last.locator("span[style*='--syntax-']").first()).toBeAttached({ timeout: 25_000 })
+})
+
+test("a link's title or address cannot give the link a style of its own", async ({ page }) => {
+  await open(
+    page,
+    true,
+    `START [one](x 'y" style="position:fixed;inset:0') and [two](<x" style="position:fixed>) and [three](x 'say "hi"')`,
+  )
+  const links = page.locator('[data-component="markdown"]', { hasText: "START" }).getByRole("link")
+  await expect(links).toHaveCount(3)
+  expect(await links.evaluateAll((list) => list.map((link) => link.getAttribute("style")))).toEqual([null, null, null])
+  await expect(links.last()).toHaveAttribute("title", 'say "hi"')
+})
+
+test("late colours are asked for once, next to code that never gets any", async ({ page }) => {
+  const slow = (end: string) => `\`\`\`cpp\n${"a.".repeat(12_000)}${end}\n\`\`\`\n\n`
+  const heavy = `\`\`\`ts\n${`${"{".repeat(200)}\n`.repeat(9)}\`\`\`\n\n`
+  await open(page, true, `START\n\n${heavy.repeat(3)}${slow("")}${slow("x")}\`\`\`ts\nconst small = 1\n\`\`\`\n`)
+  const last = page.locator('[data-component="markdown"]', { hasText: "START" }).locator("pre").last()
+  await expect(last.locator("span[style*='--syntax-']").first()).toBeAttached({ timeout: 40_000 })
+  // Nothing is drawn again after that.
+  await last.evaluate((element) => element.setAttribute("data-seen", ""))
+  await page.waitForTimeout(10_000)
+  await expect(last).toHaveAttribute("data-seen", "")
 })

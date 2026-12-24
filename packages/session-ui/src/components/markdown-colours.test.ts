@@ -32,6 +32,8 @@ test("a message with too many coloured words loses its colours and not its text"
   const word = '<span style="color:var(--syntax-type)">a &amp; b</span>'
   const block = (text: string) => `<pre class="shiki Vector"><code>${text}</code></pre>`
   expect(limitColours(block(word))).toBe(block(word))
+  // Only what comes after as much as can be drawn.
+  expect(limitColours(block(word) + block(word.repeat(30_000)))).toBe(block(word) + block("a &amp; b".repeat(30_000)))
   // The colours a person's own HTML asks for stay.
   expect(limitColours(word + block(word.repeat(30_000)))).toBe(word + block("a &amp; b".repeat(30_000)))
 })

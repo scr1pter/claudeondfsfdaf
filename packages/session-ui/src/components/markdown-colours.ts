@@ -10,6 +10,7 @@ const MAX_COLOURED = 100_000
 const MAX_KEPT = 8_000_000
 // Stands before code whose colours are still to come.
 const LATER = "<!--colours-->"
+// Empty for code that never gets colours: asked again, it would hold up the worker again.
 const kept = new Map<string, string>()
 const asked = new Map<string, { answer: Promise<string | undefined>; late: boolean }>()
 const count = { id: 0, size: 0 }
@@ -30,22 +31,25 @@ export function keepColours(code: string, language: string, tokens: MarkdownToke
   if (before) return before
   const html = toHtml(tokens)
   // The window colours these itself (marked-code.tsx).
-  if (code.length <= SMALL) return html
+  if (code.length > SMALL) keep(key, html)
+  return html
+}
+
+function keep(key: string, html: string) {
+  count.size += html.length - (kept.get(key)?.length ?? -key.length)
   kept.set(key, html)
-  count.size += key.length + html.length
   for (const [oldest, value] of kept) {
     if (count.size <= MAX_KEPT) break
     kept.delete(oldest)
     count.size -= oldest.length + value.length
   }
-  return html
 }
 
 colourElsewhere(async (code, language) => {
   if (code.length > MAX_COLOURED) return undefined
   const key = `${language}\n${code}`
   const before = kept.get(key)
-  if (before) return before
+  if (before !== undefined) return before || undefined
   const ask = asked.get(key) ?? { answer: request(code, language), late: false }
   asked.set(key, ask)
   const later =
@@ -69,23 +73,26 @@ colourElsewhere(async (code, language) => {
 
 async function request(code: string, language: string) {
   const html = await highlightStreamingCode(`finished:${++count.id}`, code, language, true).then(
-    (result) => keepColours(code, language, result.stable),
+    (result) => toHtml(result.stable),
     () => undefined,
   )
-  const ask = asked.get(`${language}\n${code}`)
-  asked.delete(`${language}\n${code}`)
+  const key = `${language}\n${code}`
+  // Whatever its size: a message drawn again for its late colours asks for all of its code again.
+  keep(key, html ?? "")
+  const ask = asked.get(key)
+  asked.delete(key)
   if (html && ask?.late) setLate((value) => value + 1)
   return html
 }
 
-// Every coloured word is an element to clean and draw. Ordinary answers of 150 KB stay under this.
+// Every coloured word is an element to clean and draw. Plain text and code of about 100 KB stay under this.
 const MAX_HTML = 1_200_000
 
-/** Takes the colours out of a message whose code would give the window too much to draw. */
+/** Takes the colours out of the code that comes after as much as the window can draw. */
 export function limitColours(html: string) {
   if (html.length <= MAX_HTML) return html
-  return html.replace(/<pre class="shiki [^]*?<\/pre>/g, (block) =>
-    block.replace(/<span style="[^"]*">([^<]*)<\/span>/g, "$1"),
+  return html.replace(/<pre class="shiki [^]*?<\/pre>/g, (block, at: number) =>
+    at + block.length <= MAX_HTML ? block : block.replace(/<span style="[^"]*">([^<]*)<\/span>/g, "$1"),
   )
 }
 

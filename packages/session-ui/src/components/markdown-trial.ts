@@ -1,5 +1,5 @@
 import TrialWorkerUrl from "./markdown-trial.worker.ts?worker&url"
-import { looksHopeless } from "./markdown-guard"
+import { looksHopeless, looksSlow } from "./markdown-guard"
 
 export type TrialRequest = { id: number; text: string; live: boolean }
 export type TrialResponse = { id: number; time: number; parts: number; fits: boolean }
@@ -15,7 +15,7 @@ const START = 10_000
 const IDLE = 30_000
 const KEPT = 4_000_000
 
-type Job = TrialRequest & { done: (quick: boolean) => void; turn: number; again?: boolean }
+type Job = TrialRequest & { done: (quick: boolean) => void; turn: number; slow: boolean; again?: boolean }
 
 const known = new Map<string, boolean>()
 const jobs: Job[] = []
@@ -64,7 +64,7 @@ export function readsQuickly(text: string, options: { live?: boolean; signal?: A
   if (tooMuch(text)) return Promise.resolve(false)
   return new Promise<boolean>((resolve) => {
     const turn = text.length + performance.now() * WAITED
-    const job: Job = { id: ++state.id, text, live, turn, done: resolve }
+    const job: Job = { id: ++state.id, text, live, turn, slow: looksSlow(text), done: resolve }
     jobs.push(job)
     options.signal?.addEventListener(
       "abort",
@@ -79,12 +79,14 @@ export function readsQuickly(text: string, options: { live?: boolean; signal?: A
   })
 }
 
+const last = (job: Job) => Number(job.slow || job.again === true)
+
 function next() {
   if (state.job) return
   clearTimeout(state.timer)
-  // The shortest first, and what was too slow once last, so that one long or bad text holds up few others. Waiting counts
+  // The shortest first, and what is or was too slow last, so that one long or bad text holds up few others. Waiting counts
   // too, or growing messages, which come back all the time, would keep a longer one waiting until they end.
-  jobs.sort((a, b) => Number(a.again ?? false) - Number(b.again ?? false) || a.turn - b.turn)
+  jobs.sort((a, b) => last(a) - last(b) || a.turn - b.turn)
   const job = jobs.shift()
   if (!job) {
     if (state.worker) state.timer = setTimeout(stop, IDLE)

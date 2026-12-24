@@ -764,6 +764,23 @@ const withWorktree =
           })
         : route.fallback(),
     )
+    await page.route(/\/session\/ses_other(?:\/message)?(?:\?|$)/, (route) =>
+      ["fetch", "xhr"].includes(route.request().resourceType())
+        ? route.fulfill({
+            json: route.request().url().includes("/message")
+              ? []
+              : {
+                  id: "ses_other",
+                  slug: "other",
+                  projectID: "proj_site",
+                  directory: WORKTREE,
+                  title: "Another",
+                  version: "1",
+                  time: { created: 1, updated: 1 },
+                },
+          })
+        : route.fallback(),
+    )
     await page.route(/\/artifact(?:\?|$)/, (route) => {
       const request = route.request()
       const asked = decodeURIComponent(`${request.url()} ${request.headers()["x-vector-directory"] ?? ""}`)
@@ -982,7 +999,7 @@ test("the full screen closes with the button and with Escape, and the focus goes
   await open(page)
   const from = page.url()
   const verb = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Artifacts" })
-  const close = page.getByRole("button", { name: "Close artifacts" })
+  const close = page.getByRole("button", { name: "Close artifacts", exact: true })
   // The pane beside the chat has none, as on the board.
   await openPane(page)
   await expect(close).toHaveCount(0)

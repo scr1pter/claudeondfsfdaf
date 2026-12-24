@@ -35,6 +35,7 @@ test("ordinary answers are drawn at once", () => {
     "\t\na\n\t\n",
     "1. Run this:\n   ```sh\n   echo [a] `b` $x\n   ```\n2. Then that\n".repeat(60),
     "- [ ] one\n- [x] two\n".repeat(100),
+    Array.from({ length: 14 }, (_, i) => `${i + 1}. Run [it](a):\n\n    \`\`\`sh\n    ls -a\n    \`\`\`\n`).join(""),
     "1. Do **one** of `these`\n2. Then [the](a) other\n   - and *this*\n   - or `that`\n".repeat(80),
     `| Case | Now |\n| --- | --- |\n${"| a `b` **c** [d](e) | 12 ms - 3 |\n".repeat(200)}`,
   ])
@@ -65,6 +66,12 @@ test("texts that may hold up the window are tried out first", () => {
     ...["\n| ", "\n2. ", "\n      - ", "\n\u00a0\na", "\n-\t", "\n\t\n", "\n|-|\n| "].map(
       (line) => `[a${line}${"``` ".repeat(19)}`,
     ),
+    `[a\n\`\`\`\u2028${"``` ".repeat(20)}`,
+    `- [a\n${"      ```\n".repeat(20)}`,
+    `|\n|-|\n${`${"*abbbb cccc ".repeat(5)}\n`.repeat(730)}`,
+    `a | b\n|-|-|\n> x\n${"/*a".repeat(3_900)}`,
+    `a | b\n|-|-|\n---\n${`${"ab  *".repeat(40)}\n`.repeat(95)}`,
+    `# a | b\n|-|-|\n${`${"ab  *".repeat(40)}\n`.repeat(95)}`,
     `\`\`\`\nx\n\`\`\`~\nq [${"``` ".repeat(19)}`,
     `- x\n  \`\`\`\n  a\nq [${"``` ".repeat(19)}`,
     `\`\`\`\nx\n\`\`\`~\n${`${"*aa.".repeat(250)}\n`.repeat(29)}`,

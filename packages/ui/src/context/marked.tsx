@@ -487,8 +487,11 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
       {
         renderer: {
           link({ href, title, text }) {
-            const titleAttr = title ? ` title="${title}"` : ""
-            return `<a href="${href}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
+            // Without this an address or a title could end its attribute and add others.
+            const plain = (value: string) =>
+              value.replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+            const titleAttr = title ? ` title="${plain(title)}"` : ""
+            return `<a href="${plain(href)}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
           },
         },
       },
