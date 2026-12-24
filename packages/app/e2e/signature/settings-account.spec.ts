@@ -59,9 +59,8 @@ test("plan buttons ask today's billing window for today's requests", async ({ pa
   await expect(view(page).getByRole("heading", { name: "Monthly plans" })).toHaveCount(0)
   await expect(button(page, "Change plan")).toHaveAttribute("aria-expanded", "false")
 
-  // No usage page has joined the frame, so the door opens today's Usage tab.
   await button(page, "View usage").click()
-  await expect(page.getByRole("dialog").getByRole("tab", { name: "Usage", selected: true })).toBeVisible()
+  await expect(page.getByRole("heading", { level: 1, name: "Usage & streak" })).toBeVisible()
 })
 
 test("a scheduled change offers Keep my plan, and a paused plan its card or its payment", async ({ page }) => {
@@ -207,4 +206,17 @@ test("a plain browser says where the account is instead of checking for ever", a
   await open(page, { browser: true })
   await expect(view(page).getByRole("status")).toHaveText("Your Vector account is in the desktop app.")
   await expect(view(page).getByRole("button", { name: "Sign in to Vector" })).toHaveCount(0)
+})
+
+test("signing out, in and cancelling by keyboard leave the focus on the button that took its place", async ({
+  page,
+}) => {
+  await open(page)
+  await button(page, "Sign out").focus()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Sign in to Vector")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Cancel sign-in")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Sign in to Vector")).toBeFocused()
 })

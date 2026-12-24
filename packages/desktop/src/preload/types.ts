@@ -451,11 +451,15 @@ export type FatalRendererError = {
 
 export type BrowserAgentPageEvent = {
   contextId: string
+  /** The tab in front, which this describes. A tab that just opened has no address yet. */
+  tabId?: string
   url: string
   title: string
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The page has just crashed: it is blank until it is loaded again. */
+  crashed?: boolean
 }
 
 /**
@@ -650,6 +654,7 @@ export type BrowserAgentInput = {
     | "switchTab"
     | "closeTab"
     | "setShared"
+    | "setHeld"
     | "readLogs"
   url?: string
   allowExternal?: boolean
@@ -671,6 +676,8 @@ export type BrowserAgentInput = {
   tabId?: string
   /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
   shared?: boolean
+  /** setHeld, from the panel only: whether the user has the page now, taken over or handed to them. */
+  held?: boolean
   /** selectOption: the option values or visible labels to select. */
   values?: string[]
   /** click and clickRef: 2 for a double click (1 by default). */
@@ -745,6 +752,12 @@ export type ParallelWorkspaceRecord = {
   provider: string
   model: string
   sourcePath: string
+  /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
+  openedPath?: string
+  /** The branch checked out when the workspace was made. Its pull request goes into it. */
+  sourceBranch?: string
+  /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
+  targetBranch?: string
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string
@@ -1112,13 +1125,20 @@ export type ElectronAPI = {
     /** The external CLI's model from its next turn; undefined goes back to the CLI's default. */
     setRuntimeModel: (id: string, model?: string) => Promise<ParallelWorkspaceRecord>
     stop: (id: string) => Promise<ParallelWorkspaceRecord>
-    merge: (id: string, force?: boolean, commit?: { message: string }) => Promise<ParallelWorkspaceRecord>
+    /** `expected` is what was on screen: the desktop refuses when the work or the checked out branch is another now. */
+    merge: (
+      id: string,
+      force?: boolean,
+      commit?: { message: string },
+      expected?: { diff?: string; branch?: string },
+    ) => Promise<ParallelWorkspaceRecord>
     mainDiff: (sourcePath: string) => Promise<string>
-    pullRequest: (id: string) => Promise<ParallelWorkspaceRecord>
+    pullRequest: (id: string, expected?: { diff?: string }) => Promise<ParallelWorkspaceRecord>
     mergeSelection: (
       id: string,
       selection: ParallelWorkspaceMergeSelection,
       force?: boolean,
+      expected?: { diff?: string; branch?: string },
     ) => Promise<ParallelWorkspaceRecord>
     discard: (id: string) => Promise<ParallelWorkspaceRecord>
     remove: (id: string) => Promise<ParallelWorkspaceRecord[]>

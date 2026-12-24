@@ -16,6 +16,8 @@ import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import { Session } from "./session"
+import { PlanFile } from "./plan-file"
+import { PlanSummary } from "./plan-summary"
 import { LLM } from "./llm"
 import { MessageV2 } from "./message-v2"
 import { isOverflow, refusal } from "./overflow"
@@ -37,11 +39,13 @@ import { Usage, type LLMEvent } from "@vectordevai/llm"
 import { EffectBridge } from "@/effect/bridge"
 import { NativePatch } from "./llm/native-patch"
 import { SessionFork } from "./fork"
+import { PlanDraft } from "@vectordevai/core/session/plan-draft"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { NEXT_STEP_SLACK } from "@vectordevai/core/review/plan"
 import { PINNED_SESSION_PREFIX } from "@vectordevai/core/review/prompt"
 import { providerCredentialAllowed, providerUsable } from "@vectordevai/core/provider-policy"
 import { isFreeModel } from "@vectordevai/schema/free-model"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Auth } from "@/auth"
 import { ModelSlots } from "@vectordevai/core/local-mode/model-slots"
 import { LocalErrors } from "@vectordevai/core/local-mode/errors"
@@ -162,6 +166,8 @@ type Input = {
   assistantMessage: SessionV1.Assistant
   sessionID: SessionID
   model: Provider.Model
+  /** A planning step: it changes no file, and git starts the programs a submodule's own settings name for a snapshot. */
+  planning?: boolean
 }
 
 export interface Interface {
@@ -176,6 +182,8 @@ type ToolCall = {
   sessionID: SessionV1.ToolPart["sessionID"]
   done: Deferred.Deferred<void>
   writes: Semaphore.Semaphore
+  // Reads a plan while it is written, for whoever watches (SessionPlan.Draft).
+  draft?: ReturnType<typeof PlanDraft.reader>
 }
 
 interface ProcessorContext extends Input {
@@ -263,9 +271,10 @@ const layer = Layer.effect(
       Fiber.await(fiber).pipe(Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value : undefined)))
 
     const create = Effect.fn("SessionProcessor.create")(function* (input: Input) {
+      const track = input.planning ? Effect.succeed(undefined) : snapshot.track()
       // The opening snapshot is taken while the request is built and sent rather than before it. The AI SDK may run
       // tools before it emits start-step, so tools are held until it lands instead (see `gate` in process).
-      const opening = yield* enqueue(input.sessionID, snapshot.track())
+      const opening = yield* enqueue(input.sessionID, track)
       // The line this model's requests wait in at its server, read the way the provider holds them, so every request
       // that waits in it is named: the user's turn, or a subagent's in a child session. On a server someone hosts the
       // agent also needs its fixed prompt to fit, and its errors come with their fix. A cloud API with no configured
@@ -339,7 +348,7 @@ const layer = Layer.effect(
       // The hash of the step's opening snapshot, taking one if this step has none yet.
       const opened = Effect.fnUntraced(function* () {
         if (ctx.snapshot) return ctx.snapshot
-        const fiber = ctx.opening ?? (yield* enqueue(ctx.sessionID, snapshot.track()))
+        const fiber = ctx.opening ?? (yield* enqueue(ctx.sessionID, track))
         ctx.opening = undefined
         ctx.snapshot = yield* result(fiber)
         return ctx.snapshot
@@ -459,6 +468,8 @@ const layer = Layer.effect(
             attachments: output.attachments,
           },
         })
+        if (match.part.tool === "plan_write" || match.part.tool === "plan_step")
+          yield* PlanSummary.sync(session, ctx.sessionID)
         if (match.part.tool === "computer")
           yield* computerSessions.markCompleted(ctx.sessionID, ctx.assistantMessage.parentID)
         yield* settleToolCall(toolCallID)
@@ -724,16 +735,33 @@ const layer = Layer.effect(
             yield* finishReasoning(value.id)
             return
 
-          case "tool-input-start":
+          case "tool-input-start": {
             if (ctx.assistantMessage.summary) {
               throw new Error(`Tool call not allowed while generating summary: ${value.name}`)
             }
-            yield* ensureToolCall(value)
+            const started = yield* ensureToolCall(value)
+            // A stream that is tried again can name its call as the one that broke off did.
+            started.call.draft = undefined
             return
+          }
 
-          case "tool-input-delta":
-            yield* ensureToolCall(value)
+          case "tool-input-delta": {
+            const written = yield* ensureToolCall(value)
+            if (!input.planning || value.name !== "plan_write") return
+            const directory = ctx.assistantMessage.path.cwd
+            const draft = (written.call.draft ??= PlanDraft.reader((path) => PlanFile.inside(path, directory)))(
+              value.text,
+            )
+            if (!draft) return
+            yield* session.updatePartDelta({
+              sessionID: written.call.sessionID,
+              messageID: written.call.messageID,
+              partID: written.call.partID,
+              field: SessionPlan.DRAFT_FIELD,
+              delta: JSON.stringify(draft) + "\n",
+            })
             return
+          }
 
           case "tool-input-end": {
             yield* ensureToolCall(value)
@@ -939,7 +967,7 @@ const layer = Layer.effect(
                 const work = yield* enqueue(
                   ctx.sessionID,
                   Effect.gen(function* () {
-                    const closing = yield* snapshot.track()
+                    const closing = yield* track
                     if (closing) yield* session.updatePart({ ...stepFinish, snapshot: closing })
                     const from = start ?? (opening ? yield* result(opening) : undefined)
                     const changed = from ? yield* recordPatch(from) : false
@@ -1413,7 +1441,10 @@ function explain(error: ReturnType<typeof MessageV2.fromError>, model: string, o
 
 // The part of every request an agent makes that does not change from step to step: the system prompt LLMRequestPrep
 // builds (the agent's own prompt or the model's, then the stable and per-session parts) and the tool definitions.
-const fixedTokens = (input: LLM.StreamInput) =>
+/** The tokens a request takes whatever its conversation: its system prompt and tool definitions. */
+export const fixedTokens = (
+  input: Pick<LLM.StreamInput, "tools" | "agent" | "model" | "stableSystem" | "system" | "user">,
+) =>
   Effect.promise(async () => {
     const tools = await Promise.all(
       Object.entries(input.tools).map(async ([name, item]) =>

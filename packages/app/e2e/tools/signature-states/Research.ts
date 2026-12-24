@@ -58,4 +58,14 @@ const states: BoardStates = {
   },
 }
 
+/** Wanted differences for the button check (signature-controls.ts, U57). */
+export const controls = [
+  {
+    problem: "dead" as const,
+    role: "button",
+    name: "Open the report",
+    reason: "It brings the report to the front of the Sources pane; while the report is already open nothing moves.",
+  },
+]
+
 export default states

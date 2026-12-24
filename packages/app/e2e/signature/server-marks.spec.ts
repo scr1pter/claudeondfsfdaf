@@ -22,7 +22,7 @@ const mark = (session: string, failed: boolean) => ({
 })
 
 /** This computer has a failed and an unread session; `box`, a second server, answers with one session of its own. */
-async function open(page: Page) {
+async function open(page: Page, busy = false) {
   const setup = scenario()
   const session = {
     id: "ses_box",
@@ -43,7 +43,7 @@ async function open(page: Page) {
       "/global/health": { healthy: true, version: "2.0.0" },
       "/session": [session],
       "/session/ses_box": session,
-      "/session/status": {},
+      "/session/status": busy ? { ses_box: { type: "busy" } } : {},
       "/global/config": {},
       "/config": {},
       "/provider/auth": {},
@@ -100,6 +100,18 @@ test("another server's session on screen leaves this computer's marks alone", as
   await expectMarks(page)
 })
 
+test("the header's Live list opens the other server's sessions on that server", async ({ page }) => {
+  await open(page, true)
+  await go(page, box, "ses_box")
+  await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+  // The header lists what is live while the sidebar does not.
+  await page.locator('[data-vxs-part="sidebar-chrome"] button').first().click()
+  await page.locator('[data-vxs-part="live-pill"]').click()
+  await page.locator('[data-vxs-part="live-row"]', { hasText: "Sign the nightly build" }).first().click()
+  await expect(page.locator("[data-vxs-live-popover]")).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box)}/session/ses_box$`))
+})
+
 test("a repository's Clear notifications clears its own server's marks", async ({ page }) => {
   await open(page)
   await go(page, box, "ses_box")
@@ -110,6 +122,27 @@ test("a repository's Clear notifications clears its own server's marks", async (
   await page.getByRole("menuitem", { name: "Clear notifications" }).click()
   await expect(page.getByRole("button", { name: /Failed: Checks failed|, unread$/ })).toHaveCount(0)
   expect(await page.evaluate((key) => localStorage.getItem(key), BOX_MARKS)).toContain('"viewed":false')
+})
+
+test("Clear notifications is off for a repository that has none", async ({ page }) => {
+  await open(page)
+  const clear = page.getByRole("menuitem", { name: "Clear notifications" })
+  const more = async (index: number) => {
+    const repository = page.locator('[data-vxs-part="tree-project"]').nth(index)
+    await repository.hover()
+    await repository.locator('[data-vxs-part="tree-actions"] button').last().click()
+    await expect(clear).toBeVisible()
+  }
+  await more(1)
+  await expect(clear).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await expect(clear).toHaveCount(0)
+  await more(0)
+  await expect(clear).toBeEnabled()
+  await clear.click()
+  await expect(clear).toHaveCount(0)
+  await more(0)
+  await expect(clear).toBeDisabled()
 })
 
 test("Mark all read reads this computer's marks, not the other server's", async ({ page }) => {

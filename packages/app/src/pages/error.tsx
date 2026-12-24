@@ -2,8 +2,9 @@ import { TextField } from "@vectordevai/ui/text-field"
 import * as Sentry from "@sentry/solid"
 import { Logo } from "@vectordevai/ui/logo"
 import { Button } from "@vectordevai/ui/button"
-import { Component, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { Component, createEffect, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { Portal } from "solid-js/web"
 import { usePlatform } from "@/context/platform"
 import { useLanguage } from "@/context/language"
 import { Icon } from "@vectordevai/ui/icon"
@@ -16,6 +17,10 @@ import { errorDescriptionKey } from "./error-description"
 import { DialogReportBug } from "@/components/dialog-report-bug"
 import { updaterFailure } from "@/components/updater-action"
 import { openSupportReport } from "@/features/help/support-report"
+import { applySignatureAttribute } from "@/signature/flag"
+import { StartupCrash } from "@/signature/screens/startup/crash"
+import { crashDetails, safely, startupSignature, updateButton } from "@/signature/screens/startup/startup-model"
+import { withoutSecrets } from "@/utils/without-secrets"
 
 export type InitError = {
   name: string
@@ -230,7 +235,13 @@ interface ErrorPageProps {
 export const ErrorPage: Component<ErrorPageProps> = (props) => {
   const platform = usePlatform()
   const language = useLanguage()
-  const formattedError = () => formatError(props.error, language.t)
+  const signature = startupSignature()
+  // The settings provider that failed took html[data-shell] with it, and the Signature styles need it.
+  if (signature) applySignatureAttribute(true)
+  const formattedError = () =>
+    signature
+      ? crashDetails(() => formatError(props.error, language.t), language.t("vxs.startup.unreadable"))
+      : formatError(props.error, language.t)
   let recordedFatalError: Promise<void> | undefined
   const [store, setStore] = createStore({
     actionError: undefined as string | undefined,
@@ -283,6 +294,73 @@ export const ErrorPage: Component<ErrorPageProps> = (props) => {
       .catch((err) => {
         setStore("actionError", formatError(err, language.t))
       })
+  }
+
+  function reportIssue() {
+    setReportDraft(
+      `What happened before the crash?\n\n\nCrash details (review before sending):\n${formattedError()}`.slice(
+        0,
+        8_000,
+      ),
+    )
+    if (platform.platform !== "desktop") {
+      try {
+        openSupportReport(reportDraft())
+      } catch (error) {
+        setStore("actionError", error instanceof Error ? error.message : "Vector could not open support.")
+      }
+      return
+    }
+    setReportOpen(true)
+  }
+
+  if (signature) {
+    // The report dialog covers the window, the sidebar beside a failed session too, so nothing behind it can be reached.
+    const app = document.getElementById("root")
+    createEffect(() => {
+      if (app) app.inert = reportOpen()
+    })
+    onCleanup(() => {
+      if (app) app.inert = false
+    })
+    return (
+      <>
+        <StartupCrash
+          description={language.t(safely(() => errorDescriptionKey(props.error), "error.page.description"))}
+          details={formattedError()}
+          version={platform.version}
+          problem={store.actionError && withoutSecrets(store.actionError)}
+          onRestart={() => void platform.restart()}
+          onExportLogs={platform.platform === "desktop" && platform.exportDebugLogs ? exportDebugLogs : undefined}
+          onReport={
+            diagnosticReportingAvailable(crashDiagnostics(), Sentry.isEnabled())
+              ? () => safely(() => Sentry.captureException(props.error), undefined)
+              : undefined
+          }
+          update={updateButton(platform.updater?.state())}
+          onUpdate={() => {
+            if (updateVersion()) return void installUpdate()
+            void checkForUpdates().catch((err) => setStore("actionError", updaterFailure(platform.updater, err)))
+          }}
+          issueDialog={platform.platform === "desktop"}
+          onIssue={() => {
+            reportIssue()
+            document.querySelector<HTMLElement>('[role="dialog"] textarea')?.focus()
+          }}
+        />
+        <Portal>
+          <DialogReportBug
+            open={reportOpen()}
+            onClose={() => {
+              setReportOpen(false)
+              // The dialog leaves the focus nowhere; it goes back to the button that opened it.
+              document.querySelector<HTMLElement>('[data-component="vxs-startup-issue"]')?.focus()
+            }}
+            initialMessage={reportDraft()}
+          />
+        </Portal>
+      </>
+    )
   }
 
   return (
@@ -361,27 +439,7 @@ export const ErrorPage: Component<ErrorPageProps> = (props) => {
         <div class="flex flex-col items-center gap-2">
           <div class="flex items-center justify-center gap-1">
             {language.t("error.page.report.prefix")}
-            <button
-              type="button"
-              class="flex items-center text-text-interactive-base gap-1"
-              onClick={() => {
-                setReportDraft(
-                  `What happened before the crash?\n\n\nCrash details (review before sending):\n${formattedError()}`.slice(
-                    0,
-                    8_000,
-                  ),
-                )
-                if (platform.platform !== "desktop") {
-                  try {
-                    openSupportReport(reportDraft())
-                  } catch (error) {
-                    setStore("actionError", error instanceof Error ? error.message : "Vector could not open support.")
-                  }
-                  return
-                }
-                setReportOpen(true)
-              }}
-            >
+            <button type="button" class="flex items-center text-text-interactive-base gap-1" onClick={reportIssue}>
               <div>Report this issue</div>
               <Icon name="bubble-5" class="text-text-interactive-base" />
             </button>

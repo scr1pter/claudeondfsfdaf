@@ -786,13 +786,15 @@ export type Focus =
  * Focuses a ref for the visible browser's typing (typeRef, and type, which binds its selector to a ref): a text-like
  * field, a text area or an editable element, never a credential field, a file field, a button or a disabled or
  * read-only field, and selects what it holds, so typing replaces it. `isCredentialField` is passed in, as
- * browser-credential-field.ts defines it; `name` is how the refusals name the target (the ref by default).
+ * browser-credential-field.ts defines it; `name` is how the refusals name the target (the ref by default). With `look` it
+ * only answers whether it would, and leaves the page as it is.
  */
 export function focusField(
   win: Window,
   ref: string,
   isCredentialField: (field: Field) => boolean,
   name: string = ref,
+  look = false,
 ): Focus {
   const element = (win as unknown as { __vectorRefs?: Map<string, Element> }).__vectorRefs?.get(ref)
   if (!element || !element.isConnected)
@@ -825,6 +827,7 @@ export function focusField(
     }
   if ((element as HTMLInputElement).disabled || (element as HTMLInputElement).readOnly)
     return { ok: false, reason: `${name} is disabled or read-only, so nothing can be typed into it.` }
+  if (look) return { ok: true }
   element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
   ;(element as HTMLElement).focus()
   if (field) {

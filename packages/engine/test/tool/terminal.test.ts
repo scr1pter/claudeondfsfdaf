@@ -29,6 +29,7 @@ import { MessageID, SessionID } from "../../src/session/schema"
 import { TaskIsolation } from "../../src/task/isolation"
 import { TaskNotify } from "../../src/task/notify"
 import { TaskPlace } from "../../src/task/place"
+import { disposeAllInstancesAndEmitGlobalDisposed } from "../../src/server/global-lifecycle"
 import * as TerminalModule from "../../src/tool/terminal"
 import { TerminalTool } from "../../src/tool/terminal"
 import { Sandbox } from "../../src/tool/shell/sandbox"
@@ -1904,6 +1905,68 @@ describe("tool.terminal lifecycle", () => {
         expect(left).toEqual(expect.arrayContaining([theirs.metadata.id, user.id]))
         expect(PtyProcess.alive(pid)).toBe(false)
         yield* pty.remove(user.id)
+      }),
+    ),
+  )
+
+  ptyTest(
+    "after a settings reload the agent still finds, reads and closes its terminal, and keeps its typed line",
+    () =>
+      project(({ directory }) =>
+        Effect.gen(function* () {
+          const before = yield* init()
+          const opened = yield* before.execute({ action: "open", ...shellLike(directory, RAW) }, context())
+          const id = opened.metadata.id
+          yield* before.execute({ action: "wait", id, pattern: "ready" }, context())
+          yield* before.execute({ action: "type", id, text: "echo hel" }, context())
+
+          yield* disposeAllInstancesAndEmitGlobalDisposed()
+
+          // The reload builds the tool again, and the folder's services with it.
+          const tool = yield* init()
+          expect((yield* tool.execute({ action: "list" }, context())).output).toContain(String(id))
+          expect((yield* tool.execute({ action: "read", id }, context())).output).toContain("ready")
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id, text: "lo", enter: true }, context(asked))
+          expect(asked.filter((ask) => ask.permission === "bash").map((ask) => ask.patterns)).toEqual([["echo hello"]])
+          const pid = Number(/pid (\d+)/.exec(opened.output)?.[1])
+          expect((yield* tool.execute({ action: "close", id }, context())).output).toContain("Closed")
+          expect(PtyProcess.alive(pid)).toBe(false)
+          expect((yield* tool.execute({ action: "list" }, context())).output).not.toContain(String(id))
+        }),
+      ),
+  )
+
+  ptyTest("deleting a session after a settings reload still closes the terminals its agent opened", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const opened = yield* tool.execute({ action: "open", ...bun(IDLE) }, context())
+        const pid = Number(/pid (\d+)/.exec(opened.output)?.[1])
+        yield* disposeAllInstancesAndEmitGlobalDisposed()
+        const locations = yield* LocationServiceMap.Service
+        yield* TaskIsolation.closeSessionTerminals(locations)({ id: SessionID.make("ses_terminal"), directory })
+        expect(PtyProcess.alive(pid)).toBe(false)
+      }),
+    ),
+  )
+
+  ptyTest("a terminal that ends after a settings reload keeps its exit code and last output", () =>
+    project(() =>
+      Effect.gen(function* () {
+        const before = yield* init()
+        const code = `process.stdin.on("data", () => { console.log("last words"); process.exit(3) }); console.log("up")`
+        const opened = yield* before.execute({ action: "open", ...bun(code), pattern: "up" }, context())
+        const id = String(opened.metadata.id)
+        yield* disposeAllInstancesAndEmitGlobalDisposed()
+        const tool = yield* init()
+        yield* tool.execute({ action: "type", id, text: "go", enter: true }, context())
+        yield* tool.execute({ action: "wait", id, exit: true }, context())
+        const read = yield* tool.execute({ action: "read", id }, context())
+        expect(read.output).toContain("last words")
+        expect(read.output).toContain("3")
+        expect((yield* tool.execute({ action: "close", id }, context())).output).toContain("Closed")
+        expect((yield* tool.execute({ action: "list" }, context())).output).not.toContain(id)
       }),
     ),
   )

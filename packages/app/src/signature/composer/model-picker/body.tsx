@@ -3,7 +3,12 @@
 // focus stays in the search: the arrow keys move a highlight through the rows, Enter picks, and Enter or Space on a
 // section opens or closes it.
 
-import { freeModelRegionLabel, freeModelTrainingLabel, FREE_MODELS_SIGN_IN, FREE_MODELS_TITLE } from "@vectordevai/core/free-model-choice"
+import {
+  freeModelRegionLabel,
+  freeModelTrainingLabel,
+  FREE_MODELS_SIGN_IN,
+  FREE_MODELS_TITLE,
+} from "@vectordevai/core/free-model-choice"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useParams } from "@solidjs/router"
@@ -135,8 +140,16 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const catalog = createMemo(() => {
     const dir = directory()
     const child = dir ? serverSync().child(dir)[0] : undefined
-    return child?.provider_ready ? child.provider : serverSync().data.provider
+    return child ? child.provider : serverSync().data.provider
   })
+  const failed = () => {
+    const dir = directory()
+    return !props.fixed && !!dir && !serverSync().child(dir)[0].provider_loaded
+  }
+  const loading = () => {
+    const dir = directory()
+    return !props.fixed && !!dir && !serverSync().child(dir)[0].provider_ready
+  }
   const server = (model: PickerModel) => {
     if (props.fixed) return undefined
     return hostedServer(catalog().hosted, { providerID: model.provider.id, modelID: model.id })
@@ -353,6 +366,12 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const onMouseDown = (event: MouseEvent) => {
     if (event.target instanceof Element && event.target.closest("button")) event.preventDefault()
   }
+  // Opening a section grows the popover upwards and puts a model under the pointer, so the second click of a double
+  // click on a header would choose that model.
+  const onClick = (event: MouseEvent) => {
+    if (event.detail < 2 || !(event.target instanceof Element)) return
+    if (event.target.closest('[data-slot="row"]')) event.stopPropagation()
+  }
   onMount(() => {
     const root = refs.root
     if (!root) return
@@ -360,9 +379,11 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     // Bound to the element itself: Solid's own handlers run at the document, after the app's shortcuts could have.
     surface.addEventListener("keydown", onKeyDown)
     root.addEventListener("mousedown", onMouseDown)
+    root.addEventListener("click", onClick)
     onCleanup(() => {
       surface.removeEventListener("keydown", onKeyDown)
       root.removeEventListener("mousedown", onMouseDown)
+      root.removeEventListener("click", onClick)
     })
   })
   createEffect(() => {
@@ -373,7 +394,9 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   })
 
   const count = (label: string, value: number) =>
-    value === 1 ? language.t("vxs.models.count.one", { label }) : language.t("vxs.models.count", { label, count: value })
+    value === 1
+      ? language.t("vxs.models.count.one", { label })
+      : language.t("vxs.models.count", { label, count: value })
   const groupLabel = (group: PickerGroup) => {
     if (group.provider) return group.provider
     if (group.id === "free") return FREE_MODELS_TITLE
@@ -390,7 +413,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
         label: language.t("vxs.models.off", { count: entry.count }),
         aria: language.t("vxs.models.off.aria", { count: entry.count }),
       }
-    if (entry.id === "zdr" || !entry.group) return { label: pickerGroupLabel(entry.count), aria: pickerGroupLabel(entry.count) }
+    if (entry.id === "zdr" || !entry.group)
+      return { label: pickerGroupLabel(entry.count), aria: pickerGroupLabel(entry.count) }
     const label = groupLabel(entry.group)
     const { plan, left } = account()
     if (entry.id !== "codium" || !plan) return { label, meta: String(entry.count), aria: count(label, entry.count) }
@@ -417,7 +441,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const tag = (entry: EntryOf<"model">) => {
     const model = entry.item
     const listing = codiumBadge(model)
-    if (listing) return isLocked(model) && !model.codium?.locked?.previewUntil ? model.codium!.locked!.name : listing.label
+    if (listing)
+      return isLocked(model) && !model.codium?.locked?.previewUntil ? model.codium!.locked!.name : listing.label
     if (entry.place === "current" || entry.place === "recent") {
       if (props.fixed || freeModelTrainingLabel(model) || routes(model)) return undefined
       return source(groupOf(model, { hosted: (item) => !!server(item), keyed: keyed() }), model)
@@ -457,13 +482,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   })
 
   return (
-    <div
-      ref={refs.root}
-      data-slot="picker"
-      data-nav={nav()}
-      onMouseMove={onMouseMove}
-      onMouseLeave={onMouseLeave}
-    >
+    <div ref={refs.root} data-slot="picker" data-nav={nav()} onMouseMove={onMouseMove} onMouseLeave={onMouseLeave}>
       <div data-slot="search">
         <span data-slot="glyph" aria-hidden="true">
           <SearchGlyph />
@@ -685,15 +704,16 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                 </Match>
                 <Match when={as("empty")()}>
                   {(item) => (
-                    <Show
-                      when={item().none}
-                      fallback={<div data-slot="empty">{language.t("dialog.model.empty")}</div>}
-                    >
+                    <Show when={item().none} fallback={<div data-slot="empty">{language.t("dialog.model.empty")}</div>}>
                       <div data-slot="empty">
-                        {language.t("vxs.models.none")}
-                        <Show when={!props.fixed}>
-                          <br />
-                          {language.t("vxs.models.none.hint")}
+                        <Show when={!loading()} fallback={language.t("vxs.models.loading")}>
+                          <Show when={!failed()} fallback={language.t("vxs.models.failed")}>
+                            {language.t("vxs.models.none")}
+                            <Show when={!props.fixed}>
+                              <br />
+                              {language.t("vxs.models.none.hint")}
+                            </Show>
+                          </Show>
                         </Show>
                       </div>
                     </Show>
@@ -773,7 +793,8 @@ function LockedRow(props: { model: PickerModel; tag?: string; current: boolean; 
   const language = useLanguage()
   const words = () => ({ name: pickerModelName(props.model), plan: props.model.codium?.locked?.name ?? "" })
   // A preview says which plan has it for now, in the listing's own words.
-  const preview = () => (props.model.codium?.locked?.previewUntil ? ModelPlanStatus.listingBadge(props.model.codium) : undefined)
+  const preview = () =>
+    props.model.codium?.locked?.previewUntil ? ModelPlanStatus.listingBadge(props.model.codium) : undefined
   const size = () => shortContext(props.model)
   return (
     <div data-slot="locked" data-active={props.stop["data-active"]}>
@@ -822,7 +843,9 @@ function OffItem(props: { row: OffRow; open: boolean; stop: Stop; onToggle: () =
     return language.t(`vxs.models.group.${props.row.kind}`)
   }
   const about = () =>
-    props.row.kind === "other" ? firstSentence(props.row.reasons[0]?.why ?? "") : language.t(`vxs.models.off.${props.row.kind}`)
+    props.row.kind === "other"
+      ? firstSentence(props.row.reasons[0]?.why ?? "")
+      : language.t(`vxs.models.off.${props.row.kind}`)
   return (
     <div data-slot="off">
       <div data-slot="off-row">

@@ -383,6 +383,9 @@ export const locked =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.uninterruptibleMask((restore) => lock.withPermits(1)(restore(effect)))
 
+/** Runs `effect` as one step of a session's metadata: read, merge and write, with no other writer in between. */
+export const metadataLocked = <A, E, R>(effect: Effect.Effect<A, E, R>) => locked(metadataLock)(effect)
+
 /** Merges a patch into the child's record. setMetadata replaces the whole metadata object, so this reads first. */
 export function write(
   sessions: Session.Interface,
@@ -401,8 +404,9 @@ export function write(
 }
 
 /**
- * Public metadata replacement cannot forge, remove or race lifecycle-owned subagent fields, the unattended marks or the
- * zero data retention marks. A held conversation must stay held after zero data retention is turned off.
+ * Public metadata replacement cannot forge, remove or race lifecycle-owned subagent fields, the plan's summary, the
+ * unattended marks or the zero data retention marks. A held conversation must stay held after zero data retention is
+ * turned off.
  */
 export function setPublicMetadata(
   sessions: Session.Interface,
@@ -413,6 +417,7 @@ export function setPublicMetadata(
     const current = yield* sessions.get(sessionID)
     const owned: readonly string[] = [
       METADATA_KEY,
+      "plan",
       ...UnattendedShell.MARKS,
       ReviewSessionAdmission.ZDR_STICKY_METADATA,
       ReviewSessionAdmission.ZDR_METADATA,

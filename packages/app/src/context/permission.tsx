@@ -9,6 +9,7 @@ import { usePlatform } from "./platform"
 import { useParams } from "@solidjs/router"
 import { decode64 } from "@/utils/base64"
 import { trackAutoAnswer } from "./auto-answers"
+import { useSignature } from "@/signature/flag"
 import {
   acceptKey,
   directoryAcceptKey,
@@ -57,6 +58,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     const serverSDK = useServerSDK()
     const serverSync = useServerSync()
     const platform = usePlatform()
+    const signature = useSignature()
     // Requests auto-accept leaves to a person because a paired phone started their turn (Vector Remote, S6).
     const [held, setHeld] = createSignal<ReadonlySet<string>>(new Set())
 
@@ -154,7 +156,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     function isAutoAccepting(sessionID: string, directory?: string) {
       const session = directory ? serverSync().child(directory, { bootstrap: false })[0].session : []
-      return autoRespondsPermission(store.autoAccept, session, { sessionID }, directory)
+      return autoRespondsPermission(store.autoAccept, session, { sessionID }, directory, signature())
     }
 
     function isAutoAcceptingDirectory(directory: string) {
@@ -164,7 +166,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     function shouldAutoRespond(permission: PermissionRequest, directory?: string) {
       if (held().has(permission.id)) return false
       const session = directory ? serverSync().child(directory, { bootstrap: false })[0].session : []
-      return autoRespondsPermission(store.autoAccept, session, permission, directory)
+      return autoRespondsPermission(store.autoAccept, session, permission, directory, signature())
     }
 
     // Whether auto-accept answers this request: its settings say so and no paired phone started its turn. A request in

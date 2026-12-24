@@ -365,6 +365,10 @@ html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="detail"] {
   overflow-wrap: anywhere;
 }
 
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="error"] {
+  color: var(--vxs-failed);
+}
+
 html[data-shell="signature"]
   [data-vxs-part="setup"]
   li[data-state="locked"]

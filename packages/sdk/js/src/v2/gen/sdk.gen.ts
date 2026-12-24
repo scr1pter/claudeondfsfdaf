@@ -217,6 +217,8 @@ import type {
   LocalProbeResponses,
   LocalRecommendErrors,
   LocalRecommendResponses,
+  LocalRequirementErrors,
+  LocalRequirementResponses,
   LocalServersAddErrors,
   LocalServersAddResponses,
   LocalStartupReleaseErrors,
@@ -3647,6 +3649,7 @@ export class Find extends HeyApiClient {
       directory?: string
       workspace?: string
       pattern: string
+      limit?: number
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -3658,6 +3661,7 @@ export class Find extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "query", key: "pattern" },
+            { in: "query", key: "limit" },
           ],
         },
       ],
@@ -5047,6 +5051,40 @@ export class Local extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get the context a model needs
+   *
+   * How large a model's context must be for Vector to send it a role's requests, as Check models measures it. Nothing is sent to the model's server.
+   */
+  public requirement<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      model?: string
+      role?: "agent" | "subagent" | "review" | "judge" | "research"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "model" },
+            { in: "query", key: "role" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<LocalRequirementResponses, LocalRequirementErrors, ThrowOnError>({
+      url: "/local/requirement",
+      ...options,
+      ...params,
     })
   }
 
@@ -10053,6 +10091,7 @@ export class Session2 extends HeyApiClient {
       directory?: string
       workspace?: string
       includeScreenshots?: "true" | "false"
+      untilMessageID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10065,6 +10104,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "query", key: "includeScreenshots" },
+            { in: "query", key: "untilMessageID" },
           ],
         },
       ],
@@ -10244,6 +10284,7 @@ export class Session2 extends HeyApiClient {
       judge?: TaskJudgeMode
       secondOpinion?: boolean
       codeReview?: boolean
+      plan?: boolean
       parts?: Array<{
         id?: string
         type: "file"
@@ -10276,6 +10317,7 @@ export class Session2 extends HeyApiClient {
             { in: "body", key: "judge" },
             { in: "body", key: "secondOpinion" },
             { in: "body", key: "codeReview" },
+            { in: "body", key: "plan" },
             { in: "body", key: "parts" },
           ],
         },
@@ -13551,6 +13593,7 @@ export class Session4 extends HeyApiClient {
     parameters: {
       sessionID: string
       includeScreenshots?: "true" | "false"
+      untilMessageID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -13561,6 +13604,7 @@ export class Session4 extends HeyApiClient {
           args: [
             { in: "path", key: "sessionID" },
             { in: "query", key: "includeScreenshots" },
+            { in: "query", key: "untilMessageID" },
           ],
         },
       ],

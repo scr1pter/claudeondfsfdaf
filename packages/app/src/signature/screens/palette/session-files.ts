@@ -22,3 +22,15 @@ export function registerSessionFiles(files: SessionFiles) {
 }
 
 export const sessionFiles = () => registered().at(-1)
+
+const editor: { open?: (path: string) => void } = {}
+
+/** The code editor opens files in itself while it is mounted, until the returned function runs. */
+export function registerEditorFiles(open: (path: string) => void) {
+  editor.open = open
+  return () => {
+    if (editor.open === open) editor.open = undefined
+  }
+}
+
+export const editorFiles = () => editor.open

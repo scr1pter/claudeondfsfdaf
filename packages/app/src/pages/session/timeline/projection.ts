@@ -2,6 +2,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import type { AssistantMessage, Message, Part, SessionStatus, UserMessage } from "@vectordevai/sdk/v2"
 import { createMemo, mapArray, type Accessor } from "solid-js"
 import { runPartIDs } from "@vectordevai/session-ui/message-part"
+import type { SessionReview } from "@/features/vectorscope/session-reviews-model"
 import { reuseTimelineRows } from "./row-reconciliation"
 import { Timeline, TimelineRow } from "./rows"
 
@@ -15,6 +16,8 @@ export function createTimelineProjection(input: {
   parts: (messageID: string) => Part[]
   status: Accessor<SessionStatus>
   showReasoningSummaries: Accessor<boolean>
+  /** The Signature design: the reviews started from this session, oldest first, and a file's path in the repository. */
+  signature?: Accessor<{ reviews: readonly SessionReview[]; path: (file: string) => string } | undefined>
 }) {
   const messageByID = createMemo(() => new Map(input.messages().map((message) => [message.id, message] as const)))
   const assistantMessagesByParent = createMemo(() => {
@@ -47,6 +50,21 @@ export function createTimelineProjection(input: {
     if (input.status().type === "idle") return
     return input.messages().findLast((message) => message.role === "user")?.id
   })
+  // A turn owns the reviews that started before the next message was sent.
+  const turnSignature = (userMessage: UserMessage) => {
+    const signature = input.signature?.()
+    if (!signature) return
+    // Every message counts here, those a rewind hides too: their reviews go with them.
+    const messages = input.messages()
+    const at = messages.findIndex((message) => message.id === userMessage.id)
+    const next = messages.find((message, index) => index > at && message.role === "user")?.time.created ?? Infinity
+    return {
+      path: signature.path,
+      reviews: signature.reviews.filter(
+        (review) => review.startedAt >= userMessage.time.created && review.startedAt < next,
+      ),
+    }
+  }
   const messageRowMemos = createMemo(
     mapArray(input.userMessages, (userMessage, indexAccessor) =>
       createMemo((previous: TimelineRow.TimelineRow[] | undefined) =>
@@ -60,6 +78,7 @@ export function createTimelineProjection(input: {
             input.showReasoningSummaries(),
             input.status().type,
             activeMessageID() === userMessage.id,
+            turnSignature(userMessage),
           ),
         ),
       ),

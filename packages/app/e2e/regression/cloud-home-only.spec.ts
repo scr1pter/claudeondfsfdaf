@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -7,16 +7,16 @@ const directory = "C:/Vector/CloudHomeOnly"
 const sessionID = "ses_cloud_home_only"
 const prompt = "Add sign-in with a users table"
 
-test("Vector Cloud opens from Home, and a task's view has no Cloud controls", async ({ page }, testInfo) => {
+test("a task's view has no Cloud controls", async ({ page }, testInfo) => {
   const prompts = await setup(page)
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, prompt)
   // An absence check passes at once, so wait until the header tools have rendered: the review toggle sits in the
   // same row the Cloud button rendered in, after the launch screen goes.
   await expect(page.locator("#vector-launch")).toHaveCount(0)
-  const controls = page.locator("[data-vector-session-controls]")
-  await expect(controls.getByRole("button", { name: "Toggle review" })).toBeVisible()
-  await expect(controls.getByRole("button", { name: /Vector Cloud/ })).toHaveCount(0)
+  const header = page.locator("[data-vector-session-header]")
+  await expect(header.getByRole("button", { name: "Toggle review" })).toBeVisible()
+  await expect(header.getByRole("button", { name: /Vector Cloud/ })).toHaveCount(0)
   await expect(page.locator(".vx-cloud-launch")).toHaveCount(0)
   await expect(page.locator("[data-vector-cloud-card]")).toHaveCount(0)
 
@@ -27,15 +27,38 @@ test("Vector Cloud opens from Home, and a task's view has no Cloud controls", as
   await expect.poll(() => prompts.length).toBe(1)
   await expect(page.getByText("This looks like it needs a database")).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath("task-view.png") })
+})
 
-  await page.goto("/")
-  const cloud = page.getByRole("button", { name: "Vector Cloud", exact: true })
-  await expect(cloud).toBeVisible()
-  await cloud.click()
-  await expect(page).toHaveURL(/\/cloud/)
-  await expect(page.locator("[data-vector-cloud-home]")).toBeVisible()
-  await expect(page.locator("#vector-launch")).toHaveCount(0)
-  await page.screenshot({ path: testInfo.outputPath("cloud-from-home.png") })
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("Vector Cloud opens from Home", async ({ page }, testInfo) => {
+    await setup(page)
+    await page.goto("/")
+    const cloud = page.getByRole("button", { name: "Vector Cloud", exact: true })
+    await expect(cloud).toBeVisible()
+    await cloud.click()
+    await expect(page).toHaveURL(/\/cloud/)
+    await expect(page.locator("[data-vector-cloud-home]")).toBeVisible()
+    await expect(page.locator("#vector-launch")).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath("cloud-from-home.png") })
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  // The console behind the button is not part of the new design, so nothing in the window may lead to it.
+  test("the new session that took Home's place offers no Vector Cloud, nor does the More menu", async ({ page }) => {
+    await setup(page)
+    await page.goto("/")
+    await expect(page).toHaveURL(/\/new-session\?/)
+    await expect(page.locator("#vector-launch")).toHaveCount(0)
+    await expect(page.locator('[data-component="prompt-input"]').filter({ visible: true })).toBeVisible()
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
+    await expect(page.getByRole("menu", { name: "More", exact: true }).getByRole("menuitem").first()).toBeVisible()
+    await expect(page.getByText("Vector Cloud")).toHaveCount(0)
+  })
 })
 
 test("the task's preview has no Publish", async ({ page }, testInfo) => {
@@ -48,11 +71,11 @@ test("the task's preview has no Publish", async ({ page }, testInfo) => {
   await page.locator('[data-component="prompt-input"]').filter({ visible: true }).first().click()
   await page.keyboard.type("/browser")
   await page.locator('[data-slash-id="vector.preview.open"]').click()
-  const preview = page.locator("[data-vector-browser-panel]")
+  const preview = page.locator("[data-vector-browser-panel], [data-vxs-browser]")
   // An absence check passes at once, so wait for the top bar the Publish button rendered in. A narrow preview hides
   // that bar's right-hand group, so hidden buttons count too.
   await expect(preview.getByRole("button", { name: "Reload page" })).toBeVisible()
-  await expect(preview.locator("[data-vector-browser-secondary]")).toHaveCount(1)
+  await expect(preview.locator('[data-vector-browser-secondary], [data-vxs-part="browser-controls"]')).toHaveCount(1)
   await expect(preview.getByRole("button", { name: /Publish/, includeHidden: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath("task-preview.png") })
 })

@@ -242,7 +242,7 @@ function ExternalAgentChatPane(props: { chat: JSX.Element; composer: JSX.Element
   )
 }
 
-function ExternalAgentFiles(props: {
+export function ExternalAgentFiles(props: {
   workspaceId: string
   activityEntries?: () => readonly ExternalActivityEntry[]
   changedFiles: () => readonly string[]
@@ -326,7 +326,7 @@ function ExternalAgentFiles(props: {
   )
 }
 
-function ExternalAgentTerminal() {
+export function ExternalAgentTerminal() {
   const terminal = useTerminal()
   const [state, setState] = createStore({ created: false })
 
