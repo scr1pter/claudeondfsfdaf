@@ -154,7 +154,11 @@ export function ProjectChip() {
   const sync = useSync()
   const serverSync = useServerSync()
   const row = useChipRow()
-  const root = createMemo(() => sync().project?.worktree ?? sdk().directory)
+  // A folder that is no repository belongs to the "global" project, whose own folder is "/".
+  const root = createMemo(() => {
+    const project = sync().project
+    return project && project.id !== "global" ? project.worktree : sdk().directory
+  })
   const name = createMemo(() => {
     const project = sync().project
     return project ? displayName(project) : getFilename(root()) || root()

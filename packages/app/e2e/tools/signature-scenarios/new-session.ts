@@ -136,6 +136,28 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
         await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       }
+      // The home folder is no repository: the engine keeps it in its "global" project, whose own folder is "/".
+      if (options.home) {
+        const record = (item: { id: string; directory: string }) => ({
+          id: item.id,
+          worktree: item.directory,
+          vcs: "git",
+          time: { created: NOW, updated: NOW },
+          sandboxes: [],
+        })
+        const all = [record({ id: "global", directory: "/" }), ...projects.map(record)].toSorted((a, b) =>
+          a.id.localeCompare(b.id),
+        )
+        await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, all) : route.fallback()))
+        await page.route(/\/project\/current(?:\?|$)/, (route) =>
+          data(route)
+            ? json(
+                route,
+                all.find((item) => item.worktree === folder(route)) ?? all.find((item) => item.id === "global"),
+              )
+            : route.fallback(),
+        )
+      }
       if (options.unread)
         await page.route(/\/provider(?:\?|$)/, (route) =>
           data(route) && folder(route)?.endsWith("vector-codium")

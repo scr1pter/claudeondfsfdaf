@@ -1,5 +1,5 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { createQuery } from "@tanstack/solid-query"
+import { createQuery, useQueryClient } from "@tanstack/solid-query"
 import { useNavigate, useSearchParams } from "@solidjs/router"
 import { type Accessor, createMemo } from "solid-js"
 import type { PromptInputControls } from "@/components/prompt-input"
@@ -23,6 +23,8 @@ export function createPromptInputController(input: {
   sessionKey: Accessor<string>
   sessionID: Accessor<string | undefined>
   queryOptions: Pick<QueryOptionsApi, "agents" | "providers">
+  /** Show the composer while its agents are still read, instead of holding the page before it on screen (Signature). */
+  now?: Accessor<boolean>
 }) {
   const layout = useLayout()
   const local = useLocal()
@@ -31,14 +33,23 @@ export function createPromptInputController(input: {
   const sync = useSync()
   const sdk = useSDK()
   const view = layout.view(input.sessionKey)
+  const client = useQueryClient()
   const agentsQuery = createQuery(() => input.queryOptions.agents(pathKey(sdk().directory)))
   const globalProvidersQuery = createQuery(() => input.queryOptions.providers(null))
   const providersQuery = createQuery(() => input.queryOptions.providers(pathKey(sdk().directory)))
   // The agents query is the engine's current list, and the directory store's copy only stands in until it loads.
   // Merging the two kept an agent the engine had since removed, such as a specialist turned off in Settings, in the
   // @ list.
+  const agents = () => {
+    if (!input.now?.()) return agentsQuery.data ?? sync().data.agent
+    // From the cache: the query's own `data` suspends the page around it until the engine answered.
+    const read = agentsQuery.dataUpdatedAt
+      ? client.getQueryData(input.queryOptions.agents(pathKey(sdk().directory)).queryKey)
+      : undefined
+    return read ?? sync().data.agent
+  }
   const availableAgents = createMemo(() =>
-    (agentsQuery.data ?? sync().data.agent).toSorted((a, b) => {
+    agents().toSorted((a, b) => {
       if (a.mode !== b.mode) return a.mode === "subagent" ? -1 : 1
       return a.name.localeCompare(b.name)
     }),
@@ -50,6 +61,7 @@ export function createPromptInputController(input: {
       options: local.agent.list().map((agent) => agent.name),
       current: local.agent.current()?.name ?? "",
       loading: agentsQuery.isLoading,
+      failed: agentsQuery.isError,
       visible: settings.visibility.customAgents(),
       select: local.agent.set,
     },

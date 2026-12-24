@@ -9,6 +9,8 @@ export const newSession = {
   "vxs.new.need.model": "Choose a model to send",
   "vxs.new.waiting.title": "Your message was not sent",
   "vxs.new.waiting.detail": "This repository does not have all the settings you chose. Check them, then send.",
+  "vxs.new.unread.models": "Vector could not read this repository’s models. Your words are still here.",
+  "vxs.new.unread.agents": "Vector could not read this repository’s agents. Your words are still here.",
   "vxs.new.offline.title": "Vector runtime is offline",
   "vxs.new.offline.detail": "Sessions start once it reconnects.",
   "vxs.new.offline.still": "Still offline. Vector tries again on its own.",

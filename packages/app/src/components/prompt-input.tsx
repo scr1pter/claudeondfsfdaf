@@ -101,7 +101,7 @@ import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { FreeModelStart } from "./prompt-input/free-model-start"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
-import { keepSettings, restoreSettings, type KeptSettings } from "@/signature/composer/kept-settings"
+import { keepSettings, sameChoice, restoreSettings, type KeptSettings } from "@/signature/composer/kept-settings"
 import {
   type ComposerMode,
   createComposerMode,
@@ -194,6 +194,8 @@ export type PromptInputControls = {
     options: string[]
     current: string
     loading: boolean
+    /** They could not be read. */
+    failed?: boolean
     visible: boolean
     select: (name: string | undefined) => void
   }
@@ -296,6 +298,8 @@ export interface PromptInputProps {
   onSettingsBack?: (all: boolean) => void
   /** The chips as they were left, once they are the person's again. */
   onSettingsLeft?: (settings: KeptSettings) => void
+  /** A message that waited for `before` stays, because its model, agent or access is another one now. */
+  onChanged?: () => void
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
   /**
@@ -309,8 +313,7 @@ export interface PromptInputProps {
 }
 
 /** Waits for what a message must wait for, and for what was started meanwhile; false when one of them failed. */
-async function settled(next: () => Promise<boolean> | undefined): Promise<boolean> {
-  const running = next()
+async function settled(next: () => Promise<boolean> | undefined, running = next()): Promise<boolean> {
   if (!running) return true
   return (await running) ? settled(next) : false
 }
@@ -2130,16 +2133,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
     if (props.keptSettings && !needs) return event.preventDefault()
-    if (!needs && props.before?.()) {
+    if (!needs && waitingFirst()) return event.preventDefault()
+    const before = needs || send.blank() ? undefined : props.before?.()
+    if (before) {
       event.preventDefault()
-      if (send.blank() || waitingFirst()) return
       const target = prompt.capture()
       const words = target.current()
+      const shown = keepSettings(chips)
       setWaitingFirst(true)
-      return settled(props.before)
+      return settled(() => props.before?.(), before)
         .then((done) => {
           // The message stays in its box when it was edited since, or another draft or repository is open by now.
           if (!done || composerGone.value || prompt.capture() !== target || target.current() !== words) return
+          // It goes to what the chips showed when Send was pressed, or it stays.
+          if (!sameChoice(shown, keepSettings(chips))) return props.onChanged?.()
+          const missing = props.needs
+          if (missing) return missing.open(shown)
           return submission.handleSubmit(event, options)
         })
         .finally(() => setWaitingFirst(false))
@@ -2439,7 +2448,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const slash = slashActive()
     if (store.popover === "slash" && slash && slashFlat().some((item) => item.id === slash))
       return slashOptionID(popoverID, slash)
-    if (store.popover === "at" && at && atFlat().slice(0, AT_ROWS).some((item) => atKey(item) === at))
+    if (
+      store.popover === "at" &&
+      at &&
+      atFlat()
+        .slice(0, AT_ROWS)
+        .some((item) => atKey(item) === at)
+    )
       return atOptionID(popoverID, at)
   }
   return (
@@ -2616,9 +2631,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 {/* An empty listbox says nothing to a screen reader, and the editor keeps the focus. */}
                 <span role="status" class="sr-only">
                   {store.popover === "slash" && slashFlat().length === 0 ? language.t("vxs.commands.none") : ""}
-                  {store.popover === "at" && atFlat().length === 0
-                    ? language.t("vxs.composer.popover.noResults")
-                    : ""}
+                  {store.popover === "at" && atFlat().length === 0 ? language.t("vxs.composer.popover.noResults") : ""}
                 </span>
               </div>
             }
@@ -3056,7 +3069,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onStop={() => dictation?.stop()}
                   />
                 </Show>
-                <HostedRunButton computer={cloudComputer} onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))} />
+                <HostedRunButton
+                  computer={cloudComputer}
+                  onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))}
+                />
                 <button
                   data-action="prompt-attach"
                   type="button"
@@ -3266,7 +3282,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       onStop={() => dictation?.stop()}
                     />
                   </Show>
-                  <HostedRunButton computer={cloudComputer} onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))} />
+                  <HostedRunButton
+                    computer={cloudComputer}
+                    onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))}
+                  />
                   <button
                     data-action="prompt-attach"
                     type="button"

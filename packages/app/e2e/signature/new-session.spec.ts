@@ -282,6 +282,143 @@ test("where the models cannot be read, the waiting command stays as one and Send
   expect(sent.prompts).toEqual([])
 })
 
+/** Holds what the engine says about one repository's agents and models, as a slow disk does. */
+async function slow(page: Page, name: string, status = 200) {
+  const gate = Promise.withResolvers<void>()
+  const asked = { count: 0 }
+  await page.route(/\/(agent|provider)(?:\?|$)/, async (route) => {
+    const url = new URL(route.request().url())
+    if (!url.searchParams.get("directory")?.endsWith(name)) return route.fallback()
+    asked.count++
+    await gate.promise
+    if (status === 200 || !url.pathname.endsWith("/agent")) return route.fallback()
+    return route.fulfill({ status, json: {}, headers: { "access-control-allow-origin": "*" } })
+  })
+  return { release: () => gate.resolve(), asked }
+}
+const sendButton = (page: Page) => page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
+
+test("a folder that is no repository never opens the whole disk as one", async ({ page }) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    const header = request.headers()["x-vector-directory"]
+    if (url.searchParams.get("directory") === "/" || (header && decodeURIComponent(header) === "/"))
+      asked.push(url.pathname)
+  })
+  await open(page, { home: true })
+  await expect(chip(page, "project")).toHaveText("Choose a repository")
+  await page.waitForTimeout(1000)
+  expect(asked).toEqual([])
+})
+
+for (const path of [undefined, "/"])
+  test(`a repository picked while its agents are still read shows at once, and Enter sends once when they are there${path ? ", from Home" : ""}`, async ({
+    page,
+  }) => {
+    const sent = await open(page, {}, { path })
+    const engine = await slow(page, "vector-codium")
+    await editor(page).click()
+    await page.keyboard.type("Explain the script")
+    for (const _ of "script") await page.keyboard.press("ArrowLeft")
+    await pills(page).filter({ hasText: "vector-codium" }).click()
+    await expect(chip(page, "project")).toHaveText("vector-codium", { timeout: 1500 })
+    await expect(editor(page)).toBeFocused()
+    // The caret is where it was.
+    await page.keyboard.type("release ")
+    await expect(editor(page)).toHaveText("Explain the release script")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Enter")
+    await expect(sendButton(page)).toBeDisabled()
+    expect(engine.asked.count).toBeGreaterThan(0)
+    await page.waitForTimeout(500)
+    await expect(toast(page)).toHaveCount(0)
+    expect(sent.created).toEqual([])
+    engine.release()
+    await expect.poll(() => sent.prompts.length).toBe(1)
+    await page.waitForTimeout(500)
+    expect(sent.prompts).toHaveLength(1)
+    expect(sent.created).toEqual([`${HOME}/vector-codium`])
+    expect(sent.prompts[0]!.body).toContain("Explain the release script")
+  })
+
+test("a fresh start: open a folder, type at once, Enter, and it goes to that folder once", async ({ page }) => {
+  const sent = await open(page, { home: true, setup: true })
+  const engine = await slow(page, "/fresh")
+  await expect(card(page)).toBeVisible()
+  await card(page).getByRole("button", { name: "Open a folder…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Open a folder" })
+  await dialog.getByLabel("Folder", { exact: true }).fill("~/fresh")
+  await dialog.getByRole("button", { name: "Open", exact: true }).click()
+  await expect(chip(page, "project")).toHaveText("fresh", { timeout: 1500 })
+  await expect(card(page)).toContainText("fresh · ~/fresh")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("What is in here?")
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  expect(sent.created).toEqual([])
+  engine.release()
+  // The card's own step is done now; a second Enter must not press its button.
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(sent.created).toEqual([`${HOME}/fresh`])
+  expect(sent.prompts[0]!.body).toContain("What is in here?")
+})
+
+test("the setup card leaves the keyboard in the message box when a step is done", async ({ page }) => {
+  await open(page, { home: true, setup: true })
+  const engine = await slow(page, "vector-codium")
+  await chip(page, "project").click()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await editor(page).evaluate((element) => (element as HTMLElement).blur())
+  engine.release()
+  await expect(card(page).getByRole("button", { name: "Try it" })).toBeEnabled()
+  await page.waitForTimeout(300)
+  await expect(card(page).getByRole("button", { name: "Try it" })).not.toBeFocused()
+})
+
+for (const change of ["words", "repository"] as const)
+  test(`a message that waits for the agents stays when the ${change} change`, async ({ page }) => {
+    const sent = await open(page)
+    const engine = await slow(page, "vector-codium")
+    await pills(page).filter({ hasText: "vector-codium" }).click()
+    await expect(chip(page, "project")).toHaveText("vector-codium")
+    await expect(editor(page)).toBeFocused()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(sendButton(page)).toBeDisabled()
+    if (change === "words") await page.keyboard.type(" and more")
+    if (change === "repository") {
+      await pills(page).filter({ hasText: "vector-hands" }).click()
+      await expect(chip(page, "project")).toHaveText("vector-hands")
+    }
+    engine.release()
+    await expect(sendButton(page)).toBeEnabled()
+    await page.waitForTimeout(700)
+    expect(sent.created).toEqual([])
+    await expect(editor(page)).toContainText("Explain the release script")
+  })
+
+test("agents that cannot be read keep the message and say so", async ({ page }) => {
+  const sent = await open(page)
+  const engine = await slow(page, "vector-codium", 500)
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  engine.release()
+  await expect(toast(page).filter({ hasText: "could not read this repository’s agents" })).toBeVisible({
+    timeout: 40_000,
+  })
+  await expect(sendButton(page)).toBeEnabled()
+  await expect(editor(page)).toHaveText("Explain the release script")
+  expect(sent.created).toEqual([])
+})
+
 test("access taken back after a send that failed stays taken back on the way back to the draft", async ({ page }) => {
   await open(page, { home: true })
   let tries = 0

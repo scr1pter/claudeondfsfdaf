@@ -1,10 +1,13 @@
-import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { NewSessionDesignView } from "@/components/session"
 import { useSignature } from "@/signature/flag"
 import { SignatureNewSessionPage } from "@/signature/session/new-session-page"
 import { PromptInput } from "@/components/prompt-input"
+import { getCursorPosition, setCursorPosition } from "@/components/prompt-input/editor-dom"
+import { promptLength } from "@/components/prompt-input/history"
 import {
   PromptProjectAddButton,
   PromptProjectSelector,
@@ -29,6 +32,11 @@ import { composerTakes, handoffPrompt, onComposerPrompt, type ComposerPrompt } f
 
 const showWorkspaceBar = import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
 
+// The draft this page was last built for.
+const shown = { draft: undefined as string | undefined }
+// Where the caret stood when the message box was left: picking a repository builds the page, and its box, again.
+const caret = { draft: undefined as string | undefined, at: 0 }
+
 /**
  * The `/new-session` draft page. Unlike `session.tsx`, this only renders the prompt
  * composer for a brand-new session — no terminal, review pane, file tree, or message
@@ -52,12 +60,22 @@ export default function NewSessionPage() {
 
   useComposerCommands()
 
+  const again = !!searchParams.draftId && shown.draft === searchParams.draftId
+  onMount(() => (shown.draft = searchParams.draftId))
+
   let inputRef: HTMLDivElement | undefined
+  makeEventListener(document, "focusout", (event) => {
+    if (inputRef && event.target === inputRef)
+      Object.assign(caret, { draft: searchParams.draftId, at: getCursorPosition(inputRef) })
+  })
 
   const inputController = createPromptInputController({
     sessionKey: route.sessionKey,
     sessionID: () => route.params.id,
     queryOptions: serverSync().queryOptions,
+    // Only for a draft that was on screen and is built again for another repository: the page before it would stay, and
+    // take keys, until the new one's agents are read. A first page waits as ever; without the wait it can stay empty.
+    now: () => signature() && again,
   })
   const projectControls = createPromptProjectControls()
   const projectController = createPromptProjectController({
@@ -78,14 +96,20 @@ export default function NewSessionPage() {
     if (draftID) tabs.updateDraft(draftID, { worktree: value })
   }
 
+  // A folder that is no repository belongs to the engine's "global" project, whose folder is "/": asking about that one
+  // would open the whole disk as a repository.
+  const repository = () => {
+    const project = sync().project
+    return signature() && project?.id === "global" ? undefined : project
+  }
   const newSessionWorktree = createMemo(() => {
     const chosen = chosenWorktree()
     if (chosen) return chosen
-    const project = sync().project
+    const project = repository()
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
   })
-  const projectRoot = createMemo(() => sync().project?.worktree ?? sdk().directory)
+  const projectRoot = createMemo(() => repository()?.worktree ?? sdk().directory)
   const localBranch = createMemo(() => serverSync().child(projectRoot())[0].vcs?.branch)
   const selectedBranch = createMemo(() => {
     const worktree = newSessionWorktree()
@@ -120,6 +144,21 @@ export default function NewSessionPage() {
 
   createEffect(() => {
     if (!prompt.ready()) return
+    // Another repository builds the page again: the keyboard goes on in the message box, where it was in the words.
+    if (signature())
+      queueMicrotask(() => {
+        if (!inputRef?.isConnected || document.activeElement !== document.body) return
+        const words = prompt.current()
+        const at = caret.draft === searchParams.draftId ? caret.at : undefined
+        const place = () => {
+          if (inputRef?.isConnected && document.activeElement === inputRef && prompt.current() === words)
+            setCursorPosition(inputRef, at ?? prompt.cursor() ?? promptLength(words))
+        }
+        inputRef.focus()
+        place()
+        // The composer sets the caret itself a frame after it is focused, to where the last key left it.
+        requestAnimationFrame(place)
+      })
     requestAnimationFrame(() => inputRef?.focus())
   })
   const ready = Promise.resolve()
@@ -129,7 +168,7 @@ export default function NewSessionPage() {
   )
 
   const changeWorktree = (value: string) =>
-    chooseWorktree(value === "main" && sync().project?.worktree !== sdk().directory ? sync().project?.worktree : value)
+    chooseWorktree(value === "main" && repository()?.worktree !== sdk().directory ? repository()?.worktree : value)
 
   // Not for a draft that was moved meanwhile: its next message belongs in the repository it is in now.
   const worktreeMade: NewSessionWorktreeMade = (directory, from) => {

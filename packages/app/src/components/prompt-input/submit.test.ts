@@ -50,6 +50,7 @@ let commands: Array<{ name: string }> = []
 const sentCommands: Array<Record<string, unknown>> = []
 
 let params: { id?: string } = {}
+let listing: Promise<void> | undefined
 let search: { draftId?: string } = {}
 let selected = "/repo/worktree-a"
 let variant: string | undefined
@@ -125,6 +126,7 @@ const clientFor = (directory: string) => {
     local: { get: async () => ({ data: undefined }) },
     file: {
       list: async () => {
+        await listing
         if (workspaceError) throw workspaceError
         return { data: [] }
       },
@@ -196,7 +198,8 @@ beforeAll(async () => {
 
   mock.module("@solidjs/router", () => ({
     useNavigate: () => () => undefined,
-    useParams: () => params,
+    // The route answers for the session open now, as the router's own params do.
+    useParams: () => new Proxy(params, { get: (_, key) => (key === "id" ? params.id : undefined) }),
     useLocation: () => ({}),
     useSearchParams: () => [search, () => undefined],
   }))
@@ -393,6 +396,7 @@ beforeEach(() => {
   promoted.length = 0
   promotedDrafts.length = 0
   params = {}
+  listing = undefined
   search = {}
   sentShell.length = 0
   sentShellAgents.length = 0
@@ -2020,6 +2024,36 @@ describe("the first send of a draft", () => {
     expect(createdSessions).toEqual(["/repo/main/new-1"])
     expect(used).toEqual(["draft-failed"])
   })
+
+  for (const way of ["sent", "queued"])
+    test(`a message ${way} while a slow engine answers never goes to the session opened meanwhile`, async () => {
+      params = { id: "session-1" }
+      const gate = Promise.withResolvers<void>()
+      listing = gate.promise
+      const queue: string[] = []
+      const over = {
+        info: () => (params.id ? { id: params.id } : undefined),
+        shouldQueue: () => way === "queued",
+        working: () => way === "queued",
+        onQueue: (draft: { sessionID: string }) => {
+          queue.push(draft.sessionID)
+          return true
+        },
+      }
+      const sending = composer(over).handleSubmit(enter)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      params = { id: "session-2" }
+      gate.resolve()
+      await sending
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sentPrompts).toEqual([])
+      expect(queue).toEqual([])
+      // The same message, with nothing switched, does go out.
+      params = { id: "session-1" }
+      await composer(over).handleSubmit(enter)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sentPrompts.length + queue.length).toBe(1)
+    })
 
   test("a message kept as Manual sets its own session to ask", async () => {
     selected = "main"

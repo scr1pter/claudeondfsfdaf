@@ -36,6 +36,16 @@ export function keepSettings(chips: Chips) {
   }
 }
 
+/** Whether a message would still run as the chips showed it. What was not known yet (no agents read) may have come since. */
+export function sameChoice(shown: KeptSettings, now: KeptSettings) {
+  return (
+    shown.shell === now.shell &&
+    shown.access === now.access &&
+    (!shown.agent || shown.agent === now.agent) &&
+    (!shown.model || (shown.model.providerID === now.model?.providerID && shown.model.modelID === now.model.modelID))
+  )
+}
+
 /** Sets every chip back that can be. False when one could not: the message must not go out then. */
 export async function restoreSettings(chips: Chips, kept: KeptSettings) {
   // These two always: a command left in the box must not look like a message to a model, or run with more access.

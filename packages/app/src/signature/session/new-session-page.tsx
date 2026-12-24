@@ -213,6 +213,47 @@ export function SignatureNewSessionPage(props: {
     void dialog.show(() => <DialogLocalSetup />)
   }
 
+  // The repository's agents and models are still being read: Send waits for them. An agent is in the composer's list a
+  // moment before it can be chosen.
+  const unread = () => {
+    const data = sync().data
+    if (props.controls.agents.failed || (data.provider_ready && !data.provider_loaded)) return "failed" as const
+    if (!data.provider_loaded || props.controls.model.loading || props.controls.agents.loading)
+      return "loading" as const
+    const some = props.controls.agents.available.some(
+      (agent) => agent.mode !== "subagent" && !agent.hidden && agent.name !== "research",
+    )
+    return some && !local.agent.current() ? ("loading" as const) : undefined
+  }
+  const waits = new Set<(read: boolean) => void>()
+  const answer = (read: boolean) => {
+    const all = [...waits]
+    waits.clear()
+    all.forEach((resolve) => resolve(read))
+  }
+  createEffect(() => {
+    const state = unread()
+    if (state === "loading") return
+    untrack(() => answer(state !== "failed"))
+  })
+  onCleanup(() => answer(false))
+  const read = () => {
+    const state = unread()
+    if (!state) return undefined
+    if (state === "loading") return new Promise<boolean>((resolve) => waits.add(resolve)).then(told)
+    return Promise.resolve(told(false))
+  }
+  const left = { gone: false }
+  onCleanup(() => (left.gone = true))
+  const told = (read: boolean) => {
+    if (read || left.gone) return read
+    showToast({
+      title: language.t("vxs.new.waiting.title"),
+      description: language.t(props.controls.agents.failed ? "vxs.new.unread.agents" : "vxs.new.unread.models"),
+    })
+    return false
+  }
+
   const needs = createMemo(() => {
     const loading = !sync().data.provider_loaded || props.controls.model.loading
     const need = missing({
@@ -310,7 +351,13 @@ export function SignatureNewSessionPage(props: {
           onSettingsLeft={(settings) => {
             if (kept.draft && kept.draft === given.draft) kept.settings = settings
           }}
-          before={start().switching}
+          before={() => start().switching?.() ?? read()}
+          onChanged={() =>
+            showToast({
+              title: language.t("vxs.new.waiting.title"),
+              description: language.t("vxs.new.waiting.detail"),
+            })
+          }
           onAutoSubmit={() => props.onAutoSubmit(undefined)}
           connect={() => void connect()}
           needs={needs()}

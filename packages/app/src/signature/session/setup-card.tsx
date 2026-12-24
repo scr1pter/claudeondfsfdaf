@@ -13,6 +13,7 @@ import {
   type JSX,
   type ParentProps,
 } from "solid-js"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useLanguage } from "@/context/language"
@@ -61,14 +62,20 @@ export function SetupCard(props: {
   })
   const none = () => signedIn() && settled() && props.modelsRead
   let card: HTMLElement | undefined
+  // The control of this card the keyboard is on.
+  const held = { on: undefined as HTMLElement | undefined }
+  makeEventListener(document, "focusin", (event) => {
+    held.on = event.target instanceof HTMLElement && card?.contains(event.target) ? event.target : undefined
+  })
 
-  // A step's buttons leave with it; the keyboard goes on to the next one instead of back to the top of the window.
+  // A step's buttons leave with it; the keyboard goes on to the next one instead of back to the top of the window. It
+  // is never taken from anywhere else: a message being written would have its Enter start the first task.
   createEffect(
     on(
       [signing, () => props.steps.done],
       () =>
         queueMicrotask(() => {
-          if (document.activeElement !== document.body) return
+          if (document.activeElement !== document.body || !held.on || held.on.isConnected) return
           card?.querySelector<HTMLElement>("button")?.focus()
         }),
       { defer: true },

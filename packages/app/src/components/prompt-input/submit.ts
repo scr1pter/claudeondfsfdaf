@@ -1344,6 +1344,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
+    // Slow answers and a dialog came between: what is open now may be another session, and it never gets this message.
+    if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
     if (first && !first.take()) return
 
     input.addToHistory(currentPrompt, mode)
@@ -1394,7 +1396,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
 
-    let session = input.info()
+    let session = isNewSession ? undefined : input.info()
     if (!session && isNewSession) {
       const created = await client.session
         .create({
