@@ -11,6 +11,7 @@ import {
   sameSteps,
   stepLook,
   substepLook,
+  writing,
 } from "./plan-model"
 
 const step = (id: string, input: Partial<SessionPlan.Step> = {}): SessionPlan.Step => ({
@@ -146,4 +147,24 @@ test("only a real change is a change", () => {
   expect(sameSteps(steps, [{ ...steps[0]!, description: "New" }, steps[1]!])).toBe(false)
   expect(sameSteps(steps, [{ ...steps[0]!, files: [] }, steps[1]!])).toBe(false)
   expect(sameSteps(steps, [...steps, step("c")])).toBe(false)
+})
+
+describe("the plan that is being written", () => {
+  const call = (id: string, status: string) => ({ id, type: "tool", tool: "plan_write", state: { status } })
+  const read = (parts: Record<string, ReturnType<typeof call>[]>, drafts: Record<string, string> = {}) =>
+    writing([{ id: "old" }, { id: "ask" }, { id: "a" }, { id: "b" }], (id) => parts[id] ?? [], drafts, "ask")
+
+  test("is the newest unfinished call after the request, with its newest line", () => {
+    expect(read({ a: [call("1", "pending")] }, { "1": "one\ntwo\n" })).toEqual({ id: "1", line: "two" })
+    expect(read({ a: [call("1", "error")], b: [call("2", "running")] }, { "1": "one\n" })).toEqual({
+      id: "2",
+      line: undefined,
+    })
+  })
+
+  test("is not a call that ended, nor one from before the request", () => {
+    expect(read({ a: [call("1", "completed")] }, { "1": "one\n" })).toBeUndefined()
+    expect(read({ a: [call("1", "pending")], b: [call("2", "error")] }, { "1": "one\n" })).toBeUndefined()
+    expect(read({ old: [call("1", "pending")] }, { "1": "one\n" })).toBeUndefined()
+  })
 })

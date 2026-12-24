@@ -11,6 +11,24 @@ export function stepLook(view: Pick<Plan.View, "state" | "status" | "current">, 
   return status
 }
 
+/**
+ * The plan call that is being written after the request, and the newest line the engine sent of it. A call that was
+ * saved or went wrong is not being written any more.
+ */
+export function writing(
+  messages: readonly { id: string }[],
+  parts: (message: string) => readonly { id: string; type: string; tool?: string; state?: { status: string } }[],
+  drafts: Record<string, string | undefined>,
+  request: string,
+) {
+  const call = messages
+    .slice(messages.findIndex((message) => message.id === request) + 1)
+    .flatMap((message) => parts(message.id).filter((part) => part.type === "tool" && part.tool === "plan_write"))
+    .at(-1)
+  if (!call || !["pending", "running"].includes(call.state?.status ?? "")) return undefined
+  return { id: call.id, line: drafts[call.id]?.trimEnd().split("\n").at(-1) }
+}
+
 export type SubstepLook = "pending" | "running" | "done"
 
 /** Sub-steps follow their step: struck through with it, and in a step that began, up to the one it has reached. */
