@@ -125,6 +125,9 @@ describe("ZdrCopy", () => {
     expect(ZdrCopy.outside("help-assistant", "on")).toBe(
       "The help assistant is off while zero data retention is on, because it sends your question to vectordev.ai. The Vector docs answer most questions without it.",
     )
+    expect(ZdrCopy.outside("bug-report", "on")).toBe(
+      "Sending a bug report is off while zero data retention is on, because it sends what you write to vectordev.ai.",
+    )
     expect(ZdrCopy.outside("cloud-computer", "started")).toBe(
       "Running on your cloud computer is off in this conversation, because it started under zero data retention and it sends your prompt to vectordev.ai.",
     )

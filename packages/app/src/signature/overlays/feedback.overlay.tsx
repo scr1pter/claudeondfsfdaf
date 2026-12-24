@@ -5,6 +5,8 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { createSignal, Show } from "solid-js"
 import { submitReport } from "@/components/dialog-report-bug"
+import { useEngines } from "@/features/zdr/on-screen"
+import { holdAll } from "@/features/zdr/zdr-hold"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog, BoardDialogFooter } from "../screens/dialogs/board-dialog"
@@ -15,6 +17,7 @@ const [message, setMessage] = createSignal("")
 
 function Feedback(props: OverlayProps) {
   const ctx = useFrameContext()
+  const engines = useEngines()
   const desktop = Boolean(window.api && "reportBug" in window.api)
   const [sending, setSending] = createSignal(false)
   const [error, setError] = createSignal<string>()
@@ -29,7 +32,7 @@ function Feedback(props: OverlayProps) {
     field?.focus()
     setSending(true)
     setError(undefined)
-    const result = await submitReport({ message: message().trim() })
+    const result = await submitReport({ message: message().trim() }, () => holdAll(engines))
     setSending(false)
     if (!result.delivered) {
       setError(result.error ?? ctx.t("vxs.feedback.failed"))

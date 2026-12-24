@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createVectorClient } from "@vectordevai/sdk/v2/client"
-import { holdOf, readPolicy } from "./zdr-hold"
+import { holdAll, holdOf, readPolicy } from "./zdr-hold"
 
 // What decides whether the app itself may send a person's words out: only an answer that says off counts as off. The
 // answers go through the real SDK client, whose reading of an error or a web page is part of what is tested.
@@ -97,4 +97,31 @@ test("a conversation that started under it stays held, and one not loaded yet is
   expect(holdOf("unknown", false)).toBe("unknown")
   expect(holdOf("unknown", true)).toBe("started")
   for (const started of [true, false, undefined]) expect(holdOf("on", started)).toBe("on")
+})
+
+describe("holdAll", () => {
+  const says = (enabled: boolean) => engine({ "/zdr": () => Response.json(status(enabled)) })
+
+  test("one engine that says on, or cannot say, holds for all of them", async () => {
+    const [off, on, silent] = [says(false), says(true), engine({ "/zdr": page })]
+    expect(await holdAll(() => [off, off])).toBeUndefined()
+    expect(await holdAll(() => [off, on])).toBe("on")
+    expect(await holdAll(() => [silent, on])).toBe("on")
+    expect(await holdAll(() => [off, silent])).toBe("unknown")
+    // A server that has been taken out of the app cannot be asked.
+    expect(await holdAll(() => [off, undefined])).toBe("unknown")
+  })
+
+  test("one that comes on screen while the first is asked is asked too", async () => {
+    const strict = says(true)
+    const shown = { engines: [] as ReturnType<typeof engine>[] }
+    const first = engine({
+      "/zdr": () => {
+        shown.engines = [first, strict]
+        return Response.json(status(false))
+      },
+    })
+    shown.engines = [first]
+    expect(await holdAll(() => shown.engines)).toBe("on")
+  })
 })

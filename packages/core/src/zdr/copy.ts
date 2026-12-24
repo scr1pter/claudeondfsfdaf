@@ -232,6 +232,7 @@ const OUTSIDE = {
     sends: "it sends your question to vectordev.ai",
     instead: " The Vector docs answer most questions without it.",
   },
+  "bug-report": { name: "Sending a bug report", sends: "it sends what you write to vectordev.ai", instead: "" },
   // The browser version only: the desktop app writes speech out on this computer.
   dictation: {
     name: "Dictation",

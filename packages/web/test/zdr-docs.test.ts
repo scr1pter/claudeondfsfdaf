@@ -43,7 +43,9 @@ test("the zero data retention page says what Vector checks, cannot verify and do
   )
   expect(page).toContain("are not used. Settings → Zero data retention and vector zdr status say so.")
   expect(page).toContain("sees whether zero data retention is on, but not your agreements.")
-  expect(page).toContain("so it is off while zero data retention is on, and until Vector can tell whether it is.")
+  expect(page).toContain(
+    "a bug report sends what you write there, so both are off while zero data retention is on, and until Vector can tell whether it is.",
+  )
   expect(page).toContain(
     "If you never turned zero data retention on on this computer, a config file Vector cannot read leaves it off.",
   )

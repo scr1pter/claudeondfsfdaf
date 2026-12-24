@@ -58,6 +58,10 @@ const engines: Record<string, { zdr: Answer; capabilities: Answer; health: Answe
 const asked: string[] = []
 /** The prompts each engine took. */
 const prompts: string[] = []
+/** What went to vectordev.ai's own services, which the web app reaches at its own origin. */
+const services: string[] = []
+/** The page's route: a conversation's names its server. */
+const route: { serverKey?: string } = {}
 const SESSION = {
   id: "ses_1",
   title: "Report",
@@ -81,7 +85,11 @@ const folder: Record<string, unknown> = {
   "/session/ses_1/message": [],
 }
 const network = async (input: Request | string | URL) => {
-  const url = new URL(input instanceof Request ? input.url : input)
+  const url = new URL(input instanceof Request ? input.url : input, "http://app.test")
+  if (url.host === "app.test") {
+    services.push(url.pathname)
+    return Response.json({ reply: "Open Settings.", delivered: true })
+  }
   const engine = engines[url.host]!
   if (url.pathname.endsWith("/prompt_async")) {
     prompts.push(url.host)
@@ -111,6 +119,10 @@ async function load() {
     dialog: await import("@vectordevai/ui/context/dialog"),
     queue: await import("@/features/followup/followup-queue"),
     store: await import("@/features/followup/followup-store"),
+    screen: await import("@/features/zdr/on-screen"),
+    hold: await import("@/features/zdr/zdr-hold"),
+    help: await import("@/features/help/help-panel"),
+    report: await import("@/components/dialog-report-bug"),
   }
 }
 
@@ -122,10 +134,11 @@ beforeAll(async () => {
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web", fetch: network }) }))
   mock.module("@solidjs/router", () => ({
     useNavigate: () => () => undefined,
-    useParams: () => ({}),
-    useLocation: () => ({}),
+    useParams: () => route,
+    useLocation: () => ({ pathname: route.serverKey ? "/session" : "/" }),
     useSearchParams: () => [{}, () => undefined],
   }))
+  mock.module("@/context/tabs", () => ({ useTabs: () => ({ store: [] }) }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   modules = await load()
 })
@@ -134,6 +147,8 @@ beforeEach(() => {
     engines[host] = { zdr: policy(false), capabilities: flags, health: json({ healthy: true, version: "9.9.9" }) }
   asked.length = 0
   prompts.length = 0
+  services.length = 0
+  delete route.serverKey
 })
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
@@ -363,4 +378,93 @@ test("a queue saved from earlier sends itself only once its own server has said 
   await until(() => prompts.length > 0)
   expect(prompts).toEqual([there])
   await until(() => queue.items().length === 0)
+})
+
+/** The help panel and the bug report as the layout mounts them: the first server selected, the page on `route`'s. */
+function openHelp() {
+  const component = modules.solid.createComponent
+  const root = document.body.appendChild(document.createElement("div"))
+  const Layout = () => {
+    modules.screen.followServer()
+    const engines = modules.screen.useEngines()
+    return [
+      component(modules.help.HelpPanel, { open: true, onClose: () => undefined }),
+      component(modules.report.DialogReportBug, {
+        open: true,
+        onClose: () => undefined,
+        hold: () => modules.hold.holdAll(engines),
+      }),
+    ]
+  }
+  const dispose = modules.web.render(
+    () =>
+      component(modules.query.QueryClientProvider, {
+        client: new modules.query.QueryClient(),
+        get children() {
+          return component(modules.server.ServerProvider, {
+            defaultServer: modules.server.ServerConnection.key(connection(here)),
+            servers: [connection(here), connection(there)],
+            get children() {
+              return component(modules.global.GlobalProvider, {
+                get children() {
+                  return component(modules.sdk.ServerSDKProvider, {
+                    get children() {
+                      return component(modules.sync.ServerSyncProvider, {
+                        get children() {
+                          return component(Layout, {})
+                        },
+                      })
+                    },
+                  })
+                },
+              })
+            },
+          })
+        },
+      }),
+    root,
+  )
+  cleanups.push(() => {
+    dispose()
+    root.remove()
+  })
+  const press = (label: string) =>
+    [...root.querySelectorAll("button")].find((button) => button.textContent?.trim() === label)!.click()
+  return {
+    text: () => root.textContent ?? "",
+    /** Asks the first suggestion, then sends a report. */
+    send: () => {
+      press("How do I run agents in parallel?")
+      const box = root.querySelector<HTMLTextAreaElement>('[aria-label="Bug report"]')!
+      box.value = "It broke on secret code"
+      box.dispatchEvent(new InputEvent("input", { bubbles: true }))
+      press("Report")
+    },
+  }
+}
+
+test("a help question and a bug report ask the server of the conversation on screen too", async () => {
+  route.serverKey = btoa(modules.server.ServerConnection.key(connection(there)))
+  for (const answer of [policy(true), json({}, 500)]) {
+    engines[there]!.zdr = answer
+    const page = openHelp()
+    page.send()
+    await until(() => page.text().includes("The help assistant") && page.text().includes("Sending a bug report"))
+    expect(asked).toContain(`${there}/zdr`)
+    expect(services).toEqual([])
+    cleanups.splice(0).forEach((cleanup) => cleanup())
+  }
+})
+
+test("a help question and a bug report go once every server they may be about says it is off", async () => {
+  route.serverKey = btoa(modules.server.ServerConnection.key(connection(there)))
+  const answer = Promise.withResolvers<void>()
+  engines[there]!.zdr = () => answer.promise.then(policy(false))
+  openHelp().send()
+  await until(() => asked.includes(`${there}/zdr`))
+  await Bun.sleep(50)
+  expect(services).toEqual([])
+  answer.resolve()
+  await until(() => services.length === 2)
+  expect(services.toSorted()).toEqual(["/api/help/chat", "/api/support/bug-report"])
 })

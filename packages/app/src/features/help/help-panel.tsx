@@ -1,6 +1,7 @@
 import { FreeModelsCard } from "@/components/free-models-card"
 import { createSignal, For, Show } from "solid-js"
-import { useZdrStatus } from "@/features/zdr/use-zdr"
+import { useEngines } from "@/features/zdr/on-screen"
+import { holdAll } from "@/features/zdr/zdr-hold"
 import { askAssistant, type HelpTurn } from "./help-assistant"
 import { helpContextFor, helpDocs } from "./help-retrieval"
 
@@ -17,7 +18,7 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [openDoc, setOpenDoc] = createSignal<string>()
-  const zdr = useZdrStatus()
+  const engines = useEngines()
 
   const ask = async (question: string) => {
     const trimmed = question.trim()
@@ -29,7 +30,7 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
     setBusy(true)
     // Ground every question in the same documentation the Docs tab renders,
     // so the assistant cannot describe a control the user cannot look up.
-    const result = await askAssistant(next, helpContextFor(trimmed), zdr.holdNow)
+    const result = await askAssistant(next, helpContextFor(trimmed), () => holdAll(engines))
     setBusy(false)
     // A held question goes back to the box: left among the turns, the next question would send it along.
     if (result.held) {

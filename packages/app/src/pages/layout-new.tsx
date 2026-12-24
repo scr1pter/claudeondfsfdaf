@@ -92,7 +92,9 @@ import { ExternalAgent } from "@vectordevai/schema/external-agent"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
 import { OffInZdr } from "@/features/zdr/off-in-zdr"
+import { followServer, useEngines } from "@/features/zdr/on-screen"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
+import { holdAll } from "@/features/zdr/zdr-hold"
 import {
   externalRuntimeReady,
   EXTERNAL_RUNTIME_IDS,
@@ -703,6 +705,9 @@ export default function NewLayout(props: ParentProps) {
   const global = useGlobal()
   const navigate = useNavigate()
   const location = useLocation()
+  // The servers a help question or a bug report may be about, in today's design and the new one.
+  followServer()
+  const engines = useEngines()
   const [toolsOpen, setToolsOpen] = createSignal(false)
   const [engineeringRefreshBusy, setEngineeringRefreshBusy] = createSignal(false)
   const [sidePanelOpen, setSidePanelOpen] = createSignal(false)
@@ -8027,7 +8032,11 @@ export default function NewLayout(props: ParentProps) {
         />
       </Show>
 
-      <DialogReportBug open={surfaces.feedback.today()} onClose={() => surfaces.feedback.hide()} />
+      <DialogReportBug
+        open={surfaces.feedback.today()}
+        onClose={() => surfaces.feedback.hide()}
+        hold={() => holdAll(engines)}
+      />
 
       <HelpPanel open={surfaces.help.today()} onClose={() => surfaces.help.hide()} />
 

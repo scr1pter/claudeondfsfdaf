@@ -454,7 +454,7 @@ export function registerIpcHandlers(deps: Deps) {
   })
   // A signed-in report carries the account token from the main process, never the renderer (WP A33).
   handle("report-bug", (_event, input: { message: string; email?: string }) =>
-    sendBugReport(input, { token: () => vectorAccount.token() }),
+    sendBugReport(input, () => zdrHold(deps.awaitInitialization), { token: () => vectorAccount.token() }),
   )
   handle("reports-list", () => listReports())
   handle("reports-status", () => reportStatuses())

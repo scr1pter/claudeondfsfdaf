@@ -67,6 +67,18 @@ export function holdOf(policy: ZdrPolicy, started: boolean | undefined): ZdrCopy
   return policy === "unknown" || started === undefined ? "unknown" : undefined
 }
 
+/**
+ * Why words that belong to no one conversation stay here, asked now of every engine they may be about; one that cannot
+ * be asked counts as on. All are asked again when another one came on screen meanwhile.
+ */
+export async function holdAll(engines: () => readonly (PolicyClient | undefined)[]): Promise<ZdrCopy.Hold | undefined> {
+  const asked = [...new Set(engines())]
+  const policies = await Promise.all(asked.map((engine) => readPolicy(engine)))
+  if (policies.includes("on")) return "on"
+  if (policies.includes("unknown")) return "unknown"
+  return engines().every((engine) => asked.includes(engine)) ? undefined : holdAll(engines)
+}
+
 export function isStatus(value: unknown): value is ZdrStatus {
   if (!value || typeof value !== "object") return false
   const status = value as Partial<ZdrStatus>

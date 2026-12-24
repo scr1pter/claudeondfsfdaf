@@ -75,7 +75,7 @@ export async function askHelp(input: {
 
 /**
  * Holds a question while zero data retention is on, or while an engine does not say (`unread`), which counts as on: the
- * assistant is a model no agreement covers. `engines` are those of servers.ts. Each is read at the moment of every
+ * assistant is a model no agreement covers. `engines` are those of zdr/on-screen.ts. Each is read at the moment of every
  * question, and all again when another one came on screen meanwhile. `elsewhere` is said when only the servers that the
  * question was written beside hold it.
  */
