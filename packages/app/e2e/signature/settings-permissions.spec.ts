@@ -22,7 +22,7 @@ async function open(
   })
   await page.goto(input.route ?? (input.folder === false ? setup.paths.home : setup.paths.session))
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await page.locator("[data-vxs-sidebar]").waitFor()
+  await page.locator("[data-vxs-sidebar]").waitFor({ state: "attached" })
   await input.ready?.waitFor()
   await input.before?.()
   await page.keyboard.press("F9")

@@ -3,6 +3,7 @@
 // not enter, so its words are read here line by line.
 // Run: bunx playwright test e2e/signature/changes-reader.spec.ts (CI only).
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
@@ -109,8 +110,9 @@ test("flag on: Show full file, the change keys and the file keys", async ({ page
   await page.getByRole("button", { name: "More actions" }).click()
   await page.getByRole("menuitemcheckbox", { name: "Show full file" }).click()
   await expect(folds(page)).toHaveCount(0)
-  await page.keyboard.press("Escape")
+  // The choice closes the menu, and the focus is back on its button.
   await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "More actions" })).toBeFocused()
   await toTop(page)
   await expect.poll(async () => (await rows(page))[0]).toMatch(/^1 /)
 
@@ -195,22 +197,54 @@ test("flag on: the bar after the last change opens what its tooltip says", async
 
 test("flag on: Open in editor shows the file in a tab of its own", async ({ page }) => {
   await open(page, true)
-  await page.getByRole("button", { name: "Open in editor" }).click()
+  await page.getByRole("button", { name: "Open in editor" }).press("Enter")
   await expect(
     page.locator('[data-component="file"], [data-mode]').filter({ hasText: AI_REVIEW }).first(),
   ).toBeVisible()
+  // The button went with the reader: the keyboard goes on in the file.
+  await expect(page.locator('#review-panel [role="tabpanel"] [role="region"]:focus')).toBeVisible()
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
-test("flag on: no change is marked as commented by the buttons of today's reader", async ({ page }) => {
+/** The violet mark beside a line's number, which says that the line has a comment. */
+const marked = (page: Page) =>
+  page
+    .locator(".vector-review-diff [data-code]")
+    .evaluate((code) =>
+      [...code.querySelectorAll("[data-column-number]")]
+        .filter((cell) => getComputedStyle(cell).boxShadow.includes("146, 116, 236"))
+        .map((cell) => cell.textContent?.trim()),
+    )
+
+test("flag on: a change has its Undo and Ask to redo, and only a comment has the violet mark", async ({ page }) => {
   await open(page, true)
-  // Undo and Redo of one change have no place on the board yet, and their rows would carry the comment's violet mark.
-  await expect(page.locator('[data-component="review-block-actions"]')).toHaveCount(0)
-  // The one comment that is there, the board's on line 145, has the only mark.
-  await expect(page.locator(".vector-review-diff [data-gutter-buffer='annotation']")).toHaveCount(1)
-  await expect(
-    page.locator(".vector-review-diff [data-gutter-buffer='annotation']").locator("xpath=preceding-sibling::*[1]"),
-  ).toHaveAttribute("data-column-number", "145")
+  const undos: unknown[] = []
+  await page.route(/\/file\/undo(?:\?|$)/, async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback()
+    undos.push(route.request().postDataJSON())
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ id: "undo_1", file: AI_REVIEW, change: "block" }),
+    })
+  })
+  const block = page.getByRole("group", { name: "Changed block, lines 143-147" })
+  await expect(block).toHaveCSS("opacity", "0")
+  expect(await marked(page)).toEqual(["145"])
+
+  // Drawn again on a fold, the marks stay right.
+  await bar(page, 38).click()
+  await expect(folds(page)).toHaveText(["141 unmodified lines"])
+  expect(await marked(page)).toEqual(["145"])
+
+  await line(page, "const evidence = !verified").hover()
+  await expect(block).toHaveCSS("opacity", "1")
+  await expect(block.getByRole("button", { name: "Ask to redo" })).toBeVisible()
+  // An agent works in the folder, so the button says why it waits; pressed all the same, it asks the engine.
+  await block.getByRole("button", { name: "Undo block" }).click({ force: true })
+  await expect(page.getByText("Block undone")).toBeVisible()
+  expect(undos).toMatchObject([{ file: AI_REVIEW, source: "git", block: { line: 143 } }])
 })
 
 test("flag on: the mode control has the board's tooltip and menu width", async ({ page }) => {
@@ -219,6 +253,50 @@ test("flag on: the mode control has the board's tooltip and menu width", async (
   await expect(slot(page, "summary-label")).toHaveAttribute("title", "Choose which changes to show")
   await page.locator(".session-review-v2-mode").click()
   await expect.poll(async () => (await page.locator('[data-slot="select-v2-content"]').boundingBox())?.width).toBe(220)
+  const check = (name: string) => page.getByRole("option", { name }).locator('[data-slot="menu-v2-item-indicator"] svg')
+  await expect(check("Git changes")).toBeVisible()
+  await expect(check("Last turn changes")).toBeHidden()
+
+  // The chip counts the files listed, the header those of the working tree.
+  const badge = page.locator('[data-vxs-part="pane-badge"]')
+  await expect(badge.first()).toHaveText("6")
+  await page.getByRole("option", { name: "Last turn changes" }).click()
+  await expect(slot(page, "summary-label")).toContainText("1 file changed last turn")
+  await expect(badge.first()).toHaveText("1")
+  await expect(page.locator('[data-vxs-tool="changes"]')).toContainText("6")
+})
+
+test("flag on: an edited comment is saved with Comment, as on the board", async ({ page }) => {
+  await open(page, true)
+  await page.getByRole("button", { name: "Comment actions" }).click()
+  await page.getByRole("menuitem", { name: "Edit" }).click()
+  await page.locator('[data-slot="line-comment-v2-textarea"]').fill("Use the head commit's time.")
+  await page.locator('[data-slot="line-comment-v2-footer-actions"]').getByRole("button", { name: "Comment" }).click()
+  await expect(page.locator('[data-slot="line-comment-v2-text"]')).toHaveText("Use the head commit's time.")
+})
+
+test("flag on: Commit asks in the board's dialog and says only that it is done", async ({ page }) => {
+  await open(page, true)
+  await slot(page, "back").click()
+  const sent: string[] = []
+  await page.route(/\/memory\/posting-check(?:\?|$)/, (route) =>
+    route.request().method() === "POST" ? route.fulfill({ json: { status: "clean" } }) : route.fallback(),
+  )
+  await page.route(/\/vcs\/commit(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    sent.push(route.request().postDataJSON().message)
+    return route.fulfill({ json: { committed: true, sha: "0123456789" } })
+  })
+  await page.getByRole("button", { name: "Commit to scope-evidence", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Commit to scope-evidence" })
+  await expect(dialog.getByRole("textbox", { name: "Commit message" })).toBeFocused()
+  await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(440)
+  await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Commit to scope-evidence"])
+  await dialog.getByRole("button", { name: "Commit to scope-evidence" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText("Committed to scope-evidence", { exact: true })).toBeVisible()
+  await expect(page.getByText("Reversible with git reset")).toHaveCount(0)
+  expect(sent).toEqual(["Update 6 files"])
 })
 
 test("flag off: today's reader keeps four lines of context, its own bars and no chip", async ({ page }) => {
@@ -327,7 +405,11 @@ test("flag on: folds stay open while the agent makes many edits of its own", asy
       Array.from({ length: 20 }, (_, index) => parse(`notes/${index}.md`))
       return parse(file) === first
     },
-    { module: `/@fs${path.resolve("../session-ui/src/components/session-diff.ts")}`, file: "notes/first.md" },
+    {
+      // On Windows the path has no slash of its own before the drive.
+      module: `/@fs${pathToFileURL(path.resolve("../session-ui/src/components/session-diff.ts")).pathname}`,
+      file: "notes/first.md",
+    },
   )
   expect(kept).toBe(false)
   await server.write()
@@ -527,4 +609,28 @@ test("a change to the open file itself is drawn, with its comments", async ({ pa
   await expect(draft(page)).toBeFocused()
   await page.keyboard.type("comment")
   await expect(draft(page)).toHaveValue("Half a comment")
+})
+
+test("flag on: a comment's chip shows the comment when the list on show does not hold its file", async ({ page }) => {
+  await open(page, true)
+  await slot(page, "back").click()
+  await slot(page, "file-row").filter({ hasText: "config.ts" }).click()
+  await page.getByRole("button", { name: "Open the diff of config.ts" }).click()
+  await expect(slot(page, "file-name").last()).toHaveText("config.ts")
+  const add = page.locator("#review-panel").getByRole("button", { name: "Comment", exact: true })
+  await expect(async () => {
+    await page.locator("#review-panel [data-line]").first().hover()
+    await page.locator("#review-panel [data-line]").nth(1).hover()
+    await add.click({ timeout: 1_000 })
+  }).toPass()
+  await page.locator('[data-slot="line-comment-v2-textarea"]').fill("Name the unit.")
+  await page.locator('[data-slot="line-comment-v2-footer-actions"]').getByRole("button", { name: "Comment" }).click()
+  await slot(page, "back").click()
+  await page.locator(".session-review-v2-mode").click()
+  await page.getByRole("option", { name: "Last turn changes" }).click()
+  await expect(slot(page, "file-row")).toHaveCount(1)
+
+  await page.getByRole("button", { name: "Go to comment in config.ts" }).click()
+  await expect(slot(page, "file-name").last()).toHaveText("config.ts")
+  await expect(page.locator('[data-slot="line-comment-v2-text"]', { hasText: "Name the unit." })).toBeInViewport()
 })

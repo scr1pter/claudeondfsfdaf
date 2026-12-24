@@ -322,11 +322,14 @@ export async function openHome(page: Page) {
 export async function openProject(page: Page, directory = harness().project, input = { settle: true }) {
   await openHome(page)
   const engine = engineRequests(page)
-  // The first-run card of the new design offers the folder too.
-  await page
+  // The first-run card of the new design offers the folder too, and once a repository is open the menu of its chip does.
+  const add = page
     .getByRole("button", { name: "Add repository" })
     .or(newHome(page).getByRole("button", { name: "Open a folder…", exact: true }).first())
-    .click()
+  const chip = newHome(page).getByRole("button", { name: /^Repository: / })
+  await expect(add.or(chip).first()).toBeVisible()
+  if (!(await add.isVisible())) await chip.click()
+  await add.or(page.locator('[data-component="vxs-picker-row"]', { hasText: "Open a folder…" })).click()
   const relative = path.relative(path.join(harness().root, "home"), directory)
   await pickFolder(page, relative)
   await expect(
@@ -412,9 +415,9 @@ export function answers(page: Page) {
  * Waits for `text` in the model's answer (a string matches part of it, ignoring case) and for the session to be idle
  * again. Text the prompt or the session's title also holds does not count.
  */
-export async function waitForReply(page: Page, text: string | RegExp) {
+export async function waitForReply(page: Page, text: string | RegExp, status?: "waiting") {
   await expect(answers(page).getByText(text).filter({ visible: true }).first()).toBeVisible()
-  await waitForIdle(page)
+  await waitForIdle(page, status)
 }
 
 /** The closed row of a tool call that failed: the old design says "Failed", the new one what went wrong. */
@@ -422,11 +425,14 @@ export async function failedTool(within: Locator, tool: string, error: string) {
   return within.getByRole("button", { name: `${tool} ${(await signature(within.page())) ? error : "Failed"}` })
 }
 
-/** Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. */
-export async function waitForIdle(page: Page) {
+/**
+ * Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. In the new design
+ * it reads "Waiting for you" while a plan waits for the person, and only once no turn runs: `waiting`.
+ */
+export async function waitForIdle(page: Page, status: "ready" | "waiting" = "ready") {
   await expect(page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()).toHaveAttribute(
     "data-status",
-    "ready",
+    status,
   )
 }
 
@@ -488,6 +494,7 @@ const TITLES: Record<string, string> = {
   Accessibility: "Readable by default",
   Agents: "Subagents and subagent specialists",
   "Default models": "Models",
+  "Environment & servers": "Servers",
   Notifications: "Alerts",
   "Providers & keys": "Providers",
 }
@@ -499,10 +506,13 @@ export function settingsTitle(name: string) {
 
 /** Opens Settings from the page's Settings button, then `tab` when given; returns Settings (utils/app.ts). */
 export async function openSettings(page: Page, tab?: string): Promise<Locator> {
-  await page.getByRole("button", { name: "Settings", exact: true }).first().click()
+  const button = page.getByRole("button", { name: "Settings", exact: true }).first()
+  const place = page.locator('[data-vxs-settings="root"]')
+  // A reload leaves the new design in its Settings, which are a screen of their own there.
+  await expect(button.or(place).first()).toBeVisible()
+  if (!(await place.isVisible())) await button.click()
   await settingsAt(page, tab)
   const dialog = page.getByRole("dialog").filter({ has: page.getByLabel("Settings categories") })
-  const place = page.locator('[data-vxs-settings="root"]')
   // The new design still opens today's dialog for a page it does not have yet.
   const today = await page.locator(".settings-v2-workspace").isVisible()
   const settings = today ? dialog : place

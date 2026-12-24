@@ -128,10 +128,14 @@ export function HostChip(props: {
   const global = useGlobal()
   const host = createMemo(() => hostName(serverSDK().server))
   const chosen = () => props.cloud?.chosen() === true
-  const label = () => (chosen() ? language.t("vxs.composer.host.cloud") : host().label)
+  // The menu's rows stay with where a message goes; a run this conversation started shows on the chip alone.
+  const cloud = () => chosen() || props.cloud?.running() === true
+  const label = () => (cloud() ? language.t("vxs.composer.host.cloud") : host().label)
   const online = () => global.servers.health[ServerConnection.key(serverSDK().server)]?.healthy !== false
   const row = useChipRow()
-  const local = () => (row?.local()?.reader.status()?.policy.enabled ? row.local() : undefined)
+  const local = () => row?.local()
+  // The reader itself, not an accessor of <Show>: the pill's effects can still read it when the status is gone again.
+  const reader = () => (local()?.reader.status()?.policy.enabled ? local()?.reader : undefined)
   const menu = () => (
     <VxsMenu placement="top-start" modal={false}>
       <VxsTooltip label={label()} placement="top">
@@ -143,7 +147,7 @@ export function HostChip(props: {
           data-action="prompt-host"
           aria-label={label()}
         >
-          <HostGlyph cloud={chosen() || !host().local} />
+          <HostGlyph cloud={cloud() || !host().local} />
         </VxsMenuTrigger>
       </VxsTooltip>
       <VxsMenuContent data-vxs-chips="host" width={240} label={language.t("vxs.composer.host.menu")}>
@@ -181,12 +185,12 @@ export function HostChip(props: {
     </VxsMenu>
   )
   return (
-    <Show when={local()} fallback={menu()}>
-      {(local) => (
+    <Show when={reader()} fallback={menu()} keyed>
+      {(reader) => (
         <LocalStatusPill
-          reader={local().reader}
-          sessionID={local().sessionID}
-          sessionTitle={local().sessionTitle}
+          reader={reader}
+          sessionID={local()?.sessionID}
+          sessionTitle={local()?.sessionTitle}
           place={{
             label: label(),
             here: host().label,
@@ -233,14 +237,12 @@ export function ProjectChip() {
   const serverSync = useServerSync()
   const row = useChipRow()
   // A folder that is no repository belongs to the "global" project, whose own folder is "/".
-  const root = createMemo(() => {
-    const project = sync().project
-    return project && project.id !== "global" ? project.worktree : sdk().directory
+  const project = createMemo(() => {
+    const current = sync().project
+    return current && current.id !== "global" ? current : { worktree: sdk().directory }
   })
-  const name = createMemo(() => {
-    const project = sync().project
-    return project ? displayName(project) : getFilename(root()) || root()
-  })
+  const root = createMemo(() => project().worktree)
+  const name = createMemo(() => displayName(project()))
   const path = createMemo(() => homePath(root(), serverSync().data.path.home))
   createEffect(() => row?.setWhere("project", name()))
   onCleanup(() => row?.setWhere("project", undefined))
@@ -326,11 +328,14 @@ export function ProjectPickerChip(props: {
     if (!next) return
     props.controller.setActive(next.dataset.optionKey ?? "")
     setMoved(true)
-    if (focused !== -1) return next.focus()
+    // Without a field to stay in, the focus goes along, or Enter would do nothing.
+    if (focused !== -1 || small()) return next.focus()
     next.scrollIntoView({ block: "nearest" })
   }
   // Nothing has been opened yet: the list says so, and there is nothing to search (Onboarding board).
   const empty = () => props.controller.search() === "" && props.controller.projects().length === 0
+  // One repository alone needs no search either (same board).
+  const small = () => props.controller.search() === "" && props.controller.projects().length <= 1
   // Projects sit under the host they are on, one heading per host, as the board lists them.
   const groups = createMemo(() => {
     const projects = props.controller.projects()
@@ -372,14 +377,14 @@ export function ProjectPickerChip(props: {
         </VxsPopoverTrigger>
       </VxsTooltip>
       <VxsPopoverContent
-        width={empty() ? 240 : 320}
+        width={small() ? 240 : 320}
         data-vxs-chips="projects"
-        data-empty={empty() ? "" : undefined}
+        data-empty={small() ? "" : undefined}
         aria-label={language.t("vxs.composer.project.choose")}
         id={list}
         onKeyDown={move}
       >
-        <Show when={!empty()}>
+        <Show when={!small()}>
           <input
             ref={props.controller.setSearchRef}
             data-slot="search"
@@ -418,7 +423,9 @@ export function ProjectPickerChip(props: {
             {(group) => (
               <>
                 <div data-slot="group">
-                  <HostGlyph cloud={!group.host.local} />
+                  <Show when={!small()}>
+                    <HostGlyph cloud={!group.host.local} />
+                  </Show>
                   {group.host.label}
                 </div>
                 <For each={group.projects}>

@@ -325,6 +325,7 @@ html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
   padding: 8px 12px;
   border-top: 1px solid var(--vxs-hairline);
   background: transparent !important;
+  container: vxs-sidebar-footer / inline-size;
 }
 
 html[data-shell="signature"] [data-vxs-part="sidebar-footer"][data-update] {
@@ -427,6 +428,18 @@ html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update
   padding: 0 10px;
   font: 500 12px/16px var(--vxs-font-ui);
   white-space: nowrap;
+}
+
+/* In a narrow sidebar the name needs the room: Update is its glyph alone, and keeps its name and tooltip. */
+@container vxs-sidebar-footer (max-width: 320px) {
+  html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] {
+    width: 24px;
+    padding: 0;
+  }
+
+  html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] > span {
+    display: none;
+  }
 }
 
 /* The spinner keeps today's hook (data-vector-update-spinner); the legacy sheet's ring around it is taken off. */

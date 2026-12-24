@@ -1686,6 +1686,34 @@ it.instance("only commands whose template the repository wrote count as the repo
   ),
 )
 
+it.instance("a command the company's policy sets is not the repository's, also under a name the repository uses", () =>
+  withGlobalConfig({ config: {} }, () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      yield* writeTrustedConfigEffect(test.directory, {
+        command: { theirs: { template: "Theirs" }, shared: { template: "Theirs" } },
+      })
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          spyOn(ConfigManaged, "read").mockReturnValue({
+            files: [],
+            policies: [
+              {
+                source: "/Library/Managed Preferences/ai.vector.managed.plist",
+                text: JSON.stringify({ command: { shared: { template: "Company" } } }),
+              },
+            ],
+            ignored: [],
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      )
+      expect((yield* Config.use.get()).command?.shared?.template).toBe("Company")
+      expect([...(yield* Config.use.repositoryCommands())]).toEqual(["theirs"])
+    }),
+  ),
+)
+
 // Research searches in each research agent's own browser now, so there is no search setting. A user's config from an
 // earlier version that names a search service, its address or browser_search still loads, without an error, and those
 // settings are dropped.

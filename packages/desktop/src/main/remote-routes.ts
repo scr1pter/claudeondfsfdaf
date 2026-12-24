@@ -1,5 +1,6 @@
 import type { WebAuthn } from "@vectordevai/core/webauthn/verify"
 import { Connect } from "@vectordevai/schema/connect"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { ApprovalError, type PasskeyApprovals } from "./remote-passkey"
 
@@ -17,7 +18,10 @@ import { ApprovalError, type PasskeyApprovals } from "./remote-passkey"
 //   while the mark stands is marked too, and stays with a person until it is idle or its helper record has ended, so
 //   a helper left running in the background keeps the hold after the phone's turn itself is over (Track B B09). A
 //   phone turn the engine refuses puts back the hold that stood before it, so it never releases an earlier one.
-// - Sessions the phone creates carry only a title; no permission ruleset.
+// - Sessions the phone creates carry only a title; no permission ruleset. This computer starts each one in Manual, so
+//   its edits and commands ask, and the phone hears of the session only then. It also sees to that before each message
+//   it lets through (`startInManual`), so a session the phone found some other way never starts unasked. The phone
+//   itself cannot set a mode.
 // - Every request names a directory, which must be one of the engine's projects (a worktree or a sandbox, never the
 //   global "/"), so a phone cannot start agents anywhere else on this computer.
 // - Connected tools (CW-23b) are offered only while the engine's `/experimental/capabilities` reports `connections`,
@@ -28,7 +32,8 @@ import { ApprovalError, type PasskeyApprovals } from "./remote-passkey"
 //   review are never reachable.
 
 export type EngineRequest = {
-  method: "GET" | "POST"
+  /** DELETE is this computer's own, for a session it could not start in Manual; a phone names GET or POST. */
+  method: "GET" | "POST" | "DELETE"
   path: string
   query: Record<string, string>
   body?: unknown
@@ -406,6 +411,35 @@ export function createRemoteRoutes(deps: RouteDependencies) {
     return { status: answer.status, body: answer.body ?? null }
   }
 
+  /**
+   * Starts a session in Manual, with nobody's key, so any window of this computer can change that later. The engine does
+   * so only where no mode is in force and no agent has answered yet, and leaves every other session as it is. An engine
+   * that does not know the mode answers 404, which is a failure as any other.
+   */
+  const startInManual = (sessionID: string, directory: string) =>
+    send({ method: "POST", path: `/session/${sessionID}/mode`, query: { directory }, body: { mode: "manual" } })
+
+  /**
+   * A session made for the phone, once it is in Manual. One that could not be set is deleted and not named to the phone.
+   * Where that fails too, or the engine made one and its answer was lost, no message from the phone starts it unasked.
+   */
+  const createSession = async (directory: string, body: unknown): Promise<RouteAnswer> => {
+    const created = await send({ method: "POST", path: "/session", query: { directory }, body })
+    if (created.status < 200 || created.status >= 300) return created
+    const id = recordOf(created.body)?.id
+    if (typeof id === "string" && isSession(id)) {
+      const started = await startInManual(id, directory)
+      const metadata = recordOf(recordOf(started.body)?.metadata)
+      if (started.status === 200 && PermissionMode.read({ metadata })?.mode === "manual") return started
+      await send({ method: "DELETE", path: `/session/${id}`, query: { directory } })
+    }
+    return refuse(
+      502,
+      "REMOTE_MODE_UNSET",
+      "Your computer could not make this session ask before edits and commands, so it was not started. Try again.",
+    )
+  }
+
   const pendingPermission = async (directory: string, requestID: string) => {
     const answer = await deps
       .engine({ method: "GET", path: "/permission", query: { directory } })
@@ -622,11 +656,16 @@ export function createRemoteRoutes(deps: RouteDependencies) {
         if (body === undefined)
           return refuse(400, "REMOTE_BODY_REFUSED", "Vector could not send that to this computer.")
       }
+      if (match.route.method === "POST" && match.route.path === "/session") return createSession(directory, body)
+      const prompted = match.route.path === "/session/:sessionID/prompt_async" ? match.params.sessionID : undefined
+      if (prompted && (await startInManual(prompted, directory)).status !== 200)
+        return refuse(
+          502,
+          "REMOTE_MODE_UNSET",
+          "Your computer could not check that this session asks before edits and commands, so nothing was sent. Try again.",
+        )
       // Marked before the engine starts the turn, so no request it raises reaches the app's auto-accept first.
-      const restore =
-        match.route.path === "/session/:sessionID/prompt_async"
-          ? deps.turns.mark(match.params.sessionID!, directory)
-          : undefined
+      const restore = prompted ? deps.turns.mark(prompted, directory) : undefined
       const answer = await send({
         method: match.route.method,
         path: match.path,

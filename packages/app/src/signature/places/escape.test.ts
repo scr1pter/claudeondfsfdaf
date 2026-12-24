@@ -81,6 +81,13 @@ test.each(["dialog", "alertdialog", "menu", "listbox"])(
   },
 )
 
+test("a menu that is still fading out does not keep the key", () => {
+  const closed = place("<button>One</button>")
+  find("#over").innerHTML = `<div role="menu" data-closed>Going</div>`
+  press(find("main button"))
+  expect(closed.times).toBe(1)
+})
+
 /** The person comes to a field and types. */
 const type = (field: HTMLInputElement | HTMLTextAreaElement, words: string) => {
   field.focus()

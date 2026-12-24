@@ -20,6 +20,8 @@ async function open(
     storage?: Record<string, string>
     /** Routes that come before the scenario's own. */
     before?: () => Promise<unknown>
+    /** What the message box needs is held back, so it does not show yet. */
+    reading?: boolean
   } = {},
 ): Promise<Sent> {
   const setup = scenario(options)
@@ -58,7 +60,7 @@ async function open(
   await seedSignature(page, { storage: { ...setup.storage, ...input.storage } })
   await page.goto(input.path ?? setup.paths["new-session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(editor(page)).toBeVisible()
+  if (!input.reading) await expect(editor(page)).toBeVisible()
   return sent
 }
 
@@ -1940,3 +1942,30 @@ test("a message waiting for its models is sent once after switching session and 
   await row("Shorten Windows installer progress copy").click()
   await expect(box).toHaveText("And this once")
 })
+
+for (const first of [true, false])
+  test(`Settings opens while ${first ? "a first start" : "a repository"} is still being read`, async ({ page }) => {
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    const held = Promise.withResolvers<void>()
+    await open(
+      page,
+      { first },
+      {
+        path: first ? "/" : undefined,
+        reading: true,
+        before: () =>
+          page.route(/\/agent(?:\?|$)/, async (route) => {
+            if (!["fetch", "xhr"].includes(route.request().resourceType())) return route.fallback()
+            await held.promise
+            return route.fallback()
+          }),
+      },
+    )
+    await page.getByRole("button", { name: "Settings", exact: true }).click()
+    await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+    held.resolve()
+    await page.waitForTimeout(300)
+    await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+    expect(errors).toEqual([])
+  })

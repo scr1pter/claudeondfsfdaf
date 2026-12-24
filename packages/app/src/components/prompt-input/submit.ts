@@ -924,6 +924,30 @@ export const terminalBox = (box: { shell: () => boolean }) =>
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()
 
+type Box = ReturnType<ReturnType<typeof usePrompt>["capture"]>
+// What still has words to bring to a box, by the box it has now: a draft's may have become its session's by then.
+const followers = new WeakMap<Box, Set<{ box: Box }>>()
+const boxMoved = (from: Box, to: Box) => {
+  const items = followers.get(from)
+  if (!items || from === to) return
+  followers.delete(from)
+  items.forEach((item) => (item.box = to))
+  followers.set(to, new Set([...(followers.get(to) ?? []), ...items]))
+}
+
+/** Keeps to `box` while something for it is on its way: `take` gives the box its words are in by now, and lets go. */
+export function followBox(box: Box) {
+  const item = { box }
+  followers.set(box, new Set([...(followers.get(box) ?? []), item]))
+  return {
+    box: () => item.box,
+    take: () => {
+      followers.get(item.box)?.delete(item)
+      return item.box
+    },
+  }
+}
+
 type Made = { id: string; directory: string }
 // The composer of each draft on screen: its choices as they are now, to be given to the session made of the draft.
 const drafting = new Map<string, () => (session: Made) => void>()
@@ -1105,9 +1129,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       const keep = local.session.keep()
       const client = sdk().client
       return (session: Made) => {
-        if (accept) void permission.enableAutoAccept(session.id, session.directory)
+        if (accept) permission.startWith(session.id, session.directory, true)
         // Manual chosen since then wins, as in a send.
-        if (ask || input.askInSession?.()) void permission.disableAutoAccept(session.id, session.directory)
+        if (ask || input.askInSession?.()) permission.startWith(session.id, session.directory, false)
         if (cloud)
           showToast({
             title: language.t("vxs.composer.host.cloud.left"),
@@ -1330,10 +1354,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     model?: { providerID: string; modelID: string },
   ) => {
     seed(directory, session)
-    if (autoAccept) void permission.enableAutoAccept(session.id, directory)
+    if (autoAccept) permission.startWith(session.id, directory, true)
     // The folder it starts in may be another one than the box spoke for, with Full access of its own.
     if (input.askInSession?.() || (!input.autoAccept() && permission.wantsAutoAccept(session.id, directory)))
-      void permission.disableAutoAccept(session.id, directory)
+      permission.startWith(session.id, directory, false)
     local.session.promote(directory, session.id, model)
     input.onBegin?.(session.id)
     layout.handoff.setTabs(base64Encode(directory), session.id)
@@ -1353,6 +1377,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     if (!box.shell()) copy()
     return (terminal: boolean) => {
       started.delete(box)
+      boxMoved(box, next)
       // The session's box would send a terminal command as a message. The box knows what it holds by now; the composer
       // that asked for the session can be gone.
       const command = terminal || box.shell()
@@ -1992,6 +2017,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const shell = left || target.shell()
         const words = target.current()
         const there = submission.target()
+        boxMoved(target, there)
         const command =
           there.dirty() && (isCustomCommand(promptWords(there.current())) || isCustomCommand(promptWords(words)))
         // As in restoreInput: the session's box would send a terminal command as a message, and a command shares no box.
@@ -2087,20 +2113,20 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     // Shell and slash commands bypass sendFollowupDraft, so recheck their destination after asynchronous setup too.
-    if (mode === "shell" || text.startsWith("/")) {
+    const reachable = async () => {
+      if (mode !== "shell" && !text.startsWith("/")) return true
       try {
         await requireLocalEngine(client)
+        return true
       } catch (error) {
         showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
-        restorePastes(target, "", marks)
-        follow(mode === "shell")
-        return
+        return false
       }
     }
-    // Asked only once the message before it has its answer, or the one the engine answers sooner would go out first.
+    // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(allowed)
+      .then(async () => (await reachable()) && allowed())
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })
@@ -2177,6 +2203,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         clearInput()
         const typed = args.join(" ")
         const spans = within(pasted, text.length - typed.length, typed.length)
+        // The engine runs a command on the model it or its agent names, but never moves a free choice off its model.
+        const agentModel = local.agent.list().find((item) => item.name === customCommand.agent)?.model
+        const named = isFreeModelSelection(routed.model)
+          ? undefined
+          : (customCommand.model ?? (agentModel && `${agentModel.providerID}/${agentModel.modelID}`))
+        const reader = named ? allModels.find((item) => `${item.provider.id}/${item.id}` === named) : routed.model
+        const seen = !!reader && routeModelForImages({ current: reader, available: [] }).model !== undefined
         client.session
           .command({
             sessionID: session.id,
@@ -2191,7 +2224,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             ...(judge ? { judge } : {}),
             ...(secondOpinion ? { secondOpinion } : {}),
             ...(codeReview ? { codeReview } : {}),
-            parts: (shots ? withShots(images) : images).map((attachment) => ({
+            parts: (seen ? withShots(images) : images).map((attachment) => ({
               id: Identifier.ascending("part"),
               type: "file" as const,
               mime: attachment.mime,
@@ -2345,6 +2378,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     submit: () => outcome(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
     stop: async () => (await abort("turn", true)) !== false,
+    giveUp: () => stopWaiting((own) => own.here()),
   })
 
   return {

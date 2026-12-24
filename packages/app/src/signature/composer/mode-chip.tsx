@@ -10,7 +10,7 @@ import {
   VxsMenuRadioGroup,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import type { ComposerMode, createComposerMode } from "@/components/prompt-input/chip-state"
+import type { createComposerMode } from "@/components/prompt-input/chip-state"
 import { useLanguage } from "@/context/language"
 import { ChipMenuRadioItem } from "./chip-menu"
 
@@ -33,8 +33,9 @@ export function ModeChip(props: {
         data-action="prompt-mode"
         data-cc={props.quiet ? "" : undefined}
         data-dot={props.dot ? "" : undefined}
-        aria-label={label()}
-        title={props.dot ? label() : undefined}
+        aria-busy={props.mode.busy() ? "true" : undefined}
+        aria-label={[label(), props.mode.busy()].filter(Boolean).join(". ")}
+        title={props.mode.busy() ?? (props.dot ? label() : undefined)}
       >
         <span data-slot="dot" aria-hidden="true" style={{ "--vxs-chip-dot": props.mode.meta().dot }} />
         <Show when={!props.dot}>
@@ -45,12 +46,14 @@ export function ModeChip(props: {
         </span>
       </VxsMenuTrigger>
       <VxsMenuContent data-vxs-chips="mode" width={248} label={language.t("vxs.composer.mode.heading")}>
-        <VxsMenuRadioGroup value={props.mode.value()} onChange={(value) => props.mode.set(value as ComposerMode)}>
+        <VxsMenuRadioGroup value={props.mode.value()}>
           <VxsMenuHeading data-row="described">{language.t("vxs.composer.mode.heading")}</VxsMenuHeading>
           <For each={props.mode.options()}>
             {(option) => (
               <ChipMenuRadioItem
                 value={option.id}
+                // Also for the mode that is checked, which the group says nothing about.
+                onSelect={() => props.mode.set(option.id)}
                 disabled={option.disabled}
                 data-row="described"
                 icon={<span data-slot="dot" style={{ "--vxs-chip-dot": option.dot }} />}

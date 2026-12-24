@@ -44,7 +44,7 @@ import type { FrameContext } from "../../registry/context"
 import { Keyed } from "../../sidebar/tree/keyed"
 import type { AutomationDraft } from "./draft"
 import { ChevronGlyph, TickGlyph } from "./glyphs"
-import { momentWords, readMoment, readTime, suggestionTask } from "./model"
+import { momentWords, readMoment, readTime, suggestionTask, taskTitle } from "./model"
 
 const REPEATS = ["once", "daily", "weekdays", "weekly"] as const
 /** Monday first. */
@@ -78,7 +78,14 @@ export function AutomationForm(props: {
   const [now, setNow] = createSignal(new Date())
   const clock = setInterval(() => setNow(new Date()), 10_000)
   onCleanup(() => clearInterval(clock))
-  const form = useAutomationForm(mergeProps(props, { now, picked: props.draft?.picked }))
+  const form = useAutomationForm(
+    mergeProps(props, {
+      now,
+      picked: props.draft?.picked,
+      onCreate: (input: AutomationInput) =>
+        props.onCreate(form.title().trim() ? input : { ...input, title: taskTitle(input.prompt) }),
+    }),
+  )
   const today = new Date()
   const tomorrow = (hours: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, hours)
   form.setWeekday(FRIDAY)

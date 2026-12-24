@@ -8,7 +8,8 @@ import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import type { BrowserController } from "./controller"
 import { browserDataApi, type BrowserSites } from "./desktop-window"
-import { CrossGlyph } from "./glyphs"
+import { browserRuns } from "./control-store"
+import { CrossGlyph, GlobeGlyph } from "./glyphs"
 
 type Asked = { site?: string }
 
@@ -20,11 +21,12 @@ export function SiteData(props: {
 }) {
   const t = props.browser.t
   const api = browserDataApi()
+  const run = () => browserRuns(props.browser.sessionKey)
   const [kept, setKept] = createSignal<BrowserSites>()
   /** What is about to be cleared, waiting for a yes: one site, or everything. */
   const [asked, setAsked] = createSignal<Asked>()
   const [busy, setBusy] = createSignal(false)
-  const run = (work: Promise<BrowserSites> | undefined) => {
+  const change = (work: Promise<BrowserSites> | undefined) => {
     setBusy(true)
     return work
       ?.then(setKept, (error: unknown) =>
@@ -38,22 +40,29 @@ export function SiteData(props: {
       (open) => {
         props.browser.cover("data", open)
         setAsked(undefined)
-        if (open) void run(api?.sites())
+        if (open) void change(api?.sites())
       },
       { defer: true },
     ),
   )
   const clear = async (what: Asked) => {
-    await run(api?.clear(what.site))
+    await change(api?.clear(what.site))
     setAsked(undefined)
   }
   return (
-    <VxsPopover open={props.open} onOpenChange={props.onOpenChange} placement="bottom-end" anchorRef={props.anchor}>
+    <VxsPopover
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      placement="bottom-end"
+      gutter={run() ? 2 : 6}
+      anchorRef={props.anchor}
+    >
       <VxsPopoverContent
         width={280}
         aria-label={t("vxs.browser.data")}
         aria-labelledby=""
         data-vxs-browser-data
+        data-run={run() ? "" : undefined}
         onCloseAutoFocus={(event: Event) => {
           // Opened from a menu, it has no trigger of its own to go back to.
           event.preventDefault()
@@ -84,12 +93,15 @@ export function SiteData(props: {
                   each={kept()?.sites}
                   fallback={
                     <Show when={kept()}>
-                      <li data-slot="none">{t("vxs.browser.data.none")}</li>
+                      <li data-slot="none">{t(run() ? "vxs.browser.data.none.run" : "vxs.browser.data.none")}</li>
                     </Show>
                   }
                 >
                   {(site) => (
                     <li>
+                      <span data-slot="globe">
+                        <GlobeGlyph />
+                      </span>
                       <span data-slot="site" title={site}>
                         {site}
                       </span>
@@ -101,7 +113,7 @@ export function SiteData(props: {
                         title={t("vxs.browser.data.clearSite.title")}
                         onClick={() => setAsked({ site })}
                       >
-                        <CrossGlyph size={12} />
+                        <CrossGlyph size={10} width={2.25} />
                       </button>
                     </li>
                   )}
@@ -116,7 +128,7 @@ export function SiteData(props: {
                   ariaLabel={t("vxs.browser.data.remember")}
                   checked={kept()?.remember ?? true}
                   disabled={!kept() || busy()}
-                  onChange={(on: boolean) => void run(api?.remember(on))}
+                  onChange={(on: boolean) => void change(api?.remember(on))}
                 />
               </div>
               <VxsButton kind="danger" size={24} disabled={!kept() || busy()} onClick={() => setAsked({})}>

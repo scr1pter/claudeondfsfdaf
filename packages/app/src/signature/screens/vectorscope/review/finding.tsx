@@ -6,8 +6,10 @@ import { useLanguage } from "@/context/language"
 import { REMEMBER_COPY, type ReviewFindingView } from "@/features/pull-requests/ai-review"
 import { REMEMBER, REMEMBERED, rulesApi } from "@/features/pull-requests/finding-actions"
 import type { VxsKey } from "../../../i18n"
-import { CheckMark, CheckRing, ChevronRight, Diamond, Lens, Rules } from "../icons"
+import { useFrameContext } from "../../../frame/frame-context"
+import { CheckMark, CheckRing, ChevronRight, Diamond, Lens } from "../icons"
 import type { VectorscopeState } from "../state"
+import { ASK_BOX } from "./ask"
 import { codeRead, type Evidence } from "./compare"
 import { FindingActionRow, followFinding, Suggestion, Ticked } from "./finding-parts"
 
@@ -48,6 +50,7 @@ export function FindingCard(props: {
   onCode: (open: boolean) => void
 }) {
   const language = useLanguage()
+  const ctx = useFrameContext()
   const model = () => props.state.model
   const finding = () => props.finding
   const changes = () => model().review()?.pr === undefined
@@ -140,10 +143,11 @@ export function FindingCard(props: {
               <Ticked text={finding().title} />
             </span>
             <span data-vxs-part="vr-reason">
-              <Show when={reason() === REMEMBER || reason() === REMEMBERED}>
-                <Rules />
-              </Show>
-              {reason() === REMEMBER ? REMEMBER_COPY.saving : reason()}
+              {reason() === REMEMBER
+                ? REMEMBER_COPY.saving
+                : reason() === REMEMBERED
+                  ? language.t("vxs.vectorscope.finding.remembered")
+                  : reason()}
             </span>
             {/* Another window of Vector saved the rule, or this one before it was closed. */}
             <Show when={!readOnly() && !props.state.canRestore(finding().id)}>
@@ -257,11 +261,35 @@ export function FindingCard(props: {
             apply={apply()}
             onApply={() => void props.state.applyFix(finding())}
             ask={askable()}
-            onAsk={() => model().askAgent(finding())}
+            askBox={props.state.ask.open()?.finding.id === finding().id ? ASK_BOX : "closed"}
+            onAsk={() =>
+              props.state.ask.open()?.finding.id === finding().id
+                ? props.state.ask.close()
+                : props.state.ask.start(finding())
+            }
             onWorkspace={model().canFix() ? () => model().fixWithAgent(finding()) : undefined}
             remember={Boolean(rulesApi() && props.state.repository())}
             onDismiss={dismiss}
           />
+          <Show when={props.state.ask.sent(finding().id)}>
+            {(task) => (
+              <div data-vxs-part="vr-went" role="status">
+                <span aria-hidden="true">
+                  <CheckRing size={12} />
+                </span>
+                <span>{language.t("vxs.vectorscope.finding.sent")}</span>
+                <span>{task().title}</span>
+                <VxsButton
+                  kind="ghost"
+                  size={24}
+                  title={language.t("vxs.vectorscope.finding.sent.tip", { title: task().title })}
+                  onClick={() => ctx.navigate(task().path)}
+                >
+                  {language.t("vxs.vectorscope.finding.sent.open")}
+                </VxsButton>
+              </div>
+            )}
+          </Show>
         </Show>
       </Show>
     </article>

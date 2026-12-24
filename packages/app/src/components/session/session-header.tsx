@@ -309,9 +309,7 @@ export function SessionHeader() {
           <div data-vector-session-controls>
             <ProjectTrustPrompt />
             <PresenceBanner />
-            <Show when={sync().data.vcs?.branch} fallback={<span data-vector-session-branch>{branch()}</span>}>
-              <BranchPicker branch={branch()} />
-            </Show>
+            <Show when={branch()}>{(name) => <BranchPicker branch={name()} />}</Show>
             <span data-vector-session-status data-status={activity().status}>
               <span aria-hidden="true" />
               {activity().label}

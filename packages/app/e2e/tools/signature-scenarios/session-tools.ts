@@ -15,6 +15,10 @@ import sidebarScenario from "./sidebar"
 type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   /** The three terminals the board draws, with the dev server's in front. */
   terminals?: boolean
+  /** The first terminal's last command failed: the bar under it. Needs `terminals`. */
+  failure?: boolean
+  /** The agent runs a command in place of the edit; true once it is done. */
+  command?: () => boolean
   /** Gets what is typed in a terminal, as the shell would. */
   shell?: (typed: string) => void
 }
@@ -171,7 +175,15 @@ const editing = tool(FOLLOW_REPLY, "c_edit", "edit", {
   time: { start: STARTED + 2_000 },
 })
 
-function transcript(items: { info: Record<string, unknown>; parts: unknown[] }[], busy: boolean) {
+export const command = (done: boolean) =>
+  tool(FOLLOW_REPLY, "c_command", "bash", {
+    status: done ? "completed" : "running",
+    input: { command: "bun test evidence", description: "Run the evidence tests" },
+    ...(done ? { output: "12 pass", title: "Run the evidence tests", metadata: { output: "12 pass", exit: 0 } } : {}),
+    time: { start: STARTED + 2_000, ...(done ? { end: STARTED + 3_000 } : {}) },
+  })
+
+function transcript(items: { info: Record<string, unknown>; parts: unknown[] }[], busy: boolean, now: unknown) {
   const [user, reply] = items
   if (!user || !reply) return items
   const turn = chatTurn(items as Parameters<typeof chatTurn>[0], directory, T0)
@@ -184,7 +196,7 @@ function transcript(items: { info: Record<string, unknown>; parts: unknown[] }[]
     },
     {
       info: { ...reply.info, id: FOLLOW_REPLY, parentID: FOLLOW_USER, time: { created: STARTED } },
-      parts: [text(FOLLOW_REPLY, "b_text", "I’ll check for the timestamp in `evidenceState` first."), editing],
+      parts: [text(FOLLOW_REPLY, "b_text", "I’ll check for the timestamp in `evidenceState` first."), now],
     },
   ]
 }
@@ -256,8 +268,10 @@ const json = (route: Route, body: unknown) =>
 const reads = (route: Route) =>
   route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
 
-async function terminals(page: Page, shell?: (typed: string) => void) {
-  const listed = TERMINALS.map((item) => ({
+async function terminals(page: Page, shell?: (typed: string) => void, failed?: boolean) {
+  const failure = { id: 1, command: "bun run check --filter @vector/app", cwd: directory, exitCode: 3 }
+  const listed: Record<string, unknown>[] = TERMINALS.map((item, index) => ({
+    ...(failed && index === 0 ? { failure } : {}),
     id: item.id,
     title: item.title,
     command: "/bin/zsh",
@@ -268,11 +282,14 @@ async function terminals(page: Page, shell?: (typed: string) => void) {
     ...(item.owner ? { owner: item.owner } : {}),
     ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
   }))
-  await page.route(/\/pty(?:\/[^/?]+(?:\/connect-token)?)?(?:\?|$)/, (route) => {
+  await page.route(/\/pty(?:\/[^/?]+(?:\/(?:connect-token|failure))?)?(?:\?|$)/, (route) => {
     if (!["fetch", "xhr"].includes(route.request().resourceType())) return route.fallback()
     const path = new URL(route.request().url()).pathname
     if (path.endsWith("/connect-token")) return json(route, { ticket: "gate" })
+    if (path.endsWith("/failure"))
+      return json(route, { ...failure, output: "check failed: 1 type error", truncated: false })
     const id = path.split("/")[2]
+    if (route.request().method() === "PUT") delete listed.find((item) => item.id === id)?.failure
     if (!id && route.request().method() === "POST") {
       const made = { ...listed[0]!, id: `pty_new${listed.length}`, title: "Terminal 2" }
       listed.push(made)
@@ -295,6 +312,7 @@ export default function scenario(options: Options = {}): Scenario {
   // What the editor saves is what the server reads back.
   const contents = new Map(Object.entries(FILES))
   const messages = inner.mock.pageMessages
+  const now = () => (options.command ? command(options.command()) : editing)
   return {
     ...inner,
     mock: {
@@ -316,7 +334,7 @@ export default function scenario(options: Options = {}): Scenario {
       fileContent: (path) => ({ type: "text", content: contents.get(path) ?? "" }),
       pageMessages: (id, limit, before) => {
         const page = messages(id, limit, before) as { items: Parameters<typeof transcript>[0] }
-        return id === WARN_ID ? { ...page, items: transcript(page.items, busy) } : page
+        return id === WARN_ID ? { ...page, items: transcript(page.items, busy, now()) } : page
       },
       events: () => [
         ...(inner.mock.events?.() ?? []),
@@ -327,7 +345,7 @@ export default function scenario(options: Options = {}): Scenario {
                 directory,
                 payload: {
                   type: "message.part.updated",
-                  properties: { sessionID: WARN_ID, part: editing, time: STARTED },
+                  properties: { sessionID: WARN_ID, part: now(), time: STARTED },
                 },
               },
             ]
@@ -369,7 +387,7 @@ export default function scenario(options: Options = {}): Scenario {
           HITS.filter((hit) => new RegExp(pattern, "i").test(hit.lines.text)),
         )
       })
-      if (options.terminals) await terminals(page, options.shell)
+      if (options.terminals) await terminals(page, options.shell, options.failure)
       if (!busy) return
       // The desktop bridge, and only the workspace list the editor polls.
       await page.addInitScript((worker) => {

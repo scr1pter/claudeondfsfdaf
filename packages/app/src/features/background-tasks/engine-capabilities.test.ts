@@ -100,23 +100,40 @@ describe("engine capabilities", () => {
     expect(Object.values(NO_CAPABILITIES).every((value) => value === false)).toBe(true)
   })
 
-  test("an engine without the route, an error status or an HTML page reads as unsupported", async () => {
+  test("an engine without the route or an HTML page reads as unsupported", async () => {
     expect(
       await readEngineCapabilities(client({ error: "Not Found", response: { ok: false, status: 404 } }).client),
     ).toEqual(NO_CAPABILITIES)
-    expect(await readEngineCapabilities(client({ error: {}, response: { ok: false, status: 500 } }).client)).toEqual(
-      NO_CAPABILITIES,
-    )
     expect(await readEngineCapabilities(client({ data: "<html>Vector</html>", response: ok }).client)).toEqual(
       NO_CAPABILITIES,
     )
     // The SDK throws this for a text/html answer before any body is read.
-    const html = client(() =>
+    for (const cause of [undefined, { status: 200 }, { status: 404 }])
+      expect(await readEngineCapabilities(page(cause).client)).toEqual(NO_CAPABILITIES)
+  })
+
+  const page = (cause: unknown) =>
+    client(() =>
       Promise.reject(
-        new Error("Request is not supported by this version of Vector Server (Server responded with text/html)"),
+        new Error("Request is not supported by this version of Vector Server (Server responded with text/html)", {
+          cause,
+        }),
       ),
     )
-    expect(await readEngineCapabilities(html.client)).toEqual(NO_CAPABILITIES)
+
+  test("an error status is no answer about the engine, and it is asked again", async () => {
+    const failed = { ...NO_CAPABILITIES, failed: true as const }
+    for (const status of [500, 502, 503, 401, 403, 429])
+      expect(await readEngineCapabilities(client({ error: {}, response: { ok: false, status } }).client)).toEqual(
+        failed,
+      )
+    expect(await readEngineCapabilities(page({ status: 502 }).client)).toEqual(failed)
+
+    const query = engineCapabilitiesQuery("server-a" as never, client({ data: {}, response: ok }).client)
+    const again = (status: string, data?: object) =>
+      (query.refetchInterval as (query: unknown) => number | false)({ state: { status, data } })
+    expect([again("error"), again("success", failed)]).toEqual([10_000, 10_000])
+    expect([again("success", NO_CAPABILITIES), again("pending")]).toEqual([false, false])
   })
 
   test("reads a current engine's flags without throwing on errors", async () => {
@@ -159,7 +176,10 @@ describe("engine capabilities", () => {
       },
     }
     // With the signal the query gives, which only ends when the query is cancelled.
-    expect(await readEngineCapabilities(silent, new AbortController().signal, deadline)).toEqual(NO_CAPABILITIES)
+    expect(await readEngineCapabilities(silent, new AbortController().signal, deadline)).toEqual({
+      ...NO_CAPABILITIES,
+      failed: true,
+    })
 
     const cancelled = AbortSignal.abort(new Error("cancelled"))
     const listening = {

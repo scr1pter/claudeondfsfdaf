@@ -9,7 +9,8 @@ import path from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 import type { Locator, Page } from "@playwright/test"
-import { composer, expect, harness, messagesOf, openSettings, test, textOf, type Hit } from "../helpers"
+import { composer, expect, harness, messagesOf, newSession, openSettings, test, textOf, type Hit } from "../helpers"
+import { closeSettings, signature } from "../../utils/app"
 import { answer, type Rpc } from "./mcp-protocol"
 
 // Group support for the mcp-plugins specs (features 49 to 53): the MCP servers the specs connect (a stdio server run
@@ -167,6 +168,8 @@ export function allText(hit: Hit) {
  * session again, and so does this, at most twice, printing each fall-back with the page's navigations for the report.
  */
 export async function enterSession(page: Page) {
+  // The new design has the message box on the page of the repository itself.
+  if (await signature(page)) return newSession(page)
   const urls: string[] = []
   const record = (frame: { url(): string }) => {
     if (frame === page.mainFrame()) urls.push(frame.url().replace(/^https?:\/\/[^/]+/, ""))
@@ -194,14 +197,23 @@ export async function enterSession(page: Page) {
   await expect(nav).toBeVisible()
 }
 
-/** Opens the MCP dialog from the sidebar's MCP item; returns it. */
-export async function openMcpDialog(page: Page) {
+/** Clicks an entry of the sidebar; the new design has it in the More menu, and opens it over Connected tools. */
+async function openEntry(page: Page, name: "MCP" | "Plugins") {
+  if (await signature(page)) {
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
+    return page.getByRole("menuitem", { name, exact: true }).click()
+  }
   // The workspace layout and its navigation both carry the item; the user clicks the one on screen.
   await page
     .locator("button[data-vector-nav-item]")
-    .filter({ hasText: /^\s*MCP\s*$/, visible: true })
+    .filter({ hasText: new RegExp(`^\\s*${name}\\s*$`), visible: true })
     .first()
     .click()
+}
+
+/** Opens the MCP dialog from the sidebar's MCP item; returns it. */
+export async function openMcpDialog(page: Page) {
+  await openEntry(page, "MCP")
   const dialog = page.getByRole("dialog", { name: "MCPs" })
   await expect(dialog).toBeVisible()
   return dialog
@@ -209,11 +221,7 @@ export async function openMcpDialog(page: Page) {
 
 /** Opens the Plugins dialog from the sidebar's Plugins item; returns it. */
 export async function openPluginsDialog(page: Page) {
-  await page
-    .locator("button[data-vector-nav-item]")
-    .filter({ hasText: /^\s*Plugins\s*$/, visible: true })
-    .first()
-    .click()
+  await openEntry(page, "Plugins")
   const dialog = page.getByRole("dialog", { name: "Plugins" })
   await expect(dialog).toBeVisible()
   return dialog
@@ -224,61 +232,111 @@ export async function openPluginsDialog(page: Page) {
  * until Settings > General > Server status is on, so this turns that on first, as a user who wants it does.
  */
 export async function openStatus(page: Page, tab: RegExp) {
+  if (await signature(page)) {
+    await page.locator('[data-vxs-part="header-status"]').click()
+    await page.getByRole("tab", { name: tab }).click()
+    return page.getByRole("tabpanel").filter({ visible: true }).first()
+  }
   const settings = await openSettings(page, "General")
   const toggle = settings.locator('[data-action="settings-show-status"] [data-component="switch"]')
   await expect(toggle, "Settings > General has a Server status switch").toBeVisible()
   if ((await toggle.getAttribute("data-checked")) === null) await toggle.locator('[data-slot="switch-control"]').click()
   await expect(toggle).toHaveAttribute("data-checked")
-  await closeSettings(settings)
+  await closeSettings(page)
   await page.getByRole("button", { name: "Status", exact: true }).first().click()
   await page.getByRole("tab", { name: tab }).click()
   return page.getByRole("tabpanel").filter({ visible: true }).first()
 }
 
-/** Closes a dialog with its close button, as a user does, and waits until it is gone. */
-/** Closes Settings with its Back button: Escape is lost once the focused control leaves the page (a row that moves). */
-export async function closeSettings(settings: Locator) {
-  await settings.getByRole("button", { name: "Back", exact: true }).click()
-  await expect(settings).toBeHidden()
+/**
+ * Closes the MCP or the Plugins dialog with its close button, as a user does, and waits until it is gone. The new
+ * design has Connected tools behind it, which closes too: then the session is there again.
+ */
+export async function closeDialog(dialog: Locator) {
+  const screen = dialog.page().locator('[data-vxs-connections="screen"]')
+  if (await dialog.isVisible())
+    await dialog
+      .locator('[data-slot="dialog-close-button"]')
+      .or(dialog.getByRole("button", { name: /^Close (MCPs|Plugins)$/ }))
+      .first()
+      .click()
+  await expect(dialog).toBeHidden()
+  if (await screen.isVisible()) await screen.getByRole("button", { name: "Close Connected tools" }).click()
+  await expect(screen).toHaveCount(0)
 }
 
-export async function closeDialog(dialog: Locator) {
-  await dialog.locator('[data-slot="dialog-close-button"]').first().click()
-  await expect(dialog).toBeHidden()
+/** A field of the MCP dialog's forms: by its example in the old design, by its label in the new one. */
+export function mcpField(dialog: Locator, form: "local" | "remote", field: "Name" | "Command" | "URL" | "Token") {
+  const example = {
+    Name: form === "local" ? "Name, e.g. filesystem" : "Name, e.g. github",
+    Command: /^Command, e\.g\./,
+    URL: "https://your-mcp-server.example/mcp",
+    Token: "Bearer token environment variable, optional",
+  }[field]
+  return dialog.getByPlaceholder(example).or(
+    dialog
+      .getByRole("form", { name: form === "local" ? "Local MCP command" : "Remote MCP URL" })
+      .getByRole("textbox", { name: field === "Token" ? /^Bearer token/ : field, exact: field !== "Token" }),
+  )
 }
 
 /** Opens the "Connect an MCP server" panel of the MCP dialog when it is closed. */
 export async function openConnectPanel(dialog: Locator) {
   const toggle = dialog.getByRole("button", { name: "Connect an MCP server" })
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
-  await expect(dialog.getByPlaceholder("Name, e.g. filesystem")).toBeVisible()
+  await expect(mcpField(dialog, "local", "Name")).toBeVisible()
 }
 
 /** Adds a local server from the MCP dialog's form, as a user types it. */
 export async function addLocal(dialog: Locator, name: string, command: string) {
   await openConnectPanel(dialog)
-  await dialog.getByPlaceholder("Name, e.g. filesystem").fill(name)
-  await dialog.getByPlaceholder(/^Command, e\.g\./).fill(command)
+  await mcpField(dialog, "local", "Name").fill(name)
+  await mcpField(dialog, "local", "Command").fill(command)
   await dialog.getByRole("button", { name: "Add local server" }).click()
 }
 
 /** Adds a remote server from the MCP dialog's form. */
 export async function addRemote(dialog: Locator, name: string, url: string, variable = "") {
   await openConnectPanel(dialog)
-  await dialog.getByPlaceholder("Name, e.g. github").fill(name)
-  await dialog.getByPlaceholder("https://your-mcp-server.example/mcp").fill(url)
-  await dialog.getByPlaceholder("Bearer token environment variable, optional").fill(variable)
+  await mcpField(dialog, "remote", "Name").fill(name)
+  await mcpField(dialog, "remote", "URL").fill(url)
+  await mcpField(dialog, "remote", "Token").fill(variable)
   await dialog.getByRole("button", { name: "Add remote server" }).click()
 }
 
 /** A configured server's row in the MCP dialog. */
 export function mcpRow(dialog: Locator, name: string) {
-  return dialog.locator(`[data-slot="list-item"][data-key="${name}"]`)
+  return dialog.locator(`[data-slot="list-item"][data-key="${name}"], [data-server="${name}"]`)
+}
+
+/** Removes a server with its row's button, which asks once more. */
+export async function removeRow(row: Locator) {
+  await row.getByRole("button", { name: /^Remove(?! server)/ }).click()
+  await row.getByRole("button", { name: "Remove server?", exact: true }).click()
+}
+
+/**
+ * Starts the sign-in of a server that waits for one: its row's switch, or, in the new design, where such a server is on
+ * and its switch stops it, Authorize on its row of Connected tools behind the dialog. Returns the row to watch.
+ */
+export async function signIn(dialog: Locator, name: string) {
+  const page = dialog.page()
+  if (!(await signature(page))) {
+    await flip(mcpRow(dialog, name))
+    return mcpRow(dialog, name)
+  }
+  await dialog.getByRole("button", { name: "Close MCPs", exact: true }).click()
+  await expect(dialog).toBeHidden()
+  const row = page.locator(`[data-vxs-connections="screen"] [data-tool="mcp:${name}"]`)
+  await row.getByRole("button", { name: `Authorize ${name}`, exact: true }).click()
+  return row
 }
 
 /** Flips a row's or card's switch as a user clicks it. */
 export async function flip(container: Locator) {
-  await container.locator('[data-component="switch"] [data-slot="switch-control"]').click()
+  await container
+    .locator('[data-component="switch"] [data-slot="switch-control"], [data-component="vxs-switch"] [data-slot="control"]')
+    .click()
 }
 
 /** The toast with this title, the newest when several show. */

@@ -26,6 +26,8 @@ export type PanelDefinition = {
   order: number
   /** How wide the side panel opens when this is the first pane in it (px, the board's). Default PANEL_WIDTH. */
   width?: number
+  /** How much of a narrow window the chat keeps beside it when it opens (px, the board's). Default 360. */
+  chat?: number
   badge?(ctx: PanelContext): PanelBadge | undefined
   /** Runs once while the session's side panel is mounted, the pane open or not: keeps what `badge` reads. */
   hold?(ctx: PanelContext): void

@@ -10,17 +10,22 @@ import { SessionTable } from "./sql"
 type Node = PermissionMode.Node & { readonly parentID?: string | null }
 
 /**
- * The mode a conversation runs in: its own mark, or that of the nearest session above it, so a helper follows the
- * conversation that started it at every question. A session that is gone ends the walk. A lineage that loops, or is
- * deeper than any real one, is Manual: it is never taken for a conversation without a mode.
+ * The mode a session runs in, as PermissionMode.of has it: the highest mark of itself and the sessions above it, so a
+ * helper follows the conversation it works for at every question. A session that is gone ends the walk. A lineage that
+ * loops, or is deeper than any real one, is Manual: it is never taken for a conversation without a mode.
  */
 export const effective = <E>(lookup: (id: string) => Effect.Effect<Node | undefined, E>, sessionID: string) => {
-  const walk = (id: string, seen: readonly string[]): Effect.Effect<PermissionMode.Mark | undefined, E> => {
+  const walk = (
+    id: string,
+    seen: readonly string[],
+    below?: PermissionMode.Mark,
+  ): Effect.Effect<PermissionMode.Mark | undefined, E> => {
     if (seen.includes(id) || seen.length >= 64) return Effect.succeed(PermissionMode.LOCKED)
     return lookup(id).pipe(
       Effect.flatMap((node) => {
-        if (!node?.parentID || PermissionMode.decides(node)) return Effect.succeed(PermissionMode.read(node))
-        return walk(node.parentID, [...seen, id])
+        const mark = PermissionMode.read(node) ?? below
+        if (!node?.parentID || PermissionMode.separate(node)) return Effect.succeed(mark)
+        return walk(node.parentID, [...seen, id], mark)
       }),
     )
   }
@@ -52,9 +57,10 @@ export const Setting = Context.Reference<boolean>("@vector/SessionMode/Setting",
  * the engine or from a snapshot read earlier, so the stored mark stands and none is brought in. A replay brings the
  * conversation's own history, so it may change the mark, but it never takes Manual from the window that set it. One a
  * client of this server sent (`strictOwner`) never loosens Manual at all: anyone who can read the conversation could
- * have written it. What a session hangs under, and whether it is one of Vector's own runs, is settled when it is made,
- * so no update takes a helper away from the conversation whose mode it follows. Must run inside the event's write
- * transaction, before it is projected or anybody hears of it.
+ * have written it. Manual with nobody's key (PermissionMode.STARTED) is no window's, so no replay changes it: only a
+ * window does, through the engine's Manual.set. What a session hangs under, and whether it is one of Vector's own runs,
+ * is settled when it is made, so no update takes a helper away from the conversation whose mode it follows. Must run
+ * inside the event's write transaction, before it is projected or anybody hears of it.
  */
 export const normalize = Effect.fn("SessionMode.normalize")(function* (
   db: Database.Interface["db"],

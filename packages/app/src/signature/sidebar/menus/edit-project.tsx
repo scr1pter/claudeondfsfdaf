@@ -89,7 +89,7 @@ export function EditRepositoryDialog(props: {
             <input
               id="vxs-edit-repository-name"
               type="text"
-              autofocus
+              data-vxs-focus
               placeholder={folder()}
               value={name()}
               onInput={(event) => setName(event.currentTarget.value)}

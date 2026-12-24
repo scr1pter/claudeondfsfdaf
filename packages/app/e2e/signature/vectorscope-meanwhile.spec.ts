@@ -155,14 +155,14 @@ test("a rule that is still being saved is taken out again by Undo after another 
   await expect.poll(() => focused(page)).toMatch(/^Run 2 of 2/)
   await expect(gone).toContainText("Saving to .vector/RULES.md…")
   await release(page)
-  await expect(gone).toContainText("Won't be flagged again · saved to .vector/RULES.md")
+  await expect(gone).toContainText("Don't flag this again · saved to .vector/RULES.md")
   await gone.getByRole("button", { name: "Undo" }).click()
   await expect.poll(() => calls(page, "rules.remove")).toEqual(["rule-1"])
 
   // After a restart nothing here can take the rule out of the file, so the line says where it is.
   await answer(page, "repoRules.save", {})
   await dismiss(page, tone(page), "Don't flag this again")
-  await expect(gone).toContainText("Won't be flagged again")
+  await expect(gone).toContainText("Don't flag this again · saved")
   await reopen(page)
   await expect(gone).toContainText("To see it again, take its rule out of that file.")
   await expect(gone.getByRole("button", { name: "Undo" })).toHaveCount(0)

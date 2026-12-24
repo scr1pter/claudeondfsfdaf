@@ -81,7 +81,6 @@ function fakeEnv(overrides: Partial<DrainEnv> = {}): DrainEnv {
     gate: () => ({ busy: false, blocked: false, child: false, lastRun: { ended: "ok" } }),
     known: () => true,
     check: async () => true,
-    allowed: async () => true,
     send: async () => true,
     delivered: async () => false,
     notFound: (error, sessionID) => isLocalSessionNotFoundError(error, sessionID),
@@ -126,7 +125,9 @@ function engine(
   const shells: { command: string; messageID?: string }[] = []
   const received = new Set<string>()
   const known = options.commands ?? []
-  const state = { hang: false }
+  // `mode`: what the engine answers when it is told the conversation's mode; `asked`: in which order it was told that
+  // and what zero data retention allows.
+  const state = { hang: false, mode: true, told: 0, asked: [] as string[] }
   const take = async (messageID: string | undefined) => {
     if (messageID) received.add(messageID)
     if (state.hang) await new Promise(() => {})
@@ -194,6 +195,16 @@ function engine(
       serverSync: serverSync as unknown as SendInput["serverSync"],
       item,
       messageID,
+      t: (key) => key,
+      settle: async () => {
+        state.told++
+        state.asked.push("mode")
+        return state.mode
+      },
+      allowed: async () => {
+        state.asked.push("zero data retention")
+        return true
+      },
     })
   return { client, prompts, commands, shells, received, known, state, statuses, writes, send, sendQueued }
 }
@@ -459,8 +470,10 @@ describe("follow-up drainer", () => {
       store,
       showing: new Set([SESSION]),
       env: fakeEnv({
-        allowed: () => new Promise((resolve) => asked.push(resolve)),
-        send: (entry, id) => fake.send(entry, id),
+        send: async (entry, id, running) =>
+          (await new Promise<boolean>((resolve) => asked.push(resolve))) &&
+          (await running()) &&
+          (await fake.send(entry, id)),
       }),
     })
     await add(store, queue.queuedItem(draft("ship it"), "item_1"))
@@ -565,6 +578,38 @@ describe("follow-up drainer", () => {
     fake.statuses[SESSION] = "idle"
     expect(await drain.send(SESSION, "item_1")).toBe(false)
     expect(fake.writes).toEqual(["busy", "idle"])
+    drain.dispose()
+  })
+
+  test("a queued message goes out only once the engine has the mode the message box shows; until then it is kept", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const failures: unknown[] = []
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        send: (item, id) => fake.sendQueued(item, id),
+        failed: (_item, error) => failures.push(error),
+      }),
+    })
+    await add(store, queue.queuedItem(draft("run the migration"), "item_1"))
+    fake.state.mode = false
+    expect(await drain.attempt(SESSION)).toBe("failed")
+    expect(fake.state.told).toBe(1)
+    expect(fake.prompts).toEqual([])
+    expect(fake.writes).toEqual([])
+    expect(failures).toEqual([new Error("toast.permissions.mode.failed.title")])
+    expect((await store.read(SERVER, SESSION))?.failed).toBe("item_1")
+    // It waits for the person, and does not ask the engine again by itself.
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(fake.state.told).toBe(1)
+
+    fake.state.mode = true
+    expect(await drain.send(SESSION, "item_1")).toBe(true)
+    expect(fake.state.told).toBe(2)
+    expect(fake.state.asked).toEqual(["mode", "mode", "zero data retention"])
+    expect(fake.prompts).toHaveLength(1)
     drain.dispose()
   })
 
