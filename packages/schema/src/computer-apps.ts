@@ -147,9 +147,9 @@ export const ELECTRON_HELPER_SUFFIXES = Object.freeze([
   "helper.EH",
   "helper.NP",
 ] as const)
-/** Vector's Windows executables (electron-builder `EXECUTABLE_NAMES`) and the Hands helper. */
+/** Vector's Windows executables (electron-builder `WINDOWS_EXECUTABLE_NAMES`) and the Hands helper. */
 export const VECTOR_WINDOWS_BINARIES = Object.freeze([
-  "vector-desktop.exe",
+  "Vector.exe",
   "vector-desktop-beta.exe",
   "vector-desktop-dev.exe",
   "vector-computer.exe",
