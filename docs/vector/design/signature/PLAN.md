@@ -62,7 +62,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 | **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
 | **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
-| **U59** | Import sign-ins from Chrome into Vector's browser, on a Mac ([details](build/features/import-signins.md)) | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
+| **U59** | Import sign-ins from Chrome into Vector's browser, on a Mac ([details](build/features/import-signins.md)). Built; **merge only after the two must-fix points in the [security review](build/status/u59-review.md)** | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
 
 `main` is in (M2A, merged Dec 23, [notes](build/status/m2a.md)). The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
