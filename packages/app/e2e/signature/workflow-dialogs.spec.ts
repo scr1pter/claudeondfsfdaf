@@ -2,6 +2,7 @@
 // starts a workflow or a race: the mock server answers every workflow route, and `workflowRequests` holds what the app
 // asked it. Run: bunx playwright test e2e/signature/workflow-dialogs.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { RACE_MODELS } from "../tools/signature-scenarios/workflows"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
@@ -32,9 +33,21 @@ const composer = (page: Page) => page.locator('[data-component="prompt-input"]')
 const workflow = (page: Page) => page.locator('[data-vxs-session-dialog="workflow"]')
 const race = (page: Page) => page.locator('[data-vxs-session-dialog="race"]')
 const submit = (page: Page) => workflow(page).locator('button[type="submit"]')
+/** The app's model picker, inside the race. */
+const models = (page: Page) => race(page).getByRole("dialog", { name: "Choose model", exact: true })
+const search = (page: Page) => models(page).getByRole("textbox", { name: "Search models" })
+/** The row Enter would take. */
+const active = (page: Page) => models(page).locator("[data-option-key][data-active]")
 const lane = (page: Page, name: string) => race(page).getByRole("button", { name: new RegExp(`^${name}: `) })
 
+/**
+ * For 300 ms after a dialog in which Enter was pressed is gone, the window takes no Enter (answerOnce in
+ * session-dialogs/frame.tsx). A timer of the page that starts later ends later, however slow the machine is.
+ */
+const afterDialog = (page: Page) => page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 350)))
+
 async function slash(page: Page, text: string) {
+  await afterDialog(page)
   await composer(page).click()
   await composer(page).fill(text)
   await page.keyboard.press("Enter")
@@ -48,17 +61,17 @@ async function openRace(page: Page) {
 }
 
 /** Opens a lane's model list and highlights a model in it. */
-async function search(page: Page, name: string, model: string) {
+async function find(page: Page, name: string, model: string) {
   await lane(page, name).click()
   // The list takes the focus a moment after it opens; what is typed before that is lost.
-  await expect(race(page).getByPlaceholder("Search models")).toBeFocused()
+  await expect(search(page)).toBeFocused()
   await page.keyboard.type(model)
-  await expect(race(page).locator("[data-option-key][data-active]")).toContainText(model)
+  await expect(active(page)).toContainText(model)
 }
 
 /** Picks a model from the keyboard: Enter takes the first match. */
 async function choose(page: Page, name: string, model: string) {
-  await search(page, name, model)
+  await find(page, name, model)
   await page.keyboard.press("Enter")
   await expect(lane(page, name)).toHaveAccessibleName(`${name}: ${model}`)
   await expect(lane(page, name)).toBeFocused()
@@ -440,13 +453,19 @@ test("race: models come from the picker, and only a previewed race can run", asy
   expect(requests[2]!.body).toEqual({ spec: (requests[1]!.body as { spec: string }).spec, quiet: false })
 })
 
-test("race: Escape closes the model list first and the dialog second", async ({ page }) => {
+test("race: the arrow keys move in the model list; Escape closes it first and the dialog second", async ({ page }) => {
   await open(page)
   await openRace(page)
   await lane(page, "Second lane").click()
-  await expect(race(page).getByPlaceholder("Search models")).toBeFocused()
+  await expect(search(page)).toBeFocused()
+  const key = () => active(page).getAttribute("data-option-key")
+  const first = await key()
+  await page.keyboard.press("ArrowDown")
+  expect(await key()).not.toBe(first)
+  await page.keyboard.press("ArrowUp")
+  expect(await key()).toBe(first)
   await page.keyboard.press("Escape")
-  await expect(race(page).getByPlaceholder("Search models")).toHaveCount(0)
+  await expect(models(page)).toHaveCount(0)
   await expect(race(page)).toBeVisible()
   await expect(lane(page, "Second lane")).toBeFocused()
   await page.keyboard.press("Escape")
@@ -486,20 +505,19 @@ test("race: Enter twice and a double click start one race", async ({ page }) => 
  */
 async function holdList(page: Page) {
   await page.addStyleTag({
-    content: `@keyframes held { to { opacity: 0.99 } }
-      .vector-model-popover[data-closed] { animation: held 1s paused !important }
-      :has(> .vector-model-popover[data-closed]),
-      .vector-model-popover[data-closed],
-      .vector-model-popover[data-closed] * { pointer-events: none !important }`,
+    content: `[data-vxs-picker][data-closed] { animation-play-state: paused !important }
+      :has(> [data-vxs-picker][data-closed]),
+      [data-vxs-picker][data-closed],
+      [data-vxs-picker][data-closed] * { pointer-events: none !important }`,
   })
-  const list = page.locator(".vector-model-popover[data-closed]")
+  const list = page.locator("[data-vxs-picker][data-closed]")
   return {
     list,
     letGo: () => list.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish())),
   }
 }
 
-test("race: nothing starts or is checked between choosing a model and seeing it chosen", async ({ page }) => {
+test("race: a press between choosing a model and seeing it chosen never uses the model before", async ({ page }) => {
   const requests = await open(page)
   await openRace(page)
   await fillRace(page)
@@ -512,66 +530,114 @@ test("race: nothing starts or is checked between choosing a model and seeing it 
     [run, "Claude Haiku 5.5", "Claude Sonnet 5.5"],
     [preview, "Claude Sonnet 5.5", "Claude Haiku 5.5"],
   ] as const) {
-    await search(page, "First lane", model)
+    await find(page, "First lane", model)
     await page.keyboard.press("Enter")
     await expect(held.list).toBeAttached()
     // The pick is made, and the lane does not know it yet.
     await expect(lane(page, "First lane")).toHaveAccessibleName(`First lane: ${before}`)
     const box = (await button.boundingBox())!
-    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-    // The press must not land on the held list, or this proves nothing.
-    expect(await held.list.evaluate((list, at) => list.contains(document.elementFromPoint(at.x, at.y)), middle)).toBe(
-      false,
-    )
-    await page.mouse.click(middle.x, middle.y)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await settle(page)
     expect(actions(requests)).toEqual(["validate"])
     await held.letGo()
     await expect(lane(page, "First lane")).toHaveAccessibleName(`First lane: ${model}`)
+    if (button === preview) continue
+    // What Run would have started is no longer what the lanes show, so nothing starts.
     await expect(run).toBeDisabled()
-    await expect(preview).toBeEnabled()
+    await settle(page)
+    expect(actions(requests)).toEqual(["validate"])
   }
-  await preview.click()
+  // Preview waited for the pick, and asked about the model the lane shows.
   await expect(run).toBeEnabled()
+  expect(actions(requests)).toEqual(["validate", "validate"])
   expect(JSON.stringify(requests.at(-1)!.body)).toContain("vector-plan/claude-sonnet-5-5")
+  expect(JSON.stringify(requests.at(-1)!.body)).not.toContain("claude-haiku-5-5")
 })
 
 test("race: with a model list open, one click on Preview or Run is enough", async ({ page }) => {
   const requests = await open(page)
   await openRace(page)
   await fillRace(page)
-  const list = race(page).getByPlaceholder("Search models")
   for (const [name, asked] of [
     ["Preview race", ["validate"]],
     ["Run race", ["validate", "start"]],
   ] as const) {
     await lane(page, "Judge from a third lab").click()
-    await expect(list).toBeFocused()
+    await expect(search(page)).toBeFocused()
     await race(page).getByRole("button", { name }).click()
-    await expect(list).toHaveCount(0)
+    await expect(models(page)).toHaveCount(0)
     await expect.poll(() => actions(requests)).toEqual(asked)
   }
   await expect(race(page)).toHaveCount(0)
 })
 
-test("race: what was typed and chosen is there again after another dialog took its place", async ({ page }) => {
+test("race: what was typed and chosen is there again after another dialog and after closing it", async ({ page }) => {
   await open(page)
   await openRace(page)
   await race(page).getByLabel("Request").fill("A long request typed by hand.")
   await choose(page, "First lane", RACE_MODELS[0]!.name)
   await lane(page, "Second lane").click()
-  await expect(race(page).getByPlaceholder("Search models")).toBeFocused()
+  await expect(search(page)).toBeFocused()
   await page.keyboard.type("no such model")
-  await expect(race(page).locator("[data-option-key][data-active]")).toHaveText("Connect provider")
+  await expect(active(page)).toHaveText("Connect a provider…")
   await page.keyboard.press("Enter")
-  await expect(race(page)).toHaveCount(0)
-  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Connect provider" })).toBeVisible()
   await page.keyboard.press("Escape")
-  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page.getByRole("heading", { name: "Connect provider" })).toHaveCount(0)
+  const same = async () => {
+    await expect(race(page).getByLabel("Request")).toHaveValue("A long request typed by hand.")
+    await expect(lane(page, "First lane")).toHaveAccessibleName("First lane: Claude Sonnet 5.5")
+    await expect(lane(page, "Second lane")).toHaveAccessibleName("Second lane: Choose a model")
+  }
+  await same()
+  await expect(lane(page, "Second lane")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(race(page)).toHaveCount(0)
   await page.getByRole("button", { name: "Race models" }).click()
+  await same()
+})
+
+test("race: a model the plan does not include opens the plans and changes nothing", async ({ page }) => {
+  await open(page, { locked: true })
+  await openRace(page)
+  await race(page).getByLabel("Request").fill("A long request typed by hand.")
+  // A web build has no billing window: the plans are a page of the site, answered here so no real host is asked. With an
+  // icon of its own, or the browser asks the site for one.
+  await page
+    .context()
+    .route(ModelPlanStatus.MANAGE_URL, (route) =>
+      route.fulfill({ contentType: "text/html", body: '<link rel="icon" href="data:,">Plans' }),
+    )
+  await find(page, "Judge from a third lab", RACE_MODELS[2]!.name)
+  const popup = page.waitForEvent("popup")
+  await page.keyboard.press("Enter")
+  const plans = await popup
+  await plans.waitForURL(ModelPlanStatus.MANAGE_URL)
+  await plans.close()
+  await expect(models(page)).toHaveCount(0)
   await expect(race(page).getByLabel("Request")).toHaveValue("A long request typed by hand.")
-  await expect(lane(page, "First lane")).toHaveAccessibleName("First lane: Claude Sonnet 5.5")
-  await expect(lane(page, "Second lane")).toHaveAccessibleName("Second lane: Choose a model")
+  await expect(lane(page, "Judge from a third lab")).toHaveAccessibleName("Judge from a third lab: Choose a model")
+  await expect(lane(page, "Judge from a third lab")).toBeFocused()
+})
+
+test("race: zero data retention keeps its models out, and an agreement opens over the race", async ({ page }) => {
+  await open(page, { zdr: true })
+  await openRace(page)
+  await race(page).getByLabel("Request").fill("A long request typed by hand.")
+  await lane(page, "First lane").click()
+  await models(page).getByRole("button", { name: "Not zero data retention (2)" }).click()
+  const kept = models(page).locator('[data-slot="row"][data-off]')
+  await expect(kept).toHaveCount(2)
+  await kept.nth(0).click({ force: true })
+  await expect(models(page)).toBeVisible()
+  await kept.nth(1).click()
+  const agreement = page.getByRole("dialog", { name: "Add your agreement with Anthropic" })
+  await expect(agreement).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(agreement).toHaveCount(0)
+  await expect(race(page).getByLabel("Request")).toHaveValue("A long request typed by hand.")
+  await expect(lane(page, "First lane")).toHaveAccessibleName("First lane: Choose a model")
+  await expect(lane(page, "First lane")).toBeFocused()
 })
 
 test("race: a model hidden in Manage models can still be chosen", async ({ page }) => {
@@ -676,6 +742,8 @@ test("the close buttons, Back and Show tasks work from the mouse and the keyboar
   await expect(submit(page)).toHaveText("Run")
   await expect(submit(page)).toBeFocused()
   await page.keyboard.press("Enter")
+  await expect(workflow(page)).toHaveCount(0)
+  await afterDialog(page)
   await page.getByRole("button", { name: "Show tasks" }).press("Enter")
   await expect(page.locator("[data-vector-bg-tasks-launch]")).toHaveAttribute("aria-expanded", "true")
 
@@ -713,8 +781,8 @@ test("a narrow window holds the list, the form, the race and the notice", async 
   await page.setViewportSize(NARROW)
   await inside('[data-vxs-session-dialog="race"]')
   await lane(page, "Judge from a third lab").click()
-  await expect(race(page).getByPlaceholder("Search models")).toBeFocused()
-  await inside(".vector-model-popover")
+  await expect(search(page)).toBeFocused()
+  await inside("[data-vxs-picker]")
   await page.keyboard.press("Escape")
   await expect(lane(page, "Judge from a third lab")).toBeFocused()
   await page.keyboard.press("Escape")

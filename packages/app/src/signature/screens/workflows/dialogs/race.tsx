@@ -1,6 +1,5 @@
 // Race models (Workflows board, surface=race): one request, two lanes and a judge from three labs. Checking and starting
 // are today's (features/race/create-race.ts); the models come from the app's own picker.
-import { makeEventListener } from "@solid-primitives/event-listener"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
@@ -36,8 +35,6 @@ export function RaceDialog(props: RaceProps) {
   const id = createUniqueId()
   const [missing, setMissing] = createSignal(false)
   const [host, setHost] = createSignal<HTMLElement>()
-  // Model lists on their way out. One that closes on a pick tells it only once it is gone.
-  const [leaving, setLeaving] = createSignal(0)
   let request: HTMLTextAreaElement | undefined
   const working = () => race.state.checking || race.state.starting
 
@@ -50,11 +47,23 @@ export function RaceDialog(props: RaceProps) {
     const { prompt, first, second, judge } = race.state
     raceDraft.edit(props.sessionID, { prompt, first, second, judge })
   }
+  /**
+   * A model list tells its pick once it has faded out and left the page: a timer hands the focus back, a frame later
+   * the pick follows. A press that closed the list, or came before the pick, waits for it, so what is checked or
+   * started is what the lanes show.
+   */
+  const afterList = (next: () => void) => {
+    if (host()?.querySelector("[data-vxs-picker][data-closed]"))
+      return void requestAnimationFrame(() => afterList(next))
+    setTimeout(() => requestAnimationFrame(() => panel.isOpen() && !working() && next()))
+  }
   const check = () => {
     setMissing(!race.state.first || !race.state.second || !race.state.judge)
     if (!missing()) void race.preview()
   }
   const start = async () => {
+    // A pick has just changed what was checked.
+    if (!race.state.plan) return
     const giveBack = raceDraft.take(props.sessionID)
     const failure = await race.start()
     if (!failure) return
@@ -65,31 +74,6 @@ export function RaceDialog(props: RaceProps) {
       title: language.t("vxs.workflows.race.missed"),
       description: failure.kind === "busy" ? language.t("vxs.workflows.missed.busy") : failure.message,
     })
-  }
-
-  // The last press was beside an open list. It closes the list and no pick follows, so it may land on Preview or Run.
-  let beside = false
-  for (const name of ["pointerdown", "click", "keydown"] as const)
-    makeEventListener(
-      window,
-      name,
-      (event) => {
-        beside = name !== "keydown" && event.target instanceof Node && !host()?.contains(event.target)
-      },
-      { capture: true },
-    )
-
-  /** The list's own order: it is off the page, two frames pass, then it tells the pick. This waits one more. */
-  const left = () => {
-    if (beside) return
-    setLeaving((count) => count + 1)
-    const wait = (frames: number) =>
-      requestAnimationFrame(() => {
-        if (host()?.querySelector(".vector-model-popover")?.isConnected) return wait(3)
-        if (frames > 0) return wait(frames - 1)
-        setLeaving((count) => count - 1)
-      })
-    wait(3)
   }
 
   const line = (stage: PlanStage, index: number) => {
@@ -142,7 +126,6 @@ export function RaceDialog(props: RaceProps) {
               disabled={working()}
               host={host()}
               pick={(ref) => edit(lane.key, ref)}
-              left={left}
             />
           )}
         </For>
@@ -157,25 +140,20 @@ export function RaceDialog(props: RaceProps) {
         <Warnings lines={race.state.warnings} />
       </VxsDialogBody>
       <VxsDialogFooter>
-        <VxsButton disabled={working() || leaving() > 0 || !race.state.prompt.trim()} onClick={check}>
+        <VxsButton disabled={working() || !race.state.prompt.trim()} onClick={() => afterList(check)}>
           {language.t(race.state.checking ? "vxs.workflows.checking" : "vxs.workflows.race.preview")}
         </VxsButton>
         <span
           data-part="run"
           title={language.t(race.state.plan ? "vxs.workflows.race.run.title" : "vxs.workflows.race.run.first")}
         >
-          <VxsButton
-            kind="primary"
-            disabled={working() || leaving() > 0 || !race.state.plan}
-            onClick={() => void start()}
-          >
+          <VxsButton kind="primary" disabled={working() || !race.state.plan} onClick={() => afterList(start)}>
             {language.t(race.state.starting ? "vxs.workflows.starting" : "vxs.workflows.race.run")}
           </VxsButton>
         </span>
       </VxsDialogFooter>
-      {/* The model list opens in here: inside the dialog's focus, over its edges, and with Escape for itself (the
-          dialog stack hears the key first and would close it all). */}
-      <div ref={setHost} data-part="picker" data-dialog-keys="capture" />
+      {/* The model list opens in here: inside the dialog's focus and over its edges. */}
+      <div ref={setHost} data-part="picker" />
     </SessionDialog>
   )
 }
@@ -186,8 +164,6 @@ function Lane(props: {
   disabled: boolean
   host: HTMLElement | undefined
   pick: (ref: string) => void
-  /** The list starts to close. */
-  left: () => void
 }) {
   const language = useLanguage()
   const models = useModels()
@@ -218,8 +194,8 @@ function Lane(props: {
           "data-component": "vxs-dialog-select",
           "data-empty": props.value ? undefined : "",
         }}
-        onOpenChange={(open) => !open && props.left()}
-        onClose={() => document.getElementById(id)?.focus()}
+        // At once: a list that goes with the focus in it leaves it to the dialog.
+        onOpenChange={(open) => !open && document.getElementById(id)?.focus()}
       >
         <VxsIcon name="generic-provider" size={14} />
         <span>{shown()}</span>
