@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import { redactLogText, withoutCutEnd } from "@vectordevai/core/review/redact"
+import { redactLogText, redactLogWhole, withoutCutEnd, withoutTerminalCodes } from "@vectordevai/core/review/redact"
 
 // One alternation feeds both the object-key check and the inline `key: value`
 // match. They used to be written out twice and had already drifted: an object
@@ -10,11 +10,9 @@ const SECRET_KEY = new RegExp(`(?:${SECRET_KEY_SOURCE})`, "i")
 // The optional quote before the separator is what makes JSON work: `"token":"x"`
 // puts a closing quote between the key and the colon, which defeated the older
 // pattern — and JSON is the shape every provider API and `--json` CLI emits.
-const SECRET_ASSIGNMENT = new RegExp(
-  `((?:${SECRET_KEY_SOURCE})["']?\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;}]+)`,
-  "gi",
-)
-const SENSITIVE_QUERY_KEY = /^(access_token|api[-_]?key|auth|authorization|code|key|password|refresh_token|secret|signature|sig|token)$/i
+const SECRET_ASSIGNMENT = new RegExp(`((?:${SECRET_KEY_SOURCE})["']?\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;}]+)`, "gi")
+const SENSITIVE_QUERY_KEY =
+  /^(access_token|api[-_]?key|auth|authorization|code|key|password|refresh_token|secret|signature|sig|token)$/i
 
 export function redactText(input: string) {
   return input
@@ -36,6 +34,16 @@ export function redactText(input: string) {
 
 /** Text of a page's console, requests and addresses, for a person to read and send on: by the server log's own rules. */
 export const redactPageLog = (input: string) => redactLogText(input).replaceAll(homedir(), "~")
+
+/**
+ * What was picked on a page, by the same rules, and cut to `most`. Twice as much is read, so that a secret at the end is
+ * masked whole, and no half of one is kept where the text itself was cut.
+ */
+export function redactPicked(input: string, most: number) {
+  const read = Math.max(4_000, most * 2)
+  const masked = redactLogWhole(withoutTerminalCodes(input.slice(0, read))).replaceAll(homedir(), "~")
+  return (input.length > read ? withoutCutEnd(masked) : masked).slice(0, most)
+}
 
 /** The most of one page text that the agent's reports are made of. */
 export const PAGE_TEXT_RAW = 10_000

@@ -2,6 +2,7 @@
 // file, as a failed terminal command is, so what the agent gets can be read before it is sent. A page or a server wrote
 // most of it, so it stands in a fence with a line of Vector's own above it. The user's note stands under the fence.
 import { BrainScan } from "@vectordevai/core/brain/scan"
+import { redactLogText } from "@vectordevai/core/review/redact"
 import type { ImageAttachmentPart, Prompt } from "@/context/prompt"
 import { uuid } from "@/utils/uuid"
 import type { Rect } from "./devices"
@@ -66,8 +67,9 @@ const textPart = (filename: string, text: string): ImageAttachmentPart => ({
   ...encode(text),
 })
 
-/** An address without what a sign-in puts after its path. */
-const pageAddress = (url: string) => (URL.canParse(url) ? `${new URL(url).origin}${new URL(url).pathname}` : "")
+/** An address without what a sign-in puts after its path, and masked as the logs are: a path can hold a secret too. */
+const pageAddress = (url: string) =>
+  URL.canParse(url) ? redactLogText(`${new URL(url).origin}${new URL(url).pathname}`) : ""
 
 /** A row of the drawer, for the chat. */
 export function logPart(row: LogRow, page: string) {

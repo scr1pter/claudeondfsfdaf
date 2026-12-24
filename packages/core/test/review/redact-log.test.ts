@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { LOG_TEXT_MAX, redactLogText } from "../../src/review/redact"
+import { LOG_TEXT_MAX, LOG_TEXT_RAW, redactLogText, redactLogWhole } from "../../src/review/redact"
 
 describe("text of a page's or a server's log", () => {
   test.each([
@@ -73,6 +73,30 @@ describe("text of a page's or a server's log", () => {
     ["form[0][api-key]: s3cret"],
     ["https://a.test/?user[password]=s3cret&b=1"],
     ["https://a.test/?user%5Bpassword%5D=s3cret&b=1"],
+    ["registration_form[plainPassword][first]=s3cret"],
+    ["user[password][]=s3cret"],
+    ["user[credentials][pin]=s3cret"],
+    ["registration_form%5BplainPassword%5D%5Bfirst%5D=s3cret"],
+    ["user%5Bpassword%5D%5B%5D=s3cret"],
+    ["user%5Bcredentials%5D%5Bpin%5D=s3cret"],
+    // With a number right after the word.
+    ['{"password1":"s3cret"}'],
+    ["DB_PASSWORD2=s3cret"],
+    ["API_KEY2=s3cret"],
+    ["SECRET1=s3cret"],
+    ["TOKEN2=s3cret"],
+    ["apiKey1: s3cret"],
+    ["pwd2: s3cret"],
+    // What an object is stands before it.
+    ["session: Session { id: 's3cret' }"],
+    ["cookies: [Object: null prototype] { a: 's3cret' }"],
+    // Signs written as escapes, elements and the parts of a form.
+    ["{\\u0022password\\u0022:\\u0022s3cret\\u0022}"],
+    ["?a=1\\u0026pass=s3cret"],
+    ["{&quot;password&quot;:&quot;s3cret&quot;}"],
+    ["<wsse:Password Type='text'>s3cret</wsse:Password>"],
+    ["&lt;password&gt;s3cret&lt;/password&gt;"],
+    ['Content-Disposition: form-data; name="user[password]"\r\n\r\ns3cret\r\n--x'],
     // In quotes, or after "is:".
     ['token "s3cret"'],
     ['password "s3cret"'],
@@ -144,6 +168,9 @@ describe("text of a page's or a server's log", () => {
     ["tokens: { prompt: 12, completion: 30 }, total_tokens=42"],
     ["SyntaxError: Unexpected token: { in JSON at position 3"],
     ["AuthError: Token expired"],
+    ["a \\u0022plain\\u0022 &amp; short &lt;b&gt;text&lt;/b&gt;, <b>text</b>"],
+    ['form-data; name="title"\r\n\r\nHello'],
+    ["prices[key][0]=3, Session { id: 3 }"],
     ["TokenException: none given, auth_error=expired"],
     ["Cookies:\nGET / 200"],
     ["Password:\n12:00:01 GET / 200"],
@@ -184,6 +211,14 @@ describe("text of a page's or a server's log", () => {
     expect(half).toStartWith("token=[REDACTED]".slice(0, half.length - 1))
     expect(half).not.toContain("ghp_")
     expect(redactLogText(`token=${"x".repeat(100)} ghp_s3cret`, true)).not.toContain("ghp_")
+    // Without any mask before it too, where the colours alone reach the limit.
+    for (const left of [6, 9, 11, 60])
+      expect(
+        redactLogText(
+          `${"\u001b[31m".repeat(LOG_TEXT_RAW / 5 - 20)}${"\u001b[0m".repeat(20)}`.slice(0, LOG_TEXT_RAW - left) +
+            `ghp_${"s3cret".repeat(8)}`,
+        ),
+      ).not.toContain("gh")
     // Colours count for nothing, however many there are.
     const coloured = (text: string) => Array.from(text, (char) => `\u001b[38;2;120;130;140m${char}\u001b[39m`).join("")
     for (const before of [380, 400, 1_600, 1_640, 1_660])
@@ -225,10 +260,30 @@ describe("text of a page's or a server's log", () => {
       'token "',
       "token is: ",
       "password:\n",
+      "a[b][",
+      "a1",
+      "password1",
+      "\\\\u0022",
+      "\\u0022token\\u0022:",
+      "&quot;",
+      "&amp;pass=",
+      "<",
+      "<password>",
+      "<a ",
+      "<token a",
+      "form-data; ",
+      'form-data; name="',
+      'form-data; name="token"\n',
+      "cookies: Session ",
+      "token: [Object: ",
     ]
     const started = performance.now()
     ;[...parts, ...more, ...wide].forEach((part) => redactLogText(part.repeat(1_000_000 / part.length)))
     expect(performance.now() - started).toBeLessThan(1_000)
+    // As much as a picked element's HTML is read at once.
+    const whole = performance.now()
+    ;[...parts, ...more, ...wide].forEach((part) => redactLogWhole(part.repeat(12_002 / part.length)))
+    expect(performance.now() - whole).toBeLessThan(2_000)
     // Alone this took 50 ms, a hundred times its share of the above.
     const flags = performance.now()
     Array.from({ length: 10 }, () => redactLogText("-1.".repeat(1_333)))

@@ -96,7 +96,7 @@ const COOKIE_PAIR =
 const COOKIE_ROW = /\b((?:TRUE|FALSE)[ \t]+\/\S{0,200}[ \t]+(?:TRUE|FALSE)[ \t]+\d+[ \t]+\S{1,200}[ \t]+)\S[^\n]*/g
 
 // A name and its separator, at the start of the name alone, so a long run of letters is read once.
-const NAMED = /(?<![\w.-])([\w.-]+)((?:\[[\w.-]{0,40}\]){0,4}[\\"'`\]]*[ \t]*(?:=>|[:=]{1,3})\s*)/g
+const NAMED = /(?<![\w.-])([\w.-]+)((?:\[[\w.-]{0,40}\]){0,8}[\\"'`\]]*[ \t]*(?:=>|[:=]{1,3})\s*)/g
 // Words that make a name a secret's wherever they stand in it, whole or run together with another (`authtoken`), and
 // those that do so only at its end. `author`, `keyboard` and `passed` are other words.
 const PASSWORD_WORD = /^(?:pass|pw|passkeys?)$|(?:pass(?:word|wd|phrase|code)s?|pwd)$/
@@ -118,6 +118,28 @@ const UNEXPECTED = /\bunexpected[ \t]+$/i
 const FILE_END =
   /^\.(?:chunk\.|min\.|module\.)?(?:[cm]?[jt]sx?|s?css|html?|json|map|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|mp4|webm|wasm|txt|xml)\b/i
 const FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|s?css|html?|json|mdx?|py|rb|go|rs|java|kt|swift|php|cs)$/i
+
+// The value of an element, or of one part of a form, that has such a name.
+const ELEMENT = /(<(?:[\w-]{1,40}:)?([\w.-]{1,60})(?:\s[^<>]{0,200})?>)([^<>]+)(?=<\/)/g
+const FORM_PART = /(\bform-data;[^\n]{0,40}?\bname="([^"\n]{1,100})"[^\n]*\n(?:[\w-]+:[^\n]*\n){0,3}\r?\n)[^\n]+/g
+const FORM_LINE = /\bform-data;[^\n]{0,40}?\bname="([^"\n]{1,100})"[^\n]*$/
+/** `Session {`, `Set(2) {`, `[Object: null prototype] {`: what an object is, before it. */
+const CLASS_NAME = /^(?:\[[\w: ]{1,60}\]|[\w.$]{1,60}(?:\(\d{1,9}\))?)[ \t]{1,9}(?=[[{])/
+/** Signs that JSON or HTML writes as escapes. */
+const ESCAPED_SIGN = /\\+u00(2[267]|3[cde])|&(?:quot|amp|apos|lt|gt|#34|#38|#39|#x2[267]);/gi
+const ENTITIES: Record<string, string> = {
+  "&quot;": '"',
+  "&#34;": '"',
+  "&#x22;": '"',
+  "&amp;": "&",
+  "&#38;": "&",
+  "&#x26;": "&",
+  "&apos;": "'",
+  "&#39;": "'",
+  "&#x27;": "'",
+  "&lt;": "<",
+  "&gt;": ">",
+}
 
 // Values, read where a name's separator ends. An earlier mask may stand at the start of one with the rest behind it.
 const TRIPLE = /("""|''')[^]*?(?:\1|$)/y
@@ -142,17 +164,35 @@ const OPEN_QUOTE = /\\*["'`][^\n]+/y
 export function redactLogText(text: string, more = false) {
   const plain = withoutTerminalCodes(text.slice(0, LOG_TEXT_RAW))
   const cut = more || text.length > LOG_TEXT_RAW || plain.length > LOG_TEXT_READ
-  const read = maskText(maskEncoded(plain.slice(0, LOG_TEXT_READ)))
+  const read = redactLogWhole(plain.slice(0, LOG_TEXT_READ))
   const kept = cut ? withoutCutEnd(read) : read
   return cut || kept.length > LOG_TEXT_MAX ? `${kept.slice(0, LOG_TEXT_MAX - 1)}…` : kept
 }
 
 /**
+ * The same without cutting it, for a caller that bounds its text itself: a long one takes longer than its length says.
+ * A secret that stands between escaped signs (`\u0022token\u0022:…`, `&quot;token&quot;:…`) shows the text without them.
+ */
+export function redactLogWhole(text: string) {
+  const mask = (part: string) => maskText(maskEncoded(part))
+  const signs = text.replace(ESCAPED_SIGN, (sign, code: string | undefined) =>
+    code ? String.fromCharCode(parseInt(code, 16)) : ENTITIES[sign.toLowerCase()]!,
+  )
+  const read = mask(signs)
+  return signs !== text && read === signs ? mask(text) : read
+}
+
+/** Whether what has this name is a secret by the rules here. */
+export const namesSecret = (name: string) => !!kindOf(name)
+
+/**
  * Masked text whose raw text was cut, without its end, which may be half a secret that no pattern knows. A mask read
  * what stands before it to its end, so only what follows the last one goes.
  */
-export const withoutCutEnd = (read: string) =>
-  read.slice(0, Math.max(read.length - LOG_TEXT_DROPPED, read.lastIndexOf(MASK) + MASK.length, 0))
+export const withoutCutEnd = (read: string) => {
+  const last = read.lastIndexOf(MASK)
+  return read.slice(0, Math.max(read.length - LOG_TEXT_DROPPED, last < 0 ? 0 : last + MASK.length))
+}
 
 function maskText(text: string) {
   return maskRuns(
@@ -163,6 +203,8 @@ function maskText(text: string) {
         .replace(ADDRESS_PASSWORD, `$1${MASK}@`)
         .replace(SCHEME, `$1$2${MASK}`)
         .replace(COOKIE_ROW, `$1${MASK}`)
+        .replace(ELEMENT, (whole, start: string, name: string) => (kindOf(name) ? `${start}${MASK}` : whole))
+        .replace(FORM_PART, (whole, start: string, name: string) => (kindOfField(name) ? `${start}${MASK}` : whole))
         .replace(FLAG_USER, `$1$2${MASK}`)
         .replace(FLAG, (whole, dash: string, name: string, space: string) =>
           kindOf(name) ? `${dash}${name}${space}${MASK}` : whole,
@@ -223,6 +265,8 @@ const wordsOf = (name: string) =>
     .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
     .toLowerCase()
     .split(/[-_.]+/)
+    // `password1`, `API_KEY2`: which one of them it is.
+    .map((word) => word.replace(/(?<=[a-z])\d+$/, ""))
     .filter(Boolean)
 
 /** What kind of secret a name says it holds, if any. */
@@ -240,12 +284,15 @@ function kindOf(name: string): "cookie" | "password" | "secret" | undefined {
   return LAST_WORD.test(word) && !/^use[A-Z]/.test(name) ? "secret" : undefined
 }
 
-/** The same for a name with others in brackets, as forms send them: `user[password]`. */
-const kindOfAll = (match: RegExpExecArray) => {
-  const inner = innerName(match)
-  return kindOf(match[1]!) ?? (inner ? kindOf(inner) : undefined)
-}
-const innerName = (match: RegExpExecArray) => /([\w.-]+)\](?!\[)/.exec(match[2]!)?.[1]
+/** The same for a name with others in brackets, as forms send them: `user[password][first]`. */
+const kindOfAll = (match: RegExpExecArray) => namesOf(match).reduce(firstKind, undefined)
+const kindOfField = (name: string) => (name.match(/[\w.-]+/g) ?? []).reduce(firstKind, undefined)
+const firstKind = (kind: ReturnType<typeof kindOf>, name: string) => kind ?? kindOf(name)
+const namesOf = (match: RegExpExecArray) => [
+  match[1]!,
+  ...Array.from(match[2]!.matchAll(/\[([\w.-]+)\]/g), (inner) => inner[1]!),
+]
+const withoutCount = (name: string) => name.toLowerCase().replace(/[-_.]?(?:\d+|value|hash)$/, "")
 
 const lastWord = (words: string[]) => words.findLast((word) => !TAIL_WORD.test(word)) ?? ""
 
@@ -299,13 +346,16 @@ const reading = (text: string, from: number) => (value: RegExp) => {
 /** How long the secret is that a name is given, or undefined when it is given none. */
 function secretValue(text: string, match: RegExpExecArray, from: number) {
   const name = match[1]!
-  const short = (innerName(match) ?? name).toLowerCase().replace(/[-_.]?(?:\d+|value|hash)$/, "")
+  const short = withoutCount(namesOf(match).at(-1)!)
   const before = text.slice(Math.max(0, match.index - 14), match.index)
   const query = /[?&#;]$/.test(before)
   const read = reading(text, from)
   const kind =
     kindOfAll(match) ??
-    ((query && IN_QUERY.test(short)) || (short === "key" && SPACED_KEY.test(before)) ? "secret" : undefined)
+    ((query && namesOf(match).some((item) => IN_QUERY.test(withoutCount(item)))) ||
+    (short === "key" && SPACED_KEY.test(before))
+      ? "secret"
+      : undefined)
   if (!kind && name === "value") {
     const found = read(QUOTED) ?? read(WORD)
     // `{ name: 'sid', value: 'X' }`: what it is called stands beside it.
@@ -324,9 +374,10 @@ function secretValue(text: string, match: RegExpExecArray, from: number) {
       ? { length: read(QUOTED)?.length ?? read(WORD)!.length, masked: MASK }
       : undefined
   if (UNEXPECTED.test(before) || (FILE.test(name) && /^\d+\b/.test(text.slice(from, from + 12)))) return undefined
-  const nested = /[[{]/.test(text[from] ?? "") && !text.startsWith(MASK, from)
+  const called = text.startsWith(MASK, from) ? "" : (CLASS_NAME.exec(text.slice(from, from + 90))?.[0] ?? "")
+  const nested = /[[{]/.test(text[from + called.length] ?? "") && !text.startsWith(MASK, from + called.length)
   const found = nested
-    ? text.slice(from, from + nesting(text.slice(from)).length)
+    ? text.slice(from, from + called.length + nesting(text.slice(from + called.length)).length)
     : (read(TRIPLE) ??
       read(QUOTED) ??
       read(ESCAPED) ??
@@ -365,52 +416,85 @@ function nesting(text: string, inside = 0) {
   return { length: text.length, depth: at.depth }
 }
 
-/** A secret that goes on after its line: on the next one, on those set in under it, or to the end of a list. */
-export type OpenSecret = { until: "next" } | { until: "indent" } | { until: "close"; depth: number }
+/**
+ * A secret that goes on after its line: on the next one, on those set in under it, or to the end of a list. `lead` is
+ * what stands before the name, such as the process or the time a runner prints on every line.
+ */
+export type OpenSecret = { lead: string } & (
+  | { until: "next" }
+  | { until: "indent" }
+  | { until: "close"; depth: number }
+)
 
 /** What a line of a log (without its colours) leaves open, for the lines after it to be masked. */
 export function openSecret(line: string): OpenSecret | undefined {
   if (line.length > LOG_TEXT_READ) return undefined
-  const text = line
+  const field = FORM_LINE.exec(line)
+  if (field && kindOfField(field[1]!)) return { until: "next", lead: line.slice(0, field.index) }
   NAMED.lastIndex = 0
-  for (let match = NAMED.exec(text); match; match = NAMED.exec(text)) {
+  for (let match = NAMED.exec(line); match; match = NAMED.exec(line)) {
     const from = NAMED.lastIndex
-    if (!kindOfAll(match) || UNEXPECTED.test(text.slice(Math.max(0, match.index - 14), match.index))) continue
-    const rest = text.slice(from).trim()
-    if (!rest || /^(?:"""|''')$/.test(rest)) return { until: "next" }
-    if (/^[|>][-+]?$/.test(rest)) return { until: "indent" }
+    if (!kindOfAll(match) || UNEXPECTED.test(line.slice(Math.max(0, match.index - 14), match.index))) continue
+    const lead = line.slice(0, match.index)
+    const rest = line.slice(from).trim().replace(CLASS_NAME, "")
+    if (!rest || /^(?:"""|''')$/.test(rest)) return { until: "next", lead }
+    if (/^[|>][-+]?$/.test(rest)) return { until: "indent", lead }
     if (!/^[[{]/.test(rest)) continue
     const { length, depth } = nesting(rest)
-    if (depth > 0) return /[[{]$/.test(rest) ? { until: "close", depth } : undefined
+    if (depth > 0) return /[[{]$/.test(rest) ? { until: "close", depth, lead } : undefined
     NAMED.lastIndex = from + length
   }
   return undefined
 }
 
+/**
+ * A line without the words at its start that `lead` has too, but for their numbers (`[0]`, `web-1  |`, a time), and
+ * whether it is set in deeper than what `lead` stands before.
+ */
+export function under(lead: string, line: string) {
+  const start = lead.trimEnd()
+  const at = { lead: 0, line: 0 }
+  for (let count = 0; count < 8; count++) {
+    const [ours, theirs] = [wordAt(start, at.lead), wordAt(line, at.line)]
+    if (!ours || !theirs || ours.trim().replace(/\d+/g, "0") !== theirs.trim().replace(/\d+/g, "0")) break
+    at.lead += ours.length
+    at.line += theirs.length
+  }
+  const text = line.slice(at.line)
+  const setIn = (part: string) => /^\s*/.exec(part)![0].length
+  return { text: text.trimStart(), deeper: setIn(text) > setIn(lead.slice(at.lead)) }
+}
+const wordAt = (text: string, at: number) => {
+  const word = /\s*\S+/y
+  word.lastIndex = at
+  return word.exec(text)?.[0]
+}
+
 /** One value and nothing else, or cookies: `ab12`, `"a b"`, `- ab12`, `{ value: 1 }`, `a=1; b=2`. */
 const isLone = (line: string) => /^\s*(?:(?:- )?\S+\s*$|["'`]|[[{](?:[\s"'{[]|$)|[\w.-]+=[^\s;]+;)/.test(line)
 
+// A line that is not set in under the one that opened a list or an object: it has to say that it is inside.
 const VALUE = /(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'`,]+|[[{].*)/.source
 const INSIDE = [
   // The end of a list or an object, and a string in one.
-  /^\s*[\]})"'`]/,
-  // Set in: a value, a name with one, or another list or object.
-  new RegExp(`^\\s+(?:[\\w.$-]+\\s*(?::|=>)\\s*)?${VALUE},?\\s*$`),
-  // Not set in, it has to say that more follows.
+  /^[\]})"'`]/,
+  // A name with a value and more to follow, or with another list or object.
   new RegExp(`^[\\w.$-]+\\s*(?::|=>)\\s*(?:${VALUE},|[[{])\\s*$`),
   /^(?:[\w.+/=-]+,|\{.*\},|[[{])\s*$/,
 ]
 
 /** Whether a line can belong to what the one before it left open. An ordinary line of the log does not. */
 export function holdsSecret(open: OpenSecret, line: string) {
-  if (open.until === "indent") return /^\s/.test(line)
-  if (open.until === "next") return isLone(line)
-  return INSIDE.some((shape) => shape.test(line.slice(0, LOG_TEXT_READ)))
+  const { text, deeper } = under(open.lead, line.slice(0, LOG_TEXT_READ))
+  if (open.until === "next") return isLone(text)
+  return deeper || (open.until === "close" && INSIDE.some((shape) => shape.test(text)))
 }
 
 /** How a line changes what the one before it left open. */
 export function closeSecret(open: OpenSecret, line: string): OpenSecret | undefined {
   if (open.until !== "close") return open.until === "indent" ? open : undefined
-  const depth = nesting(line.slice(0, LOG_TEXT_READ), open.depth).depth
-  return depth > 0 ? { until: "close", depth } : undefined
+  const { text, deeper } = under(open.lead, line.slice(0, LOG_TEXT_READ))
+  const { depth } = nesting(text, open.depth)
+  // What is set in deeper is not its end, whatever brackets a comment or a text there has.
+  return depth > 0 || deeper ? { ...open, depth: Math.max(1, depth) } : undefined
 }

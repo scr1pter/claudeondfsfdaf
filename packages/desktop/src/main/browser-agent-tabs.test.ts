@@ -370,7 +370,9 @@ describe("hosting the agent browser", () => {
     // Reading needs no picture of the page, so nothing is said to it.
     await run({ contextId: "ses_drawn", command: "wait", milliseconds: 0 })
     expect(contents.emulated()).toBe(false)
-    expect(await run({ contextId: "ses_drawn", command: "press", key: "Tab", settle: false })).toMatchObject({ ok: true })
+    expect(await run({ contextId: "ses_drawn", command: "press", key: "Tab", settle: false })).toMatchObject({
+      ok: true,
+    })
     expect(contents.emulated()).toBe(true)
     expect(contents.inputs.map((input) => input.type)).toContain("keyDown")
     expect((await run({ contextId: "ses_drawn", command: "takeScreenshot" })).screenshotDataUrl).toContain("base64,i")
@@ -1551,13 +1553,21 @@ describe("the request log", () => {
   test("a page cannot make its own log slow, or leave half a secret or a coloured one in it", async () => {
     await run({ contextId: "ses_long", command: "openUrl", url: "http://localhost:3000/" })
     const page = latest().webContents
-    const say = (message: string) => page.emit("console-message", { level: "info", message, sourceId: "", lineNumber: 1 })
+    const say = (message: string) =>
+      page.emit("console-message", { level: "info", message, sourceId: "", lineNumber: 1 })
     const started = performance.now()
     say("-eyJaaaaaaaaaaa".repeat(20_000))
     const id = ++ids.request
     const url = `http://localhost:3000/?a=${"-eyJaaaaaaaaaaa".repeat(20_000)}`
     session().web.get("sendHeaders")!({ id, url, method: "GET", webContentsId: page.id, resourceType: "xhr" })
-    session().web.get("completed")!({ id, url, method: "GET", webContentsId: page.id, resourceType: "xhr", statusCode: 200 })
+    session().web.get("completed")!({
+      id,
+      url,
+      method: "GET",
+      webContentsId: page.id,
+      resourceType: "xhr",
+      statusCode: 200,
+    })
     expect(performance.now() - started).toBeLessThan(1_000)
     say(`token=${"x".repeat(3_978)} ghp_leaked${"a".repeat(40)}`)
     say("\u001b[32mtoken\u001b[39m=\u001b[33mleaked\u001b[39m")
@@ -1685,7 +1695,8 @@ describe("the device Inspect shows the page as", () => {
   const show = async (contextId: string) => {
     const { event } = panel()
     await run({ contextId, command: "attach", bounds: BOUNDS }, event)
-    return (input: Partial<BrowserAgentInput>) => run({ contextId, command: "setBounds", bounds: BOUNDS, ...input }, event)
+    return (input: Partial<BrowserAgentInput>) =>
+      run({ contextId, command: "setBounds", bounds: BOUNDS, ...input }, event)
   }
 
   test("the page is scaled and its corners are round only while it is in the frame", async () => {
@@ -1791,19 +1802,73 @@ describe("the device Inspect shows the page as", () => {
     await run({ contextId: "ses_small", command: "closeBrowser" })
   })
 
-  test("a zoom left on a site when the app died in a frame is gone when the site opens", async () => {
+  test("a person's own zoom is touched only while a frame has the site, and is there again after it", async () => {
+    const own = { contextId: "ses_zoomed" }
+    await run({ ...own, command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    page.zoom = 1.25
+    const measure = await show(own.contextId)
+    await measure({})
+    await run({ ...own, command: "openUrl", url: "http://localhost:3000/again" })
+    await run({ ...own, command: "openTab", url: "http://localhost:3000/two" })
+    expect(page.zoom).toBe(1.25)
+    await measure({ device })
+    expect(page.zoom).toBe(0.5)
+    // Another task on the site: neither is scaled, and the frame is told what the page's zoom is.
+    await run({ contextId: "ses_same_site", command: "openUrl", url: "http://localhost:4000/" })
+    expect(page.zoom).toBe(1.25)
+    expect(agent.readBrowserAgentLogs(own.contextId).zoom).toEqual({ least: 1.25, most: 1.25 })
+    await run({ contextId: "ses_same_site", command: "closeBrowser" })
+    expect(page.zoom).toBe(0.5)
+    await measure({})
+    expect(page.zoom).toBe(1.25)
+    zooms.delete("localhost")
+    await run({ ...own, command: "closeBrowser" })
+  })
+
+  test("a site a frame left, or closed on, has its own zoom again", async () => {
+    const own = { contextId: "ses_zoom_left" }
+    await run({ ...own, command: "openUrl", url: "http://localhost:3000/" })
+    zooms.set("localhost", 1.25)
+    const measure = await show(own.contextId)
+    await measure({ device })
+    // As soon as a page is there.
+    await run({ ...own, command: "openUrl", url: "http://127.0.0.1:3000/" })
+    await run({ contextId: "ses_same_site", command: "openUrl", url: "http://localhost:3000/" })
+    expect(latest().webContents.zoom).toBe(1.25)
+    // The browser closes, or Vector quits, in a frame.
+    await run({ contextId: "ses_same_site", command: "closeBrowser" })
+    await run({ ...own, command: "openUrl", url: "http://localhost:3000/" })
+    await measure({ device })
+    expect(zooms.get("localhost")).toBe(0.5)
+    await run({ ...own, command: "closeBrowser" })
+    expect(zooms.get("localhost")).toBe(1.25)
+    zooms.delete("localhost")
+  })
+
+  test("a frame on a page that goes to another site takes its scale along", async () => {
     await run({ contextId: "ses_left", command: "openUrl", url: "http://localhost:3000/" })
     const page = latest().webContents
-    // As Electron keeps it: by the host, over a restart.
-    page.zoom = 0.3
-    await run({ contextId: "ses_left", command: "openUrl", url: "http://localhost:3000/again" })
-    expect(page.zoom).toBe(1)
     // In a frame a page on another host takes the device's zoom, not the one kept for its host.
     const measure = await show("ses_left")
     await measure({ device })
     await run({ contextId: "ses_left", command: "openUrl", url: "http://127.0.0.1:3000/" })
     expect(page.zoom).toBe(0.5)
     await run({ contextId: "ses_left", command: "closeBrowser" })
+  })
+
+  // Last here: nothing is framed after it.
+  test("Vector quitting in a frame puts the zoom back, and frames nothing more", async () => {
+    await run({ contextId: "ses_quits", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const measure = await show("ses_quits")
+    await measure({ device })
+    expect(page.zoom).toBe(0.5)
+    agent.endFrames()
+    expect(page.zoom).toBe(1)
+    await measure({ device })
+    expect(page.zoom).toBe(1)
+    await run({ contextId: "ses_quits", command: "closeBrowser" })
   })
 })
 

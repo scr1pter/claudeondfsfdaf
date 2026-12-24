@@ -440,6 +440,24 @@ describe("picking an element in Preview", () => {
     expect(view.of("picked")[0]!.picked.text).not.toContain("ghp_")
   })
 
+  test("masks what was picked by the rules of the page's logs", async () => {
+    const view = await preview()
+    view.contents.answers.readPicked = {
+      ...READ,
+      title: "DB_PWD=leaked1",
+      text: "postgres://u:leaked2@h/db PASS=leaked3",
+      attributes: [{ name: "data-token", value: "leaked4 two" }],
+      html: `<b data-token="leaked5">${"a ".repeat(2_500)}ghp_${"leaked".repeat(8)}</b>`,
+    }
+    await view.inspect({ command: "pick" })
+    view.press("Enter")
+    await settle()
+    const { text } = view.of("picked")[0]!.picked
+    expect(text).toContain("postgres://[REDACTED]@h/db PASS=[REDACTED]")
+    expect(text).not.toContain("leaked")
+    expect(text).not.toContain("ghp_")
+  })
+
   test("a password or card field is refused, and nothing of it is read", async () => {
     const view = await preview()
     view.contents.answers.pointAt = { label: "input#card", width: 200, height: 30, secret: true }

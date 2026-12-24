@@ -454,9 +454,13 @@ test("no way into the chat works on a private tab, by button or by keys", async 
   await expect(pick).toHaveAttribute("aria-pressed", "true")
 
   // Picking ends as the tab becomes private, and Area goes with it.
+  await expect(page.locator("#fake-native-view[data-picking]")).toHaveCount(1)
   await browser(page).locator('[data-slot="shared"]').click()
   await expect(pick).toHaveAttribute("aria-pressed", "false")
   await expect(page.locator('[data-to-chat="area"]')).toHaveCount(0)
+  // They ended it themselves, so nothing is said to have failed. Read once: a toast goes away by itself.
+  await page.waitForTimeout(300)
+  expect(await page.getByText("Couldn’t start picking").count()).toBe(0)
   await tour(page, async () => {
     const found = await ways()
     expect(found.length).toBeGreaterThan(0)

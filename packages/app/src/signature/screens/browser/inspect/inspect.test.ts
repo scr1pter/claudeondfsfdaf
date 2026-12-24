@@ -253,6 +253,54 @@ describe("the drawer's rows", () => {
     expect(open.filter((row) => row.message === "[REDACTED]").length).toBeLessThan(25)
   })
 
+  test("a secret object over several lines is hidden whatever a runner prints before each line", () => {
+    const inside = [
+      "  remember_me: 'leaked',",
+      "  _id: new ObjectId('leaked'),",
+      "  User { id: leaked },",
+      "  // leaked }",
+      "  a: 1, b: 'leaked',",
+      "  'leaked', 'leaked',",
+      '  :a => "leaked",',
+      "  more: {",
+      "    b: leaked leaked",
+      "  }",
+      "}",
+    ]
+    const opens = ["cookies: {", "session: Session {", "credentials: Object {", "cookies: [Object: null prototype] {"]
+    ;["", "[0] ", "web:dev: ", "[api] ", "web-1  | ", "12:00:0% ", "[12:00:0%] [vite] "].forEach((prefix) =>
+      opens.forEach((open) => {
+        const lines = [open, ...inside, "GET / 200", "  port: 3000", "{", "compiled"].map(
+          (line, index) => prefix.replace("%", String(index % 10)) + line,
+        )
+        const shown = read([...lines, ""].join("\n"))
+          .rows()
+          .map((row) => row.message)
+        expect(JSON.stringify(shown)).not.toContain("leaked")
+        expect(shown.slice(-4)).toEqual(lines.slice(-4).map((line) => line.trim()))
+      }),
+    )
+    // Only its first line has the time on it.
+    expect(JSON.stringify(read("[12:00:01] cookies: {\n  a: 1, b: 'leaked',\n}\nready\n").rows())).not.toContain(
+      "leaked",
+    )
+    // A block, a key and a form's field too, and a line that is set in no deeper is not inside.
+    const line = "leaked+/".repeat(8)
+    ;[
+      "[0] password: |\n[0]   leaked leaked\n[0] port: 3000\n",
+      `[0] -----BEGIN PRIVATE KEY-----\n[0] ${line}\n[0] leakedAB==\n[0] -----END PRIVATE KEY-----\n[0] port: 3000\n`,
+      '[0] Content-Disposition: form-data; name="password"\n[0]\n[0] leaked\n[0] port: 3000\n',
+      "[0]   token: {\n[0]     a: leaked leaked\n[0]   }\n[0]   port: 3000\n",
+    ].forEach((output) => {
+      const rows = read(output).rows()
+      expect(JSON.stringify(rows)).not.toContain("leaked")
+      expect(rows.at(-1)?.message).toEndWith("port: 3000")
+    })
+    const started = performance.now()
+    read(`${"a ".repeat(1_000)}token: {\n${`${"a ".repeat(1_900)}\n`.repeat(200)}`).rows()
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
   test("a private key is hidden to its end, and a line that only speaks of one hides nothing", () => {
     const line = "leaked+/".repeat(8)
     const key = (kind: string, more = "") =>
@@ -405,6 +453,12 @@ describe("what goes into the message", () => {
     })
     const other = { ...elementParts(PICKED, shot)[1]!, filename: "photo.png" }
     const log = logPart(consoleRows(logs)[0]!, logs.url)
+    // The page's address is masked as in the logs.
+    const secret = "Zk9pQ2wE4rT6yU8iO1pAaB3x"
+    const at = { rect: { x: 0, y: 0, width: 9, height: 9 }, size: { width: 9, height: 9 } }
+    const [reset] = areaParts({ ...at, page: `http://localhost:3000/reset/${secret}?a=1` })
+    expect(text(reset!)).toContain("Page: http://localhost:3000/reset/[REDACTED]\n")
+    expect(text(logPart(consoleRows(logs)[0]!, `http://localhost:3000/reset/${secret}`))).not.toContain(secret)
     const split = splitAttachments([...elementParts(PICKED, shot), other, log, ...area])
     expect(split.chips.map((chip) => [chip.number, chip.report.label, !!chip.picture])).toEqual([
       [1, "div.plan-card", true],

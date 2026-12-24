@@ -240,7 +240,8 @@ export function createInspect(browser: BrowserController) {
       if (event.contextId !== browser.contextId || !pick.aiming) return
       if (event.type === "picked") return picked(event.picked, event.more)
       if (event.type !== "stopped" || event.reason === "picked") return
-      if (event.reason !== "user") refused(event.reason)
+      // They made the tab private themselves: picking is over, and nothing went wrong.
+      if (event.reason !== "user" && event.reason !== "private") refused(event.reason)
       leave()
     })
     onCleanup(() => stop?.())

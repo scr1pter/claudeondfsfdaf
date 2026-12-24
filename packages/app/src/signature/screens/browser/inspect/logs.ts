@@ -6,6 +6,7 @@ import {
   LOG_TEXT_RAW,
   openSecret,
   redactLogText,
+  under,
   withoutTerminalCodes,
   type OpenSecret,
 } from "@vectordevai/core/review/redact"
@@ -137,19 +138,21 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
     cut: false,
     hidden: from.within ? from.cursor : undefined,
     /** A secret from a line before this one that goes on in it, and for how many lines it has. */
-    open: undefined as OpenSecret | { until: "key" } | { until: "sum" } | undefined,
+    open: undefined as OpenSecret | { until: "key"; lead: string } | { until: "sum"; lead: string } | undefined,
     lines: 0,
   }
-  const line = () => withoutTerminalCodes(now.text.slice(0, endOf(now.text))).split("\r").at(-1)!
+  const line = () =>
+    withoutTerminalCodes(now.text.slice(0, endOf(now.text)))
+      .split("\r")
+      .at(-1)!
   /** Whether a line belongs to the secret that the lines before it left open. */
   const held = (text: string) => {
     const open = now.open
     if (!open) return false
-    const bare = bareLine(text)
+    if (open.until !== "sum" && open.until !== "key") return holdsSecret(open, text)
+    const bare = bareLine(under(open.lead, text).text)
     if (open.until === "sum") return KEY_SUM.test(bare) || KEY_END.test(bare)
-    if (open.until === "key")
-      return [KEY_LINE, KEY_LAST, KEY_SUM, KEY_HEADER, KEY_END].some((shape) => shape.test(bare))
-    return holdsSecret(open, text.replace(CONTAINER, ""))
+    return [KEY_LINE, KEY_LAST, KEY_SUM, KEY_HEADER, KEY_END].some((shape) => shape.test(bare))
   }
   const read = () => {
     const whole = line()
@@ -170,23 +173,25 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
   /** What is open after this line. */
   const next = (whole: string): typeof now.open => {
     const text = whole.trim()
-    if (!text) return now.open
+    if (!text || (now.open && !under(now.open.lead, whole).text)) return now.open
     // What a cut line leaves open is not known.
     if (now.cut) return undefined
+    const start = KEY_START.exec(whole)
+    const key = start ? { until: "key" as const, lead: whole.slice(0, start.index) } : undefined
     const holds = held(whole)
     if (holds && now.lines < (now.open?.until === "close" ? HIDDEN_INSIDE : HIDDEN_LINES)) {
       const open = now.open!
       if (open.until === "sum") return undefined
       if (open.until === "key") {
         if (KEY_END.test(text)) return undefined
-        const bare = bareLine(whole)
+        const bare = bareLine(under(open.lead, whole).text)
         if (KEY_SUM.test(bare)) return undefined
-        return KEY_LAST.test(bare) ? { until: "sum" } : open
+        return KEY_LAST.test(bare) ? { until: "sum", lead: open.lead } : open
       }
       if (open.until !== "next") return closeSecret(open, whole)
-      return KEY_START.test(text) ? { until: "key" } : undefined
+      return key
     }
-    return KEY_START.test(text) ? { until: "key" } : openSecret(text)
+    return key ?? openSecret(whole)
   }
   const end = () => {
     const whole = line()
@@ -233,14 +238,8 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
   }
 }
 
-/** What stands before a line in a container's log: `web | `. */
-const CONTAINER = /^[\w.-]{1,40}\s{1,9}\|\s/
-/** A line of a key without what is around it in such a log or in quotes. */
-const bareLine = (text: string) =>
-  text
-    .replace(CONTAINER, "")
-    .replace(/^[\s"'`+]{0,40}/, "")
-    .replace(/(?:\\n)?["'`]?[\s,+\\]{0,40}$/, "")
+/** A line of a key without the quotes around it. */
+const bareLine = (text: string) => text.replace(/^[\s"'`+]{0,40}/, "").replace(/(?:\\n)?["'`]?[\s,+\\]{0,40}$/, "")
 
 /** Where a line ends without the returns after it. */
 function endOf(text: string) {

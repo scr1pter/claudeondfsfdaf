@@ -1156,8 +1156,17 @@ function place(context: BrowserContext) {
  * Electron keeps a page's zoom by its host, for every page of this partition on it and over a restart. So this decides
  * for all of them at once: a host has a frame's zoom only while that frame's page is the only one in front on it. Two
  * sessions on one site would change each other's page, one of them perhaps hidden with Vector at work in it, so then
- * both stay at full size, and Inspect is told (deviceZoom). Any other zoom is a leftover, and is put back.
+ * neither is scaled, and Inspect is told (deviceZoom). No other page's zoom is touched: it is the person's own, and a
+ * host gets that back when its frame ends, or when a page is on it again.
  */
+const zoomsBefore = new Map<string, number>()
+const frames = { over: false }
+/** Vector quits: Electron keeps a zoom over a restart, so no page is left with a frame's. */
+export function endFrames() {
+  frames.over = true
+  zoomPages()
+}
+
 function zoomPages() {
   const fronts = frontPages()
   const zooms = new Map(
@@ -1165,14 +1174,21 @@ function zoomPages() {
       page.device && !sharesHost(page, fronts) ? [[page.host, page.device.zoom] as const] : [],
     ),
   )
-  Array.from(contexts.values())
+  if (zooms.size === 0 && zoomsBefore.size === 0) return
+  const back = Array.from(contexts.values())
     .flatMap((context) => context.tabs)
     .map((tab) => tab.view.webContents)
     .filter((contents) => !contents.isDestroyed())
-    .forEach((contents) => {
-      const zoom = zooms.get(zoomHost(contents)) ?? 1
+    .flatMap((contents) => {
+      const host = zoomHost(contents)
+      const framed = zooms.get(host)
+      if (framed !== undefined && !zoomsBefore.has(host)) zoomsBefore.set(host, contents.getZoomFactor())
+      const zoom = framed ?? zoomsBefore.get(host)
+      if (zoom === undefined) return []
       if (Math.abs(contents.getZoomFactor() - zoom) > 0.001) contents.setZoomFactor(zoom)
+      return framed === undefined ? [host] : []
     })
+  back.forEach((host) => zoomsBefore.delete(host))
 }
 
 /** The page each task has in front, with the device it is shown as. */
@@ -1180,7 +1196,14 @@ function frontPages() {
   return Array.from(contexts.values()).flatMap((context) => {
     const contents = activeTab(context)?.view.webContents
     if (!contents || contents.isDestroyed()) return []
-    return [{ context, host: zoomHost(contents), device: context.hostWindow ? context.device : undefined }]
+    return [
+      {
+        context,
+        contents,
+        host: zoomHost(contents),
+        device: context.hostWindow && !frames.over ? context.device : undefined,
+      },
+    ]
   })
 }
 
@@ -1194,13 +1217,14 @@ function zoomHost(contents: WebContents) {
   return URL.canParse(url) ? new URL(url).hostname || url : url
 }
 
-/** How far a device can be zoomed now, in the panel's own pixels: what Chromium allows, or full size alone. */
+/** How far a device can be zoomed now, in the panel's own pixels: what Chromium allows, or the page's own zoom alone. */
 function deviceZoom(context: BrowserContext) {
   if (!context.hostWindow || context.hostWindow.isDestroyed()) return undefined
   const app = context.hostWindow.webContents.getZoomFactor()
   const fronts = frontPages()
   const page = fronts.find((item) => item.context === context)
-  if (page && sharesHost(page, fronts)) return { least: 1 / app, most: 1 / app }
+  const own = page && sharesHost(page, fronts) ? page.contents.getZoomFactor() / app : undefined
+  if (own !== undefined) return { least: own, most: own }
   return { least: LEAST_ZOOM / app, most: MOST_ZOOM / app }
 }
 
@@ -1536,6 +1560,9 @@ const sameSite = (from: string, to: string) => {
 
 function destroyContext(context: BrowserContext) {
   context.picking?.stop("closed")
+  // While its pages are still there to have their zoom put back.
+  context.device = undefined
+  zoomPages()
   const tabs = context.tabs
   context.tabs = []
   context.active = undefined
@@ -1554,7 +1581,7 @@ function destroyContext(context: BrowserContext) {
     },
   ]
   contexts.delete(context.id)
-  // Its frame no longer holds a zoom for its site, which other tasks' pages, also those behind, may be on.
+  // Another task's frame may now have a site for itself.
   zoomPages()
   releasePark()
   emitActivity(context, true)

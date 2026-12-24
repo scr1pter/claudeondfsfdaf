@@ -475,6 +475,12 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
     // As the desktop: what a page logged while it was private is forgotten as it is shared.
     if (input.command === "setShared" && input.shared !== false && front()?.private && seed.logs)
       Object.assign(seed.logs, { console: [], requests: [] })
+    // As the desktop: a tab made private ends picking on it.
+    if (input.command === "setShared" && input.shared === false && pick.on) {
+      pick.on = false
+      view().removeAttribute("data-picking")
+      sayPick({ type: "stopped", reason: "private" })
+    }
     if (input.command === "setShared")
       now.tabs = now.tabs.map((tab) =>
         tab.id === (input.tabId ?? now.active) ? { ...tab, private: input.shared === false } : tab,
