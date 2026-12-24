@@ -203,8 +203,14 @@ async function answer(known: boolean) {
   await Bun.sleep(5)
 }
 
-/** Presses, hears that the engine could not say, presses again and hears that it could. */
+/** Presses, is stopped while it waits, presses again, hears that the engine could not say and then that it could. */
 async function pressed(press: () => unknown, told: () => string, route: string) {
+  void press()
+  await Bun.sleep(5)
+  modules.stop.stopWaits(SESSION)
+  await answer(true)
+  expect(sent).toEqual([])
+
   void press()
   await Bun.sleep(5)
   expect(sent).toEqual([])

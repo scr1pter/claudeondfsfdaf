@@ -28,7 +28,7 @@ import { useTabs } from "@/context/tabs"
 import { openDoor } from "@/signature/frame/doors"
 import { editorFiles, registerSessionFiles } from "@/signature/screens/palette/session-files"
 import { requireServerKey } from "@/utils/session-route"
-import { stopWaits } from "@/utils/stop-signal"
+import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
 import { undoDescriptionKey } from "./undo-scope"
@@ -469,8 +469,11 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (compactWaits) return
     compactWaits = true
     const client = sdk().client
+    const ended = stopSignal(sessionID)
     const known = await local.zdr.confirm(ZDR_CONFIRM_MS)
     compactWaits = false
+    // Stopped or undone while it waited: a summary would make the undo final.
+    if (ended.aborted) return
     if (!known) {
       showToast({ title: language.t("command.session.compact"), description: ZDR_UNKNOWN, variant: "error" })
       return
