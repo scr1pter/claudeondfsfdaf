@@ -3,6 +3,7 @@ export * as PermissionV1 from "./permission"
 import { Schema } from "effect"
 export * from "@vectordevai/schema/permission-v1"
 import { ID } from "@vectordevai/schema/permission-v1"
+import { SiteRules } from "../permission/site-rules"
 
 export class RejectedError extends Schema.TaggedErrorClass<RejectedError>()("PermissionRejectedError", {}) {
   override get message() {
@@ -24,7 +25,8 @@ export class DeniedError extends Schema.TaggedErrorClass<DeniedError>()("Permiss
   pattern: Schema.optional(Schema.String),
 }) {
   // The model reads this on every later step, so it names the denied call and what is allowed instead of dumping the
-  // whole ruleset, which for a read-only subagent ran to dozens of rules.
+  // whole ruleset, which for a read-only subagent ran to dozens of rules. Never the sites the person allowed in Vector's
+  // browser: imported sign-ins are among them.
   override get message() {
     const rules: ReadonlyArray<{ permission?: unknown; pattern?: unknown; action?: unknown }> = Array.isArray(
       this.ruleset,
@@ -35,6 +37,7 @@ export class DeniedError extends Schema.TaggedErrorClass<DeniedError>()("Permiss
       ...new Set(
         rules
           .filter((rule) => rule.action === "allow" && typeof rule.pattern === "string" && rule.pattern !== "*")
+          .filter((rule) => !SiteRules.names(String(rule.permission), String(rule.pattern)))
           .map((rule) => String(rule.pattern)),
       ),
     ]

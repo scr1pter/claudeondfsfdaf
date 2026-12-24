@@ -502,6 +502,9 @@ describe("swarm lifecycle", () => {
     return isolatedPath
   }
 
+  // The answer the engine records for a turn that ended well.
+  const answered = { type: "assistant", id: "msg_0002", finish: "stop" }
+
   // Each worker session writes `<session>.txt` into its isolated copy, reports busy once and then goes idle.
   function workers() {
     const sessions = new Map<string, { directory: string; busy: boolean }>()
@@ -521,6 +524,7 @@ describe("swarm lifecycle", () => {
         await writeFile(join(sessions.get(id)!.directory, `${id}.txt`), `${id}\n`)
         return Response.json({ data: {} })
       }
+      if (action === "message") return Response.json({ data: [answered] })
       if (action) return Response.json({ data: [] })
       return undefined
     }
@@ -1076,7 +1080,7 @@ describe("swarm lifecycle", () => {
           busy = false
           return Response.json({ data: active })
         }
-        if (url.pathname === "/api/session/worker/message") return Response.json({ data: [] })
+        if (url.pathname === "/api/session/worker/message") return Response.json({ data: [answered] })
         if (url.pathname === "/api/session/worker/context") return Response.json({ data: [] })
         return undefined
       }

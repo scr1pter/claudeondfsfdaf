@@ -7,12 +7,14 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   pickOption,
   selectValue,
   sendPrompt,
   setSwitch,
   settingsPanel,
+  settingsRow,
   settingsSwitch,
   test,
   textOf,
@@ -131,6 +133,34 @@ test("Stop button set to stop helpers too is kept and shown after a reload", asy
   await expect(selectValue(await generalPanel(page), "Stop button")).toHaveText("Stop the main turn and its helpers")
 })
 
+test("a list stays open, with the focus on its option, when its options come while it is open", async ({ page }) => {
+  // The engine's shells come only once the list is open.
+  const gate = Promise.withResolvers<void>()
+  await page.route("**/pty/shells*", async (route) => {
+    await gate.promise
+    await route.continue()
+  })
+  await openProject(page)
+  const panel = await generalPanel(page)
+  const trigger = settingsRow(panel, "Terminal Shell").getByRole("button")
+  await trigger.click()
+  const options = page.getByRole("option")
+  await expect(options).toHaveText(["Auto (Default)"])
+  gate.resolve()
+  await expect(page.getByRole("option", { name: "dash", exact: true })).toBeVisible()
+  // Longer than a list takes to close.
+  await page.waitForTimeout(500)
+  await expect(options.first()).toBeFocused()
+  // The keyboard still works the list, and choosing gives its button the focus back.
+  await page.keyboard.press("ArrowDown")
+  await expect(options.nth(1)).toBeFocused()
+  await page.keyboard.press("ArrowUp")
+  await expect(options.first()).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(options).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})
+
 test.describe("Terminal Shell", () => {
   // The shell is saved in the engine's global config, which the rest of the run shares: put Auto back.
   test.afterEach(async () => {
@@ -158,6 +188,7 @@ test.describe("Terminal Shell", () => {
 
     await model.tool("bash", { command: 'echo "shell=$0"', description: "Name the shell" }, "Named the shell.")
     await newSession(page)
+    await pickMode(page, "Full access")
     await sendPrompt(page, "Which shell runs your commands?")
     await waitForReply(page, "Named the shell.")
     const chats = await model.chats()

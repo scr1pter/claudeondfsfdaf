@@ -16,7 +16,7 @@ export default defineSettingsPage({
       row: "vxs.settings.everywhere.commands",
       keywords: ["commands", "permissions"],
     },
-    { section: "vxs.settings.everywhere.here", row: "vxs.settings.everywhere.version", keywords: ["update"] },
+    { section: "vxs.settings.everywhere.here", row: "vxs.settings.everywhere.version", keywords: [] },
     {
       section: "vxs.settings.everywhere.how",
       keywords: [

@@ -18,7 +18,7 @@ import { DebugBar } from "@/components/debug-bar"
 import { Titlebar } from "@/components/titlebar"
 import { PromptTrustBanner } from "@/components/prompt-trust-banner"
 import { useCommand } from "@/context/command"
-import { useLayout } from "@/context/layout"
+import { closeOldSidebar, useLayout } from "@/context/layout"
 import { usePlanMode } from "@/context/plan-mode"
 import { usePlatform } from "@/context/platform"
 import {
@@ -539,11 +539,12 @@ type SwarmOrchestratorApi = {
   }) => Promise<SwarmRunRecord>
   resume: (id: string) => Promise<SwarmRunRecord>
   stop: (id: string) => Promise<SwarmRunRecord>
-  merge: (id: string, force?: boolean) => Promise<SwarmRunRecord>
+  merge: (id: string, force?: boolean, expected?: { branch?: string }) => Promise<SwarmRunRecord>
   mergeSelection: (
     id: string,
     selection: { hunkIds?: string[]; files?: string[] },
     force?: boolean,
+    expected?: { branch?: string },
   ) => Promise<SwarmRunRecord>
   discard: (id: string) => Promise<SwarmRunRecord>
 }
@@ -976,7 +977,7 @@ export default function NewLayout(props: ParentProps) {
   setNavigate(navigate)
 
   createEffect(() => setV2Toast(true))
-  createEffect(() => layout.sidebar.close())
+  createEffect(() => closeOldSidebar(layout))
   createEffect(() => globalThis.localStorage?.setItem(NAVIGATION_WIDTH_KEY, String(navigationWidth())))
 
   const resizeNavigation = (width: number) => {
@@ -1512,6 +1513,13 @@ export default function NewLayout(props: ParentProps) {
     // to the page you're already on. Cloud was missing here — that was the bug.
     if (browserAgentRoute() || parallelWorkspacesRoute() || cloudRoute() || onPlace()) return
     setFullscreenReturnPath(path + (location.search ?? ""))
+  })
+  // A first message can become its session while a place covers the draft: from then on the place covers that session.
+  createEffect(() => {
+    const draftID = onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : undefined
+    if (!draftID || tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draftID)) return
+    const session = tabs.sentTo(draftID)
+    if (session) setFullscreenReturnPath(session)
   })
 
   const closeFullscreenWorkspace = () => {
@@ -3521,13 +3529,13 @@ export default function NewLayout(props: ParentProps) {
     logParallelTimeline("Agent swarm resumed", "running", run.currentStep)
   }
 
-  const mergeSwarm = async (id: string) => {
+  const mergeSwarm = async (id: string, expected?: Pick<Expected, "branch">) => {
     const api = swarmApi()
     if (!api) {
       reportDesktopOnlyParallel()
       return
     }
-    const run = await api.merge(id).catch((error: unknown) => {
+    const run = await api.merge(id, false, expected).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       setParallelError(message)
       showToast({ variant: "error", title: "Swarm merge blocked", description: message })
@@ -3548,13 +3556,17 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
-  const mergeSwarmSelection = async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
+  const mergeSwarmSelection = async (
+    id: string,
+    selection: { hunkIds: string[]; files: string[] },
+    expected?: Pick<Expected, "branch">,
+  ) => {
     const api = swarmApi()
     if (!api) {
       reportDesktopOnlyParallel()
       return
     }
-    const run = await api.mergeSelection(id, selection).catch((error: unknown) => {
+    const run = await api.mergeSelection(id, selection, false, expected).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       setParallelError(message)
       showToast({ variant: "error", title: "Selective merge blocked", description: message })
@@ -3797,6 +3809,7 @@ export default function NewLayout(props: ParentProps) {
     client: (directory) => serverSDK().createClient({ directory }),
     working: (sessionID) => serverSync().session.data.session_working(sessionID),
     cached: (sessionID) => serverSync().session.get(sessionID),
+    deleted: (sessionID) => serverSync().session.deleted(sessionID),
     save: recordSessionOutcome,
     activated: () => {
       setOnboardingFlag("providerVerified")
@@ -6005,15 +6018,16 @@ export default function NewLayout(props: ParentProps) {
                   </label>
                 </div>
                 <p class="rounded-[10px] border border-amber-300/15 bg-amber-300/[0.045] px-3 py-2 text-[11px] leading-5 text-amber-100/68">
-                  Concurrent agents share your configured provider keys and can multiply usage. Your repository remains
-                  untouched until you approve the final diff.
+                  Concurrent agents can multiply what is used of the plan, key or account they run on. Your repository
+                  remains untouched until you approve the final diff.
                 </p>
               </Show>
 
               <Show when={pastMachineCores()}>
                 <p class="rounded-[10px] border border-[color:var(--vx-amber)]/25 bg-[color:var(--vx-amber)]/[0.06] px-3 py-2 text-[11px] leading-5 text-[color:var(--vx-amber)]">
                   This puts {launchTotal()} agents on a {machineCores()}-core computer. Vector will start them all;
-                  builds and tests will wait their turn for CPU, and every agent spends on your own provider keys.
+                  builds and tests will wait their turn for CPU, and every agent uses up the
+                  plan, key or account it runs on.
                 </p>
               </Show>
 

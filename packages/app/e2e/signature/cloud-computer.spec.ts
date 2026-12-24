@@ -15,6 +15,7 @@ import scenario, {
   type CloudOptions,
   type CloudWindow,
   type FakeCloud,
+  type FakeRun,
 } from "../tools/signature-scenarios/cloud"
 import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
@@ -251,6 +252,112 @@ test("Stop in the bar takes two presses, and a held key is one", async ({ page }
   await expect(messageBox(page)).toBeFocused()
 })
 
+const TASKS = { "vector.backgroundTasks.pane.v2": JSON.stringify({ open: true, floating: false, expanded: false }) }
+const TWO_RUNS: FakeRun[] = [
+  { id: RUN, state: "running", title: CLOUD_TITLE },
+  { id: OTHER_RUN, state: "running", title: "Nightly import" },
+]
+for (const place of ["bar", "card"] as const) {
+  test(`one computer's action holds up neither another one nor Stop, in the ${place}`, async ({ page }) => {
+    await open(page, { runs: TWO_RUNS, linked: [RUN] }, { storage: TASKS })
+    const lines = place === "bar" ? bar(page) : page.locator('[data-component="vxs-tasks-cloud"]')
+    const of = (title: string, name: string) =>
+      lines.filter({ hasText: title }).getByRole("button", { name, exact: true })
+    await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+    await of(CLOUD_TITLE, "Files").click()
+    await expect(of(CLOUD_TITLE, "Take over")).toBeDisabled()
+    // A question put meanwhile stays when the first action ends.
+    await of("Nightly import", "Stop").click()
+    await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+    await expect(of(CLOUD_TITLE, "Take over")).toBeEnabled()
+    await expect(of("Nightly import", "Stop now")).toBeVisible()
+
+    await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+    await of(CLOUD_TITLE, "Files").click()
+    await expect(of(CLOUD_TITLE, "Take over")).toBeDisabled()
+    await of("Nightly import", "Stop now").or(of("Nightly import", "Stop")).click()
+    if (place === "card") await of("Nightly import", "Stop now").click()
+    await expect(lines).toHaveCount(1)
+    await of(CLOUD_TITLE, "Stop").click()
+    await of(CLOUD_TITLE, "Stop now").click()
+    await expect(lines).toHaveCount(0)
+    expect((await calls(page, "stop")).map((call) => call.id)).toEqual([OTHER_RUN, RUN])
+  })
+}
+
+test("Stop in the pane works while its files are being packed", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  await cloud(page, (cloud) => void (cloud.waits = ["files", "stop"]), undefined)
+  const files = pane(page).getByRole("button", { name: "Files" })
+  const stop = pane(page).getByRole("button", { name: "Stop", exact: true })
+  await files.click()
+  await expect(files).toHaveAttribute("aria-disabled", "true")
+  await expect(stop).not.toHaveAttribute("aria-disabled", "true")
+  await stop.click()
+  await expect(stop).toHaveAttribute("aria-disabled", "true")
+  await stop.click({ force: true })
+  expect(await calls(page, "stop")).toHaveLength(1)
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect(stop).toHaveCount(0)
+})
+
+test("a take over that comes back after Stop opens no window", async ({ page }) => {
+  await open(page, { pane: false })
+  await cloud(page, (cloud) => void (cloud.waits = ["takeover"]), undefined)
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "takeover")).toHaveLength(1)
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await page.waitForTimeout(500)
+  expect(await calls(page, "window")).toEqual([])
+})
+
+test("Stop on a card in the Tasks pane takes two presses, and a held key is one", async ({ page }) => {
+  await open(page, {}, { storage: TASKS })
+  const card = page.locator('[data-component="vxs-tasks-cloud"]')
+  await card.getByRole("button", { name: "Stop", exact: true }).focus()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(card.getByRole("button", { name: "Stop now" })).toBeFocused()
+  expect(await calls(page, "stop")).toEqual([])
+  await page.keyboard.press("Enter")
+  await expect(card).toHaveCount(0)
+  expect(await calls(page, "stop")).toHaveLength(1)
+})
+
+for (const code of ["LOCAL_OFF", "SIGN_IN"]) {
+  test(`the Tasks pane drops a computer that cannot be reached any more (${code})`, async ({ page }) => {
+    await page.clock.install()
+    await open(page, {}, { storage: TASKS })
+    const card = page.locator('[data-component="vxs-tasks-cloud"]')
+    await expect(card).toHaveCount(1)
+    const refuse = (failure: { code: string; message: string }) =>
+      cloud(page, (cloud, failure) => void (cloud.refuse.status = failure), failure)
+    await refuse({ code, message: "Not now." })
+    await page.clock.fastForward(16_000)
+    await expect(bar(page)).toHaveCount(0)
+    await expect(card).toHaveCount(0)
+    await expect(page.getByText("No background tasks")).toBeVisible()
+  })
+}
+
+test("with the redesign off, one computer's action does not hold up another one's Stop", async ({ page }) => {
+  await open(page, { runs: TWO_RUNS, linked: [RUN] }, { on: false })
+  const of = (title: string) => page.locator('[data-component="hosted-bar"]').filter({ hasText: title })
+  await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+  await of(CLOUD_TITLE).getByRole("button", { name: "Files" }).click()
+  await expect(of(CLOUD_TITLE).getByRole("button", { name: "Stop" })).toBeDisabled()
+  await of("Nightly import").getByRole("button", { name: "Stop", exact: true }).click()
+  await of("Nightly import").getByRole("button", { name: "Stop now" }).click()
+  await expect(of("Nightly import")).toHaveCount(0)
+  expect(await calls(page, "stop")).toEqual([{ kind: "stop", id: OTHER_RUN }])
+})
+
 test("a lost view is tried three more times, then the person decides", async ({ page }) => {
   await open(page)
   await cloud(page, (cloud) => (cloud.next = "lost"), undefined)
@@ -308,7 +415,7 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   const verb = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ })
   const surfaces = [
     { says: "Report a bug", open: () => menu("Help", "Send feedback"), close: "Cancel" },
-    { says: "Vector Help", open: () => menu("Help", "Diagnostics"), close: "Close help" },
+    { says: "Help", open: () => menu("Help", "Diagnostics"), close: "Close help" },
     {
       says: "New isolated agent",
       // The composer's own way to the launcher. Nothing in the page is pressed or focused for it.
@@ -318,8 +425,6 @@ test("the view hides under every dialog, drawer and full screen of the app's own
           window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail }))
         }),
       close: "Close agent launcher",
-      // A dialog of the new design, in the middle of the window: the screen's middle lies under its shade.
-      dialog: true,
     },
     { says: "Vectorscope", open: () => verb.click(), close: "Close Vectorscope" },
   ]
@@ -327,14 +432,19 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
   for (const surface of surfaces) {
     await surface.open()
-    if (surface.dialog) await expect(page.getByRole("dialog", { name: surface.says })).toBeVisible()
-    // What a press in the middle of the screen would reach is the surface's.
-    if (!surface.dialog)
-      await expect
-        .poll(() =>
-          page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fixed")?.textContent ?? "", middle),
-        )
-        .toContain(surface.says)
+    const shown = page
+      .getByRole("dialog", { name: surface.says })
+      .or(page.getByRole("complementary", { name: surface.says }))
+    await expect(shown).toBeVisible()
+    // What a press in the middle of the screen would reach is the surface's, or the shade's behind a dialog.
+    await expect
+      .poll(() =>
+        shown.evaluate((element, { x, y }) => {
+          const top = document.elementFromPoint(x, y)
+          return element.contains(top) || !!top?.closest('[data-vxs="scrim"]')
+        }, middle),
+      )
+      .toBe(true)
     await expect(view(page), surface.says).toHaveCount(0)
     await page.getByRole("button", { name: surface.close, exact: true }).click()
     await expect(view(page), `${surface.says}, closed`).toHaveCount(1)

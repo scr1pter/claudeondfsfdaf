@@ -208,6 +208,16 @@ describe("Plan.fold edits, undo and bad data", () => {
     expect(fold(run, false, { revert: { messageID: "m4", partID: "m4t1" } }).status).toEqual({ a: "done" })
   })
 
+  test("a quick thanks or a file beside the request does not end drafting, words to another agent do", () => {
+    const beside = (agent: string) => {
+      const message = says("m2")
+      return { ...message, info: { ...message.info, agent } }
+    }
+    expect(fold([request, beside("quick")], true).state).toBe("drafting")
+    expect(fold([request, beside("plan")], true).state).toBe("drafting")
+    expect(fold([request, beside("build")], true).state).toBe("empty")
+  })
+
   test("Vector's own notes do not end drafting", () => {
     const note: Message = {
       info: { id: "m2", role: "user", time: { created: 2 } },
