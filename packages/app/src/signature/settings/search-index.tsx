@@ -122,7 +122,7 @@ export const settingsCatalogue = [
     order: 210,
     glyph: "settings-agents",
     keywords:
-      "subagents specialists explore review test debug security performance workflows playbooks limits parallel connected tools",
+      "subagents and subagent specialists explore review test debug security performance workflows playbooks limits parallel connected tools",
   },
   {
     id: "playbooks",
@@ -130,7 +130,7 @@ export const settingsCatalogue = [
     group: agents,
     order: 215,
     glyph: "settings-agents",
-    keywords: "playbooks workflows saved workflows",
+    keywords: "subagents and subagent specialists playbooks workflows saved workflows",
     within: "subagents",
   },
   {
@@ -190,7 +190,7 @@ export const settingsCatalogue = [
     group: workspace,
     order: 300,
     glyph: "circle-check",
-    keywords: "trust repository permissions security project settings vector.json",
+    keywords: "decide what a repository may run trust repository permissions security project settings vector.json",
   },
   {
     id: "permissions",
@@ -222,7 +222,7 @@ export const settingsCatalogue = [
     group: workspace,
     order: 330,
     glyph: "glasses",
-    keywords: "accessibility motion contrast scale focus screen reader",
+    keywords: "readable by default accessibility motion contrast scale focus screen reader",
   },
   {
     id: "appearance",
