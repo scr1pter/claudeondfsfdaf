@@ -1,12 +1,12 @@
 // SessionTools board states (docs/vector/design/signature/canvas/SessionTools.dc.html): the session views no other
 // board draws. The app is shot at the board's window size, 1520 x 900, with the Signature flag on.
 //
-// U34B: view=editor (the board's default) and view=terminal. U34A adds its views, U34C the docks, U35 the overlays:
+// U34B: view=editor (the board's default) and view=terminal. U34A: view=context, view=notfound
+// and view=child. U34C the docks, U35 the overlays:
 // each adds its own values to `tweaks` and its own data to signature-scenarios/session-tools.ts or a file that wraps it.
 // The docks bring their own data (session-docks.ts), as does U34A (session-context.ts).
 
 import { cloudHost, liveSample } from "./More"
-import { CHILD_ROUTE, goneRoute } from "../signature-scenarios/session-context"
 import type { WantedControl } from "../signature-controls"
 import { overlays } from "./session-overlays"
 import { SIDEBAR_KEY, type Action, type BoardStates, type StatePatch } from "./types"
@@ -68,8 +68,7 @@ const docks2: StatePatch = {
   ],
 }
 
-// U34A. The gate's part of these views is the pane under its strip (--region 865,87,655,813), the stage beside the
-// sidebar (383,0,1137,900) and the notice above where the composer would be (592,836,720,48).
+// U34A. The gate's part of this view is the pane under its strip (--region 865,87,655,813).
 const context: StatePatch = {
   scenario: "session-context",
   scenarioOptions: { header: true },
@@ -78,16 +77,6 @@ const context: StatePatch = {
     { do: "wait", selector: "[data-vxs-context]" },
     { do: "hover", selector: "[data-vxs-header]" },
   ],
-}
-const notfound: StatePatch = {
-  scenario: "session-context",
-  route: goneRoute(),
-  actions: [{ do: "wait", selector: "[data-vxs-not-found]" }],
-}
-const child: StatePatch = {
-  scenario: "session-context",
-  route: CHILD_ROUTE,
-  actions: [{ do: "wait", selector: '[data-vxs-composer="child"]' }],
 }
 
 const row = (path: string) => `[data-vxs-code-editor] [role="treeitem"][title="${path}"]`
@@ -124,8 +113,6 @@ const states: BoardStates = {
       docks,
       docks2,
       context,
-      notfound,
-      child,
       editor: { scenarioOptions: { status: "busy" }, actions: openEditor },
       terminal: {
         scenarioOptions: { terminals: true },
@@ -136,6 +123,8 @@ const states: BoardStates = {
           { do: "hover", selector: '[data-vxs-part="terminal-body"]' },
         ],
       },
+      notfound: { scenario: "session-views", scenarioOptions: { view: "missing" } },
+      child: { scenario: "session-views", scenarioOptions: { view: "child" } },
     },
     overlay: overlays,
   },

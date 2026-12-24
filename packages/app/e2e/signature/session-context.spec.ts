@@ -495,7 +495,7 @@ test("a very long title and system prompt stay inside the pane at every width", 
 
 test("a session that is gone: its id and computer, and Close tab leads home when no tab holds it", async ({ page }) => {
   await load(page, { route: goneRoute() })
-  const screen = page.locator("[data-vxs-not-found]")
+  const screen = page.locator("[data-vxs-session-missing]")
   await expect(screen.getByRole("heading", { name: "This session cannot be found" })).toBeVisible()
   await expect(screen.getByText("This tab points to a session that no longer exists on this server.")).toBeVisible()
   await expect(screen.getByLabel("Session ID")).toHaveText(GONE_ID)
@@ -519,7 +519,7 @@ test("a session deleted while it is open: Close tab removes its tab and opens th
     directory: projects[0]!.directory,
     payload: { type: "session.deleted", properties: { info: { id: gone, directory: projects[0]!.directory } } },
   })
-  const screen = page.locator("[data-vxs-not-found]")
+  const screen = page.locator("[data-vxs-session-missing]")
   await expect(screen.getByLabel("Session ID")).toHaveText(gone)
   await expect(page.locator("[data-vxs-header]")).toHaveCount(1)
   await screen.getByRole("button", { name: "Close tab" }).click()
@@ -547,6 +547,6 @@ test("flag off: today's Context tab and today's not-found block", async ({ page 
   await expect(pane(page)).toHaveCount(0)
   await page.goto(goneRoute())
   await expect(page.getByText("This session cannot be found")).toBeVisible()
-  await expect(page.locator("[data-vxs-not-found]")).toHaveCount(0)
+  await expect(page.locator("[data-vxs-session-missing]")).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Close Tab", exact: true })).toBeVisible()
 })

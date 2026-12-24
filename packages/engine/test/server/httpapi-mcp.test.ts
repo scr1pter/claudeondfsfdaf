@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { Context, Effect, Layer } from "effect"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { McpPaths } from "../../src/server/routes/instance/httpapi/groups/mcp"
@@ -229,6 +230,61 @@ describe("mcp HttpApi", () => {
             message: "MCP server not found: missing",
           })
         }
+      }),
+    { trusted: true, config: { mcp: {} } },
+  )
+
+  it.instance(
+    "a server added for a session is listed for that session's commands alone",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* TestInstance
+        const handler = HttpApiApp.webHandler()
+        const prompts = Effect.fnUntraced(function* (query = "", headers?: HeadersInit) {
+          const response = yield* request(handler, `/command${query}`, tmp.directory, { headers })
+          expect(response.status).toBe(200)
+          return (yield* json<{ name: string; source?: string }[]>(response))
+            .filter((item) => item.source === "mcp")
+            .map((item) => item.name)
+        })
+        const server = `
+          require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+            const request = JSON.parse(line)
+            if (request.id === undefined) return
+            const result = {
+              initialize: { protocolVersion: request.params?.protocolVersion, capabilities: { prompts: {} }, serverInfo: { name: "fixture", version: "1" } },
+              "prompts/list": { prompts: [{ name: "summarize" }] },
+            }[request.method] ?? {}
+            process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n")
+          })
+        `
+
+        const added = yield* request(handler, McpPaths.status, tmp.directory, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            name: "editor",
+            config: { type: "local", command: ["node", "-e", server], timeout: 5_000 },
+            sessionID: "ses_editor",
+          }),
+        })
+        expect(added.status).toBe(200)
+        expect(yield* json(added)).toEqual({ editor: { status: "connected" } })
+
+        expect(yield* json(yield* request(handler, McpPaths.status, tmp.directory))).toEqual({})
+        expect(yield* prompts()).toEqual([])
+        expect(yield* prompts("?sessionID=ses_other")).toEqual([])
+        expect(yield* prompts("?sessionID=ses_editor")).toEqual(["editor:summarize"])
+        // The servers of the owner's session are not a guest's to see.
+        expect(yield* prompts("?sessionID=ses_editor", { [GUEST_REQUEST_HEADER]: "1" })).toEqual([])
+
+        const remove = (query: string) =>
+          request(handler, `/mcp/editor${query}`, tmp.directory, { method: "DELETE" }).pipe(
+            Effect.map((response) => response.status),
+          )
+        expect(yield* remove("")).toBe(404)
+        expect(yield* remove("?sessionID=ses_editor")).toBe(200)
+        expect(yield* prompts("?sessionID=ses_editor")).toEqual([])
       }),
     { trusted: true, config: { mcp: {} } },
   )

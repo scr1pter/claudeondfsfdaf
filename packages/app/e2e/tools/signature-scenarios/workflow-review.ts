@@ -280,6 +280,8 @@ export type ReviewDesk = {
   /** What the last merge, part merge and pull request were held to. */
   expected: Record<string, unknown>
   agents: Record<string, unknown>[]
+  /** What the list still answers when a folder changed and it has not noticed. */
+  listed?: Record<string, unknown>[]
   runs: Record<string, unknown>[]
   main: string
   /** The next call of this name fails with these words. */
@@ -360,7 +362,7 @@ function installDesk(input: {
   const closed = { progress: 100, diff: "", changedFiles: [] }
   // Each answer has the fields the desktop's own function sets (parallel-workspaces.ts, swarm-orchestrator.ts).
   const parallelWorkspaces = {
-    list: async () => copy(desk.agents),
+    list: async () => copy(desk.listed ?? desk.agents),
     refresh: async (id: string) => {
       await enter("refresh")
       return copy(find(id))

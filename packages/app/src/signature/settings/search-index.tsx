@@ -3,7 +3,7 @@
 // spreads its entry into defineSettingsPage, so a label or an order is written here once.
 import type { Glyph, VxsKey } from "../registry/common"
 import { settingsShown } from "./facts"
-import { searchSettings, type SettingsPageDefinition } from "../registry/settings-pages"
+import { searchSettings, searchWords, type SettingsPageDefinition } from "../registry/settings-pages"
 
 const personal = "vxs.settings.group.personal" as const
 const agents = "vxs.settings.group.agents" as const
@@ -113,7 +113,7 @@ export const settingsCatalogue = [
     group: agents,
     order: 200,
     glyph: "settings-github",
-    keywords: "github actions vector mentions schedules repository bindings",
+    keywords: "github actions workflow vector mentions schedules repository bindings",
   },
   {
     id: "subagents",
@@ -139,7 +139,7 @@ export const settingsCatalogue = [
     group: agents,
     order: 220,
     glyph: "hands",
-    keywords: "hands computer use desktop control screen recording screenshots mouse allowed blocked apps",
+    keywords: "hands computer use my computer desktop control screen recording screenshots mouse allowed blocked apps",
   },
   {
     id: "providers",
@@ -155,7 +155,8 @@ export const settingsCatalogue = [
     group: agents,
     order: 235,
     glyph: "shield",
-    keywords: "zero data retention zdr retention agreements addendum attestation providers",
+    keywords:
+      "use zero data retention for everything let the agent use the web zdr retention agreements addendum attestation providers",
   },
   {
     id: "models",
@@ -172,7 +173,7 @@ export const settingsCatalogue = [
     group: agents,
     order: 245,
     glyph: "vectorscope",
-    keywords: "vectorscope code review model",
+    keywords: "vectorscope reviews code review model",
     within: "models",
   },
   {
@@ -335,11 +336,13 @@ export function filterSettingsRows(
   t: (key: VxsKey) => string,
 ): { group: VxsKey; pages: SettingsRow[] }[] {
   const text = query.trim().toLowerCase()
+  const asked = searchWords(text)
   const hits = new Set(searchSettings(pages, text, t).map((hit) => settingsRow(hit.page, rows)))
   const groups = new Map<VxsKey, SettingsRow[]>()
   for (const row of rows) {
     const words = `${t(row.label)} ${t(row.group)} ${byId.get(row.id)?.keywords ?? ""}`.toLowerCase()
-    if (text && !words.includes(text) && !hits.has(row.id)) continue
+    const named = asked.length > 0 && asked.every((word) => searchWords(words).some((item) => item.startsWith(word)))
+    if (text && !words.includes(text) && !named && !hits.has(row.id)) continue
     groups.set(row.group, [...(groups.get(row.group) ?? []), row])
   }
   return [...groups].map(([group, pages]) => ({ group, pages }))

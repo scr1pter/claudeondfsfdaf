@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test"
 import browser from "../tools/signature-scenarios/browser"
 import composer from "../tools/signature-scenarios/composer"
 import panels from "../tools/signature-scenarios/panels"
+import settings from "../tools/signature-scenarios/settings-general"
 import tree from "../tools/signature-scenarios/sidebar"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
@@ -251,4 +252,39 @@ test("the status legend describes its menu, which takes the focus", async ({ pag
   const legend = page.locator('[data-vxs-sidebar-menu="legend"]')
   await expect(legend).toBeFocused()
   await expect(legend).toHaveAccessibleDescription(/Running.*Needs you.*Failed.*Unread/s)
+})
+
+/** How far anything around the element is scrolled that a person cannot scroll back. */
+const pushed = (element: Element) => {
+  const up = (item: Element | null): number =>
+    item ? (getComputedStyle(item).overflowY === "hidden" ? item.scrollTop : 0) + up(item.parentElement) : 0
+  return up(element)
+}
+
+async function openSettings(page: Page, name: string) {
+  await open(page, settings({ settings: name, board: "general" }))
+  await page.locator("[data-vxs-sidebar]").waitFor()
+  await page.keyboard.press("F9")
+  await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+}
+
+test("the check boxes of the custom provider form never push the form out of its dialog", async ({ page }) => {
+  await openSettings(page, "providers")
+  await page.getByRole("button", { name: "Connect", exact: true }).last().click()
+  const box = page.getByRole("dialog").locator('[data-component="checkbox"]').first()
+  const input = box.locator("input")
+  await box.scrollIntoViewIfNeeded()
+  await expect(input).toBeChecked()
+  for (const checked of [false, true, false]) {
+    await box.getByText("Calls tools").click()
+    await expect(input).toBeChecked({ checked })
+    expect(await input.evaluate(pushed)).toBe(0)
+  }
+  await page.getByRole("dialog").getByRole("textbox", { name: "Provider ID" }).focus()
+  for (let step = 0; step < 20 && !(await input.evaluate((item) => item === document.activeElement)); step++)
+    await page.keyboard.press("Tab")
+  await expect(input).toBeFocused()
+  expect(await input.evaluate(pushed)).toBe(0)
+  await page.keyboard.press("Space")
+  await expect(input).toBeChecked()
 })

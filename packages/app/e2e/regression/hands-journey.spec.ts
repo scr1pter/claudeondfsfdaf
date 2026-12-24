@@ -178,8 +178,8 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   const firstAsk = appAsk("perm_journey_app", look, "prt_journey_01")
   await pushState(page, holding(0, { phase: "asking", ask: askState(firstAsk.id, "app") }))
   const dock = await journey.ask(firstAsk)
-  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Numbers?`, exact: true })).toBeVisible()
-  await expect(dock.getByText("You mentioned Numbers in your message.", { exact: true })).toBeVisible()
+  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Numbers”?`, exact: true })).toBeVisible()
+  await expect(dock.getByText("You mentioned “Numbers” in your message.", { exact: true })).toBeVisible()
   const allow = dock.getByRole("button", { name: "Allow", exact: true })
   await journey.arm(699)
   await expect(allow).toBeDisabled()
@@ -254,7 +254,7 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   await pushState(page, holding(3, { phase: "asking", ask: askState(sensitiveAsk.id, "sensitive") }))
   const sensitive = await journey.ask(sensitiveAsk)
   await expect(
-    sensitive.getByRole("heading", { name: `${Hands.NAME} wants to click “Send” in Numbers`, exact: true }),
+    sensitive.getByRole("heading", { name: `${Hands.NAME} wants to click “Send” in “Numbers”`, exact: true }),
   ).toBeVisible()
   await expect(sensitive.getByText("This sends a message.", { exact: true })).toBeVisible()
   await expect(sensitive.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)
@@ -308,7 +308,7 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
     questions: [
       {
         header: Hands.NAME,
-        question: "Your turn in Numbers: sign in. Press Continue when you're done.",
+        question: "Your turn in “Numbers”: sign in. Press Continue when you're done.",
         options: [
           { label: "Continue", description: "I have finished this step." },
           { label: "Stop", description: "End this computer task." },
@@ -332,7 +332,7 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   await tasks(journey, false)
   await journey.question(handoff)
   const question = page.locator('[data-component="session-question-dock"]')
-  await expect(question).toContainText("Your turn in Numbers: sign in. Press Continue when you're done.")
+  await expect(question).toContainText("Your turn in “Numbers”: sign in. Press Continue when you're done.")
   await question.getByRole("radio", { name: /^Continue/ }).click()
   await question.getByRole("button", { name: "Submit", exact: true }).click()
   await expect
@@ -621,7 +621,7 @@ test("a dropped stream: the page re-reads the turn and its ask, and the ask is a
     page.locator('[data-timeline-row="UserMessage"][data-message-id="msg_zy_journey_prompt"]'),
   ).toContainText("add a total row")
   const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
-  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Numbers?`, exact: true })).toBeVisible()
+  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Numbers”?`, exact: true })).toBeVisible()
 
   // The re-read ask is the live one: Allow once is its only reply, and the turn goes on over the new stream.
   const allow = dock.getByRole("button", { name: "Allow", exact: true })
@@ -1065,8 +1065,8 @@ function holding(actions: number, patch: Partial<Computer.ComputerState> = {}): 
 
 function askState(requestID: string, kind: "app" | "sensitive" | "handoff"): Computer.ComputerState["ask"] {
   const titles = {
-    app: `Allow ${Hands.NAME} to use Numbers?`,
-    sensitive: `${Hands.NAME} wants to click “Send” in Numbers`,
+    app: `Allow ${Hands.NAME} to use “Numbers”?`,
+    sensitive: `${Hands.NAME} wants to click “Send” in “Numbers”`,
     handoff: "Your turn in Numbers",
   }
   return { requestID, directory, kind, title: titles[kind], canAlways: kind === "app", shownAt: START }

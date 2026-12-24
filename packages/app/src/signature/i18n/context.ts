@@ -104,9 +104,4 @@ export const context = {
 
   "vxs.child.talk": "Open Background tasks to talk to {{name}}",
   "vxs.child.back": "Open {{name}}",
-
-  "vxs.notFound.title": "This session cannot be found",
-  "vxs.notFound.text": "This tab points to a session that no longer exists on this server.",
-  "vxs.notFound.id": "Session ID",
-  "vxs.notFound.close": "Close tab",
 }

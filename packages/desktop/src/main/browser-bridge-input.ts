@@ -62,6 +62,7 @@ export function parseBrowserAgentInput(value: unknown): BrowserAgentInput {
     clickCount: optionalClickCount(input.clickCount),
     button: optionalButton(input.button),
     expectOrigin: optionalString(input.expectOrigin, "expectOrigin", 2048),
+    expectForgotten: optionalNumber(input.expectForgotten, "expectForgotten"),
     expectLabel: optionalString(input.expectLabel, "expectLabel", 300),
     expectNames: optionalNames(input.expectNames),
     expectCookieBanner: optionalBoolean(input.expectCookieBanner, "expectCookieBanner"),

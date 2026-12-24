@@ -288,7 +288,7 @@ export async function spki(origin: string, timeout = IDENTIFY_TIMEOUT.remote): P
   const url = new URL(origin)
   const host = url.hostname.replace(/^\[|\]$/g, "")
   // The certificate is read over a socket of its own, decided and logged as the server check's other reads are.
-  const decided = Egress.policy().enabled ? Egress.decide({ source: SERVER_CHECK, url: origin }) : undefined
+  const decided = Egress.recording() ? Egress.decide({ source: SERVER_CHECK, url: origin }) : undefined
   if (decided && decided.decision !== "allow") return null
   const grants = EgressGuard.destinations(url)
   return new Promise((resolve) => {

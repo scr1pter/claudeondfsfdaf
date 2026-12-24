@@ -34,7 +34,9 @@ async function open(page: Page, signature: boolean) {
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
-const chatSearch = (page: Page) => page.getByPlaceholder("Search chat")
+// Today's bar and the new design's have names of their own.
+const chatSearch = (page: Page) =>
+  page.getByPlaceholder("Search chat").or(page.getByRole("search", { name: "Find in chat" }).getByRole("searchbox"))
 
 for (const signature of [true, false]) {
   const look = `flag ${signature ? "on" : "off"}`

@@ -11,7 +11,8 @@ import { FileProvider } from "@/context/file"
 import { useLanguage } from "@/context/language"
 import { PromptProvider } from "@/context/prompt"
 import { SDKProvider } from "@/context/sdk"
-import { useServerSync } from "@/context/server-sync"
+import { ServerSDKProvider } from "@/context/server-sdk"
+import { ServerSyncProvider, useServerSync } from "@/context/server-sync"
 import { TerminalProvider } from "@/context/terminal"
 import { agentReviewCopy } from "@/features/agents/agent-runtime-copy"
 import { ExternalAgentFiles, ExternalAgentTerminal } from "@/features/agents/external-agent-workspace"
@@ -55,21 +56,27 @@ export function AgentSession(props: { record: AgentRecord; host: InstalledAgentH
       if (!now || before === undefined) void props.host.read(props.record.id)
     }),
   )
+  // The copy and the task are on this computer, whichever server is open: files, terminal and Rewind must not reach
+  // for the same path on another one.
   return (
-    <SDKProvider directory={() => props.record.sourcePath}>
-      <DirectoryDataProvider directory={() => props.record.sourcePath} server={() => props.host.server()}>
-        <PromptProvider>
-          <BackgroundTasksProvider sessionID={() => props.record.parentSessionId}>
-            <WorkspaceSession
-              record={props.record}
-              host={props.host}
-              tasksButton={<TasksButton />}
-              tasksPane={<BackgroundTasksPane />}
-            />
-          </BackgroundTasksProvider>
-        </PromptProvider>
-      </DirectoryDataProvider>
-    </SDKProvider>
+    <ServerSDKProvider server={() => props.host.connection()}>
+      <ServerSyncProvider server={() => props.host.connection()}>
+        <SDKProvider directory={() => props.record.sourcePath}>
+          <DirectoryDataProvider directory={() => props.record.sourcePath} server={() => props.host.server()}>
+            <PromptProvider>
+              <BackgroundTasksProvider sessionID={() => props.record.parentSessionId}>
+                <WorkspaceSession
+                  record={props.record}
+                  host={props.host}
+                  tasksButton={<TasksButton />}
+                  tasksPane={<BackgroundTasksPane />}
+                />
+              </BackgroundTasksProvider>
+            </PromptProvider>
+          </DirectoryDataProvider>
+        </SDKProvider>
+      </ServerSyncProvider>
+    </ServerSDKProvider>
   )
 }
 

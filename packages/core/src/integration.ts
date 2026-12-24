@@ -122,7 +122,13 @@ export class CodeRequiredError extends Schema.TaggedErrorClass<CodeRequiredError
 
 export class AuthorizationError extends Schema.TaggedErrorClass<AuthorizationError>()("Integration.Authorization", {
   cause: Schema.Defect(),
-}) {}
+}) {
+  // A session records this as the reason its turn failed, where people it is shared with can read it. The cause can hold
+  // a provider's or a plugin's own text, so it stays out of the sentence.
+  override get message() {
+    return "Your provider sign-in failed or could not be renewed. Check your connection, then sign in again."
+  }
+}
 
 export type Error = CodeRequiredError | AuthorizationError
 

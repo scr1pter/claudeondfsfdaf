@@ -112,7 +112,28 @@ export default defineSettingsPage({
   ...settingsEntry("appearance"),
   component: AppearancePage,
   search: [
-    { section: "vxs.settings.appearance.window", keywords: ["frame", "inset", "density", "translucent", "glass"] },
-    { section: "vxs.settings.appearance.sidebar", keywords: ["sidebar", "rail", "hide", "tabs"] },
+    { section: "vxs.settings.appearance.window", keywords: ["glass"] },
+    {
+      section: "vxs.settings.appearance.window",
+      row: "vxs.settings.appearance.frame",
+      keywords: ["inset", "flush", "edge"],
+    },
+    {
+      section: "vxs.settings.appearance.window",
+      row: "vxs.settings.appearance.density",
+      keywords: ["compact", "comfortable", "spacing"],
+    },
+    {
+      section: "vxs.settings.appearance.window",
+      row: "vxs.settings.appearance.translucent",
+      keywords: ["glass", "transparent"],
+    },
+    { section: "vxs.settings.appearance.sidebar", keywords: ["hide"] },
+    {
+      section: "vxs.settings.appearance.sidebar",
+      row: "vxs.settings.appearance.hidden",
+      keywords: ["hide", "rail", "collapse"],
+    },
+    { section: "vxs.settings.appearance.sidebar", row: "vxs.settings.appearance.tabs", keywords: ["tab bar"] },
   ],
 })

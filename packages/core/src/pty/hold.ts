@@ -73,6 +73,7 @@ export function over(locations: LocationServiceMap.Service["Service"], ref: Loca
     write: (id, data) => Effect.suspend(() => runs(id).write(id, data)),
     attach: (id, input) => Effect.suspend(() => runs(id).attach(id, input)),
     read: (id, input) => Effect.suspend(() => runs(id).read(id, input)),
+    failure: (id) => Effect.suspend(() => runs(id).failure(id)),
     reveal: (id, input) => Effect.suspend(() => runs(id).reveal(id, input)),
   }
   wrapped.set(service, pty)

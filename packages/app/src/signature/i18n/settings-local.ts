@@ -131,12 +131,14 @@ export const settingsLocal = {
   "vxs.settings.local.log.session": "Session",
   "vxs.settings.local.log.loading": "Reading the network log…",
   "vxs.settings.local.log.none": "No request matches these filters.",
-  "vxs.settings.local.log.empty": "Nothing yet. The log records requests while Vector Local is on.",
   "vxs.settings.local.log.failed": "Vector could not read the network log. {{reason}}",
   "vxs.settings.local.log.details": "Sent {{sent}} · Received {{received}} · {{reason}}",
+  "vxs.settings.local.log.decided": "Decided by {{by}}",
   "vxs.settings.local.log.erase": "Erase the network log?",
   "vxs.settings.local.log.erase.text":
     "This erases the requests in memory, the counters and the log files on this computer. It cannot be undone.",
+  "vxs.settings.local.log.erase.both":
+    "This erases the requests in memory, the counters and the log files on this computer. Vector Local and zero data retention keep one log, so it erases both. It cannot be undone.",
   "vxs.settings.local.log.erase.action": "Erase",
 
   "vxs.settings.local.setup": "Set up Vector Local",

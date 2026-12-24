@@ -630,7 +630,15 @@ export const COMPUTER_SMOKE_DRIVER_CAUSES = [
 ] as const
 // Closed facts of a failed Stop UIA lookup (overlay_driver.h, uia_native.h). They only locate the failure.
 export const COMPUTER_SMOKE_DRIVER_UIA_LOOKUPS = ["first", "refresh"] as const
-export const COMPUTER_SMOKE_DRIVER_UIA_CALLS = ["root", "hit"] as const
+export const COMPUTER_SMOKE_DRIVER_UIA_CALLS = [
+  "root",
+  "hit",
+  "security",
+  "name",
+  "belongs",
+  "equal",
+  "parent",
+] as const
 export const COMPUTER_SMOKE_DRIVER_UIA_ACTORS = ["healthy", "retired"] as const
 export const COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS = [
   "initial",
@@ -686,8 +694,9 @@ export function computerSmokeDriverFailure(value: Record<string, unknown>): Comp
   }
 }
 
-// An attempt label is optional on the first root only, and only beside it how the last wait for a retired
-// actor's thread ended. A healthy actor cannot name an expiry side.
+// An attempt label is optional on the first observation only: each attempt starts again at the root, so it holds
+// for every call that follows that root. Only beside it stands how the last wait for a retired actor's thread
+// ended. A healthy actor cannot name an expiry side.
 function computerSmokeDriverUiaFailure(value: unknown): ComputerSmokeDriverUiaFailure {
   if (
     !record(value) ||
@@ -700,7 +709,6 @@ function computerSmokeDriverUiaFailure(value: unknown): ComputerSmokeDriverUiaFa
     (value.actor === "healthy" && value.expiry !== "none") ||
     (value.rootAttempt !== undefined &&
       (value.lookup !== "first" ||
-        value.call !== "root" ||
         !(COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS as readonly unknown[]).includes(value.rootAttempt))) ||
     (value.rootWait !== undefined &&
       (value.rootAttempt === undefined ||
@@ -720,10 +728,30 @@ function computerSmokeDriverUiaFailure(value: unknown): ComputerSmokeDriverUiaFa
   }
 }
 
+export type ComputerSmokeDriverRetry = {
+  rootAttempt: Exclude<NonNullable<ComputerSmokeDriverUiaFailure["rootAttempt"]>, "initial">
+}
+
+/**
+ * Reads which attempt of the first Stop observation answered, for a passed Windows Stop that had to make it
+ * again. A pass at the first attempt says nothing. Of the failures, only a failed lookup of the first observation
+ * names its attempt, in uia. It never changes a pass.
+ */
+export function computerSmokeDriverRetry(value: Record<string, unknown>): ComputerSmokeDriverRetry | undefined {
+  if (value.rootAttempt === undefined) return undefined
+  if (
+    value.ok !== true ||
+    value.rootAttempt === "initial" ||
+    !(COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS as readonly unknown[]).includes(value.rootAttempt)
+  )
+    throw new Error("The native driver retry is invalid.")
+  return { rootAttempt: value.rootAttempt as ComputerSmokeDriverRetry["rootAttempt"] }
+}
+
 /**
  * Checks a finite driver result frame's identity and keys for the receiving platform. Only the Windows
- * driver may name the closed location of its own unskipped failure. The caller still validates ok,
- * skipped and reason; any throw is stream_invalid, a failure.
+ * driver may name the closed location of its own unskipped failure, or the attempt of a repeated pass.
+ * The caller still validates ok, skipped and reason; any throw is stream_invalid, a failure.
  */
 export function parseComputerSmokeDriverResultFrame(value: Record<string, unknown>, platform: string) {
   if (
@@ -732,12 +760,13 @@ export function parseComputerSmokeDriverResultFrame(value: Record<string, unknow
     !exact(
       value,
       platform === "win32"
-        ? ["id", "ok", "protocol", "check", "skipped", "reason", "capture", "stage", "cause", "uia"]
+        ? ["id", "ok", "protocol", "check", "skipped", "reason", "capture", "stage", "cause", "uia", "rootAttempt"]
         : ["id", "ok", "protocol", "check", "skipped", "reason", "capture"],
     )
   )
     throw new Error("The finite native result is invalid.")
-  return computerSmokeDriverFailure(value)
+  const retry = computerSmokeDriverRetry(value)
+  return computerSmokeDriverFailure(value) ?? retry
 }
 
 export type ComputerSmokeNativePhase = "artifact" | "button" | "spawn" | "ready" | "result" | "exit" | "cleanup"
@@ -794,7 +823,7 @@ export type ComputerSmokeNativeDiagnostic =
       protocol: 1
       kind: "result"
       phase: "exit"
-      stop: ComputerSmokeNativeOutcome & Partial<ComputerSmokeDriverFailure>
+      stop: ComputerSmokeNativeOutcome & Partial<ComputerSmokeDriverFailure & ComputerSmokeDriverRetry>
       capture?: ComputerSmokeNativeOutcome
       exitCode: number | null
     }
@@ -802,7 +831,7 @@ export type ComputerSmokeNativeDiagnostic =
 /**
  * Observational fixed reasons only; this receipt cannot authorize native action or replace its result.
  * `platform` is the receiving process's platform: only a win32 stop outcome may carry the Windows
- * driver's failure location, so an omitted platform rejects it.
+ * driver's failure location or the attempt of its repeated pass, so an omitted platform rejects both.
  */
 export function parseComputerSmokeNativeDiagnostic(line: string, platform?: string): ComputerSmokeNativeDiagnostic {
   if (!line.startsWith(COMPUTER_SMOKE_NATIVE_MARK) || line.length > 512)
@@ -840,14 +869,17 @@ export function parseComputerSmokeNativeDiagnostic(line: string, platform?: stri
       ...(value.architecture === undefined ? {} : { architecture: value.architecture as "x64" | "arm64" }),
     }
   }
-  // Only the Windows driver's stop outcome may name its closed failure location; capture never does.
-  const outcome = (value: unknown, stop: boolean): ComputerSmokeNativeOutcome & Partial<ComputerSmokeDriverFailure> => {
+  // Only the Windows driver's stop outcome may name its closed failure location or its attempt; capture never does.
+  const outcome = (
+    value: unknown,
+    stop: boolean,
+  ): ComputerSmokeNativeOutcome & Partial<ComputerSmokeDriverFailure & ComputerSmokeDriverRetry> => {
     if (
       !record(value) ||
       !exact(
         value,
         stop && platform === "win32"
-          ? ["ok", "skipped", "reason", "stage", "cause", "uia"]
+          ? ["ok", "skipped", "reason", "stage", "cause", "uia", "rootAttempt"]
           : ["ok", "skipped", "reason"],
       ) ||
       typeof value.ok !== "boolean" ||
@@ -864,7 +896,7 @@ export function parseComputerSmokeNativeDiagnostic(line: string, platform?: stri
       ok: value.ok,
       ...(value.skipped ? { skipped: true } : {}),
       ...(value.reason ? { reason: value.reason as ComputerSmokeNativeOutcome["reason"] } : {}),
-      ...(stop ? computerSmokeDriverFailure(value) : undefined),
+      ...(stop ? { ...computerSmokeDriverFailure(value), ...computerSmokeDriverRetry(value) } : undefined),
     }
   }
   if (

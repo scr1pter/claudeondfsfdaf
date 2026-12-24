@@ -16,6 +16,11 @@ export type PostingCheck = (input: {
 /** Sentences shown at most; the rest are counted. */
 export const SHOWN = 6
 
+/** The end of "Commit to <branch>". A checkout on no branch, or whose branch is not read yet, names none. */
+export function commitTarget(branch: string | undefined) {
+  return branch ? ` to ${branch}` : ""
+}
+
 export async function checkCommitMessage(message: string, check: PostingCheck): Promise<CommitCheck> {
   const result = await check({ memoryPostingPayload: { parts: [message], typed: true } }).catch(() => undefined)
   if (!result?.data || result.error) return { status: "unchecked" }

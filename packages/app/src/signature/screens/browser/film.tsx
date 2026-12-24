@@ -1,6 +1,7 @@
 // The screenshots at full size over the stage: one at a time, the strip of all of them under it. The page itself is
 // hidden while this is open (controller `cover`), because it would paint over it.
 import { Dialog } from "@kobalte/core/dialog"
+import { useLayersAbove } from "@vectordevai/ui/context/dialog"
 import { createMemo, For, Show } from "solid-js"
 import type { BrowserController } from "./controller"
 import { CrossGlyph, NextGlyph, PreviousGlyph } from "./glyphs"
@@ -9,11 +10,13 @@ const HEADER = 44
 
 export function BrowserFilm(props: { browser: BrowserController }) {
   const t = props.browser.t
+  let panel: HTMLElement | undefined
   const shots = createMemo(() =>
     props.browser.steps().flatMap((step, index) => (step.shot ? [{ step, index, shot: step.shot }] : [])),
   )
   const at = createMemo(() => shots().findIndex((item) => item.index === props.browser.film()))
   const current = createMemo(() => shots()[at()])
+  useLayersAbove({ panel: () => panel, open: () => !!current() })
   const move = (by: number) => {
     const next = shots()[at() + by]
     if (next) props.browser.openFilm(next.index)
@@ -29,6 +32,7 @@ export function BrowserFilm(props: { browser: BrowserController }) {
         <Show when={current()}>
           {(shown) => (
             <Dialog.Content
+              ref={panel}
               data-vxs-browser-film
               aria-modal="true"
               aria-label={t("vxs.browser.film")}

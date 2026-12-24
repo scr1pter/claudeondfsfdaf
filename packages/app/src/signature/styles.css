@@ -12,6 +12,8 @@
 @import "./composer/docks.css";
 @import "./composer/docks-session.css";
 @import "./composer/spend-stop.css";
+@import "./screens/vectorscope/vectorscope.css";
+@import "./screens/vectorscope/review/review.css";
 @import "./screens/session-dialogs/session-dialogs.css";
 @import "./screens/workflows/dialogs/dialogs.css";
 @import "./screens/connections/connections.css";
@@ -29,6 +31,7 @@
 @import "./screens/automations/automations.css";
 @import "./screens/session-tools/editor.css";
 @import "./screens/session-tools/terminal.css";
+@import "./screens/session-tools/not-found.css";
 @import "./screens/walkthrough/walkthrough.css";
 @import "./composer/model-picker/model-picker.css";
 @import "./composer/model-picker/models-more.css";
@@ -42,6 +45,7 @@
 @import "./screens/codium/codium.css";
 @import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";
+@import "./screens/browser/import-signins.css";
 @import "./screens/workflows/review/review.css";
 @import "./screens/workflows/runs/runs.css";
 @import "./screens/palette/palette.css";
@@ -50,6 +54,7 @@
 @import "./panels/changes.css";
 @import "./screens/artifacts/artifacts.css";
 @import "./screens/session-tools/context.css";
+@import "./frame/window-material.css";
 @import "./screens/startup/startup.css";
 @import "./screens/onboarding/onboarding.css";
 @import "./screens/commands/hands-setup.css";
