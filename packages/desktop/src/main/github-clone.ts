@@ -11,7 +11,7 @@ import { GitGuard } from "@vectordevai/core/git-guard"
 
 import { buildOauthPushHeader, parseGithubRemote } from "./github"
 import { apiHeaders, getGithubToken, logoutGithub } from "./github-auth"
-import { execGit, gitCommand } from "./git"
+import { connectRefusal, execGit, gitCommand } from "./git"
 import {
   outsideAgentPath,
   signalAgentProcess,
@@ -224,12 +224,15 @@ async function performClone(
   if (run.canceled) fail("canceled", MESSAGES.canceled)
   if (reused) return { ok: true, directory: target, reused: true, fullName }
 
+  const url = `https://github.com/${fullName}.git`
+  const blocked = await connectRefusal(["clone", "--", url], { cwd: parent, env: environment, file: git.path })
+  if (blocked) fail("failed", blocked)
   run.partial = await createPartial(context)
   // Least privilege: a repository GitHub reports as public clones without the token.
   const auth = token && lookup.private !== false ? await writeAuthConfig(run, token) : undefined
   if (run.canceled) fail("canceled", MESSAGES.canceled)
   const result = await runClone(runId, run, git.path, {
-    url: `https://github.com/${fullName}.git`,
+    url,
     target: run.partial,
     cwd: parent,
     env: gitCloneEnvironment(environment, auth, git.legacy),
