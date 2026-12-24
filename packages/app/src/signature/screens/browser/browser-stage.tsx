@@ -17,7 +17,7 @@ import { createBrowserController } from "./controller"
 import { browserWindowApi } from "./desktop-window"
 import { focusAsk } from "./focus-ask"
 import { RunCardParts } from "./run-card"
-import { onHanded } from "./to-chat"
+import { onHanded } from "./hand-over"
 
 /** The tasks whose browser is in a window of its own, and those whose tabs came back while another task was shown. */
 const [windows, setWindows] = createStore<Record<string, "open" | "back" | undefined>>({})

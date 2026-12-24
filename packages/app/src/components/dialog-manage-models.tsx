@@ -1,3 +1,4 @@
+import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Dialog as DialogV2, DialogBody, DialogHeader, DialogTitleGroup } from "@vectordevai/ui/v2/dialog-v2"
 import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
@@ -116,7 +117,10 @@ const DialogManageModels: Component = () => {
                       <SettingsListV2>
                         <For each={group.items}>
                           {(item) => (
-                            <SettingsRowV2 title={modelDisplayName(item)} description="">
+                            <SettingsRowV2
+                              title={modelDisplayName(item)}
+                              description={freeModelTrainingLabel(item) ?? ""}
+                            >
                               <div>
                                 <SwitchV2
                                   checked={manage.visible(item)}

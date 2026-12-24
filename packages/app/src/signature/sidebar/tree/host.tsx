@@ -1,9 +1,10 @@
 // One host group (FRAME 3.7; Chat 216-231, More 205-296): the host row with its glyph, name and state, "View" and "+",
 // then its repositories (or label groups), each with its rows and "Show N more". The host row collapses its group
 // (Chat) and then shows the host's counts; with three hosts or more it opens the Hosts menu instead (More).
-import { createComputed, createEffect, createMemo, createSignal, Match, on, Show, Switch } from "solid-js"
+import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
+import { dropRepeats } from "../../screens/codium/modal"
 import { FirstRunRows, useFirstRun } from "../../screens/onboarding/first-run"
 import { DiamondGlyph } from "../glyphs"
 import { HostAddMenu } from "../menus/host-add"
@@ -182,6 +183,18 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
   const [button, setButton] = createSignal<HTMLElement>()
   const list = createMemo(() => props.tree.list(props.group))
   const counts = createMemo(() => projectCounts(props.group.sessions))
+  // "Show N more" goes once it is pressed: the keyboard is then on the first row it brought, or while older sessions are
+  // read on the last one, or on the repository. A held Enter does not open that row. After a pointer press it stays
+  // free, and what is typed next is for the message box.
+  const showMore = (event: MouseEvent & { currentTarget: HTMLElement }) => {
+    const sidebar = event.detail === 0 && event.currentTarget.closest("[data-vxs-sidebar]")
+    const before = new Set(list().rows.map((row) => row.id))
+    void props.tree.unfold(props.group)
+    const rows = list().rows.map((row) => row.id)
+    if (!sidebar) return
+    dropRepeats()
+    focusRow(sidebar, [...rows.filter((id) => !before.has(id)), ...rows.toReversed(), props.group.key])
+  }
   // The server may have more than it said: then the line gives no number.
   const rest = () => {
     const some = list().rows.length + list().live.length > 0
@@ -196,23 +209,6 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
         ? ctx.t("vxs.tree.project.needs", { count: counts().needs })
         : ctx.t("vxs.tree.project.active", { count: counts().active }),
     ].join(" · ")
-
-  // "Show N more" goes with the rows it brings, and the keyboard goes on at the first of them. A computed runs before
-  // the line is taken away, an effect after the rows are drawn (focus.ts).
-  let line: HTMLButtonElement | undefined
-  let host: Element | null = null
-  createComputed(() => {
-    list()
-    host = line && line === document.activeElement ? line.closest('[data-vxs-part="tree-host"]') : null
-  })
-  createEffect(
-    on(list, (now, before) => {
-      if (!host || document.activeElement !== document.body) return
-      const had = before?.rows.map((row) => row.id)
-      const first = now.rows.find((row) => !had?.includes(row.id))
-      focusRow(host, [...(first ? [first.id] : []), props.group.key])
-    }),
-  )
 
   return (
     <>
@@ -286,12 +282,7 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
         </Show>
         <Show when={list().more || list().uncounted}>
           <div data-vxs-part="tree-more">
-            <button
-              ref={line}
-              type="button"
-              data-component="vxs-tree-more"
-              onClick={() => void props.tree.unfold(props.group)}
-            >
+            <button type="button" data-component="vxs-tree-more" onClick={showMore}>
               {rest()}
             </button>
           </div>

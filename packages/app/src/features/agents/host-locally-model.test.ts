@@ -13,6 +13,7 @@ import {
   hostLocallyZdr,
   hostRows,
   hostState,
+  type HostRow,
   installOptions,
   modelFlag,
   NOTE_LABEL,
@@ -100,6 +101,10 @@ describe("Host locally rows", () => {
     expect(ids("ready")).toEqual(["claude-code"])
     expect(ids("GITHUB copilot")).toEqual(["copilot"])
     expect(ids("nothing like this")).toEqual([])
+    // The signature launcher's row says more than the status word, and the search finds that too.
+    expect(ids("your command")).toEqual([])
+    const line = (row: HostRow) => (row.state === "ready" ? "Ready · your installed command line" : "")
+    expect(filterHostRows(rows, "your command", line).map((row) => row.agent.id)).toEqual(["claude-code"])
   })
 
   test("the five statuses read as the launcher names them", () => {

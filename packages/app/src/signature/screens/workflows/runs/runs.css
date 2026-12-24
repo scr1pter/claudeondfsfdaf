@@ -1041,6 +1041,13 @@ html[data-shell="signature"] .vxs-launcher [data-part="field"]::placeholder {
   color: var(--vxs-text-3);
   opacity: 1;
 }
+/* The field's border shows its focus, as on the board; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] .vxs-launcher [data-part="field"]:focus-visible,
+  html[data-shell="signature"] [data-vxs-launcher-amounts] input:focus-visible {
+    outline: none !important;
+  }
+}
 html[data-shell="signature"] .vxs-launcher [data-part="field"]:focus-visible {
   border-color: rgba(182, 159, 247, 0.45);
 }
