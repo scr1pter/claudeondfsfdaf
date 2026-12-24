@@ -15,10 +15,11 @@ Files: `api/_lib/codium-owner-dashboard.ts`, `api/_lib/codium-perks.ts`, `packag
 `packages/web/src/components/marketing/owner/CodiumOwner.tsx` and its test, `packages/web/test/codium-public.test.ts`,
 `test/codium-owner.test.ts`, the docs, ops and hosted files named in each section below, and this file.
 
-**Evidence status.** This branch was drafted and assembled without the Bun turn: no test, typecheck or format run was
-made. Each section names the red-before run (the source files to restore from origin/main) and the mutation to make.
-The holder of the Bun turn runs them one file at a time (`bun test --timeout 30000 <file>` from the package folder)
-and records the results and the sha256 after each restore under "Runs" below.
+**Evidence status.** This branch was drafted and assembled without the Bun turn. The verifier's runs on 3 Dec 2026
+(red-before, green, one or more mutations per item, typechecks and the neighbouring test files) are recorded under
+"Runs" at the end; the "(to run)" and "(owed)" wording in the dated sections below is the drafter's and is answered
+there. On 3 Dec 2026 the verifier also merged origin/main and landed the A39 notes annotations that open PR #160 had
+held (section "2026-12-03: verified" below).
 
 ## 2026-11-21, P1-2 EV-07/EV-08: one unreadable switch no longer empties the owner's controls or the listing
 
@@ -293,17 +294,15 @@ with no notice recorded (none today, since no hosted plan is live).
   on its own, so a corrupt `everywhere` record hides only the everywhere perk; `perks-off` and `codium` still fail
   closed. The owner dashboard lists unreadable switches in `unreadableSwitches`. See
   `v2-p0/cl-codium-server-fixes.md`." (Not written here: branch `cl-v2-records` edits that file this wave.)
-- `docs/vector/build/codium-a39-remote-relay-notes.md` (held by Codex's open draft PR #160): the codium-doc-annotations
-  A39 annotations, to write once #160 merges or no longer touches the file. At the Internal API row: "2026-11-25:
-  `job-offer` forwards a signed offer to the laptop since EV-06, and `presence` reflects kills and suspensions with
-  an optional `reason` since EV-05 (see `vector-everywhere-deviations.md`, "2026-11-15, EV-06" and EV-05)."; at the
-  `internal.test.ts` row: "job-offer forwarding (EV-06)" in place of "job-offer 501"; at the `relay.test.ts` row: the
-  reserved `job.offer` is a client's frame, the server's signed `job-offer` forwards; at the "CI only" paragraph: the
-  same dated note in place of "`job-offer` answers 501".
+- `docs/vector/build/codium-a39-remote-relay-notes.md`: **done 3 Dec 2026** on this branch (#160 merged on 26 Nov
+  2026 and no open PR touches the file now). Written as dated annotations after each block, not as the in-place
+  replacements first proposed here, because EV-06's review set the form "a dated one-line annotation at each anchor
+  ... nothing is rewritten".
 - `docs/vector/build/vector-everywhere-deviations.md`, under the EV-05 and EV-06 "Request to Codium (or the lead)"
-  bullets: "The owner guards row for `everywhere` landed on 2026-11-25 in branch cl-codium-server-fixes; the A39 notes
-  annotations wait on open PR #160." The other anchors EV-06 lists (MODEL-PLANS.md :127, codium-deviations.md
-  :882-883, codium-build-spec.md :539 and :801) are outside this branch's files.
+  bullets: "The owner guards row for `everywhere` landed on 2026-11-25 and the A39 notes annotations on 2026-12-03,
+  both in branch cl-codium-server-fixes." The other anchors EV-06 lists (MODEL-PLANS.md :127, codium-deviations.md
+  :882-883, codium-build-spec.md :539 and :801) and EV-09's codium-a40-remote-api-notes.md are outside this item
+  (the drafted item covered the guards table and the A39 notes only).
 - `docs/vector/build/codium-deviations.md` (branch `cl-v2-records` edits it this wave), H1c's "**R11, the notice.**"
   (about :5660; the triage named it as :5613-5614) and "The email notice of the 14 days (R11)" (about :5773; triage
   :5716): add "Built 2026-11-25: `sendHostedDiskNotice` emails the date once, from the transition that set it or the
@@ -339,8 +338,8 @@ allowed here; the merge is the pusher's).
   **Dropped 2026-11-25: covered by #103.**
 - The A39 notes annotations (from `3555ef18d`): **held 2026-11-25**, because the live open-PR check before the first
   edit found `docs/vector/build/codium-a39-remote-relay-notes.md` in Codex's open draft PR #160 (it was not in the
-  planning list). The text to write is under "Lane pointers to fold back". The guards row, its paragraph and the
-  docs test landed.
+  planning list). The guards row, its paragraph and the docs test landed. **Landed 2026-12-03** after #160 merged
+  (section "2026-12-03: verified").
 - `api/_lib/hosted-sessions.ts` (from `f65a4206c`): restored, as #160 touches it; the key lives in `hosted-crons.ts`
   (key-location ruling above).
 - hosted-r12 (draft `1721da3d9`): not picked; it needs `hosted-sessions.ts` (#160). The A15/A16 phase review and the
@@ -370,6 +369,9 @@ allowed here; the merge is the pusher's).
 - The notice is subscriber-facing email (not website copy). It goes live only when hosted plans are live.
 - One more provider-free store key per ended account (`hosted:disk-notice:<account>`, lapsing a day after the date);
   account deletion erases it.
+- A known bound (verifier, 3 Dec 2026): the nightly retry reads the first 200 dates still ahead, earliest first,
+  including accounts already noticed. Only with more than 200 accounts ending inside 14 days could a failed send wait
+  past one night for an earlier date to fall out of the range. No hosted plan is live, so it is left as built.
 
 **Owner items.**
 
@@ -377,51 +379,88 @@ allowed here; the merge is the pusher's).
   are the owner's). Resend and `VECTOR_PURCHASE_EMAIL_FROM` are already used by the vault notice.
 - Nothing here deploys, registers, buys or changes production configuration, and no flag changes.
 
+## 2026-12-03: verified
+
+**Merge.** `git merge origin/main` (`2fb72ad6a`, #188) at `13e0ba8ee`, no conflicts. Between `c89a69bd1` and
+`2fb72ad6a` main changed none of this branch's files. It did change `api/_lib/hosted-sessions.ts` (#160's
+`COMPARE_AND_SET_WITH_EXPIRY` for its SAVE script), which `hosted-crons.ts` imports from; the hosted tests below run on
+the merged tree. `bun install --ignore-scripts` once after the merge.
+
+**Re-check against main and Codex's PRs.** On main, no `disk-notice`, `unreadableSwitches` or R46-13 change exists, so
+no item is covered. Open PRs at the check: #180 (`packages/engine/script/verify-windows-holder-bundle.ts` only) and
+the held draft #68 (website copy files); neither touches a file of this branch. #160 (estimate-cache-fence) merged on
+26 Nov 2026, so `docs/vector/build/codium-a39-remote-relay-notes.md` and `api/_lib/hosted-sessions.ts` are free. No
+other local `cl-` branch touches this branch's files.
+
+**A39 notes annotations landed** (commit `377ea75bf`, the held part of codium-doc-annotations). Three dated
+annotations, each placed right after the block it corrects, nothing above them rewritten: after the "What changed"
+table (`job-offer` forwards signed offers to computers since EV-06; `presence` answers `online: false` with an optional
+`reason` since EV-05), after the tests table (the `internal.test.ts` and `relay.test.ts` rows), and after the "CI
+only" paragraph (the smoke's offer and kill-flag checks since EV-06). Facts re-read on the merged tree:
+`packages/relay/src/account-relay.ts` `presence()` and `jobOffer()`, `packages/relay/test/internal.test.ts`,
+`packages/relay/test/relay.test.ts`, `packages/relay/e2e/relay-smoke.ts` and `vector-everywhere-deviations.md`
+(EV-05, EV-06). New case in `packages/web/test/codium-owner-guards-doc.test.ts`: "the A39 relay notes follow each
+block that says job-offer answers 501 with a dated EV-06 annotation".
+
+**Lead ruling (3 Dec 2026).** The annotation form follows EV-06's review ("a dated one-line annotation at each anchor
+... nothing is rewritten") rather than the in-place replacements the 2026-11-25 pointer proposed: the notes stay a
+record of A39 as built. The key-location ruling for `hostedDiskNoticeKey` stands although `hosted-sessions.ts` is free
+now: `hosted-crons.ts` is the key's only writer, and moving it would change a working file for no gain.
+
+**Review.** Every source change re-read on the merged tree. One bound is recorded under "Risks" (the nightly retry's
+200 dates). Nothing else found to change.
+
 ## Runs
 
-Owed to the holder of the Bun turn, one file at a time, with `bun test --timeout 30000 <file>`; nothing was run while
-drafting or assembling.
+Verifier, 3 Dec 2026, on the merged tree, one Bun process at a time, `GITHUB_ACTIONS=false bun --no-env-file test
+--timeout 30000 <file>`. Root tests run from `test/` (the root `bunfig.toml` refuses tests from the repository root;
+CI's "Run hosted API tests" uses the same folder), web tests from `packages/web`. Each red-before restored only the
+named source files from origin/main (`git checkout origin/main -- <files>`), each mutation edited one line, and each
+was undone with `git checkout HEAD -- <file>` and a clean `git status`. The sha256 is the file after that restore.
 
-- P1-2, owner case. Runs (owed to the Bun-turn holder): red-before: restore `api/_lib/codium-owner-dashboard.ts` from
-  origin/main, run `bun test --timeout 30000 test/codium-owner.test.ts` from the repository root, expect "EV-07/EV-08:
-  one unreadable switch record leaves every other control listed and names itself" red (`switches: []`); green: the
-  same on the branch; mutation: the dashboard's inner `Promise.allSettled` back to `Promise.all` (and `switchReads`
-  back to `values[2].value`), expect the same case red; sha256 of `api/_lib/codium-owner-dashboard.ts` after restore:
-  owed.
-- P1-2, listing. Runs (owed): red-before: restore `api/_lib/codium-perks.ts` from origin/main, run
-  `bun test --timeout 30000 test/codium-public.test.ts` from `packages/web`, expect "unreadable or corrupt runtime
-  data hides the perks it gates, without leaking partial successes" and "EV-08: everywhere lists only when ready, with
-  Remote listed and the everywhere switch on" red; green: the same on the branch; mutation: drop the
-  `.catch(() => undefined)` on the per-switch read, expect both cases red; sha256 of `api/_lib/codium-perks.ts` after
-  restore: owed.
-- P1-2, owner page. Runs (owed): red-before: restore
-  `packages/web/src/components/marketing/owner/CodiumOwner.tsx` from origin/main, run
-  `bun test --timeout 30000 src/components/marketing/owner/CodiumOwner.test.ts` from `packages/web`, expect
-  "EV-07/EV-08: an unreadable switch keeps its row, its label and its setter, marked Unreadable" red; green: the same
-  on the branch; mutation: drop the `unreadableSwitches` map in the Runtime controls, expect the same case red; sha256
-  of `CodiumOwner.tsx` after restore: owed.
-- codium-doc-annotations. Runs (owed): red-before: restore `docs/vector/owner-actions/codium-owner-guards.md` from
-  origin/main, run `bun test --timeout 30000 test/codium-owner-guards-doc.test.ts` from `packages/web`, expect both
-  cases red; green: the same on the branch; mutation: delete the `everywhere` row, expect "the guards table has a row
-  naming every Codium runtime switch" red with `["everywhere"]`; sha256 of `codium-owner-guards.md` after restore:
-  owed.
-- R46-13. Runs (owed): red-before: restore `api/_lib/ops-settings.ts` from origin/main, run
-  `bun test --timeout 30000 test/on-call.test.ts` from the repository root, expect "R46-13: a monitor URL keeps the
-  host it checked, without a trailing dot" and "R46-13: a monitor added with a trailing dot is saved and sent to the
-  Worker without it" red; green: the same on the branch (the file's other cases too); mutation: remove
-  `url.hostname = host`, expect both R46-13 cases red; sha256 of `api/_lib/ops-settings.ts` after restore: owed.
-  Regression: `test/ops-screens.test.ts`.
-- P1-10. Runs (owed): red-before: restore `api/_lib/hosted-crons.ts` from origin/main and add back only the
-  `hostedDiskNoticeKey` export line (see the P1-10 section), run `bun test --timeout 30000
-  test/hosted-lifecycle.test.ts` from the repository root, expect (a) to (g) of "the kept disks' notice (P1-10)" red
-  ((d) and (g) only at their nightly `noticed` check); green: the same on the branch (the file's other cases too);
-  mutations: the four in the P1-10 section, each expecting the named case red; sha256 of `api/_lib/hosted-crons.ts`
-  after restore: owed.
-  Neighbours: `test/hosted-copy.test.ts`, `test/account-delete.test.ts`, `test/hosted-provider.test.ts`,
-  `test/hosted-ledger.test.ts`, `test/hosted-reaper.test.ts`, `test/hosted-sessions-api.test.ts`,
-  `test/codium-outbox.test.ts`.
-- Docs: `test/no-personal-paths.test.ts` from the repository root.
-- Typecheck: the API (root tsconfig), `packages/schema` and `packages/web`. Lint (`oxlint`) on the changed files.
-- CI on the pushed branch, then a push with an explicit branch name (`git push origin cl-codium-server-fixes`) and a
-  **draft** PR: both P1s need the lead's final look before it leaves draft. If the PR body mentions #87, it says only
-  that Codex closed it.
+| Item                   | Test file                                               | Green                         | Red-before                                                                                                                                                                                                                                                                                                                      | Mutation                                                                                                                                                                                                                                                                                       |
+| ---------------------- | ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1-2, owner            | `test/codium-owner.test.ts`                             | 37 pass, 1 skip, 0 fail       | `codium-owner-dashboard.ts` from main: the EV-07/EV-08 case red (`switches` came back `[]`), 36 pass                                                                                                                                                                                                                            | the inner `Promise.allSettled` back to `Promise.all` with `switches` the raw reads: the same case red                                                                                                                                                                                          |
+| P1-2, listing          | `packages/web/test/codium-public.test.ts`               | 14 pass                       | `codium-perks.ts` from main: "unreadable or corrupt runtime data hides the perks it gates ..." and "EV-08: everywhere lists only when ready ..." red, 12 pass                                                                                                                                                                    | the per-switch `.catch(() => undefined)` dropped: the same two red. Fail closed: a `.catch` added to the `perks-off` read turns "unreadable or corrupt runtime data ..." red                                                                                                                    |
+| P1-2, owner page       | `src/components/marketing/owner/CodiumOwner.test.ts`    | 22 pass, 1 fail (environment) | `CodiumOwner.tsx` from main: "EV-07/EV-08: an unreadable switch keeps its row ..." red (no `>Everywhere</label>`)                                                                                                                                                                                                                | the `unreadableSwitches` rows mapped over an empty list: the same case red                                                                                                                                                                                                                     |
+| Doc annotations        | `packages/web/test/codium-owner-guards-doc.test.ts`     | 3 pass                        | `codium-owner-guards.md` from main: both guards cases red. `codium-a39-remote-relay-notes.md` from main: the A39 case red, naming the "What changed" table, the tests table and the "CI only" paragraph                                                                                                                          | the `everywhere` row deleted: both guards cases red, naming `everywhere`. The "CI only" annotation deleted: the A39 case red, naming that paragraph                                                                                                                                             |
+| R46-13                 | `test/on-call.test.ts`                                  | 32 pass, 1 skip, 0 fail       | `ops-settings.ts` from main: both R46-13 cases red (the unit case got `https://example.com./x`), 30 pass                                                                                                                                                                                                                         | `url.hostname = host` removed: both R46-13 cases red                                                                                                                                                                                                                                           |
+| P1-10                  | `test/hosted-lifecycle.test.ts`                         | 30 pass                       | `hosted-crons.ts` from main plus only the `hostedDiskNoticeKey` export line: (a) to (g) red, 23 pass. (a), (b), (e), (f) at their email or key counts; (c) at its first marker check (expected the date, got none); (d) and (g) at their nightly `noticed` check (main has no `noticed`)                                          | `added === 1 &&` dropped: (a) red. The return branch's `DEL` dropped: (b) red. The key dropped from the P5 `DEL` list: (c) red. The nightly marker comparison dropped: (a) and (f) red                                                                                                           |
+
+sha256 after restore: `api/_lib/codium-owner-dashboard.ts` `89f3392d14fe6bd494864fb0c54b9a15aa0df95577b7e4e3e22b0f298506ddec`;
+`api/_lib/codium-perks.ts` `a8fb024ea853da4222c083fb6fe5d8738e60eddac3b82c5c259a14e9df3c213f`;
+`packages/web/src/components/marketing/owner/CodiumOwner.tsx`
+`814adb8505d01ea3ecf0d64c0e444ee1f498f50d3324ee32d05747c6f81e8a32`; `docs/vector/owner-actions/codium-owner-guards.md`
+`d34884536ba0b3fb52d73a4c16a0a37671dc5dd41ec9cc6cf8292def214a8926`;
+`docs/vector/build/codium-a39-remote-relay-notes.md` `1bb84effa30587f9b76cd9aa82f54b319120cc0dd7cbf78c6ab7e76e621a4437`;
+`api/_lib/ops-settings.ts` `07712fe2970b035ae87491c08a970da785ac1a347cc1cc64d139d381a6765135`; `api/_lib/hosted-crons.ts`
+`d10615cb10838b11a5932e4277af1f895212ebdb129e10e172f688a450561c97`.
+
+**Environment-only failures (CI runs them).** `CodiumOwner.test.ts` "the private owner shell survives production
+pruning and is removed from the sitemap" spawns `node`, which this Mac's PATH lacks ("Executable not found in $PATH:
+node"); it fails the same way with main's `CodiumOwner.tsx`. `test/api-module-loading.test.ts` fails its three
+fresh-Node-process cases for the same reason. CI has Node: the Vector Codium lane's test picker
+(`packages/cloud/src/codium-ci-tests.ts`) and test.yml's "Run hosted API tests".
+
+**Skips.** Every skip above is a `describe.skipIf(!valkeyURL)` block or the Redis-gated cloud ticket case; the Vector
+Codium lane runs them with real Valkey.
+
+**Neighbours, green.** From `test/`: `hosted-copy` 7 pass; `account-delete` 47 pass, 1 skip; `hosted-provider` 39;
+`hosted-ledger` 35, 1 skip; `hosted-reaper` 27; `hosted-sessions-api` 65, 1 skip; `codium-outbox` 18, 2 skip;
+`hosted-jobs` 32, 1 skip; `release-guard` 36, 1 skip; `ops-worker-contract` 9; `ops-domain-health` 9;
+`ops-payment-pipeline` 10; `ops-screens` 9; `ship-desk` 27, 2 skip; `github-webhook` 31; `codium-founding` 24, 1 skip;
+`brain-vault-api` 23; `playbooks-api` 17; `remote-phone-api` 8; `roadmap-api` 16, 1 skip; `support-reports-api` 18,
+1 skip; `phone-app` 10, 1 skip; `no-personal-paths` 1 (run again after this entry). From `packages/web`:
+`everywhere-remote-adapter` 21; `everywhere-lane` 14; `cloud-agents-start` 1 skip (needs `VECTOR_TEST_REDIS_URL`).
+
+**Typecheck.** The API through the root `tsconfig.json` (`bun typecheck --project ../../tsconfig.json` from
+`packages/engine`, as the Vector Codium lane runs it): exit 0. `packages/schema` `bun typecheck`: exit 0.
+`packages/web` `bun typecheck` (`astro check`): 0 errors, 0 warnings, 470 hints from before.
+
+**Lint and format.** oxlint's type-aware pass needs Node (tsgolint) and did not run. Without it (the repo's config
+with `typeAware` off, through Bun), oxlint on the twelve changed code and test files found 0 warnings and 0 errors. No
+workflow runs oxlint. Prettier is not enforced in CI, and the touched files were already not in Prettier's form on
+main, so nothing was reformatted.
+
+**Still owed.** CI on the pushed branch. Push with `git push origin cl-codium-server-fixes` and open a **draft** PR:
+both P1s need the lead's look before it leaves draft. If the PR body mentions #87, it says only that Codex closed it.
