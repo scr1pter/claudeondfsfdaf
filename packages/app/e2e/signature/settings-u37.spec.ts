@@ -140,6 +140,8 @@ const select = (page: Page, name: string) => page.getByRole("button", { name })
 async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
+  // The menu takes the focus a moment after it is drawn.
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="menu"]'))).toBe(true)
   await page.getByRole("menuitemradio", { name: option, exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(select(page, name)).toContainText(shown)
