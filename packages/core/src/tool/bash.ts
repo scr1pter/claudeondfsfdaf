@@ -7,16 +7,19 @@ import { ChildProcess } from "effect/unstable/process"
 import { Config } from "../config"
 import { makeLocationNode } from "../effect/app-node"
 import { FSUtil } from "../fs-util"
+import { Location } from "../location"
 import { LocationMutation } from "../location-mutation"
 import { AppProcess } from "../process"
 import { PermissionV2 } from "../permission"
 import { PositiveInt } from "../schema"
 import { which } from "../util/which"
+import { WorkTree } from "../util/work-tree"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
 import { Egress } from "../local-mode/egress"
 import { LocalCommand } from "../local-mode/command"
+import { LocalShell } from "../local-mode/shell"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 
 export const name = "bash"
@@ -115,6 +118,13 @@ const layer = Layer.effectDiscard(
     const appProcess = yield* AppProcess.Service
     const config = yield* Config.Service
     const permission = yield* PermissionV2.Service
+    const local = yield* LocalShell.Service
+    const directory = WorkTree.real((yield* Location.Service).directory)
+    // What a command in Vector Local's sandbox may write: the whole checkout, also for a session in a subfolder of it.
+    // Read once, before any command runs, so none can widen it by removing the checkout's own `.git`.
+    const workspaceRoot = WorkTree.root(directory) ?? directory
+    // The sessions already told, on their first command in Vector Local's sandbox, what it limits.
+    const told = new Set<string>()
 
     yield* tools
       .register({
@@ -139,6 +149,9 @@ const layer = Layer.effectDiscard(
                 messageID: context.assistantMessageID,
                 callID: context.toolCallID,
               }
+              // Refused before anything is asked: this computer has no sandbox to run any command in.
+              const refused = local.refusal()
+              if (refused !== undefined) return yield* new ToolFailure({ message: refused })
               const target = yield* mutation.resolve({ path: input.workdir ?? ".", kind: "directory" })
               const external = target.externalDirectory
               if (external)
@@ -148,10 +161,6 @@ const layer = Layer.effectDiscard(
                   agent: context.agent,
                   source,
                 })
-              const warnings = externalCommandDirectories(input.command, target.canonical).map(
-                (directory) =>
-                  `Command argument references external directory ${path.join(directory, "*").replaceAll("\\", "/")}. Bash runs with host-user filesystem, process, and network authority; this scan is advisory only.`,
-              )
               const entries = yield* config.entries()
               const selectedShell = Object.assign(
                 {},
@@ -192,13 +201,27 @@ const layer = Layer.effectDiscard(
                 })
               if ((yield* fs.stat(target.canonical)).type !== "Directory")
                 return yield* Effect.fail(new Error(`Working directory is not a directory: ${target.canonical}`))
-              const command = ChildProcess.make(input.command, [], {
+              // While Vector Local is on the command runs in its sandbox, or not at all, as the engine's shell tool runs
+              // its own.
+              const sandbox = local.decide({ shell, command: input.command, cwd: target.canonical, workspaceRoot })
+              if (sandbox?.type === "refused") return yield* new ToolFailure({ message: sandbox.message })
+              const warnings = externalCommandDirectories(input.command, target.canonical).map(
+                (directory) =>
+                  `Command argument references external directory ${path.join(directory, "*").replaceAll("\\", "/")}. ${sandbox ? "This" : "Bash runs with host-user filesystem, process, and network authority; this"} scan is advisory only.`,
+              )
+              if (sandbox && !told.has(context.sessionID)) {
+                told.add(context.sessionID)
+                warnings.unshift(sandbox.notice)
+              }
+              const options = {
                 cwd: target.canonical,
-                shell,
-                stdin: "ignore",
+                stdin: "ignore" as const,
                 detached: process.platform !== "win32",
                 forceKillAfter: Duration.seconds(3),
-              })
+              }
+              const command = sandbox
+                ? ChildProcess.make(sandbox.command, sandbox.args, { ...options, shell: false, env: sandbox.env })
+                : ChildProcess.make(input.command, [], { ...options, shell })
               const timeout = input.timeout ?? DEFAULT_TIMEOUT_MS
               const result = yield* appProcess
                 .run(command, {
@@ -221,6 +244,8 @@ const layer = Layer.effectDiscard(
               }
 
               const output = result.output?.toString("utf8") || "(no output)"
+              const stopped = sandbox?.explain({ output, code: result.exitCode })
+              if (stopped !== undefined) warnings.push(stopped)
               const notice = result.outputTruncated
                 ? "[output capture truncated at the in-memory safety limit]"
                 : undefined
@@ -230,7 +255,13 @@ const layer = Layer.effectDiscard(
                 truncated: result.outputTruncated === true,
                 ...(warnings.length ? { warnings } : {}),
               }
-            }).pipe(Effect.mapError(() => new ToolFailure({ message: `Unable to execute command: ${input.command}` }))),
+            }).pipe(
+              Effect.mapError((error) =>
+                error instanceof ToolFailure
+                  ? error
+                  : new ToolFailure({ message: `Unable to execute command: ${input.command}` }),
+              ),
+            ),
         }),
       })
       .pipe(Effect.orDie)
@@ -240,5 +271,14 @@ const layer = Layer.effectDiscard(
 export const node = makeLocationNode({
   name: "tool/bash",
   layer,
-  deps: [ToolRegistry.node, LocationMutation.node, FSUtil.node, AppProcess.node, Config.node, PermissionV2.node],
+  deps: [
+    ToolRegistry.node,
+    Location.node,
+    LocationMutation.node,
+    FSUtil.node,
+    AppProcess.node,
+    Config.node,
+    PermissionV2.node,
+    LocalShell.node,
+  ],
 })

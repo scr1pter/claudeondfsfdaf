@@ -244,7 +244,7 @@ export function useSessionActions(
 
   /**
    * Takes a session out of the archive. `restored` runs together with its return to the session list, so a list that
-   * shows it does not draw a moment without it.
+   * shows it does not draw a moment without it. True once the session is back.
    */
   const unarchive = async (sessionID: string, restored?: (session: Session) => void) => {
     // The server can be switched before the answer comes; the session is this one's.
@@ -256,16 +256,17 @@ export function useSessionActions(
       .catch(() => undefined)
     if (!result?.data?.id) {
       showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
-      return
+      return false
     }
     // Another window can archive it again before this answer arrives; its event has been applied by then.
     const now = target.session.get(sessionID)?.time.archived
-    if (now && now !== before) return
+    if (now && now !== before) return false
     const session = result.data
     batch(() => {
       restored?.(session)
       target.session.remember(session)
     })
+    return true
   }
 
   // Pinned under any name of the session's server is pinned, and Unpin takes away each of them, so the header, the row
@@ -312,12 +313,10 @@ export function useSessionActions(
       isPinned(sessionID)
         ? pinServers().forEach((name) => pinned.unpin(name, sessionID))
         : pinned.pin(serverKey() ?? "local", sessionID),
-    copyLink: (sessionID: string) =>
+    copyLink: (sessionID: string, copied: string) =>
       navigator.clipboard
         .writeText(new URL(href(sessionID), location.origin).toString())
-        .then(() =>
-          showToast({ variant: "success", icon: "circle-check", title: language.t("vxs.header.menu.linkCopied") }),
-        )
+        .then(() => showToast({ variant: "success", icon: "circle-check", title: copied }))
         .catch((err: unknown) =>
           showToast({ variant: "error", title: language.t("common.requestFailed"), description: errorMessage(err) }),
         ),

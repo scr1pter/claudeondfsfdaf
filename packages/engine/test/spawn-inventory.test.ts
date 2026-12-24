@@ -144,10 +144,6 @@ const INVENTORY = {
     stance: "fixed-helper",
     why: "Company-policy readers: plutil, ls -lde, reg.exe and powershell.exe at absolute paths (PLUTIL, LS, REG, POWERSHELL) with minimal environments.",
   },
-  "packages/engine/src/tool/shell/sandbox.ts": {
-    stance: "fixed-helper",
-    why: "probe(): asks the sandbox's own bubblewrap whether it starts here, with fixed arguments that run /bin/sh -c : in it, a PATH-only environment and ten seconds; the binary is root's own, never one in a folder a command may write (bubblewrap()).",
-  },
   "packages/core/src/local-mode/hardware.ts": {
     stance: "fixed-helper",
     why: "Vector Local's hardware read (run()): vm_stat or nvidia-smi with fixed arguments, found with which outside the repository, with the untrusted-child environment.",
@@ -159,6 +155,10 @@ const INVENTORY = {
   "packages/engine/src/lsp/server.ts": {
     stance: "type-only",
     why: "Uses the ChildProcessWithoutNullStreams type; starts servers through lsp/launch.ts and Process.spawn.",
+  },
+  "packages/engine/src/tool/shell/sandbox.ts": {
+    stance: "fixed-helper",
+    why: "probe() runs the root-owned bubblewrap it found on PATH, outside every folder a command may write, once with fixed arguments and an environment of PATH alone to learn whether it can start here; only its exit status is read, and no caller input reaches its argv.",
   },
   "packages/engine/src/tool/shell/windows-process.ts": {
     stance: "windows-holder",

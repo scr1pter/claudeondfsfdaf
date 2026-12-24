@@ -105,7 +105,8 @@ function Backup(props: { vault: VaultPlatform }) {
   })
   onCleanup(onCodiumChange(() => void refetch()))
 
-  const act = async <T extends VaultResult>(work: () => Promise<T>, after?: (result: T) => void) => {
+  // What the page shows by itself is only read out: the place, the versions listed below. `aloud` says it to everyone.
+  const act = async <T extends VaultResult>(work: () => Promise<T>, after?: (result: T) => void, aloud?: boolean) => {
     if (busy()) return undefined
     const back = holdFocus()
     setBusy(true)
@@ -118,7 +119,7 @@ function Backup(props: { vault: VaultPlatform }) {
       return undefined
     }
     setStatus(result.status)
-    if (result.message && result.ok) brain.say(result.message)
+    if (result.message && result.ok) brain.say(result.message, !aloud)
     if (!result.ok) brain.fail(result.message)
     after?.(result)
     return result.ok
@@ -126,7 +127,9 @@ function Backup(props: { vault: VaultPlatform }) {
   // The same two objects every time: a new one would draw its button again under the focus.
   const vector = { value: "vector" as const, label: t("vxs.brain.backup.vector") }
   const github = { value: "github" as const, label: t("vxs.brain.backup.github") }
-  const places = () => (offer() || status()?.backend === "vector" ? [vector, github] : [github])
+  // Vector's place stays offered once it was there, so a try of the other one can be taken back.
+  const vectorSeen = createMemo((seen: boolean) => seen || !!offer() || status()?.backend === "vector", false)
+  const places = () => (vectorSeen() ? [vector, github] : [github])
   const configure = (input: Parameters<VaultPlatform["configure"]>[0]) => {
     if (busy()) return
     const dropped = input.enabled === undefined ? drop() : undefined
@@ -168,6 +171,7 @@ function Backup(props: { vault: VaultPlatform }) {
         void load()
         brain.refresh()
       },
+      true,
     ).then(dropped.back)
   }
 

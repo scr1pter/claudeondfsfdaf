@@ -166,7 +166,10 @@ export function PlanChanges(props: { sessionID: string | undefined; children: JS
   }
   return (
     <Show when={waits()} fallback={props.children}>
-      <p data-vxs-plan="changes">{text()}</p>
+      <div data-vxs-plan="changes">
+        <p data-slot="title">{language.t("vxs.plan.changes.none")}</p>
+        <p>{text()}</p>
+      </div>
     </Show>
   )
 }

@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { temporary } from "./git.fixture"
 
 // github.ts / github-auth.ts import electron (safeStorage, shell) and
 // electron-store through ./store — mock the electron surface so the pure
@@ -56,17 +56,16 @@ describe("parseGithubRemote", () => {
 
 describe("GitHub CLI resolution", () => {
   test("runs gh from the supplied user-shell PATH instead of the GUI process PATH", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vector-gh-path-"))
-    const bin = join(root, "bin")
+    await using tmp = await temporary()
+    const bin = join(tmp.path, "bin")
     await mkdir(bin)
     await writeFile(
       join(bin, "gh"),
       '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "gh version 2.80.0"; else echo "Logged in to github.com account vector-user"; fi\n',
     )
     await chmod(join(bin, "gh"), 0o755)
-    const status = await detectGithub({ HOME: root, PATH: `${bin}:/usr/bin:/bin` })
+    const status = await detectGithub({ HOME: tmp.path, PATH: `${bin}:/usr/bin:/bin` })
     expect(status).toMatchObject({ ghInstalled: true, authenticated: true, login: "vector-user" })
-    await rm(root, { recursive: true, force: true })
   })
 })
 

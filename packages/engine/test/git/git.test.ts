@@ -28,6 +28,76 @@ describe("Git", () => {
     }),
   )
 
+  // What the engine stages with under Vector Local has to stage what `git add -A` does.
+  it.live("stage() leaves the index git add -A does", () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return
+      const outside = yield* scopedTmpdir()
+      const make = (name: string) =>
+        Effect.promise(async () => {
+          const root = path.join(outside.path, name)
+          const file = (name: string) => path.join(root, name)
+          const env = { ...process.env, GIT_AUTHOR_DATE: "@1 +0000", GIT_COMMITTER_DATE: "@1 +0000" }
+          const id = ["-c", "user.name=T", "-c", "user.email=t"]
+          const repository = async (at: string) => {
+            await $`git init -q ${at} && echo inner > ${path.join(at, "f")}`.quiet()
+            await $`git add f && git ${id} commit -qm inner`.cwd(at).env(env).quiet()
+          }
+          const names = [
+            "same",
+            "changed",
+            "gone",
+            "mode",
+            "[a]*?",
+            "becomes-dir",
+            "becomes-repo",
+            "sparse",
+            "dir/a",
+            "dir/b",
+            "becomes-file/x",
+            "crlf",
+          ]
+          await $`git init -q ${root} && mkdir ${file("dir")} ${file("becomes-file")}`.quiet()
+          for (const name of names) await fs.writeFile(file(name), `${name}\n`)
+          await fs.writeFile(file(".gitignore"), "ignored\nlinked-away\n")
+          await fs.writeFile(file(".gitattributes"), "crlf text eol=crlf\n")
+          await $`mkdir ${file("linked-away")} && echo x > ${file("linked-away/x")}`.quiet()
+          for (const name of ["held", "held-gone", "held-files"]) await repository(file(name))
+          await $`git add -A && git add -f linked-away/x && git ${id} commit -qm all`.cwd(root).env(env).quiet()
+          await $`git update-index --skip-worktree sparse && rm sparse gone`.cwd(root).quiet()
+
+          await fs.writeFile(file("changed"), "changed again\n")
+          await fs.writeFile(file("[a]*?"), "glob\n")
+          await fs.writeFile(file("crlf"), "crlf\r\nmore\r\n")
+          await fs.chmod(file("mode"), 0o755)
+          await $`rm becomes-dir becomes-repo && mkdir becomes-dir && echo x > becomes-dir/x && rm -r becomes-file && echo x > becomes-file`
+            .cwd(root)
+            .quiet()
+          await repository(file("becomes-repo"))
+          await repository(file("new-repo"))
+          for (const name of ["dir", "linked-away"]) await $`mv ${file(name)} ${`${root}-${name}`}`.quiet()
+          await $`ln -s same dir && ln -s same linked-away && echo x > ignored && mkdir new && echo x > new/x`
+            .cwd(root)
+            .quiet()
+          await $`git ${id} commit -q --allow-empty -m next`.cwd(file("held")).env(env).quiet()
+          await $`rm -rf held-gone held-files/.git`.cwd(root).quiet()
+          return root
+        })
+      const git = yield* Git.Service
+      const added = yield* make("added")
+      const staged = yield* make("staged")
+      expect((yield* git.run(["add", "-A"], { cwd: added })).exitCode).toBe(0)
+      const listed = yield* git.run(["ls-files", "-z", "--modified", "--others", "--exclude-standard"], { cwd: staged })
+      const result = yield* Git.stage(git, listed.text().split("\0").filter(Boolean), { cwd: staged })
+      expect([result.exitCode, result.stderr.toString()]).toEqual([0, ""])
+      const index = (cwd: string) => git.run(["ls-files", "--stage"], { cwd }).pipe(Effect.map((out) => out.text()))
+      expect(yield* index(staged)).toBe(yield* index(added))
+      expect(yield* index(staged)).toMatch(/^160000 .*\tbecomes-repo$/m)
+      expect(yield* index(staged)).toMatch(/^120000 .*\tdir$/m)
+      expect(yield* index(staged)).toMatch(/\tsparse$/m)
+    }),
+  )
+
   // An activated .venv/bin stays the project's to write under Vector Local's sandbox, and the engine runs its git in
   // the repository outside it. One a command left there never runs in its place, though it comes first on PATH.
   it.live("never runs a git a command left in a PATH folder in the repository", () =>

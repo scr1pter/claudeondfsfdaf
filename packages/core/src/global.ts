@@ -3,6 +3,7 @@ import fs from "fs/promises"
 import { xdgData, xdgCache, xdgConfig, xdgState } from "xdg-basedir"
 import os from "os"
 import { Context, Effect, Layer } from "effect"
+import { GitState } from "./git-state"
 import { Flock } from "./util/flock"
 import { Flag } from "./flag/flag"
 import { makeGlobalNode } from "./effect/app-node"
@@ -31,6 +32,7 @@ const paths = {
 export const Path = paths
 
 Flock.setGlobal({ state })
+GitState.setGlobal({ state })
 
 await Promise.all([
   fs.mkdir(Path.data, { recursive: true }),

@@ -50,6 +50,7 @@ import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
 import { contextPopup } from "@/components/session/session-context-popup-state"
 import { useUndoFiles } from "@/components/session/undo-files-dialog"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
+import { ZDR_CONFIRM_MS, ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 export type SessionCommandContext = {
   navigateMessageByOffset: (offset: number) => void
@@ -438,6 +439,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     })
   }
 
+  let compactWaits = false
   const compact = async () => {
     const sessionID = params.id
     if (!sessionID) return
@@ -453,7 +455,17 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       return
     }
 
-    await sdk().client.session.summarize({
+    // The summary sends the whole conversation to the model, so it waits as a message does.
+    if (compactWaits) return
+    compactWaits = true
+    const client = sdk().client
+    const known = await local.zdr.confirm(ZDR_CONFIRM_MS)
+    compactWaits = false
+    if (!known) {
+      showToast({ title: language.t("command.session.compact"), description: ZDR_UNKNOWN, variant: "error" })
+      return
+    }
+    await client.session.summarize({
       sessionID,
       modelID: model.id,
       providerID: model.provider.id,

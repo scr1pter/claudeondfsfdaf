@@ -396,7 +396,7 @@ describe("native Windows job containment (hosted Windows only)", () => {
     const worker = counter(dir.path)
     const native = await rawHolder(ps(worker.script, dir.path))
     try {
-      const pid = await deadline(native.ready.promise)
+      const pid = await deadline(native.ready.promise, native.phase)
       native.child.stdin.write('{"type":"resume"}\n')
       await until(() => exists(worker.count))
       native.child.kill()
@@ -423,7 +423,7 @@ describe("native Windows job containment (hosted Windows only)", () => {
       script: source,
     })
     try {
-      const pid = await deadline(native.ready.promise)
+      const pid = await deadline(native.ready.promise, native.phase)
       native.child.kill()
       await deadline(native.closed)
       await until(async () => !(await alive(pid)))
@@ -449,7 +449,7 @@ describe("native Windows job containment (hosted Windows only)", () => {
       script: source,
     })
     try {
-      await deadline(native.closed)
+      await deadline(native.closed, native.phase)
       expect(native.status.some((status) => status.type === "ready")).toBe(false)
       expect(native.status.some((status) => status.type === "error" && status.terminationProven)).toBe(true)
       expect(await exists(marker)).toBe(false)
@@ -465,7 +465,7 @@ describe("native Windows job containment (hosted Windows only)", () => {
     const marker = path.join(dir.path, "must-not-start.txt")
     const native = await rawHolder(ps(`[IO.File]::WriteAllText(${literal(marker)},'ran')`, dir.path))
     try {
-      const pid = await deadline(native.ready.promise)
+      const pid = await deadline(native.ready.promise, native.phase)
       native.child.stdin.end()
       await deadline(native.closed)
       expect(native.status.some((status) => status.type === "error" && status.terminationProven)).toBe(true)
@@ -512,7 +512,7 @@ describe("native Windows job containment (hosted Windows only)", () => {
       { resumeWithConfig: true },
     )
     try {
-      const pid = await deadline(native.ready.promise)
+      const pid = await deadline(native.ready.promise, native.phase)
       await deadline(native.closed)
       expect(native.status.some((status) => status.type === "running" && status.pid === pid)).toBe(true)
       expect(native.status.at(-1)).toEqual({ type: "exit", exitCode: 0, terminationProven: true })
@@ -530,7 +530,7 @@ describe("native Windows job containment (hosted Windows only)", () => {
     const worker = counter(dir.path)
     const native = await rawHolder(ps(tree(worker, true), dir.path))
     try {
-      const pid = await deadline(native.ready.promise)
+      const pid = await deadline(native.ready.promise, native.phase)
       native.child.stdin.write('{"type":"resume"}\n')
       await until(() => exists(worker.count))
       const descendant = Number(await readFile(worker.pid, "utf8"))
@@ -802,7 +802,7 @@ async function rawHolder(
     }
   })
   if (!native) sendConfig()
-  return { child, ready, closed, status }
+  return { child, ready, closed, status, phase: () => reader.startupPhase }
 }
 function exists(file: string) {
   return access(file).then(
@@ -818,13 +818,18 @@ async function until(predicate: () => Promise<boolean>) {
   }
   throw new Error("The native Windows fixture did not reach its published state")
 }
-async function deadline<T>(promise: Promise<T>) {
+// `phase` names how far the holder's startup got, so a slow runner's timeout says what took the time: "utility-loaded" is
+// Windows PowerShell still compiling a changed copy of the holder.
+async function deadline<T>(promise: Promise<T>, phase?: () => string) {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Native fixture deadline exceeded")), 20_000)
+        timer = setTimeout(
+          () => reject(new Error(`Native fixture deadline exceeded${phase ? ` in startup phase ${phase()}` : ""}`)),
+          20_000,
+        )
       }),
     ])
   } finally {
