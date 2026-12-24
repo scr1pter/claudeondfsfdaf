@@ -59,7 +59,7 @@ type EditedFiles = {
 
 /**
  * FRAME 6.5. Two files or more: an outline card with a 36 px header and 32 px file rows. One file: its row alone, 36 px
- * tall. Pressing a file's name opens what changed under it; "Open diff" opens Changes on the file.
+ * tall, with Rewind and Review once the pointer or the keyboard is on it. Pressing a file's name opens what changed under it; "Open diff" opens Changes on the file.
  */
 export function EditedFilesCard(
   props: Omit<DiffSummaryRowProps, "diffs"> & {
@@ -112,47 +112,7 @@ export function EditedFilesCard(
           <span data-slot="vxs-edited-title">{title()}</span>
           <EditedCounts additions={total("additions")} deletions={total("deletions")} />
           <span data-slot="vxs-spacer" />
-          <Show when={props.onUndo}>
-            <button
-              type="button"
-              data-slot="vxs-edited-rewind"
-              title={
-                props.working
-                  ? "Rewind is ready once this turn has ended"
-                  : "Rewind to before this message, with every change made since"
-              }
-              aria-disabled={props.working ? "true" : undefined}
-              onClick={() => {
-                if (!props.working) void props.onUndo?.()
-              }}
-            >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M4.5 9.5h9a5 5 0 0 1 0 10H9" />
-                <path d="M8 6L4.5 9.5 8 13" />
-              </svg>
-              Rewind
-            </button>
-          </Show>
-          <Show when={props.onReview}>
-            <button
-              type="button"
-              data-slot="vxs-edited-review"
-              title="Open these files in Changes"
-              onClick={() => props.onReview?.()}
-            >
-              Review
-            </button>
-          </Show>
+          <EditedActions {...props} />
         </header>
       </Show>
       <For each={visible().map((file) => file.file)}>
@@ -191,6 +151,11 @@ export function EditedFilesCard(
                   </Show>
                   <span data-slot="vxs-edited-name">{getFilename(name)}</span>
                 </button>
+                <Show when={alone()}>
+                  <div data-slot="vxs-edited-actions">
+                    <EditedActions {...props} alone />
+                  </div>
+                </Show>
                 <EditedCounts additions={file()?.additions} deletions={file()?.deletions} />
                 <Show when={props.onReview}>
                   <button
@@ -218,6 +183,54 @@ export function EditedFilesCard(
         </button>
       </Show>
     </section>
+  )
+}
+
+function EditedActions(props: Pick<DiffSummaryRowProps, "onUndo" | "onReview" | "working"> & { alone?: boolean }) {
+  return (
+    <>
+      <Show when={props.onUndo}>
+        <button
+          type="button"
+          data-slot="vxs-edited-rewind"
+          title={
+            props.working
+              ? "Rewind is ready once this turn has ended"
+              : "Rewind to before this message, with every change made since"
+          }
+          aria-disabled={props.working ? "true" : undefined}
+          onClick={() => {
+            if (!props.working) void props.onUndo?.()
+          }}
+        >
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4.5 9.5h9a5 5 0 0 1 0 10H9" />
+            <path d="M8 6L4.5 9.5 8 13" />
+          </svg>
+          Rewind
+        </button>
+      </Show>
+      <Show when={props.onReview}>
+        <button
+          type="button"
+          data-slot="vxs-edited-review"
+          title={props.alone ? "Open this file in Changes" : "Open these files in Changes"}
+          onClick={() => props.onReview?.()}
+        >
+          Review
+        </button>
+      </Show>
+    </>
   )
 }
 

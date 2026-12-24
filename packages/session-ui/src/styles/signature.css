@@ -923,6 +923,25 @@ html[data-shell="signature"]
   box-shadow: none;
 }
 
+/* Its Rewind and Review take no room until the pointer or the keyboard is on the row; a finger has them always. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-actions"] {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+@media (hover: hover) {
+  html[data-shell="signature"]
+    [data-vxs-transcript]
+    [data-slot="vxs-edited-row"]:not(:hover, :focus-within)
+    [data-slot="vxs-edited-actions"] {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 /* The name opens the file's change under the row; it keeps the look of plain text. */
 html[data-shell="signature"] [data-vxs-transcript] button[data-slot="vxs-edited-path"] {
   height: 24px;
@@ -953,6 +972,12 @@ html[data-shell="signature"]
     [data-component="vxs-edited-card"][data-alone]
     [data-slot="vxs-edited-dir"] {
     display: none;
+  }
+
+  /* Rewind is its picture alone, so the name stays to be read. */
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-actions"] [data-slot="vxs-edited-rewind"] {
+    gap: 0;
+    font-size: 0;
   }
 }
 
