@@ -12,6 +12,7 @@ import type {
   EgressEvent,
   EgressSummary,
   LocalCheckResult,
+  LocalRequirement,
   LocalServer,
   LocalSource,
   LocalStatus,
@@ -346,6 +347,18 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
       rows: checkRows,
       ...(sent.model ? { model: { model: sent.model, result: "works", requests: 3, checked_at: 1 } } : {}),
     }
+  })
+  await answer("/local/requirement", (route) => {
+    const key = new URL(route.request().url()).searchParams.get("model") ?? "gpu-box/coder-large"
+    const model = servers.flatMap((item) => item.models).find((item) => key.endsWith(`/${item.id}`))
+    return {
+      model: key,
+      tokens: 18_400,
+      context: Number(model?.context ?? 0),
+      output: 8_192,
+      hosted: true,
+      tools: model?.tools === true,
+    } satisfies LocalRequirement
   })
   await answer("/local/egress/summary", () => summary)
   await answer("/local/egress/export", () => "time,what\n")

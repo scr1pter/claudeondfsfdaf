@@ -38,7 +38,8 @@ function ZdrConfirm(props: OverlayProps<{ copy: Copy; answer: (yes: boolean) => 
   const said = { yes: false }
   onCleanup(() => {
     answer(said.yes)
-    setTimeout(restore)
+    // The dialog gives the focus back to where it was: after a mouse press on a switch, the page around it.
+    setTimeout(() => restore(document.querySelector('[data-vxs-settings="content"]')))
   })
   return (
     <VxsDialog open onOpenChange={(open) => !open && props.close()} width={440} class="vxs-zdr-confirm">
