@@ -16,6 +16,7 @@ import { OpenFolders } from "@vectordevai/core/open-folders"
 import { AppProcess } from "@vectordevai/core/process"
 import { AbsolutePath, RelativePath } from "@vectordevai/core/schema"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
+import { trust } from "./fixture/git-programs"
 import { tmpdir } from "./fixture/tmpdir"
 
 const local = (enabled: boolean) =>
@@ -74,6 +75,8 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     await $`git add inner && git commit -qm inner`.cwd(outer).quiet()
     await plant(path.join(inner, ".git"), marker)
     await fs.writeFile(path.join(inner, "f"), "1111\n")
+    await state(path.join(tmp.path, "state"))
+    await trust(outer)
     const commands = [
       ["status", "--porcelain=v1", "--untracked-files=all", "--no-renames", "-z", "--", "."],
       ["-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--name-status", "-z", "HEAD", "--", "."],
@@ -197,6 +200,8 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     await repository(other)
     await plant(path.join(other, ".git"), marker)
     for (const dir of [main, linked]) await fs.writeFile(path.join(dir, "f"), "1111\n")
+    await state(path.join(tmp.path, "state"))
+    await trust(main, linked)
     local(true)
     // A linked checkout names the repository that holds it, as git writes it.
     for (const dir of [main, linked]) expect((await git(dir, "status", "--porcelain")).text).toBe(" M f\n")
@@ -614,6 +619,7 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
       expect((await git(start, "status", "--porcelain")).error).toBe(refused.error)
       // What this is about: git runs the command's program there.
       local(false)
+      await trust(place)
       await git(start, "status", "--porcelain")
       expect(existsSync(marker)).toBe(true)
       await fs.rm(marker)
@@ -678,6 +684,7 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     expect((await git(linked, "status", "--porcelain")).error).toContain(`The repository in ${linked} was made after`)
     expect(existsSync(marker)).toBe(false)
     local(false)
+    await trust(linked)
     await git(linked, "status", "--porcelain")
     expect(existsSync(marker)).toBe(true)
   })
@@ -748,6 +755,7 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
           expect(existsSync(marker)).toBe(false)
           // What this is about: git takes it for one, and runs the command's program.
           local(false)
+          await trust(folder)
           expect((await git(start, "status", "--porcelain")).text).toContain(" M ")
           expect(existsSync(marker)).toBe(true)
           await fs.rm(marker)
@@ -825,6 +833,8 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     await $`git add inner && git commit -qm inner`.cwd(outer).quiet()
     await plant(path.join(inner, ".git"), marker)
     await fs.writeFile(path.join(inner, "f"), "1111\n")
+    await state(path.join(tmp.path, "state"))
+    await trust(outer)
     await UntrustedGit.run(outer, ["status", "--porcelain"])
     expect(existsSync(marker)).toBe(true)
     await fs.rm(marker)

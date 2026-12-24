@@ -13,6 +13,7 @@ import { Git } from "../../src/git"
 import { InstanceBootstrap } from "../../src/project/bootstrap"
 import { InstanceStore } from "../../src/project/instance-store"
 import { Worktree } from "../../src/worktree"
+import { trust } from "../../../core/test/fixture/git-programs"
 import { disposeAllInstances, provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -434,6 +435,7 @@ describe("Worktree", () => {
             yield* plant(path.resolve(nested, pointer.slice("gitdir: ".length).trim()))
             expect(yield* svc.reset({ directory: worktree })).toBe(true)
             expect(yield* ran).toBe(false)
+            yield* Effect.promise(() => trust(root))
             // What this is about: git submodule reads those settings.
             Egress.configure(LocalPolicy.OFF)
             yield* Effect.promise(() => fs.writeFile(path.join(nested, "f"), "1111\n"))
@@ -468,6 +470,7 @@ describe("Worktree", () => {
               await $`git add lib && git ${id} commit -qm secret`.cwd(root).quiet()
               await $`git -c protocol.file.allow=always fetch -q`.cwd(nested).quiet()
             })
+            yield* Effect.promise(() => trust(root))
             yield* filter([])
             const svc = yield* Worktree.Service
             yield* svc.reset({ directory: worktree })
