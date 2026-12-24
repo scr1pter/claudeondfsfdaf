@@ -450,3 +450,25 @@ test("a switch the server does not confirm says so and keeps what was active", a
   await expect(page.getByRole("alert").filter({ hasText: "Vector could not confirm the switch." })).toBeVisible()
   await expect(select).toContainText("Acme")
 })
+
+test("Browser: Remember sign-ins claims nothing when its value could not be read", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.assign(window, {
+      __vectorE2E: {
+        computer: {},
+        browserProfile: {
+          remembers: () => Promise.reject(new Error("unreadable")),
+          setRemember: () => Promise.resolve(),
+          clear: () => Promise.resolve(),
+        },
+      },
+    }),
+  )
+  await open(page, "browser")
+  const remember = toggle(page, "Remember sign-ins between sessions")
+  await expect(
+    page.getByText("Vector could not read this setting. Open this page again to try once more."),
+  ).toBeVisible()
+  await expect(remember).toBeDisabled()
+  await expect(remember).not.toBeChecked()
+})
