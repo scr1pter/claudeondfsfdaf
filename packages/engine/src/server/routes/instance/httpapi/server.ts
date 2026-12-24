@@ -167,6 +167,7 @@ import { corsVaryFix } from "./middleware/cors-vary"
 import { errorLayer } from "./middleware/error"
 import { fenceLayer } from "./middleware/fence"
 import { hostGuardLayer } from "./middleware/host"
+import { noStoreLayer } from "./middleware/no-store"
 import { schemaErrorLayer } from "./middleware/schema-error"
 import { requestGuardLayer } from "@vectordevai/server/middleware/request-guard"
 
@@ -395,6 +396,7 @@ export function createRoutes(
     uiRoute,
   ).pipe(
     Layer.provide([
+      noStoreLayer,
       errorLayer,
       compressionLayer,
       corsVaryFix,

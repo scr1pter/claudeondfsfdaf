@@ -50,6 +50,7 @@ const off: ZdrStatus = {
   legacy: [],
   review: { privacy: "standard", attested: [] },
   models: zdrModels,
+  log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
 }
 
 /** The states of the page, by name, for the spec and for a shot. */

@@ -327,15 +327,22 @@ function createServerNotificationState(input: {
     })
   }
 
+  // An event has no Solid owner, so the lookup brings its own: what it opened for the project goes with it.
   const lookup = async (directory: string, sessionID?: string) => {
     if (!sessionID || serverSync().session.deleted(sessionID)) return undefined
-    const sync = serverSync().ensureDirSyncContext(directory)
-    const session = sync.session.get(sessionID)
-    if (session) return session
-    return sync.session
-      .sync(sessionID)
-      .then(() => sync.session.get(sessionID))
-      .catch(() => undefined)
+    return createRoot((dispose) => {
+      const sync = serverSync().ensureDirSyncContext(directory)
+      const session = sync.session.get(sessionID)
+      if (session) {
+        dispose()
+        return session
+      }
+      return sync.session
+        .sync(sessionID)
+        .then(() => sync.session.get(sessionID))
+        .catch(() => undefined)
+        .finally(dispose)
+    })
   }
 
   const inView = (directory: string, sessionID?: string) =>

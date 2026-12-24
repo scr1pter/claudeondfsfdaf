@@ -1,4 +1,4 @@
-import { expect, test, type Route } from "@playwright/test"
+import { expect, test, type Route } from "../utils/test"
 import { reviewRun } from "../../src/features/connect/test-fixture"
 import { assistantMessage, child, directory, openTasks, rootID, setup, task, userMessage } from "../utils/multiagent"
 

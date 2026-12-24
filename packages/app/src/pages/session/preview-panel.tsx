@@ -117,6 +117,8 @@ function ContextPreview(props: PreviewPanelProps) {
     } catch {
       // Local convenience only.
     }
+    // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
+    syncBrowserBounds()
     requestAnimationFrame(syncBrowserBounds)
     void runBrowserCommand({ command: "openUrl", url: next, allowExternal, focus })
       .catch(() => undefined)

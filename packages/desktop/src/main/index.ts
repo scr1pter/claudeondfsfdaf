@@ -14,6 +14,7 @@ import contextMenu from "electron-context-menu"
 
 import type { ServerReadyData } from "../preload/types"
 import { checkAppExists, resolveAppPath } from "./apps"
+import { clearOldAppCache } from "./app-cache"
 import { CHANNEL } from "./constants"
 import { createDeepLinkQueue, launchDeepLinks, relaunchOptions } from "./deep-link-queue"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand } from "./ipc"
@@ -416,6 +417,7 @@ const main = Effect.gen(function* () {
   const serverReady = Deferred.makeUnsafe<ServerReadyData, unknown>()
 
   yield* Effect.promise(() => app.whenReady())
+  void clearOldAppCache(session.defaultSession, getStore(), (message, error) => logger.error(message, error))
   // Before any window or partition loads anything: one Vector Local dispatcher on every Chromium session.
   const chromium = installChromiumLocal({
     app,

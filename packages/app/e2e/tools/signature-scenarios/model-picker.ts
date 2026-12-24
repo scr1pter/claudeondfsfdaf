@@ -274,6 +274,7 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
         legacy: [],
         review: { privacy: "standard", attested: [] },
         models: options.zdr,
+        log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
       }
       await page.route(/\/zdr(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()

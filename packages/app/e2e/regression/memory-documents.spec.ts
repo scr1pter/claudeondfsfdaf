@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -53,7 +53,7 @@ function document(status: "reading" | "searchable") {
 
 // The app against a mocked engine: one session in a repository, its memory empty until a document is added. The
 // mock answers every engine path it does not know with {}, so the memory routes are added after it, to win.
-async function setup(page: Page, items: () => { items: unknown[] }, routes: () => Promise<void>) {
+async function setup(page: Page, items: () => { items: unknown[] }, routes: () => Promise<unknown>) {
   await mockVectorServer(page, {
     directory,
     project: {

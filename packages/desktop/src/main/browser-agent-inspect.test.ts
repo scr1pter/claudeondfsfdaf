@@ -483,7 +483,15 @@ describe("picking an element in Preview", () => {
     await reload
   })
 
-  test("the agent ending a pick leaves the keyboard in the private page the user went to in another window", async () => {
+  test("a command of the agent's that is refused leaves the user picking", async () => {
+    const view = await preview()
+    await view.inspect({ command: "pick" })
+    const refused = await view.agent({ command: "openUrl", url: "file:///etc/passwd", settle: false })
+    expect(refused.status).toBe("failed")
+    expect(view.of("stopped")).toEqual([])
+  })
+
+  test("the agent ending a pick leaves the keyboard in the other task's page that the user has", async () => {
     const view = await preview()
     const secret = await preview()
     await secret.run({ command: "setShared", shared: false })
@@ -499,6 +507,11 @@ describe("picking an element in Preview", () => {
     // What they type there would go into the message box, which the agent reads.
     expect(await ends(true)).toBe(0)
     expect(await ends(false)).toBe(1)
+    // The same for a page they took over from the agent, and not for one the agent has.
+    await secret.run({ command: "setShared", shared: true })
+    expect(await ends(true)).toBe(1)
+    await secret.run({ command: "setHeld", held: true })
+    expect(await ends(true)).toBe(0)
     await secret.run({ command: "closeBrowser" })
   })
 
