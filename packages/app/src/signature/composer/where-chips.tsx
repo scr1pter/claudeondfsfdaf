@@ -326,11 +326,14 @@ export function ProjectPickerChip(props: {
     if (!next) return
     props.controller.setActive(next.dataset.optionKey ?? "")
     setMoved(true)
-    if (focused !== -1) return next.focus()
+    // Without a field to stay in, the focus goes along, or Enter would do nothing.
+    if (focused !== -1 || small()) return next.focus()
     next.scrollIntoView({ block: "nearest" })
   }
   // Nothing has been opened yet: the list says so, and there is nothing to search (Onboarding board).
   const empty = () => props.controller.search() === "" && props.controller.projects().length === 0
+  // One repository alone needs no search either (same board).
+  const small = () => props.controller.search() === "" && props.controller.projects().length <= 1
   // Projects sit under the host they are on, one heading per host, as the board lists them.
   const groups = createMemo(() => {
     const projects = props.controller.projects()
@@ -368,14 +371,14 @@ export function ProjectPickerChip(props: {
         </VxsPopoverTrigger>
       </VxsTooltip>
       <VxsPopoverContent
-        width={empty() ? 240 : 320}
+        width={small() ? 240 : 320}
         data-vxs-chips="projects"
-        data-empty={empty() ? "" : undefined}
+        data-empty={small() ? "" : undefined}
         aria-label={language.t("vxs.composer.project.choose")}
         id={list}
         onKeyDown={move}
       >
-        <Show when={!empty()}>
+        <Show when={!small()}>
           <input
             ref={props.controller.setSearchRef}
             data-slot="search"
@@ -414,7 +417,9 @@ export function ProjectPickerChip(props: {
             {(group) => (
               <>
                 <div data-slot="group">
-                  <HostGlyph cloud={!group.host.local} />
+                  <Show when={!small()}>
+                    <HostGlyph cloud={!group.host.local} />
+                  </Show>
                   {group.host.label}
                 </div>
                 <For each={group.projects}>
