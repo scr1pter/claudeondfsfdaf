@@ -3663,10 +3663,12 @@ export default function NewLayout(props: ParentProps) {
       showToast({ variant: "error", title: "Selective merge blocked", description: merged.error })
       return
     }
-    showToast({
-      title: merged.status === "merged" ? "Review merged" : "Approved changes merged",
-      description: merged.finalSummary || merged.lastAction,
-    })
+    // The new design's review sheet says it itself, in the place this notice would cover.
+    if (!signature() || !surfaces.review.open() || parallelSelectedID() !== record.id)
+      showToast({
+        title: merged.status === "merged" ? "Review merged" : "Approved changes merged",
+        description: merged.finalSummary || merged.lastAction,
+      })
     logParallelTimeline(
       "Selective review merged",
       "success",

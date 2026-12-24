@@ -47,7 +47,7 @@ const fact = (page: Page, name: string) =>
 
 async function openPane(page: Page, input: Input = {}) {
   await load(page, input)
-  await page.getByRole("button", { name: "View context usage" }).click()
+  await page.getByRole("button", { name: /^Session usage/ }).click()
   await expect(pane(page)).toBeVisible()
 }
 
@@ -80,8 +80,8 @@ test("the pane says how full the context is, what fills it and what the session 
   await expect(fact(page, "Messages")).toHaveText("14")
   await expect(fact(page, "Cost")).toHaveText("Codium")
   await expect(pane(page).getByText("Codium sessions count toward your plan, not a bill.")).toBeVisible()
-  // The ring in the session's second row reads the same number, and closes the pane it opened.
-  await page.getByRole("button", { name: "View context usage" }).click()
+  // The usage pill in the session's second row closes the pane it opened.
+  await page.getByRole("button", { name: /^Session usage/ }).click()
   await expect(pane(page)).toHaveCount(0)
 })
 
@@ -113,9 +113,9 @@ test("Compact now is sent once while the engine has not answered, and a request 
   await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
   await compact(page).click({ force: true })
   // The pane drawn anew still knows.
-  await page.getByRole("button", { name: "View context usage" }).click()
+  await page.getByRole("button", { name: /^Session usage/ }).click()
   await expect(pane(page)).toHaveCount(0)
-  await page.getByRole("button", { name: "View context usage" }).click()
+  await page.getByRole("button", { name: /^Session usage/ }).click()
   await expect(compact(page)).toHaveText("Compacting")
   await compact(page).click({ force: true })
   await page.waitForTimeout(500)
@@ -543,6 +543,7 @@ test("the note in a subagent's session opens Background tasks and goes back to t
 test("flag off: today's Context tab and today's not-found block", async ({ page }) => {
   await load(page, { on: false })
   await page.getByRole("button", { name: "View context usage" }).click()
+  await page.getByRole("button", { name: "Session details" }).click()
   await expect(page.getByText("Live task ledger")).toBeVisible()
   await expect(pane(page)).toHaveCount(0)
   await page.goto(goneRoute())

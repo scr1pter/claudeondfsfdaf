@@ -77,7 +77,7 @@ const context: StatePatch = {
   scenario: "session-context",
   scenarioOptions: { header: true },
   actions: [
-    { do: "click", selector: '[aria-label="View context usage"]' },
+    { do: "click", selector: '[data-vxs-row2] [data-vxs-part="usage"]' },
     { do: "wait", selector: "[data-vxs-context]" },
     { do: "hover", selector: "[data-vxs-header]" },
   ],

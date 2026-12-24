@@ -12,6 +12,7 @@ import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { checkCommitMessage, commitWarning } from "@/pages/session/commit-check"
 import type { VxsKey } from "@/signature/i18n"
+import { DiamondGlyph } from "../../sidebar/glyphs"
 import { CloseButton, LabelledField, moveRadio, RadioMark, radioStop } from "./frame"
 
 export type PushHost = "github" | "gitlab"
@@ -66,27 +67,33 @@ export function createCommitCheck(input: { projectPath: string; message: () => s
   const [checking, setChecking] = createSignal(false)
   const closed = new AbortController()
   onCleanup(() => closed.abort())
+  let answer: HTMLButtonElement | undefined
+  const warning = () => (warned()?.message === input.message().trim() ? warned()?.warning : undefined)
   const submit = async () => {
     if (checking()) return
+    // The question is still open: the same press again leads to its answer.
+    if (warning()) return answer?.focus()
     const message = input.message().trim()
     setWarned(undefined)
     // An empty message becomes "Update from Vector", which says nothing about anyone.
     if (!message) return input.go()
     setChecking(true)
     const client = server().ensureDirSdkContext(input.projectPath).client
-    const answer = await checkCommitMessage(message, (payload) => client.memory.posting.check(payload))
+    const result = await checkCommitMessage(message, (payload) => client.memory.posting.check(payload))
     if (closed.signal.aborted || !dialog.isOpen()) return
     setChecking(false)
     // The message was edited while the check ran: what was checked is not what would go out.
     if (message !== input.message().trim()) return
-    if (answer.status !== "clean") return setWarned({ message, warning: commitWarning(answer) })
+    if (result.status !== "clean") return setWarned({ message, warning: commitWarning(result) })
     return input.go()
   }
   return {
     checking,
     submit,
     /** The warning, until the message changes. */
-    warning: () => (warned()?.message === input.message().trim() ? warned()?.warning : undefined),
+    warning,
+    /** The button that says to commit it as it is. */
+    setAnswer: (button: HTMLButtonElement) => (answer = button),
     asIs: () => {
       setWarned(undefined)
       return input.go()
@@ -100,7 +107,7 @@ export function CommitWarning(props: { check: ReturnType<typeof createCommitChec
     <Show when={props.check.warning()}>
       {(warning) => (
         <div role="alert" data-part="commit-check">
-          <VxsIcon name="diamond" size={12} />
+          <DiamondGlyph />
           <div>
             <div data-part="commit-check-title">{warning().title}</div>
             <For each={warning().sentences}>
@@ -109,7 +116,11 @@ export function CommitWarning(props: { check: ReturnType<typeof createCommitChec
               )}
             </For>
             <div data-part="commit-check-actions">
-              <VxsButton disabled={props.disabled} onClick={() => void props.check.asIs()}>
+              <VxsButton
+                ref={props.check.setAnswer}
+                disabled={props.disabled}
+                onClick={() => void props.check.asIs()}
+              >
                 {warning().button}
               </VxsButton>
               <span>{language.t("vxs.dialogs.push.checkNote")}</span>
@@ -402,7 +413,7 @@ export function PushForm(props: { source: PushSource }) {
       <PushFooter
         host={source.host}
         busy={busy()}
-        ready={source.ready() && !check.warning()}
+        ready={source.ready()}
         result={source.result()}
       />
     </form>

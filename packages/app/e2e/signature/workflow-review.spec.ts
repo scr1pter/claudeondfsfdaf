@@ -481,6 +481,25 @@ test("Merge approved sends the ticked changes alone, by keyboard", async ({ page
   await expect(sheet.getByRole("button", { name: /^popover\.tsx/ })).toHaveCount(0)
 })
 
+test("what Merge approved left is said in the sheet, and in a notice only when the sheet is gone by then", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page)
+  const notice = page.locator('[data-vxs="toast"]').filter({ hasText: "Approved changes merged" })
+  await sheet.locator(".vxs-rv-approve").first().click()
+  await button(sheet, "Merge approved").click()
+  await expect(sheet.locator(".vxs-rv-summary")).toHaveText("2 changed files remain in isolated review.")
+  await expect(notice).toHaveCount(0)
+  await page.evaluate(() => void (window.reviewDesk.hold.mergeSelection = true))
+  await sheet.locator(".vxs-rv-approve").first().click()
+  await button(sheet, "Merge approved").click()
+  await expect.poll(async () => (await calls(page)).length).toBe(2)
+  await page.keyboard.press("Escape")
+  await expect(sheet).toHaveCount(0)
+  await page.evaluate(() => window.reviewDesk.release("mergeSelection"))
+  await expect(notice).toContainText("1 changed file remains in isolated review.")
+})
+
 test("a merge that comes back blocked is a failure, as is a blocked Merge approved", async ({ page }) => {
   const sheet = await openSheet(page)
   await page.evaluate(() => {
