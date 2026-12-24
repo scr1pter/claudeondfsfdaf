@@ -136,7 +136,8 @@ export function SignatureFrame() {
 
   return (
     <>
-      <SignatureSidebar />
+      {/* A copy of the app draws one part of its session: no sidebar, which would read every repository, nor its keys. */}
+      {surface() ? null : <SignatureSidebar />}
       {surface() ? null : <HiddenSidebarChrome />}
       <SignatureOverlays />
       <SignatureFeeds />
