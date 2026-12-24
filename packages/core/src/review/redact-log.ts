@@ -28,6 +28,7 @@ const LOG_SHAPES = [
   /\bwhsec_[A-Za-z0-9]{16,}/g,
   /\bglpat-[A-Za-z0-9_-]{16,}/g,
   /\b(?:nfp|sbp|npm|hf)_[A-Za-z0-9]{20,}/g,
+  /\bnpg_[A-Za-z0-9]{10,}/g,
   /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
   /\bASIA[0-9A-Z]{16}\b/g,
   /\bAIza[A-Za-z0-9_-]{30,}/g,
@@ -41,9 +42,9 @@ const SECRET_PATH = /\b(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[^\
 const ADDRESS_PASSWORD = /(:\/\/)[^\s/@:"'<>[]{0,200}:(?!\d{1,5}(?:[/?#\s"'<>]|$))[^\s"'<>@]{1,200}@/g
 const ADDRESS_USER = /\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#"'<>]+@/gi
 const SCHEME = /\b(Bearer|Basic|Digest)(\s+)(?!realm\b)[A-Za-z0-9+/=_\-.:~]{4,}/gi
-// "password hunter2": no separator, and a word that is not plain prose.
+// "password hunter2": no separator, and a word that is not plain prose: it has a digit before it ends.
 const SPOKEN =
-  /\b((?:pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)\d{0,3})(\s+(?:is\s+)?)(?!\(\d{1,3}\))(?=[^\s\d]{0,200}\d)[^\s"',;]{4,}/gi
+  /\b((?:pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)\d{0,3})(\s+(?:is\s+)?)(?!\(\d{1,3}\))(?=[^\s\d"',;]{0,200}\d)[^\s"',;]{4,}/gi
 // `password "x"` and "password is: x": what is quoted, or stands after the colon, is a value whatever it looks like.
 const SPOKEN_VALUE =
   /(?<!\bunexpected[ \t])\b((?:pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)\d{0,3})(\s+is\s*:\s*|\s+(?:is\s+)?(?=["'`]))("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|[^\s"'`,;]+)/gi
@@ -72,6 +73,8 @@ const PASSWORD_WORD = /^(?:pass|pw|passkeys?)$|(?:pass(?:word|wd|phrase|code)s?|
 const SECRET_WORD =
   /^(?:auth|dsn|creds?)$|(?:token|secrets?|bearer|credentials?|jwt|(?:api|auth|access|private|public|secret|signing|encryption|service|master|client)keys?(?:id)?)$|^(?:api|access|secret|private)key/
 const TOKENS_WORD = /tokens$/
+/** What opens a wallet or an account without its password: several words, or a code for the day the phone is lost. */
+const RECOVERY = /\bmnemonic\b|\b(?:seed|recovery|backup)[ \t]+(?:phrase|words|codes?)$/i
 const LAST_WORD = /^(?:.*(?:signature|csrf|xsrf)|session|sessionid|phpsessid|sess|sessid|sid|otp|sig)$/
 const COOKIE_WORD = /(?:cookies?2?|authorization)$/
 /** What a name can end with after the word that says what it is. */
@@ -94,8 +97,8 @@ const FORM_PART = /(\bform-data;[^\n]{0,40}?\bname="([^"\n]{1,100})"[^\n]*\n(?:[
 const FORM_LINE = /\bform-data;[^\n]{0,40}?\bname="([^"\n]{1,100})"[^\n]*$/
 /** `Session {`, `Set(2) {`, `[Object: null prototype] {`: what an object is, before it. */
 const CLASS_NAME = /^(?:\[[\w: ]{1,60}\]|[\w.$]{1,60}(?:\(\d{1,9}\))?)[ \t]{1,9}(?=[[{])/
-/** Signs that JSON or HTML writes as escapes. */
-const ESCAPED_SIGN = /\\+u00(2[267]|3[cde])|&(?:quot|amp|apos|lt|gt|#34|#38|#39|#x2[267]);/gi
+/** Signs that JSON or HTML writes as escapes. A run of backslashes is read once, from its start. */
+const ESCAPED_SIGN = /(?<!\\)\\+u00(2[267]|3[cde])|&(?:quot|amp|apos|lt|gt|#34|#38|#39|#x2[267]);/gi
 const ENTITIES: Record<string, string> = {
   "&quot;": '"',
   "&#34;": '"',
@@ -265,7 +268,7 @@ function kindOf(name: string): "cookie" | "password" | "secret" | undefined {
   const words = wordsOf(name)
   // `AuthError: Token expired` names what went wrong.
   if (/^(?:error|exception)$/.test(words.at(-1) ?? "")) return undefined
-  if (words.some((word) => PASSWORD_WORD.test(word))) return "password"
+  if (words.some((word) => PASSWORD_WORD.test(word)) || RECOVERY.test(words.join(" "))) return "password"
   if (words.some((word) => SECRET_WORD.test(word) || TOKENS_WORD.test(word))) return "secret"
   // A `key` alone finds something in a list as often as it opens something.
   if (words.length > 1 && words.some((word) => /^keys?$/.test(word))) return "secret"
@@ -343,6 +346,7 @@ function secretValue(text: string, match: RegExpExecArray, from: number) {
   const read = reading(text, from)
   const kind =
     kindOfAll(match) ??
+    (RECOVERY.test(before + short) ? "password" : undefined) ??
     ((query && namesOf(match).some((item) => IN_QUERY.test(withoutCount(item)))) ||
     (short === "key" && SPACED_KEY.test(before))
       ? "secret"
