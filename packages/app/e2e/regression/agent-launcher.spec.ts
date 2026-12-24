@@ -73,7 +73,7 @@ test.describe("the new design", () => {
     await expect(launcher.getByRole("radio", { name: /^Vector/ })).toBeChecked()
     await expect(launcher.getByLabel("Agent instructions")).toBeFocused()
 
-    // One solid sheet with the design's own fields and focus ring: nothing of the browser's, and no capitals.
+    // One solid sheet with the design's own fields, whose border shows the focus: nothing of the browser's, no capitals.
     const appearance = await launcher.evaluate((element) => {
       const style = getComputedStyle(element)
       const field = getComputedStyle(element.querySelector("#vector-agent-workspace-name")!)
@@ -83,7 +83,8 @@ test.describe("the new design", () => {
         radius: style.borderTopLeftRadius,
         border: `${field.borderTopWidth} ${field.borderTopStyle}`,
         promptBorder: `${prompt.borderTopWidth} ${prompt.borderTopStyle}`,
-        promptOutline: `${prompt.outlineWidth} ${prompt.outlineStyle}`,
+        promptOutline: prompt.outlineStyle,
+        focusShows: prompt.borderTopColor !== field.borderTopColor,
         labelTransform: getComputedStyle(element.querySelector('[data-part="label"]')!).textTransform,
       }
     })
@@ -92,7 +93,8 @@ test.describe("the new design", () => {
       radius: "12px",
       border: "1px solid",
       promptBorder: "1px solid",
-      promptOutline: "2px solid",
+      promptOutline: "none",
+      focusShows: true,
       labelTransform: "none",
     })
 

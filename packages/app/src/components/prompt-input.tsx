@@ -2533,7 +2533,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         })
       },
     })
-  const { abort } = submission
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
@@ -2547,7 +2546,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     /** Whether its session was deleted. */
     gone: () => boolean
   }>()
-  const beside = () => JSON.stringify(prompt.context.items().map((item) => item.key))
+  // A comment keeps its key when it is written anew, and a file when it is to be remembered instead of sent.
+  const beside = () =>
+    JSON.stringify([
+      prompt.context.items().map((item) => [item.key, item.type === "file" ? item.comment : undefined]),
+      prompt.current().flatMap((part) => (part.type === "image" ? [part.remember ?? ""] : [])),
+    ])
+  const abort = (scope?: StopScope) => {
+    // Nothing that waited goes after a Stop.
+    if (early()) {
+      setEarly(undefined)
+      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
+    }
+    return submission.abort(scope)
+  }
   const sending = () =>
     !!early() ||
     waitingFirst() ||

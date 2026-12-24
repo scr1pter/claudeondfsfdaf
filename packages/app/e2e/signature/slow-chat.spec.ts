@@ -471,6 +471,29 @@ test.describe("a message sent before the chat arrived", () => {
     expect(stopped).toEqual([])
   })
 
+  test("is not sent after a Stop, which ends the running work", async ({ page }) => {
+    const { setup, read, sent } = await open(page, target.id, asking(target.id))
+    const statuses = setup.mock.sessionStatus as Record<string, unknown>
+    statuses[target.id] = { type: "busy" }
+    await page.reload()
+    const stopped = page.waitForRequest(
+      (request) => request.method() === "POST" && /\/(?:abort|stop)$/.test(new URL(request.url()).pathname),
+    )
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).fill("Add a test for the limits.")
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    await page.keyboard.press("Escape")
+    await stopped
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    await expect(box(page)).toHaveText("Add a test for the limits.")
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+  })
+
   for (const change of [
     {
       what: "words that become a command",
