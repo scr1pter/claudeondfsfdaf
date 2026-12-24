@@ -253,8 +253,8 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
   )
     return ask("settings")
   if (activating) {
-    const named = ["disruptive", "delete", "buy", "send", "submit", "account"] as const
-    const why = named.find(english) ?? named.find(says)
+    const kinds = ["disruptive", "delete", "buy", "send", "submit", "account"] as const
+    const why = kinds.find(english) ?? kinds.find(says)
     if (why) return ask(why)
     if (
       inspect.category === "finance" &&

@@ -525,6 +525,17 @@ describe("when Vector cannot tell what a press does", () => {
       expect(why(click, target(undefined, { category }))).toBeUndefined()
   })
 
+  test("a menu shortcut there asks unless the item it presses has a readable name", () => {
+    const shortcut = (label: string) =>
+      why(key("Meta", "Shift", "K"), target("Message", { category: "messaging" }, "AXTextArea"), {
+        layout: { platform: "macos" },
+        focusedMenuShortcuts: [{ label, combo: ["Meta", "Shift", "K"] }],
+      })
+    expect(shortcut("Quick Switcher")).toBeUndefined()
+    expect(shortcut("Nachricht senden")).toBe("send")
+    expect(shortcut("Αποστολή")).toBe("unclear")
+  })
+
   test("Enter in a mail's field asks in any language, and not in a search or on a chosen mail", () => {
     const mail = { category: "mail", window: { id: "window-1", title: "Neue Nachricht" } } as const
     for (const name of [undefined, "Betreff", "An:", "本文"])
