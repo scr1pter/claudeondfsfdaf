@@ -288,7 +288,12 @@ export function useTree() {
   const pinnedIDs = createMemo(() => pinnedSessions(pinned.keys(), pinServers()))
   // The app holds each repository's recent sessions only; a pinned one from before that is read on its own. The
   // server's session store keeps it, so what happens to it later reaches its row; a reconnect reads it again.
-  const pinnedOlder = () => pinnedIDs().filter((id) => !everySession().some((item) => item.id === id))
+  const pinnedOlder = createMemo(
+    () => pinnedIDs().filter((id) => !everySession().some((item) => item.id === id)),
+    undefined,
+    // The sessions are new objects with every event. One the server no longer has must not be asked for each time.
+    { equals: (a, b) => a.join() === b.join() },
+  )
   const readPinned = (ids: string[], force: boolean) =>
     ids.forEach((id) => void serverSync().session.resolve(id, { force }).catch(() => undefined))
   createEffect(() => {
@@ -380,17 +385,18 @@ export function useTree() {
     },
     /**
      * "Show N more": lists every row the app holds, and reads older sessions in each folder that has them. When that
-     * fails, which a toast says, nothing changes, so it can be pressed again.
+     * fails, which a toast says, nothing changes, so it can be pressed again. One folder of several that cannot be read
+     * folds no other one's rows: the line stays for it.
      */
     unfold: async (group: TreeGroup) => {
       const sync = serverSync()
       const key = foldKey(group)
       const read = await Promise.all(
-        (group.project ? projectFolders(group.project) : [])
-          .filter((directory) => beyond(directory) > 0 || sync.project.uncounted(directory))
-          .map((directory) => sync.project.loadMoreSessions(directory, MORE)),
+        (group.project ? projectFolders(group.project) : []).map((directory) =>
+          beyond(directory) > 0 || sync.project.uncounted(directory) ? sync.project.loadMoreSessions(directory, MORE) : true,
+        ),
       )
-      if (read.every(Boolean)) setUnfolded((list) => [...new Set([...list, key])])
+      if (!read.length || read.some(Boolean)) setUnfolded((list) => [...new Set([...list, key])])
     },
     /** Collapses or opens a host's group (its head row). */
     toggleHost: (key: string) =>

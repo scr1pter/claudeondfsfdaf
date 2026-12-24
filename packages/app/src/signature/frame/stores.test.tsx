@@ -103,9 +103,9 @@ async function start() {
 const saved = () => JSON.parse(localStorage.getItem(SIDEBAR_STORAGE_KEY) ?? "{}") as Record<string, unknown>
 
 test("the old sidebar's width is carried over when the redesign is switched on, not at a start with it off", async () => {
+  localStorage.setItem("settings.v3", JSON.stringify({ shell: { signatureChoice: false } }))
   localStorage.setItem(LEGACY_WIDTH_KEY, "320")
-  const before = await start()
-  before.settings.shell.setSignature(false)
+  await start()
   // Later the person drags today's sidebar, then switches the redesign on.
   localStorage.setItem(LEGACY_WIDTH_KEY, "420")
   const app = await start()

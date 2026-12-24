@@ -460,6 +460,49 @@ test("Option Down goes on through the rows Show N more has opened once the sideb
   }
 })
 
+test("Option Up and Down in the terminal go to its shell, not to another session", async ({ page }) => {
+  const pty = { id: "pty_keys", title: "Terminal 1" }
+  const listed: (typeof pty)[] = []
+  const sent: string[] = []
+  await openTree(page, "expanded", (setup) => ({
+    ...setup,
+    setup: async (page, baseURL) => {
+      await setup.setup?.(page, baseURL)
+      await page.route(
+        (url) => ["/pty", `/pty/${pty.id}`, `/pty/${pty.id}/connect-token`].includes(url.pathname),
+        (route) => {
+          const path = new URL(route.request().url()).pathname
+          const list = path === "/pty" && route.request().method() === "GET"
+          if (path === "/pty" && !list && !listed.length) listed.push(pty)
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify(list ? listed : path.endsWith("/connect-token") ? { ticket: "e2e-ticket" } : pty),
+          })
+        },
+      )
+      await page.routeWebSocket(
+        (url) => url.pathname === `/pty/${pty.id}/connect`,
+        (ws) => ws.onMessage((data) => void sent.push(data.toString())),
+      )
+    },
+  }))
+  const address = page.url()
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  const terminal = page.locator('[data-component="terminal"]')
+  await expect(async () => {
+    await terminal.click()
+    await page.keyboard.press("a")
+    expect(sent.join("")).toContain("a")
+  }).toPass()
+  sent.splice(0)
+  for (const key of ["Alt+ArrowUp", "Alt+ArrowDown", "Alt+Shift+ArrowUp", "Alt+Shift+ArrowDown"])
+    await page.keyboard.press(key)
+  await expect.poll(() => sent.join("")).toBe("\x1b[1;3A\x1b[1;3B\x1b[1;4A\x1b[1;4B")
+  expect(page.url()).toBe(address)
+})
+
 test("Option Shift Down goes to the repository after the open one, also with the sidebar hidden", async ({ page }) => {
   await openTree(page, "hidden")
   const repository = page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="project"]')

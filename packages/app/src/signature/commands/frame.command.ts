@@ -9,10 +9,12 @@ const navigation = "vxs.frame.group.navigation" as const
 const FIELD =
   'textarea, input:not([type="checkbox"], [type="radio"], [type="range"]), [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
 
-/** ⌥↑ or ⌥↓, with ⇧ or without, pressed in a field that holds text. */
+/** ⌥↑ or ⌥↓, with ⇧ or without, pressed in a field that holds text or in the terminal, whose shell reads them. */
 function paragraphKey(event: KeyboardEvent) {
   if (!event.altKey || event.ctrlKey || event.metaKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return false
-  const field = event.target instanceof Element ? event.target.closest(FIELD) : null
+  if (!(event.target instanceof Element)) return false
+  if (event.target.closest('[data-component="terminal"]')) return true
+  const field = event.target.closest(FIELD)
   if (!field) return false
   // The code editor moves lines with them, and its text is not in its field.
   if (field.closest(".monaco-editor")) return true
@@ -20,7 +22,8 @@ function paragraphKey(event: KeyboardEvent) {
   return ("value" in field ? String(field.value) : (field.textContent ?? "")).replace(/\u200B/g, "") !== ""
 }
 
-// In a text these keys move the caret and select by paragraph, so there the four commands bound to them stand aside.
+// In a text these keys move the caret and select by paragraph, and a shell has its own use for them, so there the four
+// commands bound to them stand aside.
 // The window hears a key first, and the command list is only read after that. They beat today's commands on the same
 // keys: while a repository's address becomes a draft, today's layout is there for a moment and would answer.
 const [paragraph, setParagraph] = createSignal(false)

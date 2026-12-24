@@ -67,7 +67,7 @@ function serve(
 ) {
   const project = options.project ?? codium
   const events: unknown[] = []
-  const state = { down: false, sandboxes: options.sandboxes ?? [] }
+  const state = { down: false, broken: undefined as string | undefined, sandboxes: options.sandboxes ?? [] }
   const folders = () => [project.directory, ...state.sandboxes]
   const publish = (type: string, info: Info) =>
     events.push({ directory: info.directory, payload: { type, properties: { info: structuredClone(info) } } })
@@ -105,7 +105,8 @@ function serve(
           const url = asked(route)
           const directory = url?.searchParams.get("directory") ?? ""
           if (!url || !folders().includes(directory)) return route.fallback()
-          if (state.down) return json(route, { name: "UnknownError", data: { message: "The server is busy" } }, 500)
+          if (state.down || state.broken === directory)
+            return json(route, { name: "UnknownError", data: { message: "The server is busy" } }, 500)
           const open = url.searchParams.get("archived") === "false" && !options.old
           return json(
             route,
@@ -328,6 +329,31 @@ test("Show more says so when the server does not answer, stays, and works once i
   await expect.poll(() => listed(page)).toHaveLength(9)
 })
 
+test("a worktree that cannot be read keeps none of the other rows folded", async ({ page }) => {
+  const server = serve(
+    [
+      session("ses_x_new", "Port the hover cards", 30),
+      ...many(8, "ses_x_old_", "Older", 3000),
+      session("ses_x_tree", "Fix the scroll step", 9000, { directory: WORKTREE }),
+    ],
+    { sandboxes: [WORKTREE] },
+  )
+  server.state.broken = WORKTREE
+  await open(page, server)
+  await expect(page.getByText("Failed to load sessions for quiet-river").first()).toBeVisible()
+  await expect(more(page)).toHaveText("Show more")
+  await more(page).getByRole("button").click()
+  await expect.poll(() => listed(page)).toHaveLength(9)
+  // The line stays for the worktree.
+  await expect(more(page)).toHaveText("Show more")
+  await more(page).getByRole("button").click()
+  await expect.poll(() => listed(page)).toHaveLength(9)
+  server.state.broken = undefined
+  await more(page).getByRole("button").click()
+  await expect.poll(() => listed(page)).toHaveLength(10)
+  await expect(page.getByRole("button", { name: "Show more", exact: true })).toHaveCount(0)
+})
+
 test("a repository whose first read failed keeps a way to read it again", async ({ page }) => {
   const server = serve([session("ses_x_new", "Port the hover cards", 30), session("ses_x_old", "Older", 3000)])
   server.state.down = true
@@ -389,6 +415,28 @@ test("Pinned leaves out an archived session and follows one that changes elsewhe
   await expect.poll(() => pinned(page)).toEqual(["Release 2 checklist, Done"])
   server.archive("ses_x_pin")
   await expect.poll(() => pinned(page)).toEqual([])
+})
+
+test("a pinned session that is gone is not asked for again with every change", async ({ page }) => {
+  const server = serve([session("ses_x_new", "Port the hover cards", 30)], {
+    storage: { "vector.global.dat:shell.pinned": JSON.stringify({ keys: ["local::ses_x_gone"] }) },
+  })
+  const asked: string[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/session/ses_x_gone")) asked.push(request.url())
+  })
+  await open(page, server)
+  const renamed = async (title: string) => {
+    server.rename("ses_x_new", title)
+    await expect.poll(() => listed(page)).toEqual([`${title}, Done`])
+  }
+  await renamed("Port the hover cards again")
+  const before = asked.length
+  expect(before).toBeGreaterThan(0)
+  await renamed("One")
+  await renamed("Two")
+  await renamed("Three")
+  expect(asked).toHaveLength(before)
 })
 
 test("what changed while the connection was down shows once it is back", async ({ page }) => {
