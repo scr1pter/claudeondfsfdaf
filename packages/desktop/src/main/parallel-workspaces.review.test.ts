@@ -1028,6 +1028,33 @@ describe("a group that shares one folder", () => {
     expect(await text(join(sourcePath, "b.ts"))).toBe("after\n")
   })
 
+  test("members merged at the same moment lose nothing, and Discard is refused while one merges", async () => {
+    // A managed copy: there a file that is gone reads as one the agent deleted.
+    const files = Array.from({ length: 60 }, (_, index) => `f${index}.txt`)
+    await Promise.all(files.map((file) => writeFile(join(sourcePath, file), "before\n")))
+    const a = await member("Ada")
+    const b = await member("Ben", { sharedPath: a.isolatedPath })
+    done(a.id)
+    done(b.id)
+    await Promise.all(files.map((file) => writeFile(join(a.isolatedPath, file), "after\n")))
+    const first = mergeParallelWorkspace(a.id)
+    await expect(discardParallelWorkspace(b.id)).rejects.toThrow("being merged right now")
+    const both = [first, mergeParallelWorkspace(b.id)]
+    expect((await Promise.all(both)).map((record) => record.mergeState)).toEqual(["merged", "merged"])
+    expect(new Set(await Promise.all(files.map((file) => text(join(sourcePath, file)))))).toEqual(new Set(["after\n"]))
+  })
+
+  test("members discarded at the same moment take the folder along", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const a = await member("Ada")
+    const b = await member("Ben", { sharedPath: a.isolatedPath })
+    done(a.id)
+    done(b.id)
+    const both = await Promise.all([discardParallelWorkspace(a.id), discardParallelWorkspace(b.id)])
+    expect(both.map((record) => record.mergeState)).toEqual(["discarded", "discarded"])
+    expect(await exists(a.isolatedPath)).toBe(false)
+  })
+
   test("a part merged by one member is not offered to the other again", async () => {
     await repository({ "b.ts": "before\n", "c.ts": "before\n" })
     await writeFile(join(sourcePath, "mine.txt"), "not committed\n")
@@ -1248,8 +1275,33 @@ describe("nothing is lost or merged unseen", () => {
     expect(merged.finalSummary).toMatch(/too large to copy: (my\.db, cache-notes\/|cache-notes\/, my\.db)\. /)
     await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(/^3 files.*my\.db/)
     expect((await stat(join(folder, "my.db"))).size).toBe(21 * 1024 * 1024)
+    // A program left running still writes there. The work is merged, so the same names are the same question.
+    await writeFile(join(folder, "my.db"), "written again\n")
     expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
     expect(await exists(folder)).toBe(false)
+  })
+
+  test("a file that a submodule ignores is kept too, and dependencies in vendor are not", async () => {
+    const library = join(sourcePath, "..", "library")
+    await mkdir(library)
+    await runGit(["init", "-q", "-b", "main"], library)
+    await writeFile(join(library, ".gitignore"), ".env\n")
+    await commit(library, "library")
+    await repository({ "ok.ts": "export {}\n", ".gitignore": "vendor/\n" })
+    const local = ["-c", "protocol.file.allow=always"]
+    await runGit([...local, "submodule", "add", "-q", library, "lib"], sourcePath)
+    await commit(sourcePath, "with a library")
+    const record = await agent()
+    const folder = record.isolatedPath
+    await runGit([...local, "submodule", "update", "-q", "--init"], folder)
+    await writeFile(join(folder, "ok.ts"), "export const a = 1\n")
+    await writeFile(join(folder, "lib", ".env"), "by hand\n")
+    await mkdir(join(folder, "vendor"))
+    await writeFile(join(folder, "vendor", "made.js"), "1\n")
+    const merged = await mergeParallelWorkspace(record.id)
+    expect(merged.error).toBeUndefined()
+    expect(merged.finalSummary).not.toContain("vendor")
+    expect(await text(join(merged.checkpointPath!, "..", "left-behind", "lib", ".env"))).toBe("by hand\n")
   })
 
   // Also with few open files allowed: `ulimit -n 256` failed here when all were read at once.

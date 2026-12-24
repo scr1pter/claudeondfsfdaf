@@ -597,20 +597,33 @@ async function workingSessions(record: ParallelWorkspaceRecord) {
   return sessions.flat()
 }
 
-// What is being done with an agent's work right now. One thing at a time: a Discard during a merge takes away the files
-// the merge reads, and a merge would take the missing ones for deleted.
-const settling = new Map<string, string>()
+// What is being done with the work in a folder right now. One thing at a time: a Discard during a merge takes away the
+// files the merge reads, and a merge would take the missing ones for deleted. By folder, which a group shares.
+const settling = new Map<string, { id: string; what: string; done: Promise<unknown> }>()
 
-async function settle<T>(id: string, what: string, work: () => Promise<T>) {
+const folderOf = (id: string) => readRecords().find((record) => record.id === id)?.isolatedPath ?? id
+
+async function settle<T>(id: string, what: string, work: () => Promise<T>): Promise<T> {
+  const folder = folderOf(id)
+  const now = settling.get(folder)
+  // The same for another member of the group follows after it.
+  if (now && now.id !== id && now.what === what) {
+    await now.done
+    return settle(id, what, work)
+  }
   requireUnsettled(id)
-  settling.set(id, what)
-  return work().finally(() => settling.delete(id))
+  const result = Promise.withResolvers<void>()
+  settling.set(folder, { id, what, done: result.promise })
+  return work().finally(() => {
+    settling.delete(folder)
+    result.resolve()
+  })
 }
 
 /** Throws while the agent's work is being merged, published, discarded or removed. */
 export function requireUnsettled(id: string) {
-  const now = settling.get(id)
-  if (now) throw new Error(`This agent's work is being ${now} right now. Wait until that is done, then try again.`)
+  const now = settling.get(folderOf(id))
+  if (now) throw new Error(`This agent's work is being ${now.what} right now. Wait until that is done, then try again.`)
 }
 
 // Merging or publishing takes the work as it is, and a merge then deletes the folder, so neither happens under an
@@ -3765,11 +3778,12 @@ async function nestedRepositories(record: ParallelWorkspaceRecord) {
 // Folders that programs make, and make again. Not worth a word when git ignores them.
 const GENERATED = new Set([
   ...["node_modules", "dist", "build", "out", "target", "coverage", ".next", ".nuxt", ".turbo", ".cache", ".vercel"],
-  ...[".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".gradle", ".git"],
+  ...["vendor", "obj", "Pods", "DerivedData", "bower_components", ".svelte-kit", ".parcel-cache", ".terraform"],
+  ...[".dart_tool", ".tox", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".gradle", ".git"],
 ])
 
 // Inside a folder that git ignores, "build" can be a person's own word.
-const PROGRAMS_ONLY = new Set([...GENERATED].filter((name) => !/^(dist|build|out|target|coverage)$/.test(name)))
+const PROGRAMS_ONLY = new Set([...GENERATED].filter((name) => !/^(dist|build|out|target|coverage|vendor|obj)$/.test(name)))
 
 const LEFT_BEHIND_BYTES = 20 * 1024 * 1024
 
@@ -3787,6 +3801,7 @@ async function leftBehind(record: ParallelWorkspaceRecord) {
           ...(await list([])).stdout.split("\0"),
           ...(await list(["--ignored", "--directory"])).stdout.split("\0"),
           ...(await unwatchedEdits(record.isolatedPath)),
+          ...(await ignoredBySubmodules(record.isolatedPath)),
         ]
       : [
           ...(await listProjectFiles(record.isolatedPath, record.isolatedPath, [], Infinity)).filter(
@@ -3823,7 +3838,9 @@ async function leftBehind(record: ParallelWorkspaceRecord) {
     await stamp(file)
     left.push({ file, from, size: info.size })
   }
-  return { files: left, folders, seen: seen.toSorted().join("\n") }
+  // Merged work is safe, and only names count then: a program left running could change a file at every look.
+  const named = [...left.map((item) => item.file), ...folders]
+  return { files: left, folders, seen: (record.mergeState === "merged" ? named : seen).toSorted().join("\n") }
 }
 
 // Files that git was told not to look at and that are no longer what its index holds.
@@ -3842,8 +3859,9 @@ async function unwatchedEdits(folder: string) {
     const info = await lstat(join(folder, file)).catch(() => undefined)
     if (!info || info.isDirectory()) continue
     // Only a plain file with a plain name can be compared in one go; any other is named to be safe.
-    if (info.isFile() && mode !== "120000" && !file.includes("\n")) plain.push({ file, blob })
-    if (info.isSymbolicLink() !== (mode === "120000") || file.includes("\n")) edited.push(file)
+    const odd = file.includes("\n") || file.startsWith('"')
+    if (info.isFile() && mode !== "120000" && !odd) plain.push({ file, blob })
+    if (info.isSymbolicLink() !== (mode === "120000") || odd) edited.push(file)
     if (info.isSymbolicLink() && mode === "120000") {
       const held = await runGit(["cat-file", "blob", blob], folder)
       if (held.stdout !== (await readlink(join(folder, file)))) edited.push(file)
@@ -3854,6 +3872,26 @@ async function unwatchedEdits(folder: string) {
     await runGit(["hash-object", "--stdin-paths"], folder, { input: plain.map((item) => `${item.file}\n`).join("") })
   ).stdout.split("\n")
   return [...edited, ...plain.flatMap((item, index) => (hashes[index] === item.blob ? [] : [item.file]))]
+}
+
+// Git looks into a submodule only when asked there.
+async function ignoredBySubmodules(folder: string): Promise<string[]> {
+  const modules = (await runGit(["ls-files", "-s", "-z"], folder)).stdout
+    .split("\0")
+    .flatMap((line) => (line.startsWith("160000 ") ? [line.slice(line.indexOf("\t") + 1)] : []))
+  const found: string[] = []
+  for (const module of modules) {
+    const path = join(folder, module)
+    // One that was never fetched is an empty folder, where git would answer for the repository around it.
+    if (!(await lstat(join(path, ".git")).catch(() => undefined))) continue
+    const ignored = await runGit(
+      ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+      path,
+    )
+    const inner = [...ignored.stdout.split("\0").filter(Boolean), ...(await ignoredBySubmodules(path))]
+    found.push(...inner.map((file) => `${module}/${file}`))
+  }
+  return found
 }
 
 async function everyFile(root: string, folder: string): Promise<string[]> {
