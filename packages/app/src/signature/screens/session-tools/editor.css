@@ -460,6 +460,17 @@ html[data-shell="signature"] [data-vxs-part="editor-search"] input {
   color: var(--vxs-text);
 }
 
+@layer base {
+  /* index.css puts an !important outline on every focused input; the board changes the border. */
+  html[data-shell="signature"] [data-vxs-part="editor-search"] input:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-part="editor-search"] input:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
 html[data-shell="signature"] [data-vxs-part="editor-search"] input::placeholder,
 html[data-shell="signature"] [data-vxs-part="editor-inline"] input::placeholder {
   color: var(--vxs-text-3);

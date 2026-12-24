@@ -86,6 +86,11 @@ export const PromptPayload = Schema.Struct(Struct.omit(SessionPrompt.PromptInput
 export const CommandPayload = Schema.Struct(Struct.omit(SessionPrompt.CommandInput.fields, ["sessionID"]))
 export const ShellPayload = Schema.Struct(Struct.omit(SessionPrompt.ShellInput.fields, ["sessionID"]))
 export const RevertPayload = Schema.Struct(Struct.omit(SessionRevert.RevertInput.fields, ["sessionID"]))
+export const UnrevertPayload = Schema.Struct(Struct.omit(SessionRevert.UnrevertInput.fields, ["sessionID"]))
+export const RevertChangedQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  messageID: Schema.optional(MessageID),
+})
 export const ModePayload = Schema.Struct({
   mode: PermissionMode.Mode,
   // The window's own secret. The engine keeps its hash, and lets only its holder loosen Manual again.
@@ -119,6 +124,7 @@ export const SessionPaths = {
   command: `${root}/:sessionID/command`,
   shell: `${root}/:sessionID/shell`,
   revert: `${root}/:sessionID/revert`,
+  revertChanged: `${root}/:sessionID/revert/changed`,
   unrevert: `${root}/:sessionID/unrevert`,
   permissions: `${root}/:sessionID/permissions/:permissionID`,
   deleteMessage: `${root}/:sessionID/message/:messageID`,
@@ -484,16 +490,31 @@ export const SessionApi = HttpApi.make("session")
               "Revert a specific message in a session, undoing its effects and restoring the previous state.",
           }),
         ),
+        HttpApiEndpoint.get("revertChanged", SessionPaths.revertChanged, {
+          params: { sessionID: SessionID },
+          query: RevertChangedQuery,
+          success: described(SessionRevert.Changed, "Files that changed since the pending undo"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError, SessionBusyError, ConflictError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.revertChanged",
+            summary: "List files changed since an undo",
+            description:
+              "List the files of the pending undo that changed since it. Restoring the messages, or, with a messageID, reverting to that message, leaves these files as they are unless its overwrite list names them.",
+          }),
+        ),
         HttpApiEndpoint.post("unrevert", SessionPaths.unrevert, {
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,
+          payload: [HttpApiSchema.NoContent, UnrevertPayload],
           success: described(Session.Info, "Updated session"),
           error: [HttpApiError.BadRequest, ApiNotFoundError, SessionBusyError, ConflictError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "session.unrevert",
             summary: "Restore reverted messages",
-            description: "Restore all previously reverted messages in a session.",
+            description:
+              "Restore all previously reverted messages in a session. Files that changed since the undo stay as they are, unless overwrite names them.",
           }),
         ),
         HttpApiEndpoint.post("permissionRespond", SessionPaths.permissions, {

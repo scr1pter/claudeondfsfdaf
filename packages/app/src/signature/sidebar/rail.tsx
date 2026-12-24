@@ -2,12 +2,13 @@
 // Vectorscope, then one tile per session that needs you, runs or is unread, and at the foot an update that waits, the
 // account and Settings. The tiles alone scroll, so the foot is in sight however many there are.
 // The tiles come from the tree's data (tree/use-tree.ts), in the order the tree lists them.
-import { createSignal, Match, Show, Switch } from "solid-js"
+import { createEffect, createSignal, Match, on, Show, Switch } from "solid-js"
 import { showAsk } from "../composer/ask-on-screen"
 import { sidebarFacts } from "../data/sidebar-facts"
 import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
 import { handFocus, SIDEBAR_TOGGLE } from "../frame/hand-focus"
+import { MESSAGE_BOX } from "../frame/toast-focus"
 import { accountWords, useAccountRow } from "./footer/account"
 import { useSidebarUpdate } from "./footer/update"
 import { DiamondGlyph, NewSessionGlyph, SearchGlyph, SpinnerGlyph, UpdateGlyph, VectorscopeGlyph } from "./glyphs"
@@ -33,6 +34,18 @@ export function SidebarRail(props: { tree: Tree }) {
       plan: row.plan && row.subscribed ? ctx.t("vxs.sidebar.account.plan", { plan: row.plan }) : row.plan,
     }
   }
+  // A session that is opened is read, and its tile goes: the keyboard goes with the session, to its message box.
+  const opened = { at: -Infinity }
+  createEffect(
+    on(
+      tree.tiles,
+      () => {
+        if (performance.now() - opened.at < 3000)
+          handFocus(() => {}, ['[data-vxs-rail-tile][aria-current="page"]', ...MESSAGE_BOX], true)
+      },
+      { defer: true },
+    ),
+  )
 
   return (
     <>
@@ -114,7 +127,9 @@ export function SidebarRail(props: { tree: Tree }) {
                 onClick={() => {
                   const href = tile().href
                   if (tile().kind === "needs" && showAsk(href)) return
-                  if (href) ctx.navigate(href)
+                  if (!href) return
+                  opened.at = performance.now()
+                  ctx.navigate(href)
                 }}
               >
                 <span aria-hidden="true" data-slot="glyph">

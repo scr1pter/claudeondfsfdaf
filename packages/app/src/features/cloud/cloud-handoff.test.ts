@@ -5,6 +5,7 @@ import {
   cloudHref,
   deployRepairPrompt,
   parseCloudSection,
+  publishNote,
   publishPlan,
   publishRan,
   securityFixPrompt,
@@ -141,6 +142,14 @@ describe("uncommitted changes", () => {
     expect(uncommittedNote({ branch: "main", commit: "abc1234", dirty: true })).toBe(
       "This folder has uncommitted changes. It is built from the files as they are on disk, not from main at abc1234.",
     )
+  })
+
+  test("nobody could read are said to be unknown, with the reason, and never left out", () => {
+    const git = { branch: "main", commit: "abc1234", dirty: true }
+    expect(publishNote({ error: "Vector did not run git here.", git })).toBe("Vector did not run git here.")
+    expect(publishNote({ error: "Vector did not run git here." })).toBe("Vector did not run git here.")
+    expect(publishNote({ error: "", git })).toBe(uncommittedNote(git)!)
+    expect(publishNote({})).toBeUndefined()
   })
 })
 

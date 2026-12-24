@@ -160,9 +160,22 @@ describe("counts, grouping and order", () => {
   })
 
   test("a server's pins are read under each of its names, each session once", () => {
-    const keys = ["aHR0cA::ses_recheck", "local::ses_older_0", "http://127.0.0.1:4096::ses_recheck", "other::ses_x", "bad"]
-    expect(pinnedSessions(keys, ["http://127.0.0.1:4096", "aHR0cA", "local"])).toEqual(["ses_recheck", "ses_older_0"])
-    expect(pinnedSessions(keys, ["other"])).toEqual(["ses_x"])
+    const keys = [
+      "aHR0cA::ses_recheck",
+      "local::ses_older_0",
+      "http://127.0.0.1:4096::ses_recheck",
+      "other::ses_x",
+      "bad",
+    ]
+    const here = { names: ["http://127.0.0.1:4096", "aHR0cA", "local"] }
+    const other = { names: ["other"] }
+    expect(pinnedSessions(keys, [here]).map((pin) => pin.session)).toEqual(["ses_recheck", "ses_older_0"])
+    expect(pinnedSessions([...keys, "other::ses_recheck"], [here, other])).toEqual([
+      { server: here, session: "ses_recheck" },
+      { server: here, session: "ses_older_0" },
+      { server: other, session: "ses_x" },
+      { server: other, session: "ses_recheck" },
+    ])
   })
 
   test("Group by Status keeps children under their parent's section", () => {

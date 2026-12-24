@@ -57,7 +57,7 @@ html[data-shell="signature"] [data-vxs-browser] {
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--vxs-text);
-  /* Also the name the element picker and the page's errors go by (features/preview-inspect). */
+  /* Also the name the page's errors go by (features/preview-inspect). */
   container: vxsbrowser vector-browser / inline-size;
   --vx-surface: var(--vxs-browser-panel);
   --vx-control: var(--vxs-row-hover);
@@ -300,7 +300,7 @@ html[data-shell="signature"] [data-vxs-part="browser-controls"] > button:disable
   color: var(--vxs-browser-off);
 }
 
-/* The page's errors and "Pick an element", drawn by features/preview-inspect, look as the buttons beside them. */
+/* The page's errors, drawn by features/preview-inspect, look as the buttons beside them. */
 html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] {
   display: contents;
 }
@@ -315,10 +315,6 @@ html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="insp
   cursor: pointer;
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] [data-action="preview-pick"] {
-  width: 28px;
-}
-
 html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] button:not(:disabled):hover {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
@@ -327,11 +323,6 @@ html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="insp
 html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] button:disabled {
   color: var(--vxs-browser-off);
   opacity: 1;
-}
-
-/* As tall as the row it lies over. */
-html[data-shell="signature"] [data-vxs-browser] [data-slot="preview-pick-strip"] {
-  height: 44px;
 }
 
 html[data-shell="signature"] [data-vxs-browser] [data-slot="loading"] svg {
@@ -1141,6 +1132,8 @@ html[data-shell="signature"]
 /* Several calls in a row: their first pictures under the row (boards Browser A and B). */
 html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="count"] {
   flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--vxs-text-3);
 }
 
@@ -1148,7 +1141,7 @@ html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"]
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 5px 0 1px 24px;
+  margin: 6px 0 0 24px;
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] button {
@@ -1160,9 +1153,10 @@ html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"]
   overflow: hidden;
   border: 1px solid var(--vxs-hairline);
   border-radius: 6px;
-  background: var(--vxs-row-hover);
+  background: rgba(255, 255, 255, 0.04);
   font-size: 12px;
   line-height: 16px;
+  font-variant-numeric: tabular-nums;
   color: var(--vxs-text-2);
   cursor: pointer;
 }

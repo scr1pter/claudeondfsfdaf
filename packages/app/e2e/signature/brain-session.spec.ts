@@ -232,7 +232,7 @@ test("the learned default says why, opens Workflow insights and can be stopped",
   const engine = await open(page)
   const chip = turn(page).getByRole("button", { name: /Learned default · Why/ })
   await chip.click()
-  await expect(why(page)).toContainText("Default effort instead of Thorough’s high effort · Worked without subagents")
+  await expect(why(page)).toContainText("Default effort, working solo, instead of Thorough’s high effort")
   await expect(why(page)).toContainText("Passed as often in the last 20 runs, for less of your Codium.")
   await why(page).getByRole("button", { name: "Stop using learned defaults" }).click()
   await expect(why(page).getByRole("status")).toContainText("Vector records runs and applies no learned defaults.")
@@ -354,11 +354,16 @@ test("long pasted text can be remembered, and stays in the message", async ({ pa
   await expect(documents(page)).toContainText("Plan card notes")
   await expect(documents(page)).toContainText("Pasted · 38 lines")
   await documents(page).getByRole("button", { name: "Remember this text" }).press("Enter")
-  await expect(documents(page)).toHaveCount(0)
+  // The chip stays and says so, with nothing left to press but its cross.
+  await expect(documents(page).getByRole("status")).toHaveText("Remembered")
+  await expect(documents(page).getByRole("button", { name: "Remember this text" })).toHaveCount(0)
   const [saved] = engine.asked("/memory/documents/text")
   expect(saved?.body).toMatchObject({ name: "Plan card notes", sessionID: "ses_warn" })
   await expect(editor(page)).toContainText("Note 37 says")
   await expect(editor(page)).toBeFocused()
+  await documents(page).getByRole("button", { name: "Dismiss" }).click()
+  await expect(documents(page)).toHaveCount(0)
+  await expect(editor(page)).toContainText("Note 37 says")
 })
 
 test("dismissing the pasted text's offer keeps the text and saves nothing", async ({ page }) => {

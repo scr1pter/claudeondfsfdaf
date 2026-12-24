@@ -25,6 +25,7 @@ import {
   modelRejected,
   externalAgentOffInLocal,
   externalAgentOffInZdr,
+  outsideAgentPath,
   resolveAgentPath,
   runCli,
   runExternalCodingAgent,
@@ -36,6 +37,7 @@ import {
   windowsTaskkillArguments,
 } from "./external-agents"
 import { agentTurnFinished, createAgentChat, sessionFromAgentLine } from "./external-agent-events"
+import { temporary } from "./git.fixture"
 
 // A real executable in a real directory: the bug being guarded is a CLI that
 // exists but is invisible to a GUI-launched app, so nothing here may be faked.
@@ -124,6 +126,34 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
     expect(await Bun.file(started).exists()).toBe(false)
     expect((await run(async () => false)).exitCode).toBe(0)
     expect((await Bun.file(started).text()).trim()).toBe("yes")
+  }, 20_000)
+
+  test("an outside agent does not start when it was turned on while Vector looked for its program", async () => {
+    const directory = join(root, "zdr-late")
+    const looked = join(directory, "looked")
+    const started = join(directory, "started")
+    await mkdir(directory, { recursive: true })
+    // Cursor's plain `agent` is asked its version first, which can take seconds.
+    await writeFile(
+      join(directory, "agent"),
+      `#!/bin/sh
+[ "$1" = "--version" ] && echo yes > "${looked}" && echo "2026.09.02-c22c1a3" && exit 0
+echo yes > "${started}"
+`,
+    )
+    await chmod(join(directory, "agent"), 0o755)
+    await expect(
+      runExternalCodingAgent({
+        runtime: "cursor",
+        cwd: directory,
+        prompt: "fixture only",
+        zeroDataRetention: () => Bun.file(looked).exists(),
+        env: { HOME: root, PATH: `${directory}:/usr/bin:/bin` },
+        timeoutMs: 15_000,
+      }),
+    ).rejects.toThrow(externalAgentOffInZdr.on("Cursor CLI"))
+    expect(await Bun.file(looked).exists()).toBe(true)
+    expect(await Bun.file(started).exists()).toBe(false)
   }, 20_000)
 
   test("Host locally prepares nothing for a terminal agent while it is on or cannot be read, nor under Vector Local", async () => {
@@ -951,6 +981,31 @@ describe("external agent resolution", () => {
     expect(await resolveAgentPath("mise-agent", environment, "darwin")).toBe(mise)
     expect(await resolveAgentPath("pnpm-agent", environment, "darwin")).toBe(pnpm)
   })
+
+  // Every command may write the package caches, and the sandbox keeps only their folders on PATH as they are. The search
+  // also looks in ones that are not, such as ~/.bun/bin.
+  test.skipIf(process.platform === "win32")(
+    "a CLI in a package cache is taken only where its folder is on PATH, and only for a caller that asks",
+    async () => {
+      await using tmp = await temporary()
+      const home = process.env.VECTOR_TEST_HOME
+      const own = join(tmp.path, "home")
+      const bin = join(own, ".bun", "bin")
+      const cli = await installFakeCli(bin, "vector-cached-cli")
+      const find = (PATH: string, installed: boolean) =>
+        outsideAgentPath("vector-cached-cli", undefined, { HOME: own, PATH }, { installed })
+      try {
+        process.env.VECTOR_TEST_HOME = own
+        expect(await resolveAgentPath("vector-cached-cli", { HOME: own, PATH: "/usr/bin" })).toBe(cli)
+        expect(await find("/usr/bin", true)).toBeUndefined()
+        expect(await find(`/usr/bin:${bin}`, true)).toBe(cli)
+        expect(await find(`/usr/bin:${bin}`, false)).toBeUndefined()
+      } finally {
+        if (home === undefined) delete process.env.VECTOR_TEST_HOME
+        else process.env.VECTOR_TEST_HOME = home
+      }
+    },
+  )
 
   test("a missing CLI resolves to undefined instead of throwing", async () => {
     expect(

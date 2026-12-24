@@ -84,9 +84,9 @@ function JobCard(props: {
   const returns = () =>
     Boolean(props.computer.sessionID()) && (!waiting() || (props.computer.linked.state !== "pending" && !connected()))
   const recorded = () => (job().recording?.until ?? 0) > now()
-  const busy = () => props.work.busy() === job().id || undefined
+  const busy = () => props.work.busy(job().id) || undefined
   const minutes = () => (open() ? (props.work.recordings()[job().id] ?? []) : [])
-  const problem = () => (props.work.problem()?.job === job().id ? props.work.problem()?.text : undefined)
+  const problem = () => props.work.problems().find((item) => item.job === job().id)?.text
 
   // Cancelling takes the pressed button away: the keyboard stays with the job, not at the top of the page.
   createEffect(

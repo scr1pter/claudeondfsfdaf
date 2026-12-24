@@ -200,6 +200,8 @@ import type {
   GlobalHealthResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
+  GlobalZdrErrors,
+  GlobalZdrResponses,
   InstanceDisposeErrors,
   InstanceDisposeResponses,
   LocalCheckErrors,
@@ -547,6 +549,8 @@ import type {
   SessionPromptResponses,
   SessionResumeFreeModelsErrors,
   SessionResumeFreeModelsResponses,
+  SessionRevertChangedErrors,
+  SessionRevertChangedResponses,
   SessionRevertErrors,
   SessionRevertResponses,
   SessionShareErrors,
@@ -2945,6 +2949,18 @@ export class Global extends HeyApiClient {
   public event<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
     return (options?.client ?? this.client).sse.get<GlobalEventResponses, GlobalEventErrors, ThrowOnError>({
       url: "/global/event",
+      ...options,
+    })
+  }
+
+  /**
+   * Get whether zero data retention is on
+   *
+   * Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.
+   */
+  public zdr<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
+    return (options?.client ?? this.client).get<GlobalZdrResponses, GlobalZdrErrors, ThrowOnError>({
+      url: "/global/zdr",
       ...options,
     })
   }
@@ -5459,7 +5475,7 @@ export class Mcp extends HeyApiClient {
   /**
    * Add MCP server
    *
-   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.
+   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, only that root session and the subagents that work in its folder can use the server; a subagent in an isolated folder of its own cannot. It is never saved or listed, and ends when it is removed for the session or the engine stops.
    */
   public add<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -10660,6 +10676,7 @@ export class Session2 extends HeyApiClient {
       workspace?: string
       messageID?: string
       partID?: string
+      overwrite?: Array<string>
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10673,6 +10690,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "messageID" },
             { in: "body", key: "partID" },
+            { in: "body", key: "overwrite" },
           ],
         },
       ],
@@ -10690,15 +10708,16 @@ export class Session2 extends HeyApiClient {
   }
 
   /**
-   * Restore reverted messages
+   * List files changed since an undo
    *
-   * Restore all previously reverted messages in a session.
+   * List the files of the pending undo that changed since it. Restoring the messages, or, with a messageID, reverting to that message, leaves these files as they are unless its overwrite list names them.
    */
-  public unrevert<ThrowOnError extends boolean = false>(
+  public revertChanged<ThrowOnError extends boolean = false>(
     parameters: {
       sessionID: string
       directory?: string
       workspace?: string
+      messageID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10710,6 +10729,45 @@ export class Session2 extends HeyApiClient {
             { in: "path", key: "sessionID" },
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "messageID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionRevertChangedResponses,
+      SessionRevertChangedErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/revert/changed",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Restore reverted messages
+   *
+   * Restore all previously reverted messages in a session. Files that changed since the undo stay as they are, unless overwrite names them.
+   */
+  public unrevert<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+      overwrite?: Array<string>
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "overwrite" },
           ],
         },
       ],
@@ -10718,6 +10776,11 @@ export class Session2 extends HeyApiClient {
       url: "/session/{sessionID}/unrevert",
       ...options,
       ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 }

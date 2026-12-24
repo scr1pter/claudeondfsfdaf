@@ -77,7 +77,7 @@ function readRunGroups(store: DirectorySync, sessionID: string) {
     runGroups(
       (store.data.message[sessionID] ?? []).map((message) => ({
         parts: store.data.part[message.id] ?? [],
-        ...(message.role === "assistant" ? { turn: message.parentID } : {}),
+        ...(message.role === "assistant" ? { turn: message.parentID } : { turn: message.id, sent: true }),
         ...(message.role === "assistant" && message.error
           ? { ending: message.error.name === "MessageAbortedError" ? ("stopped" as const) : ("failed" as const) }
           : {}),
@@ -176,7 +176,7 @@ function PlanRow(props: { part: ToolPart; children: JSX.Element }) {
   const broke = () => {
     const group = groups().find((item) => item.planID === props.part.id)
     if (!group || group.reported || group.tasks.length > 0) return false
-    return group.ending === "failed" && !sync().data.session_working(props.part.sessionID)
+    return group.ending === "failed" && !(group.current && sync().data.session_working(props.part.sessionID))
   }
   const metadata = () => ("metadata" in props.part.state ? (props.part.state.metadata ?? {}) : {})
   const plan = createMemo(() => planCard(metadata())?.plan)
@@ -249,7 +249,8 @@ function RunRows(props: { part: ToolPart; group: RunGroup }) {
   )
   const own = createMemo(() => lanes().filter((lane) => lane.key.startsWith(`${props.part.id}:`)))
   const summed = createMemo(() => props.group.tasks.filter((task) => task.kind === "researcher" && task.covered))
-  const working = () => sync().data.session_working(props.part.sessionID)
+  // The answer to another question is not this run's work.
+  const working = () => !!props.group.current && sync().data.session_working(props.part.sessionID)
   const judge = createMemo(() => here().find((task) => task.kind === "judge"))
   const judging = () => judgeState(judge(), working())
   // The judge reads the report, so it comes after it. The summary says what became of it.

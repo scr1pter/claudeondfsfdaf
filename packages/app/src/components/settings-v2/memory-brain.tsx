@@ -1,3 +1,4 @@
+import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import type { MemoryBootstrap, MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
 import { Billing } from "@vectordevai/schema/billing"
 import { For, Show, createEffect, createMemo, createResource, on, onCleanup } from "solid-js"
@@ -10,6 +11,7 @@ import { useGlobal } from "@/context/global"
 import { useServer } from "@/context/server"
 import { usePlatform } from "@/context/platform"
 import { useProviders } from "@/hooks/use-providers"
+import { askEngine } from "@/features/zdr/ask"
 import { onCodiumChange } from "@/vector-account"
 import { Persist, persisted } from "@/utils/persist"
 import {
@@ -86,7 +88,7 @@ export function SettingsMemoryBrain(props: {
       .flatMap((provider) =>
         Object.values(provider.models).map((model) => ({
           value: `${provider.id}/${model.id}`,
-          label: `${model.name} · ${provider.name}`,
+          label: [model.name, provider.name, freeModelTrainingLabel(model)].filter(Boolean).join(" · "),
         })),
       )
       .sort((left, right) => left.label.localeCompare(right.label)),
@@ -178,7 +180,7 @@ export function SettingsMemoryBrain(props: {
           props.settings?.distillation === true
         )
       },
-      send: (request) => client.memory.distill.run(request),
+      send: (request) => askEngine(client, () => client.memory.distill.run(request)),
       result: (title, result) => {
         if (life.alive)
           setState("results", (current) => [

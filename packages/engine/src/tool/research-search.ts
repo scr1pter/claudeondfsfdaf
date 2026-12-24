@@ -114,7 +114,7 @@ export const ResearchSearchTool = Tool.define<
           if ("refused" in found) return { title: "Not searched", output: found.refused, metadata: {} }
           const runID = found.run.id
           // Not offered while research is offline; a run that began before it went offline searches no more.
-          if (ResearchRun.offline())
+          if (ResearchRun.offline(ctx.sessionID))
             return {
               title: "Not searched",
               output: ResearchRun.offlineMessage(),

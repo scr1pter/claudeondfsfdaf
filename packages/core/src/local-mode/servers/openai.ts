@@ -28,12 +28,17 @@ export function matches(json: unknown) {
   return Option.isSome(Schema.decodeUnknownOption(Models)(json))
 }
 
+/** The version of the LiteLLM proxy that answers, or undefined for any other server. */
+export async function litellm(read: LocalProbe.Read) {
+  return Option.getOrUndefined(Schema.decodeUnknownOption(LiteLLM)(await read("/health/readiness")))?.litellm_version
+}
+
 export async function inspect(read: LocalProbe.Read, identified: unknown): Promise<LocalProbe.Inspection> {
   const data = Option.getOrUndefined(Schema.decodeUnknownOption(Models)(identified))?.data ?? []
-  const litellm = Option.getOrUndefined(Schema.decodeUnknownOption(LiteLLM)(await read("/health/readiness")))
+  const version = await litellm(read)
   return {
-    version: litellm?.litellm_version,
+    version,
     models: data.map((model) => ({ id: model.id, context: model.max_model_len ?? model.context_length })),
-    forwards: litellm ? "litellm" : undefined,
+    forwards: version === undefined ? undefined : "litellm",
   }
 }

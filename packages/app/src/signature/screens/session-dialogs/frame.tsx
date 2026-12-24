@@ -66,6 +66,8 @@ export function SessionDialog(
     alert?: boolean
     /** True once the dialog's own data is on show. */
     ready?: boolean
+    /** What opened it, where that is not what has the focus now: a button that is off while it waits for the answer. */
+    opener?: Element | null
     /** Takes the focus on opening. Without it the panel does, or in an alert its first button. */
     initialFocus?: () => HTMLElement | undefined
   }>,
@@ -79,7 +81,7 @@ export function SessionDialog(
   // name of its own has no other tie to its button.
   const button = () =>
     menus.map((menu) => document.getElementById(menu.id.replace(/content-.*$/, "trigger"))).find((item) => !!item)
-  focusBack(() => button() ?? document.querySelector<HTMLElement>(OPENER))
+  focusBack(() => button() ?? document.querySelector<HTMLElement>(OPENER), props.opener)
   let focused: HTMLElement | undefined
   makeEventListener(document, "focusin", (event) => {
     const target = event.target

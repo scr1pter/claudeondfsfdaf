@@ -351,6 +351,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Only images, PDFs, or text files can be attached here.",
   "prompt.toast.modelAgentRequired.title": "Select an agent and model",
   "prompt.toast.modelAgentRequired.description": "Choose an agent and model before sending a prompt.",
+  "prompt.zdr.waiting":
+    "Not sent yet. Vector is checking what zero data retention allows, and sends your message when it knows. If you change the message first, send it again.",
+  "prompt.zdr.unknown.title": "Your message was not sent",
+  "prompt.zdr.unknown.description":
+    "Vector can't tell whether zero data retention is on, so your message stays here. Send it again to check again.",
+  "prompt.zdr.dropped.description":
+    "Vector was still checking it before sending. It is in the message box where you wrote it, so you can send it again.",
   "prompt.toast.providerRequired.title": "Connect a model to send this prompt",
   "prompt.toast.providerRequired.description":
     "Your prompt is kept. Sign in to Vector to use free models, or use an API key you already have.",
@@ -654,6 +661,7 @@ export const dict = {
   "context.parts.compacting": "Compacting",
   "context.parts.compactNote": "Replaces the conversation so far with a summary.",
   "context.parts.compactBusy": "Available when the run is done.",
+  "context.parts.compactUndone": "Available when no messages are rolled back.",
   "context.parts.compactedAgo": "Compacted {{ago}}.",
   "context.parts.compactedNow": "Compacted just now.",
   "context.parts.measured": "Part sizes are estimates.",
@@ -882,6 +890,7 @@ export const dict = {
   "session.interruptedDock.dismiss": "Dismiss",
   "followup.paused.budget": "the last run hit its spend limit",
   "followup.paused.aborted": "the last run was stopped",
+  "followup.paused.plan": "a plan waits for you, and this was queued before it",
   "followup.paused.error": "the last run ended with an error",
   "followup.toast.paused.title": "Queue paused: {{reason}}",
   "followup.toast.resume": "Resume",
@@ -1018,6 +1027,14 @@ export const dict = {
   "session.revertDock.collapse": "Collapse rolled back messages",
   "session.revertDock.expand": "Expand rolled back messages",
   "session.revertDock.restore": "Restore message",
+  "session.undoFiles.title": "Some files changed since the undo",
+  "session.undoFiles.description": "Each of these files stays as it is, unless you tick “Use the old version” for it.",
+  "session.undoFiles.use": "Use the old version",
+  "session.undoFiles.useNone": "Use the old version: the file did not exist then, so it is deleted",
+  "session.undoFiles.uncovered":
+    "Files that the repository ignores, or that are larger than 2 MB, are not covered: they stay as they are now.",
+  "session.undoFiles.restore": "Restore",
+  "session.undoFiles.undo": "Undo",
 
   "session.new.title": "What should we work on?",
   "session.new.project.new": "Choose a repository",

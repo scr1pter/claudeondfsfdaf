@@ -23,6 +23,7 @@ import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualIt
 import { Card } from "@vectordevai/ui/card"
 import { ComputerRunCard } from "@vectordevai/session-ui/computer-tool"
 import { BrowserGroup } from "@/signature/screens/browser/browser-group"
+import { browserControl } from "@/signature/screens/browser/control-store"
 import {
   ContextToolGroup,
   copyPartID,
@@ -74,6 +75,7 @@ import { CodiumTurnError } from "@/signature/screens/codium/turn-error"
 import { EditedFilesCard, TimelineDiffSummaryRow } from "./diff-summary-row"
 import { editedFiles, mergeEditedFiles } from "./edited-files"
 import { TimelineReviewRow } from "./review-row"
+import { createSessionFindings } from "@/features/vectorscope/session-findings"
 import { createSessionReviews } from "@/features/vectorscope/session-reviews"
 import { repositoryPath } from "@/pages/session/helpers"
 import { TurnErrorCard } from "./turn-error-card"
@@ -322,11 +324,24 @@ export function MessageTimeline(props: {
     changed: createMemo(() => `${sessionStatus().type}:${props.userMessages.length}`),
   })
   // Changes lists its files from the repository's root, which is above the session's folder when that is a part of it.
-  const pathOf = (file: string) => {
+  const repositoryRoot = () => {
     const root = sync().data.path.worktree
-    const inside = root && root !== "/" ? repositoryPath(root, file) : file
+    return root && root !== "/" ? root : undefined
+  }
+  const pathOf = (file: string) => {
+    const root = repositoryRoot()
+    const inside = root ? repositoryPath(root, file) : file
     return inside === file ? repositoryPath(sdk().directory, file) : inside
   }
+  // The timeline is drawn anew for another session.
+  const session = untrack(sessionID)
+  const findings = createMemo(
+    on(vxs, (signature) =>
+      signature && session
+        ? createSessionFindings({ sessionID: session, root: () => repositoryRoot() ?? sdk().directory, reviews })
+        : undefined,
+    ),
+  )
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
@@ -1107,7 +1122,11 @@ export function MessageTimeline(props: {
                 >
                   <MessageDivider
                     label={language.t(
-                      turnDividerRow().label === "compaction" ? "ui.messagePart.compaction" : "ui.message.interrupted",
+                      turnDividerRow().label === "interrupted"
+                        ? "ui.message.interrupted"
+                        : vxs()
+                          ? "vxs.chat.compacted"
+                          : "ui.messagePart.compaction",
                     )}
                   />
                 </PlanStopped>
@@ -1146,8 +1165,10 @@ export function MessageTimeline(props: {
               <Show
                 when={
                   !vxs() ||
-                  !lastAssistantGroupKey().get(thinkingRow().userMessageID)?.startsWith("computer:") ||
-                  !handsLive(computerState?.state(), sessionID(), language.t)
+                  // The person has the browser's page: the row of its steps says so, and nothing is being thought.
+                  (browserControl(sessionKey()).takenOver !== thinkingRow().userMessageID &&
+                    (!lastAssistantGroupKey().get(thinkingRow().userMessageID)?.startsWith("computer:") ||
+                      !handsLive(computerState?.state(), sessionID(), language.t)))
                 }
               >
                 <TimelineThinkingRow
@@ -1191,7 +1212,7 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={reviewRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <TimelineReviewRow review={reviewRow()} />
+              <TimelineReviewRow review={reviewRow()} findings={findings()} onOpenFile={props.onReviewChanges} />
             </div>
           </TimelineRowFrame>
         )
@@ -1250,6 +1271,7 @@ export function MessageTimeline(props: {
                   <BudgetStop
                     sessionID={sessionID()!}
                     stop={errorRow().budgetStop!}
+                    followed={row().userMessageID !== props.userMessages.at(-1)?.id}
                     openParent={parentID() ? navigateParent : undefined}
                   />
                 </Match>

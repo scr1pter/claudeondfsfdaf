@@ -72,6 +72,7 @@ it.instance(
         `/session/${root.id}`,
         `/session/${root.id}/message`,
         `/session/${root.id}/diff`,
+        `/session/${root.id}/revert/changed`,
         `/api/session/${root.id}`,
         `/api/session/${root.id}/history`,
       ])

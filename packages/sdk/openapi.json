@@ -705,6 +705,53 @@
         ]
       }
     },
+    "/global/zdr": {
+      "get": {
+        "tags": ["global"],
+        "operationId": "global.zdr",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Whether zero data retention is on for this computer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalZdr"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.",
+        "summary": "Get whether zero data retention is on",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.global.zdr({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/global/dispose": {
       "post": {
         "tags": ["global"],
@@ -6728,11 +6775,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6814,11 +6868,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6878,11 +6939,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -9588,7 +9656,7 @@
             }
           }
         },
-        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.",
+        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, only that root session and the subagents that work in its folder can use the server; a subagent in an isolated folder of its own cannot. It is never saved or listed, and ends when it is removed for the session or the engine stops.",
         "summary": "Add MCP server",
         "requestBody": {
           "content": {
@@ -16505,11 +16573,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "ProjectGitInitError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectGitInitError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -23205,6 +23280,12 @@
                   "partID": {
                     "type": "string",
                     "pattern": "^prt"
+                  },
+                  "overwrite": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": ["messageID"],
@@ -23217,6 +23298,122 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.revert({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/revert/changed": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.revertChanged",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "messageID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^msg"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Files that changed since the pending undo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRevertChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SessionBusyError | ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionBusyError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConflictError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "List the files of the pending undo that changed since it. Restoring the messages, or, with a messageID, reverting to that message, leaves these files as they are unless its overwrite list names them.",
+        "summary": "List files changed since an undo",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.revertChanged({\n  ...\n})"
           }
         ]
       }
@@ -23318,8 +23515,26 @@
             }
           }
         },
-        "description": "Restore all previously reverted messages in a session.",
+        "description": "Restore all previously reverted messages in a session. Files that changed since the undo stay as they are, unless overwrite names them.",
         "summary": "Restore reverted messages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "overwrite": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "x-codeSamples": [
           {
             "lang": "js",
@@ -33934,6 +34149,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -42039,6 +42266,16 @@
         "required": ["name", "data"],
         "additionalProperties": false
       },
+      "GlobalZdr": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["enabled"],
+        "additionalProperties": false
+      },
       "ConsoleState": {
         "type": "object",
         "properties": {
@@ -43124,6 +43361,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -43770,6 +44019,27 @@
         "required": ["file", "additions", "deletions", "status"],
         "additionalProperties": false
       },
+      "VcsReadError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["VcsReadError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
       "VcsFileDiff": {
         "type": "object",
         "properties": {
@@ -43808,7 +44078,7 @@
               },
               "reason": {
                 "type": "string",
-                "enum": ["non-git", "not-clean"]
+                "enum": ["non-git", "not-clean", "refused"]
               }
             },
             "required": ["message", "reason"],
@@ -43826,6 +44096,12 @@
           },
           "sha": {
             "type": "string"
+          },
+          "leftOut": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": ["committed"],
@@ -48407,6 +48683,27 @@
         "required": ["id", "worktree", "time", "sandboxes"],
         "additionalProperties": false
       },
+      "ProjectGitInitError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["ProjectGitInitError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
       "ProjectNotFoundError": {
         "type": "object",
         "properties": {
@@ -49052,6 +49349,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -49277,6 +49586,18 @@
               },
               "snapshot": {
                 "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
               },
               "diff": {
                 "type": "string"
@@ -49668,6 +49989,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -49940,6 +50273,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -50166,6 +50511,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -50391,6 +50748,18 @@
               },
               "snapshot": {
                 "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
               },
               "diff": {
                 "type": "string"
@@ -50628,6 +50997,18 @@
               },
               "snapshot": {
                 "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
               },
               "diff": {
                 "type": "string"
@@ -51000,6 +51381,18 @@
               "snapshot": {
                 "type": "string"
               },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
+              },
               "diff": {
                 "type": "string"
               }
@@ -51009,6 +51402,33 @@
           }
         },
         "required": ["id", "slug", "projectID", "directory", "title", "version", "time"],
+        "additionalProperties": false
+      },
+      "SessionRevertChanged": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "removed": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["file", "removed"],
+              "additionalProperties": false
+            }
+          },
+          "uncovered": {
+            "type": "boolean",
+            "description": "The undo changed files Vector keeps no copy of: ones the repository ignores, or ones too large for a snapshot"
+          }
+        },
+        "required": ["files", "uncovered"],
         "additionalProperties": false
       },
       "Session9": {
@@ -51225,6 +51645,18 @@
               },
               "snapshot": {
                 "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "kept": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "uncovered": {
+                "type": "boolean"
               },
               "diff": {
                 "type": "string"
@@ -53826,6 +54258,18 @@
           },
           "snapshot": {
             "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "uncovered": {
+            "type": "boolean"
           },
           "diff": {
             "type": "string"

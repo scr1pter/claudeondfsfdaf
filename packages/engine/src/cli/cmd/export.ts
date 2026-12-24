@@ -264,6 +264,11 @@ export function sanitizeLegacy(data: SessionArchive.Legacy) {
               data.info.revert.snapshot === undefined
                 ? undefined
                 : redact("revert-snapshot", data.info.id, data.info.revert.snapshot),
+            after:
+              data.info.revert.after === undefined
+                ? undefined
+                : redact("revert-after", data.info.id, data.info.revert.after),
+            kept: data.info.revert.kept?.map((file, i) => redact("revert-kept", `${data.info.id}-${i}`, file)),
             diff:
               data.info.revert.diff === undefined
                 ? undefined

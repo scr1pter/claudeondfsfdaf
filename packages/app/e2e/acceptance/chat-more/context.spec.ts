@@ -15,6 +15,7 @@ import {
   waitForReply,
   type ModelServer,
 } from "../helpers"
+import { signature } from "../../utils/app"
 import { engine, openSessionID, slash, usageProxy } from "../chat-core/support"
 import {
   addLocal,
@@ -518,12 +519,13 @@ test("Compact now waits for the run to end, then shrinks the conversation", asyn
   await expect(page.getByRole("tooltip")).toContainText("Available when the run is done.")
   await compact.click({ force: true })
   await waitForReply(page, "Second answer, slowly.")
-  await expect(transcript(page).getByText("Session compacted")).toHaveCount(0)
+  const divider = transcript(page).getByText((await signature(page)) ? "Conversation compacted" : "Session compacted")
+  await expect(divider).toHaveCount(0)
   // The pop-up stayed open and the button came back by itself.
   await expect(compact).toBeEnabled()
 
   await compact.click()
-  await expect(transcript(page).getByText("Session compacted")).toBeVisible()
+  await expect(divider).toBeVisible()
   await waitForIdle(page)
   await expect(popup(page)).toContainText("Estimates until the next reply.")
   await expect(popup(page)).toContainText("Compacted just now.")

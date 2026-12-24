@@ -16,8 +16,6 @@ export type UsePlan = {
   view: Accessor<Plan.View>
   /** The messages that hold the plan are not here yet. */
   loading: Accessor<boolean>
-  /** The session has a plan, and its messages are not here: they are still read, could not be, or are not asked for yet. */
-  missing: Accessor<boolean>
   /** Reading them went wrong. It is tried again when Vector is back, on the next visit, or with `retry`. */
   failed: Accessor<boolean>
   retry(): void
@@ -33,6 +31,15 @@ const EMPTY: Plan.View = { state: "empty", status: {}, reached: {}, changed: [],
 /** The engine's own copy of where the plan stands, for a session whose messages are not loaded. */
 export function planSummary(metadata: Record<string, unknown> | undefined) {
   return Option.getOrUndefined(SessionPlan.decodeSummary(metadata?.plan))
+}
+
+/**
+ * Whether a plan waits for the person, by the session alone. A turn that answers a question about the plan shows as
+ * working. Once it ended without a new plan, the one it was about waits again.
+ */
+export function planWaits(metadata: Record<string, unknown> | undefined, working: boolean) {
+  const plan = planSummary(metadata)
+  return !working && (plan?.state === "ready" || (plan?.state === "drafting" && !!plan.version))
 }
 
 /** `finished`: read a finished plan's older messages too. The pane does; every visit to its session need not. */
@@ -115,11 +122,9 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
     loading: createMemo(() => {
       const id = session()?.id
       if (!id) return false
-      // Without the session itself nobody knows yet whether it has a plan.
-      if (!messages() || !info()) return true
+      if (!messages()) return true
       return !!missing() && !failed() && sync().session.history.more(id)
     }),
-    missing: () => !!missing(),
     failed,
     retry: () => setUnread(undefined),
     comments: createMemo(() =>

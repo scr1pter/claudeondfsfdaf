@@ -26,9 +26,12 @@ export function keepFocus(panel: HTMLElement) {
   onCleanup(() => changed.disconnect())
 }
 
-/** Once the dialog is gone the focus goes back to what had it before, or to `opener` when that was in a menu. */
-export function focusBack(opener: () => HTMLElement | null | undefined) {
-  const before = document.activeElement
+/**
+ * Once the dialog is gone the focus goes back to what had it before (`from`, when that is off while it waits for the
+ * dialog's answer), or to `opener` when that was in a menu.
+ */
+export function focusBack(opener: () => HTMLElement | null | undefined, from?: Element | null) {
+  const before = from ?? document.activeElement
   onCleanup(() =>
     // After Kobalte's own restore, which knows only a trigger and leaves the focus on the page.
     setTimeout(() => {

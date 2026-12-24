@@ -53,6 +53,7 @@ gh pr create --draft --base redesign --title "[U18] Changes panel states" --body
 5. Never edit old CSS: `index.css`, `vector-premium.css`, `product-suite.css`, `packages/ui/src/{components,v2,theme}`. Every selector you write starts with `html[data-shell="signature"]`.
 6. When you rebuild a control, keep today's `data-` attributes and accessible names. That keeps most of the existing browser tests working.
 7. Commit and push at least every two hours. Unpushed work does not exist.
+8. Escape closes a place by one shared rule (`signature/places/escape.ts`): draw the Close button with `VxsRouteHeader` and `onClose`, call `preventDefault` when the place uses the key itself, and put `data-vxs-step` on a form that Escape leaves first.
 
 ## Prove it
 
@@ -84,6 +85,27 @@ bunx playwright test --config "$OUT/pw.config.ts" panels.spec.ts
 ```
 
 GitHub runs the full suites on your pull request. Push in batches; each push restarts them.
+
+## The browser suite, on the packed app
+
+Over twice as fast as the dev server. One right command; it needs no `--mode development`:
+
+```bash
+cd packages/app
+export VITE_VECTOR_SERVER_HOST=127.0.0.1 VITE_VECTOR_SERVER_PORT=4096
+bunx vite build --config e2e/vite.config.ts --outDir dist-e2e
+PLAYWRIGHT_PREVIEW=1 PLAYWRIGHT_PORT=3221 bunx playwright test --shard=5/6 --workers 3 --retries 0 --trace off --reporter list
+```
+
+- Without the two addresses the build looks for the engine where the page is, and most tests say "This link opens a
+  session on a server that is not in your server list".
+- What the specs put into the app's files on the dev server, `e2e/vite.config.ts` puts into this build (`STAND_INS`,
+  since 8b1725e01). A new spec that rewrites a file of the app needs a line there too.
+- Build again after every change and every merge. The dev server also keeps old copies of `packages/ui` after a merge:
+  start it again.
+- GitHub runs the dev server. Judge every failure of the packed app once more there, without `PLAYWRIGHT_PREVIEW`,
+  before you repair anything: the packed app answers an address nobody faked with `index.html`, and has no `/src/`
+  for a spec to import from.
 
 ## The button check
 

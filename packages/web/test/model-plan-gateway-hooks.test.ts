@@ -128,7 +128,8 @@ test("scoped hooks receive immutable caller/model identity and settlement observ
 test.each([
   "openai/gpt-6.1-sol:deep",
   "openai/gpt-6.1-sol:deepest",
-  "moonshotai/kimi-k3.1-pro:fast",
+  "openai/gpt-6.1-terra",
+  "openai/gpt-6-astra",
   "google/gemini-4-argon:fast",
 ])("synthetic planned routing pins upstream and exact providers for %s without implying qualification", (id) => {
   const model = CODIUM_TIER_MODELS.find((model) => model.id === id)!

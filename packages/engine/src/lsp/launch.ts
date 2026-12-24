@@ -7,6 +7,8 @@ import { Process } from "@/util/process"
 
 type Child = Process.Child & ChildProcessWithoutNullStreams
 
+const sandboxed = new WeakSet<object>()
+
 export function spawn(cmd: string, args: string[], opts?: Process.Options): Child
 export function spawn(cmd: string, opts?: Process.Options): Child
 export function spawn(cmd: string, argsOrOpts?: string[] | Process.Options, opts?: Process.Options) {
@@ -37,8 +39,19 @@ export function spawn(cmd: string, argsOrOpts?: string[] | Process.Options, opts
   }) as Child
 
   if (!proc.stdin || !proc.stdout || !proc.stderr) throw new Error("Process output not available")
+  if (offline) sandboxed.add(proc)
 
   return proc
+}
+
+/**
+ * The process id a server is told to stop with, or null for none. In the offline sandbox a server cannot see this one:
+ * bubblewrap gives it process ids of its own, and seatbelt lets it signal only itself. A server that watches it (every
+ * one built on vscode-languageserver) would take Vector for gone and stop within seconds. Vector's end still closes
+ * the server's input, and bubblewrap stops it then too.
+ */
+export function watchedProcess(proc: Pick<Child, "pid">) {
+  return sandboxed.has(proc) ? null : proc.pid
 }
 
 /**

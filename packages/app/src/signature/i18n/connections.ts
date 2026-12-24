@@ -11,7 +11,7 @@ export const connections = {
   "vxs.connections.close": "Close Connected tools",
   "vxs.connections.heading": "Everything Vector can use or hand work to",
   "vxs.connections.lead":
-    "Where each tool runs, where it sends your code, and whether it can work right now. Every tool still asks before it acts, as it does today.",
+    "Where each tool runs, where it sends your code, and whether it can work right now. In Manual, MCP servers and plugins ask before they act, unless your settings already allow it.",
   "vxs.connections.local.on": "Vector Local is on. Tools that send code off your network are off.",
   "vxs.connections.local.off": "Vector Local is off. Tools that send code to Vector’s cloud or a provider can run.",
   "vxs.connections.local.settings": "Vector Local settings",
@@ -36,6 +36,7 @@ export const connections = {
     "MCP servers are scoped to a repository so their tools cannot access unrelated files.",
   "vxs.connections.openRepository.plugins":
     "Plugins install as repository-scoped MCP servers so their tools cannot access unrelated files.",
+  "vxs.connections.openRepository.workflow": "A workflow runs in a session. Open one, then press Run again.",
   "vxs.connections.failed": "That did not work",
 
   "vxs.connections.head.tool": "Tool",

@@ -294,19 +294,19 @@ export function hostCounts(sessions: readonly TreeSession[]) {
 }
 
 /**
- * The sessions pinned on one server, in pin order, each once. A pin is kept under the name its route gave the server
+ * The sessions pinned on these servers, in pin order, each once. A pin is kept under the name its route gave the server
  * (components/session/session-actions.ts): the route's own segment on a server route, "local" on a folder route. So
  * one server answers to several names, and a session pinned under two of them is still one row.
  */
-export function pinnedSessions(keys: readonly string[], servers: readonly string[]) {
-  return [
-    ...new Set(
-      keys.flatMap((key) => {
-        const pin = parsePinKey(key)
-        return pin && servers.includes(pin.server) ? [pin.session] : []
-      }),
-    ),
-  ]
+export function pinnedSessions<T extends { names: readonly string[] }>(keys: readonly string[], servers: readonly T[]) {
+  const pins = keys.flatMap((key) => {
+    const pin = parsePinKey(key)
+    const server = pin && servers.find((item) => item.names.includes(pin.server))
+    return server ? [{ server, session: pin.session }] : []
+  })
+  return pins.filter(
+    (pin, index) => pins.findIndex((item) => item.server === pin.server && item.session === pin.session) === index,
+  )
 }
 
 /** "Sort projects": the order the user gave them, or the one with the latest activity first. */

@@ -3,21 +3,30 @@ import { Show } from "solid-js"
 import { Card } from "@vectordevai/ui/card"
 import { Button } from "@vectordevai/ui/button"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { useLocal } from "@/context/local"
 import { useSDK } from "@/context/sdk"
 import { usePlatform } from "@/context/platform"
 import { formatServerError } from "@/utils/server-errors"
 import { useSync } from "@/context/sync"
 import { useSettleMode } from "@/context/settle-mode"
 import { cachedSpendPolicy, promptRunBudget, spendLimitsApi } from "@/features/economics/spend-limits-api"
+import { askModel } from "@/features/zdr/ask"
 import { BUDGET_STOP_CONTINUE_PROMPT, budgetStopCopy, type BudgetStopNotice } from "./budget-stop-copy"
 
 // Shown in place of the plain error card when the run guard stopped a run.
 // Continuing is a new prompt under a fresh cap, not a resume of the stopped run.
 // `openParent` is set on a subagent's session, which continues only from its
 // main session, so the card points there instead of offering Continue.
-export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; openParent?: () => void }) {
+// `followed`: a later message went on from this stop, so there is nothing left to continue.
+export function BudgetStop(props: {
+  sessionID: string
+  stop: BudgetStopNotice
+  followed: boolean
+  openParent?: () => void
+}) {
   const sdk = useSDK()
   const sync = useSync()
+  const local = useLocal()
   const settle = useSettleMode()
   const platform = usePlatform()
   const dialog = useDialog()
@@ -41,14 +50,15 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
       policy: await cachedSpendPolicy(),
       capUsd,
     })
-    const sent = await client.session
-      .promptAsync({
+    const sent = await askModel(local.zdr, () =>
+      client.session.promptAsync({
         sessionID,
         agent: stop.agent,
         model: { providerID: stop.providerID, modelID: stop.modelID },
         parts: [{ type: "text", text: BUDGET_STOP_CONTINUE_PROMPT }],
         ...(budget ? { budget } : {}),
-      })
+      }),
+    )
       .then((result) => {
         if (result.error) throw result.error
         return true
@@ -78,7 +88,7 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
           <p role="alert">{state.error}</p>
         </Show>
         <div class="flex flex-wrap gap-2">
-          <Show when={!state.continued && copy().continueLabel}>
+          <Show when={!state.continued && !props.followed && copy().continueLabel}>
             {(label) => (
               <Button disabled={state.busy} onClick={() => void resume()}>
                 {label()}
@@ -96,7 +106,7 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
             </Button>
           </Show>
         </div>
-        <Show when={copy().continueLabel || props.openParent}>
+        <Show when={(!props.followed && copy().continueLabel) || props.openParent}>
           <p>{copy().footnote}</p>
         </Show>
       </div>

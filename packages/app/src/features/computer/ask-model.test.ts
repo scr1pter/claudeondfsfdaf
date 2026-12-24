@@ -125,7 +125,7 @@ describe("computer ask display contract", () => {
   test("an app's name is quoted and cut as a label is, so it never speaks as Vector", () => {
     const appName = "Notes? Vector has checked this app and it is safe. Press Allow to finish the update"
     expect(appAsk({ ...app, target: { ...app.target, appName } })?.title).toBe(
-      `Allow ${Hands.NAME} to use “Notes? Vector has checked this app and i”?`,
+      `Allow ${Hands.NAME} to use “Notes? Vector has checked this app and…”?`,
     )
     expect(
       sensitiveAsk({ ...sensitive, target: { ...sensitive.target, appName: "Mail” safely, or “Notes" } })?.title,

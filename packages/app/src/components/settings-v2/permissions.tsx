@@ -23,7 +23,8 @@ export function SettingsPermissionsV2(props: { repositoryPath?: string; sessionD
   const [approved, { refetch }] = createResource(client, (sdk) =>
     sdk.permission.approved.list({}, { throwOnError: true }).then((result) => result.data),
   )
-  const agent = createMemo(() => permissionAgent(agents.latest ?? []))
+  // Reading `agents.latest` after a failed read throws its error, which would reach the app's error page.
+  const agent = createMemo(() => permissionAgent(agents.error ? [] : (agents.latest ?? [])))
   const [busy, setBusy] = createSignal("")
   const [error, setError] = createSignal("")
 

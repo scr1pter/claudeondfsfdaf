@@ -516,7 +516,7 @@ export default function scenario(options: Options = {}): Scenario {
           ? { ...(inner.mock.sessionStatus as object), [holder]: { type: "busy" } }
           : inner.mock.sessionStatus,
       mcpStatus: options.mcp ?? { filesystem: { status: "connected" }, docs: { status: "needs_auth" } },
-      ...(options.pluginError || options.live ? { events: () => events.splice(0) } : {}),
+      ...(options.pluginError || options.live ? { events: () => events.splice(0), eventRetry: 50 } : {}),
       ...(options.plugins ? { directoryConfig: { plugin: options.plugins } } : {}),
       pageMessages: (id, limit, before) => {
         if (options.hands && id === holder) return { items: hands(holder, options.hands) }

@@ -173,6 +173,20 @@ test.describe("the plan", () => {
     })
   })
 
+  test("a plan that grows while it is changed can start at once", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await expect(page.locator("[data-vxs-ask][data-armed]")).toHaveCount(1)
+    const before = (await plan(page).boundingBox())!
+    await plan(page).getByLabel("Add a site to sites to prefer").focus()
+    for (const name of ["one", "two", "three", "four", "five"]) {
+      await page.keyboard.insertText(`a-long-name-for-a-site-${name}.example.com`)
+      await page.keyboard.press("Enter")
+    }
+    await plan(page).getByRole("button", { name: "Start research" }).click()
+    expect((await plan(page).boundingBox())!.height).toBeGreaterThan(before.height)
+    await expect.poll(() => sent.length).toBe(1)
+  })
+
   test("a plan without a question cannot start, and says why", async ({ page }) => {
     const sent = await open(page, { phase: "plan" })
     await plan(page).getByLabel("Question", { exact: true }).fill(" ")
@@ -443,6 +457,18 @@ test.describe("the run", () => {
     await expect(rows.filter({ hasText: "Judge" })).toContainText("Checks the notes when the researchers finish")
     await openSources(page)
     await expect(sources(page).getByRole("heading", { name: "Research run · 1 researcher" })).toBeVisible()
+  })
+
+  test("another question does not wake a run that was stopped or broke", async ({ page }) => {
+    for (const ended of [{ stopped: true }, { broken: true }]) {
+      await open(page, { phase: "running", ...ended, after: "question" })
+      const rows = page.locator('[data-vxs-research="row"]')
+      await expect(page.locator('[data-action="prompt-submit"]')).toHaveAccessibleName("Stop")
+      await expect(rows.filter({ hasText: "Judge" })).toContainText("Stopped with the run")
+      await expect(rows.filter({ hasText: "Research stopped" })).toHaveCount("broken" in ended ? 1 : 0)
+      await openSources(page)
+      await expect(sources(page).getByRole("heading", { name: "Research run · stopped" })).toBeVisible()
+    }
   })
 
   test("a lead whose background researchers are at work, or have just come back, has not stopped", async ({ page }) => {

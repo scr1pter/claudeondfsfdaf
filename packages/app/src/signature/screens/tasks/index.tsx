@@ -28,10 +28,10 @@ import { ConnectTaskRows } from "@/features/connect/task-rows-section"
 import { signatureSample } from "@/signature/data/sample"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { TaskCardView } from "./cards"
-import { CloudCards, CloudPlatform } from "./cloud-cards"
+import { CloudCards, CloudPlatform, type CloudStop } from "./cloud-cards"
 import { CloseGlyph, DockGlyph, PopOutGlyph, StopAllGlyph, TrashGlyph } from "./glyphs"
-import { HandsCard } from "./hands-card"
-import { handsCard, withSample, type Phase } from "./model"
+import { HandsCard, HandsStopped } from "./hands-card"
+import { handsCard, handsOutcome, withSample, type HandsPress, type Phase } from "./model"
 import { Commands, Interrupted, interruptedKey } from "./sections"
 
 /**
@@ -98,6 +98,16 @@ function Pane(props: { tasks: BackgroundTasks }) {
   }
 
   const hands = createMemo(() => handsCard(computer?.state(), tasks.rootID()))
+  // The person's Stop or Deny on the Hands card, until it is known how that run ended, and then for as long as no other
+  // run starts.
+  const [press, setPress] = createSignal<HandsPress>()
+  const outcome = createMemo(() => {
+    const state = computer?.state()
+    const pressed = press()
+    return state && pressed ? handsOutcome(state, pressed) : undefined
+  })
+  createEffect(() => outcome() === "none" && setPress(undefined))
+  const [cloudStops, setCloudStops] = createSignal<CloudStop[]>([])
   const holder = createMemo(() => {
     const card = hands()?.card
     return card?.kind === "holder" ? card.holder : undefined
@@ -114,9 +124,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
       },
     ),
   )
-  const run = createMemo(() => {
-    const id = holder()?.sessionID
-    if (!id) return
+  const runOf = (id: string) => {
     const data = sync().data
     return holderRun({
       messages: data.message[id] ?? [],
@@ -124,6 +132,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
       keep: (part) => renderable(part, settings.general.showReasoningSummaries()),
       working: data.session_working(id),
     })
+  }
+  const run = createMemo(() => {
+    const id = holder()?.sessionID
+    return id ? runOf(id) : undefined
   })
   const openSession = (sessionID: string, directory?: string) =>
     navigate(
@@ -144,7 +156,8 @@ function Pane(props: { tasks: BackgroundTasks }) {
     dialog.show(() => (
       <ComputerWatch
         rootID={id}
-        run={run}
+        // By the conversation, not by who holds the computer: after Stop nobody does, and the steps stay readable.
+        run={() => runOf(id)}
         busy={() => sync().data.session_working(id)}
         onOpen={(target) => {
           dialog.close()
@@ -164,7 +177,8 @@ function Pane(props: { tasks: BackgroundTasks }) {
   const total = () => tasks.live().length + finished().length
   const computers = () => {
     const computer = cloud()
-    return !!hands() || (!!computer && !settled(computer.failure()) && computer.live().length > 0)
+    if (hands() || outcome() === "over") return true
+    return !!computer && !settled(computer.failure()) && (computer.live().length > 0 || cloudStops().length > 0)
   }
   const listed = () => total() > 0 || tasks.shells().length > 0 || tasks.interrupted().length > 0
 
@@ -455,7 +469,14 @@ function Pane(props: { tasks: BackgroundTasks }) {
           <div class="vxs-tasks-list">
             <Show when={computers()}>
               <div class="vxs-tasks-computers" role="group" aria-label={t("vxs.tasks.computers")}>
-                <Show when={hands()}>
+                <Show
+                  when={hands()}
+                  fallback={
+                    <Show when={outcome() === "over" && press()}>
+                      {(pressed) => <HandsStopped press={pressed()} onOpen={openHolder} />}
+                    </Show>
+                  }
+                >
                   {(shown) => (
                     <HandsCard
                       view={shown()}
@@ -464,10 +485,20 @@ function Pane(props: { tasks: BackgroundTasks }) {
                       onWatch={watch}
                       onOpen={openHolder}
                       onReview={reviewAsk}
+                      onPress={setPress}
                     />
                   )}
                 </Show>
-                <Show when={cloud()}>{(computer) => <CloudCards computer={computer()} onOpen={openSession} />}</Show>
+                <Show when={cloud()}>
+                  {(computer) => (
+                    <CloudCards
+                      computer={computer()}
+                      stops={cloudStops()}
+                      onStops={setCloudStops}
+                      onOpen={openSession}
+                    />
+                  )}
+                </Show>
               </div>
             </Show>
             <Show when={tasks.live().length > 0}>
