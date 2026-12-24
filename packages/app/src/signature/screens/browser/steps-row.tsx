@@ -59,7 +59,7 @@ export function StepRow(props: { browser: BrowserController; step: BrowserStep; 
               data-slot="send"
               data-hover
               {...toChat(props.browser, "step", { title: t("vxs.browser.steps.sendTitle") })}
-              onClick={() => props.browser.attach("step", shot())}
+              onClick={() => props.browser.attach("step", shot(), `step-${props.index + 1}`)}
             >
               {t("vxs.browser.steps.send")}
             </button>

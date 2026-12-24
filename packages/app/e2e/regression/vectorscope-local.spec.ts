@@ -133,6 +133,8 @@ async function engine(
     if (path === `/session/${parentID}`)
       return route.fulfill({ json: { id: parentID, projectID: "project", directory: "/repo" } })
     if (options.guest) return route.fulfill({ status: 403, json: { error: "Owner only" } })
+    // A review is asked for only once the engine has said that zero data retention is off.
+    if (path === "/zdr") return route.fulfill({ json: { enabled: false, models: [], held: [] } })
     const root = `/experimental/session/${parentID}/review`
     if (path === `${root}/target`) {
       state.targets++

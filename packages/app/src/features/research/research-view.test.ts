@@ -3,6 +3,7 @@ import type { Part, ToolPart } from "@vectordevai/sdk/v2/client"
 import type { Research } from "@vectordevai/schema/research"
 import {
   elapsed,
+  planNote,
   reportBody,
   reportHead,
   reportSummary,
@@ -381,4 +382,11 @@ describe("a report's head", () => {
   test("the tool call's own answer loses its note marks", () => {
     expect(uncited("Bills fall [N3], mostly in winter [N4, N5].")).toBe("Bills fall, mostly in winter.")
   })
+})
+
+test("the note to a plan is read out of what the engine tells the model, quotes and lines included", () => {
+  const told = (note: string) =>
+    `The user replied to the plan instead of starting it: "${note}". Nothing was searched or read. Revise the plan with research_plan.`
+  expect(planNote(told('Skip "arxiv.org".\nAdd prices'))).toBe('Skip "arxiv.org".\nAdd prices')
+  expect(planNote("The user cancelled this research. Nothing was searched or read.")).toBeUndefined()
 })

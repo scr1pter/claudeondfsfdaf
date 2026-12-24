@@ -9,6 +9,7 @@ import { FREE } from "../tools/signature-scenarios/models"
 import { settingsSample } from "../tools/signature-scenarios/settings"
 import { openSettings } from "../utils/app"
 import { seedSignature } from "./flag"
+import { typeBehind } from "./type-behind"
 
 type Input = NonNullable<Parameters<typeof scenario>[0]> & { tab?: string; provider?: object; on?: boolean }
 
@@ -488,6 +489,16 @@ test("backup: choosing the place keeps the focus", async ({ page }) => {
   ).toBeVisible()
   await expect(repository).toBeFocused()
 })
+
+for (const how of ["Enter", "click"] as const)
+  test(`letters typed right behind Edit are in the entry, by ${how}`, async ({ page }) => {
+    await open(page, {})
+    const row = entry(page, "Release notes live in docs/vector/release/")
+    await row.hover()
+    await row.getByRole("button", { name: "More actions for this entry" }).click()
+    await typeBehind(page, page.getByRole("menuitem", { name: "Edit", exact: true }), how, "Pin Down it")
+    await expect(brain(page).locator('[data-brain="editor"]').getByRole("textbox")).toHaveValue(/Pin Down it/)
+  })
 
 test("a save the engine refuses keeps the text and the focus", async ({ page }) => {
   await open(page, {})

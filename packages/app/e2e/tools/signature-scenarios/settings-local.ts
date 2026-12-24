@@ -295,7 +295,7 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
     const looser = state.policy.enabled && update.confirm !== true
     if (looser && update.enabled === false) return loosens(["turns Vector Local off"])
     if (looser && update.web && LocalPolicy.stricter(state.policy.web, update.web) !== update.web)
-      return loosens([`sets Web access to ${update.web}`])
+      return loosens([`sets Web access to ${{ ask: "Ask", network: "Your network only", none: "None" }[update.web]}`])
     state.policy = {
       ...state.policy,
       ...(update.enabled === undefined ? {} : { enabled: update.enabled }),

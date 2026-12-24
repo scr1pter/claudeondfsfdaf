@@ -64,6 +64,7 @@ export const signatureDiffOptions = {
   // A gap that would hide one or two lines is shown instead of a bar.
   collapsedContextThreshold: 2,
   expansionLineCount: STEP,
+  onPostRender: markBlockRows,
   unsafeCSS:
     reviewDiffOptions.unsafeCSS +
     `
@@ -119,14 +120,14 @@ export const signatureDiffOptions = {
 
 /* The number cell the card hangs under. Read from the rows themselves: the diff is drawn again on a fold, and the
  * commented-line marks are not put back then. */
-[data-diff][data-diff-type='single'] [data-column-number]:has(+ [data-gutter-buffer='annotation']) {
+[data-diff][data-diff-type='single'] [data-column-number]:has(+ [data-gutter-buffer='annotation']:not([data-review-block])) {
   background-color: var(--vr-bg);
   color: rgba(135, 133, 144, 0.6);
   box-shadow: inset -2px 0 0 #9274ec;
 }
 
 [data-diff][data-diff-type='single']
-  [data-column-number][data-line-type='change-addition']:has(+ [data-gutter-buffer='annotation']) {
+  [data-column-number][data-line-type='change-addition']:has(+ [data-gutter-buffer='annotation']:not([data-review-block])) {
   background-color: var(--vr-add-num);
   color: rgba(101, 199, 142, 0.75);
   box-shadow:
@@ -135,7 +136,7 @@ export const signatureDiffOptions = {
 }
 
 [data-diff][data-diff-type='single']
-  [data-column-number][data-line-type='change-deletion']:has(+ [data-gutter-buffer='annotation']) {
+  [data-column-number][data-line-type='change-deletion']:has(+ [data-gutter-buffer='annotation']:not([data-review-block])) {
   background-color: var(--vr-del-num);
   color: rgba(230, 120, 125, 0.66);
   box-shadow:
@@ -164,6 +165,17 @@ export const signatureDiffOptions = {
     inset 0 -1px 0 rgba(226, 213, 237, 0.06);
 }
 `,
+}
+
+/** Tells the row that only holds a block's buttons from a comment's, which marks the line above it. The rows are drawn
+ * anew on every fold, and what is slotted into them cannot be read from the diff's own styles. */
+function markBlockRows(node: HTMLElement) {
+  node.shadowRoot?.querySelectorAll<HTMLElement>("[data-line-annotation]").forEach((row) => {
+    const slotted = [...row.querySelectorAll("slot")].flatMap((slot) => slot.assignedElements())
+    if (slotted.length === 0 || !slotted.every((item) => item.querySelector(":scope > [data-review-block]"))) return
+    const gutter = row.closest("[data-code]")?.querySelector("[data-gutter]")
+    gutter?.children[[...(row.parentElement?.children ?? [])].indexOf(row)]?.setAttribute("data-review-block", "")
+  })
 }
 
 type Labels = {

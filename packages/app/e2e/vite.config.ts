@@ -19,6 +19,23 @@ const STAND_INS: { file: string; from: string | RegExp; to: string }[] = [
     to: "Object.assign(platform, (globalThis as any).__platform)\nvoid bootstrap()",
   },
   { file: "/src/entry.tsx", from: HOOK, to: "true" },
+  // two-servers.spec.ts: the desktop app's own engine is not an address of the list.
+  {
+    file: "/src/entry.tsx",
+    from: /const server(?:: [\w.]+)? = \{\s*type: "http",/,
+    to: "$& ...(window as any).__ownEngine,",
+  },
+  // workflow-review's scenario opens a dialog as the app does.
+  {
+    file: "/src/signature/frame/shell-bridge.tsx",
+    from: /$/,
+    to: "\n;((globalThis as any).__signatureModules ??= {})['shell-bridge'] = { useShellBridge }\n",
+  },
+  {
+    file: "/src/signature/frame/overlays.tsx",
+    from: /$/,
+    to: "\n;((globalThis as any).__signatureModules ??= {}).overlays = { openSignatureOverlay }\n",
+  },
   // The engine's address, when the build is given one, as `bun run dev` takes it. Otherwise the app's own.
   {
     file: "/src/entry.tsx",

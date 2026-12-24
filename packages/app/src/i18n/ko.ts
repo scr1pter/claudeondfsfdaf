@@ -412,6 +412,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "권한 자동 수락 중지됨",
   "toast.permissions.autoaccept.off.description": "권한 요청에 승인이 필요합니다",
   "toast.permissions.mode.failed.title": "모드를 변경하지 못했습니다",
+  "toast.permissions.mode.unknown.description":
+    "여기에서 편집과 명령 전에 먼저 묻는지 Vector가 확인하지 못했습니다. 아무것도 보내거나 변경하지 않았습니다. 다시 시도하세요.",
   "toast.permissions.mode.refused.description":
     "이 대화는 다른 창이나 다른 컴퓨터에서 Manual로 설정되었습니다. 그곳에서 변경하거나 새 대화를 시작하세요.",
   "toast.model.none.title": "선택된 모델 없음",

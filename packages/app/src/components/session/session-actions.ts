@@ -200,6 +200,7 @@ export function useSessionActions(
     return true
   }
 
+  /** True once the session is archived, and false when it is not: refused, or taken out again meanwhile. */
   const archive = async (sessionID: string) => {
     const from = origin()
     const session = from.sync.session.get(sessionID) ?? (await read(sessionID))
@@ -227,7 +228,7 @@ export function useSessionActions(
     if (!done) return false
     // Another window has taken it out of the archive again, and the events have put it back in the list.
     const ours = told.findIndex((item) => item.archived === at)
-    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return true
+    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return false
     const data = from.sync.data
     // On another server by now: the same id there is another session.
     if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
@@ -271,11 +272,13 @@ export function useSessionActions(
 
   // Pinned under any name of the session's server is pinned, and Unpin takes away each of them, so the header, the row
   // and the sidebar's Pinned group always agree.
-  const pinServers = () => {
+  // `server.key` can name one that is no longer in the list; the app uses the first of the list then.
+  const inUse = () => (server.current ? ServerConnection.key(server.current) : server.key)
+  const pinServer = () => {
     const key = serverKey()
-    const own = key ? requireServerKey(key) : server.key
-    return pinNames(own, own === server.key)
+    return key ? requireServerKey(key) : inUse()
   }
+  const pinServers = () => pinNames(pinServer(), pinServer() === inUse())
   const isPinned = (sessionID: string) => pinServers().some((name) => pinned.isPinned(name, sessionID))
 
   const canPush = () => ServerConnection.here(platform.platform, serverSDK().server)
@@ -312,7 +315,8 @@ export function useSessionActions(
     togglePin: (sessionID: string) =>
       isPinned(sessionID)
         ? pinServers().forEach((name) => pinned.unpin(name, sessionID))
-        : pinned.pin(serverKey() ?? "local", sessionID),
+        : // Under the server's own key: "local" would be the pin of whichever server is selected later.
+          pinned.pin(pinServer(), sessionID),
     copyLink: (sessionID: string, copied: string) =>
       navigator.clipboard
         .writeText(new URL(href(sessionID), location.origin).toString())

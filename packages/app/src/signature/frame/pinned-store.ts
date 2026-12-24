@@ -12,7 +12,7 @@ export const pinKey = (server: string, session: string) => `${server}::${session
 
 /**
  * The names a server's pins are kept under: its key, the segment a server route carries for it and, for the server of
- * the folder routes, "local". Each route pins under its own, so what is pinned is asked under all of them.
+ * the folder routes, "local". A pin is made under the key; the other two are of pins made before that.
  */
 export const pinNames = (server: string, folderRoutes: boolean) => [
   server,

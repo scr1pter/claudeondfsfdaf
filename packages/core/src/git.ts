@@ -1105,7 +1105,7 @@ export function ghRefusal(args: readonly string[]) {
   const decided = Egress.decide({
     source: "github",
     url: "https://api.github.com/",
-    method: args[1] === "create" ? "POST" : "GET",
+    method: args[1] === "create" || args[args.indexOf("--method") + 1] === "POST" ? "POST" : "GET",
   })
   if (decided.decision !== "allow") return `Vector Local blocked the GitHub CLI. ${decided.reason}`
   return args[1] === "checkout" || args.includes("--push") ? remoteRefusal("https://github.com/") : undefined

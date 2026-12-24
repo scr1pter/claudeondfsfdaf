@@ -8,6 +8,7 @@ import { planCard } from "./research-model"
 import {
   count,
   elapsed,
+  planNote,
   reportSummary,
   researchTasks,
   researcherLanes,
@@ -184,13 +185,43 @@ function PlanRow(props: { part: ToolPart; children: JSX.Element }) {
     (props.part.state.status === "running" && !!metadata().card) || props.part.state.status === "pending"
   const started = () => metadata().approved === true && metadata().answer !== "status"
   const cancelled = () => props.part.state.status === "completed" && metadata().answer === "cancel"
+  const note = () =>
+    props.part.state.status === "completed" && metadata().answer === "steer"
+      ? planNote(props.part.state.output)
+      : undefined
+  // The plan that came after the note waits above the message box.
+  const revised = () =>
+    (sync().data.message[props.part.sessionID] ?? [])
+      .flatMap((message) => sync().data.part[message.id] ?? [])
+      .some(
+        (part) =>
+          part.type === "tool" &&
+          part.tool === "research_plan" &&
+          part.id > props.part.id &&
+          part.state.status === "running" &&
+          !!part.state.metadata?.card,
+      )
   const at = () => (props.part.state.status === "completed" ? props.part.state.time.end : undefined)
   return (
     <Show when={!waiting()} fallback={<Folded />}>
       <Show
         when={started() && plan()}
         fallback={
-          <Show when={cancelled()} fallback={props.children}>
+          <Show
+            when={cancelled()}
+            fallback={
+              <Show when={note()} fallback={props.children}>
+                {(note) => (
+                  <div data-vxs-research="reply">
+                    <div data-slot="note">{note()}</div>
+                    <Show when={revised()}>
+                      <p>{language.t("vxs.research.plan.revised")}</p>
+                    </Show>
+                  </div>
+                )}
+              </Show>
+            }
+          >
             <Note>{language.t("vxs.research.plan.closed")}</Note>
           </Show>
         }
@@ -252,8 +283,9 @@ function RunRows(props: { part: ToolPart; group: RunGroup }) {
   const working = () => !!props.group.current && sync().data.session_working(props.part.sessionID)
   const judge = createMemo(() => here().find((task) => task.kind === "judge"))
   const judging = () => judgeState(judge(), working())
-  // The judge reads the report, so it comes after it. The summary says what became of it.
-  const judgeShown = () => !!judge() && (!props.group.reported || judging() === "running")
+  // The judge reads the report, so it comes after it. The summary says what became of it. A run that Vector did alone has
+  // no summary, so its row stays.
+  const judgeShown = () => !!judge() && (!props.group.reported || judging() === "running" || summed().length === 0)
   const researchers = createMemo(() => props.group.tasks.filter((task) => task.kind === "researcher"))
   const last = () => !props.group.reported && researchers().at(-1)?.partID === props.part.id
   const ending = () => (working() ? undefined : props.group.ending)

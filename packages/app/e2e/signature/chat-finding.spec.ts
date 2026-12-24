@@ -104,19 +104,25 @@ test("what a review cannot vouch for is not offered: no fix without the lines it
   await expect(cards(page).getByText("Double-checked")).toHaveCount(0)
 })
 
-test("Ask the agent sends the finding to this conversation", async ({ page }) => {
+test("Ask the agent puts the finding in this conversation's message box, and the person sends it", async ({ page }) => {
   await open(page)
-  const sent = page.waitForRequest(
-    (request) => request.method() === "POST" && request.url().includes(`/session/${WARN_ID}/prompt_async`),
-  )
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (request.method() !== "POST" || !request.url().includes(`/session/${WARN_ID}/prompt_async`)) return
+    const body = request.postDataJSON() as { parts: { text?: string }[] }
+    sent.push(body.parts.map((part) => part.text ?? "").join(""))
+  })
   await button(page, "Ask the agent").click()
-  const body = (await sent).postDataJSON() as { parts: { text?: string }[] }
-  const text = body.parts.map((part) => part.text ?? "").join("")
-  expect(text).toContain("Vectorscope found a problem in the uncommitted changes in this checkout.")
-  expect(text).toContain(`concern · bug · ${AI_REVIEW}:147`)
+  const box = page.locator('[data-component="prompt-input"]')
+  await expect(box).toBeFocused()
+  await expect(box).toContainText("Vectorscope found a problem in the uncommitted changes in this checkout.")
+  expect(sent).toEqual([])
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  await expect.poll(() => sent).toHaveLength(1)
+  expect(sent[0]).toContain(`concern · bug · ${AI_REVIEW}:147`)
 })
 
-test("a held Enter asks once, and a message box that takes commands gets a message, not a command", async ({
+test("a held Enter asks once and sends nothing, and a message box that takes commands gets a message", async ({
   page,
 }) => {
   await open(page)
@@ -136,9 +142,15 @@ test("a held Enter asks once, and a message box that takes commands gets a messa
   // The second and third are what the keyboard repeats while the key is down.
   for (const _ of [1, 2, 3]) await page.keyboard.down("Enter")
   await page.keyboard.up("Enter")
-  await expect.poll(() => posts).toContain("prompt_async")
+  await expect(box).toContainText("Vectorscope found a problem")
+  await expect(speed).toBeVisible()
   await page.waitForTimeout(500)
-  expect(posts.filter((path) => path === "prompt_async")).toHaveLength(1)
+  // A second press would find the box taken and open a new task.
+  await expect(page).toHaveURL(new RegExp(`/session/${WARN_ID}$`))
+  expect((await box.innerText()).split("Vectorscope found a problem")).toHaveLength(2)
+  expect(posts).toEqual([])
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  await expect.poll(() => posts).toContain("prompt_async")
   expect(posts).not.toContain("shell")
 })
 

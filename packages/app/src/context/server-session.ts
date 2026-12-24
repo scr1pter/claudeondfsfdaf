@@ -1181,6 +1181,16 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     fresh(sessionID: string, ttl: number) {
       return Date.now() - (meta.at[sessionID] ?? 0) <= ttl
     },
+    /**
+     * Whether the messages here are the conversation: they were read, or all of them were written here, as in a session
+     * that was just made. An event brings one of them without those before it.
+     */
+    whole(sessionID: string) {
+      const messages = data.message[sessionID]
+      if (!messages) return false
+      if (meta.limit[sessionID] !== undefined) return true
+      return messages.length > 0 && messages.every((message) => optimistic.get(sessionID)?.has(message.id))
+    },
     optimistic: {
       add(input: { sessionID: string; message: Message; parts: Part[] }) {
         const parts = input.parts

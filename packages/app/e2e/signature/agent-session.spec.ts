@@ -108,7 +108,7 @@ test("shows the conversation, the edited files and the check, and copies a messa
   expect(copied).toBe("$ bun test installer\n14 pass · 0 fail · 22s")
 
   await page.getByRole("button", { name: "Copy message" }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.taskPrompt)
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.taskPrompt)
 })
 
 test("sends a follow-up, shows the running turn and stops it", async ({ page }) => {
