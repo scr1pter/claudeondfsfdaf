@@ -2,9 +2,12 @@
 // here runs in a terminal tab of its own; one that already ran is not ours to stop, so its row opens it instead.
 import { createEffect, createMemo, createResource, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
+import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useTerminal } from "@/context/terminal"
 import { probePreviewUrl } from "@/pages/session/preview-panel"
+import { held } from "@/utils/resource"
 import { showToast } from "@/utils/toast"
 import type { PanelContext } from "../../registry/context"
 import { beginningServer, setBeginningServer, setStartedServer, startedServer } from "./control-store"
@@ -24,6 +27,7 @@ export function createDevServers(input: {
 }) {
   const sdk = useSDK()
   const terminal = useTerminal()
+  const language = useLanguage()
   const [state, setState] = createStore({
     up: {} as Record<string, boolean>,
   })
@@ -32,8 +36,14 @@ export function createDevServers(input: {
     async () => {
       const client = sdk().client
       const [manifest, files] = await Promise.all([
-        client.file.read({ path: "package.json" }).then((result) => result.data, () => undefined),
-        client.file.list({ path: "" }).then((result) => result.data ?? [], () => []),
+        client.file.read({ path: "package.json" }).then(
+          (result) => result.data,
+          () => undefined,
+        ),
+        client.file.list({ path: "" }).then(
+          (result) => result.data ?? [],
+          () => [],
+        ),
       ])
       // An answer of another shape means "no servers found": an error in here would take the whole app down.
       const text = manifest?.type === "text" && typeof manifest.content === "string" ? manifest.content : ""
@@ -41,7 +51,7 @@ export function createDevServers(input: {
       return { servers: devServers(text), manager: packageManager(text, names) }
     },
   )
-  const list = createMemo(() => project.latest?.servers ?? [])
+  const list = createMemo(() => held(project)?.servers ?? [])
   const key = (server: DevServer) => `${sdk().directory}\n${server.script}`
   const address = (server: DevServer) => `localhost:${server.port}`
 
@@ -83,7 +93,7 @@ export function createDevServers(input: {
     const tab = await terminal.run(
       {
         title: server.name,
-        command: project.latest?.manager ?? "npm",
+        command: held(project)?.manager ?? "npm",
         args: ["run", server.script],
         cwd: sdk().directory,
       },
@@ -115,9 +125,26 @@ export function createDevServers(input: {
           stop: () => {
             const tab = startedServer(id)
             if (!tab) return
-            setStartedServer(id, undefined)
-            setBeginningServer(id, undefined)
-            void terminal.close(tab).then(check)
+            const forget = () => {
+              setStartedServer(id, undefined)
+              setBeginningServer(id, undefined)
+              void terminal.close(tab).then(check)
+            }
+            const failed = () =>
+              showVxsToast({
+                title: language.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
+                variant: "pill",
+                duration: 4000,
+              })
+            // Forgotten only once it is closed: a Stop that failed keeps its button.
+            void sdk()
+              .client.pty.remove({ ptyID: tab }, { throwOnError: false })
+              .then((result) => {
+                // Gone already (the engine restarted, say) is as good as closed.
+                if (result.response?.ok || result.response?.status === 404) return forget()
+                failed()
+              })
+              .catch(() => failed())
           },
           open: () => input.open(`http://${address(server)}`, true),
         }

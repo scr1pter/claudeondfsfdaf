@@ -136,8 +136,20 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
     opened: null as string | null,
   })
 
+  // Every write anywhere answers with all files again. The same patch stays the diff that is drawn, or it would start
+  // over with its folds closed once the parsed one has left the shared cache.
+  const source = createMemo(() => props.diff, undefined, {
+    equals: (before, after) =>
+      props.signature === true &&
+      typeof before.patch === "string" &&
+      before.patch === after.patch &&
+      before.file === after.file &&
+      before.status === after.status &&
+      before.additions === after.additions &&
+      before.deletions === after.deletions,
+  })
   const view = createMemo(() => {
-    const value = normalize(props.diff)
+    const value = normalize(source())
     if (props.signature) return { ...value, fileDiff: signatureFileDiff(value.fileDiff), preloaded: undefined }
     return { ...value, preloaded: "preloaded" in props.diff ? props.diff.preloaded : undefined }
   })
@@ -315,11 +327,11 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
   const expandUnchanged = () => props.expandMode === "expand"
   const foldBar = signatureFoldBar({
     diff: () => view().fileDiff,
+    // The comment being typed counts too: folded away, it would lose the keyboard.
     commented: () =>
-      comments().map((comment) => ({
-        old: selectionSide(comment.selection) === "deletions",
-        line: Math.max(comment.selection.start, comment.selection.end),
-      })),
+      [...comments().map((comment) => comment.selection), store.commenting]
+        .filter((range) => range !== null)
+        .map((range) => ({ old: selectionSide(range) === "deletions", line: Math.max(range.start, range.end) })),
     labels: { lines: (range) => i18n.t("ui.sessionReviewV2.showLines", { range }) },
   })
   const separators = () => {

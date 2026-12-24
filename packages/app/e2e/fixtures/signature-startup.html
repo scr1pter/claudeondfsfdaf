@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Signature startup fixture</title>
+    <script>
+      // The desktop's bridge, as far as the launch screen in this page uses it. The app itself gets a fake platform.
+      if (new URLSearchParams(location.search).get("web") !== "1")
+        window.api = { killSidecar: async () => {}, relaunch: () => window.__startup?.calls.push("restart") }
+    </script>
+    <script id="vector-theme-preload-script" src="/vector-theme-preload.js"></script>
+  </head>
+  <body class="antialiased overscroll-none text-12-regular overflow-hidden">
+    <div id="root" class="flex flex-col h-dvh"></div>
+    <script type="module" src="./signature-startup.tsx"></script>
+  </body>
+</html>

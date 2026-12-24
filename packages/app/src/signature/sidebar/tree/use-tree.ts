@@ -20,8 +20,9 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
-import { legacySessionHref, sessionHref } from "@/utils/session-route"
+import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
+import type { CloudHost } from "../../data/cloud-host"
 import { useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
@@ -82,6 +83,10 @@ export type TreeHost = {
   running: number
   needs: number
   counts: ReturnType<typeof hostCounts>
+  /** It answers, but takes no work: its dot is hollow, without the word Offline. */
+  idle?: boolean
+  /** Said in place of its sessions: the app cannot list a cloud computer's jobs, only count them. */
+  note?: string
 }
 
 // The Live strip is open until its chevron closes it. Kept across the sidebar's own remounts (expanded, rail, hidden).
@@ -96,8 +101,11 @@ const errorMessage = (error: unknown) => {
   return typeof data.message === "string" ? data.message : undefined
 }
 
-/** `archived: false`: the caller lists no rows (the rail), so "Show archived" reads nothing for it. */
-export function useTree(options: { archived?: boolean } = {}) {
+/**
+ * `archived: false`: the caller lists no rows (the rail), so "Show archived" reads nothing for it. `cloud`: the person's
+ * cloud computer, for the caller that draws the hosts.
+ */
+export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {}) {
   const location = useLocation()
   const layout = useLayout()
   const serverSync = useServerSync()
@@ -138,9 +146,43 @@ export function useTree(options: { archived?: boolean } = {}) {
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
 
+  // The person's cloud computer is a host once its first status is here.
+  const cloudShown = () => !!options.cloud?.setUp() && options.cloud.state() !== undefined
   // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
   const open = (key: string) =>
-    global.servers.list().length + (signatureSample().tree?.hosts ?? []).length >= 3 || !collapsed().includes(key)
+    global.servers.list().length + (cloudShown() ? 1 : 0) + (signatureSample().tree?.hosts ?? []).length >= 3 ||
+    !collapsed().includes(key)
+  // The app knows how many jobs run on the person's cloud computer, not which.
+  const cloud = createMemo((): TreeHost[] => {
+    const host = options.cloud
+    const state = host?.state()
+    if (!host || !state || !cloudShown()) return []
+    const jobs = language.t("vxs.tree.host.jobs", { count: host.running() })
+    const notes = {
+      ready: host.needs()
+        ? [language.t("vxs.tree.project.needs", { count: host.needs() }), ...(host.running() ? [jobs] : [])].join(" · ")
+        : jobs,
+      starting: language.t("vxs.tree.host.jobsStarting"),
+      off: language.t("vxs.tree.host.jobsOff"),
+      unreached: language.t("vxs.tree.host.jobsUnreached"),
+    }
+    return [
+      {
+        key: "cloud",
+        kind: "cloud",
+        name: host.name(),
+        online: state !== "unreached",
+        idle: state === "off",
+        current: false,
+        open: open("cloud"),
+        groups: [],
+        running: host.running(),
+        needs: host.needs(),
+        counts: { needs: host.needs(), active: host.running() + host.needs() },
+        note: notes[state],
+      },
+    ]
+  })
   const servers = useServerHosts({ open, expanded: (key) => !closed().includes(key), sort: () => view().sort })
 
   const entry = (session: Session, directory: string): TreeSession => {
@@ -173,10 +215,7 @@ export function useTree(options: { archived?: boolean } = {}) {
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
       mark: liveMark(session.id),
-      // A folder's address opens the tab of that session id, which may be another server's.
-      href: servers.twin(session.id)
-        ? sessionHref(home(), session.id)
-        : legacySessionHref(session.directory, session.id),
+      href: sessionHref(home(), session.id),
       directory: session.directory,
     }
   }
@@ -421,6 +460,7 @@ export function useTree(options: { archived?: boolean } = {}) {
         counts: counts(groups),
       },
       ...servers.hosts(),
+      ...cloud(),
       ...samples,
     ]
   })

@@ -316,6 +316,8 @@ test("a second copy of the app raises no toast of its own", async () => {
   await fake.controller.observe(question("elsewhere"))
   expect(fake.state.toasts).toEqual([])
   fake.state.preferences = { ...fake.state.preferences, toasts: true }
+  // Past the pause between two alerts of one session.
+  fake.state.now += 5001
   await fake.controller.observe(permission("here"))
   expect(fake.state.toasts).toHaveLength(1)
 })

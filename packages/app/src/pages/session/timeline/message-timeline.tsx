@@ -69,6 +69,7 @@ import { scheduleConnectedMeasure } from "./measure"
 import { createTimelineProjection } from "./projection"
 import { MessageComment, TimelineRow, TimelineRowMap } from "./rows"
 import { TimelineDiffSummaryRow } from "./diff-summary-row"
+import { CodiumTurnError } from "@/signature/screens/codium/turn-error"
 import { TurnErrorCard } from "./turn-error-card"
 import { handsLive } from "@/signature/screens/commands/hands-live"
 import { useComputerState } from "@/features/computer/use-computer-state"
@@ -1079,7 +1080,11 @@ export function MessageTimeline(props: {
                       </Show>
                     }
                   >
-                    {(action) => <CodiumError text={errorRow().text} action={action()} />}
+                    {(action) => (
+                      <Show when={vxs()} fallback={<CodiumError text={errorRow().text} action={action()} />}>
+                        <CodiumTurnError text={errorRow().text} action={action()} />
+                      </Show>
+                    )}
                   </Show>
                 }
               >

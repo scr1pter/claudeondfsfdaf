@@ -4,7 +4,8 @@
 // Run: bunx playwright test e2e/signature/browser.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { REDIRECTS, type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import scenario, { REDIRECTS, TABLET_ID, type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import workflowReview from "../tools/signature-scenarios/workflow-review"
 import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
@@ -473,6 +474,10 @@ test("the page steps aside for a menu and for the screenshots, and comes back", 
   await expect.poll(async () => (await view(page)).shown).toBe(false)
   await page.keyboard.press("ArrowRight")
   await expect(film).toContainText("Step 2 of 7")
+  // It covers the chat, so the chat's search does not open over it.
+  await page.keyboard.press("Control+f")
+  await page.waitForTimeout(500)
+  await expect(page.getByPlaceholder("Search chat")).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(film).toHaveCount(0)
   await expect.poll(async () => (await view(page)).shown).toBe(true)
@@ -543,6 +548,63 @@ test("the page stays away under the tour opened from the palette", async ({ page
   expect((await view(page)).shown).toBe(false)
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-vxs-tour]")).toHaveCount(0)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("the page stays away under the update question", async ({ page }) => {
+  await installDoorFixtures(page, { update: "9.9.9" })
+  await open(page, { browser: "idle" })
+  // The stand-in arrives after the sidebar's first drawing, and only an updater would announce it: draw it again.
+  await page.getByRole("button", { name: "Hide sidebar" }).click()
+  await page.getByRole("button", { name: "Show sidebar" }).click()
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.locator("[data-vector-update]").click()
+  const question = page.getByRole("alertdialog", { name: "Restart to update to Vector 9.9.9?" })
+  await expect(question).toBeVisible()
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await question.getByRole("button", { name: "Later" }).click()
+  await expect(question).toHaveCount(0)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await expect(browser(page)).toBeVisible()
+})
+
+test("the page stays away under Coordinated runs and under both reviews", async ({ page }) => {
+  // Both stand-ins for the desktop in one window: the agents' first, and the browser's added to it.
+  const agents = workflowReview({ agent: { sourcePath: scenario().directory, parentSessionId: TABLET_ID } })
+  await agents.setup?.(page, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "api", { configurable: true, writable: true, value: Reflect.get(window, "api") }),
+  )
+  await open(page, { browser: "idle" })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^More/ }).click()
+  await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
+  const drawer = page.getByRole("dialog", { name: "Coordinated runs" })
+  await expect(drawer).toBeVisible()
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+
+  await drawer.getByRole("button", { name: "Selective review" }).click()
+  const selective = page.getByRole("dialog", { name: "Selective review" })
+  await expect(selective).toBeVisible()
+  await expect(drawer).toHaveCount(0)
+  // The drawer's own cover is taken off a moment after it closes.
+  await page.waitForTimeout(500)
+  expect((await view(page)).shown).toBe(false)
+  // Closing it goes back to the run.
+  await page.keyboard.press("Escape")
+  await expect(selective).toHaveCount(0)
+  await expect(drawer).toBeVisible()
+
+  // The button to review comes up over the middle of the row.
+  await drawer.locator('[data-part="workspace-open"]').hover({ position: { x: 30, y: 10 } })
+  await drawer.getByRole("button", { name: "Review and merge Swarm worker 2" }).click()
+  const sheet = page.getByRole("dialog", { name: "Review Swarm worker 2" })
+  await expect(sheet).toBeFocused()
+  await expect(drawer).toHaveCount(0)
+  await page.waitForTimeout(500)
+  expect((await view(page)).shown).toBe(false)
+  await page.keyboard.press("Escape")
+  await expect(sheet).toHaveCount(0)
   await expect.poll(async () => (await view(page)).shown).toBe(true)
 })
 
@@ -649,6 +711,27 @@ test("the project's dev server starts from the empty page and opens once it answ
   // It opened by itself, so the user goes on typing wherever they were.
   expect((await sent(page, "openUrl"))[0]!.focus).toBeFalsy()
   await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("a dev server that could not be stopped keeps its Stop button", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  const removals: string[] = []
+  // Registered after the stand-in engine's own routes, so it answers first.
+  await page.route(/\/pty\/[^/?]+(?:\?|$)/, (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback()
+    removals.push(route.request().url())
+    return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, body: "" })
+  })
+  const card = browser(page).locator('[data-slot="card"]')
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  // It answers: Stop is in the Dev servers list of the pane's bar.
+  await expect(card).toHaveCount(0)
+  await browser(page).getByRole("button", { name: /^Dev servers/ }).click()
+  const stop = page.getByRole("button", { name: "Stop vector-web" })
+  await stop.click()
+  await expect.poll(() => removals.length).toBeGreaterThan(0)
+  await page.waitForTimeout(500)
+  await expect(stop).toBeVisible()
 })
 
 test("Browser picked from the strip's + by keyboard leaves the focus on a control in view", async ({ page }) => {

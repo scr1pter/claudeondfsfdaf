@@ -68,8 +68,7 @@ function save(key: string, url: string) {
 const typingInApp = () => {
   const active = document.activeElement
   return (
-    active instanceof HTMLElement &&
-    active.matches("input, textarea, [contenteditable]:not([contenteditable=false])")
+    active instanceof HTMLElement && active.matches("input, textarea, [contenteditable]:not([contenteditable=false])")
   )
 }
 
@@ -316,7 +315,12 @@ export function createBrowserController(input: {
     // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
     syncBounds()
     requestAnimationFrame(syncBounds)
-    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external, focus: !!how.keys && !typingInApp() })
+    return send({
+      command: beside ? "openTab" : "openUrl",
+      url,
+      allowExternal: external,
+      focus: !!how.keys && !typingInApp(),
+    })
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
         return report

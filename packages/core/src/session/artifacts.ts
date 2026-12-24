@@ -76,7 +76,9 @@ export function collect(
 
     if (row.tool === "edit") {
       const path = within(record(row.metadata.filediff)?.file)
-      if (path !== undefined) touch(path)
+      if (path === undefined) continue
+      if (row.metadata.exists === false) create(path)
+      if (row.metadata.exists !== false) touch(path)
       continue
     }
 
