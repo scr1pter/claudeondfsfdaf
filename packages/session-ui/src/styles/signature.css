@@ -343,12 +343,18 @@ html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slo
   transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slot="collapsible-trigger"]:hover {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"]:not([data-vxs-still]):hover {
   background: var(--vxs-row-hover);
   transition-duration: var(--vxs-dur-hover-in);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slot="collapsible-trigger"]:active {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"]:not([data-vxs-still]):active {
   background: var(--vxs-row-pressed);
 }
 

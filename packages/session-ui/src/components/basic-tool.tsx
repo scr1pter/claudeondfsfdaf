@@ -45,6 +45,8 @@ export interface BasicToolProps {
   clickable?: boolean
   /** Signature only: the right-aligned result, such as "passed · 41s". */
   result?: string
+  /** Signature only: there is nothing to open yet, so the row is no button. It becomes one when there is. */
+  still?: boolean
   /** Signature only: the user stopped this call, so the stop square takes the glyph's place. */
   stopped?: boolean
 }
@@ -283,12 +285,21 @@ export function BasicTool(props: BasicToolProps) {
       <Show
         when={props.triggerAsLink || props.triggerHref}
         fallback={
-          <Collapsible.Trigger
-            data-hide-details={props.hideDetails ? "true" : undefined}
-            onClick={props.onTriggerClick}
+          <Show
+            when={vxs() && props.still}
+            fallback={
+              <Collapsible.Trigger
+                data-hide-details={props.hideDetails ? "true" : undefined}
+                onClick={props.onTriggerClick}
+              >
+                {trigger()}
+              </Collapsible.Trigger>
+            }
           >
-            {trigger()}
-          </Collapsible.Trigger>
+            <div data-slot="collapsible-trigger" data-vxs-still>
+              {trigger()}
+            </div>
+          </Show>
         }
       >
         <Collapsible.Trigger
