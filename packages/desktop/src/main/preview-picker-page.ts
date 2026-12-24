@@ -301,12 +301,34 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
     const field = FIELDS.has(tagOf(element)) ? element : editorOf(element)
     return !!field && isCredentialField(describeField(field))
   }
-  // The editor an element is, or is in: what stands in one was typed, whichever of its elements holds it.
-  const editorOf = (element: Element) =>
-    call<Element | null>(element, "closest", '[contenteditable]:not([contenteditable="false" i]), [role="textbox"]')
-  // A document in design mode is an editor as a whole, and none of its elements says so.
+  // Where a person types or chooses: editors, the fields a page builds itself, and code editors, which keep their text
+  // beside the field that takes the keys.
+  const EDITORS = [
+    '[contenteditable]:not([contenteditable="false" i])',
+    ...["textbox", "searchbox", "spinbutton", "combobox", "listbox"].map((role) => `[role~="${role}" i]`),
+    ".monaco-editor",
+    ".CodeMirror",
+    ".ace_editor",
+  ].join()
+  // The editor an element is, or is in: what stands in one was typed, whichever of its elements holds it, and also in a
+  // shadow root or a frame of its own.
+  const editorOf = (element: Element): Element | undefined => {
+    const found = call<Element | null>(element, "closest", EDITORS)
+    if (found) return found
+    const above = shadowHost(rootOf(element)) ?? frameElement(viewOf(element))
+    return above && editorOf(above)
+  }
+  // A document in design mode is an editor as a whole, and so is what a style makes one; no attribute says so.
   const editable = (element: Element) =>
-    editorOf(element) !== null || get<string>(get<Document>(element, "ownerDocument"), "designMode") === "on"
+    editorOf(element) !== undefined ||
+    get<string>(get<Document>(element, "ownerDocument"), "designMode") === "on" ||
+    styleOf(element).getPropertyValue("-webkit-user-modify").startsWith("read-write")
+  // In an editor or a list of choices, an element's names and addresses were typed or chosen as its text was.
+  const entered = (element: Element) =>
+    tagOf(element) === "option" ||
+    tagOf(element) === "optgroup" ||
+    call<boolean>(element, "matches", '[role~="option" i]') ||
+    (editable(element) && editorOf(element) !== element)
 
   const target = (): PageTarget | undefined => {
     if (!state.current) return undefined
@@ -435,9 +457,11 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
   ])
   // Attributes that say what an element is. The rest stay on the page: values, handlers, styles and whatever data
   // a page keeps in attributes of its own.
-  const attributesOf = (element: Element) =>
-    call<string[]>(element, "getAttributeNames").flatMap((name) => {
+  const attributesOf = (element: Element) => {
+    const own = entered(element)
+    return call<string[]>(element, "getAttributeNames").flatMap((name) => {
       const value = attribute(element, name) ?? ""
+      if (own && !["id", "class", "role", "type"].includes(name)) return []
       if (ADDRESSES.has(name)) return [{ name, value: cut(address(value), 200) }]
       const kept =
         KEPT.has(name) ||
@@ -445,6 +469,7 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
         (name.startsWith("aria-") && name !== "aria-valuenow" && name !== "aria-valuetext")
       return kept ? [{ name, value: cut(wide(value), name === "class" ? 300 : 200) }] : []
     })
+  }
 
   const SKIPPED = new Set([
     ...UNSEEN,
@@ -709,8 +734,9 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
     const named = (node: Element) => {
       const tag = css.escape(tagOf(node))
       const id = idOf(node)
+      const own = entered(node)
       const plain = (name: string) => {
-        const value = attribute(node, name)
+        const value = own ? null : attribute(node, name)
         return value && value.length <= 80 && !/[\n?#]/.test(value) ? value : undefined
       }
       const classes = classesOf(node).filter((name) => !generated(name))

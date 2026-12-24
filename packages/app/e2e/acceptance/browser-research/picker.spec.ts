@@ -400,6 +400,94 @@ test("what shows inside a hidden element is kept, and the hidden element's own w
   expect(JSON.stringify(veil)).not.toContain("private")
 })
 
+test("an editor is one through shadow roots and frames, by its role, by its style and by its kind", async ({
+  page,
+}) => {
+  const picker = await open(
+    page,
+    `<div id="host" contenteditable="true"></div>
+      <div contenteditable="true"><iframe id="inner" src="/inner"></iframe></div>
+      <iframe id="body" src="/body"></iframe>
+      <div id="styled"><p id="line">line-private</p></div>
+      <button id="combo" role="combobox" aria-label="City">combo-private</button>
+      <div role="listbox"><div id="one" role="option" title="title-private" aria-label="label-private">option-private</div></div>
+      <div class="monaco-editor"><div class="view-lines"><span id="code">code-private</span></div></div>
+      <div contenteditable="true"><a id="link" class="link" href="/href-private" title="title-private">link-private</a></div>`,
+    {
+      head: "div,button{height:24px}iframe{border:0;height:24px}#styled{-webkit-user-modify:read-write}p{margin:0}",
+      pages: {
+        [`${SITE}/inner`]: `<p id="note">inner-private</p>`,
+        [`${SITE}/body`]: `<body contenteditable="true"><p id="note">body-private</p></body>`,
+      },
+    },
+  )
+  await page.locator("#host").evaluate((element) => {
+    const line = document.createElement("p")
+    line.id = "deep"
+    line.textContent = "deep-private"
+    element.attachShadow({ mode: "open" }).append(line)
+  })
+  for (const [selector, label] of [
+    ["#deep", "p#deep"],
+    ["#line", "p#line"],
+    ["#combo", "button#combo"],
+    ["#one", "div#one"],
+    ["#code", "span#code"],
+    ["#link", "a#link"],
+  ] as const) {
+    expect((await picker.at(...(await centre(page, selector))))?.label).toBe(label)
+    expect(JSON.stringify(await picker.read()), selector).not.toContain("private")
+  }
+  for (const frame of ["#inner", "#body"]) {
+    const note = (await page.frameLocator(frame).locator("#note").boundingBox())!
+    expect((await picker.at(note.x + 5, note.y + 5))?.label).toBe("p#note")
+    expect(JSON.stringify(await picker.read()), frame).not.toContain("private")
+    expect((await picker.move("parent"))?.label).toBe("body")
+    expect(JSON.stringify(await picker.read()), frame).not.toContain("private")
+  }
+  // What the page itself says about the field stays.
+  await picker.at(...(await centre(page, "#combo")))
+  expect(named((await picker.read()).attributes, "aria-label")).toBe("City")
+  await picker.at(...(await centre(page, "#link")))
+  expect((await picker.read()).attributes).toEqual([
+    { name: "id", value: "link" },
+    { name: "class", value: "link" },
+  ])
+})
+
+test("no way the arrow keys go gives a choice, or what stands in a frame in design mode", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<select multiple size="5"><optgroup label="group-private"><option id="one">one-private</option><option id="two">two-private</option></optgroup></select>
+      <section id="box"><iframe id="design" src="/design"></iframe></section>`,
+    { pages: { [`${SITE}/design`]: `<p id="note">design-private</p>` } },
+  )
+  await page.frameLocator("#design").locator("#note").waitFor()
+  await page.evaluate(() => {
+    document.querySelector<HTMLIFrameElement>("#design")!.contentDocument!.designMode = "on"
+  })
+  const walk = async (ways: [string, string][]) => {
+    for (const [way, label] of ways) {
+      expect((await picker.move(way))?.label).toBe(label)
+      expect(JSON.stringify(await picker.read()), label).not.toContain("private")
+    }
+  }
+  await picker.at(...(await centre(page, "#one")))
+  await walk([
+    ["next", "option#two"],
+    ["parent", "optgroup"],
+    ["parent", "select"],
+  ])
+  const note = (await page.frameLocator("#design").locator("#note").boundingBox())!
+  expect((await picker.at(note.x + 5, note.y + 5))?.label).toBe("p#note")
+  await walk([
+    ["parent", "body"],
+    ["parent", "html"],
+    ["parent", "iframe#design"],
+    ["parent", "section#box"],
+  ])
+})
+
 test("a picture has neither the outline nor what is typed into fields, and the page is put back as it was", async ({
   page,
 }) => {
