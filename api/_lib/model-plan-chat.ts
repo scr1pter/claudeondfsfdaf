@@ -175,9 +175,11 @@ export function modelPlanRequest(body: unknown, models: readonly ModelPlanModel[
  * and instructions share across a session, the latest user message, and the end of the conversation, which moves
  * with every tool result. When the system prompt comes as several messages, Vector's stable block of tools and
  * instructions first, the end of that first message is marked too, so a new session reads it from the cache. Four
- * is the most a request may mark, and the gateway drops every client marker, including any on tools.
+ * is the most a request may mark, and the gateway drops every client marker, including any on tools. For Gemini only the
+ * end of the conversation is marked: OpenRouter uses its last marker, and a second one is reported to count the prompt
+ * twice.
  */
-function cacheBreakpoints(messages: Record<string, unknown>[], style?: "openai") {
+function cacheBreakpoints(messages: Record<string, unknown>[], style: ModelPlanModel["cacheStyle"]) {
   const text = (message: Record<string, unknown>) =>
     typeof message.content === "string"
       ? message.content.length > 0
@@ -185,9 +187,13 @@ function cacheBreakpoints(messages: Record<string, unknown>[], style?: "openai")
   const leading = messages.findIndex((message) => message.role !== "system" && message.role !== "developer")
   const system = leading === -1 ? messages.length : leading
   const marked = [
-    ...(system > 1 ? [0] : []),
-    system - 1,
-    messages.findLastIndex((message) => message.role === "user" && text(message)),
+    ...(style === "google"
+      ? []
+      : [
+          ...(system > 1 ? [0] : []),
+          system - 1,
+          messages.findLastIndex((message) => message.role === "user" && text(message)),
+        ]),
     messages.findLastIndex(text),
   ].filter((index) => index >= 0 && text(messages[index]!))
   return messages.map((message, index) => {

@@ -70,6 +70,7 @@ export const CODIUM_MODELS = [
     outputPrice: 10,
     reasoningEffort: "high",
     explicitCache: true,
+    cacheStyle: "google",
     options: ["temperature", "top_p", "seed", "response_format", "tools", "tool_choice", "stop"],
   },
 ] as const

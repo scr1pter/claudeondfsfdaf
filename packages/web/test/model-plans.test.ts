@@ -345,10 +345,37 @@ describe("gateway request policy", () => {
       }
       if (model.id === "google/gemini-4-argon") {
         expect(JSON.stringify(body.messages)).toContain('"cache_control":{"type":"ephemeral"}')
+        expect(JSON.stringify(body.messages)).not.toContain("prompt_cache_breakpoint")
         expect(body).not.toHaveProperty("prompt_cache_options")
       }
       if (!model.explicitCache) expect(JSON.stringify(body)).not.toContain("cache_control")
     }
+  })
+
+  test("Gemini gets one cache marker, at the end of the conversation; the other models keep all of theirs", () => {
+    const models = configuredPlanModels({ tiered: true })
+    const conversation = [
+      { role: "system", content: "Stable instructions" },
+      { role: "system", content: "Per-session context" },
+      { role: "user", content: "Fix it" },
+      { role: "assistant", content: "Reading" },
+      { role: "tool", tool_call_id: "call", content: "source" },
+      // Without text of its own a message cannot carry a marker.
+      { role: "assistant", content: "" },
+    ]
+    const marked = (model: string, messages: readonly Record<string, unknown>[]) =>
+      modelPlanRequest({ model, messages }, models).messages.flatMap((message, index) =>
+        /cache_control|prompt_cache_breakpoint/.test(JSON.stringify(message)) ? [index] : [],
+      )
+    const gemini = models.filter((model) => model.lab === "google")
+    expect(gemini).toHaveLength(3)
+    for (const model of gemini) {
+      expect({ id: model.id, marked: marked(model.id, conversation) }).toEqual({ id: model.id, marked: [4] })
+      expect(marked(model.id, conversation.slice(0, 3))).toEqual([2])
+      expect(marked(model.id, conversation.slice(5))).toEqual([])
+    }
+    for (const model of models.filter((model) => model.explicitCache && model.lab !== "google"))
+      expect({ id: model.id, marked: marked(model.id, conversation) }).toEqual({ id: model.id, marked: [0, 1, 2, 4] })
   })
 
   test("refuses earlier reasoning that is not text or a list of reasoning blocks", () => {

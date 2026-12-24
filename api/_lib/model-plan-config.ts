@@ -42,7 +42,7 @@ export const ModelPlanModel = Schema.Struct({
   lab: Schema.optional(Schema.Literals(["deepseek", "anthropic", "openai", "moonshot", "google", "xai"])),
   weight: Schema.optional(Schema.Number),
   explicitCache: Schema.optional(Schema.Boolean),
-  cacheStyle: Schema.optional(Schema.Literals(["openai"])),
+  cacheStyle: Schema.optional(Schema.Literals(["openai", "google"])),
   autoToolChoice: Schema.optional(Schema.Literals(["forced", "named"])),
   outputTokenParameter: Schema.optional(Schema.Literals(["max_tokens", "max_completion_tokens"])),
   promptTokenLimit: Schema.optional(Schema.Number),
