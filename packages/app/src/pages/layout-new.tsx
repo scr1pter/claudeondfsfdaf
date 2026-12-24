@@ -1613,6 +1613,9 @@ export default function NewLayout(props: ParentProps) {
   const readAgentSessions = async (record: ParallelWorkspaceRecord | undefined) => {
     if (!record?.agentSessionId) return
     const session = serverSync().session
+    const known = () =>
+      Object.fromEntries(Object.entries(session.data.session_status).map(([id, status]) => [id, status?.type]))
+    const before = known()
     const statuses = await serverSDK()
       .createClient({ directory: record.isolatedPath, throwOnError: true })
       .session.status()
@@ -1620,16 +1623,20 @@ export default function NewLayout(props: ParentProps) {
       // The desktop asks again before it merges.
       .catch(() => undefined)
     if (!statuses) return
-    await Promise.all(Object.keys(statuses).map((id) => session.resolve(id).catch(() => undefined)))
+    // What an event said since the question is newer than the answer.
+    const now = known()
+    const newer = (id: string) => before[id] !== now[id]
     session.set(
       "session_status",
       produce((draft) => {
         Object.keys(draft)
-          .filter((id) => !statuses[id] && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath))
+          .filter((id) => !statuses[id] && !newer(id) && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath))
           .forEach((id) => delete draft[id])
-        Object.assign(draft, statuses)
+        Object.assign(draft, Object.fromEntries(Object.entries(statuses).filter(([id]) => !newer(id))))
       }),
     )
+    // Which agent a session belongs to is read from the session itself.
+    await Promise.all(Object.keys(statuses).map((id) => session.resolve(id).catch(() => undefined)))
   }
 
   const agentTabRecords = createMemo(() =>
@@ -4568,6 +4575,14 @@ export default function NewLayout(props: ParentProps) {
     if (record) await act(record)
   }
 
+  /** Both delete the folders of the run's workers, so the engine is asked first what still works there. */
+  const unlessWorkerBusy = async (id: string, act: (id: string) => Promise<void>) => {
+    const workers = () => bridgeRecords().filter((record) => record.swarmRunId === id && record.swarmRole === "worker")
+    await Promise.all(workers().map(readAgentSessions))
+    if (!workers().some((record) => record.live === "running")) return act(id)
+    setParallelError("A worker of this run is busy in its own chat. Stop it there first.")
+  }
+
   provideShellBridge({
     parallelRecords: bridgeRecords,
     swarmRuns,
@@ -4623,8 +4638,9 @@ export default function NewLayout(props: ParentProps) {
         if (!record) return undefined
         return serverSDK()
           .createClient({ directory: record.sourcePath, throwOnError: true })
-          .vcs.get()
-          .then((result) => result.data?.branch || undefined)
+          // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
+          .vcs.branches()
+          .then((result) => result.data?.current || undefined)
       },
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
@@ -4645,10 +4661,10 @@ export default function NewLayout(props: ParentProps) {
       },
       stopping: (id) => stoppingSwarms().has(id),
       stop: stopSwarm,
-      resume: resumeSwarm,
+      resume: (id) => unlessWorkerBusy(id, resumeSwarm),
       merge: mergeSwarm,
       mergeSelection: mergeSwarmSelection,
-      discard: discardSwarm,
+      discard: (id) => unlessWorkerBusy(id, discardSwarm),
     },
     launcher: {
       mode: {
@@ -4754,6 +4770,7 @@ export default function NewLayout(props: ParentProps) {
         const run = swarmRuns().find((item) => item.id === owner)
         if (run) return openSwarmRun(run)
         openAgentReviewByID(id)
+        void readAgentSessions(parallelRecords().find((record) => record.id === id))
       },
       workspace: openAgentByID,
       run: (id) => {

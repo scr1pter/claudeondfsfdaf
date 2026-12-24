@@ -144,6 +144,8 @@ test("Discard and Merge each ask by a second press", async ({ page }) => {
 
   await run(drawer, "Settings search fix").click()
   await drawer.getByRole("button", { name: "Discard" }).click()
+  // A press sooner than 0.4 s after the first is a double click.
+  await page.waitForTimeout(500)
   await drawer.getByRole("button", { name: "Confirm discard" }).click()
   await expect(run(drawer, "Settings search fix")).toHaveCount(0)
   await expect(run(drawer, "Menu keyboard pass")).toHaveAttribute("aria-current", "true")
@@ -152,6 +154,8 @@ test("Discard and Merge each ask by a second press", async ({ page }) => {
   await run(drawer, "Windows packaging limit").click()
   await drawer.getByRole("button", { name: "Merge result" }).click()
   expect(await calls(page, "run.merge")).toEqual([])
+  // A press sooner than 0.4 s after the first is a double click.
+  await page.waitForTimeout(500)
   await drawer.getByRole("button", { name: "Confirm merge" }).click()
   await expect(drawer.getByRole("status")).toContainText("Merged · 4 of 4 tasks done")
   expect(await calls(page, "run.merge")).toEqual(["run_windows"])
@@ -229,6 +233,8 @@ test("a run does one thing at a time, and says which", async ({ page }) => {
   const drawer = await openRuns(page, { hold: true })
   await run(drawer, "Windows packaging limit").click()
   await drawer.getByRole("button", { name: "Merge result" }).click()
+  // A press sooner than 0.4 s after the first is a double click.
+  await page.waitForTimeout(500)
   await drawer.getByRole("button", { name: "Confirm merge" }).press("Enter")
   const merging = drawer.getByRole("button", { name: "Merging…" })
   await expect(merging).toHaveAttribute("aria-busy", "true")
@@ -258,6 +264,8 @@ test("Discarding says so and is asked for once", async ({ page }) => {
   const drawer = await openRuns(page, { hold: true })
   await run(drawer, "Settings search fix").click()
   await drawer.getByRole("button", { name: "Discard" }).click()
+  // A press sooner than 0.4 s after the first is a double click.
+  await page.waitForTimeout(500)
   await drawer.getByRole("button", { name: "Confirm discard" }).press("Enter")
   const discarding = drawer.getByRole("button", { name: "Discarding…" })
   await expect(discarding).toBeDisabled()

@@ -37,6 +37,8 @@ const launcher: Record<string, StatePatch> = {
     actions: [{ do: "click", selector: '.vxs-launcher [data-part="card"]:last-child' }, title],
   },
   run: {
+    // With another model connected the launcher has one row more than the board: which others get the work.
+    scenarioOptions: { oneModel: true },
     actions: [
       { do: "click", selector: ".vxs-launcher [data-strong] > button:last-child" },
       { do: "type", selector: NAME, text: "Menu keyboard pass" },

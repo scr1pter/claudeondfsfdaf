@@ -139,13 +139,13 @@ test("an agent whose helper still works in the background is not finished, and S
 
 test("the question before Merge all names the branch it goes into, and another checkout asks again", async ({ page }) => {
   const sheet = await openSheet(page, { agent: { swarmRole: undefined } })
-  const checkout = { branch: "main" }
-  await page.route(/\/vcs(?:\?|$)/, (route) =>
+  const checkout = { current: "main", branches: [] }
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
     route.fulfill({ json: checkout, headers: { "access-control-allow-origin": "*" } }),
   )
   await button(sheet, "Merge all").click()
   await expect(sheet.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
-  checkout.branch = "feature"
+  checkout.current = "feature"
   await page.waitForTimeout(500)
   await button(sheet, "Confirm merge").click()
   await expect(sheet.getByRole("alert")).toContainText("Another branch is checked out now")
@@ -155,6 +155,25 @@ test("the question before Merge all names the branch it goes into, and another c
   await page.waitForTimeout(500)
   await button(sheet, "Confirm merge").click()
   await expect.poll(() => calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
+test("Merge approved stops at another checkout too, and names it before it can be pressed again", async ({ page }) => {
+  await open(page, { agent: { swarmRole: undefined } })
+  const checkout = { current: "main", branches: [] }
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+    route.fulfill({ json: checkout, headers: { "access-control-allow-origin": "*" } }),
+  )
+  const sheet = await fromDrawer(page)
+  await sheet.locator(".vxs-rv-approve").first().click()
+  const merge = button(sheet, "Merge approved")
+  await expect(merge).toHaveAttribute("title", "Merges into main of vector, the branch checked out now.")
+  checkout.current = "feature"
+  await merge.click()
+  await expect(sheet.getByRole("alert")).toContainText("Another branch is checked out now")
+  await expect(sheet.getByText("Merges into feature of vector, the branch checked out now.")).toBeVisible()
+  expect(await calls(page)).toEqual([])
+  await merge.click()
+  await expect.poll(async () => (await calls(page)).length).toBe(1)
 })
 
 test("a run's worker says that its merge does not reach the repository", async ({ page }) => {

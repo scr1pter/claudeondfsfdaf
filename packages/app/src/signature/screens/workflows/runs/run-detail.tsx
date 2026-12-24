@@ -27,7 +27,9 @@ export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: (
   const action = useRunAction(() => props.run.id)
   const say = (phrase: Phrase) => ctx.t(phrase.key, phrase.params)
   const reason = () =>
-    ["failed", "interrupted"].includes(props.run.status) ? props.run.error || props.run.summary : undefined
+    ["failed", "interrupted"].includes(props.run.status)
+      ? props.run.error || (props.run.status === "failed" ? props.run.summary : undefined)
+      : undefined
   const line = () => {
     const when = runWhen(props.run)
     const progress = runProgress(props.run)
@@ -146,9 +148,14 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   // Resume and Discard delete the folders of the run's workers, also of one that was sent more work in its own chat.
   const occupied = createMemo(
     () =>
-      !runWorking(props.run) &&
       props.run.tasks.some((task) =>
-        ctx.bridge.parallelRecords().some((record) => record.id === task.workspaceId && !!record.live),
+        ctx.bridge
+          .parallelRecords()
+          .some(
+            (record) =>
+              record.id === task.workspaceId &&
+              (record.live === "running" || (!!record.live && !runWorking(props.run))),
+          ),
       ),
   )
   createEffect(on(occupied, disarm, { defer: true }))

@@ -33,6 +33,7 @@ import {
   setReviewNote,
   watchReview,
   type ReviewStep,
+  type Target,
 } from "./actions"
 import { Nothing, ReadOnlyDiff, SelectiveDiff } from "./diff"
 import { ApprovedGlyph, ChevronGlyph, NeedsGlyph } from "./glyphs"
@@ -142,7 +143,7 @@ function Review(props: {
       .find((item) => item.id === props.record.model && item.provider.id === props.record.provider)?.name ??
     props.record.model
   // Where a merge goes, named before it happens. Read again for each question, as a checkout elsewhere changes it.
-  const [target, setTarget] = createSignal<{ id: string; branch?: string }>()
+  const [target, setTarget] = createSignal<Target & { id: string }>()
   const readBranch = async () => {
     const owner = id()
     const read = await readTarget(ctx.bridge, owner)
@@ -155,6 +156,10 @@ function Review(props: {
     const repository = props.record.sourcePath.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
     const branch = named()?.branch
     return branch ? t("vxs.review.into", { branch, repository }) : t("vxs.review.intoNoBranch", { repository })
+  }
+  const otherBranch = () => {
+    const note = reviewNote(id())
+    return !!note && "key" in note && note.key === "vxs.review.branchChanged"
   }
   const files = (count: number) => t(count === 1 ? "vxs.review.fileOne" : "vxs.review.fileMany", { count })
 
@@ -217,6 +222,8 @@ function Review(props: {
     disarm()
     if (await mergeApproved(ctx.bridge, owner, chosen.selection, chosen.keys, named()))
       approvals.forget(owner, chosen.keys)
+    // Until it is read again the button is off: after a refusal the line below names the new branch first.
+    setTarget(undefined)
     void readBranch()
     keepFocus()
   }
@@ -422,7 +429,7 @@ function Review(props: {
                 size={24}
                 class="vxs-rv-merge-approved"
                 title={named() && goesTo()}
-                off={locked() || !approvals.count().approved}
+                off={locked() || !named() || !approvals.count().approved}
                 press={() => void mergeSelected()}
               >
                 {t(step() === "selection" ? "vxs.review.merging" : "vxs.review.mergeApproved")}
@@ -468,7 +475,7 @@ function Review(props: {
         }
       />
 
-      <Show when={armed()?.step === "merge" && named()}>
+      <Show when={(armed()?.step === "merge" || otherBranch()) && named()}>
         <div class="vxs-rv-note" role="status">
           {goesTo()}
         </div>

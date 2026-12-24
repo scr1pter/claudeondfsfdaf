@@ -378,6 +378,12 @@ describe("Merge all, Open PR and Discard", () => {
     expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "main" })).toBe(false)
     expect(fake.calls).toEqual(["refresh"])
     expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    // One that nobody can read is not called another one.
+    const read = fake.bridge.workspaces.branch
+    fake.bridge.workspaces.branch = () => Promise.reject(new Error("No answer."))
+    expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "feature" })).toBe(false)
+    expect(keyOf(agent.id)).toBe("vxs.review.branchUnread")
+    fake.bridge.workspaces.branch = read
     expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "feature" })).toBe(true)
   })
 

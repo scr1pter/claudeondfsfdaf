@@ -22,6 +22,8 @@ export type WorkflowRunsOptions = ScenarioOptions & {
   refuseStart?: string
   /** The open workspaces are the person's own agents, not workers of a run. */
   own?: boolean
+  /** Codium Auto is the only model there is, so a run has no other to choose from. */
+  oneModel?: boolean
   /** A worker of the failed run was sent more work in its own chat. */
   busyWorker?: boolean
   /** Why "Settings search fix" failed, as the desktop writes it. */
@@ -506,8 +508,14 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
 
 export default function scenario(options: WorkflowRunsOptions = {}): Scenario {
   const base = withHeader(baseScenario(options), options)
+  const provider = base.mock.provider as { all: { models: Record<string, unknown> }[] }
+  const one = {
+    ...provider,
+    all: provider.all.map((item) => ({ ...item, models: Object.fromEntries(Object.entries(item.models).slice(0, 1)) })),
+  }
   return {
     ...base,
+    mock: options.oneModel ? { ...base.mock, provider: one } : base.mock,
     setup: async (page, baseURL) => {
       await base.setup?.(page, baseURL)
       await installRuns(page, options)
