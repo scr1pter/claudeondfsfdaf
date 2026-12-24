@@ -4,14 +4,17 @@ import { SUGGESTIONS, type AutomationRecord } from "@/features/scheduled/schedul
 import { signature, type VxsKey } from "../../i18n"
 import {
   allPaused,
+  listOrder,
   momentWords,
   nextRunMeta,
   nextWords,
   readMoment,
   readTime,
   runTimeWords,
+  scheduleWords,
   standing,
   suggestionTask,
+  taskTitle,
 } from "./model"
 
 const t = (key: VxsKey, params?: Record<string, string | number>) => resolveTemplate(signature[key], params)
@@ -178,4 +181,38 @@ test("every suggestion has the board's own words for its task", () => {
     "Check for outdated or vulnerable dependencies and propose safe updates.",
     "Write a short review of the week’s merged work and what is still open.",
   ])
+})
+
+test("one that runs once says when, on both sides of its line", () => {
+  const next = at(11, 12, 9)
+  const once = record({ recurrence: { kind: "once", at: next.toISOString() }, next })
+  expect(scheduleWords(once, now, t)).toBe("Once on Nov 12, 9:00 AM")
+  expect(nextWords(once, now, t)).toBe("runs Nov 12, 9:00 AM")
+  expect(nextWords({ ...once, runAt: at(11, 11, 16).toISOString() }, now, t)).toBe("due now")
+  expect(scheduleWords(record({ recurrence: { kind: "once", at: "soon" } }), now, t)).toBe("Invalid schedule")
+  expect(scheduleWords(record(), now, t)).toBe("Every day at 2:00 AM")
+})
+
+test("the newest automation is first, and a paused one stays where it is", () => {
+  const made = (id: string, day: number, partial: Partial<AutomationRecord> = {}) =>
+    record({ id, createdAt: at(11, day, 9).toISOString(), ...partial })
+  const order = (records: AutomationRecord[]) => listOrder(records).map((item) => item.id)
+  expect(order([made("old", 1), made("new", 9), made("middle", 5)])).toEqual(["new", "middle", "old"])
+  expect(order([made("new", 9, { paused: true }), made("old", 1)])).toEqual(["new", "old"])
+  expect(order([made("first", 1), made("second", 1, { paused: true }), made("third", 1)])).toEqual([
+    "first",
+    "second",
+    "third",
+  ])
+})
+
+test("an automation without a name takes the task's first words", () => {
+  expect(taskTitle("Review the scope-evidence branch against main with Vectorscope. List anything blocking.")).toBe(
+    "Review the scope-evidence branch against…",
+  )
+  expect(taskTitle("  Run the tests.\n")).toBe("Run the tests")
+  expect(taskTitle("Look at every open pull request, one by one, and say which can go")).toBe(
+    "Look at every open pull request, one by…",
+  )
+  expect(taskTitle("x".repeat(60))).toBe(`${"x".repeat(40)}…`)
 })

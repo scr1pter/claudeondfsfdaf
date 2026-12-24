@@ -120,6 +120,31 @@ test("each card says what it does, when it runs next and how its last run went",
   await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_site_1$/)
 })
 
+test("cards stay where they are, a new one goes on top, and without a name it takes the task's first words", async ({
+  page,
+}) => {
+  await open(page)
+  const order = () =>
+    root(page)
+      .locator("[data-automation]")
+      .evaluateAll((cards) => cards.map((item) => item.getAttribute("data-automation")))
+  await button(card(page, "nightly"), "Pause Nightly branch review").click()
+  await expect(button(card(page, "nightly"), "Resume Nightly branch review")).toBeFocused()
+  expect(await order()).toEqual(["nightly", "morning", "weekly"])
+  await button(page, "New automation").click()
+  await page
+    .getByLabel("What should Vector do, every time?")
+    .fill("Look at every open pull request, one by one, and say why")
+  await page.getByLabel("Name (optional)").focus()
+  // The field's box shows the focus, once.
+  await expect(page.getByLabel("Name (optional)")).toHaveCSS("outline-style", "none")
+  await button(page, "Create automation").click()
+  await expect(root(page).locator("[data-automation]").first()).toContainText(
+    "Look at every open pull request, one by…",
+  )
+  expect((await order()).slice(1)).toEqual(["nightly", "morning", "weekly"])
+})
+
 test("a run at work, one that is over and one that never ran are told apart", async ({ page }) => {
   const once: AutomationRecord = {
     ...morning,
@@ -800,7 +825,7 @@ test("a run cannot be resumed once it is over, and deleting one at work says tha
       },
     ],
   })
-  await expect(card(page, "weekly")).toContainText("Once on Nov 11 at 4:00 PM · no further runs")
+  await expect(card(page, "weekly")).toContainText("Once on Nov 11, 4:00 PM · no further runs")
   await expect(button(page, "Resume Weekly review")).toHaveCount(0)
   // The one that is over is neither scheduled nor paused.
   await expect(root(page).locator("header")).toContainText("1 scheduled")

@@ -2,6 +2,7 @@
 // came to. Pure; the schedule itself is features/scheduled/schedule-model.ts.
 import {
   automationState,
+  describeRecurrence,
   formatTime,
   parseTime,
   WEEKDAY_NAMES,
@@ -119,12 +120,21 @@ export function overdue(record: AutomationRecord, now: Date) {
   return once && standing(record, now).kind === "paused" && Date.parse(record.runAt) <= now.getTime()
 }
 
-/** "next in 9h", "next tomorrow at 8:00 AM", "paused": the middle of a card's line under its title. */
+/** "Every day at 2:00 AM", "Once on Nov 12, 9:00 AM": the start of a card's line under its title. */
+export function scheduleWords(record: AutomationRecord, now: Date, t: Translate) {
+  if (!record.recurrence) return t("vxs.automations.runsOnce")
+  const at = record.recurrence.kind === "once" ? new Date(record.recurrence.at) : undefined
+  if (!at || Number.isNaN(at.getTime())) return describeRecurrence(record.recurrence)
+  return t("vxs.automations.onceOn", { moment: momentWords(at, now) })
+}
+
+/** "next in 9h", "next tomorrow at 8:00 AM", "runs Nov 12, 9:00 AM" for the only run, "paused": the middle of a card's line under its title. */
 export function nextWords(record: AutomationRecord, now: Date, t: Translate) {
   const state = standing(record, now)
   if (state.kind !== "waiting") return t(`vxs.automations.next.${state.kind}`)
   const away = state.at.getTime() - now.getTime()
   if (away <= 0) return t("vxs.automations.next.due")
+  if (record.recurrence?.kind === "once") return t("vxs.automations.next.once", { moment: momentWords(state.at, now) })
   const minutes = Math.max(1, Math.round(away / MINUTE))
   if (minutes < 60) return t("vxs.automations.next.minutes", { count: minutes })
   const hours = Math.round(away / HOUR)
@@ -156,6 +166,25 @@ export function nextRunMeta(records: readonly AutomationRecord[], now: Date) {
 export function allPaused(records: readonly AutomationRecord[], now: Date) {
   const open = records.map((record) => standing(record, now).kind).filter((kind) => kind !== "done")
   return open.length > 0 && open.every((kind) => kind === "paused")
+}
+
+/**
+ * The newest first, and every card stays where it is. Sorted by the next run, a card that is paused would jump to the
+ * end, and the pointer would be on another automation's Pause.
+ */
+export const listOrder = (records: readonly AutomationRecord[]) =>
+  records.toSorted((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+
+/** The name of an automation that was given none: the task's first words, as many as fit in 40 letters. */
+export function taskTitle(task: string) {
+  const words = task.trim().split(/\s+/)
+  const count = words.findIndex((_, index) => words.slice(0, index + 1).join(" ").length > 40)
+  if (count < 0) return words.join(" ").replace(/\.$/, "")
+  if (count === 0) return `${words[0]!.slice(0, 40)}…`
+  return `${words
+    .slice(0, count)
+    .join(" ")
+    .replace(/[.,;:]$/, "")}…`
 }
 
 /** When a run was, for its line's tooltip: "Today at 8:00 AM", "Friday, Nov 6 at 4:00 PM". */
