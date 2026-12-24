@@ -7,7 +7,7 @@ import type {
   MemoryRecord,
 } from "@vectordevai/sdk/v2/client"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
 import {
   anchorLine,
   approvable,
@@ -44,7 +44,7 @@ import {
 } from "@/components/settings-v2/memory-documents-model"
 import { useBrain } from "./brain"
 import { tabStep, typographic } from "./format"
-import { Action, Diamond, Gate, Glyph, Tag, useReturn } from "./parts"
+import { Action, Diamond, Gate, Glyph, Tag } from "./parts"
 import { createOnce, holdFocus, keepFocus, restoreFocus } from "./read"
 import { RecordCard } from "./record"
 
@@ -360,6 +360,7 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
 function FindMore(props: { documentID: string; counts: string; offered: boolean; onDone: () => void }) {
   const brain = useBrain()
   const t = brain.t
+  let counts: HTMLDivElement | undefined
   const [estimate, setEstimate] = createSignal<MemoryDistillEstimate>()
   const [busy, setBusy] = createSignal(false)
   const ask = async () => {
@@ -393,7 +394,7 @@ function FindMore(props: { documentID: string; counts: string; offered: boolean;
   }
   return (
     <>
-      <div data-brain="counts">
+      <div ref={(element) => (counts = element)} data-brain="counts">
         <span>{props.counts}</span>
         <Show when={props.offered && !estimate()}>
           <Action disabled={busy()} onClick={() => void ask()}>
@@ -403,14 +404,11 @@ function FindMore(props: { documentID: string; counts: string; offered: boolean;
       </div>
       <Show when={estimate()}>
         {(current) => {
-          let root: HTMLDivElement | undefined
-          useReturn(() => root)
+          // The button that opened this was away meanwhile, so it is a new one that takes the focus back.
+          onCleanup(() => restoreFocus(Promise.resolve(), () => counts?.querySelector("button")))
           return (
             <div
-              ref={(element) => {
-                root = element
-                queueMicrotask(() => element.focus())
-              }}
+              ref={(element) => queueMicrotask(() => element.focus())}
               data-brain="estimate"
               role="group"
               tabIndex={-1}

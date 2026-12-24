@@ -29,9 +29,12 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
   const update = (patch: Omit<Parameters<VectorClient["memory"]["records"]["update"]>[0], "recordID">, done: string) =>
     once(() => brain.act((client) => client.memory.records.update({ ...patch, recordID: props.record.id }), done)).then(
       (changed) => {
-        // Read again, the record is drawn anew: it is found by its id.
-        const place = `[data-record="${id}"] button`
-        if (changed) restoreFocus(brain.settled(), () => document.querySelector<HTMLElement>(place))
+        // Read again, the record is drawn anew: it is found by its id. Gone from the kind shown, the kinds take the focus.
+        const places = [`[data-record="${id}"] button`, '[data-kinds] [aria-pressed="true"]', "[data-kinds] button"]
+        if (changed)
+          restoreFocus(brain.settled(), () =>
+            places.map((place) => document.querySelector<HTMLElement>(place)).find((found) => !!found),
+          )
         return changed
       },
     )

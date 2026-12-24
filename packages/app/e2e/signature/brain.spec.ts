@@ -393,6 +393,29 @@ test("documents: by keyboard, Replace asks for a file, and a control that is use
   }
 })
 
+test("an open document: Cancel under Find more, and the last record of a kind forgotten, keep the focus", async ({
+  page,
+}) => {
+  await open(page, { tab: "Documents" })
+  await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
+  const find = brain(page).getByRole("button", { name: "Find more with a model…" })
+  await find.press("Enter")
+  await brain(page)
+    .getByRole("group", { name: "Find more with a model…" })
+    .getByRole("button", { name: "Cancel" })
+    .press("Enter")
+  await expect(find).toBeFocused()
+
+  await brain(page)
+    .getByRole("button", { name: /^Open questions/ })
+    .click()
+  await expect(brain(page).locator("[data-records] [data-record]")).toHaveCount(1)
+  await brain(page).locator("[data-records]").getByRole("button", { name: "Forget", exact: true }).press("Enter")
+  await says(page, "Forgotten")
+  await page.waitForTimeout(600)
+  await expect.poll(() => focused(page)).toBe("BUTTON")
+})
+
 test("an engine that answers with nothing it was asked for takes no tab down", async ({ page }) => {
   await open(page, {})
   // After the sample's own answers, so these come first.
