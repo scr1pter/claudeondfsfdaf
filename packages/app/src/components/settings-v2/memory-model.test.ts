@@ -28,6 +28,7 @@ import {
   savedNotice,
   summary,
   undoable,
+  SKILL_UNDONE,
   UNDONE,
   usage,
   type MemoryEntryView,
@@ -150,6 +151,11 @@ describe("memory page model", () => {
   test("after Undo, says Vector will not learn it again and where to bring it back", () => {
     expect(UNDONE).toContain("will not learn it again")
     expect(UNDONE).toContain("restore it from Archived")
+  })
+
+  test("after Undo of a learned skill, does not say Vector will never learn it again", () => {
+    expect(SKILL_UNDONE).toContain("The version it replaced is back")
+    expect(SKILL_UNDONE).not.toContain("learn it again")
   })
 
   test("after adding, says what the engine kept rather than what was typed", () => {

@@ -87,7 +87,7 @@ import {
   useHostedReading,
   type Answer,
 } from "./hosted-reading"
-import { cleanCriteria, cleanTitle, LIMITS, type HostedRequest, type HostedSize } from "./hosted-requests"
+import { cleanCriteria, cleanTitle, LIMITS, type HostedSize, type HostedWords } from "./hosted-requests"
 import { SignatureHostedBar } from "./signature-hosted-bar"
 import "./hosted.css"
 
@@ -193,6 +193,14 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     },
     refresh: reading.refresh,
     request,
+    /**
+     * Sends a job: the only requests with the person's words in them, so `useHostedStart` calls this right after its last
+     * question. The main process asks its own engine too, by the conversation's ID.
+     */
+    send: async (job: HostedWords, session: string | undefined): Promise<Answer> =>
+      platform.hosted
+        ? platform.hosted.request(session ? { ...job, session } : job).catch(() => UNREACHABLE)
+        : UNREACHABLE,
     sessionID,
     chat,
     linked,
@@ -251,21 +259,20 @@ function useRetention(chat: () => Chat) {
       .catch((error: unknown) => void setMissing(isPassingError(error) ? undefined : session))
   }
   createEffect(() => void readChat())
-  const verdict = () => {
-    const began = retained()
-    if (began === undefined || zdr.known() !== "read") return "unknown" as const
-    const status = zdr.status()
-    return (status?.enabled || began) && !status?.web ? ("on" as const) : ("off" as const)
-  }
+  const verdict = () => zdr.hold(retained) ?? ("off" as const)
   return {
     verdict,
     /** Nothing new would come of asking again: the server is gone, or the chat on it, or a guest may not read it. */
     final: () => !connection() || (retained() === undefined && missing() === chat().session) || zdr.guest(),
-    /** The answer to act on: read again first what is not known. */
+    /**
+     * The answer to act on: read again first what is not known, then asked of the engine itself, which may know of a
+     * change that the app has not heard of.
+     */
     ask: async () => {
-      const late = new Promise<void>((resolve) => setTimeout(resolve, RETENTION_WAIT_MS))
-      await Promise.all([zdr.ensure(RETENTION_WAIT_MS), Promise.race([readChat(), late])])
-      return verdict()
+      const over = () => new Promise<"unknown">((resolve) => setTimeout(() => resolve("unknown"), RETENTION_WAIT_MS))
+      await Promise.all([zdr.ensure(RETENTION_WAIT_MS), Promise.race([readChat(), over()])])
+      if (verdict() !== "off") return verdict()
+      return (await Promise.race([zdr.holdNow(retained), over()])) ?? ("off" as const)
     },
   }
 }
@@ -309,7 +316,7 @@ function useHostedControl(chat: () => Chat) {
   })
   const why = (now: Verdict | undefined) => {
     if (!now || now === "off") return undefined
-    return language.t(now === "on" ? "vxs.cloud.zdr" : "vxs.cloud.zdr.unread")
+    return language.t(now === "unknown" ? "vxs.cloud.zdr.unread" : "vxs.cloud.zdr")
   }
   return {
     held: () => why(verdict()),
@@ -770,15 +777,18 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
 
 // ── "Run on my cloud computer" ─────────────────────────────────────────────────────────────────────────────────────
 
-/** The composer's button: shown only when the cloud computer is listed and in the plan. */
-export function HostedRunButton(props: { computer: HostedComputer; onRun(): void; class?: string }) {
+/**
+ * The composer's button: shown only when the cloud computer is listed and in the plan. `off` is why zero data retention
+ * keeps it off; a press asks again and says so.
+ */
+export function HostedRunButton(props: { computer: HostedComputer; onRun(): void; off?: string; class?: string }) {
   return (
     <Show when={props.computer.shown()}>
       <button
         data-action="prompt-hosted"
         type="button"
         class={`hosted-run-button ${props.class ?? ""}`}
-        title={COMPOSER_ACTION}
+        title={props.off ?? COMPOSER_ACTION}
         aria-label={COMPOSER_ACTION}
         onClick={() => props.onRun()}
       >
@@ -873,7 +883,7 @@ export function useHostedStart(
   })
 
   /**
-   * True, once the person has been told, when nothing may be sent: zero data retention without the web, or Vector Local.
+   * True, once the person has been told, when nothing may be sent: zero data retention, or Vector Local.
    * Not known counts as on, as in the message box.
    */
   const shut = async () => {
@@ -890,6 +900,7 @@ export function useHostedStart(
     // Asked last, right before the words leave.
     if (verdict === "off") return cloudInLocal(chatSDK, again)
     if (verdict === "on") showToast({ title: language.t("vxs.commands.cloud.zdr"), variant: "error" })
+    if (verdict === "started") showToast({ title: language.t("vxs.commands.cloud.zdr.started"), variant: "error" })
     if (verdict === "unknown")
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
@@ -934,13 +945,16 @@ export function useHostedStart(
       if (mode() === "now") {
         setUnsure(false)
         sent = true
-        const answer = await computer.request({
-          kind: "start",
-          size: size(),
-          jobMinutes: minutes(),
-          prompt: text.slice(0, LIMITS.prompt),
-          ...(title() ? { title: title() } : {}),
-        })
+        const answer = await computer.send(
+          {
+            kind: "start",
+            size: size(),
+            jobMinutes: minutes(),
+            prompt: text.slice(0, LIMITS.prompt),
+            ...(title() ? { title: title() } : {}),
+          },
+          chat,
+        )
         if (!answer.ok) return refused(answer)
         const run = decodeSessionAnswer(answer.body)
         if (!run) {
@@ -962,15 +976,18 @@ export function useHostedStart(
         if (closed && signature()) return
         setUnsure(false)
         sent = true
-        const answer = await computer.request({
-          kind: "queue",
-          prompt: text.slice(0, LIMITS.jobPrompt),
-          criteria: list,
-          deliverBy: at,
-          size: size(),
-          jobMinutes: minutes(),
-          ...(title() ? { title: title() } : {}),
-        })
+        const answer = await computer.send(
+          {
+            kind: "queue",
+            prompt: text.slice(0, LIMITS.jobPrompt),
+            criteria: list,
+            deliverBy: at,
+            size: size(),
+            jobMinutes: minutes(),
+            ...(title() ? { title: title() } : {}),
+          },
+          chat,
+        )
         if (!answer.ok) return refused(answer)
         const job = decodeJobAnswer(answer.body)?.job
         if (job) {
@@ -985,7 +1002,8 @@ export function useHostedStart(
       }
       input.onStarted?.(input.prompt.length > (mode() === "now" ? LIMITS.prompt : LIMITS.jobPrompt))
       await computer.refresh()
-      input.close()
+      // Closed since: another dialog may be open by now.
+      if (!closed) input.close()
     } finally {
       setBusy(false)
     }
@@ -1159,19 +1177,22 @@ export function useHostedJobs(computer: HostedComputer) {
     const answer = await computer.request({ kind: "jobs" })
     return answer.ok ? { jobs: decodeJobs(answer.body) } : { error: hostedErrorText(answer) }
   })
-  const [busy, setBusy] = createSignal<string>()
-  const [problem, setProblem] = createSignal<{ job: string; text: string }>()
+  const [running, setRunning] = createSignal<readonly string[]>([])
+  const [problems, setProblems] = createSignal<readonly { job: string; text: string }[]>([])
   const [recordings, setRecordings] = createSignal<Record<string, { n: number; url: string }[]>>({})
 
+  /** One action at a time for each job, and none waits for another job's. */
+  const busy = (id: string) => running().includes(id)
   const act = async (job: HostedJob, run: () => Promise<string | undefined>) => {
-    if (busy()) return
-    setBusy(job.id)
-    setProblem(undefined)
+    if (busy(job.id)) return
+    // While another job's action is on its way, what was refused meanwhile stays.
+    setProblems((all) => (running().length > 0 ? all.filter((item) => item.job !== job.id) : []))
+    setRunning((all) => [...all, job.id])
     try {
       const failure = await run().catch(() => hostedErrorText(undefined))
-      if (failure) setProblem({ job: job.id, text: failure })
+      if (failure) setProblems((all) => [...all, { job: job.id, text: failure }])
     } finally {
-      setBusy(undefined)
+      setRunning((all) => all.filter((id) => id !== job.id))
     }
   }
   const approve = (job: HostedJob) =>
@@ -1204,19 +1225,19 @@ export function useHostedJobs(computer: HostedComputer) {
       return undefined
     })
 
-  return { jobs, busy, problem, recordings, approve, cancel, recording, returnHere }
+  return { jobs, busy, problems, recordings, approve, cancel, recording, returnHere }
 }
 
 /** The queue and its reports: the pass or fail Vector reports per criterion, the recording, and Approve. */
 export function DialogHostedJobs(props: { computer: HostedComputer }) {
   const platform = props.computer.platform
-  const { jobs, busy, problem, recordings, approve, cancel, recording, returnHere } = useHostedJobs(props.computer)
+  const { jobs, busy, problems, recordings, approve, cancel, recording, returnHere } = useHostedJobs(props.computer)
 
   return (
     <Dialog title="Done by Morning" description="Jobs your cloud computer runs while you are away, and their reports." class="hosted-dialog">
       <div class="hosted-form" data-component="hosted-jobs">
         <Show when={held(jobs)?.jobs ? queueLine(held(jobs)!.jobs) : held(jobs)?.error}>{(line) => <p class="hosted-muted">{line()}</p>}</Show>
-        <Show when={problem()}>{(shown) => <p class="hosted-error">{shown().text}</p>}</Show>
+        <For each={problems()}>{(shown) => <p class="hosted-error">{shown.text}</p>}</For>
         <Show when={!jobs.loading} fallback={<p class="hosted-muted">Loading…</p>}>
           <Show when={(held(jobs)?.jobs?.jobs.length ?? 0) > 0} fallback={<p class="hosted-muted">No jobs yet.</p>}>
             <ul class="hosted-jobs">
@@ -1258,23 +1279,23 @@ export function DialogHostedJobs(props: { computer: HostedComputer }) {
                     </Show>
                     <div class="hosted-actions hosted-actions--start">
                       <Show when={props.computer.sessionID()}>
-                        <ButtonV2 variant="ghost" disabled={busy() === job.id || held(props.computer.linked)?.some((item) => item.id === job.id)}
+                        <ButtonV2 variant="ghost" disabled={busy(job.id) || held(props.computer.linked)?.some((item) => item.id === job.id)}
                           onClick={() => void returnHere(job)}>
                           {held(props.computer.linked)?.some((item) => item.id === job.id) ? "Report connected here" : "Return report here"}
                         </ButtonV2>
                       </Show>
                       <Show when={job.report?.pullRequest}>
-                        <ButtonV2 variant="contrast" disabled={busy() === job.id} onClick={() => void approve(job)}>
+                        <ButtonV2 variant="contrast" disabled={busy(job.id)} onClick={() => void approve(job)}>
                           {job.approvedAt ? "Open the pull request" : "Approve: open the pull request"}
                         </ButtonV2>
                       </Show>
                       <Show when={job.recording && job.recording.until > Date.now()}>
-                        <ButtonV2 variant="ghost" disabled={busy() === job.id} onClick={() => void recording(job)}>
+                        <ButtonV2 variant="ghost" disabled={busy(job.id)} onClick={() => void recording(job)}>
                           Recording
                         </ButtonV2>
                       </Show>
                       <Show when={job.state === "queued" || job.state === "running"}>
-                        <ButtonV2 variant="ghost" disabled={busy() === job.id} onClick={() => void cancel(job)}>
+                        <ButtonV2 variant="ghost" disabled={busy(job.id)} onClick={() => void cancel(job)}>
                           Cancel
                         </ButtonV2>
                       </Show>

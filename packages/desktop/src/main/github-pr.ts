@@ -565,7 +565,7 @@ async function currentHead(access: GithubAccess, repo: GithubRepoRef, number: nu
 
 async function pullRequestContext(cwd: string) {
   const directory = requirePullRequestDirectory(cwd)
-  const access = await resolveGithubAccess()
+  const access = await resolveGithubAccess(directory)
   if (!access) throw new Error("Sign in to GitHub to work with pull requests.")
   const remote = pickBaseRemote(await gitRemotes(directory))
   if (!remote) {

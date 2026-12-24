@@ -1,10 +1,10 @@
 {
   "enforce": true,
-  "helperVersion": "1.0.16",
-  "sourceDigest": "95aaef93c350d0c9f948717f27c2fb7e0b772585b38eeb3587f54f9cbe1996a5",
+  "helperVersion": "1.0.17",
+  "sourceDigest": "51d7143f27785905125369e2c9f1f54480f225799ed996de465c7da6b268e22a",
   "toolchain": "swift:\nApple Swift version 6.1.2 (swiftlang-6.1.2.1.2 clang-1700.0.13.5)\nTarget: arm64-apple-macosx15.0\nsdk:15.5\nxcode:\nXcode 16.4\nBuild version 16F6",
   "cdhash": {
-    "x64": "00a44b45bca4af2a241143d8de444250d974d535",
-    "arm64": "ae9376cf20343188d32f227c31640dc0e4028a3d"
+    "x64": "d6498582a74e322a8b29fd22af249e4496b83ff8",
+    "arm64": "318c8ec9be00cb444a3ed6358c05c14e81fb4b66"
   }
 }

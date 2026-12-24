@@ -2,6 +2,8 @@
 // keyboard, against a fake desktop bridge that records its calls: nothing here starts an agent, merges or pushes.
 // Run: bunx playwright test e2e/signature/workflow-runs.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, NOW, projects, WARN_ID } from "../tools/signature-scenarios/base"
 import scenario, {
@@ -12,6 +14,7 @@ import scenario, {
 } from "../tools/signature-scenarios/workflow-runs"
 import { HOST_FOOTNOTE } from "../../src/features/agents/host-locally-model"
 import { seedSignature } from "./flag"
+import { answerRetention } from "./retention"
 
 async function open(page: Page, options: WorkflowRunsOptions & { on?: boolean } = {}) {
   const setup = scenario(options)
@@ -105,6 +108,10 @@ test("the drawer lists workspaces and runs, and a run's tasks follow the one cho
 
 test("a press on the scrim and the close button both close the drawer", async ({ page }) => {
   const drawer = await openRuns(page)
+  // The menu it was picked from takes every press until it has faded, and the drawer listens for a press beside it one
+  // timer after it is drawn. No person is that fast.
+  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
+  await page.evaluate(() => new Promise((done) => setTimeout(done)))
   await page.mouse.click(300, 500)
   await expect(drawer).toHaveCount(0)
   await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
@@ -132,6 +139,7 @@ test("Stop says it is stopping until the desktop answers, then Resume takes its 
   await drawer.getByRole("button", { name: "Resume" }).click()
   await expect(drawer.getByRole("button", { name: "Stop run" })).toBeVisible()
   expect(await calls(page, "run.resume")).toEqual(["run_menu"])
+  await expect(drawer.getByText(/^Running · 1 of 5 tasks done · resumed just now$/)).toBeVisible()
 })
 
 test("Discard and Merge each ask by a second press", async ({ page }) => {
@@ -672,6 +680,12 @@ test("Host locally picks the ready agent, searches, and compares runtimes", asyn
   // A legal line, word for word today's.
   await expect(launcher.getByText(HOST_FOOTNOTE, { exact: true })).toBeVisible()
 
+  // The board: the field's border shows the focus, with no ring around it, and the search reads the row's own line.
+  await expect(search).toHaveCSS("outline-style", "none")
+  await expect(search).toHaveCSS("border-color", "rgba(182, 159, 247, 0.45)")
+  await search.fill("your")
+  await expect(launcher.getByRole("radio")).toHaveCount(1)
+  await expect(ready).toBeVisible()
   await search.fill("nothing like this")
   await expect(launcher.getByText("No coding agents match")).toBeVisible()
   await search.fill("")
@@ -884,3 +898,111 @@ for (const [name, address] of [
       .toContain(`"parentSessionId":"${WARN_ID}"`)
     expect(created.filter((path) => path === "/session")).toEqual([])
   })
+
+for (const [rule, limit] of [
+  ["Vector Local", "parallel-external-off-in-local"],
+  ["zero data retention", "parallel-external-off-in-zdr"],
+] as const)
+  for (const on of ["this computer", "the selected server"] as const)
+    test(`the launcher ${on === "this computer" ? "says" : "does not say"} ${rule} is on when it is on ${on}`, async ({
+      page,
+    }) => {
+      const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+      await besideBox(page)
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+      for (const [server, enabled] of [
+        [here, on === "this computer"],
+        [box, on !== "this computer"],
+      ] as const) {
+        const local = {
+          policy: { ...LocalPolicy.OFF, enabled: enabled && rule === "Vector Local" },
+          locked: [],
+          log: { directory: "/home/you/.local/share/vector/local", retain_days: 30 },
+          agent: false,
+          sources: LocalSources.SOURCES,
+        }
+        const answers: Record<string, object> = {
+          "/local": local,
+          "/experimental/capabilities": { zeroDataRetention: true },
+        }
+        await page.route(
+          (url) => url.origin === server && url.pathname in answers,
+          (route) => route.fulfill({ json: answers[new URL(route.request().url()).pathname], headers }),
+        )
+        await answerRetention(page, () => ({ enabled: enabled && rule !== "Vector Local" }), server)
+      }
+      await page.addInitScript((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
+      await page.goto(`/server/${base64Encode(here)}/session/${WARN_ID}`)
+      await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+      await page.keyboard.press("ControlOrMeta+Shift+W")
+      const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+      await expect(launcher).toBeVisible()
+      const limits = launcher.locator('[data-component^="parallel-external-off-in"]')
+      if (on === "this computer") return expect(limits).toHaveAttribute("data-component", limit)
+      // The launcher is up, so what the engines said as the page opened is in.
+      await expect(launcher.getByRole("radio", { name: /^Vector/ })).toContainText("Ready")
+      await expect(limits).toHaveCount(0)
+    })
+
+/** This computer has the scenario's models, and the selected server, the box, one of its own. `none`: nothing here. */
+async function otherModels(page: Page, none = false) {
+  await besideBox(page)
+  const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+  const provider = scenario().mock.provider as { all: { id: string; models: Record<string, object> }[] }
+  const own = provider.all[0]!
+  const only = { ...Object.values(own.models)[0], id: "vector/box-one", name: "Box One" }
+  const answers: Record<string, object> = {
+    [box]: {
+      all: [{ ...own, models: { [only.id]: only } }],
+      connected: [own.id],
+      default: { [own.id]: only.id },
+    },
+    ...(none ? { [here]: { ...provider, connected: [] } } : {}),
+  }
+  await page.route(
+    (url) => url.origin in answers && url.pathname === "/provider",
+    (route) =>
+      route.fulfill({
+        json: answers[new URL(route.request().url()).origin],
+        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      }),
+  )
+  await page.addInitScript((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
+  return here
+}
+
+for (const kind of ["agent", "run"] as const)
+  test(`the launcher's ${kind} takes a model of this computer, not of the selected server`, async ({ page }) => {
+    const here = await otherModels(page)
+    await page.goto(`/server/${base64Encode(here)}/session/${WARN_ID}`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await page.keyboard.press("ControlOrMeta+Shift+W")
+    const launcher = page.getByRole("dialog", { name: /New isolated agent|Coordinate agents/ })
+    if (kind === "run") await launcher.getByRole("radio", { name: "Coordinated run" }).click()
+    await launcher.getByRole("button", { name: /^Model: / }).click()
+    const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
+    const names = picker.locator('[data-slot="row"] [data-slot="name"]')
+    await expect.poll(() => names.count()).toBeGreaterThan(1)
+    expect((await names.allTextContents()).join()).not.toContain("Box One")
+    await page.keyboard.press("Escape")
+    await expect(picker).toHaveCount(0)
+    await launcher.getByRole("textbox").last().fill("Fix the tests")
+    await launcher.getByRole("button", { name: /^(Launch agent|Start coordinated run)$/ }).click()
+    const method = kind === "run" ? "run.create" : "workspace.create"
+    await expect.poll(async () => (await calls(page, method)).length).toBe(1)
+    expect(JSON.stringify(await calls(page, method))).not.toContain("box-one")
+  })
+
+test("with no model on this computer, the launcher says so although the selected server has one", async ({ page }) => {
+  const here = await otherModels(page, true)
+  await page.goto(`/server/${base64Encode(here)}/session/${WARN_ID}`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await expect(launcher.getByRole("radio", { name: /^Vector/ })).toContainText("No provider connected")
+  await launcher.getByRole("textbox").last().fill("Fix the tests")
+  await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeDisabled()
+  // Settings opens for the server of the session, which is this computer: there the provider is needed.
+  await launcher.getByRole("button", { name: "Open settings" }).click()
+  await expect(page.getByText(`On ${new URL(here).host}, the server of the session you came from.`)).toBeVisible()
+})

@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { usePlatform } from "@/context/platform"
+import { ServerConnection, useServer } from "@/context/server"
 import { DialogGithubPush } from "@/components/session-github-push"
 import { DialogGitlabPush } from "@/components/session-gitlab-push"
 import { Icon } from "@vectordevai/ui/icon"
@@ -38,9 +39,9 @@ import { SupabaseLogs, SupabaseSecurity } from "./supabase/supabase-observe"
 import { SupabaseStorage } from "./supabase/supabase-storage"
 import {
   deployRepairPrompt,
+  publishNote,
   publishPlan,
   publishRan,
-  uncommittedNote,
   type CloudSection,
   type DeployEvidence,
 } from "./cloud-handoff"
@@ -292,8 +293,13 @@ export function CloudConsole(props: {
   embedded?: boolean
 }) {
   const platform = usePlatform()
+  const server = useServer()
   const dialog = useDialog()
   const macDesktop = platform.platform === "desktop" && platform.os === "macos"
+  const elsewhere = () =>
+    ServerConnection.here(platform.platform, server.current)
+      ? undefined
+      : `This repository is on ${server.name}. Choose one on this computer.`
   const api = cloudApi()
   const publish = publishApi()
   const workspaceApi = cloudAgentWorkspaceApi()
@@ -636,6 +642,8 @@ export function CloudConsole(props: {
   // Publish decides it: a connected Vercel account, a linked project, and a
   // machine that can run the deploy.
   const hostingState = createMemo(() => {
+    const away = elsewhere()
+    if (away) return { ready: false, tone: "warning", label: "Cannot publish yet", detail: away, fix: false }
     const connection = providerConnection("vercel")
     const link = providerLink("vercel")
     const plan = publishPlan(
@@ -951,6 +959,8 @@ export function CloudConsole(props: {
                     class="cloud-repository-button"
                     data-provider="github"
                     type="button"
+                    disabled={!!elsewhere()}
+                    title={elsewhere()}
                     onClick={() => void dialog.show(() => <DialogGithubPush projectPath={props.projectPath} />)}
                   >
                     <Icon name="github" />
@@ -960,6 +970,8 @@ export function CloudConsole(props: {
                     class="cloud-repository-button"
                     data-provider="gitlab"
                     type="button"
+                    disabled={!!elsewhere()}
+                    title={elsewhere()}
                     onClick={() => void dialog.show(() => <DialogGitlabPush projectPath={props.projectPath} />)}
                   >
                     <Icon name="gitlab" />
@@ -1229,7 +1241,7 @@ export function CloudConsole(props: {
                       Production
                     </button>
                   </div>
-                  <Show when={publish && uncommittedNote(overview?.overview()?.git)}>
+                  <Show when={publish && publishNote({ error: overview?.error(), git: overview?.overview()?.git })}>
                     {(note) => (
                       <p class="cloud-notice" data-tone="warning" style={{ margin: "12px 0 0" }}>
                         {note()}

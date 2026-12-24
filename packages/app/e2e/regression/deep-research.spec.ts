@@ -518,6 +518,8 @@ test.describe("the new design", () => {
     await expect(planCard).toContainText("Focused: one agent, plus up to 2 researchers")
     await expect(planCard.getByRole("status")).toContainText("About 15 pages and 8 searches")
     await expect(planCard).toContainText("Preview")
+    // No press counts in an ask's first moment. The changes below move nothing that would start it again.
+    await expect(page.locator("[data-vxs-ask][data-armed]")).toHaveCount(1)
 
     await planCard.getByLabel("Sub-question 2", { exact: true }).fill("How large were the savings in Nordic homes?")
     const prefer = planCard.getByLabel("Add a site to sites to prefer")

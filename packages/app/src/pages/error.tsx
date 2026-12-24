@@ -17,6 +17,8 @@ import { errorDescriptionKey } from "./error-description"
 import { DialogReportBug } from "@/components/dialog-report-bug"
 import { updaterFailure } from "@/components/updater-action"
 import { openSupportReport } from "@/features/help/support-report"
+import { lastEngines } from "@/features/zdr/on-screen"
+import { holdAll } from "@/features/zdr/zdr-hold"
 import { applySignatureAttribute } from "@/signature/flag"
 import { StartupCrash } from "@/signature/screens/startup/crash"
 import { crashDetails, safely, startupSignature, updateButton } from "@/signature/screens/startup/startup-model"
@@ -357,6 +359,7 @@ export const ErrorPage: Component<ErrorPageProps> = (props) => {
               document.querySelector<HTMLElement>('[data-component="vxs-startup-issue"]')?.focus()
             }}
             initialMessage={reportDraft()}
+            hold={() => holdAll(lastEngines)}
           />
         </Portal>
       </>
@@ -451,7 +454,12 @@ export const ErrorPage: Component<ErrorPageProps> = (props) => {
           </Show>
         </div>
       </div>
-      <DialogReportBug open={reportOpen()} onClose={() => setReportOpen(false)} initialMessage={reportDraft()} />
+      <DialogReportBug
+        open={reportOpen()}
+        onClose={() => setReportOpen(false)}
+        initialMessage={reportDraft()}
+        hold={() => holdAll(lastEngines)}
+      />
     </div>
   )
 }

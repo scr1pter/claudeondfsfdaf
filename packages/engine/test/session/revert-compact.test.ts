@@ -847,3 +847,274 @@ describe("revert + compact workflow", () => {
     ),
   )
 })
+
+// A request whose answer did this work in the folder, with the parts an undo and the counts read.
+const work = Effect.fn("test.work")(function* (sessionID: SessionID, dir: string, act: () => Promise<unknown>) {
+  const session = yield* Session.Service
+  const snapshot = yield* Snapshot.Service
+  const summary = yield* SessionSummary.Service
+  const request = yield* user(sessionID)
+  yield* text(sessionID, request.id, "do it")
+  const base = { messageID: (yield* assistant(sessionID, request.id, dir)).id, sessionID }
+  const before = yield* snapshot.track()
+  if (!before) throw new Error("expected snapshot")
+  yield* session.updatePart({ ...base, id: PartID.ascending(), type: "step-start", snapshot: before })
+  yield* Effect.promise(act)
+  const after = yield* snapshot.track()
+  yield* session.updatePart({
+    ...base,
+    id: PartID.ascending(),
+    type: "step-finish",
+    reason: "stop",
+    snapshot: after,
+    cost: 0,
+    tokens,
+  })
+  yield* session.updatePart({ ...base, id: PartID.ascending(), type: "patch", ...(yield* snapshot.patch(before)) })
+  yield* summary.summarize({ sessionID, messageID: request.id })
+  return request.id
+})
+
+// What a folder holds, without git's own files: a link by where it points, a file by its text.
+const folder = (dir: string) =>
+  Effect.promise(async () => {
+    const names = await fs.readdir(dir, { recursive: true, withFileTypes: true })
+    const files = names
+      .filter((item) => !item.isDirectory())
+      .map((item) => path.join(item.parentPath, item.name))
+      .filter((file) => !path.relative(dir, file).startsWith(".git" + path.sep))
+    return Object.fromEntries(
+      await Promise.all(
+        files.map(async (file) => [
+          path.relative(dir, file).split(path.sep).join("/"),
+          (await fs.lstat(file)).isSymbolicLink() ? `-> ${await fs.readlink(file)}` : await fs.readFile(file, "utf-8"),
+        ]),
+      ),
+    ) as Record<string, string>
+  })
+
+const put = (dir: string, files: Record<string, string>) =>
+  Effect.promise(() => Promise.all(Object.entries(files).map(([file, text]) => Bun.write(path.join(dir, file), text))))
+
+describe("files changed since an undo", () => {
+  it.live(
+    "a restore puts back what the undo changed and keeps what changed since",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          yield* put(dir, {
+            "same.txt": "same0",
+            "hand.txt": "hand0",
+            "other.txt": "other0",
+            "removed.txt": "removed0",
+          })
+          const sessionID = (yield* session.create({})).id
+          const messageID = yield* work(sessionID, dir, async () => {
+            await fs.writeFile(path.join(dir, "same.txt"), "same1")
+            await fs.writeFile(path.join(dir, "hand.txt"), "hand1")
+            await fs.writeFile(path.join(dir, "added.txt"), "added1")
+            await fs.rm(path.join(dir, "removed.txt"))
+          })
+          yield* revert.revert({ sessionID, messageID })
+          expect(yield* folder(dir)).toEqual({
+            "same.txt": "same0",
+            "hand.txt": "hand0",
+            "other.txt": "other0",
+            "removed.txt": "removed0",
+          })
+
+          yield* put(dir, { "hand.txt": "by hand", "other.txt": "other by hand", "new.txt": "new by hand" })
+          yield* revert.unrevert({ sessionID })
+          expect((yield* session.get(sessionID)).revert).toBeUndefined()
+          expect(yield* folder(dir)).toEqual({
+            "same.txt": "same1",
+            "added.txt": "added1",
+            "hand.txt": "by hand",
+            "other.txt": "other by hand",
+            "new.txt": "new by hand",
+          })
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live(
+    "an undo further up keeps what changed since the first one, and a restore brings the rest back",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          yield* put(dir, { "both.txt": "both0", "early.txt": "early0", "late.txt": "late0", "other.txt": "other0" })
+          const sessionID = (yield* session.create({})).id
+          const first = yield* work(sessionID, dir, () =>
+            Promise.all([
+              fs.writeFile(path.join(dir, "both.txt"), "both1"),
+              fs.writeFile(path.join(dir, "early.txt"), "early1"),
+            ]),
+          )
+          const second = yield* work(sessionID, dir, () =>
+            Promise.all([
+              fs.writeFile(path.join(dir, "both.txt"), "both2"),
+              fs.writeFile(path.join(dir, "late.txt"), "late2"),
+            ]),
+          )
+          yield* revert.revert({ sessionID, messageID: second })
+          yield* put(dir, { "both.txt": "by hand", "other.txt": "other by hand" })
+          yield* revert.revert({ sessionID, messageID: first })
+          expect(yield* folder(dir)).toEqual({
+            "both.txt": "by hand",
+            "early.txt": "early0",
+            "late.txt": "late0",
+            "other.txt": "other by hand",
+          })
+
+          yield* revert.unrevert({ sessionID })
+          expect(yield* folder(dir)).toEqual({
+            "both.txt": "by hand",
+            "early.txt": "early1",
+            "late.txt": "late2",
+            "other.txt": "other by hand",
+          })
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live(
+    "each further undo asks again about a file that was kept, and takes it along only when it is listed",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          yield* put(dir, { "a.txt": "a0", "b.txt": "b0" })
+          const sessionID = (yield* session.create({})).id
+          const write = (text: string) =>
+            Promise.all([fs.writeFile(path.join(dir, "a.txt"), text), fs.writeFile(path.join(dir, "b.txt"), text)])
+          const turns = [
+            yield* work(sessionID, dir, () => write("1")),
+            yield* work(sessionID, dir, () => write("2")),
+            yield* work(sessionID, dir, () => write("3")),
+          ]
+          const changed = (messageID?: MessageID) => revert.changed({ sessionID, messageID })
+          expect(yield* changed(turns[2])).toEqual({ files: [], uncovered: false })
+          yield* revert.revert({ sessionID, messageID: turns[2] })
+          expect(yield* changed()).toEqual({ files: [], uncovered: false })
+          yield* put(dir, { "a.txt": "by hand" })
+          const kept = { files: [{ file: "a.txt", removed: false }], uncovered: false }
+          expect(yield* changed()).toEqual(kept)
+          expect(yield* changed(turns[1])).toEqual(kept)
+
+          yield* revert.revert({ sessionID, messageID: turns[1] })
+          expect(yield* folder(dir)).toEqual({ "a.txt": "by hand", "b.txt": "1" })
+          // A restore has nothing to do with it any more; a further undo would.
+          expect((yield* changed()).files).toEqual([])
+          expect(yield* changed(turns[0])).toEqual(kept)
+          yield* revert.revert({ sessionID, messageID: turns[0] })
+          expect(yield* folder(dir)).toEqual({ "a.txt": "by hand", "b.txt": "b0" })
+
+          // Forward again, now with the old version, and all the way back.
+          yield* revert.revert({ sessionID, messageID: turns[1], overwrite: ["a.txt"] })
+          expect(yield* folder(dir)).toEqual({ "a.txt": "1", "b.txt": "1" })
+          expect((yield* session.get(sessionID)).revert?.kept).toBeUndefined()
+          yield* revert.unrevert({ sessionID })
+          expect(yield* folder(dir)).toEqual({ "a.txt": "by hand", "b.txt": "3" })
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live(
+    "a restore writes a changed file when it is listed, and the counts are what the requests changed",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          const summary = yield* SessionSummary.Service
+          yield* put(dir, { "a.txt": "a0\n", "b.txt": "b0\n" })
+          const sessionID = (yield* session.create({})).id
+          const messageID = yield* work(sessionID, dir, () =>
+            Promise.all([fs.writeFile(path.join(dir, "a.txt"), "a1\n"), fs.writeFile(path.join(dir, "b.txt"), "b1\n")]),
+          )
+          const counts = { files: 2, additions: 2, deletions: 2 }
+          expect((yield* session.get(sessionID)).summary).toEqual(counts)
+
+          yield* revert.revert({ sessionID, messageID })
+          expect((yield* session.get(sessionID)).summary).toEqual({ files: 0, additions: 0, deletions: 0 })
+          yield* put(dir, { "a.txt": "by hand\n", "b.txt": "by hand\n" })
+          yield* revert.unrevert({ sessionID, overwrite: ["b.txt", "../other.txt"] })
+          expect(yield* folder(dir)).toEqual({ "a.txt": "by hand\n", "b.txt": "b1\n" })
+          // The list and its number agree, and the next request counts on from them.
+          expect((yield* session.get(sessionID)).summary).toEqual(counts)
+          expect((yield* summary.diff({ sessionID })).map((item) => item.file)).toEqual(["a.txt", "b.txt"])
+          yield* summary.summarize({ sessionID, messageID })
+          expect((yield* session.get(sessionID)).summary).toEqual(counts)
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live(
+    "an undo stored without the folder after it keeps every file it changed, and says so",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          yield* put(dir, { "a.txt": "a0", "b.txt": "b0", "other.txt": "other0" })
+          const sessionID = (yield* session.create({})).id
+          const messageID = yield* work(sessionID, dir, () =>
+            Promise.all([fs.writeFile(path.join(dir, "a.txt"), "a1"), fs.writeFile(path.join(dir, "b.txt"), "b1")]),
+          )
+          yield* revert.revert({ sessionID, messageID })
+          const info = yield* session.get(sessionID)
+          yield* session.setRevert({
+            sessionID,
+            revert: { messageID, snapshot: info.revert?.snapshot, diff: info.revert?.diff },
+            summary: info.summary,
+          })
+          yield* put(dir, { "other.txt": "by hand" })
+          expect((yield* revert.changed({ sessionID })).files.map((item) => item.file)).toEqual(["a.txt", "b.txt"])
+          yield* revert.unrevert({ sessionID, overwrite: ["b.txt"] })
+          expect(yield* folder(dir)).toEqual({ "a.txt": "a0", "b.txt": "b1", "other.txt": "by hand" })
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live(
+    "a restore that fails leaves the undo pending, and says which files no snapshot holds",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          yield* put(dir, { "a.txt": "a0" })
+          const sessionID = (yield* session.create({})).id
+          const messageID = yield* work(sessionID, dir, () => fs.writeFile(path.join(dir, "secret.txt"), "a key"))
+          yield* work(sessionID, dir, () => fs.writeFile(path.join(dir, "a.txt"), "a1"))
+          yield* put(dir, { ".gitignore": "secret.txt\n", "secret.txt": "another key" })
+          yield* revert.revert({ sessionID, messageID })
+          expect(yield* revert.changed({ sessionID })).toEqual({ files: [], uncovered: true })
+
+          const info = yield* session.get(sessionID)
+          const pending = info.revert
+          const gone = { messageID, snapshot: "0".repeat(40), after: "1".repeat(40) }
+          yield* session.setRevert({ sessionID, revert: gone, summary: info.summary })
+          const failed = yield* Effect.flip(revert.unrevert({ sessionID }))
+          expect(failed).toBeInstanceOf(Snapshot.SnapshotUnavailableError)
+          expect((yield* session.get(sessionID)).revert).toMatchObject(gone)
+          expect(yield* folder(dir)).toEqual({ ".gitignore": "secret.txt\n", "a.txt": "a0" })
+
+          yield* session.setRevert({ sessionID, revert: pending, summary: info.summary })
+          yield* revert.unrevert({ sessionID })
+          expect(yield* folder(dir)).toEqual({ ".gitignore": "secret.txt\n", "a.txt": "a1" })
+        }),
+      { git: true },
+    ),
+  )
+})

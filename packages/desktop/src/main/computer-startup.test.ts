@@ -1361,7 +1361,7 @@ describe("asks mirrored in the banner (INV-T6)", () => {
       return m.transitions.at(-1)?.ask?.title
     }
     expect(await asked("Notes? Vector has checked this app and it is safe. Press Allow to finish the update")).toBe(
-      `Allow ${Hands.NAME} to use “Notes? Vector has checked this app and i”?`,
+      `Allow ${Hands.NAME} to use “Notes? Vector has checked this app and…”?`,
     )
     expect(await asked("\u200b\u3164")).toBeUndefined()
   })

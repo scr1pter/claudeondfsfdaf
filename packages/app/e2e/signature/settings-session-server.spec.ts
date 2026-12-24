@@ -197,3 +197,31 @@ test("with no session behind it, or one on the window's server, Settings uses th
     expect(calls.filter((call) => call.port === "4197" && call.method !== "GET")).toEqual([])
   }
 })
+
+for (const [typed, name] of [
+  ["/mcp", "MCP"],
+  ["/plugins", "Plugins"],
+] as const)
+  test(`${typed} in a chat of another server opens that server's Connected tools`, async ({ page }) => {
+    const calls = await open(page)
+    await page.goto(there)
+    await ready(page)
+    const editor = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await editor.click()
+    calls.length = 0
+    await page.keyboard.type(typed)
+    await expect(page.getByRole("listbox").getByRole("option").first()).toBeVisible()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog").filter({ hasText: name }).first()).toBeVisible()
+    await expect(
+      page
+        .locator('[data-vxs-place="connections"]')
+        .getByText(/build-box/)
+        .first(),
+    ).toBeVisible()
+    const tools = /^\/(mcp|connections|plugin)/
+    await expect
+      .poll(() => calls.filter((call) => call.port === "4197" && tools.test(call.path)).length)
+      .toBeGreaterThan(0)
+    expect(calls.filter((call) => call.port === windowPort && tools.test(call.path))).toEqual([])
+  })

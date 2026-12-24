@@ -286,6 +286,13 @@ const scenarios: Scenario[] = [
     ),
   http.protected.get("/global/config", "global.config.get").global().json(),
   http.protected
+    .get("/global/zdr", "global.zdr")
+    .global()
+    .json(200, (body) => {
+      object(body)
+      check(body.enabled === false, "zero data retention should be off")
+    }),
+  http.protected
     .patch("/global/config", "global.config.update")
     .global()
     .seeded(() =>
@@ -3114,6 +3121,18 @@ const scenarios: Scenario[] = [
       },
       "status",
     ),
+  http.protected
+    .get("/session/{sessionID}/revert/changed", "session.revertChanged")
+    .seeded((ctx) => ctx.session({ title: "Changed since revert session" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/revert/changed", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      array(body.files)
+      check(body.files.length === 0 && body.uncovered === false, "a session without a pending undo lists nothing")
+    }),
   http.protected
     .post("/session/{sessionID}/unrevert", "session.unrevert")
     .mutating()

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { checkCommitMessage, commitTarget, commitWarning, type PostingCheck } from "./commit-check"
+import { checkCommitMessage, commitTarget, commitWarning, leftOutText, SHOWN, type PostingCheck } from "./commit-check"
 
 test("the commit button names the branch that is checked out, and none when there is none", () => {
   expect(["main", "feature/retry", undefined, ""].map((branch) => `Commit${commitTarget(branch)}`)).toEqual([
@@ -42,4 +42,10 @@ describe("checkCommitMessage", () => {
     expect([failed, refused]).toEqual([{ status: "unchecked" }, { status: "unchecked" }])
     expect(commitWarning({ status: "unchecked" })).toMatchObject({ button: "Commit anyway", sentences: [] })
   })
+})
+
+test("names what Git left out of a commit, and counts the rest", () => {
+  expect(leftOutText(["d/x", "d"])).toContain("Git left out d/x, d. ")
+  const many = Array.from({ length: SHOWN + 2 }, (_, index) => `f${index}`)
+  expect(leftOutText(many)).toContain(`f${SHOWN - 1} and 2 more. `)
 })

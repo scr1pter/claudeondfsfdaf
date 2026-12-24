@@ -981,6 +981,32 @@ for (const now of ["on", "unread"] as const)
     expect(sent).toEqual([])
   })
 
+test("a start that answers late leaves the box opened since, and its words", async ({ page }) => {
+  await open(page, { runs: [] })
+  const dialog = page.getByRole("dialog")
+  const job = async (words: string) => {
+    await page.locator('[data-chip="host"]').click()
+    await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+    await dialog.getByRole("textbox").first().fill(words)
+  }
+  await job("Run the packaging dry run")
+  await cloud(page, (cloud) => void (cloud.waits = ["start"]), undefined)
+  await dialog.getByRole("button", { name: "Start", exact: true }).click()
+  await expect.poll(() => calls(page, "start")).toHaveLength(1)
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await job("Write the docs")
+  const reads = (await calls(page, "status")).length
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect(bar(page)).toContainText("Run the packaging dry run · Working")
+  // The status is read again last of all, right before the box goes.
+  await expect.poll(async () => (await calls(page, "status")).length).toBeGreaterThan(reads)
+  await dialog.getByRole("button", { name: "Start", exact: true }).click()
+  await expect
+    .poll(async () => (await calls(page, "start")).map((call) => call.prompt))
+    .toEqual(["Run the packaging dry run", "Write the docs"])
+})
+
 test("a second window on the chat comes up with the pane, and hiding it there leaves the first alone", async ({
   page,
   context,
@@ -1176,10 +1202,13 @@ test("under zero data retention the computer can be watched, stopped and emptied
   await expect.poll(() => calls(page, "stop")).toHaveLength(1)
 })
 
-test("with the web allowed under zero data retention, control works", async ({ page }) => {
+test("with the web let in under zero data retention, the computer can only be watched too", async ({ page }) => {
   await open(page, {}, { retention: () => ({ enabled: true, web: true }) })
   await button(page, "Take over").click()
-  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+  await watch(page)
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
 })
 
 test("zero data retention switched on in control leaves the screen to watch, and Give back", async ({ page }) => {

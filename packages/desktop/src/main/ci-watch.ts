@@ -1,6 +1,6 @@
-import { execFile } from "node:child_process"
-import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { GitGuard } from "@vectordevai/core/git-guard"
 
+import { execGit } from "./git"
 import { githubFetch, githubJson, parseGithubRemote, readTail, type GithubAccess } from "./github-api"
 import { resolveGithubAccess } from "./github-access"
 import { redactText } from "./security-redaction"
@@ -11,7 +11,13 @@ import { redactText } from "./security-redaction"
 // call goes through GitHub's API with the user's GitHub sign-in in Vector, the
 // same access the Pull Requests panel uses, so nothing has to be installed.
 
-export type CiUnavailableReason = "signed-out" | "not-a-repo" | "no-remote" | "no-branch" | "github-failed"
+export type CiUnavailableReason =
+  | "signed-out"
+  | "not-a-repo"
+  | "no-remote"
+  | "no-branch"
+  | "git-refused"
+  | "github-failed"
 
 // Every failure path in this module resolves to one of these instead of
 // throwing. What the user needs when CI is unreadable is the one step that
@@ -80,7 +86,7 @@ export async function ciStatus(projectPath: string): Promise<{ ok: true; repo: C
 async function ciContext(
   projectPath: string,
 ): Promise<{ ok: true; repo: CiRepo; access: GithubAccess } | CiUnavailable> {
-  const access = await resolveGithubAccess()
+  const access = await resolveGithubAccess(projectPath)
   if (!access) {
     return {
       ok: false,
@@ -300,7 +306,17 @@ export function buildRepairPrompt(failure: CiFailure) {
 }
 
 export async function detectCiRepo(projectPath: string): Promise<{ ok: true; repo: CiRepo } | CiUnavailable> {
-  const inside = await run("git", ["rev-parse", "--is-inside-work-tree"], { cwd: projectPath })
+  return readCiRepo(projectPath).catch((error: unknown): CiUnavailable => {
+    // The message says what to do where Vector may not start git.
+    if (error instanceof GitGuard.Refused)
+      return { ok: false, reason: "git-refused", detail: error.message, command: "" }
+    throw error
+  })
+}
+
+async function readCiRepo(projectPath: string): Promise<{ ok: true; repo: CiRepo } | CiUnavailable> {
+  const git = (args: string[]) => execGit(args, { cwd: projectPath, timeoutMs: 15_000 })
+  const inside = await git(["rev-parse", "--is-inside-work-tree"])
   if (inside.failed || !/true/.test(inside.stdout)) {
     return {
       ok: false,
@@ -309,7 +325,7 @@ export async function detectCiRepo(projectPath: string): Promise<{ ok: true; rep
       command: "git init",
     }
   }
-  const origin = await run("git", ["remote", "get-url", "origin"], { cwd: projectPath })
+  const origin = await git(["remote", "get-url", "origin"])
   const remote = origin.stdout.trim()
   if (origin.failed || !remote) {
     return {
@@ -328,7 +344,7 @@ export async function detectCiRepo(projectPath: string): Promise<{ ok: true; rep
       command: "git remote set-url origin https://github.com/<owner>/<repo>.git",
     }
   }
-  const head = await run("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: projectPath })
+  const head = await git(["rev-parse", "--abbrev-ref", "HEAD"])
   const branch = head.stdout.trim()
   if (head.failed || !branch || branch === "HEAD") {
     return {
@@ -339,25 +355,6 @@ export async function detectCiRepo(projectPath: string): Promise<{ ok: true; rep
     }
   }
   return { ok: true, repo: { owner: slug.owner, name: slug.name, branch, remote } }
-}
-
-type RunResult = { stdout: string; stderr: string; failed: boolean }
-
-function run(command: string, args: string[], opts: { cwd?: string; timeoutMs?: number } = {}) {
-  return new Promise<RunResult>((resolve) => {
-    execFile(
-      command,
-      args,
-      {
-        cwd: opts.cwd,
-        env: untrustedChildEnvironment(),
-        timeout: opts.timeoutMs ?? 15_000,
-        maxBuffer: 8 * 1024 * 1024,
-      },
-      (error, stdout, stderr) =>
-        resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), failed: Boolean(error) }),
-    )
-  })
 }
 
 // GitHub's REST shape of a workflow run and a job.

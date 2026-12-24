@@ -25,7 +25,7 @@ type TestModel = {
   }
   limit: { context: number; output: number }
   variants: Record<string, unknown>
-  codium?: { manualOnly?: boolean; locked?: { plan: string; name: string }; auto?: unknown }
+  codium?: { role?: string; manualOnly?: boolean; locked?: { plan: string; name: string }; auto?: unknown }
 }
 
 const model = (id: string, input: Partial<TestModel> = {}): TestModel => ({
@@ -281,6 +281,119 @@ describe("task intelligence", () => {
     })
     // A manual-only model the person chose stays chosen for work that is not complex.
     expect(routeModelForTask({ difficulty: "simple", current: long, available: [long, sonnet] }).model).toBe(long)
+  })
+
+  test("complex work on Codium goes to the strongest model the plan names, whatever its name says", () => {
+    const entry = (id: string, codium: TestModel["codium"] = {}) =>
+      model(id, { provider: { id: "vector-plan" }, codium })
+    const deepseek = entry("deepseek/deepseek-v4.1-flash-1017", { role: "default" })
+    const haiku = entry("anthropic/claude-haiku-5.5")
+    const luna = entry("openai/gpt-6-luna", { role: "floor" })
+    const argon = entry("google/gemini-4-argon", { role: "ceiling" })
+    const pro = [deepseek, haiku, luna, argon]
+    for (const current of [deepseek, haiku, luna])
+      expect(routeModelForTask({ difficulty: "complex", current, available: pro })).toEqual({
+        model: argon,
+        routed: true,
+      })
+    // "gemini" is not a "mini": the strongest model stays chosen.
+    expect(routeModelForTask({ difficulty: "complex", current: argon, available: pro })).toEqual({
+      model: argon,
+      routed: false,
+    })
+    // On Plus the default is also the strongest and Gemini is chosen by name only: complex work stays where it is.
+    expect(
+      routeModelForTask({
+        difficulty: "complex",
+        current: deepseek,
+        available: [deepseek, haiku, luna, entry("google/gemini-4-argon", { manualOnly: true })],
+      }),
+    ).toEqual({ model: deepseek, routed: false })
+  })
+
+  test("on every Codium plan complex work goes to that plan's strongest model, never to its Opus", () => {
+    // The list as each plan gets it (codium-catalog.ts): id, window in thousands of tokens, the plan's rank it starts at.
+    const tiers: [id: string, context: number, rank: number, manualOnly?: true][] = [
+      ["deepseek/deepseek-v4.1-flash-1017", 262, 1],
+      ["anthropic/claude-haiku-5.5", 64, 1],
+      ["openai/gpt-6-luna", 256, 1],
+      ["openai/gpt-6.1-terra", 128, 1],
+      ["x-ai/grok-4.7", 104, 1],
+      ["google/gemini-4-argon", 128, 1],
+      ["google/gemini-4-argon:long", 256, 2, true],
+      ["deepseek/deepseek-v4.1-flash-1017:long", 512, 3, true],
+      ["anthropic/claude-sonnet-5.5", 200, 3],
+      ["openai/gpt-6.1-sol", 128, 3],
+      ["openai/gpt-6.1-sol:deep", 128, 3],
+      ["google/gemini-4-argon:fast", 128, 3, true],
+      ["anthropic/claude-opus-5.5", 200, 3],
+      ["openai/gpt-6-astra", 128, 3, true],
+      ["anthropic/claude-fable-5.1", 200, 3, true],
+      ["openai/gpt-6.1-sol:deepest", 256, 4],
+    ]
+    const names = ["Plus", "Pro", "Max", "Ultra"]
+    const ceilings = [
+      "deepseek/deepseek-v4.1-flash-1017",
+      "google/gemini-4-argon",
+      "openai/gpt-6.1-sol:deep",
+      "openai/gpt-6.1-sol:deepest",
+    ]
+    ceilings.forEach((ceiling, index) => {
+      const plan = index + 1
+      const listed = tiers.map(([id, context, rank, manualOnly]) =>
+        model(id, {
+          provider: { id: "vector-plan" },
+          limit: { context: context * 1000, output: 16_384 },
+          codium: {
+            role:
+              id === ceiling
+                ? "ceiling"
+                : id === "openai/gpt-6-luna"
+                  ? "floor"
+                  : id === "deepseek/deepseek-v4.1-flash-1017"
+                    ? "default"
+                    : undefined,
+            // Gemini's one request is more than a Plus day, so Plus lists it as chosen by name only.
+            ...(manualOnly || (plan === 1 && id === "google/gemini-4-argon") ? { manualOnly: true } : {}),
+            ...(rank > plan
+              ? { locked: { plan: `vector-${[10, 50, 100, 200][rank - 1]}`, name: names[rank - 1]! } }
+              : {}),
+          },
+        }),
+      )
+      const route = (id: string) => {
+        const result = routeModelForTask({
+          difficulty: "complex",
+          current: listed.find((item) => item.id === id)!,
+          available: listed,
+        })
+        return { plan: names[index], id, to: result.model.id, routed: result.routed }
+      }
+      for (const id of ["openai/gpt-6-luna", "anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash-1017"])
+        if (index > 0) expect(route(id)).toEqual({ plan: names[index], id, to: ceiling, routed: true })
+      expect(route(ceiling)).toEqual({ plan: names[index], id: ceiling, to: ceiling, routed: false })
+      // Someone who chose Opus keeps it: the strongest model is not enough of a step up to move them.
+      const opus = "anthropic/claude-opus-5.5"
+      if (index > 1) expect(route(opus)).toEqual({ plan: names[index], id: opus, to: opus, routed: false })
+    })
+  })
+
+  test("other providers keep the plain name rule, where a Gemini counts as light", () => {
+    const vision = { reasoning: true, toolcall: true, input: { image: true } }
+    const opus = model("claude-opus-4.5", { capabilities: vision, limit: { context: 200_000, output: 32_000 } })
+    const preview = model("gemini-3.5-pro-preview", {
+      capabilities: vision,
+      limit: { context: 1_048_576, output: 65_536 },
+    })
+    const text = model("plain-text")
+    expect(routeModelForTask({ difficulty: "complex", current: text, available: [text, preview, opus] }).model).toBe(
+      opus,
+    )
+    expect(routeModelForImages({ current: text, available: [text, preview, opus] }).model).toBe(opus)
+    expect(routeModelForTask({ difficulty: "complex", current: preview, available: [preview, opus] })).toEqual({
+      model: opus,
+      routed: true,
+    })
   })
 
   test("an image on Codium never lands on Auto, a locked model or a manual-only lane", () => {

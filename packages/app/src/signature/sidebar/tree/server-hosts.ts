@@ -18,6 +18,7 @@ import { useGlobal, type ServerCtx } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
+import { shownPatterns } from "@/pages/session/composer/terminal-permission-scope"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
@@ -44,6 +45,8 @@ export function useServerHosts(input: {
   open: (key: string) => boolean
   /** Whether a repository's rows are listed, by its group's key. */
   expanded: (key: string) => boolean
+  /** The sessions pinned on a server. The list of its repositories may not have them, so they are read one by one. */
+  pinned: (key: ServerConnection.Key) => string[]
   sort: () => ViewOptions["sort"]
 }) {
   const global = useGlobal()
@@ -241,6 +244,14 @@ export function useServerHosts(input: {
             asked.add(directory)
             void load(directory)
           })
+      if (healthy)
+        input
+          .pinned(key)
+          .filter((id) => !asked.has(id))
+          .forEach((id) => {
+            asked.add(id)
+            void session.resolve(id, { force: true }).catch(() => undefined)
+          })
       return count
     })
 
@@ -261,58 +272,64 @@ export function useServerHosts(input: {
   )
   const followed = createMemo(() => new Map(following().flat()))
 
+  /** A server's sessions as rows, and which of them its repositories list. `held`: the others that its list has. */
+  const rows = (key: ServerConnection.Key, ctx: ServerCtx) => {
+    const data = ctx.sync.session.data
+    const marks = notification.ensureServerState(key).session
+    const archivedAbove = (session: Session, held: Held, below: readonly string[] = []): boolean => {
+      if (!session.parentID || below.includes(session.id)) return false
+      const parent = held.get(session.parentID) ?? data.info[session.parentID]
+      return !!parent && (!!parent.time.archived || archivedAbove(parent, held, [...below, session.id]))
+    }
+    // An archived one only while it works or waits: there is no Unarchive here, so "Show archived" adds none.
+    const shown = (session: Session) =>
+      !session.time.archived ||
+      data.session_working(session.id) ||
+      !!data.permission[session.id]?.length ||
+      !!data.question[session.id]?.length
+    const row = (session: Session, held: Held): TreeSession => {
+      const ask = data.permission[session.id]?.[0]
+      const command = ask?.permission === "bash" && ask.patterns ? shownPatterns(ask)[0] : undefined
+      const unseen = marks.unseen(session.id)
+      const failure = unseen.find((item) => item.type === "error")
+      const message = failure?.type === "error" ? failure.error?.data : undefined
+      return {
+        id: onServer(key, session.id),
+        title: session.title,
+        parentID: session.parentID ? onServer(key, session.parentID) : undefined,
+        archived: !!session.time.archived,
+        archivedAbove: archivedAbove(session, held),
+        created: session.time.created,
+        updated: session.time.updated ?? session.time.created,
+        additions: session.summary?.additions,
+        deletions: session.summary?.deletions,
+        files: session.summary?.files,
+        working: data.session_working(session.id),
+        asks: command
+          ? language.t("vxs.tree.row.wants", { command })
+          : ask
+            ? language.t("vxs.tree.row.permission")
+            : data.question[session.id]?.length
+              ? language.t("vxs.tree.row.question")
+              : undefined,
+        failed: failure
+          ? message && "message" in message && typeof message.message === "string"
+            ? message.message
+            : language.t("vxs.tree.row.failed")
+          : undefined,
+        unread: unseen.some((item) => item.type !== "error"),
+        href: sessionHref(key, session.id),
+      }
+    }
+    return { shown, row }
+  }
+
   const hosts = createMemo(() =>
     keys().flatMap((key): TreeHost[] => {
       const conn = connection(key)
       if (!conn) return []
       const ctx = global.ensureServerCtx(conn)
-      const data = ctx.sync.session.data
-      const marks = notification.ensureServerState(key).session
-      const archivedAbove = (session: Session, held: Held, below: readonly string[] = []): boolean => {
-        if (!session.parentID || below.includes(session.id)) return false
-        const parent = held.get(session.parentID) ?? data.info[session.parentID]
-        return !!parent && (!!parent.time.archived || archivedAbove(parent, held, [...below, session.id]))
-      }
-      // An archived one only while it works or waits: there is no Unarchive here, so "Show archived" adds none.
-      const shown = (session: Session) =>
-        !session.time.archived ||
-        data.session_working(session.id) ||
-        !!data.permission[session.id]?.length ||
-        !!data.question[session.id]?.length
-      const row = (session: Session, held: Held): TreeSession => {
-        const ask = data.permission[session.id]?.[0]
-        const command = ask?.permission === "bash" ? ask.patterns?.[0] : undefined
-        const unseen = marks.unseen(session.id)
-        const failure = unseen.find((item) => item.type === "error")
-        const message = failure?.type === "error" ? failure.error?.data : undefined
-        return {
-          id: onServer(key, session.id),
-          title: session.title,
-          parentID: session.parentID ? onServer(key, session.parentID) : undefined,
-          archived: !!session.time.archived,
-          archivedAbove: archivedAbove(session, held),
-          created: session.time.created,
-          updated: session.time.updated ?? session.time.created,
-          additions: session.summary?.additions,
-          deletions: session.summary?.deletions,
-          files: session.summary?.files,
-          working: data.session_working(session.id),
-          asks: command
-            ? language.t("vxs.tree.row.wants", { command })
-            : ask
-              ? language.t("vxs.tree.row.permission")
-              : data.question[session.id]?.length
-                ? language.t("vxs.tree.row.question")
-                : undefined,
-          failed: failure
-            ? message && "message" in message && typeof message.message === "string"
-              ? message.message
-              : language.t("vxs.tree.row.failed")
-            : undefined,
-          unread: unseen.some((item) => item.type !== "error"),
-          href: sessionHref(key, session.id),
-        }
-      }
+      const { shown, row } = rows(key, ctx)
       const groups = ctx.projects.list().map((project): TreeGroup => {
         const ids = projectFolders(project).map((directory) => onServer(key, pathKey(directory)))
         const held = ids.flatMap((id) => lists[id] ?? [])
@@ -350,6 +367,14 @@ export function useServerHosts(input: {
 
   return {
     hosts,
+    keys,
+    /** A session of one of these servers, once it is known here. */
+    session: (key: ServerConnection.Key, id: string) => {
+      const conn = connection(key)
+      const ctx = conn && global.ensureServerCtx(conn)
+      const session = ctx?.sync.session.get(id)
+      return ctx && session ? { row: rows(key, ctx).row(session, new Map()), host: serverName(conn) } : undefined
+    },
     /** Reads the marks of every session this server shows here. */
     markRead: (host: string) =>
       keys()

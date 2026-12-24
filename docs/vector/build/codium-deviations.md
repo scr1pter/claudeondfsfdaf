@@ -61,6 +61,7 @@ Intent-preserving corrections to the contract text, recorded with the A17 source
 - **ADMIT purges before checking.** As §4.7 says, ADMIT purges expired members of the concurrency sets it reads before any check (also on refusals) and counts live members with `ZCOUNT`.
 - **A03 model hold retired.** `modelPlanCredential` holds nothing; model requests are held only by ADMIT/SETTLE against the committed floor. The model settle script and its 30-second bridge outside the floor are removed. M2's "model requests and pool charges share one held set" is tested in both directions: on real Lua (ADMIT, SETTLE and `placeHold`), and through `holdPool` in memory and on Valkey against a reservation recorded as ADMIT records it. ADMIT and SETTLE are not emulated in memory.
 - **Unknown outcomes are charged.** A completed answer that reports no cost commits its one-attempt reservation; a provider refusal (any non-OK answer) or transport failure after dispatch settles as `broken`, which commits every dispatched attempt at its full fixed reservation to the period's committed spend floor; the uncertain first attempt of a Max/Ultra retry is committed beside the second's charge. A commitment is permanent consumption for the period, not a hold: spend is `max(usage, committed)`, so it is never released when provider usage later shows less, and it counts against the day, Brain and run budgets too. Before A17 the gateway released such a hold immediately. This applies handoff 8.6 ("unknown post-dispatch outcomes retain worst-case allowance"; a 429/503 is not proof of no charge): a non-OK answer carries no cost report, so a definite refusal cannot be told from a billed one. Each such refusal costs one attempt's reservation (2.179072 USD of allowance for Kimi or Argon on Pro; two attempts on a failed Max/Ultra retry), which the owner should review with the reservation table before sales (A60). Clients do not multiply it: an answer given after dispatch is marked and final (see "P3 review decisions"), so each refused request the person or an agent sends commits at most one reservation. Before that repair the engine resent such answers up to ten times in 15 minutes (plus the AI SDK's and the V2 executor's own retries), each a fresh admission and a fresh commitment.
+- **What a refusal uses up (measured 24 Dec, open for the owner).** On Plus, at the planned allowance, a provider 429 on a 470 KB Gemini conversation, before any event was streamed, used 76 percent of the day; it uses 83 percent, about a fifth of the month, now that the amount set aside includes Gemini's cache write. A request the person stops counts in full as well. The rule above stays as it is, because it is the owner's decision. To settle when a route is accepted: does the provider bill a request it refuses before any event? If captured evidence shows it does not, such a refusal can use nothing.
 - **Nonmodel holds count today.** A live nonmodel hold has no admission day, so ADMIT counts it against today's daily share (conservative).
 - **A51 obligation.** The common HOLD enforces only the month and the run's pool binding. Every nonmodel producer must enforce the shared day, Brain and run caps atomically, hold its worst case and never settle above it (a second upgrade inside the true-up delay counts a live hold as spent at its held amount), keep its run binding for its lifetime, settle before its hold lapses, keep holds within the carry true-up's retry window, and retry only `MODEL_PLAN_RENEWING` (plan-state refusals from `holdPool` are final). `holdPool` has no fixed `now` option: its deadline, PEXPIREAT and the fence's period check use the clock read after its credential waits, and a producer never passes a timestamp taken before them. A tripwire test fails when production code calls `holdPool`, `placeHold` or the HOLD script anywhere but `holdPool` itself.
 - **A minimal A18 pull.** Status uses the nominal estimate for unqualified models and the reservation for qualified ones in `empty`, and shows the committed floor; Stripe-free status and `/models` projection remain A18's.
@@ -7483,3 +7484,44 @@ After merging main with #78, `codium-run-headroom` sends `tightenBudget: true` w
 prompt and live message. This supersedes the 21 Nov consequence above: the fence keeps stricter engine and research
 caps. Own-key arming, unreserved Codium headroom, the one-cent floor and all flags remain unchanged. Verification
 and the red-before/green-after regressions are in `v2-p0/codium-run-headroom.md`.
+
+## 23 Dec 2026: the pricing page's model lists
+
+- **Lists and roles follow the page** (`codium-tiers-v3-changes.md` §9): Kimi out; Terra, Grok and Gemini on every plan;
+  Sol, Astra, Fable, Opus and Sonnet from Max. Pro's ceiling, review and judges use Gemini, Terra and Haiku. A test fails
+  when the page and the catalog differ. No route is accepted, so nothing is served by it.
+- **A model that never fits a plan's day is not Vector's to choose there.** `/models` marks it manual-only for that plan,
+  and chat answers 403 `MODEL_PLAN_UPGRADE_REQUIRED` instead of a daily limit that tomorrow would repeat.
+- **The app's routing reads Codium's roles.** Complex work goes to the plan's ceiling model; Kimi's name was what marked
+  a strong model before. "gemini" no longer counts as "mini" there.
+- **Temporary limits do not name the plan.** While a new Max or Ultra plan has its starting limits (`POOL_RAMP`), or test
+  mode caps the key, a request that would fit the plan's normal day gets 429 `MODEL_PLAN_DAILY_LIMIT` with its own
+  sentence and no retry-after; the 403 above is only for one that does not fit the normal day either. `/models` measures
+  the same day from the account's key, so such a model is manual-only until the limit ends. This adds one store read to
+  `/models`, which §4.12 had limited to the snapshot and the switches.
+
+## 24 Dec 2026: a largest request per model
+
+- **Decided under the owner's delegation.** A request no longer sets aside its model's whole native window (A17). Each
+  model has a largest request, prompt and reply (`LARGEST_REQUESTS`, `api/_lib/codium-reservations.ts`). The gateway
+  refuses a longer prompt with the existing `MODEL_PLAN_CONTEXT` sentence, lowers a longer reply, and sets aside the price
+  of that request, or of the real one when it is smaller, rounded up to a 1.5x step so that it shows no exact balance.
+- **Never less than the bill, as long as the provider writes JSON compactly.** It counts one token for each byte, at the
+  highest price the prompt's length can reach. "Compactly" means as JavaScript does. A space after every comma, `\u00e9`
+  for `é` or `Infinity` for 1e999 is not covered, so accepting a route needs evidence of how its provider writes tools,
+  arguments and tool results into the prompt (`codium-tiers-v3-changes.md` §9).
+  `model-plan-reservations.test.ts` proves it per model, and `model-plans-api.test.ts` that parallel requests stay within
+  the day and the month. Every model now starts on every plan that lists it (`codium-tiers-v3-changes.md` §9).
+- **Shorter windows:** Terra, Grok, Opus, Astra and Fable. **Unchanged:** pools, daily shares, prices, the public page and
+  all flags. **Undo:** empty the table.
+- **After the independent review.** Gemini's input counts at 2.1875 instead of 2: OpenRouter documents its cache write as
+  the prompt price plus five minutes of storage, and the other captured writes replace the prompt price. A tool call's
+  arguments and a tool's result count as sent or as a provider writes them out again (1e20 grows to 21 digits),
+  whichever is longer. The count takes time in proportion to the request's length, whatever the text, and runs once per
+  request: runs of combining marks are split after 30, as in Unicode's stream-safe format, before they are normalised.
+  Gemini gets one cache marker, at the end of the conversation. The gateway registers each request with Vercel's `waitUntil`, so
+  a settlement that runs after the answer is not frozen and left at the full amount.
+- **Left as it is: escapes count.** A conversation whose JSON is more than a tenth escapes (quotes and line breaks in tool
+  results) is refused, and compacted, before its window is full. Leaving escapes out would need proof that no provider
+  writes tool results back into JSON for the model. Allowing more bytes per token instead (4.8 for 4.4) would put the
+  largest requests to Terra and Grok above a Plus day.

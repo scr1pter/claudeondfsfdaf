@@ -68,11 +68,16 @@ export const GlobalForgetInput = Schema.Struct({
   permission: Schema.Record(Schema.String, ConfigPermissionV1.Object),
 })
 
+const GlobalZdr = Schema.Struct({
+  enabled: Schema.Boolean,
+}).annotate({ identifier: "GlobalZdr" })
+
 export const GlobalPaths = {
   health: "/global/health",
   event: "/global/event",
   config: "/global/config",
   forget: "/global/config/forget",
+  zdr: "/global/zdr",
   dispose: "/global/dispose",
   upgrade: "/global/upgrade",
 } as const
@@ -131,6 +136,16 @@ export const GlobalApi = HttpApi.make("global").add(
           summary: "Take back permission rules",
           description:
             "Take permission rules out of the global Vector configuration again, such as the ones an import of sign-ins added. A rule that says something else by now stays.",
+        }),
+      ),
+      HttpApiEndpoint.get("zdr", GlobalPaths.zdr, {
+        success: described(GlobalZdr, "Whether zero data retention is on for this computer"),
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.zdr",
+          summary: "Get whether zero data retention is on",
+          description:
+            "Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.",
         }),
       ),
       HttpApiEndpoint.post("dispose", GlobalPaths.dispose, {

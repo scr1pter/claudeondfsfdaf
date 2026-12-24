@@ -296,6 +296,46 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(projectMore).toBeFocused()
 })
 
+test("Save in Edit repository closes it and says so", async ({ page }) => {
+  await openTree(page)
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  await repository.hover()
+  await repository.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText("Repository settings saved")
+})
+
+test("a row's menu stands beside the sidebar at one place, in Live and in the list", async ({ page }) => {
+  await openTree(page)
+  const left = async (part: string) => {
+    const row = page.locator(`[data-vxs-part="${part}"] [data-vxs-part="tree-row"]`).first()
+    await row.hover()
+    await row.locator("[aria-haspopup]").click()
+    const menu = page.locator('[data-vxs-sidebar-menu="row"]')
+    await expect(menu).toBeVisible()
+    const at = await menu.evaluate((element: HTMLElement) => element.offsetParent!.getBoundingClientRect().left)
+    await page.keyboard.press("Escape")
+    await expect(menu).toHaveCount(0)
+    return at
+  }
+  expect(await left("live")).toBe(await left("tree-host"))
+})
+
+test("the status legend opens beside its row, and only moves up as far as it has to", async ({ page }) => {
+  await openTree(page)
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.locator('[data-vxs-part="tree-host-head"]').first().hover()
+  await page.locator('[data-component="vxs-tree-view"]').first().click()
+  await page.getByRole("menuitem", { name: "Status legend" }).click()
+  const legend = page.locator('[data-vxs-sidebar-menu="legend"]')
+  await expect(legend).toBeVisible()
+  const box = () => legend.evaluate((element: HTMLElement) => element.offsetParent!.getBoundingClientRect().bottom)
+  await expect.poll(box).toBe(886)
+})
+
 test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", async ({ page }) => {
   await openTree(page)
   const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
@@ -374,11 +414,20 @@ test("a row that needs you keeps Review in its place beside the hover actions", 
   const row = page.locator('[data-vxs-part="live"] [data-vxs-key="ses_p8"]')
   const review = row.getByRole("button", { name: "Review Fix Codium P8 CI" })
   expect((await row.boundingBox())!.height).toBe(44)
-  const rest = (await review.boundingBox())!
   await row.hover()
-  const more = (await row.locator("[aria-haspopup]").boundingBox())!
-  expect(await review.boundingBox()).toEqual(rest)
-  expect(more.x + more.width).toBeLessThanOrEqual(rest.x)
+  const more = row.locator("[aria-haspopup]")
+  // The board's font, and one whose "Review" is wider, as other computers have.
+  for (const spacing of ["0px", "0.5px"]) {
+    await page.addStyleTag({
+      content: `html [data-component="vxs-live-review"] [data-slot="pill"] { letter-spacing: ${spacing} !important }`,
+    })
+    await page.mouse.move(800, 400)
+    const rest = (await review.boundingBox())!
+    await row.hover()
+    expect(await review.boundingBox()).toEqual(rest)
+    const box = (await more.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(rest.x)
+  }
   await review.click()
   await expect(page).toHaveURL(/ses_p8/)
 })

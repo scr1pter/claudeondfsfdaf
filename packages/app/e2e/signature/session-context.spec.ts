@@ -156,8 +156,9 @@ test("a compaction that was undone is not one any more", async ({ page }) => {
   await openPane(page, { options: { compacted: 3, undone: 14, measured: {} } })
   await expect(pane(page).getByText("50% of context used")).toBeVisible()
   await expect(pane(page)).not.toContainText("Compacted")
-  await expect(compact(page)).not.toHaveAttribute("aria-disabled", "true")
-  await expect(compact(page)).toHaveAccessibleDescription("Summarises the conversation so far to free space.")
+  // Not "Nothing new to summarise yet." either: the button waits for the rolled back messages, as it says.
+  await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(compact(page)).toHaveAccessibleDescription("Available when no messages are rolled back.")
 })
 
 test("files read are only told apart from other tool output once every message is loaded", async ({ page }) => {
@@ -352,6 +353,43 @@ test("Compact now waits, says why and stays in reach of the keyboard while the a
   await page.waitForTimeout(500)
   expect(sent).toHaveLength(0)
 })
+
+test("Compact now waits and says why while messages are rolled back", async ({ page }) => {
+  await openPane(page, { options: { undone: 12 } })
+  const sent = await countSummaries(page)
+  await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(compact(page)).toHaveAccessibleDescription("Available when no messages are rolled back.")
+  await compact(page).focus()
+  await page.keyboard.press("Enter")
+  await compact(page).click({ force: true })
+  // What the presses send comes before this one.
+  await page.evaluate((path) => fetch(path, { method: "POST", body: '"last"' }), `/session/${WARN_ID}/summarize`)
+  expect(sent).toEqual(["last"])
+})
+
+for (const on of [true, false])
+  test(`/compact and its command are off while messages are rolled back, ${on ? "in the new design" : "with the switch off"}`, async ({
+    page,
+  }) => {
+    await load(page, { on, options: { undone: 12 } })
+    const sent = await countSummaries(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await box.click()
+    await page.keyboard.type("/")
+    // Redo is there only while something is rolled back.
+    await expect(page.locator('[data-slash-id="session.redo"]')).toBeVisible()
+    await expect(page.locator('[data-slash-id="session.compact"]')).toHaveCount(0)
+    await page.keyboard.type("compact")
+    await expect(box).toHaveText("/compact")
+    await expect(page.locator('[data-slash-id="session.compact"]')).toHaveCount(0)
+    if (!on) return
+    // Sent without the list, the new design says that it is not there and keeps the words.
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("Enter")
+    await expect(page.getByText("/compact isn’t available here.")).toBeVisible()
+    await expect(box).toHaveText("/compact")
+    expect(sent).toHaveLength(0)
+  })
 
 test("a session that was just compacted says so, keeps the last measured size and does not offer it again", async ({
   page,

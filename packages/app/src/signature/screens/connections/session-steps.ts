@@ -7,6 +7,7 @@ import { WORKFLOW_EVENT, type WorkflowOpenDetail } from "@/features/background-t
 import type { createConnectClient } from "@/features/connect/client"
 import { actOnFindings } from "@/features/connect/findings-card-model"
 import { requestComposerPrompt } from "@/utils/composer-handoff"
+import { showToast } from "@/utils/toast"
 import type { FrameContext } from "../../registry/context"
 
 const WAIT = 10_000
@@ -42,9 +43,12 @@ export async function openBrowser(ctx: FrameContext) {
 /** `rootOf` gives the session a subagent's session belongs to: workflows run in that one. */
 export async function runWorkflow(ctx: FrameContext, name: string, rootOf: (sessionID: string) => string) {
   // Without a session under this screen it says what is missing, and nothing must wait for one that opens later.
-  const covered = ctx.bridge.sessionDirectory()
+  if (!ctx.bridge.sessionDirectory())
+    return void showToast({
+      title: ctx.t("vxs.connections.openRepository.title"),
+      description: ctx.t("vxs.connections.openRepository.workflow"),
+    })
   ctx.bridge.open.mainAgent()
-  if (!covered) return
   if (!(await until(() => !!sessionOf(ctx.pathname()) && ctx.has(WORKFLOW_COMMAND)))) throw unopened()
   const sessionID = rootOf(sessionOf(ctx.pathname())!)
   window.dispatchEvent(new CustomEvent<WorkflowOpenDetail>(WORKFLOW_EVENT, { detail: { sessionID, name } }))
