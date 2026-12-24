@@ -133,6 +133,8 @@ describe("the network log while zero data retention is on", () => {
         const created = yield* send(at("/session"), { title: "Held" })
         const id = ((yield* created.json) as { id: string }).id
         const mine = (events: readonly LocalMode.Event[]) => events.filter((event) => event.session_id === id)
+        // Other files of this run share the log, and theirs may have left lines of Vector Local's.
+        const others = yield* log("?setting=local")
         const parts = [{ type: "text", text: "hello from the log test" }]
 
         // Refused before anything is saved or sent: a prompt and a command, each one line, going where it would have.
@@ -180,8 +182,8 @@ describe("the network log while zero data retention is on", () => {
         ])
 
         // One log for both settings, read for either: nothing here is Vector Local's.
-        expect(yield* log("?setting=local")).toEqual([])
-        expect(yield* log("?setting=zdr")).toEqual(yield* log())
+        expect(yield* log("?setting=local")).toEqual(others)
+        expect(mine(yield* log("?setting=zdr"))).toEqual(mine(yield* log()))
         expect(JSON.stringify(yield* log())).not.toMatch(/hello from the log test|\/v1/)
         expect((yield* request(at("/local/egress?setting=other"))).status).toBe(400)
 

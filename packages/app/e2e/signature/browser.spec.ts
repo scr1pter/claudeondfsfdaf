@@ -102,9 +102,9 @@ for (const sidebar of [228, 383, 460]) {
     await browser(page)
       .getByRole("tab", { name: /vectordev.ai/ })
       .click()
-    const list = (await browser(page).getByRole("tablist").boundingBox())!
     await expect
       .poll(async () => {
+        const list = (await browser(page).getByRole("tablist").boundingBox())!
         const tab = (await browser(page)
           .getByRole("tab", { name: /vectordev.ai/ })
           .boundingBox())!
@@ -1511,6 +1511,15 @@ for (const kind of ["chat", "browser", undefined] as const)
         duration: 60_000,
       }),
     ]
+    await page.addInitScript(() => {
+      const told: string[] = []
+      Object.assign(window, { __told: told })
+      new MutationObserver(() =>
+        document
+          .querySelectorAll<HTMLElement>('[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]')
+          .forEach((toast) => told.includes(toast.innerText) || told.push(toast.innerText)),
+      ).observe(document, { childList: true, subtree: true })
+    })
     // Told once the session is on screen: a failure of a session nobody looks at is no toast anywhere.
     const told = { ready: false, count: 0 }
     const events = setup.mock.events
@@ -1533,8 +1542,12 @@ for (const kind of ["chat", "browser", undefined] as const)
     await expect.poll(() => told.count, { timeout: 15_000 }).toBeGreaterThan(0)
     const toasts = page.locator('[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]')
     if (!kind) {
-      for (const text of [/has a question/, "The fixture failed", "The tool said so"])
-        await expect(toasts.filter({ hasText: text }).first()).toBeVisible()
+      // One shows at a time, so each is noted as it comes. A button in one that stays is not pressed.
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __told: string[] }).__told.join(" | ")), {
+          timeout: 30_000,
+        })
+        .toMatch(/^(?=.*has a question)(?=.*The fixture failed)(?=.*The tool said so)/s)
       return
     }
     await page.waitForTimeout(2_000)
@@ -1904,7 +1917,7 @@ test("browser calls in a row are one row with its first pictures, which open at 
   await open(page, { browser: "idle" })
   await expect(rows(page)).toHaveCount(2)
   const first = rows(page).first()
-  await expect(first).toContainText("BrowserClicked “Max” · localhost:4321/codium5 steps")
+  await expect(first).toContainText("BrowserOpened localhost:4321/codium · Tablet 768 × 10245 steps")
   await expect(rows(page).last()).toContainText("Typed into “Search docs” · vectordev.ai/docs/browser2 steps")
   await expect(first.locator('[data-slot="shots"] button')).toHaveCount(4)
   await first.getByRole("button", { name: "Step 2: Resized to 768 × 1024. Open the screenshot" }).click()
@@ -2008,4 +2021,18 @@ test("a picture in the chat card opens in the window the card floats in", async 
     .getByRole("button", { name: /^Step 2: / })
     .click()
   await expect(page.getByRole("dialog", { name: "Screenshots" })).toContainText("Step 7 of 7")
+})
+
+test("a step that runs says what it does and is no button until it has something to open", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  const last = rows(page).last()
+  await last.locator('[data-slot="collapsible-trigger"]').first().click()
+  const list = last.locator('[data-component="context-tool-group-list"]')
+  const calls = list.locator('[data-slot="collapsible-trigger"]')
+  await expect(calls).toHaveCount(2)
+  await expect(calls.last()).toContainText("Typing into “Search docs”")
+  await expect(last).not.toContainText("Not done")
+  // The one before it, with its picture, is one.
+  await expect(list.locator("button")).toHaveCount(1)
+  expect(await calls.last().evaluate((node) => node.tagName)).toBe("DIV")
 })
