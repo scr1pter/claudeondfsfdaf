@@ -286,6 +286,13 @@ const scenarios: Scenario[] = [
     ),
   http.protected.get("/global/config", "global.config.get").global().json(),
   http.protected
+    .get("/global/zdr", "global.zdr")
+    .global()
+    .json(200, (body) => {
+      object(body)
+      check(body.enabled === false, "zero data retention should be off")
+    }),
+  http.protected
     .patch("/global/config", "global.config.update")
     .global()
     .seeded(() =>

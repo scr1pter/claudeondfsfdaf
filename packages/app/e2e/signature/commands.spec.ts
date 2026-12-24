@@ -4,6 +4,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { pushInputSetup, type ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
@@ -772,7 +773,7 @@ test("/cloud in another chat does not wait for the first chat's check", async ({
   )
 })
 
-test("zero data retention keeps /cloud closed, empty or with words, unless the web is allowed", async ({ page }) => {
+test("zero data retention keeps /cloud closed, empty or with words, also with the web let in", async ({ page }) => {
   const status = { enabled: true, web: false, attested: [], forced: false, locked: false, held: [], problems: [] }
   const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
   const answer = { web: false }
@@ -799,13 +800,15 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
   await expect(page.getByRole("menuitem")).toHaveCount(0)
   await expect(refused).toHaveCount(1)
   await expect(page.getByRole("dialog")).toHaveCount(0)
-  expect((await hostedCalls(page)).filter((call) => call.prompt)).toEqual([])
   answer.web = true
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await type(page, "/cloud")
+  await type(page, "/cloud run the slow tests")
   await page.keyboard.press("Enter")
-  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page.getByText(/so nothing goes to your cloud computer/).last()).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(editor(page)).toHaveText("/cloud run the slow tests")
+  expect((await hostedCalls(page)).filter((call) => call.prompt)).toEqual([])
 })
 
 test("with the switch off, zero data retention keeps the cloud computer's button closed too", async ({ page }) => {
@@ -813,14 +816,17 @@ test("with the switch off, zero data retention keeps the cloud computer's button
   const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
   const answer = { web: false }
   await open(page, { cloud: {}, zeroDataRetention: () => ({ ...status, ...more, ...answer }) }, { on: false })
-  await page.locator('[data-action="prompt-hosted"]').click()
-  await expect(page.getByText(/so nothing goes to your cloud computer/)).toBeVisible()
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-  answer.web = true
-  await page.reload()
-  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await page.locator('[data-action="prompt-hosted"]').click()
-  await expect(page.getByRole("dialog")).toBeVisible()
+  const button = page.locator('[data-action="prompt-hosted"]')
+  for (const web of [false, true]) {
+    answer.web = web
+    await page.reload()
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    // It says why before it is pressed, and a press asks the engine again.
+    await expect(button).toHaveAttribute("title", ZdrCopy.outside("cloud-computer", "on"))
+    await button.click()
+    await expect(page.getByText(/so nothing goes to your cloud computer/)).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+  }
 })
 
 const RETENTION_OFF = {
@@ -958,7 +964,7 @@ for (const enabled of [false, true])
     engine.enabled = enabled
     await start.click()
     if (enabled) {
-      await expect(page.getByText(/Zero data retention is on and the web is off/)).toBeVisible()
+      await expect(page.getByText("Zero data retention is on, so nothing goes to your cloud computer.")).toBeVisible()
       await expect(page.getByRole("dialog")).toBeVisible()
       expect(await sent()).toEqual([])
       return

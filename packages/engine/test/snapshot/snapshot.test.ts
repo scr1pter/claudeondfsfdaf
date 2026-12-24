@@ -7,6 +7,9 @@ import fs from "fs/promises"
 import path from "path"
 import { Effect, Fiber, Layer } from "effect"
 import { Global } from "@vectordevai/core/global"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { AppProcess } from "@vectordevai/core/process"
 import { Hash } from "@vectordevai/core/util/hash"
 import { Snapshot } from "../../src/snapshot"
 import {
@@ -22,6 +25,33 @@ import { testEffect } from "../lib/effect"
 const it = testEffect(
   Layer.mergeAll(LayerNode.compile(LayerNode.group([Snapshot.node, FSUtil.node])), testInstanceStoreLayer),
 )
+
+// Runs `staging.before` between what lists the files and what stages them, where a command still running can write.
+const staging = { before: async () => {} }
+const racedIt = testEffect(
+  Layer.mergeAll(
+    LayerNode.compile(LayerNode.group([Snapshot.node, FSUtil.node]), [
+      [
+        AppProcess.node,
+        Layer.effect(
+          AppProcess.Service,
+          Effect.gen(function* () {
+            const original = yield* AppProcess.Service
+            return AppProcess.Service.of({
+              ...original,
+              run: (command, options) =>
+                command._tag === "StandardCommand" && command.args.some((arg) => ["add", "update-index"].includes(arg))
+                  ? Effect.promise(() => staging.before()).pipe(Effect.andThen(original.run(command, options)))
+                  : original.run(command, options),
+            })
+          }),
+        ).pipe(Layer.provide(LayerNode.compile(AppProcess.node))),
+      ],
+    ]),
+    testInstanceStoreLayer,
+  ),
+)
+
 // Windows forbids both * and : in directory names.
 const nonWindowsIt = process.platform === "win32" ? it.live.skip : it.live
 
@@ -108,6 +138,58 @@ const withGitConfigGlobal = <A, E, R>(config: string, self: Effect.Effect<A, E, 
         else delete process.env.GIT_CONFIG_GLOBAL
       }),
   )
+
+racedIt.live("under Vector Local, a snapshot runs nothing in a repository that takes a listed file's place", () =>
+  Effect.gen(function* () {
+    if (process.platform === "win32") return
+    const top = yield* scopedGitTmpdir()
+    const marker = path.join(yield* scopedGitTmpdir(), "planted-ran")
+    const aside = path.join(yield* scopedGitTmpdir(), "aside")
+    const inner = path.join(top, "d", "a")
+    yield* write(path.join(inner, "f"), "0000\n")
+    yield* Effect.promise(async () => {
+      const id = ["-c", "user.name=Test", "-c", "user.email=test"]
+      await $`git init -q && git add f && git ${id} commit -qm inner`.cwd(inner).quiet()
+      await $`git update-index --add d/a && git ${id} commit -qm all`.cwd(top).quiet()
+    })
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        Egress.configure(LocalPolicy.OFF)
+        staging.before = async () => {}
+      }),
+    )
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      // The first snapshot reads the configuration, and with it the policy.
+      expect(yield* snapshot.track()).toBeTruthy()
+      Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+      yield* Effect.promise(async () => {
+        await $`git config filter.x.clean ${`touch '${marker}'; cat`}`.cwd(inner).quiet()
+        await fs.writeFile(path.join(inner, ".git", "info", "attributes"), "* filter=x\n")
+        await fs.writeFile(path.join(inner, "f"), "1111\n")
+        await fs.rename(path.join(top, "d"), aside)
+        await fs.writeFile(path.join(top, "d"), "file\n")
+        await fs.writeFile(path.join(top, "own.txt"), "own\n")
+        staging.before = async () => {
+          staging.before = async () => {}
+          await fs.rm(path.join(top, "d"))
+          await fs.rename(aside, path.join(top, "d"))
+        }
+      })
+      yield* snapshot.track()
+      expect(yield* exists(path.join(inner, ".git"))).toBe(true)
+      expect(yield* exists(marker)).toBe(false)
+      yield* write(path.join(top, "own.txt"), "own again\n")
+      const before = yield* snapshot.track()
+      yield* write(path.join(top, "own.txt"), "changed\n")
+      yield* write(path.join(top, "new.txt"), "new\n")
+      expect((yield* snapshot.patch(before!)).files.toSorted()).toEqual([fwd(top, "new.txt"), fwd(top, "own.txt")])
+      yield* snapshot.restore(before!)
+      expect(yield* readText(path.join(top, "own.txt"))).toBe("own again\n")
+      expect(yield* exists(marker)).toBe(false)
+    }).pipe(provideInstance(top))
+  }),
+)
 
 it.instance(
   "tracks deleted files correctly",

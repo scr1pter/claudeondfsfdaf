@@ -149,6 +149,7 @@ type SessionWarpError =
   | SessionWarpHttpError
   | PrivateTransferError
   | Vcs.PatchApplyError
+  | Vcs.ReadError
   | HttpClientError.HttpClientError
 type WaitForSyncError = SyncTimeoutError | SyncAbortedError
 type SyncLoopError = SyncHttpError | HttpClientError.HttpClientError

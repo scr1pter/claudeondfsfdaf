@@ -4,7 +4,9 @@ import { sessionHref } from "@/utils/session-route"
 import {
   editorWorkspacePreparation,
   holdLaunch,
+  mainTreeDiff,
   materializeParallelWorkspaceParent,
+  mergeCandidate,
   parallelWorkspaceComposerAvailable,
   parallelWorkspaceHref,
   parallelWorkspaceIDFromPath,
@@ -223,6 +225,31 @@ test("a missing team checkout or failed lookup stops the join instead of silentl
       },
     }),
   ).rejects.toThrow("Workspace service unavailable")
+})
+
+test("a merge of a workspace Vector could not read says why, not that there is nothing to merge", async () => {
+  const refused = new Error(
+    "Error invoking remote method 'parallel-workspaces-refresh': Error: Vector did not run git here.",
+  )
+  expect(await mergeCandidate(() => Promise.reject(refused))).toEqual({
+    record: undefined,
+    blocked: { variant: "error", title: "Merge blocked", description: "Vector did not run git here." },
+  })
+  expect(await mergeCandidate(async () => ({ changedFilesCount: 0 }))).toEqual({
+    record: undefined,
+    blocked: { title: "Nothing to merge", description: "There are no isolated changes to merge." },
+  })
+  expect(await mergeCandidate(async () => ({ changedFilesCount: 2 }))).toEqual({
+    record: { changedFilesCount: 2 },
+    blocked: undefined,
+  })
+})
+
+test("a main folder Vector could not read says why, not that it is clean", async () => {
+  const refused = new Error("Error invoking remote method 'parallel-main-diff': Error: Vector did not run git here.")
+  expect(await mainTreeDiff(() => Promise.reject(refused))).toEqual({ diff: "", error: "Vector did not run git here." })
+  expect(await mainTreeDiff(async () => "")).toEqual({ diff: "", error: "" })
+  expect(await mainTreeDiff(async () => "diff --git a/f b/f")).toEqual({ diff: "diff --git a/f b/f", error: "" })
 })
 
 // The launcher while its agent starts, which takes as long as copying the repository.
