@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process"
-import { readdir, readFile, stat } from "node:fs/promises"
-import { basename, join, matchesGlob, relative } from "node:path"
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
+import { devNull } from "node:os"
+import { basename, delimiter, dirname, join, matchesGlob, relative } from "node:path"
+import { app } from "electron"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
 
@@ -21,8 +23,9 @@ import {
 import { scanProjectSecrets } from "./secret-scanner"
 import { cachedCloudProviderConnection } from "./cloud-connections"
 import { extractDeployUrl } from "./publish-url"
-import { execGit } from "./git"
-import { agentEnvironment, resolveAgentPath, runCli, shimmedCommand } from "./external-agents"
+import { execGit, outsideEnvironment } from "./git"
+import { policyNow } from "./local-policy"
+import { agentEnvironment, outsideAgentPath, shimmedCommand } from "./external-agents"
 import {
   objectField,
   parseJson,
@@ -55,7 +58,7 @@ export type PublishTargetId = "vercel"
 // with whatever CLI happens to be installed.
 export const VERCEL_CLI_VERSION = "59.26.0"
 
-const NO_NODE = `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found. Install Node.js 18 or later from nodejs.org, then publish again.`
+const NO_NODE = `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found outside your project. Install Node.js 18 or later from nodejs.org, then publish again.`
 
 export type PublishTarget = {
   id: PublishTargetId
@@ -147,14 +150,6 @@ function emitProgress(
 ) {
   if (!emit || !input.runId) return
   emit({ runId: input.runId, stage, level, message, at: new Date().toISOString() })
-}
-
-// `path` is what resolveAgentPath found. npm installs npx as a .cmd shim on Windows: a bare name
-// never finds them there (libuv's PATH search only tries .com and .exe), and Node will not run a .cmd itself, so
-// runCli launches it through cmd.exe.
-function execOk(path: string | undefined, args: string[]) {
-  if (!path) return Promise.resolve(false)
-  return runCli(path, args, 10_000, agentEnvironment()).then((result) => !result.failed)
 }
 
 function runProcess(input: {
@@ -259,11 +254,41 @@ export async function detectPublishTargets(): Promise<PublishTarget[]> {
   ]
 }
 
-// The pinned CLI through the user's own npx, or undefined without Node.
-async function vercelCommand() {
-  const npx = await resolveAgentPath("npx", agentEnvironment())
-  if (!(await execOk(npx, ["--version"]))) return
-  return [npx!, "--yes", `vercel@${VERCEL_CLI_VERSION}`]
+// The pinned CLI through the user's own npx, never one from the project, or undefined without Node. npm installs npx as
+// a .cmd shim on Windows, which Node will not run itself, so it goes through cmd.exe (shimmedCommand).
+async function vercelCommand(directory?: string) {
+  const npx = await outsideAgentPath("npx", directory, agentEnvironment(), { installed: true })
+  if (!npx) return
+  const probe = await runProcess({
+    ...shimmedCommand(npx, ["--version"]),
+    ...(await vercelPlace(npx, directory)),
+    timeoutMs: 10_000,
+  })
+  if (probe.ok) return [npx, "--yes", `vercel@${VERCEL_CLI_VERSION}`]
+}
+
+/**
+ * Where `program`, which starts the CLI, runs and with what environment. It gets the user's token, and npx runs the
+ * `vercel` it finds in the folder it is in, in one above it or in npm's cache, all of which an agent may write: so it
+ * runs in a folder of Vector's own, whose package.json ends npm's search, and with a cache there. The CLI is told where
+ * the project is (--cwd). It starts git there by name, and node starts npx, so PATH has no folder an agent may write;
+ * and with Vector Local on it finds no repository, since it asks git for a status, which looks inside the repositories
+ * in this one (core git-guard.ts). The deployment then names no commit.
+ */
+async function vercelPlace(program: string, directory: string | undefined) {
+  const cwd = join(app.getPath("userData"), "vercel-cli")
+  await mkdir(cwd, { recursive: true })
+  await writeFile(join(cwd, "package.json"), "{}\n")
+  const { PATH } = outsideEnvironment(directory, { PATH: agentEnvironment().PATH })
+  return {
+    cwd,
+    env: {
+      // node lies beside npx, also where a version manager keeps both in a package cache.
+      PATH: [PATH, dirname(program)].filter(Boolean).join(delimiter),
+      npm_config_cache: join(cwd, "npm-cache"),
+      ...(policyNow().enabled ? { GIT_DIR: devNull } : {}),
+    },
+  }
 }
 
 // The directory that actually ships. Publish-time checks have to look here and
@@ -717,7 +742,7 @@ export async function publishProject(
   }
   if (activePublishes.has(publishKey)) return fail("A publish is already running for this repository.")
 
-  const command = options.command ?? (await vercelCommand())
+  const command = options.command ?? (await vercelCommand(directory))
   if (!command) return fail(NO_NODE, { errorCode: "no_node" })
   const context = await prepareVercel(scope.projectPath, directory, options).catch((error: unknown) => error)
   if (!isLinkContext(context)) {
@@ -796,17 +821,18 @@ async function deployAndCheck(
   )
   const accountId =
     context.link.accountId ?? context.auth.teamId ?? (await readVercelProject(context, options.request)).accountId
+  const place = await vercelPlace(command[0], directory)
   const run = await runVercel({
     command,
-    args: ["deploy", "--yes", ...(production ? ["--prod", "--skip-domain"] : [])],
-    cwd: directory,
+    args: ["deploy", "--yes", ...(production ? ["--prod", "--skip-domain"] : []), "--cwd", directory],
+    cwd: place.cwd,
     token: context.auth.token,
     // https://vercel.com/kb/guide/how-can-i-use-github-actions-with-vercel: these
     // two name the project, so the CLI neither asks nor writes .vercel/.
     env: {
+      ...place.env,
       VERCEL_ORG_ID: accountId,
       VERCEL_PROJECT_ID: context.link.projectId,
-      ...(options.command ? {} : { PATH: agentEnvironment().PATH }),
     },
     onOutput: (text) => {
       const redacted = redact(text).trim()
