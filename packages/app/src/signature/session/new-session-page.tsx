@@ -67,6 +67,9 @@ export function SignatureNewSessionPage(props: {
   /** The first message made its session, or only its worktree (components/prompt-input/submit.ts). */
   onWorktreeUsed: (draftID: string | undefined) => void
   onWorktreeMade: NewSessionWorktreeMade
+  /** Both ask first (components/workspace-actions.tsx). */
+  onWorktreeReset: (folder: string) => void
+  onWorktreeDelete: (folder: string) => void
   /** The repository's own folder. */
   root: string
   branch?: string
@@ -299,6 +302,8 @@ export function SignatureNewSessionPage(props: {
     },
     branch: () => props.branch,
     worktrees: () => sync().project?.sandboxes ?? [],
+    onReset: (folder) => props.onWorktreeReset(folder),
+    onDelete: (folder) => props.onWorktreeDelete(folder),
     root: () => props.root,
     opened: () => sdk().directory,
   })
