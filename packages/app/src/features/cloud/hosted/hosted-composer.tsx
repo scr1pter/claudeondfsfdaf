@@ -160,10 +160,13 @@ export function useHostedComputer(sessionID: () => string | undefined) {
       if (sessionID() === id) void reconnect()
     }
   }
+  // Reports the engine took for a chat. `linked` is read again after that, and until then would offer them once more.
+  const [returned, setReturned] = createSignal<readonly { session: string; job: string }[]>([])
   const returnHere = async (jobID: string) => {
     const id = sessionID()
     if (!id) throw new Error("Open the conversation where this hosted report should return.")
     await sdk().client.experimental.hosted.attach({ sessionID: id, jobID }, { throwOnError: true })
+    setReturned((all) => [...all, { session: id, job: jobID }])
     void reconnect()
   }
   return {
@@ -206,6 +209,8 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     linked,
     prepareReturn,
     returnHere,
+    /** The engine took this job's report for this chat, whether or not `linked` says so yet. */
+    returned: (jobID: string) => returned().some((item) => item.session === sessionID() && item.job === jobID),
   }
 }
 
