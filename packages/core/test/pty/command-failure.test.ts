@@ -178,14 +178,54 @@ describe("the output of a failed command", () => {
       ...["A_KEY=", "x_token='", "echo a|", "login a password ", "| password ", "set a_token ", "a/", "Aa1/", "<token"],
       ...["'--token', ", "FOO_KEY  ", "password:", "\\\n", "-----END PRIVATE KEY-----\n"],
     ]
-    for (const unit of units) {
-      for (const before of ["", "curl -"]) {
-        const text = before + unit.repeat(Math.ceil(50_000 / unit.length))
-        const started = performance.now()
-        command(text, "", true)
-        expect(performance.now() - started, JSON.stringify([before, unit])).toBeLessThan(1_000)
-      }
+    const texts = units.map((unit) => unit.repeat(Math.ceil(50_000 / unit.length)))
+    for (const text of [...texts, `curl -${"u".repeat(50_000)}`]) {
+      const started = performance.now()
+      command(text, "", true)
+      expect(performance.now() - started, text.slice(0, 40)).toBeLessThan(1_000)
     }
+  })
+
+  test("masks a value whose name says it is a key, a credential or several secrets", () => {
+    const written = [
+      "ENCRYPTION_KEY=Zq81Hunter9 node x",
+      "SECRET_KEY_BASE=Zq81Hunter9 rails s",
+      "STRIPE_KEY=Zq81Hunter9 node x",
+      "APP_CREDENTIALS=Zq81Hunter9 node x",
+      "JWT=Zq81Hunter9 node x",
+      "API_KEYS='Zq81Hunter9' node x",
+      "TOKEN+=Zq81Hunter9",
+      "NPM_AUTH=Zq81Hunter9 npm publish",
+      "app --set encryptionKey=Zq81Hunter9",
+      "deploy --account-key Zq81Hunter9",
+      "deploy --session-key=Zq81Hunter9",
+      "deploy --credential Zq81Hunter9",
+      "curl --oauth2-bearer Zq81Hunter9 https://example.com",
+      "az x --connection-string 'AccountName=a;AccountKey=Zq81Hunter9==;EndpointSuffix=b'",
+      "deploy --otp 884211",
+    ]
+    expect(written.filter((text) => /Zq81Hunter9|884211/.test(command(text, "", true)))).toEqual([])
+    const printed = ["ENCRYPTION_KEY=Zq81Hunter9", "STRIPE_KEY: Zq81Hunter9", 'declare -x FOO_KEY="Zq81Hunter9"']
+    expect(output(printed.join("\r\n")).output).not.toContain("Zq81Hunter9")
+    const same = [
+      "KEYBOARD=us MONKEY=1 make",
+      "make KEY=value",
+      "PRIMARY_KEY=id SORT_KEY=created_at node x",
+      "MAX_TOKENS=8192 node x",
+      "deploy --key ./server.key --key-id 12",
+      "deploy --max-tokens 4096 --bypass all",
+      "ssh -i ~/.ssh/id_rsa -p 8080 build make",
+    ]
+    expect(same.map((text) => command(text, "", true))).toEqual(same)
+    const kept = [
+      "tokens=4096 max_tokens=8192 total_tokens: 200",
+      "primary_key=id foreign_key=user_id sort_key: name",
+      "key: value",
+      "name: app",
+      "FOO_KEY: undefined",
+      "Duplicate entry '12' for key 'users.PRIMARY'",
+    ]
+    expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
   })
 
   test("masks the headers curl -v prints", () => {

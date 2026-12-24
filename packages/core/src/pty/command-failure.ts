@@ -148,7 +148,13 @@ const VALUE = `((?:${piece(String.raw`[^\s"'\\]`)})+)`
 // A value given to a name ends where a shell, an address or a list would end it.
 const ASSIGNED = `((?:${piece(String.raw`[^\s"'\\;&|,]`)})+)`
 
-const NAME = String.raw`(?:pass(?:word|wd|phrase|code)|pwd|secret|token|(?:api|access|secret|private)[_-]?key)`
+// Names of a secret. "key" alone names a file, a column or a place in a list as well, so only a kind of key is one.
+const KEY = String.raw`(?:api|access|secret|private|account|encryption|signing|license|master|shared|storage|session)[_-]?(?:access[_-]?)?key(?:[_-]?base)?`
+const NAME = String.raw`(?:pass(?:word|wd|phrase|code)|pwd|secret|token|credential|bearer|jwt|${KEY})`
+// An environment variable that ends in _KEY, but for the keys of tables, caches and lists.
+const VARIABLE_KEY = String.raw`(?!(?:[A-Z0-9_]*_)?(?:PRIMARY|FOREIGN|PUBLIC|UNIQUE|SORT|PARTITION|CACHE|GROUP|HOST|ROW|INDEX)_KEY)[A-Z][A-Z0-9_]*_KEY`
+// Several secrets, and never a number of them ("max_tokens=4096").
+const NOT_COUNTED = String.raw`(?!["']?\d{1,9}\b)`
 const OPTION = String.raw`--?[\w-]{0,64}?(?:${NAME}|(?<!by|com)pass)`
 const CURL = /\bcurl\b/
 type Rule = { readonly of?: RegExp; readonly secret: RegExp }
@@ -161,8 +167,16 @@ const account = (option: string): readonly RegExp[] => [
 ]
 
 const PASSED: readonly Rule[] = [
-  { secret: new RegExp(String.raw`((?<![\w.$-])[\w.-]{0,128}?${NAME}=)${ASSIGNED}`, "gi") },
+  { secret: new RegExp(String.raw`((?<![\w.$-])[\w.-]{0,128}?${NAME}\+?=)${ASSIGNED}`, "gi") },
+  { secret: new RegExp(String.raw`((?<![\w.$-])[\w.-]{0,128}?${NAME}s\+?=)${NOT_COUNTED}${VALUE}`, "gi") },
+  { secret: new RegExp(String.raw`((?<![\w.$-])${VARIABLE_KEY}=)${ASSIGNED}`, "g") },
+  { secret: new RegExp(String.raw`((?<![\w.$-])(?:\w{0,128}_)?(?:auth|creds)=)(?=[^\s=]*\d)${ASSIGNED}`, "gi") },
+  // After a colon the value may be a word of a sentence or a schema, so only one with a digit is a key.
+  { secret: new RegExp(String.raw`((?<![\w.$-])${VARIABLE_KEY}["']?:\s+)(?=[^\s,;]*\d)${ASSIGNED}`, "g") },
+  { secret: new RegExp(String.raw`((?<![\w.$-])[\w.-]{0,128}?${KEY}["']?:\s+)(?=[^\s,;]*\d)${ASSIGNED}`, "gi") },
   { secret: new RegExp(String.raw`((?:^|\s)${OPTION}(?:\s|\\\n)+)(?!-)${VALUE}`, "gi") },
+  { secret: new RegExp(String.raw`((?:^|\s)${OPTION}s(?:\s|\\\n)+)(?!-)${NOT_COUNTED}${VALUE}`, "gi") },
+  { secret: /((?:^|\s)--(?:[\w-]{1,64}-)?(?:pin|otp|totp)(?:\s+|=))(\d{4,8})(?!\S)/g },
   ...account(String.raw`(?:-[A-Za-z]{0,16}?u|--user|-U|--proxy-user)`).map((secret) => ({ of: CURL, secret })),
   { of: CURL, secret: new RegExp(String.raw`(\s(?:-b|--cookie)(?:\s+|=)?)(?=["']?[^\s"'=]+=)${VALUE}`, "g") },
   // `mysql -psecret`: after a space, the next word is the database.
@@ -188,6 +202,8 @@ const NOT_GIVEN = [
   /^'?\$\{?[A-Z_][A-Z0-9_]*\}?'?\W*$/,
   /^["']?(?:<[^<>]*>|\[[^[\]]*\]|\{+[^{}]*\}+|%\w+%|%[a-z])["']?\W*$/,
   /^(?:[<[{][\w.-]*|["']*)$/,
+  // A file that holds it.
+  /^["']?[\w./~-]+\.(?:json|ya?ml|pem|key|crt|cert|p12|pfx|pub|txt|env)["']?$/i,
   /^["']?(?:a|an|and|are|argument|cannot|expects|file|flag|for|from|has|in|is|must|needs|not|on|option|or|path|requires|should|string|text|the|to|value|was|with)\W*$/i,
 ]
 
