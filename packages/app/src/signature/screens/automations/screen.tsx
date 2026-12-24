@@ -81,10 +81,10 @@ export function AutomationsScreen() {
   // Until it is known, zero data retention counts as on. The first moments of asking are not said; and while the
   // engine is asked again, after a change of its settings, the last answer stands.
   const retention = createMemo((before: "on" | "off" | "unread" | undefined) => {
-    const known = zdr.known()
-    if (known === "unread") return before ?? (slow() ? "unread" : undefined)
-    if (known === "failed") return "unread"
-    return zdr.status()?.enabled ? "on" : "off"
+    const answer = zdr.answer()
+    if (answer === "reading") return before ?? (slow() ? "unread" : undefined)
+    if (answer === "failed") return "unread"
+    return zdr.hold() ? "on" : "off"
   })
   const refused = () => {
     const state = retention()

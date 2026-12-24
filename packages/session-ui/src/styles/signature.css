@@ -577,6 +577,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-glyph"][
   color: var(--vxs-running);
 }
 
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-answered"] {
+  color: var(--vxs-ready);
+}
+
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-result"] {
   flex: none;
   font: 400 12px/20px var(--vxs-font-ui);
@@ -1262,6 +1266,14 @@ html[data-shell="signature"] [data-vxs-transcript] .vector-task-chip-square[data
 
 html[data-shell="signature"] [data-vxs-transcript] .vector-task-chip-square[data-status="pending"] {
   --bgt-mark: transparent;
+}
+
+/* The line across the chat after a compaction or a stop, and dismissed questions: the boards' quiet text, not the old
+   theme's weaker one. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  :is([data-slot="compaction-part-label"], [data-slot="questions-dismissed"]) {
+  color: var(--vxs-text-3);
 }
 
 /*

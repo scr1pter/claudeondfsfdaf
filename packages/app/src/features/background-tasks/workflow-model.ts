@@ -1,6 +1,8 @@
 import type { VectorClient, WorkflowIssue, WorkflowSaved } from "@vectordevai/sdk/v2/client"
 import type { Workflow } from "@vectordevai/schema/workflow"
 import type { Prompt } from "@/context/prompt"
+import { askEngine } from "@/features/zdr/ask"
+import type { PolicyClient } from "@/features/zdr/zdr-hold"
 import { Billing } from "@vectordevai/schema/billing"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 
@@ -340,7 +342,7 @@ export function savedEntries(list: readonly Saved[]) {
 // ---------------------------------------------------------------------------
 // Owner routes 7, 8 and 9, pure over a client
 
-export type WorkflowClient = {
+export type WorkflowClient = PolicyClient & {
   experimental: { workflow: Pick<VectorClient["experimental"]["workflow"], "saved" | "validate" | "start"> }
 }
 
@@ -402,11 +404,12 @@ export async function startRequest(input: {
   name: string
   inputs: Readonly<Record<string, Json>>
 }): Promise<{ ok: true; runID: string; title: string } | ({ ok: false } & WorkflowFailure)> {
-  return input.client.experimental.workflow
-    .start(
+  return askEngine(input.client, () =>
+    input.client.experimental.workflow.start(
       { sessionID: input.sessionID, workflowStartInput: { name: input.name, inputs: { ...input.inputs } } },
       { throwOnError: true },
-    )
+    ),
+  )
     .then((result) =>
       result.data
         ? { ok: true as const, runID: result.data.runID, title: result.data.title }

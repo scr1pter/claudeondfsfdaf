@@ -21,6 +21,8 @@ export type PlanOptions = ScenarioOptions & {
   plan?: SessionPlan.Plan
   /** How many steps are finished while the plan is drafted. The board has three. */
   drafted?: number
+  /** The engine knows Manual and Full access, as today's does. */
+  modes?: boolean
   /** Versions written before it, oldest first. */
   earlier?: SessionPlan.Plan[]
   /** The person's own version, saved over a plan that is ready. */
@@ -379,6 +381,7 @@ export default function scenario(options: PlanOptions = {}): Scenario {
       mock: {
         ...inner.mock,
         sessions,
+        ...(options.modes ? { capabilities: { ...inner.mock.capabilities, permissionMode: true } } : {}),
         agents: [...(inner.mock.agents ?? []), { name: "plan", mode: "primary" }],
         vcsDiff: changed,
         fileList: () => [],

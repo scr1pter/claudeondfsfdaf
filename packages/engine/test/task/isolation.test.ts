@@ -10,6 +10,8 @@ import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Global } from "@vectordevai/core/global"
 import { LocationServiceMap, locationServiceMapLayer } from "@vectordevai/core/location-services"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Auth } from "@/auth"
 import { Agent } from "@/agent/agent"
@@ -200,6 +202,86 @@ for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
     { git: true },
   )
 }
+
+it.instance(
+  "a task checkout under Vector Local runs nothing in a submodule, and work in one keeps the checkout",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture
+      const outside = yield* tmpdirScoped()
+      const marker = path.join(outside, "planted-ran")
+      const repository = (directory: string) =>
+        Effect.gen(function* () {
+          yield* git(outside, ["init", "-q", directory])
+          yield* git(directory, ["config", "user.name", "Test"])
+          yield* git(directory, ["config", "user.email", "test"])
+          yield* write(directory, "f", "0000\n")
+          yield* git(directory, ["add", "f"])
+          yield* git(directory, ["commit", "-m", "inner"])
+        })
+      // What a command can leave there: a filter for the one file, whose size stays the same so git has to run it.
+      const plant = (directory: string) =>
+        Effect.gen(function* () {
+          yield* git(directory, ["config", "filter.x.clean", `touch '${marker}'; cat`])
+          yield* git(directory, ["config", "filter.x.required", "true"])
+          yield* write(directory, ".git/info/attributes", "f filter=x\n")
+        })
+      const inner = path.join(f.home.directory, "inner")
+      yield* repository(inner)
+      yield* git(f.home.directory, ["add", "inner"])
+      yield* git(f.home.directory, ["commit", "-m", "hold inner"])
+      yield* plant(inner)
+      yield* write(inner, "f", "1111\n")
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() => Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))),
+        () => Effect.sync(() => Egress.configure(LocalPolicy.OFF)),
+      )
+      yield* f.start
+      const checkout = path.join(f.workPath, "inner")
+      yield* repository(checkout)
+      yield* plant(checkout)
+      yield* write(f.workPath, "own.txt", "own\n")
+      const saved = yield* f.settle()
+      expect(saved.state).toBe("changed")
+      expect(yield* git(f.workPath, ["rev-parse", `${saved.tip}:inner`])).toBe(
+        yield* git(checkout, ["rev-parse", "HEAD"]),
+      )
+      yield* write(checkout, "f", "2222\n")
+      yield* failure(f.isolation.discard({ taskID: f.child.id, by: { kind: "owner" } }), "unsaved")
+      expect(yield* contents(checkout, "f")).toBe("2222\n")
+      yield* write(checkout, "f", "0000\n")
+      yield* f.isolation.discard({ taskID: f.child.id, by: { kind: "owner" } })
+      expect(yield* exists(f.workPath)).toBe(false)
+      expect(yield* exists(marker)).toBe(false)
+    }),
+  { git: true },
+)
+
+for (const local of [false, true])
+  it.instance(
+    `a task with Vector Local ${local ? "on" : "off"} is kept when a file it wrote has a name that is not UTF-8`,
+    () =>
+      Effect.gen(function* () {
+        if (process.platform !== "linux") return
+        const f = yield* fixture
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Egress.configure(local ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF),
+          ),
+          () => Effect.sync(() => Egress.configure(LocalPolicy.OFF)),
+        )
+        yield* f.start
+        yield* write(f.workPath, "own.txt", "own\n")
+        const odd = Buffer.concat([Buffer.from(`${f.workPath}/n`), Buffer.from([0xe9]), Buffer.from("w")])
+        yield* Effect.promise(() => fs.writeFile(odd, "odd\n"))
+        const saved = yield* f.settle()
+        expect(saved.state).toBe("failed")
+        if (local) expect(saved.error).toContain("not UTF-8 text")
+        expect(yield* Effect.promise(() => fs.readFile(odd, "utf8"))).toBe("odd\n")
+      }),
+    { git: true },
+  )
 
 it.instance(
   "Git seed preserves absent sparse entries without changing the parent index",

@@ -210,6 +210,25 @@ describe("workspace trust inheritance", () => {
     expect(await WorkspaceTrust.inherit(state, parent, child)).toBe(false)
   })
 
+  test("forget withdraws copies stored without their source only where the caller names it", async () => {
+    await using root = await tmpdir()
+    const state = path.join(root.path, "state")
+    const [source, copy, second, own] = ["source", "copy", "second", "own"].map((name) => path.join(root.path, name))
+    await settings(source)
+    for (const directory of [copy, second, own]) await fs.cp(source, directory, { recursive: true })
+    const snapshots = await Promise.all(
+      [source, copy, second, own].map((directory) => WorkspaceTrust.snapshot(directory, [])),
+    )
+    // An approval of its own is stored the same way as main's inherit stored a copy.
+    for (const current of snapshots) await WorkspaceTrust.approve(state, current)
+    const from: Record<string, string> = { [copy]: source, [second]: copy }
+    expect(await WorkspaceTrust.forget(state, source, async (checkout) => from[checkout])).toBe(true)
+    const trusted = await Promise.all(
+      snapshots.map((current) => WorkspaceTrust.status(state, current).then((status) => status.trusted)),
+    )
+    expect(trusted).toEqual([false, false, false, true])
+  })
+
   // A task checkout is forgotten after it is removed, under the data folder's spelling, which may pass through a link
   // (macOS /var, a Windows 8.3 short temp path). Its removal may take its parent folder with it.
   test("forget revokes a removed workspace through the link its path names, however much of it is gone", async () => {

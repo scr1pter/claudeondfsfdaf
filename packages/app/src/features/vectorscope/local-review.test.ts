@@ -5,6 +5,7 @@ import { createVectorClient } from "@vectordevai/sdk/v2/client"
 import { reviewVerdict } from "@vectordevai/core/review/verdict"
 import { hash } from "@vectordevai/core/util/encode"
 import { localReviewController, localReviewTransport, type LocalReviewAPI, type LocalReviewState } from "./local-review"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 const parentID = SessionID.make("ses_local_app_parent")
 const runID = SessionID.make("ses_local_app_run")
@@ -347,23 +348,33 @@ describe("actual generated SDK local review transport", () => {
       parentID: undefined as string | undefined,
       internal: undefined as string | undefined,
     }
+    let zdr: Record<string, unknown> = {}
     const client = createVectorClient({
       baseUrl: "http://fixture.invalid",
       fetch: async (input) => {
         const value = input instanceof Request ? input : new Request(input)
         const path = new URL(value.url).pathname
         requests.push({ method: value.method, path, ...(value.method === "POST" ? { body: await value.json() } : {}) })
+        if (path === "/zdr") return Response.json(zdr)
+        if (path === "/experimental/capabilities")
+          return Response.json({ backgroundSubagents: true, zeroDataRetention: true })
         return Response.json(path.endsWith("/target") ? target : path.endsWith("/review") ? info() : session)
       },
     })
     const api = localReviewTransport(client, { parentID, directory: "/repo", projectID: "project" })
     const signal = new AbortController().signal
+    // A review asks a model, so none starts before the engine has said whether zero data retention is on.
+    await expect(api.start(request, signal)).rejects.toThrow(ZDR_UNKNOWN)
+    expect(requests.some((value) => value.method === "POST")).toBe(false)
+    zdr = { enabled: false, models: [], held: [] }
+    requests.length = 0
     expect(await api.verify(signal)).toEqual(target)
     await api.start(request, signal)
     expect(requests.map((value) => value.path)).toEqual([
       `/session/${parentID}`,
       `/experimental/session/${parentID}/review/target`,
       `/session/${parentID}`,
+      "/zdr",
       `/experimental/session/${parentID}/review`,
     ])
     expect(requests.at(-1)?.body).toEqual(request)

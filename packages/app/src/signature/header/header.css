@@ -444,9 +444,12 @@ html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data
 html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="check"]:empty {
   display: none;
 }
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="key"],
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="meta"] {
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="key"] {
   order: 2;
+}
+/* The badge stands before the check, the key after it. */
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="meta"] {
+  display: contents;
 }
 
 /*

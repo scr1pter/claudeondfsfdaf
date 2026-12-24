@@ -142,8 +142,10 @@ test("the Vector Local page lists what it does not cover in the app's words", as
     expect(local).toContain(`<strong>${title}</strong><span>${body}</span>`)
   }
   // With Web access None the agent's shell commands, stdio MCP servers and language servers all run in the sandbox.
-  const engine = await read("packages/engine/src/tool/shell.ts")
-  expect(engine).toContain("Sandbox.offline(input)")
+  // Both shell tools, the engine's and the one scheduled and parallel agents use, take Vector Local's rule from there.
+  expect(await read("packages/engine/src/tool/shell/sandbox.ts")).toContain("if (webNone()) return offline(input)")
+  expect(await read("packages/engine/src/tool/shell.ts")).toContain("Sandbox.vectorLocal(input, trusted)")
+  expect(await read("packages/engine/src/tool/shell/local-shell.ts")).toContain("Sandbox.vectorLocal(")
   expect(await read("packages/engine/src/mcp/index.ts")).toContain("Sandbox.offlineProgram(")
   expect(await read("packages/engine/src/lsp/launch.ts")).toContain("Sandbox.offlineProgram(")
   expect(local).toContain("they run in the shell sandbox on macOS and Linux")

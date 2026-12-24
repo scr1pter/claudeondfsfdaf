@@ -31,6 +31,8 @@ import { InstanceRef } from "@/effect/instance-ref"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Env } from "@/env"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { webSocketTransport } from "@/plugin"
+import { CodexAuthPlugin } from "@/plugin/openai/codex"
 import { Provider } from "@/provider/provider"
 import { ReviewRoutes } from "@/review/route"
 import { LLM } from "@/session/llm"
@@ -113,11 +115,19 @@ function completion(hit: Hit) {
   return new Response(null, { status: 404 })
 }
 const hits: Hit[] = []
+// A held call asks its server on this computer first who it is (LocalProbe holds.check): those reads carry nothing of
+// the call, and are kept apart from the calls. The recorder answers them as a server of no kind Vector knows.
+const IDENTITY = ["/api/version", "/health/readiness"]
+const asked: Hit[] = []
 const recorder = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: async (request) => {
     const hit = await record(request)
+    if (hit.method === "GET" && IDENTITY.includes(hit.path)) {
+      asked.push(hit)
+      return new Response(null, { status: 404 })
+    }
     hits.push(hit)
     if (success.has(hit.headers["x-session-id"]!)) return completion(hit)
     return Response.json({ error: { message: "The recorder answers nothing." } }, { status: 400 })
@@ -132,6 +142,7 @@ const redirector = Bun.serve({
   port: 0,
   fetch: async (request) => {
     const hit = await record(request)
+    if (hit.method === "GET" && IDENTITY.includes(hit.path)) return new Response(null, { status: 404 })
     bounced.push(hit)
     return new Response(null, { status: 307, headers: { location: `${origin}${hit.path}` } })
   },
@@ -192,6 +203,7 @@ const it = testEffect(LayerNode.compile(Provider.node, fakes))
 afterEach(async () => {
   for (const id of registered.splice(0)) ReviewRoutes.release(SessionID.make(id))
   hits.length = 0
+  asked.length = 0
   success.clear()
   bounced.length = 0
   nativeRequests.length = 0
@@ -534,7 +546,7 @@ it.instance(
       info.options.baseURL = "http://192.168.1.50:8080/v1"
       const lan = yield* model("loop", "coder")
       // The settings tab learns the host an agreement must name: one naming the provider never covers it.
-      const routes = yield* (provider.zdrRoutes?.() ?? Effect.succeed([]))
+      const routes = yield* provider.zdrRoutes?.() ?? Effect.succeed([])
       expect(routes.find((route) => route.providerID === "loop" && route.modelID === "coder")).toMatchObject({
         refusal: "unattested-network-server",
         agreement: "192.168.1.50",
@@ -549,6 +561,106 @@ it.instance(
       expect(guard.outside()).toEqual([])
     }),
   options,
+)
+
+// ZDR-7: a server on this computer needs no agreement because the prompt stays there, so it is asked before a call.
+const PASSED = new Set<string>()
+const passing = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: async (request) => {
+    const hit = await record(request)
+    if (hit.path === "/health/readiness" || hit.path === "/api/ps") return new Response(null, { status: 404 })
+    if (hit.path === "/api/version") return Response.json({ version: "0.12.6" })
+    if (hit.path === "/api/tags")
+      return Response.json({ models: ["coder:latest", "local:latest"].map((name) => ({ name, size: 1 })) })
+    if (hit.path === "/api/show")
+      return PASSED.has(JSON.parse(hit.body).model)
+        ? Response.json({ remote_host: "https://ollama.com:443", remote_model: "gpt-oss:120b" })
+        : Response.json({ capabilities: ["completion"] })
+    hits.push(hit)
+    return Response.json({ error: { message: "The recorder answers nothing." } }, { status: 400 })
+  },
+})
+const proxy = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: async (request) => {
+    const hit = await record(request)
+    if (hit.path === "/health/readiness") return Response.json({ status: "healthy", litellm_version: "1.80.0" })
+    if (hit.method === "GET") return new Response(null, { status: 404 })
+    hits.push(hit)
+    return Response.json({ error: { message: "The recorder answers nothing." } }, { status: 400 })
+  },
+})
+afterAll(() => {
+  passing.stop(true)
+  proxy.stop(true)
+})
+
+it.instance(
+  "a model a server on this computer passes on is refused before a call and is not Ready, in a review and for everything",
+  () =>
+    Effect.gen(function* () {
+      PASSED.add("coder:latest")
+      const provider = yield* Provider.Service
+      // While nothing holds the call, the server is not asked and the call goes out.
+      const plain = yield* model("ollama", "coder")
+      sentToRecorder(yield* send(plain, { headers: header(fresh()) }))
+      expect(hits).toHaveLength(1)
+      // A review under privacy "zdr".
+      const { id } = yield* admitted(plain, zdr())
+      refusedAs(yield* send(plain, { headers: header(id) }), "unknown-destination")
+      expect(hits).toHaveLength(1)
+
+      setZdr({ enabled: true })
+      const exit = yield* send(plain).pipe(Effect.exit)
+      const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+      expect(error).toBeInstanceOf(ReviewRoutes.Refused)
+      expect((error as ReviewRoutes.Refused).refusal).toBe("unknown-destination")
+      expect(hits).toHaveLength(1)
+      const local = yield* model("ollama", "local")
+      sentToRecorder(yield* send(local))
+      expect(hits).toHaveLength(2)
+
+      const routes = Object.fromEntries(
+        (yield* provider.zdrRoutes!()).map((route) => [`${route.providerID}/${route.modelID}`, route.refusal]),
+      )
+      expect(routes).toMatchObject({ "ollama/coder": "unknown-destination", "litellm/coder": "unknown-destination" })
+      expect(routes["ollama/local"]).toBeUndefined()
+      expect((yield* provider.list())[ProviderV2.ID.make("litellm")]).toBeUndefined()
+      expect(yield* provider.zdrRefusal!(ProviderV2.ID.make("ollama"), ModelV2.ID.make("coder"))).toBe(
+        "unknown-destination",
+      )
+      // Once the server says it runs the model itself, the next status read finds it Ready again.
+      PASSED.clear()
+      const again = yield* provider.zdrRoutes!()
+      expect(again.find((route) => route.providerID === "ollama" && route.modelID === "coder")?.refusal).toBeUndefined()
+      expect(guard.outside()).toEqual([])
+    }),
+  {
+    trusted: true,
+    config: {
+      provider: {
+        ollama: server(`${passing.url.origin}/v1`, "@ai-sdk/openai-compatible", ["coder", "local"]),
+        litellm: server(`${proxy.url.origin}/v1`),
+      },
+    },
+  },
+)
+
+it.instance(
+  "a proxy on this computer that says what it is is refused at the first call",
+  () =>
+    Effect.gen(function* () {
+      const found = yield* model("litellm", "coder")
+      setZdr({ enabled: true })
+      const error = yield* send(found)
+      expect(error).toBeInstanceOf(ReviewRoutes.Refused)
+      expect(String(error)).toContain(ZdrCopy.message("unknown-destination", { provider: "Server" }))
+      expect(hits).toHaveLength(0)
+    }),
+  { trusted: true, config: { provider: { litellm: server(`${proxy.url.origin}/v1`) } } },
 )
 
 it.instance(
@@ -668,10 +780,7 @@ it.instance(
       const found = yield* model("loop", "coder")
       const ordinary = yield* admitted(found, STANDARD)
       const held = yield* admitted(found, zdr())
-      for (const extra of [
-        { web_search_options: { search_context_size: "low" } },
-        { plugins: [{ id: "web" }] },
-      ]) {
+      for (const extra of [{ web_search_options: { search_context_size: "low" } }, { plugins: [{ id: "web" }] }]) {
         const providerOptions = { loop: extra }
         sentToRecorder(yield* send(found, { headers: header(fresh()), providerOptions }))
         const bytes = hits.at(-1)!.body
@@ -1020,6 +1129,51 @@ it.instance(
 )
 
 it.instance(
+  "a private review's own Azure or Google Vertex entry works without a project while zero data retention is off",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const cases = [
+        {
+          found: yield* model("azure", "gpt-5.2-chat"),
+          url: "https://beta.openai.azure.com/openai/v1/batches",
+          entries: ["azure", agreement("azure")],
+        },
+        {
+          found: yield* model("google-vertex", "gemini-2.0-flash"),
+          url: "https://aiplatform.googleapis.com/v1/projects/acme-prod/locations/us-central1/batchPredictionJobs",
+          entries: ["google-vertex", agreement("google-vertex")],
+        },
+      ]
+      for (const item of cases) {
+        const fetcher = yield* sdkFetch(item.found)
+        const body = JSON.stringify({ model: item.found.api.id, input: [] })
+        for (const entry of item.entries) {
+          const policy = ReviewRoutes.policyOf({ privacy: "zdr", zdrAttested: [entry] })
+          const review = yield* admitted(item.found, policy)
+          expect(review.decided.decision).toMatchObject({ allowed: true, kind: "attested-provider" })
+          // The account is let through, so the path check runs next and refuses a Batch call.
+          const batch = { method: "POST", headers: header(review.id), body }
+          refusedAs(yield* call(fetcher, item.url, batch), "batch")
+          // Zero data retention for the computer needs the project, for a review already running and for the next.
+          setZdr({ enabled: true })
+          expect(yield* call(fetcher, item.url, batch)).toMatchObject({ refusal: "unattested-provider" })
+          const next = yield* ReviewRoutes.decide(
+            provider,
+            { providerID: item.found.providerID, modelID: item.found.id },
+            ReviewRoutes.policyOf({ privacy: "zdr", zdrAttested: [entry] }),
+          )
+          expect(next.decision).toEqual({ allowed: false, refusal: "unattested-provider" })
+          setZdr()
+        }
+      }
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+it.instance(
   "Google Vertex's sign-in fetch is not a forwarding one, and its agreement pins the project on the wire",
   () =>
     Effect.gen(function* () {
@@ -1077,6 +1231,58 @@ it.instance(
       untouched()
     }),
   cloud,
+)
+
+it.instance(
+  "a held call with an OpenAI key goes over HTTP on a build whose keys use the WebSocket transport",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const found = yield* model("openai", "gpt-5.2")
+      // What the OpenAI plugin sets for a saved key on a beta build.
+      const hooks = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          CodexAuthPlugin({} as never, {
+            webSockets: webSocketTransport({ enabled: false, disabled: false, channel: "beta" }),
+          }),
+        ),
+        (hooks) => Effect.promise(async () => hooks.dispose?.()),
+      )
+      const loaded = yield* Effect.promise(() =>
+        hooks.auth!.loader!(async () => ({ type: "api", key }) as never, {} as never),
+      )
+      const info = yield* provider.getProvider(found.providerID)
+      info.options.fetch = loaded.fetch
+      const { id, decided } = yield* admitted(found, zdr())
+      expect(decided.decision).toEqual({ allowed: true, kind: "loopback" })
+      const fetcher = yield* sdkFetch(found)
+      const send = (id: string) =>
+        call(fetcher, `${origin}/v1/responses`, {
+          method: "POST",
+          headers: { ...header(id), "session-id": id },
+          body: JSON.stringify({ model: found.api.id, input: [], stream: true }),
+        })
+      yield* send(id)
+      expect(hits.map((hit) => [hit.method, hit.path, hit.headers.upgrade ?? "none"])).toEqual([
+        ["POST", "/v1/responses", "none"],
+      ])
+      // Zero data retention for the computer, turned on after the provider was loaded, holds a session no review
+      // registered to the same transport.
+      hits.length = 0
+      setZdr({ enabled: true })
+      yield* send(fresh())
+      expect(hits.map((hit) => [hit.method, hit.headers.upgrade ?? "none"])).toEqual([["POST", "none"]])
+      // Any other call still opens the WebSocket first.
+      hits.length = 0
+      setZdr()
+      yield* send(fresh())
+      expect(hits[0]).toMatchObject({ method: "GET", headers: { upgrade: "websocket" } })
+      untouched()
+    }),
+  {
+    trusted: true,
+    config: { provider: { openai: { options: { apiKey: key, baseURL: `${origin}/v1` } } } },
+  },
 )
 
 it.instance(

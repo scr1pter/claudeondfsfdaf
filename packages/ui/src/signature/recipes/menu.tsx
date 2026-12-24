@@ -393,7 +393,10 @@ export function VxsMenuRadioItem(props: VxsMenuRadioItemProps) {
   )
 }
 
-export type VxsMenuSubProps = ComponentProps<typeof DropdownMenu.Sub>
+export type VxsMenuSubProps = ComponentProps<typeof DropdownMenu.Sub> & {
+  /** The places to try when it does not fit beside its row; Kobalte's type leaves it out. */
+  flip?: string
+}
 
 /** What the parts of a submenu need from it: a way to close just that submenu, and where its row is. */
 const SubContext = createContext<{ close(keys: boolean): void; setTrigger(el: HTMLElement): void }>()

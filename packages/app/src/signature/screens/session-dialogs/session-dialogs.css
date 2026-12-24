@@ -998,7 +998,7 @@ html[data-shell="signature"] [data-part="step"][data-state="running"] > svg {
 html[data-shell="signature"] [data-part="step"][data-state="failed"] > svg {
   color: var(--vxs-failed);
 }
-html[data-shell="signature"] [data-part="step"][data-state="stopped"] > svg {
+html[data-shell="signature"] [data-part="step"]:is([data-state="paused"], [data-state="stopped"]) > svg {
   color: var(--vxs-text-2);
 }
 html[data-shell="signature"] [data-part="step-shot"] {

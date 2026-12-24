@@ -80,14 +80,13 @@ export function createHolder(props: {
   const [settled, setSettled] = createSignal(props.card.resume)
   createEffect(
     on(
-      () => props.card.resume,
+      // A memo, for the card is a new object with each state the desktop publishes.
+      createMemo(() => props.card.resume),
       (resume) => {
+        setSettled(false)
         if (!resume) return
         const timer = setTimeout(() => setSettled(true), Computer.LIMITS.resumeArmMs)
-        onCleanup(() => {
-          clearTimeout(timer)
-          setSettled(false)
-        })
+        onCleanup(() => clearTimeout(timer))
       },
       { defer: true },
     ),
