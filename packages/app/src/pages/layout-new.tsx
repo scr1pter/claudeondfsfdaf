@@ -1473,6 +1473,35 @@ export default function NewLayout(props: ParentProps) {
   const parallelWorkspacesRoute = () =>
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
   const cloudRoute = () => location.pathname === "/cloud"
+  // Held prompt files are one server's, so the chat or draft on screen says which one is asked, and about which folder.
+  // Another server than the selected one is asked only about the task's own: it does not have this one's folders. An
+  // agent's page is this computer's, whichever is selected.
+  const heldFilesPlace = createMemo(
+    () => {
+      const agent = parallelWorkspaceIDFromRoute() ?? coveredWorkspace()?.id
+      const target = agent ? agentEngine() : taskServer()
+      if (!target) return
+      const folder = () => {
+        if (target.sdk === serverSDK()) return activeProjectPath()
+        if (agent) return workspacePlaces()[agent]?.isolatedPath
+        const task = activeTaskSessionID() || coveredSessionID()
+        return (task && target.sync.session.get(task)?.directory) || activeDraftDirectory()
+      }
+      const directory = folder()
+      return directory ? { sdk: target.sdk, directory } : undefined
+    },
+    undefined,
+    { equals: (last, next) => last?.sdk === next?.sdk && last?.directory === next?.directory },
+  )
+  const heldFilesTarget = createMemo(() => {
+    const place = heldFilesPlace()
+    return (
+      place && {
+        client: place.sdk.createClient({ directory: place.directory }),
+        listen: (fn: Parameters<typeof place.sdk.event.listen>[0]) => place.sdk.event.listen(fn),
+      }
+    )
+  })
   // An agent opened by its address alone names no task: its record does. In the new design that answer is kept while the
   // agent is open, because changing the task empties the records, and without them the task would change back.
   const routedWorkspaceScope = createMemo<{ id: string; sourcePath: string; parentSessionId?: string } | undefined>(
@@ -1546,7 +1575,7 @@ export default function NewLayout(props: ParentProps) {
     if (!surfaces.vectorscope.open()) setReviewEvidenceAsked(false)
   })
   const [reviewModelEvidence] = createResource(
-    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? activeWorkspaceScope().sourcePath : undefined),
+    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? reviewFolder() : undefined),
     async (directory) => {
       const file = await Promise.resolve()
         .then(() =>
@@ -1577,6 +1606,17 @@ export default function NewLayout(props: ParentProps) {
     const covered = coveredWorkspace()
     if (covered) return covered.isolatedPath
     return activeSessionDirectory() || coveredDirectory() || undefined
+  }
+  /**
+   * The folder Vectorscope shows, reviews and writes its fixes to: the task's own, which for one in a worktree is not
+   * the repository. None over a draft for another server, whose folder the server in use does not have.
+   */
+  const reviewFolder = () => {
+    if (!signature()) return activeWorkspaceScope().sourcePath
+    if (draftElsewhere()) return ""
+    const directory = taskDirectory()
+    if (isUsableProjectPath(directory) && !isInternalProjectPath(directory)) return directory
+    return activeWorkspaceScope().sourcePath
   }
   const taskDirectoryState = () => {
     const covered = coveredWorkspace()
@@ -4997,7 +5037,7 @@ export default function NewLayout(props: ParentProps) {
               <Show when={serverSync().capabilities().vectorscopeRuns}>
                 <LocalReviewPanel
                   parentID={activeWorkspaceScope().parentSessionId}
-                  directory={activeWorkspaceScope().sourcePath}
+                  directory={reviewFolder()}
                 />
               </Show>
               <Show
@@ -5006,7 +5046,7 @@ export default function NewLayout(props: ParentProps) {
                   serverSync().globalConfig()?.experimental?.vectorscope === true
                 }
               >
-                <ReviewMemoryConnectedPanel directory={activeWorkspaceScope().sourcePath} />
+                <ReviewMemoryConnectedPanel directory={reviewFolder()} />
               </Show>
             </Suspense>
           )
@@ -5028,7 +5068,7 @@ export default function NewLayout(props: ParentProps) {
                 dismissed={input.dismissed()}
                 applied={input.applied()}
                 parentID={activeWorkspaceScope().parentSessionId}
-                directory={activeWorkspaceScope().sourcePath}
+                directory={reviewFolder()}
               />
             </Suspense>
           )
@@ -5037,7 +5077,7 @@ export default function NewLayout(props: ParentProps) {
     onReview: async (input) => {
       // The review runs on the user's own project, as the read-only review agent under read-only session
       // rules; another person's code is never opened as an instance.
-      const directory = activeWorkspaceScope().sourcePath
+      const directory = reviewFolder()
       if (!directory) throw new Error("Open a repository before running a review.")
       // The reviewers run as hidden helper sessions. Their spend counts towards the open task when there is one,
       // and the panel shows it live either way.
@@ -5060,7 +5100,7 @@ export default function NewLayout(props: ParentProps) {
       ).finally(stop)
     },
     onChanges: () => {
-      const directory = activeWorkspaceScope().sourcePath
+      const directory = reviewFolder()
       return directory
         ? workingTreeChanges(serverSDK().createClient({ directory, throwOnError: true }), directory)
         : Promise.resolve(undefined)
@@ -5072,13 +5112,13 @@ export default function NewLayout(props: ParentProps) {
       return workflowModel(reviewModels(), byokProviders.connected(), { evidence: reviewModelEvidence() })
     },
     onApplyFix: (fix) => {
-      const directory = activeWorkspaceScope().sourcePath
+      const directory = reviewFolder()
       if (!directory) return Promise.reject(new Error("Open a repository before applying a fix."))
       return applyReviewFix(serverSDK().createClient({ directory, throwOnError: true }), directory, fix)
     },
     onAskAgent: (text) =>
       askAgent(text, (prompt) => {
-        const directory = activeWorkspaceScope().sourcePath
+        const directory = reviewFolder()
         if (directory) tabs.newDraft({ server: server.key, directory }, prompt, { send: true })
       }),
   }
@@ -5246,6 +5286,7 @@ export default function NewLayout(props: ParentProps) {
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
+    reviewFolder: () => reviewFolder() || undefined,
     repository: presentRepository,
     taskOpen,
     elsewhere: () => {
@@ -5337,10 +5378,7 @@ export default function NewLayout(props: ParentProps) {
       {/* Kept under the flag too: it renders a 0 px header, the title strip (0 tall for Signature) and the back,
           forward and tab commands. */}
       <Titlebar />
-      <PromptTrustBanner
-        client={() => (activeProjectPath() ? serverSDK().createClient({ directory: activeProjectPath() }) : undefined)}
-        listen={(fn) => serverSDK().event.listen(fn)}
-      />
+      <PromptTrustBanner target={heldFilesTarget} />
       <main
         data-vector-main-stage
         data-vxs-stage={signature() ? "" : undefined}

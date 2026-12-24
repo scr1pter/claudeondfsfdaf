@@ -1075,6 +1075,33 @@ test("with another server open, the agent's page asks this computer about its fi
   expect(asked.map(decodeURIComponent).filter((path) => path.includes(WORKTREE))).toEqual([])
 })
 
+test("with another server open, the agent's page tells of the prompt files held on this computer", async ({ page }) => {
+  const writes: string[] = []
+  await open(
+    page,
+    {},
+    {
+      path: PLACE,
+      route: async (page) => {
+        await otherServer([])(page)
+        await page.route(/\/config\/prompt-trust(?:\/approve)?(?:\?|$)/, (route) => {
+          const url = new URL(route.request().url())
+          const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+          if (route.request().method() === "POST") writes.push(url.origin)
+          const path = url.origin === otherBox ? "/root/night.md" : "/home/you/AGENTS.md"
+          return route.fulfill({ json: { held: [path], files: [{ path, fingerprint: "one" }], approved: 1 }, headers })
+        })
+      },
+    },
+  )
+  const banner = page.locator('[data-component="prompt-trust-banner"]')
+  await banner.getByRole("button", { name: "Show files" }).click()
+  await expect(banner.getByRole("listitem")).toHaveText(["/home/you/AGENTS.md"])
+  await banner.getByRole("button", { name: "Approve" }).click()
+  await expect.poll(() => writes).toHaveLength(1)
+  expect(writes[0]).not.toBe(otherBox)
+})
+
 test("with another server open, a merged agent leads back to its task on this computer", async ({ page }) => {
   await open(page, {}, { view: "changes", route: otherServer([]) })
   await pane(page).getByRole("button", { name: "Merge all" }).click()

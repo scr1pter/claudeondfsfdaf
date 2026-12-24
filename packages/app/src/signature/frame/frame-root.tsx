@@ -76,7 +76,11 @@ function useDialogFocus() {
   const focus = {
     last: undefined as HTMLElement | undefined,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    /** A key or the pointer was used since the last dialog closed. */
+    used: false,
   }
+  makeEventListener(window, "pointerdown", () => (focus.used = true), { capture: true })
+  makeEventListener(window, "keydown", (event) => event.repeat || (focus.used = true), { capture: true })
   makeEventListener(document, "focusin", (event) => {
     if (!(event.target instanceof HTMLElement)) return
     // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
@@ -88,7 +92,8 @@ function useDialogFocus() {
   })
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
   // What was said yes to can still be saved, which disables the control that asked, or takes it away in the end. The
-  // page of Settings has the keyboard meanwhile (`resting`) and hands it on, unless the person has gone elsewhere.
+  // page of Settings has the keyboard meanwhile (`resting`) and hands it on, unless the person has gone elsewhere or
+  // reads on there: scrolling with the keys or a click on its text leaves the focus where it is.
   const restore = (last: HTMLElement | undefined, looks: number, wait: number, resting?: Element) => {
     focus.timer = setTimeout(() => {
       const free = () => document.activeElement === document.body || document.activeElement === resting
@@ -97,7 +102,8 @@ function useDialogFocus() {
       if (fallback) fallback.focus({ preventScroll: true })
       const rests = fallback && fallback.matches(SETTINGS) ? fallback : resting
       if (looks > 1) return restore(last, looks - 1, 50, rests)
-      if (rests && last?.matches(":disabled")) giveFocusBack(last, rests)
+      if (rests && last?.matches(":disabled"))
+        giveFocusBack(last, () => !focus.used && document.activeElement === rests)
     }, wait)
   }
   createEffect(
@@ -105,8 +111,10 @@ function useDialogFocus() {
       () => dialog.active,
       (open, before) => {
         clearTimeout(focus.timer)
+        if (open || !before) return
+        focus.used = false
         // One that only holds (a modal of the redesign's own) gives the focus back itself, as far as it knows where to.
-        if (!open && before) restore(focus.last, before === true ? 1 : 10, 0)
+        restore(focus.last, before === true ? 1 : 10, 0)
       },
     ),
   )
