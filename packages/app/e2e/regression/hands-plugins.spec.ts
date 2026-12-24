@@ -1,7 +1,8 @@
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
 import type { FakeComputerScript } from "../../src/features/computer/fake-platform"
+import { openSidebarEntry } from "../utils/app"
 import { installFakeComputer } from "../utils/fake-computer"
 import { mockVectorServer, type MockServerConfig } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -137,7 +138,7 @@ async function openPlugins(
 }
 
 async function showPlugins(page: Page) {
-  await page.locator('[data-tour="nav-plugins"]').click()
+  await openSidebarEntry(page, page.locator('[data-tour="nav-plugins"]'))
   const dialog = page.getByRole("dialog", { name: "Plugins" })
   // The rows render together, so a present neighbour means an absent entry was left out rather than not drawn yet.
   await expect(dialog.locator('[data-plugin="chrome-devtools"]')).toBeVisible()

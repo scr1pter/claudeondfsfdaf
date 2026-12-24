@@ -162,6 +162,11 @@ export function classify(policy: LocalMode.Policy, input: string | URL): Class {
   return hostClass(url.hostname)
 }
 
+/** Whether a company's entry on the model server list stands for many servers: a wildcard or a range of addresses. */
+export function matchesMany(entry: string) {
+  return entry.includes("*") || cidr(entry) !== undefined
+}
+
 /** Whether the url's origin is on the model server list. */
 export function listed(policy: LocalMode.Policy, input: string | URL) {
   const url = parse(input)

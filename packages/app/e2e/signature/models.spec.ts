@@ -663,11 +663,17 @@ test("flag on: on the New session page the picker opens on the side of the box w
   await expect(picker).toHaveCount(0)
   // The terminal pushes the box up, and the room is under it.
   await page.setViewportSize({ width: 1520, height: 900 })
-  await page.locator("[data-vxs-header]").getByRole("button", { name: "Terminal" }).click()
+  const terminal = page.locator("[data-vxs-header]").getByRole("button", { name: "Terminal" })
+  await terminal.click()
   await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(320)
   await openPicker(page)
   await expect.poll(side).toBe("below")
   await expect(manage).toBeInViewport({ ratio: 1 })
+  // An open picker changes sides too. A real click on the button would close it first.
+  await terminal.evaluate((button) => (button as HTMLElement).click())
+  await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(320)
+  await page.setViewportSize({ width: 1520, height: 880 })
+  await expect.poll(side).toBe("above")
 })
 
 test("flag on: the Codium ring stays beside a local model", async ({ page }) => {

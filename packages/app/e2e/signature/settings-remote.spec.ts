@@ -2,7 +2,7 @@
 // arguments. The desktop bridges and the plan are fakes (signature-scenarios/settings-remote.ts): nothing here pairs a
 // phone, merges a pull request or reaches a host. F9 opens Settings.
 // Needs a development server. Run: bunx playwright test e2e/signature/settings-remote.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { opsMerge, opsRoute } from "../../src/features/cloud/ops/ops-requests"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import scenario, {
@@ -19,7 +19,7 @@ async function open(
   page: Page,
   settings: "remote" | "production",
   options: RemoteOptions = {},
-  size: { width?: number; sidebar?: number } = {},
+  size: { width?: number; sidebar?: number; page?: string } = {},
 ) {
   const setup = scenario({ settings, ...options })
   await page.setViewportSize({ width: size.width ?? 1520, height: 900 })
@@ -43,7 +43,7 @@ async function open(
     // A dialog already open hides the page from assistive technology.
     root(page).getByRole("heading", {
       level: 1,
-      name: settings === "remote" ? "Remote" : "Production",
+      name: size.page ?? (settings === "remote" ? "Remote" : "Production"),
       includeHidden: true,
     }),
   ).toBeVisible()
@@ -85,6 +85,43 @@ const keepsFocus = (page: Page) =>
   expect
     .poll(() => page.evaluate(() => !!document.activeElement && document.activeElement !== document.body))
     .toBe(true)
+
+/** Two clicks on one spot, close enough to be one double click, as a hand makes them: the page may move in between. */
+const doubleClick = async (page: Page, target: Locator, apart: number) => {
+  await target.scrollIntoViewIfNeeded()
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down({ clickCount: 1 })
+  await page.mouse.up({ clickCount: 1 })
+  await page.waitForTimeout(apart)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+}
+
+/** The app reads the account's plan again, as it does after a billing window; it answers `plan` from now on. */
+async function readPlanAgain(page: Page, plan: object | undefined) {
+  const reads = (await calls(page, "codium")).length
+  await page.evaluate(async (plan) => {
+    ;(window as unknown as { settingsFake: SettingsFake }).settingsFake.setPlan(plan)
+    // The module the app itself loaded, under the address the development server gave it.
+    const loaded = performance
+      .getEntriesByType("resource")
+      .find((entry) => entry.name.includes("/src/vector-account.ts"))
+    const account: { codiumChanged: () => void } = await import(loaded!.name)
+    account.codiumChanged()
+  }, plan)
+  await expect.poll(async () => (await calls(page, "codium")).length).toBeGreaterThan(reads)
+}
+
+/** A link inside the app, which changes the address without loading the page again. */
+const follow = (page: Page, href: string) =>
+  page.evaluate((href) => {
+    const link = document.createElement("a")
+    link.href = href
+    document.body.append(link)
+    link.click()
+    link.remove()
+  }, href)
 
 test.describe("Remote", () => {
   test("the board's page, and the switch turns Remote off and on", async ({ page }) => {
@@ -313,10 +350,53 @@ test.describe("Remote", () => {
     await expect(root(page).getByText(/5 phones paired, the most it keeps\. Remove one first\./)).toBeVisible()
   })
 
-  test("without the desktop app the page says where Remote is", async ({ page }) => {
-    await open(page, "remote", { desktop: false })
-    await expect(root(page).getByText("Remote is part of the Vector desktop app.")).toBeVisible()
-    await expect(root(page).getByRole("switch", { name: "Vector Remote" })).toHaveCount(0)
+  test("without the desktop app there is no such page, and its address leads to General", async ({ page }) => {
+    await open(page, "remote", { desktop: false }, { page: "General" })
+    await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+    await expect(root(page).getByRole("button", { name: "Remote", exact: true })).toHaveCount(0)
+  })
+
+  for (const apart of [0, 180])
+    test(`a double click on Remove removes one phone (${apart} ms apart)`, async ({ page }) => {
+      await open(page, "remote", { phones: 3 })
+      await doubleClick(page, button(page, "Remove iPhone"), apart)
+      await expect(button(page, "Remove iPhone")).toHaveCount(0)
+      await page.waitForTimeout(500)
+      expect(await calls(page, "unpair")).toEqual([["phone-1"]])
+      await button(page, "Remove Work phone").press("Enter")
+      await expect(button(page, "Remove Work phone")).toHaveCount(0)
+      expect(await calls(page, "unpair")).toEqual([["phone-1"], ["phone-2"]])
+    })
+
+  test("news from the desktop leaves the keyboard where it is", async ({ page }) => {
+    await open(page, "remote", { phones: 2 })
+    await button(page, "Remove Work phone").focus()
+    await fake(page, (fake) => fake.change({ state: "connecting" }))
+    await expect(root(page).getByText("Connecting…")).toBeVisible()
+    await expect(button(page, "Remove Work phone")).toBeFocused()
+  })
+
+  test("Pair a phone says why it is off", async ({ page }) => {
+    await open(page, "remote", { remote: "off" })
+    await expect(root(page).getByText("Turn on Vector Remote first.")).toBeVisible()
+    await expect(button(page, "Pair a phone")).toBeDisabled()
+    await expect(button(page, "Pair a phone")).toHaveAccessibleDescription("Turn on Vector Remote first.")
+    await root(page).getByRole("switch", { name: "Vector Remote" }).press("Space")
+    await expect(button(page, "Pair a phone")).toBeEnabled()
+    await expect(root(page).getByText("Turn on Vector Remote first.")).toHaveCount(0)
+  })
+
+  test("Cancel looks off while They match is on its way, and nothing is cancelled", async ({ page }) => {
+    await open(page, "remote", { pairing: "confirm", holds: ["confirmPairing"] })
+    const cancel = dialog(page).getByRole("button", { name: "Cancel" })
+    await expect(cancel).not.toHaveAttribute("aria-disabled", "true")
+    await dialog(page).getByRole("button", { name: "They match" }).click()
+    await expect(cancel).toHaveAttribute("aria-disabled", "true")
+    await page.keyboard.press("Escape")
+    await expect(dialog(page)).toBeVisible()
+    await fake(page, (fake) => fake.release("confirmPairing"))
+    await expect(dialog(page)).toHaveCount(0)
+    expect(await calls(page, "cancelPairing")).toEqual([])
   })
 })
 
@@ -639,17 +719,165 @@ test.describe("Production", () => {
   })
 
   for (const plan of ["limited", "signed-out", "unreadable"] as const)
-    test(`no checks to show (${plan}) asks for nothing and does not stay blank`, async ({ page }) => {
-      await open(page, "production", { plan })
-      await expect(root(page).getByRole("tab")).toHaveCount(0)
-      // Something under the title and its subtitle says why.
-      await expect(root(page).locator('[data-part="sections"]')).not.toBeEmpty()
+    test(`without the plan (${plan}) there is no such page, and its address leads to General`, async ({ page }) => {
+      await open(page, "production", { plan }, { page: "General" })
+      await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+      await expect(root(page).getByRole("button", { name: "Production", exact: true })).toHaveCount(0)
       expect(await fake(page, (fake) => fake.requests)).toEqual([])
     })
 
-  test("without the desktop app the page says where the checks are", async ({ page }) => {
-    await open(page, "production", { desktop: false })
-    await expect(root(page).getByText("Production checks open in the Vector desktop app.")).toBeVisible()
+  test("without the desktop app there is no such page either", async ({ page }) => {
+    await open(page, "production", { desktop: false }, { page: "General" })
+    await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+    await expect(root(page).getByRole("button", { name: "Production", exact: true })).toHaveCount(0)
+  })
+
+  test("a card that cannot be read leaves the page up, with a way back and another try", async ({ page }) => {
+    const message = "Vector could not read this card."
+    await open(page, "production", { fails: { card: { status: 500, message } } })
+    // With a single card, opening the tab opens it.
+    await tab(page, "Ship Desk").click()
+    await expect(root(page).getByRole("alert").filter({ hasText: message })).toBeVisible()
+    await button(page, "All cards").click()
+    await button(page, /vector #2204/).click()
+    await expect(root(page).getByRole("alert").filter({ hasText: message })).toBeVisible()
+    await fake(page, (fake) => fake.release("card"))
+    await button(page, "Try again").click()
+    await expect(card(page, "#2204").getByRole("button", { name: "Approve and merge" })).toBeVisible()
+  })
+
+  test("All cards is there while a card loads", async ({ page }) => {
+    await open(page, "production", { checks: "every", holds: ["card"] })
+    await tab(page, "Ship Desk").click()
+    await button(page, /#2204/).click()
+    await button(page, "All cards").click()
+    await expect(button(page, /#2205/)).toBeVisible()
+  })
+
+  for (const apart of [0, 180])
+    test(`a double click on Remove removes one URL and one domain (${apart} ms apart)`, async ({ page }) => {
+      await open(page, "production", { checks: "every" })
+      await tab(page, "Domains and URLs").click()
+      await doubleClick(page, button(page, "Remove https://vectordev.ai/pricing"), apart)
+      await expect(row(page, "https://vectordev.ai/pricing")).toHaveCount(0)
+      await page.waitForTimeout(500)
+      await doubleClick(page, button(page, "Remove docs.vectordev.ai"), apart)
+      await expect(row(page, "docs.vectordev.ai")).toHaveCount(0)
+      await page.waitForTimeout(500)
+      expect(await changes(page)).toEqual([
+        { kind: "remove-monitor", id: MONITOR.pricing },
+        { kind: "remove-domain", domain: "docs.vectordev.ai" },
+      ])
+    })
+
+  test("a refused merge is told where it was asked, and goes with its card", async ({ page }) => {
+    const message = "GitHub refused this merge."
+    await open(page, "production", { checks: "every", fails: { merge: { message } } })
+    const refused = page.getByRole("alert").filter({ hasText: message })
+    const incident = card(page, "A release of example/site broke checks that passed before")
+    await incident.getByRole("button", { name: "Undo here" }).click()
+    await incident.getByRole("button", { name: "Merge with my GitHub sign-in" }).click()
+    await expect(incident.getByRole("alert")).toHaveText(message)
+    await expect(refused).toHaveCount(1)
+    await tab(page, "Ship Desk").click()
+    await expect(refused).toHaveCount(0)
+    await button(page, /#2204/).click()
+    await expect(card(page, "#2204").getByRole("img")).toHaveCount(3)
+    await card(page, "#2204").getByRole("button", { name: "Approve and merge" }).click()
+    await card(page, "#2204").getByRole("button", { name: "Merge with my GitHub sign-in" }).click()
+    await expect(card(page, "#2204").getByRole("alert")).toHaveText(message)
+    await expect(card(page, "#2204").getByRole("alert")).toBeInViewport()
+    await button(page, "All cards").click()
+    await expect(refused).toHaveCount(0)
+    await button(page, /#2205/).click()
+    await expect(card(page, "#2205")).toBeVisible()
+    await expect(refused).toHaveCount(0)
+  })
+
+  test("a merge refused after its card was left names the pull request", async ({ page }) => {
+    const message = "GitHub refused this merge."
+    await open(page, "production", { checks: "every", fails: { merge: { message } }, holds: ["merge"] })
+    await tab(page, "Ship Desk").click()
+    await button(page, /#2204/).click()
+    await card(page, "#2204").getByRole("button", { name: "Approve and merge" }).click()
+    await card(page, "#2204").getByRole("button", { name: "Merge with my GitHub sign-in" }).click()
+    await button(page, "All cards").click()
+    await button(page, /#2205/).click()
+    await fake(page, (fake) => fake.release("merge", true))
+    await expect(page.getByText("example/vector #2204 was not merged.")).toBeVisible()
+    await expect(page.getByText(message)).toBeVisible()
+    await expect(card(page, "#2205")).toBeVisible()
+    await expect(root(page).getByText(message)).toHaveCount(0)
+  })
+
+  test("a late merge answer leaves the card that is open now", async ({ page }) => {
+    await open(page, "production", { checks: "every", holds: ["merge"] })
+    await tab(page, "Ship Desk").click()
+    await button(page, /#2204/).click()
+    await card(page, "#2204").getByRole("button", { name: "Approve and merge" }).click()
+    await card(page, "#2204").getByRole("button", { name: "Merge with my GitHub sign-in" }).click()
+    await button(page, "All cards").click()
+    await button(page, /#2205/).click()
+    await expect(card(page, "#2205")).toBeVisible()
+    await fake(page, (fake) => fake.release("merge"))
+    await expect(page.getByText("Merged #2204 in example/vector.")).toBeVisible()
+    await expect(card(page, "#2205")).toBeVisible()
+    await button(page, "All cards").click()
+    await expect(button(page, /#2204/)).toContainText("Merged")
+  })
+
+  test("adding takes neither the focus nor what was typed meanwhile", async ({ page }) => {
+    await open(page, "production", { holds: ["add-monitor", "add-domain"] })
+    await tab(page, "Domains and URLs").click()
+    const url = root(page).getByRole("textbox", { name: "URL for On Call to check" })
+    const domain = root(page).getByRole("textbox", { name: "Domain to verify" })
+    await url.fill("https://vectordev.ai/one")
+    await url.press("Enter")
+    await domain.click()
+    await page.keyboard.type("example")
+    await fake(page, (fake) => fake.release("add-monitor"))
+    await expect(row(page, "https://vectordev.ai/one")).toBeVisible()
+    await expect(url).toHaveValue("")
+    await expect(domain).toBeFocused()
+    await page.keyboard.type(".org")
+    await expect(domain).toHaveValue("example.org")
+    await domain.press("Enter")
+    await domain.fill("example.net")
+    await fake(page, (fake) => fake.release("add-domain"))
+    await expect(row(page, "example.org")).toBeVisible()
+    await expect(domain).toHaveValue("example.net")
+    await expect(domain).toBeFocused()
+  })
+
+  test("a plan that cannot be read again leaves the page as it is; signing out empties it", async ({ page }) => {
+    await open(page, "production")
+    await tab(page, "Domains and URLs").click()
+    const url = root(page).getByRole("textbox", { name: "URL for On Call to check" })
+    await url.fill("https://vectordev.ai/typed")
+    await readPlanAgain(page, undefined)
+    await readPlanAgain(page, {
+      signedIn: true,
+      enabled: false,
+      access: false,
+      error: "Vector could not load your plan.",
+    })
+    await page.waitForTimeout(300)
+    await expect(url).toHaveValue("https://vectordev.ai/typed")
+    await expect(url).toBeFocused()
+    await readPlanAgain(page, { signedIn: false, enabled: false, access: false })
+    await expect(url).toHaveCount(0)
+    await expect(root(page).getByRole("tab")).toHaveCount(0)
+  })
+
+  test("a second heading's address on the same tab picks the tab again", async ({ page }) => {
+    await open(page, "production")
+    await follow(page, "/place/settings/production/vxs.settings.production.call")
+    await expect(root(page).getByRole("heading", { name: "On Call", exact: true })).toBeFocused()
+    await tab(page, "Incidents").click()
+    await expect(tab(page, "Incidents")).toHaveAttribute("aria-selected", "true")
+    await follow(page, "/place/settings/production/vxs.settings.production.domains")
+    await expect(tab(page, "Domains and URLs")).toHaveAttribute("aria-selected", "true")
+    await expect(root(page).getByRole("heading", { name: "Domains", exact: true })).toBeFocused()
   })
 })
 
@@ -681,3 +909,52 @@ for (const sidebar of [228, 460]) {
     }
   })
 }
+
+// The pages these two replace share their hooks, and stay in use with the new design off.
+test.describe("today's pages", () => {
+  const openToday = async (page: Page, name: "Remote" | "Production", options: RemoteOptions) => {
+    const setup = scenario(options)
+    await page.setViewportSize({ width: 1500, height: 1000 })
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await seedSignature(page, { on: false, storage: setup.storage })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await page.getByRole("button", { name: "Settings", exact: true }).click()
+    await page.locator(".settings-v2-workspace").getByRole("tab", { name, exact: true }).click()
+  }
+
+  test("a double click on Remove removes one phone", async ({ page }) => {
+    await openToday(page, "Remote", { phones: 3 })
+    const remove = page.locator(".settings-remote-phone").getByRole("button", { name: "Remove" })
+    await doubleClick(page, remove.first(), 180)
+    await expect(remove).toHaveCount(2)
+    await page.waitForTimeout(500)
+    expect(await calls(page, "unpair")).toEqual([["phone-1"]])
+    await remove.first().press("Enter")
+    await expect(remove).toHaveCount(1)
+  })
+
+  test("a card that cannot be read leaves the page up", async ({ page }) => {
+    await openToday(page, "Production", { fails: { card: { status: 500, message: "No card." } } })
+    await page.getByRole("tab", { name: "Ship Desk", exact: true }).click()
+    await page.getByRole("button", { name: /vector #2204/ }).click()
+    await expect(page.locator(".settings-ops-error")).toBeVisible()
+    await page.getByRole("button", { name: "All cards" }).click()
+    await expect(page.getByRole("button", { name: /vector #2204/ })).toBeVisible()
+  })
+
+  test("a late merge answer leaves the card that is open now", async ({ page }) => {
+    await openToday(page, "Production", { checks: "every", holds: ["merge"] })
+    await page.getByRole("tab", { name: "Ship Desk", exact: true }).click()
+    await page.getByRole("button", { name: /vector #2204/ }).click()
+    await page.getByRole("button", { name: "Approve and merge" }).click()
+    await page.getByRole("button", { name: "Merge with my GitHub sign-in" }).click()
+    await page.getByRole("button", { name: "All cards" }).click()
+    await page.getByRole("button", { name: /vector #2205/ }).click()
+    const open2205 = page.getByRole("article").filter({ hasText: "#2205" })
+    await expect(open2205).toBeVisible()
+    await fake(page, (fake) => fake.release("merge"))
+    await expect(page.getByText("Merged #2204 in example/vector.")).toBeVisible()
+    await expect(open2205).toBeVisible()
+  })
+})

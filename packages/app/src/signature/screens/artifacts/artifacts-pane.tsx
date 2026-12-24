@@ -13,6 +13,7 @@ import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
+import { ESCAPE_FIRST } from "../../frame/covers"
 import type { PanelContext } from "../../registry/context"
 import { ArtifactGlyph, Chevron } from "./artifact-glyph"
 import { ArtifactPreview } from "./artifact-preview"
@@ -37,12 +38,7 @@ globalThis.window?.addEventListener(
   "keydown",
   (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || !escape.back) return
-    if (
-      document.querySelector(
-        '[data-dialog-layer], [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]',
-      )
-    )
-      return
+    if (document.querySelector(ESCAPE_FIRST)) return
     const target = event.target
     if (target !== document.body && !(target instanceof Element && target.closest('[data-vxs-screen="artifacts"]')))
       return
