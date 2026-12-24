@@ -56,6 +56,7 @@ html[data-shell="signature"] [data-vxs-session-dialog="push"] [data-vxs="dialog-
 html[data-shell="signature"] [data-vxs-session-dialog="watch"] [data-vxs="dialog-body"] {
   gap: 12px;
 }
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-vxs="dialog-body"],
 html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-vxs="dialog-body"] {
   padding-top: 16px;
 }
@@ -310,6 +311,10 @@ html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check"] {
   gap: 8px;
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
+}
+/* A path has few places to break. */
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-part="check"] {
+  overflow-wrap: anywhere;
 }
 html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check"][data-disabled] {
   color: var(--vxs-text-disabled);
@@ -728,6 +733,7 @@ html[data-shell="signature"] [data-vxs-session-dialog] [data-part="push-log"] {
 }
 
 /* Delete. */
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-part="title"],
 html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-part="title"] {
   margin: 0;
   font: 600 15px/20px var(--vxs-font-ui);

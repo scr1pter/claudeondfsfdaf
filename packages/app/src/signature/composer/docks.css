@@ -59,7 +59,13 @@ html[data-shell="signature"] [data-vxs-composer="work"] [data-slot="orbit"] {
   display: grid;
   place-items: center;
   flex: none;
+  width: 12px;
+  height: 12px;
   color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-composer="work"][data-paused] [data-slot="orbit"] {
+  color: var(--vxs-text-2);
 }
 
 html[data-shell="signature"] [data-vxs-composer="work"] > :not([data-slot="orbit"]) {

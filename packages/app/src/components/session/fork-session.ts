@@ -1,6 +1,6 @@
 // Forking a session from one of the user's messages. Both fork dialogs use it: today's (components/dialog-fork.tsx) and
 // the Signature one (signature/screens/session-dialogs/fork.tsx).
-import { createMemo } from "solid-js"
+import { createMemo, onCleanup } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { useSync } from "@/context/sync"
 import { useSDK } from "@/context/sdk"
@@ -8,6 +8,7 @@ import { usePrompt } from "@/context/prompt"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { showToast } from "@/utils/toast"
 import { takenBack } from "@/utils/prompt"
+import { requireServerKey, sessionHref } from "@/utils/session-route"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { useLanguage } from "@/context/language"
 import type { Message, Part, TextPart } from "@vectordevai/sdk/v2/client"
@@ -31,6 +32,8 @@ export function createForkSession() {
   const prompt = usePrompt()
   const dialog = useDialog()
   const language = useLanguage()
+  const dialogGone = { value: false }
+  onCleanup(() => (dialogGone.value = true))
 
   const messages = createMemo(() => (params.id ? userMessages(sync().data, params.id) : []))
 
@@ -40,6 +43,7 @@ export function createForkSession() {
 
     const sessionID = params.id
     if (!sessionID) return
+    const serverKey = params.serverKey
 
     const parts = sync().data.part[item.id] ?? []
     const restored = takenBack(parts, {
@@ -55,9 +59,13 @@ export function createForkSession() {
           showToast({ title: language.t("common.requestFailed") })
           return
         }
-        close()
-        prompt.set(restored, undefined, { dir, id: forked.data.id })
-        navigate(`/${dir}/session/${forked.data.id}`)
+        // Closed by hand meanwhile, there can be another dialog in its place.
+        if (!dialogGone.value) close()
+        const id = forked.data.id
+        prompt.set(restored, undefined, { dir, id })
+        // Whoever went to another session meanwhile stays there.
+        if (params.id === sessionID && params.serverKey === serverKey)
+          navigate(serverKey ? sessionHref(requireServerKey(serverKey), id) : `/${dir}/session/${id}`)
         done?.()
       })
       .catch((err: unknown) => {

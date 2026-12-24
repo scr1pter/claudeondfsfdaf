@@ -5,7 +5,7 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { DialogEgressLog } from "./egress-log"
 import { DialogLocalCovers, EgressPopover } from "./egress-popover"
 import { blockedNotice, pillText, pillTitle } from "./local-model"
-import { SignatureSent } from "@/signature/composer/model-picker/sent"
+import { SignatureSent, type SentPlace } from "@/signature/composer/model-picker/sent"
 import { useSignature } from "@/signature/flag"
 import { useChatSettings } from "@/features/chat-settings"
 import { showToast } from "@/utils/toast"
@@ -25,6 +25,8 @@ export function LocalStatusPill(props: {
   sessionID?: string
   /** The title of a session the network log names, when the app knows it. */
   sessionTitle?: (id: string) => string | undefined
+  /** The new design's place button, which opens the popover in the pill's stead. */
+  place?: SentPlace
 }) {
   // Dialogs open from here, not from the popover, whose content is gone once it closes.
   const dialog = useDialog()
@@ -114,6 +116,7 @@ export function LocalStatusPill(props: {
             reader={props.reader}
             status={status()}
             sessionID={props.sessionID}
+            place={props.place}
             open={open()}
             onOpenChange={setOpen}
             onOpen={(view) => void show(view)}

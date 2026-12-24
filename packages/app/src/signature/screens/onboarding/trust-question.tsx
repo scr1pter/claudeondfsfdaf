@@ -38,7 +38,13 @@ export function TrustQuestion(props: {
         <VxsButton kind="ghost" onClick={() => props.onNotNow()}>
           {props.notNow}
         </VxsButton>
-        <VxsButton kind="primary" disabled={props.pending} onClick={() => props.onTrust()}>
+        {/* A disabled button would lose the keyboard, also for an answer that is refused. A second press does nothing. */}
+        <VxsButton
+          kind="primary"
+          aria-disabled={props.pending ? "true" : undefined}
+          data-disabled={props.pending ? "" : undefined}
+          onClick={() => props.onTrust()}
+        >
           {props.trust}
         </VxsButton>
       </VxsDialogFooter>

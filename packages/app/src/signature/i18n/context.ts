@@ -40,6 +40,7 @@ export const context = {
   "vxs.context.compacting": "Compacting",
   "vxs.context.compactNote": "Summarises the conversation so far to free space.",
   "vxs.context.compactBusy": "Available when the run is done.",
+  "vxs.context.compactUndone": "Available when no messages are rolled back.",
   "vxs.context.compactEmpty": "Nothing to summarise yet.",
   "vxs.context.compactDone": "Nothing new to summarise yet.",
   "vxs.context.compactFailed": "Couldn’t compact the conversation. Try again.",

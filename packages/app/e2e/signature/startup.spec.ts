@@ -150,6 +150,9 @@ async function picture(page: Page) {
   return path
 }
 
+/** The fixture's own script: by its file on the dev server, by its chunk in the test build. */
+const CODE = /signature-startup(?:\.tsx|-[^/]*\.js)/
+
 /** Not one pixel that a person could tell apart (the gate's own tolerance). */
 async function expectSame(page: Page, before: string) {
   expect(await compareImages(before, await picture(page))).toMatchObject({ pass: true, different: 0 })
@@ -207,7 +210,7 @@ for (const [name, prepare] of [
         }
       })
     // Only the page's own launch screen: the app's code is still on its way.
-    await page.route(/signature-startup\.tsx/, () => {})
+    await page.route(CODE, () => {})
     await open(page, "", { signature: prepare.signature, waitUntil: "commit" })
     await expect(launching(page)).toHaveAttribute("data-state", "veiled")
     await expect.poll(async () => (await frames()).length).toBeGreaterThan(2)
@@ -216,7 +219,7 @@ for (const [name, prepare] of [
 }
 
 test("when the app's code never loads, the failed start still looks like the board", async ({ page }) => {
-  await page.route(/signature-startup\.tsx/, (route) => route.abort())
+  await page.route(CODE, (route) => route.abort())
   await open(page, "")
   await expect(launching(page)).toHaveAttribute("data-state", "failed")
   await expect(button(page, "Reload")).toBeFocused()
@@ -235,7 +238,9 @@ test("the page's launch screen and the app's own are the same picture, before an
   page,
 }) => {
   // The app's code arrives empty: neither the app nor its styles.
-  await page.route(/signature-startup\.tsx/, (route) => route.fulfill({ contentType: "text/javascript", body: "" }))
+  await page.route(CODE, (route) => route.fulfill({ contentType: "text/javascript", body: "" }))
+  // The test build links the styles in the page itself.
+  await page.route(/\/assets\/[^/]*\.css/, (route) => route.fulfill({ contentType: "text/css", body: "" }))
   await open(page, "")
   await expect(launching(page).getByText("Still starting…")).toBeVisible()
   const first = await picture(page)
