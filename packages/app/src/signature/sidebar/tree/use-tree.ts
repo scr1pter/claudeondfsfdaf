@@ -18,6 +18,7 @@ import { usePlatform } from "@/context/platform"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
+import { shownPatterns } from "@/pages/session/composer/terminal-permission-scope"
 import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
@@ -25,8 +26,8 @@ import { formatServerError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import type { CloudHost } from "../../data/cloud-host"
-import { projectFolders, useLiveItems } from "../../data/live-items"
 import { askedSite } from "../../composer/asked-site"
+import { projectFolders, useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
 import { pinNames } from "../../frame/pinned-store"
@@ -242,7 +243,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       working: sync.session.data.session_working(session.id),
       asks: ask
         ? ask.permission === "bash" && ask.patterns?.[0]
-          ? language.t("vxs.tree.row.wants", { command: ask.patterns[0] })
+          ? language.t("vxs.tree.row.wants", { command: shownPatterns(ask)[0] })
           : askedSite(ask)
             ? language.t("vxs.tree.row.wants.site", { host: askedSite(ask)! })
             : language.t("vxs.tree.row.permission")

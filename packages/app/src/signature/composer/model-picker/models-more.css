@@ -410,8 +410,72 @@ html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="links"] button
   color: var(--vxs-text);
 }
 
+/* What the place button's own menu offers, while there is a choice. */
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] [data-slot="caption"] {
+  padding: 4px 10px;
+  color: var(--vxs-text-3);
+  font: 500 11px/14px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] [data-slot="about"] {
+  margin: 0;
+  padding: 2px 10px 6px;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--vxs-text-row);
+  font: var(--vxs-type-menu);
+  text-align: left;
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] button:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-models="sent"] [data-slot="run-on"] button:disabled {
+  background: transparent;
+  color: var(--vxs-text-disabled);
+}
+
+/* The place button that opens it: the lock lies over the icon's lower right corner, a change that waits over the upper. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-action="prompt-local-pill"] {
+  position: relative;
+}
+/* Open, the icon keeps its colour. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-action="prompt-local-pill"][aria-expanded="true"] {
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-action="prompt-local-pill"] [data-slot="lock"] {
+  position: absolute;
+  right: 1px;
+  bottom: 2px;
+  display: grid;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  place-items: center;
+}
+html[data-shell="signature"] [data-chip="host"] [data-slot="local-pill-dot"] {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+
 /* The pill in the message box that opens it: a chip like those under the box. */
-html[data-shell="signature"] [data-component="vxs-chip"][data-action="prompt-local-pill"] {
+html[data-shell="signature"] [data-component="vxs-chip"][data-action="prompt-local-pill"]:not([data-chip]) {
   max-width: 200px;
 }
 html[data-shell="signature"] [data-action="prompt-local-pill"] [data-slot="local-pill-dot"] {

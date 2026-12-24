@@ -1,5 +1,5 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Effect, Layer, Context, Schema } from "effect"
+import { Effect, Layer, Context, Schema, Struct } from "effect"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Snapshot } from "../snapshot"
@@ -30,8 +30,27 @@ export const RevertInput = Schema.Struct({
   sessionID: SessionID,
   messageID: MessageID,
   partID: Schema.optional(PartID),
+  overwrite: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description:
+      "Files that get their old version although they changed since the pending undo, as the changed list names them. Every other file that changed stays as it is.",
+  }),
 })
 export type RevertInput = Schema.Schema.Type<typeof RevertInput>
+
+export const UnrevertInput = Schema.Struct(Struct.pick(RevertInput.fields, ["sessionID", "overwrite"]))
+export type UnrevertInput = Schema.Schema.Type<typeof UnrevertInput>
+
+export const ChangedInput = Schema.Struct({ sessionID: SessionID, messageID: Schema.optional(MessageID) })
+export type ChangedInput = Schema.Schema.Type<typeof ChangedInput>
+
+export const Changed = Schema.Struct({
+  files: Schema.Array(Snapshot.Changed),
+  uncovered: Schema.Boolean.annotate({
+    description:
+      "The undo changed files Vector keeps no copy of: ones the repository ignores, or ones too large for a snapshot",
+  }),
+}).annotate({ identifier: "SessionRevertChanged" })
+export type Changed = Schema.Schema.Type<typeof Changed>
 
 export interface Interface {
   // SnapshotUnavailableError surfaces when the snapshot a revert needs has been
@@ -43,12 +62,19 @@ export interface Interface {
     Session.Info,
     Session.BusyError | Snapshot.SnapshotUnavailableError | IsolatedError | WorkflowError
   >
-  readonly unrevert: (input: {
-    sessionID: SessionID
-  }) => Effect.Effect<
+  readonly unrevert: (
+    input: UnrevertInput,
+  ) => Effect.Effect<
     Session.Info,
     Session.BusyError | Snapshot.SnapshotUnavailableError | IsolatedError | WorkflowError
   >
+  /**
+   * The files that changed since the pending undo: the ones a restore keeps, or, with a message, the ones an undo to it
+   * keeps.
+   */
+  readonly changed: (
+    input: ChangedInput,
+  ) => Effect.Effect<Changed, Session.BusyError | Snapshot.SnapshotUnavailableError | IsolatedError | WorkflowError>
   readonly cleanup: (session: Session.Info) => Effect.Effect<void>
 }
 
@@ -81,42 +107,19 @@ const layer = Layer.effect(
         })
     })
 
+    // Uninterruptible: once files changed, what brings them back is stored too, also when the window that asked is gone.
     const revert = Effect.fn("SessionRevert.revert")(function* (input: RevertInput) {
       yield* refuseProtected(input.sessionID)
       yield* state.assertNotBusy(input.sessionID)
       const all = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
-      let lastUser: SessionV1.User | undefined
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+      const to = locate(all, input)
+      if (!to) return session
 
-      let rev: Session.Info["revert"]
-      const patches: Snapshot.Patch[] = []
-      for (const msg of all) {
-        if (msg.info.role === "user") lastUser = msg.info
-        const remaining = []
-        for (const part of msg.parts) {
-          if (rev) {
-            if (part.type === "patch") patches.push(part)
-            continue
-          }
-
-          if (!rev) {
-            if ((msg.info.id === input.messageID && !input.partID) || part.id === input.partID) {
-              const partID = remaining.some((item) => ["text", "tool"].includes(item.type)) ? input.partID : undefined
-              rev = {
-                messageID: !partID && lastUser ? lastUser.id : msg.info.id,
-                partID,
-              }
-            }
-            remaining.push(part)
-          }
-        }
+      const rev: Session.Info["revert"] = {
+        ...to.point,
+        ...(yield* snap.undo(to.patches, pending(session, all), input.overwrite)),
       }
-
-      if (!rev) return session
-
-      rev.snapshot = session.revert?.snapshot ?? (yield* snap.track())
-      if (session.revert?.snapshot) yield* snap.restore(session.revert.snapshot)
-      yield* snap.revert(patches)
       if (rev.snapshot) rev.diff = yield* snap.diff(rev.snapshot)
       const diff = SessionSummary.total(yield* SessionSummary.left(snap, all, rev))
       yield* sessions.setRevert({
@@ -129,25 +132,36 @@ const layer = Layer.effect(
       FileState.forget(input.sessionID)
       yield* PlanSummary.sync(sessions, input.sessionID)
       return yield* sessions.get(input.sessionID).pipe(Effect.orDie)
-    })
+    }, Effect.uninterruptible)
 
-    const unrevert = Effect.fn("SessionRevert.unrevert")(function* (input: { sessionID: SessionID }) {
+    const unrevert = Effect.fn("SessionRevert.unrevert")(function* (input: UnrevertInput) {
       yield* refuseProtected(input.sessionID)
       yield* Effect.logInfo("unreverting", { sessionID: input.sessionID })
       yield* state.assertNotBusy(input.sessionID)
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
       if (!session.revert) return session
-      if (session.revert.snapshot) yield* snap.restore(session.revert.snapshot)
+      const all = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
+      const undone = pending(session, all)
+      if (undone) yield* snap.restore(undone, input.overwrite)
       yield* sessions.clearRevert(input.sessionID)
       yield* SessionSummary.publish(sessions, events, {
         sessionID: input.sessionID,
-        diff: SessionSummary.total(
-          SessionSummary.requests(yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)),
-        ),
+        diff: SessionSummary.total(SessionSummary.requests(all)),
       })
       FileState.forget(input.sessionID)
       yield* PlanSummary.sync(sessions, input.sessionID)
       return yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+    })
+
+    const changed = Effect.fn("SessionRevert.changed")(function* (input: ChangedInput) {
+      yield* refuseProtected(input.sessionID)
+      yield* state.assertNotBusy(input.sessionID)
+      const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+      const all = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
+      const undone = pending(session, all)
+      const to = input.messageID && locate(all, { messageID: input.messageID })
+      if (!undone || (input.messageID && !to)) return { files: [], uncovered: false }
+      return { files: yield* snap.changed(undone, to ? to.patches : []), uncovered: undone.uncovered ?? false }
     })
 
     const cleanup = Effect.fn("SessionRevert.cleanup")(function* (session: Session.Info) {
@@ -238,9 +252,48 @@ const layer = Layer.effect(
       yield* PlanSummary.sync(sessions, sessionID)
     })
 
-    return Service.of({ revert, unrevert, cleanup })
+    return Service.of({ revert, unrevert, changed, cleanup })
   }),
 )
+
+/** Where an undo to this message or part starts, and the file changes it takes back. */
+function locate(messages: readonly SessionV1.WithParts[], input: { messageID: MessageID; partID?: PartID }) {
+  let lastUser: SessionV1.User | undefined
+  let point: { messageID: MessageID; partID?: PartID } | undefined
+  const patches: Snapshot.Patch[] = []
+  for (const msg of messages) {
+    if (msg.info.role === "user") lastUser = msg.info
+    const remaining = []
+    for (const part of msg.parts) {
+      if (point) {
+        if (part.type === "patch") patches.push(part)
+        continue
+      }
+
+      if ((msg.info.id === input.messageID && !input.partID) || part.id === input.partID) {
+        const partID = remaining.some((item) => ["text", "tool"].includes(item.type)) ? input.partID : undefined
+        point = {
+          messageID: !partID && lastUser ? lastUser.id : msg.info.id,
+          partID,
+        }
+      }
+      remaining.push(part)
+    }
+  }
+  return point && { point, patches }
+}
+
+/** The session's pending undo, when it has the snapshots to take its file changes back. */
+function pending(session: Session.Info, messages: readonly SessionV1.WithParts[]): Snapshot.Pending | undefined {
+  if (!session.revert?.snapshot) return
+  return {
+    snapshot: session.revert.snapshot,
+    after: session.revert.after,
+    kept: session.revert.kept,
+    uncovered: session.revert.uncovered,
+    patches: locate(messages, session.revert)?.patches ?? [],
+  }
+}
 
 export const node = LayerNode.make({
   service: Service,

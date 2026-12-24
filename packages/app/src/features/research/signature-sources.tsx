@@ -47,12 +47,14 @@ export function SignatureSources(props: ResearchSourcesProps) {
     if (lead() !== props.sessionID) void sync().session.sync(lead())
   })
   const live = () => lanes().filter(atWork)
-  const settled = useSettled(() => !sync().data.session_working(lead()) && live().length === 0)
+  // The answer to another question is not this run's work.
+  const busy = () => group()?.current !== false && sync().data.session_working(lead())
+  const settled = useSettled(() => !busy() && live().length === 0)
   const status = () =>
     runStatus({
       saved: run()?.status,
       group: group(),
-      working: sync().data.session_working(lead()),
+      working: busy(),
       live: live().length,
       settled: settled(),
     })

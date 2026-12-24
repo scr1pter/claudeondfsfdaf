@@ -633,14 +633,13 @@ test("closing the drawer keeps the pick, its note and the frozen page", async ({
   await expect(note(page).getByRole("textbox")).toHaveValue("Too tight")
 })
 
-test("an ask to open a site names it in the chat, in the sidebar and in the work line", async ({ page }) => {
+test("an ask to open a site names it in the chat and in the sidebar", async ({ page }) => {
   await open(page, { browser: "waiting" })
   const ask = page.locator('[data-vxs-composer="ask"]')
   await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
-  await expect(ask).toContainText("Allow always holds in this repository until Vector restarts.")
+  await expect(ask).toContainText("Allow always remembers this site. Local servers never ask.")
   await expect(ask).not.toContainText("https://")
   await expect(page.locator("#root")).toContainText("Wants to open vectordev.ai")
-  await expect(page.locator("#root")).toContainText("Waiting for you to answer")
 })
 
 test("removing a pick's chip takes its picture and its mark on the page away", async ({ page }) => {

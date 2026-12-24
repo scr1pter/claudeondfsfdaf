@@ -12,7 +12,7 @@ const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const OPEN_PREVIEW = "vector:open-browser-preview"
 const OPEN_SOURCES = "vector:open-research-sources"
 
-async function open(page: Page, input: { on?: boolean; files?: string[] } = {}) {
+async function open(page: Page, input: { on?: boolean; files?: string[]; storage?: Record<string, string> } = {}) {
   const setup = scenario()
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -34,7 +34,7 @@ async function open(page: Page, input: { on?: boolean; files?: string[] } = {}) 
   }
   await seedSignature(page, {
     on: input.on ?? true,
-    storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded" }) },
+    storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded" }), ...input.storage },
   })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
@@ -223,6 +223,29 @@ test("flag on: the handle between chat and panel is the boards' separator and dr
   await page.mouse.up()
   await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(540)
 })
+
+for (const [name, tabs, opened] of [
+  ["beside another pane", { active: "sources", all: ["codespace", "sources"] }, true],
+  ["behind the closed panel", { active: "codespace", all: ["codespace"] }, false],
+] as const)
+  test(`flag on: an editor stored ${name} does not come up in place of a pane`, async ({ page }) => {
+    const setup = scenario()
+    const key = `local\0${setup.paths.session.split("/")[1]}/${WARN_ID}`
+    await open(page, {
+      storage: {
+        "vector.global.dat:layout": JSON.stringify({ review: { panelOpened: opened }, sessionTabs: { [key]: tabs } }),
+      },
+    })
+    if (opened) {
+      await strip(page).getByRole("button", { name: "Close Sources" }).click()
+      await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
+    }
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.locator("[data-vxs-panels-menu]").getByRole("menuitem", { name: "Show side panel" }).click()
+    await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
+    await expect(strip(page).getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true")
+    await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
+  })
 
 test("flag on: the open-a-pane events open Browser and Sources", async ({ page }) => {
   await open(page)

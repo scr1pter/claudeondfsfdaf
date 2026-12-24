@@ -1,10 +1,16 @@
-// The site Vector asks to open in its own browser, for the ask and for the sidebar's row of that session.
+import type { PermissionRequest } from "@vectordevai/sdk/v2"
+import { canAlwaysAllowPermission } from "@/context/permission-policy"
 
-/** Only a whole https site: any other address (a plain http one, or one asked for each time) is shown as it is. */
-export function askedSite(request: { permission: string; patterns?: readonly string[] }) {
-  if (request.permission !== "browser_external" || request.patterns?.length !== 1) return undefined
-  const pattern = request.patterns[0]!
-  if (!URL.canParse(pattern)) return undefined
-  const url = new URL(pattern)
-  return url.protocol === "https:" && url.origin === pattern ? url.host : undefined
+/**
+ * The site a plain ask to open a page is about. Any other ask of the browser keeps today's words: one that asks every
+ * time names a whole address, and "Allow always" would not remember it. Only https goes without its scheme.
+ */
+export function askedSite(request: PermissionRequest) {
+  const site = request.patterns[0]
+  if (request.permission !== "browser_external" || request.patterns.length !== 1 || !site) return
+  if (request.metadata.action !== "open_url" && request.metadata.action !== "open_tab") return
+  if (request.always.length !== 1 || request.always[0] !== site) return
+  if (!canAlwaysAllowPermission(request.permission, request.always)) return
+  if (!URL.canParse(site) || new URL(site).origin !== site) return
+  return site.replace(/^https:\/\//, "")
 }

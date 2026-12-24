@@ -1131,6 +1131,8 @@ html[data-shell="signature"]
 /* Several calls in a row: their first pictures under the row (boards Browser A and B). */
 html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="count"] {
   flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--vxs-text-3);
 }
 
@@ -1138,7 +1140,7 @@ html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"]
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 5px 0 1px 24px;
+  margin: 6px 0 0 24px;
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] button {
@@ -1150,9 +1152,10 @@ html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"]
   overflow: hidden;
   border: 1px solid var(--vxs-hairline);
   border-radius: 6px;
-  background: var(--vxs-row-hover);
+  background: rgba(255, 255, 255, 0.04);
   font-size: 12px;
   line-height: 16px;
+  font-variant-numeric: tabular-nums;
   color: var(--vxs-text-2);
   cursor: pointer;
 }

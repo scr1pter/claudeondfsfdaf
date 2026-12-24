@@ -123,6 +123,9 @@ function elementName(part: ToolPart, before: readonly ToolPart[]) {
   return field(part.state.input, "selector")
 }
 
+/** The chat and the work line write an element's name plain; only the list of steps has it in quotes. */
+export const plain = (target: string) => target.replace(/^“(.*)”$/s, "$1")
+
 const clip = (text: string) => (text.length > 60 ? `${text.slice(0, 59)}…` : text)
 
 function targetOf(part: ToolPart, before: readonly ToolPart[]) {

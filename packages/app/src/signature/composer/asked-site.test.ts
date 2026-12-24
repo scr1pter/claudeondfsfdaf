@@ -1,14 +1,26 @@
 import { expect, test } from "bun:test"
 import { askedSite } from "./asked-site"
 
-test("a site is named by its host only when the whole ask is that https site", () => {
-  const site = (pattern: string, permission = "browser_external") => askedSite({ permission, patterns: [pattern] })
-  expect(site("https://vectordev.ai")).toBe("vectordev.ai")
-  expect(site("https://vectordev.ai:8443")).toBe("vectordev.ai:8443")
-  expect(site("http://vectordev.ai")).toBeUndefined()
-  expect(site("https://vectordev.ai/docs")).toBeUndefined()
-  expect(site("after web https://vectordev.ai")).toBeUndefined()
-  expect(site("null")).toBeUndefined()
-  expect(site("https://vectordev.ai", "browser_interact")).toBeUndefined()
-  expect(askedSite({ permission: "browser_external", patterns: ["https://a.test", "https://b.test"] })).toBeUndefined()
+const ask = {
+  id: "per_a",
+  sessionID: "ses_a",
+  permission: "browser_external",
+  patterns: ["https://vectordev.ai"],
+  always: ["https://vectordev.ai"],
+  metadata: { action: "open_tab", url: "https://vectordev.ai/docs" },
+}
+
+test("only an ask that remembers one whole site is told as opening that site", () => {
+  expect(askedSite(ask)).toBe("vectordev.ai")
+  expect(askedSite({ ...ask, patterns: ["http://a.example:81"], always: ["http://a.example:81"] })).toBe(
+    "http://a.example:81",
+  )
+  // Asked every time, about a whole address, after the web was read.
+  expect(askedSite({ ...ask, patterns: ["after-web https://vectordev.ai/x"], always: [] })).toBeUndefined()
+  expect(askedSite({ ...ask, always: [] })).toBeUndefined()
+  expect(askedSite({ ...ask, permission: "browser_interact", metadata: { action: "click" } })).toBeUndefined()
+  expect(askedSite({ ...ask, metadata: { action: "handoff" } })).toBeUndefined()
+  expect(
+    askedSite({ ...ask, patterns: ["https://vectordev.ai/x"], always: ["https://vectordev.ai/x"] }),
+  ).toBeUndefined()
 })

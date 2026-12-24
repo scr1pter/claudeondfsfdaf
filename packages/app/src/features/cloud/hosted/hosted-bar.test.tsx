@@ -132,7 +132,7 @@ const places = [
   {
     name: "the card in Tasks",
     signature: true,
-    view: (value: HostedComputer) => CloudCards({ computer: value, onOpen: nothing }),
+    view: (value: HostedComputer) => CloudCards({ computer: value, stops: [], onStops: () => undefined, onOpen: nothing }),
   },
 ]
 const mount = (place: (typeof places)[number], value: HostedComputer) => {

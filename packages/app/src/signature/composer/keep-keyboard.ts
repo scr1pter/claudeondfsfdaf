@@ -49,9 +49,11 @@ export function keepKeyboard(root: HTMLElement) {
   const listen = (event: MouseEvent) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null
     // A click that a key made counts no presses.
-    pressed = button && event.detail === 0 && button === document.activeElement ? button : undefined
+    const byKey = event.detail === 0 && button === document.activeElement
+    pressed = button && root.contains(button) && byKey ? button : undefined
   }
-  root.addEventListener("click", listen, { capture: true })
+  // Not on the dock: that would make the whole of it a thing to click for whoever looks for those.
+  document.addEventListener("click", listen, { capture: true })
   // The person went on elsewhere and the button is still there: when it goes later, that is not their doing.
   root.addEventListener("focusout", () =>
     queueMicrotask(() => {
@@ -65,6 +67,7 @@ export function keepKeyboard(root: HTMLElement) {
   gone.observe(root, { childList: true, subtree: true, attributeFilter: ["disabled"] })
   onCleanup(() => {
     gone.disconnect()
+    document.removeEventListener("click", listen, { capture: true })
     if (pressed && pressed === document.activeElement) handOver()
   })
 }

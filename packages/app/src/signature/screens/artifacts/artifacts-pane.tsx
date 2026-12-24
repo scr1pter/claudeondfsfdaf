@@ -372,7 +372,7 @@ export function ArtifactsView(props: {
               spellcheck={false}
               onInput={(event) => setText(event.currentTarget.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Escape") return
+                if (event.key !== "Escape" || event.isComposing) return
                 event.preventDefault()
                 if (text()) {
                   setText("")

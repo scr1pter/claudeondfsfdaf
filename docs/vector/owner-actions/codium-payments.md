@@ -174,7 +174,7 @@ Anyone without the secret, signed-in buyers included, gets a 404. The ledger sho
 ## Known limits
 
 - **Model routes need acceptance.** No model is served until its captured OpenRouter ZDR evidence is accepted (WP A60). Until then a paid plan would buy nothing, which is one reason sales stay off.
-- **Unknown outcomes are charged.** A request the provider refused or never priced after it was sent counts at its full fixed reservation, because it may still be billed. Size the pools with that in mind (the reservation table is in `build/codium-a17-context-decision.md`).
+- **Unknown outcomes are charged.** A request the provider refused or never priced after it was sent counts at the full amount set aside for it, because it may still be billed. Size the pools with that in mind (the largest amounts are in `build/codium-tiers-v3-changes.md` §9).
 - **An upgrade whose payment fails** leaves the old plan running; nothing changes until the new checkout is paid.
 - **A checkout page opened before a pause** can still be paid until it expires, up to an hour later; its plan was reserved when it opened.
 - **Renewals continue while sales are paused**, because those subscribers are already owed them.
