@@ -903,10 +903,14 @@ test("the buttons keep their place while a question opens, grows, closes and ste
   await f.finish(f.overlay.update(state()))
   expect(place().row).toBe(800 - 8 - 40)
 
-  // It also keeps the last row when the banner stepped aside while it was one row high.
+  // The page hears nothing when a banner of one row moves, but a question that opens there still keeps that row.
   f.clock.advance(5000)
   expect(place().row).toBe(32)
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(32)
+  await f.finish(f.overlay.update(state()))
   f.overlay.step({ x: 500, y: 40 })
+  expect(place().row).toBe(800 - 8 - 40)
   await f.finish(f.overlay.update(full))
   expect(place().row).toBe(800 - 8 - 40)
 })
