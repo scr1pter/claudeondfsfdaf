@@ -164,7 +164,7 @@ const api: ElectronAPI = {
   },
   localMemory: {
     read: () => ipcRenderer.invoke("local-memory-read"),
-    write: (content) => ipcRenderer.invoke("local-memory-write", content),
+    write: (content, expected) => ipcRenderer.invoke("local-memory-write", content, expected),
     clear: () => ipcRenderer.invoke("local-memory-clear"),
   },
   repoRules: {

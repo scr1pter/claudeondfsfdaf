@@ -622,7 +622,9 @@ export function registerIpcHandlers(deps: Deps) {
     preparePluginCommand(Array.isArray(command) ? command.map(String) : []),
   )
   handle("local-memory-read", () => readLocalMemory())
-  handle("local-memory-write", (_event, content: string) => writeLocalMemory(String(content ?? "")))
+  handle("local-memory-write", (_event, content: string, expected?: string) =>
+    writeLocalMemory(String(content ?? ""), typeof expected === "string" ? expected : undefined),
+  )
   handle("local-memory-clear", () => clearLocalMemory())
   handle("vector-local-status", () => checkedDesktopLocalStatus())
   handle("repo-rules-list", (_event: IpcMainInvokeEvent, repositoryPath?: string) =>
