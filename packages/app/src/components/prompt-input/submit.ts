@@ -1126,8 +1126,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const slot = { key: undefined as string | undefined }
     return submit(options, first, slot).finally(() => {
       first?.release()
-      if (slot.key) setSessionSends((keys) => new Set([...keys].filter((item) => item !== slot.key)))
+      releaseSlot(slot)
     })
+  }
+
+  const releaseSlot = (slot: { key: string | undefined }) => {
+    const key = slot.key
+    if (!key) return
+    slot.key = undefined
+    setSessionSends((keys) => new Set([...keys].filter((item) => item !== key)))
   }
 
   const submit = async (
@@ -1245,6 +1252,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       // The user kept editing while the gate read: the composer now holds a newer draft than this message.
       if (target.current() !== currentPrompt) return
     }
+    // A second Enter while a slow engine answers is the same send: it must not run the work twice. Taken before the first
+    // question to the engine, or two sends wait for its answer side by side.
+    if (sessionID) {
+      const key = sessionSendKey(destination.scope, sessionID, !!prepared)
+      if (sessionSends().has(key)) return
+      slot.key = key
+      setSessionSends((keys) => new Set([...keys, key]))
+    }
     try {
       requireResearch(mode !== "shell" && requestedExecutionMode === "research", sync().data.agent)
       await requireLocalEngine(destination.client)
@@ -1260,6 +1275,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       const before = modelWaits()[waiting]
       if (before && same(before, currentPrompt)) return
       setModelWaits((current) => ({ ...current, [waiting]: currentPrompt }))
+      // Here a corrected message may take the place of this one, so the session is free until the models are known.
+      releaseSlot(slot)
       await serverSync().providersSettled?.(destination.directory)
       if (left.gone || modelWaits()[waiting] !== currentPrompt) return
       setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== waiting)))
@@ -1271,15 +1288,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       // The mode, the comments and the worktree may have changed meanwhile, so everything is read again.
       return submit(options, first, slot, true)
     }
-    // A second Enter while a slow engine answers is the same send: it must not run the work twice. Taken after the wait
-    // for the models, where a corrected message still replaces the one that waits.
-    if (sessionID) {
-      const key = sessionSendKey(destination.scope, sessionID, !!prepared)
-      if (sessionSends().has(key)) return
-      slot.key = key
-      setSessionSends((keys) => new Set([...keys, key]))
-    }
-
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
     const selectedVariant = local.model.variant.current()

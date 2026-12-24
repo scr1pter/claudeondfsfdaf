@@ -2297,12 +2297,17 @@ describe("the first send of a draft", () => {
   test("a command that waited for the models never goes out as a message", async () => {
     providerReady = false
     const loaded = Promise.withResolvers<void>()
-    providersSettled = () => loaded.promise
+    const asked = { models: false }
+    providersSettled = () => {
+      asked.models = true
+      return loaded.promise
+    }
     params = { id: "session-1" }
     const box = { mode: "shell" as "shell" | "normal" }
     const submit = composer({ info: () => ({ id: "session-1" }), mode: () => box.mode })
     const sending = submit.handleSubmit(enter)
-    await until(() => submit.sending())
+    await until(() => asked.models)
+    expect(submit.sending()).toBe(true)
     box.mode = "normal"
     providerReady = true
     loaded.resolve()
@@ -2314,11 +2319,16 @@ describe("the first send of a draft", () => {
   test("a message that waited for its models goes out once, and Send is free again", async () => {
     providerReady = false
     const loaded = Promise.withResolvers<void>()
-    providersSettled = () => loaded.promise
+    const asked = { models: false }
+    providersSettled = () => {
+      asked.models = true
+      return loaded.promise
+    }
     params = { id: "session-1" }
     const submit = composer({ info: () => ({ id: "session-1" }) })
     const first = submit.handleSubmit(enter)
-    await until(() => submit.sending())
+    await until(() => asked.models)
+    expect(submit.sending()).toBe(true)
     const second = submit.handleSubmit(enter)
     providerReady = true
     loaded.resolve()
@@ -2326,6 +2336,53 @@ describe("the first send of a draft", () => {
     await until(() => sentPrompts.length === 1)
     expect(submit.sending()).toBe(false)
   })
+
+  for (const waits of [false, true])
+    test(`two Enters while the engine is asked about Vector Local send once${waits ? ", after the wait for the models" : ""}`, async () => {
+      params = { id: "session-1" }
+      const loaded = Promise.withResolvers<void>()
+      providersSettled = () => loaded.promise
+      const off = { enabled: false, held: false, sources: {} }
+      const checks: PromiseWithResolvers<typeof off>[] = []
+      const state = { held: !waits }
+      window.api = {
+        vectorLocal: {
+          status: () => {
+            if (!state.held) return Promise.resolve(off)
+            const check = Promise.withResolvers<typeof off>()
+            checks.push(check)
+            return check.promise
+          },
+        },
+      }
+      try {
+        const box = written("fix this")
+        const submit = composer({ prompt: box, info: () => ({ id: "session-1" }) })
+        if (waits) providerReady = false
+        const first = submit.handleSubmit(enter)
+        if (waits) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          state.held = true
+          providerReady = true
+          loaded.resolve()
+        }
+        await until(() => checks.length === 1)
+        const second = submit.handleSubmit(enter)
+        // The first is through, and the box empty, before a second question is answered.
+        state.held = false
+        checks[0]!.resolve(off)
+        await first
+        await until(() => sentPrompts.length === 1)
+        expect(box.text()).toBe("")
+        checks.forEach((check) => check.resolve(off))
+        await second
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(sentPrompts).toHaveLength(1)
+        expect(submit.sending()).toBe(false)
+      } finally {
+        delete window.api
+      }
+    })
 
   test("text pasted while a message is on its way is still marked in the next one", async () => {
     const { rememberPaste } = await import("./submit")
