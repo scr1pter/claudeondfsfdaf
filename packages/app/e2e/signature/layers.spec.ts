@@ -131,11 +131,14 @@ test("a message stays above a sheet opened after it", async ({ page }) => {
   await onTop(message)
 })
 
-test("in a narrow window the Tasks pane covers the chat, and the launcher covers the pane", async ({ page }) => {
+test("in a narrow window the Tasks pane covers the chat and the open sidebar, and the launcher covers the pane", async ({
+  page,
+}) => {
   await start(page, runsScenario({}), {
     width: 760,
-    storage: { ...poppedOut, "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "hidden", width: 383 }) },
+    storage: { ...poppedOut, "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 300 }) },
   })
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
   await onTop(tasks(page))
   await page.keyboard.press("ControlOrMeta+Shift+w")
   await onTop(page.getByRole("dialog", { name: "New isolated agent" }))
