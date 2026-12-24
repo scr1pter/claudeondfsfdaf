@@ -2,20 +2,9 @@
 // the page is in, so one spec runs in both. Prefer a plain role and name in the spec: most of the app needs no helper.
 
 import { expect, type Locator, type Page } from "@playwright/test"
-import { Hands } from "@vectordevai/schema/hands"
 
 /** The pages of the new design's Settings whose row may still open today's dialog. Built? Take the name out. */
-const TODAYS = [
-  "Remote",
-  "Production",
-  "Memory",
-  "Vector Local",
-  "Spend limits",
-  Hands.NAME,
-  "Default models",
-  "Environment & servers",
-  "Repository trust",
-]
+const TODAYS = ["Memory", "Spend limits", "Environment & servers", "Repository trust"]
 
 /** Whether the page is in the new design. Ask once it shows something: the design is set while the app starts. */
 export async function signature(page: Page) {
@@ -60,6 +49,16 @@ export function settingsRows(settings: Locator, tab?: string) {
   return tab ? rows.filter({ has: settings.page().getByText(tab, { exact: true }) }) : rows
 }
 
+/** The word on the Hands page of Settings that says whether it is ready. */
+export function handsStatus(settings: Locator) {
+  return settings.locator('[data-computer-status] [role="status"], [data-vxs-hands] [data-vxs-settings="status"]')
+}
+
+/** A part of the Hands page of Settings: "working", "always", "company", "blocked" or "screenshots". */
+export function handsSection(settings: Locator, name: string) {
+  return settings.locator(`[data-section="${name}"], [data-section="vxs.settings.hands.${name}"]`)
+}
+
 /** The messages waiting for the running turn to end. */
 export function followups(page: Page) {
   return page.locator('[data-component="session-followup-dock"], [data-vxs-composer="queue"]')
@@ -93,7 +92,24 @@ export async function openSidebarEntry(page: Page, entry: Locator) {
 
 /** The open list of models: a dialog in the old design, a popover over its chip in the new one. */
 export function modelPicker(page: Page) {
-  return page.locator(".vector-select-model-dialog, .vector-model-popover")
+  return page.locator(".vector-select-model-dialog, .vector-model-popover, [data-vxs-picker]")
+}
+
+/** The search of the open list of models. */
+export function modelSearch(page: Page) {
+  return modelPicker(page).getByPlaceholder("Search models")
+}
+
+/** The headers of the open list of models that open and close their rows, or the one named `label`. */
+export function modelSections(page: Page, label?: string) {
+  const heads = modelPicker(page).locator('button[data-model-section-toggle], button[data-slot="head"]')
+  return label ? heads.filter({ hasText: label }) : heads
+}
+
+/** A model in the open list by its accessible name, such as "Opus (latest), Claude Code". */
+export function modelRow(page: Page, name: string | RegExp) {
+  const named = { name, exact: typeof name === "string" }
+  return modelPicker(page).getByRole("menuitemradio", named).or(modelPicker(page).getByRole("button", named))
 }
 
 /** The rows of the composer's open Mode menu (Normal, Quick, Fast, Deep research). */
@@ -112,23 +128,24 @@ export async function openSpeeds(page: Page) {
 }
 
 /**
- * Opens the agent launcher with nothing asked of the agent yet, from a session. The old design has a button for it. In
- * the new one the message box offers to delegate what is written there, and the launcher opens on that text.
+ * Opens the agent launcher from a session. The old design has a button for it; in the new one it is in the "+" menu of
+ * the computer the session is on.
  */
 export async function openLauncher(page: Page) {
   const button = page.getByRole("button", { name: "New workspace", exact: true })
-  await expect(button.or(page.locator("[data-vxs-sidebar]")).first()).toBeVisible()
+  const add = page.locator('[data-vxs-part="tree-host"]').getByRole("button", { name: /^New session on/ })
+  await expect(button.or(add).first()).toBeVisible()
+  const direct = await button.isVisible()
+  await (direct ? button : add.first()).click()
+  if (!direct) await page.getByRole("menuitem", { name: /^New workspace…/ }).click()
   const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  if (await button.isVisible()) {
-    await button.click()
-    await expect(launcher).toBeVisible()
-    return launcher
-  }
-  await page.locator('[data-component="prompt-input"]').filter({ visible: true }).first().click()
-  // Text left from an earlier opening stays: the same words are not offered twice.
-  await page.keyboard.type("Delegate this to an agent. ")
-  await page.getByRole("button", { name: "Delegate", exact: true }).click()
   await expect(launcher).toBeVisible()
-  await launcher.getByLabel("Agent instructions").fill("")
   return launcher
+}
+
+/** Writes the agent's instructions. The new launcher keeps them on its first page, before its list of installed agents. */
+export async function instructAgent(launcher: Locator, text: string) {
+  const back = launcher.getByRole("button", { name: "Back to the agent launcher" })
+  if (await back.isVisible()) await back.click()
+  await launcher.getByLabel("Agent instructions").fill(text)
 }

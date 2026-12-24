@@ -483,6 +483,25 @@ describe("native build boundaries", () => {
     expect(declared.filter((target) => target !== "computer-overlay-driver").sort()).toEqual([...targets!].sort())
   })
 
+  test("compiles the C++/WinRT headers once for each of the two large targets, after the classic COM base", async () => {
+    const cmake = await readFile(path.join(directory, "native/computer-helper/windows/CMakeLists.txt"), "utf8")
+    const headers =
+      cmake
+        .match(/set\(VECTOR_COMPUTER_SHARED_HEADERS([^)]*)\)/)?.[1]
+        ?.trim()
+        .split(/\s+/) ?? []
+    expect(headers.slice(0, 2)).toEqual(["<windows.h>", "<unknwn.h>"])
+    expect(headers).toContain("<winrt/Windows.Data.Json.h>")
+    // Never a header of the helper itself: a source must keep naming what it uses of those.
+    expect(headers.filter((header) => !/^<[\w./]+>$/.test(header))).toEqual([])
+    expect([...cmake.matchAll(/target_precompile_headers\((\S+) (\S+)/g)].map((match) => [match[1], match[2]])).toEqual(
+      [
+        ["computer-core", "PRIVATE"],
+        ["vector-computer-tests", "PRIVATE"],
+      ],
+    )
+  })
+
   test("Windows pins both compiler slices to the observed toolset and exact SDK and records those observations", () =>
     fixture(async (root) => {
       for (const item of [

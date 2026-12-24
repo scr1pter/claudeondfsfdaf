@@ -1,5 +1,5 @@
 // More › Getting started: the three first steps (connect a model, open a repository, finish a first task), shown
-// until all are done or the person hides the checklist. Opens today's checklist until its screen unit takes this over.
+// until all are done or the person hides them. The dialog is overlays/getting-started.overlay.tsx.
 import { readOnboardingFlags } from "@/features/onboarding/onboarding-progress"
 import { defineMoreRow } from "../registry/more"
 import type { FrameContext } from "../registry/context"

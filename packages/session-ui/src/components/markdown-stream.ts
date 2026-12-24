@@ -88,7 +88,8 @@ export function stream(text: string, live: boolean): Block[] {
 export function canReusePendingBlock(current: Pick<Block, "mode" | "raw"> | undefined, next: Block) {
   if (!current || current.mode !== next.mode) return false
   if (next.mode === "code") return next.raw.startsWith(current.raw)
-  return current.raw === next.raw
+  // Text that grows keeps its last drawing until the next one is there: its raw text in between would flicker.
+  return current.raw === next.raw || (next.mode !== "plain" && next.raw.startsWith(current.raw))
 }
 
 export function project(previous: Projection | undefined, text: string, live: boolean): Projection {

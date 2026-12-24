@@ -100,6 +100,21 @@ describe("workflow settings", () => {
     })
   })
 
+  test("a comma that does not separate thousands is refused in every field", () => {
+    for (const [key, text] of [
+      ["usd", "0,50"],
+      ["usd", "1.234,50"],
+      ["tokens", "1,5"],
+      ["max_agents", "10,0"],
+    ] as const)
+      expect(parseCeiling(key, text)).toEqual({
+        ok: false,
+        message: expect.stringContaining("commas only between thousands"),
+      })
+    expect(parseCeiling("usd", "$1,000.50")).toEqual({ ok: true, value: 1000.5 })
+    expect(parseCeiling("tokens", "2,000,000")).toEqual({ ok: true, value: 2_000_000 })
+  })
+
   test("blanking a saved ceiling writes its default; steps follows the agents in the same save", () => {
     expect(workflowCeilingsPatch({ minutes: 30 }, { minutes: "" })).toEqual({
       ok: true,
@@ -110,6 +125,11 @@ describe("workflow settings", () => {
       patch: { budget: { workflow: { max_agents: 50, steps: 2000 } } },
     })
     expect(ceilingDefault("steps", {})).toBe(4000)
+    // Both blank: 40 steps for each of the default 100 agents, not for each of the 200 that were saved.
+    expect(workflowCeilingsPatch({ max_agents: 200, steps: 100 }, { max_agents: "", steps: "" })).toEqual({
+      ok: true,
+      patch: { budget: { workflow: { max_agents: 100, steps: 4000 } } },
+    })
   })
 
   test("a saved spend or token ceiling cannot be cleared through an update, and says so", () => {

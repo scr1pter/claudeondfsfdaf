@@ -129,6 +129,12 @@ describe("markdown stream", () => {
     expect(
       canReusePendingBlock({ mode: "code", raw: "```ts\none" }, { mode: "code", raw: "```ts\none two", src: "" }),
     ).toBe(true)
+    // Also when the colours of its code take a few frames.
+    expect(canReusePendingBlock({ mode: "live", raw: "- one" }, { mode: "live", raw: "- one two", src: "" })).toBe(true)
+    expect(canReusePendingBlock({ mode: "live", raw: "- one" }, { mode: "live", raw: "- two", src: "" })).toBe(false)
+    expect(canReusePendingBlock({ mode: "plain", raw: "- one" }, { mode: "live", raw: "- one two", src: "" })).toBe(
+      false,
+    )
     expect(canReusePendingBlock({ mode: "code", raw: "```ts\none" }, { mode: "live", raw: "one", src: "" })).toBe(false)
   })
 

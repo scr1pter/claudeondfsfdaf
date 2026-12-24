@@ -3,6 +3,8 @@
 // whichever way it ends. Run: bunx playwright test e2e/signature/walkthrough.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { installScenario, minutes, WARN_ID } from "../tools/signature-scenarios/base"
+import { installDoorFixtures } from "./doors-fixture"
+import { editorBox, openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
@@ -19,11 +21,13 @@ type Input = {
   viewport?: { width: number; height: number }
   /** The person's own shortcuts. */
   keybinds?: Record<string, string>
+  /** The folder has a file that the Editor can open. */
+  readme?: boolean
 }
 
 /** A session at work, whose reply can be finished and which can be made to ask. */
 async function open(page: Page, input: Input = {}) {
-  const setup = scenario({ status: "busy" })
+  const setup = input.readme ? withReadme(scenario({ status: "busy" })) : scenario({ status: "busy" })
   const sent: unknown[] = []
   const state = { busy: true }
   const send = (type: string, properties: object) =>
@@ -211,34 +215,19 @@ test("does not start while a session waits for an answer", async ({ page }) => {
   await expect(card(page)).toHaveCount(0)
 })
 
-test("does not start under the Editor, and does back in the session", async ({ page }) => {
-  // So narrow that the Editor's message box, which it has with a file open, lies over the session's own.
-  const session = await open(page, { viewport: { width: 900, height: 860 } })
-  const headers = { "access-control-allow-origin": "*" }
-  const file = { name: "README.md", path: "README.md", absolute: "/tmp/README.md", type: "file", ignored: false }
-  await page.route(/\/lsp\//, (route) => route.fulfill({ json: [], headers }))
-  await page.route(/\/file(?:\?|$)/, (route) =>
-    route.fulfill({ json: new URL(route.request().url()).searchParams.get("path") ? [] : [file], headers }),
-  )
-  await page.route(/\/file\/content/, (route) =>
-    route.fulfill({ json: { type: "text", content: "# Vector\n" }, headers }),
-  )
-  await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  const editor = page.locator("[data-vxs-code-editor]").first()
-  await editor
-    .getByRole("treeitem", { name: /README\.md/ })
-    .first()
-    .click()
-  await expect(page.locator("[data-vxs-prompt]")).toBeVisible()
-  // Its toast must not be what keeps the tour away.
-  const toasts = page.locator('[data-component="toast-v2"]')
-  await expect(toasts).toHaveCount(0, { timeout: 10_000 })
+test("does not start in the Editor, which has the session's chat beside the code, and does back in the session", async ({
+  page,
+}) => {
+  const session = await open(page, { readme: true })
+  const editor = await openEditor(page)
+  await expect(editorBox(page)).toBeVisible()
+  await expect(prompt(page)).toHaveText("")
   await session.finish()
   await wait(page)
   await expect(card(page)).toHaveCount(0)
 
-  await page.getByRole("button", { name: /^Back to Vector Agent/ }).click()
-  await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
+  await page.getByRole("button", { name: "Back to Vector Agent" }).click()
+  await expect(editor).toHaveCount(0)
   await session.work()
   await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
@@ -250,7 +239,7 @@ test("comes in a session that was reached by going back from another one's Edito
   await page.locator("[data-vxs-sidebar]").getByText("Recheck keyboard focus across menu reads").first().click()
   await expect(page).not.toHaveURL(url)
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await expect(page.locator("[data-vxs-code-editor]").first()).toBeVisible()
+  await expect(page.locator("[data-vxs-code-editor]")).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL(url)
   await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
@@ -259,20 +248,15 @@ test("comes in a session that was reached by going back from another one's Edito
 })
 
 test("a toast over the message box does not keep it away", async ({ page }) => {
+  await installDoorFixtures(page, { toast: true })
   const session = await open(page)
-  // The Editor's file list cannot be read, and its toast is long enough to reach the middle of the box. Held under the
-  // pointer, it stays for the whole test.
-  await page.route(/\/file(?:\?|$)/, (route) =>
-    route.fulfill({
-      status: 500,
-      json: { name: "UnknownError", data: { message: "This folder could not be read. ".repeat(8) } },
-      headers: { "access-control-allow-origin": "*" },
-    }),
+  await page.evaluate(() =>
+    ["First", "Second", "Third"].forEach((title) =>
+      (globalThis as unknown as { showVxsToast: (options: { title: string }) => void }).showVxsToast({ title }),
+    ),
   )
-  await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await page.getByRole("button", { name: /^Back to Vector Agent/ }).click()
-  await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
-  await page.locator('[data-component="toast-v2"]').first().hover()
+  // Held under the pointer, they stay for the whole test.
+  await page.locator('[data-vxs="toast-region"]').getByRole("status").first().hover()
   const covered = () =>
     page.evaluate(() => {
       const box = document.querySelector("[data-vxs-prompt]")!.getBoundingClientRect()
@@ -302,12 +286,13 @@ test("does not start under Getting started, and a replay closes that first", asy
   const session = await open(page, { starting: true })
   await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "More" }).click()
   await page.getByRole("menuitem", { name: /Getting started/ }).click()
-  await expect(page.locator(".vprogress")).toBeVisible()
+  await expect(page.getByRole("dialog", { name: "Getting started" })).toBeVisible()
   await session.finish()
   await wait(page)
   await expect(card(page)).toHaveCount(0)
-  await fromCommands(page)
-  await expect(page.locator(".vprogress")).toHaveCount(0)
+  await page.getByRole("dialog", { name: "Getting started" }).getByRole("button", { name: "Take the tour" }).click()
+  await expect(card(page, "welcome")).toBeVisible()
+  await expect(page.getByRole("dialog", { name: "Getting started" })).toHaveCount(0)
 })
 
 test("someone who starts to type as it comes keeps every letter, and is offered it again", async ({ page }) => {
@@ -493,6 +478,12 @@ for (const width of [228, 383, 460])
     const at = async (step: number, place: string) => {
       await expect(card(page, step)).toBeVisible()
       await expect(page.locator("[data-vxs-tour-layer]")).not.toHaveAttribute("data-moving")
+      // The mark goes by the clock; the movement starts with the next frame, which can be late.
+      await expect
+        .poll(() =>
+          page.locator("[data-vxs-tour-layer]").evaluate((node) => node.getAnimations({ subtree: true }).length),
+        )
+        .toBe(0)
       return measured(page, place)
     }
     const message = await at(1, '[data-vxs-prompt] [data-vxs-composer="box"]')
