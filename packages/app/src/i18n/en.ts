@@ -1555,7 +1555,8 @@ export const dict = {
     "Allows every workflow within your limits in {{repository}} until Vector quits.",
   "session.permission.always.repeat": "Allows any repeated call of {{names}} in {{repository}} until Vector quits.",
   "session.permission.always.more": "and {{count}} more",
-  "session.permission.always.outside": "Still asks if a command may read outside the repository or a .env file.",
+  "session.permission.always.outside":
+    "Still asks if a command runs in another folder, has special characters such as $, * or >, or may read outside the repository or a .env file.",
   "session.permission.always.rest": "Still asks for {{rest}}.",
   "session.permission.terminal.name": "Terminal",
   "session.permission.terminal.action.read": "Read its output",

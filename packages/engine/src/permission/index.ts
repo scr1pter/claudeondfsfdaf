@@ -8,6 +8,7 @@ import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { ShellID } from "@/tool/shell/id"
 import { UNREAD } from "@/tool/shell/unread"
 import { TaskPlace } from "@/task/place"
 
@@ -83,20 +84,31 @@ export function evaluate(permission: string, pattern: string, ...rulesets: Permi
   return rule
 }
 
+// The whole line of a command that is of more than plain words, runs in another folder or may read past this one
+// (metadata.exact, shell.ts). Only an "always" for the same line answers it, and the question shows that line.
+function whole(request: Pick<PermissionV1.Request, "permission" | "metadata">) {
+  const line = request.permission === ShellID.ToolID ? request.metadata?.exact : undefined
+  return typeof line === "string" ? line : undefined
+}
+
 // Which patterns of one permission the folder's "always" answers allow. A search asks for thousands of files, and an
 // answer may have saved as many, so a name saved as it stands is looked up rather than compared with each. A command
 // line that gives input to one of its commands (metadata.fed, shell.ts) is answered by none: they were for the command
-// without it. One that may read past the folder (metadata.exact) is answered only by its own text.
+// without it.
 function answered(request: Pick<PermissionV1.Request, "permission" | "metadata">, approved: PermissionV1.Ruleset) {
   if (request.metadata?.fed) return () => false
-  // Spelled as Wildcard.match compares them.
+  const rules = approved.filter((rule) => Wildcard.match(request.permission, rule.permission))
+  const line = whole(request)
+  // In a saved rule `*` and `?` stand for any characters, so none is the text of a line that has one.
+  if (line) return () => !/[*?]/.test(line) && rules.some((rule) => rule.pattern === line)
+  // Spelled as Wildcard.match compares them, but for a command, where a backslash is no slash.
   const spelled = (text: string) => {
+    if (request.permission === ShellID.ToolID) return text
     const name = text.replaceAll("\\", "/")
     return process.platform === "win32" ? name.toLowerCase() : name
   }
-  const rules = approved.filter((rule) => Wildcard.match(request.permission, rule.permission))
   const names = new Set(rules.filter((rule) => !/[*?]/.test(rule.pattern)).map((rule) => spelled(rule.pattern)))
-  const wide = request.metadata?.exact ? [] : rules.filter((rule) => /[*?]/.test(rule.pattern))
+  const wide = rules.filter((rule) => /[*?]/.test(rule.pattern))
   return (pattern: string) =>
     names.has(spelled(pattern)) || evaluate(request.permission, pattern, wide).action === "allow"
 }
@@ -146,6 +158,7 @@ const layer = Layer.effect(
       function* (input: Parameters<Interface["ask"]>[0]) {
         const { approved, pending } = yield* InstanceState.get(state)
         const { ruleset, written, ...request } = input
+        const line = whole(request)
         let needsAsk = PermissionPolicy.requiresApproval(request.permission, request.always, request.patterns)
         const asking: { pattern: string; named: boolean }[] = []
         const allowed = answered(request, approved)
@@ -179,8 +192,15 @@ const layer = Layer.effect(
           sessionID: request.sessionID,
           permission: request.permission,
           // A search reads many files at once: the question names those that need an answer, not the ones a rule allows.
-          patterns:
-            request.permission === "read" && asking.length > 0 ? asking.map((item) => item.pattern) : request.patterns,
+          // The rules were asked about each command of a line, but one that is answered as a whole is shown as a whole.
+          patterns: line
+            ? [
+                line,
+                ...request.patterns.filter((item) => item.startsWith(PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX)),
+              ]
+            : request.permission === "read" && asking.length > 0
+              ? asking.map((item) => item.pattern)
+              : request.patterns,
           // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer: a window
           // that loads then would show no request of the folder, and the agent would wait for good.
           metadata: JSON.parse(JSON.stringify(request.metadata ?? {})),

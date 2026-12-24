@@ -1121,37 +1121,78 @@ it.instance(
 )
 
 it.instance(
-  "ask - a command that may read past the folder is answered only by an always for its own text",
+  "ask - a command line that counts as a whole is shown whole and answered only by an always for the same line",
   () =>
     Effect.gen(function* () {
-      const command = (pattern: string, always: string[], exact = true) =>
+      const ruleset = [{ permission: "bash", pattern: "*", action: "ask" as const }]
+      const command = (patterns: string[], always: string[], exact?: string, rules: PermissionV1.Ruleset = ruleset) =>
         ask({
           sessionID: SessionID.make("session_exact"),
           permission: "bash",
-          patterns: [pattern],
-          metadata: { command: pattern, ...(exact ? { exact } : {}) },
+          patterns,
+          metadata: { command: exact ?? patterns.join(" && "), ...(exact ? { exact } : {}) },
           always,
-          ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+          ruleset: rules,
         })
-      for (const [pattern, always, exact] of [
-        ["cat a.txt", ["cat *"], false],
-        ["cat ../a.txt", ["cat ../a.txt"], true],
+      const line = "cd src && npm test"
+      const waiting = yield* command(["npm test"], [line], line).pipe(Effect.forkScoped)
+      expect((yield* waitForPending(1))[0].patterns).toEqual([line])
+      const first = yield* command(["npm test", "cat a.txt"], ["npm test", "cat *", "echo a/;b"]).pipe(
+        Effect.forkScoped,
+      )
+      const question = (yield* waitForPending(2)).find((item) => item.metadata.exact === undefined)!
+      expect(question.patterns).toEqual(["npm test", "cat a.txt"])
+      yield* reply({ requestID: question.id, reply: "always" })
+      yield* Fiber.join(first)
+      expect(yield* command(["npm test", "cat b.txt"], [])).toBeUndefined()
+
+      // The one that waited, and others, each with parts that are saved or a text that is the same but for a slash.
+      const [still] = yield* waitForPending(1)
+      expect(still.patterns).toEqual([line])
+      for (const [patterns, exact] of [
+        [["npm test"], "cd lib && npm test"],
+        [["cat a.txt"], "cat a.txt &"],
+        [["cat *"], "cat *"],
+        [["echo a\\;b"], "echo a\\;b"],
       ] as const) {
-        const asked = yield* command(pattern, [...always], exact).pipe(Effect.forkScoped)
-        const [question] = yield* waitForPending(1)
-        expect(question.patterns).toEqual([pattern])
-        yield* reply({ requestID: question.id, reply: "always" })
+        const asked = yield* command([...patterns], [], exact).pipe(Effect.forkScoped)
+        const added = (yield* waitForPending(2)).find((item) => item.id !== still.id)!
+        expect(added.patterns).toEqual([exact])
+        yield* reply({ requestID: added.id, reply: "once" })
         yield* Fiber.join(asked)
       }
-      expect(yield* command("cat b.txt", ["cat *"], false)).toBeUndefined()
-      expect(yield* command("cat ../a.txt", ["cat ../a.txt"])).toBeUndefined()
-      for (const pattern of ["cat ../b.txt", "cat *"]) {
-        const asked = yield* command(pattern, []).pipe(Effect.forkScoped)
-        const [question] = yield* waitForPending(1)
-        expect(question.patterns).toEqual([pattern])
-        yield* reply({ requestID: question.id, reply: "reject" })
-        yield* Fiber.await(asked)
-      }
+      yield* reply({ requestID: still.id, reply: "always" })
+      yield* Fiber.join(waiting)
+      expect(yield* command(["npm test"], [line], line)).toBeUndefined()
+
+      // A rule still reads each command of the line.
+      const denied = yield* command(["npm test"], [line], line, [
+        ...ruleset,
+        { permission: "bash", pattern: "npm *", action: "deny" },
+      ]).pipe(Effect.flip)
+      expect(denied).toBeInstanceOf(PermissionV1.DeniedError)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "ask - a whole command line after the screen was used keeps the mark that makes it ask",
+  () =>
+    Effect.gen(function* () {
+      const line = "cd src && npm test"
+      const marked = `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}npm test`
+      const asked = yield* ask({
+        sessionID: SessionID.make("session_screen"),
+        permission: "bash",
+        patterns: ["npm test", marked],
+        metadata: { command: line, exact: line },
+        always: [],
+        ruleset: [{ permission: "bash", pattern: "*", action: "allow" }],
+      }).pipe(Effect.forkScoped)
+      const [question] = yield* waitForPending(1)
+      expect(question.patterns).toEqual([line, marked])
+      yield* reply({ requestID: question.id, reply: "once" })
+      yield* Fiber.join(asked)
     }),
   { git: true },
 )

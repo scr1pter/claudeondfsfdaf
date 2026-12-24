@@ -210,7 +210,8 @@ export function allowsByName(permission: string, always: readonly string[]) {
 }
 
 /** What such an "always" leaves to ask, in words. */
-export const BY_NAME_ASKS = "Still asks if a command may read outside the repository or a .env file."
+export const BY_NAME_ASKS =
+  "Still asks if a command runs in another folder, has special characters such as $, * or >, or may read outside the repository or a .env file."
 
 /**
  * Whether auto-accept or Full access may answer a request on its own. Never for the user's own terminals or another

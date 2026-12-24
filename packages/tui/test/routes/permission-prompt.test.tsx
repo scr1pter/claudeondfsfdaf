@@ -86,7 +86,7 @@ test("a command and what Allow always saves show the characters that would hide 
     app.mockInput.pressArrow("right")
     app.mockInput.pressEnter()
     await frame("- sudo a\\u{202e}b")
-    expect(app.captureCharFrame()).toContain("Still asks if a command may read outside")
+    expect(app.captureCharFrame()).toContain("Still asks if a command runs in another")
   } finally {
     app.renderer.destroy()
   }

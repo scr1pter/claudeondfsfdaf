@@ -136,8 +136,10 @@ type Scan = {
   reads: Set<string>
   /** One of the commands gets input from another part of the line, so no "always" answers or is saved for the line. */
   fed?: boolean
-  /** A command that prints files may read past the folder, so the line is saved and answered only as written. */
-  exact?: boolean
+  /** A command that prints files may read past the folder. */
+  reaches?: boolean
+  /** The whole line, where "always" is saved and answered only by that (ShellPermission.ask). */
+  exact?: string
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
   cloud: Map<string, CloudCli.Request & { command: string }>
   /** Every git invocation the scan recognizes, read-only ones included, for the guest Git guard. */
@@ -227,8 +229,17 @@ const ASSIGNMENTS = new Set(["variable_assignment", "variable_assignments"])
 // part of that statement's pattern.
 const OWNERS = new Set(["command", "declaration_command", "variable_assignments"])
 
-// What a command node may hold besides its arguments for the scan to know every word of it.
-const WORDS = new Set([...ARGUMENTS, "file_redirect", "variable_assignment"])
+// The shell's own words that change what the rest of a line does: its keywords, and commands that change the folder, a
+// variable, a name or an option.
+const CHANGES = new Set(
+  [
+    "if then elif else fi case esac for foreach select while until repeat do done end in function time coproc",
+    ". source eval exec command builtin enable disable hash trap alias unalias autoload emulate zmodload",
+    "export declare typeset local readonly let read mapfile readarray getopts print printf vared unset set shopt setopt",
+    "unsetopt return using iex invoke-expression ipmo import-module sal set-alias nal new-alias sv set-variable sl",
+    ...CWD,
+  ].flatMap((words) => words.split(" ")),
+)
 
 // A statement the scan cannot fully read is approved only as written, behind a prefix no allow rule matches (see
 // shell/unread.ts), so the read-only agents refuse it and anyone else is asked.
@@ -243,12 +254,22 @@ function asWritten(scan: Scan, text: string) {
   if (!/[*?]/.test(text)) scan.always.add(text)
 }
 
-// Whether a command is only its own words. One with a variable set for it, a command inside it or a file it writes is
-// approved only as written. `2>&1` and /dev/null write no file.
-function plain(node: Node) {
-  const more = ["variable_assignment", "command_substitution", "process_substitution", "sub_expression", "redirection"]
-  if (node.descendantsOfType(more).some(Boolean)) return false
-  return redirectsOf(node).every((item) => /^\d*[<>]&\d+$|^(?:\d*|&)>{1,2}\s*\/dev\/null$/.test(item.text.trim()))
+// Whether a line is only commands of plain words, with `|`, `&&`, `||` or `;` between them. It is read as text, not as
+// the grammar reads it, and takes nothing that a shell could make another word, file or command of. A saved "always"
+// counts for the commands of such a line; any other line is answered only by its own.
+function plain(line: string, kind: ShellID.Kind = "bash") {
+  if (/[^ -~]|[$`\\]/.test(line)) return false
+  if (kind === "cmd" ? /['%;]/.test(line) : kind !== "bash" && /[@%:]/.test(line)) return false
+  return line
+    .replace(/'[^']*'|"[^"!]*"/g, ",")
+    .split(/ *(?:\|\||&&|[|;]) */)
+    .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(part.split(" ")[0].toLowerCase()))
+}
+
+// A line without the spaces and new lines around it. trim() also takes characters that a shell keeps in a word.
+function trimmed(text: string) {
+  const line = text.trim()
+  return /[^ \n]/.test(text.replace(line, "")) ? text : line
 }
 
 // The input that parts of a line get from each other or from a file. `joined`: there is some, so the parts belong
@@ -1170,16 +1191,11 @@ const ask = Effect.fn("ShellTool.ask")(function* (
     const answer = yield* ctx.ask({
       permission: ShellID.ToolID,
       patterns: afterScreen ? afterScreenPatterns(patterns, input.command) : patterns,
-      // The mark of what the scan could not read is the scan's own, so a comment that starts with it is not saved.
-      always: afterScreen
-        ? []
-        : bare
-          ? patterns.filter((item) => !/[*?]/.test(item) && !item.startsWith(UNREAD.trim()))
-          : Array.from(scan.always),
+      always: afterScreen ? [] : Array.from(scan.always),
       metadata: {
         command: input.command,
         ...(scan.fed ? { fed: true } : {}),
-        ...(scan.exact ? { exact: true } : {}),
+        ...(scan.exact ? { exact: scan.exact } : {}),
         ...(afterScreen ? { reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON } : {}),
       },
     })
@@ -1595,9 +1611,9 @@ export const ShellPermission = Effect.gen(function* () {
     const input = inputs(root, ps)
     // A directory change anywhere in the command leaves unknown where git diff starts looking for its work tree.
     const moved = list.some((item) => item.cmd !== undefined && CWD.has(item.cmd))
-    // Whether all that a command prints is known to lie in the folder, links followed. A word the scan cannot place and
-    // a changed directory count as not known, and so does an option with a value joined to it or one that may read a
-    // whole tree or name a file (by its first letters, as options can be cut short). A value on its own is a word.
+    // Whether all that a command of a plain line prints is known to lie in the folder, links followed. A word the scan
+    // cannot place counts as not known, and so does an option with a value joined to it or one that may read a whole
+    // tree or name a file (by its first letters, as options can be cut short). A value on its own is a word.
     const folder = {
       ...instance,
       directory: (yield* real(instance.directory)) ?? instance.directory,
@@ -1609,13 +1625,12 @@ export const ShellPermission = Effect.gen(function* () {
       const words = item.command.slice(1).map((arg) => shellWord(arg.text, cwd, ps, shell))
       const flags = words.filter((word) => word.startsWith("-"))
       const others = words.filter((word) => !word.startsWith("-"))
-      const whole = ps || item.node.namedChildren.every((child) => child && WORDS.has(child.type))
       const known = (flag: string) => {
         if (ps) return /^-(?![dfrs])\w+$/i.test(flag)
         const reaches = name === "grep" ? /^-(?!-).*[defrR]/ : /^-(?!-).*R/
         return /^-(?!-$|-[defr])[\w:,+ -]*$/.test(flag) && !reaches.test(flag)
       }
-      if (moved || !whole || !flags.every(known)) return false
+      if (!flags.every(known)) return false
       // The first word is the text to look for, unless an option may take it.
       const text =
         name === "grep" ? !flags.some((flag) => flag.startsWith("--")) : name === "select-string" && !flags[0]
@@ -1626,7 +1641,7 @@ export const ShellPermission = Effect.gen(function* () {
       )
       return found.every((file) => file !== undefined && containsPath(file, folder))
     })
-    scan.exact = (yield* Effect.forEach(list, inside)).includes(false)
+    scan.reaches = (yield* Effect.forEach(list, inside)).includes(false)
 
     for (const item of list) {
       const tokens = item.tokens
@@ -1649,7 +1664,7 @@ export const ShellPermission = Effect.gen(function* () {
 
       if (tokens.length && (!cmd || !CWD.has(cmd))) {
         scan.patterns.add(source(item.node))
-        const always = plain(item.node) && !input.joined && !scan.exact ? BashArity.always(tokens, ps) : undefined
+        const always = input.joined ? undefined : BashArity.always(tokens, ps)
         if (always) scan.always.add(always)
         else asWritten(scan, source(item.node))
       }
@@ -1785,7 +1800,6 @@ export const ShellPermission = Effect.gen(function* () {
         if (!node || node.descendantsOfType("command").length > 0) continue
         if (node.descendantsOfType("file_redirect").length === 0) continue
         scan.patterns.add(node.text)
-        asWritten(scan, node.text)
       }
     }
 
@@ -1868,11 +1882,15 @@ export const ShellPermission = Effect.gen(function* () {
     // only the exact statement, since a changed environment or a redefined
     // name alters what an already-allowed command does.
     if (!ps) {
-      for (const node of statements(root)) {
-        const text = source(node)
-        scan.patterns.add(text)
-        asWritten(scan, text)
+      for (const node of statements(root)) scan.patterns.add(source(node))
+      // bash works out the names and numbers of a test and of `((...))`, which can set a variable or run a command.
+      for (const node of root.descendantsOfType(["test_command", "c_style_for_statement"])) {
+        if (!node) continue
+        const words = node.text.replace(/^\[{1,2} (?:! )?(.*) \]{1,2}$/, "test $1")
+        if (!plain(words) || / -(?:[vR]|eq|ne|[gl][et]) /.test(words)) scan.patterns.add(node.text)
       }
+      if (scan.patterns.size === 0 && root.descendantsOfType(["arithmetic_expansion", "expansion"]).some(Boolean))
+        scan.patterns.add(root.text.trim())
     }
 
     // bash and zsh: a command the grammar cannot parse, or one that hides a command substitution from it, may run
@@ -1981,6 +1999,20 @@ export const ShellPermission = Effect.gen(function* () {
           const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           if (input.unread) unread(scan, input.command)
+          const line = trimmed(input.command)
+          // `cd` to the folder the line starts in changes nothing.
+          const rest = line.replace(/^cd (\.|\/[\w./-]*) *(?:&&|;) */, (all, to: string) =>
+            path.resolve(input.cwd, to) === path.resolve(input.cwd) ? "" : all,
+          )
+          const folder = path.relative(instance.directory, input.cwd)
+          const kind = ShellID.toKind(Shell.name(input.shell))
+          // The question then shows the whole line, with the folder it runs in where that is another one.
+          if (scan.reaches || input.unread || folder || !plain(rest, kind)) {
+            scan.exact = `${input.unread ? UNREAD : ""}${line}${folder ? ` (in ${folder})` : ""}`
+            scan.always.clear()
+            // The mark of what the scan could not read is the scan's own, so a comment that starts with it is not saved.
+            if (!scan.fed && (input.unread || !scan.exact.startsWith(UNREAD.trim()))) asWritten(scan, scan.exact)
+          }
           // A guest family may not start a command in, or name, a private task folder, nor run git against a
           // repository whose history a private task shares. The outside folders the scan resolved count too: a
           // private folder reached through `~`, a wildcard or `..` appears only there, and must be refused before the

@@ -377,7 +377,7 @@ describe("Hands permission dock", () => {
     })
     const button = view.button("Allow always")
     const words =
-      "Allows git status with any arguments in acme until Vector quits. Still asks if a command may read outside the repository or a .env file."
+      "Allows git status with any arguments in acme until Vector quits. Still asks if a command runs in another folder, has special characters such as $, * or >, or may read outside the repository or a .env file."
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(words)
     const shown = () => document.querySelector('[data-component="tooltip"]')?.textContent
     expect(shown()).toBeUndefined()

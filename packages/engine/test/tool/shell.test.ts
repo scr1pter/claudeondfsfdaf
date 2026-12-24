@@ -873,10 +873,11 @@ describe("tool.shell permissions", () => {
                   .find((r) => r.permission === "read")
                   ?.patterns.some((p) => Permission.evaluate("read", p, rules).action === "ask"),
               ).toBe(true)
-              // `$(<file)` runs no command, so it is approved only as written, like a statement.
+              // `$(<file)` runs no command, so it is asked for by itself, like a statement.
               requests.length = 0
               yield* fail({ command: 'git log "$(<notes.txt)"' }, stopAt("bash"))
-              expect(requests.find((r) => r.permission === "bash")?.always).toContain("$(<notes.txt)")
+              expect(requests.find((r) => r.permission === "bash")?.patterns).toContain("$(<notes.txt)")
+              expect(requests.find((r) => r.permission === "bash")?.always).toEqual(['git log "$(<notes.txt)"'])
               // Reading a device opens no file, and bash's `*` does not match the leading dot of `.env`.
               for (const command of ["cat < /dev/null", "ls *"]) {
                 requests.length = 0
@@ -2220,7 +2221,8 @@ describe("tool.shell read-only allowlist", () => {
                 requests.length = 0
                 const loop = 'for /f "delims=" %a in (notes.txt) do @echo %a'
                 yield* fail({ command: loop }, stopAt("bash"))
-                expect(requests.find((r) => r.permission === "bash")?.always).toContain(UNREAD + loop)
+                expect(requests.find((r) => r.permission === "bash")?.patterns).toContain(UNREAD + loop)
+                expect(requests.find((r) => r.permission === "bash")?.always).toEqual([loop])
                 // A caret no longer hides a path, or the command that takes it, from the outside-folder check.
                 requests.length = 0
                 const command = `ty^pe ..^/${path.basename(outside)}/notes.txt`
@@ -2398,9 +2400,8 @@ describe("tool.shell read-only allowlist", () => {
               expect(yield* fail({ command: "export X=1; git status" }, capture(requests, err))).toMatchObject({
                 message: err.message,
               })
-              expect(requests[0]?.always).toContain("export X=1")
-              expect(requests[0]?.always).toContain("git status *")
-              expect(requests[0]?.always).not.toContain("export *")
+              expect(requests[0]?.patterns).toContain("export X=1")
+              expect(requests[0]?.always).toEqual(["export X=1; git status"])
             }),
           )
         }),
@@ -2423,7 +2424,7 @@ describe("tool.shell what always-allow saves", () => {
     return requests
   })
   const inEach = (
-    names: readonly ("bash" | "zsh" | "pwsh")[],
+    names: readonly ("bash" | "zsh" | "pwsh" | "cmd")[],
     self: (name: string) => Effect.Effect<void, unknown, ShellTestServices>,
   ) =>
     Effect.forEach(names, (name) =>
@@ -2443,10 +2444,11 @@ describe("tool.shell what always-allow saves", () => {
   const left = (requests: Request[], saved: readonly string[]) =>
     requests
       .filter((request) => {
-        const rules = saved.filter((pattern) => !request.metadata.exact || !pattern.endsWith(" *")).map(allow)
-        return (
-          request.metadata.fed === true ||
-          request.patterns.some((pattern) => Permission.evaluate(request.permission, pattern, rules).action === "ask")
+        if (request.metadata.fed === true) return true
+        const line = request.metadata.exact
+        if (line !== undefined) return /[*?]/.test(String(line)) || !saved.some((pattern) => pattern === line)
+        return request.patterns.some(
+          (pattern) => Permission.evaluate(request.permission, pattern, saved.map(allow)).action === "ask",
         )
       })
       .map((request) => request.permission)
@@ -2456,20 +2458,26 @@ describe("tool.shell what always-allow saves", () => {
   const cases = [
     { command: "git status", always: ["git status *"], asks: ["git push", "git statusx", "git status; touch x"] },
     { command: "git log -1", always: ["git log -1"], asks: ["git log -2", "git log"] },
-    { command: "npm test", always: ["npm test"], asks: ["npm test -- x", "npm publish"] },
+    {
+      command: "npm test",
+      always: ["npm test"],
+      asks: ["npm test -- x", "npm publish", "cd src && npm test", "npm test > out.txt", 'npm test && npm test "$A"'],
+    },
+    { command: "cd src && npm test", always: ["cd src && npm test"], asks: ["npm test", "cd lib && npm test"] },
+    { command: "cd . && npm test", always: ["npm test"], asks: ["cd src && npm test"] },
     { command: "npm test 2>&1", always: ["npm test 2>&1"], asks: ["npm test"] },
     { command: "ls && npm test", always: ["ls *", "npm test"], asks: ["ls && npm start"] },
     // A variable set for a command, a command inside it and a file it writes are part of what was read.
     { command: "A=1 ls", always: ["A=1 ls"], asks: ["A=2 ls", "ls"] },
-    { command: "echo $(date)", always: ["echo $(date)", "date"], asks: ["echo $(date -u)", "echo x"] },
+    { command: "echo $(date)", always: ["echo $(date)"], asks: ["echo $(date -u)", "echo x"] },
     { command: "ls > out.txt", always: ["ls > out.txt"], asks: ["ls > other.txt", "ls"] },
-    { command: "ls 2>/dev/null", always: ["ls *"], asks: ["pwd"] },
+    { command: "ls 2>/dev/null", always: ["ls 2>/dev/null"], asks: ["ls"] },
     // `*` and `?` stand for any characters in a rule.
     { command: "bash -c 'ls *'", always: [], asks: ["bash -c 'ls *'"] },
     { command: "bash -c 'ls ?'", always: [], asks: ["bash -c 'ls ?'"] },
     { command: "export A=*", always: [], asks: ["export A=1"] },
     { command: "f() { ls *; }", always: [], asks: ["f() { ls *; }"] },
-    { command: 'ls "$(<a.txt)"', always: ['ls "$(<a.txt)"', "$(<a.txt)"], asks: ['ls "$(<b.txt)"'] },
+    { command: 'ls "$(<a.txt)"', always: ['ls "$(<a.txt)"'], asks: ['ls "$(<b.txt)"'] },
     // The parts of a pipe belong together.
     { command: "npm test | tail -n 5", always: ["npm test", "tail -n 5"], asks: ["npm test | tail -n 6", "npm start"] },
     { command: "cat a.txt | grep x | wc -l", always: ["cat a.txt", "grep x", "wc -l"], asks: ["cat b.txt"] },
@@ -2663,7 +2671,7 @@ describe("tool.shell what always-allow saves", () => {
                   "Select-String -Pattern KEY -Path",
                   "Select-String -Pattern KEY -LiteralPath",
                 ]
-              : ["cat", "head", "head -n 3", "tail", "grep KEY", "grep -n '^K.*$'", "grep -in KEY src/notes.txt"]
+              : ["cat", "head", "head -n 3", "tail", "grep KEY", "grep -n '^K.*'", "grep -in KEY src/notes.txt"]
           const asked = Effect.fnUntraced(function* (command: string, saved: readonly string[]) {
             const requests: Request[] = []
             yield* run(
@@ -2718,17 +2726,17 @@ describe("tool.shell what always-allow saves", () => {
         Effect.gen(function* () {
           for (const [command, always] of [
             ["cat ../a.txt", ["cat ../a.txt"]],
-            ['cat "$A" && ls', ['cat "$A"', "ls"]],
+            ['cat "$A" && ls', ['cat "$A" && ls']],
             ["cat src/*.txt", []],
             ["cat {a,b}.txt", ["cat {a,b}.txt"]],
-            ["cd src && ls", ["ls"]],
+            ["cd src && ls", ["cd src && ls"]],
             ["grep -r KEY src", ["grep -r KEY src"]],
             ["grep -f words.txt a.txt", ["grep -f words.txt a.txt"]],
             ["grep -e KEY a.txt", ["grep -e KEY a.txt"]],
             ["grep -- KEY a.txt", ["grep -- KEY a.txt"]],
             ["ls ~", ["ls ~"]],
             // These open no file, whatever their words are.
-            ['echo "$A" ../a.txt', ["echo *"]],
+            ["echo ../a.txt", ["echo *"]],
             ["git status", ["git status *"]],
           ] as const) {
             const request = (yield* asks(command)).at(-1)!
@@ -2772,7 +2780,7 @@ describe("tool.shell what always-allow saves", () => {
         Effect.gen(function* () {
           for (const command of reaching) {
             const request = (yield* asks(command)).at(-1)!
-            expect([name, command, request.always, request.metadata.exact]).toEqual([name, command, [command], true])
+            expect([name, command, request.always, request.metadata.exact]).toEqual([name, command, [command], command])
           }
           // `grep` and `wc` without them, and options that only change how something is printed.
           for (const command of ["grep -n -A 3 KEY a.txt", "wc -l a.txt", "cut -d: -f1 a.txt", "ls -la --all src"]) {
@@ -2800,11 +2808,176 @@ describe("tool.shell what always-allow saves", () => {
             "Get-ChildItem -FollowSymlink src",
           ]) {
             const request = (yield* asks(command)).at(-1)!
-            expect([command, request.always, request.metadata.exact]).toEqual([command, [command], true])
+            expect([command, request.always, request.metadata.exact]).toEqual([command, [command], command])
           }
         }),
       ),
     60_000,
+  )
+
+  // Each of these with every listed command and `npm test` saved.
+  const saved = [...BashArity.ANY].map((name) => `${name} *`).concat("npm test")
+  const more = [
+    // Loops and other statements around a command, and a test before it.
+    "for PATH in bin; do cat a; done",
+    "for PATH in bin; do git status; done",
+    "select PATH in bin; do cat a; done",
+    "for x in '$(date)'; do echo ${x@P}; done",
+    "for x in '$(date)'; do git status ${x@P}; done",
+    "for x in 'a[$(date)]'; do echo $((x)); done",
+    "for x in 'a[$(date)]'; do echo ${y:x}; done",
+    "for x in -r; do grep $x KEY .; done",
+    "while cat a; do cat a; done",
+    "if cat a; then cat b; fi",
+    "case x in x) cat a;; esac",
+    "{ cat a; }",
+    "(cat a)",
+    "! cat a",
+    "[[ -v 'a[$(date)]' ]]; echo a",
+    "[[ 'a[$(date)]' -eq 1 ]]; echo a",
+    "[[ -f a ]] && cat a",
+    // Words the shell makes something else of.
+    "echo ${a:='$(date)'} ${a@P}",
+    "echo $((a['$(date)']))",
+    "echo ${a['$(date)']}",
+    "echo /etc/*",
+    "echo ~/.*",
+    "dirname /etc/*",
+    "echo $HOME",
+    "echo é",
+    "cat a\u00a0",
+    "grep {root,/etc/hosts}",
+    "grep {-r,KEY} .",
+    "grep /etc/host*",
+    "grep *",
+    "grep ~/.config/a",
+    'grep "${x:--r}" KEY .',
+    "grep ${x:=root /etc/hosts}",
+    "grep -n\\\nr KEY .",
+    "cat .e\\\nnv",
+    "echo a # b",
+    "cat a &",
+    // A changed folder, for a command that opens no file too.
+    "cd src && git status",
+    "cd src && pwd",
+    "pushd src; git status",
+    "cd src && npm test",
+    "cd src; npm test",
+    "git status 2>&1",
+  ]
+  const same = [
+    "git status",
+    "git status -sb",
+    "grep -n foo src/a.ts",
+    "grep -n 'foo bar' src/a.ts",
+    "cat a.txt | head -20",
+    "ls src && pwd",
+    "ls src; cat a.txt || echo none",
+    "npm test && git status",
+    "npm test | tail -5",
+    "cd . && npm test",
+    'echo "a (b) * #"',
+  ]
+  it.live(
+    "a saved answer counts only for a line of plain words",
+    () =>
+      inEach(["bash", "zsh"], () =>
+        Effect.gen(function* () {
+          const { directory } = yield* InstanceState.context
+          const stopped = Effect.fnUntraced(function* (lines: readonly string[]) {
+            const found: string[] = []
+            for (const line of lines) if (stops(yield* asks(line), saved)) found.push(line)
+            return found
+          })
+          expect(yield* stopped(more)).toEqual(more)
+          expect(yield* stopped([...same, `cd ${directory} && npm test`])).toEqual([])
+        }),
+      ),
+    120_000,
+  )
+
+  it.live(
+    "under PowerShell a saved answer counts only for a line of plain words",
+    () =>
+      inEach(["pwsh"], () =>
+        Effect.gen(function* () {
+          const lines = [
+            "Write-Output \u201ca\u201d",
+            "Write-Output 'a\u2019 ; Get-Date ; \u2018b'",
+            "Get-Content \u2013LiteralPath a.txt",
+            "Get-ChildItem \u2013Recurse",
+            "foreach ($p in 1) { Get-Content a.txt }",
+            "Set-Location src; Get-Location",
+          ]
+          const names = ["Get-ChildItem", "Get-Content", "Get-Location", "Select-String", "Write-Output"]
+          const cmdlets = names.map((name) => `${name} *`)
+          const stopped: string[] = []
+          for (const line of [...lines, "Get-Content a.txt | Select-String x", "Get-ChildItem -Name src; Get-Location"])
+            if (stops(yield* asks(line), cmdlets)) stopped.push(line)
+          expect(stopped).toEqual(lines)
+        }),
+      ),
+    60_000,
+  )
+
+  it.live("under cmd a saved answer counts only for a line of plain words", () =>
+    inEach(["cmd"], () =>
+      Effect.gen(function* () {
+        const lines = ["echo 'x & ver'", "echo 'a | ver'", "echo %PATH:~0,1%", "echo a^b"]
+        const stopped: string[] = []
+        for (const line of [...lines, 'echo "a b" & echo c', 'echo "a b" && echo c'])
+          if (stops(yield* asks(line), saved)) stopped.push(line)
+        expect(stopped).toEqual([...lines, 'echo "a b" & echo c'])
+      }),
+    ),
+  )
+
+  it.live("a command in another folder of the repository, with that folder", () =>
+    inEach(["bash", "zsh"], () =>
+      Effect.gen(function* () {
+        const { directory } = yield* InstanceState.context
+        yield* Effect.promise(() => fs.mkdir(path.join(directory, "src")))
+        const requests: Request[] = []
+        const ask = (request: Request) => Effect.sync(() => void requests.push(request))
+        for (const command of ["npm test", "git status"]) {
+          yield* run({ command, workdir: "src" }, { ...ctx, ask })
+          const request = requests.pop()!
+          expect(request.patterns).toEqual([command])
+          expect(request.always).toEqual([`${command} (in src)`])
+          expect(request.metadata.exact).toBe(`${command} (in src)`)
+          expect(stops([request], saved)).toBe(true)
+          yield* run({ command, workdir: directory }, { ...ctx, ask })
+          expect(stops([requests.pop()!], saved)).toBe(false)
+        }
+      }),
+    ),
+  )
+
+  it.live("a test asks where bash works out more than its words", () =>
+    inEach(["bash", "zsh"], () =>
+      Effect.gen(function* () {
+        const requests: Request[] = []
+        const patterns = Effect.fnUntraced(function* (command: string) {
+          requests.length = 0
+          yield* run({ command }, { ...ctx, ask: (request: Request) => Effect.sync(() => void requests.push(request)) })
+          return requests.flatMap((request) => request.patterns)
+        })
+        for (const command of [
+          "[[ -v 'a[$(date)]' ]]",
+          "[[ 'a[$(date)]' -eq 1 ]]",
+          "[[ $A == b ]]",
+          "((A=1))",
+          "for ((A;A<2;A++)); do [ -f a.txt ]; done",
+          "for x in 'a[$(date)]'; do [[ x -eq 1 ]]; done",
+        ])
+          expect([command, (yield* patterns(command)).length]).toEqual([command, 1])
+        expect(yield* patterns("case $((a['$(date)'])) in *) ;; esac")).toEqual([
+          "case $((a['$(date)'])) in *) ;; esac",
+        ])
+        expect(yield* patterns("[ -f a.txt ]")).toEqual([])
+        expect(yield* patterns("[[ ! -d src ]] && ls")).toEqual(["ls"])
+      }),
+    ),
   )
 
   it.live(
