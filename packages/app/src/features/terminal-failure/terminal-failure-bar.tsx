@@ -1,5 +1,6 @@
 import type { PtyFailure } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { useParams } from "@solidjs/router"
 import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { useCommand } from "@/context/command"
@@ -7,6 +8,7 @@ import { useLanguage } from "@/context/language"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
+import { useSync } from "@/context/sync"
 import { useTerminal } from "@/context/terminal"
 import { focusTerminalById } from "@/pages/session/helpers"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
@@ -29,6 +31,10 @@ export function TerminalFailureBar() {
   const prompt = usePrompt()
   const command = useCommand()
   const language = useLanguage()
+  const params = useParams()
+  const sync = useSync()
+  // A helper's session has no message box to put the command in.
+  const boxed = () => !params.id || !sync().session.get(params.id)?.parentID
   const [failures, setFailures] = createSignal<ReadonlyMap<string, PtyFailure>>(new Map())
   const [sending, setSending] = createSignal(false)
 
@@ -120,6 +126,7 @@ export function TerminalFailureBar() {
     if (!item || sending()) return
     // The message being written now is the one it is for, wherever the user goes while the output is read.
     const target = prompt.capture()
+    const sessionID = params.id
     setSending(true)
     const result = await sdk()
       .client.pty.failure({ ptyID: item.id })
@@ -137,6 +144,8 @@ export function TerminalFailureBar() {
     }
     target.set([...target.current(), failureAttachment(result.data)], target.cursor())
     void dismiss(item)
+    // The box on screen now can be another session's.
+    if (params.id !== sessionID || prompt.capture() !== target) return
     // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
     command.trigger("prompt.mode.normal")
     command.trigger("input.focus")
@@ -152,7 +161,7 @@ export function TerminalFailureBar() {
       description: language.t("command.terminal.sendFailure.description"),
       category: language.t("command.category.terminal"),
       keybind: "mod+shift+y",
-      disabled: !current(),
+      disabled: !current() || !boxed(),
       onSelect: () => void send(),
     },
   ])
@@ -182,23 +191,25 @@ export function TerminalFailureBar() {
                 {language.t("terminal.failure.code", { code: item().failure.exitCode })}
               </span>
             </div>
-            <ButtonV2
-              size="small"
-              variant="outline"
-              data-action="terminal-failure-send"
-              disabled={sending()}
-              aria-busy={sending()}
-              onClick={() => void send(true)}
-            >
-              {language.t("terminal.failure.send")}
-              <Show when={command.keybind(SEND_FAILURE_ID)}>
-                {(keybind) => (
-                  <kbd aria-hidden="true" data-slot="terminal-failure-keybind">
-                    {keybind()}
-                  </kbd>
-                )}
-              </Show>
-            </ButtonV2>
+            <Show when={boxed()}>
+              <ButtonV2
+                size="small"
+                variant="outline"
+                data-action="terminal-failure-send"
+                disabled={sending()}
+                aria-busy={sending()}
+                onClick={() => void send(true)}
+              >
+                {language.t("terminal.failure.send")}
+                <Show when={command.keybind(SEND_FAILURE_ID)}>
+                  {(keybind) => (
+                    <kbd aria-hidden="true" data-slot="terminal-failure-keybind">
+                      {keybind()}
+                    </kbd>
+                  )}
+                </Show>
+              </ButtonV2>
+            </Show>
             <button
               type="button"
               data-action="terminal-failure-dismiss"
