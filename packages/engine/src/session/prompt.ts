@@ -45,7 +45,7 @@ import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import { assertExternalDirectoryEffect, readPatterns } from "@/tool/external-directory"
+import { assertExternalDirectoryEffect, readPatterns, readsUnasked } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "../mcp"
@@ -91,6 +91,7 @@ import { eq } from "drizzle-orm"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { SessionReminders } from "./reminders"
 import { UndoNotes } from "./undo-notes"
+import { FileState } from "@/tool/file-state"
 import { Plan } from "@vectordevai/core/session/plan"
 import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
@@ -2777,6 +2778,13 @@ const layer = Layer.effect(
       const human = input.parts.some((part) => part.type !== "text" || !part.synthetic)
       // The user writing again lifts "stop including helpers": their notes may start turns again.
       if (human) yield* taskNotes.unfence(input.sessionID)
+      // The notes of what the user undid hold a file's text only where this session has read or written that file, and its
+      // agent may read it, under every name it may have had, without asking.
+      const place = yield* InstanceState.context
+      const reader = input.agent ? yield* agents.get(input.agent) : yield* agents.defaultInfo()
+      const own = reader ? Permission.merge(reader.permission, session.permission ?? []) : []
+      const held = PlanGuard.held(session.permission)
+      const rules = held || reader?.name === "plan" ? PlanGuard.rules(held ? "helper" : "plan", own) : own
       const recovered = human
         ? yield* SubagentLifecycle.recover(sessions, database, input.sessionID, messageID).pipe(Effect.orDie)
         : []
@@ -2792,7 +2800,20 @@ const layer = Layer.effect(
           parts: [
             ...recovered,
             ...input.parts,
-            ...(undone.length > 0 ? [{ type: "text" as const, synthetic: true, text: UndoNotes.render(undone) }] : []),
+            ...(undone.length > 0
+              ? [
+                  {
+                    type: "text" as const,
+                    synthetic: true,
+                    text: UndoNotes.render(
+                      undone,
+                      (note) =>
+                        FileState.known(input.sessionID, note.target, [])?.stamp !== undefined &&
+                        !!note.names?.every((file) => readsUnasked(rules, place, file)),
+                    ),
+                  },
+                ]
+              : []),
           ],
         },
         options,

@@ -95,6 +95,8 @@ type Undone = {
   readonly directory: string
   readonly file: string
   readonly sessions: readonly string[]
+  /** Every file whose text this may be: this one, and those a rename could have moved it from or to. */
+  readonly names?: readonly string[]
   readonly turn?: Turn
   readonly change:
     | ({ readonly kind: "block"; readonly was: string } & Pick<FileBlock.Change, "start" | "removed" | "put">)
@@ -112,6 +114,7 @@ const MAX_BYTES = 10_000_000
 // Undone blocks are kept for the notice that offers them back, for as long as this process runs.
 const MAX_RECORDS = 100
 const MAX_RECORD_BYTES = 64_000_000
+const MAX_NAMES = 1_000
 
 const refuse = (reason: typeof Reason.Type, message: string) => new UndoError({ reason, message })
 const CHANGED = "The file changed since this diff was drawn, so nothing was changed. Look at the diff again."
@@ -345,6 +348,45 @@ const layer = Layer.effect(
       }
     })
 
+    // A rename shows as one file gone and another new, and nothing says which belong together. So the text of a file that
+    // is there may have been that of any file that is gone, and the other way round, also of one undone before. None when
+    // git cannot tell, or tells of too many.
+    const namesOf = Effect.fnUntraced(function* (input: Input, there: boolean) {
+      const ctx = yield* InstanceState.context
+      const ref = input.source === "branch" ? (yield* vcs.base("branch"))?.ref : undefined
+      const list = Effect.fnUntraced(function* (args: string[]) {
+        const result = yield* git.run(args, { cwd: ctx.worktree })
+        return result.exitCode === 0 ? result.stdout.toString("utf8").split("\0") : undefined
+      })
+      const working = yield* list(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])
+      const branch = ref ? yield* list(["diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", ref]) : []
+      if (!working || !branch) return
+      const message =
+        input.sessionID && input.messageID
+          ? yield* MessageV2.getInfo({ sessionID: input.sessionID, messageID: input.messageID }).pipe(
+              Effect.provideService(Database.Service, database),
+              Effect.option,
+            )
+          : undefined
+      const diffs = message?._tag === "Some" && message.value.role === "user" ? message.value.summary?.diffs : undefined
+      const files = [
+        ...working.flatMap((item) => ((there ? /^(D|.D)/ : /^(A|.A|\?\?)/).test(item) ? [item.slice(3)] : [])),
+        ...branch.flatMap((item, index) =>
+          index % 2 === 1 && branch[index - 1] === (there ? "D" : "A") ? [item] : [],
+        ),
+        ...(diffs ?? []).flatMap((item) =>
+          item.file && item.status === (there ? "deleted" : "added") ? [item.file] : [],
+        ),
+        ...[...records.values()].flatMap((item) =>
+          item.directory === ctx.directory && item.change.kind === (there ? "file-restored" : "file-removed")
+            ? [item.file]
+            : [],
+        ),
+      ]
+      const names = [...new Set([input.file, ...files])].map((file) => path.resolve(ctx.worktree, file))
+      return names.length > MAX_NAMES ? undefined : names
+    })
+
     // The last turn's changes usually list what the comparison with git shows as well. Where they hold exactly this one,
     // and the file was still as the turn left it, it leaves them with the undo and returns with it, as in the turn view.
     const shared = Effect.fnUntraced(function* (
@@ -434,6 +476,8 @@ const layer = Layer.effect(
       UndoNotes.add(input.record.sessions, {
         id,
         file: input.record.file,
+        target: input.target,
+        names: input.record.names,
         action: "undid",
         diff: input.diff.join("\n"),
       })
@@ -463,6 +507,7 @@ const layer = Layer.effect(
             directory: ctx.directory,
             file: input.file,
             sessions: [...new Set([...(input.sessionID ? [input.sessionID] : []), ...FileState.readers(target)])],
+            names: yield* namesOf(input, compared.status !== "deleted"),
           }
 
           if (compared.status === "added") {
@@ -631,6 +676,8 @@ const layer = Layer.effect(
           UndoNotes.add(UndoNotes.cancel(record.sessions, input.id), {
             id: randomUUID(),
             file: record.file,
+            target,
+            names: record.names,
             action: "put back",
             diff: done.diff.join("\n"),
           })
