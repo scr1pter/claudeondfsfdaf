@@ -123,7 +123,13 @@ export function useSessionActions(
   }
 
   // The server can be switched before the answer comes: the list and the tab are the ones the session was in.
-  const origin = () => ({ sync: sync(), directory: sdk().directory, server: ServerConnection.key(serverSDK().server) })
+  const origin = () => ({
+    sync: sync(),
+    directory: sdk().directory,
+    server: ServerConnection.key(serverSDK().server),
+    /** The server in the address. */
+    route: params.serverKey,
+  })
 
   const dropFromList = (from: ReturnType<typeof origin>, removed: Set<string>) => {
     from.sync.set(
@@ -164,7 +170,8 @@ export function useSessionActions(
     if (result !== true) return result
 
     const removed = sessionTreeIDs(from.sync.data.session, sessionID)
-    navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
+    // On another server by now: the same id there is another session.
+    if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(from, removed)
     return true
   }
@@ -186,7 +193,8 @@ export function useSessionActions(
       })
     if (!done) return false
     const data = from.sync.data
-    navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
+    // On another server by now: the same id there is another session.
+    if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(
       from,
       archivedTreeIDs(

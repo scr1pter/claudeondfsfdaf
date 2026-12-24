@@ -406,6 +406,16 @@ function fakeDesktop(seed: { parts: boolean; card: boolean; back: boolean; redir
       sent,
       /** Vector's own command: it reaches the desktop without going through the panel. */
       agent: (input: FakeCommand) => act(input, true),
+      /** Another session's Vector at work in a browser of its own: every window hears of it. */
+      elsewhere: (url: string, busy: boolean) => {
+        const contextId = "ses_elsewhere"
+        activityListeners.forEach((listener) =>
+          listener({ contextId, url, title: "Elsewhere", tabs: 3, busy, shown: false, closed: false }),
+        )
+        pageListeners.forEach((listener) =>
+          listener({ contextId, tabId: "tab_1", url, title: "Elsewhere", canGoBack: true, canGoForward: true, loading: busy }),
+        )
+      },
       crash: () =>
         pageListeners.forEach((listener) =>
           listener({ contextId: seed.context, tabId: now.active, url: front()?.url ?? "", title: "", canGoBack: false, canGoForward: false, loading: false, crashed: true }),

@@ -138,6 +138,7 @@ type Turn = {
   tab?: BrowserTab
   /** Its call ended, its time ran out, or the user made its page private: it touches the page no more. */
   over: boolean
+  begun?: boolean
   /** Takes the browser for the agent's command, once nothing refuses it: from here the user's last gesture is spent. */
   begin: () => void
 }
@@ -1182,7 +1183,7 @@ function setShared(tabId: string | undefined, shared: boolean) {
 // A page Vector asked for that is still on its way would replace the one the user has just taken for themselves.
 function stopVectorsLoad(tab: BrowserTab | undefined) {
   const contents = tab?.view.webContents
-  if (!tab?.vectorsLoad || !contents || contents.isDestroyed() || !contents.isLoading()) return
+  if (!tab?.vectorsLoad || !contents || contents.isDestroyed() || !contents.isLoadingMainFrame()) return
   contents.stop()
 }
 
@@ -1197,6 +1198,7 @@ function ensureView() {
 function takeKeyboard() {
   const contents = ensureView()
   refuseKeyboard()
+  contextStorage.getStore()?.begin()
   contents.focus()
 }
 
@@ -1380,14 +1382,24 @@ function sameText(shown: string, expected: string) {
   return shown === expected || normal(shown) === normal(expected)
 }
 
+// Looks before it touches the field: a refusal must cost the user nothing, not even the click they made just before.
+async function focusForKeys(ref: string, name: string) {
+  const focus = async (look: boolean) => {
+    const answer = await runPageScript<Focus>(focusField, ref, isCredentialField, name, look)
+    if (!answer.ok) throw new Error(answer.credential ? credentialRefusal(name) : answer.reason)
+  }
+  await focus(true)
+  contextStorage.getStore()?.begin()
+  await focus(false)
+}
+
 export async function type(selector: string, text: string) {
   const contents = ensureView()
   // Phase 1 (in-page): the selector's first match, taken as typeRef takes a ref: a text field, a text area or editable
   // text, never a credential field, a file field or a button (a space typed there would press it), focused with what it
   // holds selected, so the trusted keystrokes replace it.
   const ref = await boundSelector(selector)
-  const focused = await runPageScript<Focus>(focusField, ref, isCredentialField, selector)
-  if (!focused.ok) throw new Error(focused.credential ? credentialRefusal(selector) : focused.reason)
+  await focusForKeys(ref, selector)
 
   // Phase 2: real key events through sendInputEvent, char by char, so React/Vue/Svelte controlled inputs see native
   // keystrokes and update state. Each goes only while focus is still on that element: a tab in the text moves focus,
@@ -1435,8 +1447,7 @@ export async function type(selector: string, text: string) {
  */
 export async function typeRef(ref: string, text: string) {
   const contents = ensureView()
-  const focused = await runPageScript<Focus>(focusField, ref, isCredentialField)
-  if (!focused.ok) throw new Error(focused.credential ? credentialRefusal(ref) : focused.reason)
+  await focusForKeys(ref, ref)
   if (text.length > 0) {
     // The page may have answered slowly: it can be private, or another tab in front, by now.
     takeKeyboard()
@@ -1474,6 +1485,7 @@ export async function press(key: string) {
   const parsed = parseKeyPress(key)
   if (parsed.kind === "clipboard") throw new Error(CLIPBOARD_REFUSED)
   if (parsed.kind === "edit") {
+    contextStorage.getStore()?.begin()
     contents[parsed.edit]()
     pushAction(`Pressed ${key}`)
     return
@@ -2059,7 +2071,8 @@ export async function runBrowserAgent(
       tab: started.tab,
       over: false,
       begin: () => {
-        if (user || turn.over || !DRIVING_COMMANDS.has(command)) return
+        if (user || turn.over || turn.begun || !DRIVING_COMMANDS.has(command)) return
+        turn.begun = true
         automation.begin()
         // Vector does nothing on a private page, so what the user did there stays theirs.
         context.tabs.filter((tab) => !tab.private).forEach((tab) => (tab.gestureAt = undefined))
@@ -2190,7 +2203,8 @@ async function runBrowserAgentInContext(
     if (KEY_COMMANDS.has(command)) refuseKeyboard()
     if (command === "openUrl" || command === "openTab") safeUrl(input.url ?? "", input.allowExternal)
     if (command === "openTab") refuseFullBrowser()
-    contextStorage.getStore()?.begin()
+    // The ones that press keys take it themselves, once they have looked at the field.
+    if (!KEY_COMMANDS.has(command)) contextStorage.getStore()?.begin()
     const start = activeTab(currentContext())
     const before = { tab: start?.id, navigations: start?.navigations ?? 0 }
     switch (input.command) {

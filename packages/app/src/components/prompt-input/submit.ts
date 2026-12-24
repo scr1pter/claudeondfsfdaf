@@ -914,6 +914,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // while it reads is the same send; an Enter on an edited draft starts a newer check, and only the newest may report
   // or send.
   let gate: { prompt: Prompt; settled: boolean } | undefined
+  // The place whose message waits for its project's models: Send is busy there, and a second Enter is the same send.
+  const [modelWait, setModelWait] = createSignal<string>()
+  const place = () => JSON.stringify([sdk().scope, sdk().directory, params.id, search.draftId])
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -1093,6 +1096,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
   /** The first message of this draft is on its way: its worktree or its session is being made. */
   const sending = () => {
+    if (modelWait() === place()) return true
     const key = firstSendKey()
     return !!key && firstSends().has(key)
   }
@@ -1114,7 +1118,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const submit = async (
     options: { alternate?: boolean; prepared?: PlanMessage } | undefined,
     first: ReturnType<typeof firstSend> | undefined,
-  ) => {
+    waited = false,
+  ): Promise<boolean | undefined | { sending: Promise<boolean> }> => {
     // Read once, before anything is awaited: the chip can change while the message is on its way.
     const worktreeSelection = input.newSessionWorktree?.() || "main"
     const alternate = options?.alternate === true
@@ -1231,6 +1236,20 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
     if (moved()) return
+
+    // Nothing is sent with a model the project's own settings may have closed: its list comes first.
+    if (!waited && !sync().data.provider_ready) {
+      const waiting = place()
+      if (modelWait() === waiting) return
+      setModelWait(waiting)
+      await serverSync().providersSettled?.(destination.directory)
+      setModelWait((current) => (current === waiting ? undefined : current))
+      if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
+      // Edited while it waited: the composer now holds a newer draft than this message.
+      if (target.current() !== currentPrompt) return
+      // The mode, the comments and the worktree may have changed meanwhile, so everything is read again.
+      return submit(options, first, true)
+    }
 
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()

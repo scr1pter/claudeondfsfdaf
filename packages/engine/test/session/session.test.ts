@@ -8,7 +8,7 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionProjector } from "@vectordevai/core/session/projector"
 import { SessionArchive } from "@vectordevai/core/share/archive"
 import { AbsolutePath } from "@vectordevai/core/schema"
-import { DateTime, Deferred, Effect, Exit, Layer, Schema } from "effect"
+import { DateTime, Deferred, Effect, Exit, Layer, Logger, Schema } from "effect"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, type SessionID } from "../../src/session/schema"
@@ -51,6 +51,20 @@ const awaitDeferred = <T>(deferred: Deferred.Deferred<T>, message: string) =>
   )
 
 const remove = (id: SessionID) => SessionNs.use.remove(id)
+
+describe("the engine's log", () => {
+  it.instance("names a new session by its id, never by its title or metadata", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const lines: string[] = []
+      const info = yield* session
+        .create({ title: "Secret merger with Acme", metadata: { note: "Secret note" } })
+        .pipe(Effect.provide(Logger.layer([Logger.make((entry) => void lines.push(JSON.stringify(entry.message)))])))
+      expect(lines.some((line) => line.includes(info.id))).toBe(true)
+      expect(lines.filter((line) => line.includes("Secret"))).toEqual([])
+    }),
+  )
+})
 
 describe("session.created event", () => {
   it.instance("should emit session.created event when session is created", () =>

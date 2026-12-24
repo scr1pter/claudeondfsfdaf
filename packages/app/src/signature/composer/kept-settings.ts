@@ -5,6 +5,7 @@ import type { PromptInputControls } from "@/components/prompt-input"
 import type { ComposerMode, createSpeed } from "@/components/prompt-input/chip-state"
 import type { Depth } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
+import { isFreeModelSelection } from "@/utils/task-intelligence"
 
 type Chips = {
   controls: Accessor<Pick<PromptInputControls, "agents" | "model">>
@@ -28,6 +29,9 @@ export function keepSettings(chips: Chips) {
     shell: chips.shell(),
     agent: chips.controls().agents.current,
     model: model && { providerID: model.provider.id, modelID: model.id },
+    free: !!model && isFreeModelSelection(model),
+    hosted: !!model && !!chips.controls().model.selection.hosted?.(),
+    picked: chips.controls().model.selection.picked?.() ?? false,
     variant: model && chips.controls().model.selection.variant.current(),
     access: chips.access(),
     speed: chips.speed.value(),
@@ -36,13 +40,19 @@ export function keepSettings(chips: Chips) {
   }
 }
 
-/** Whether a message would still run as the chips showed it. What was not known yet (no agents read) may have come since. */
+/**
+ * Whether the person left the chips as they were. What was not known yet (no agents read) may have come since, and a
+ * model nobody picked may have become the one the repository's own config names, but never a paid one for a free one, and
+ * never one elsewhere for one on a server someone hosts, where the words would have stayed.
+ */
 export function sameChoice(shown: KeptSettings, now: KeptSettings) {
   return (
     shown.shell === now.shell &&
     shown.access === now.access &&
     (!shown.agent || shown.agent === now.agent) &&
-    (!shown.model || (shown.model.providerID === now.model?.providerID && shown.model.modelID === now.model.modelID))
+    (!shown.model ||
+      (!shown.picked && !now.picked && !!now.model && (now.hosted || (!shown.hosted && (now.free || !shown.free)))) ||
+      (shown.model.providerID === now.model?.providerID && shown.model.modelID === now.model.modelID))
   )
 }
 
@@ -60,7 +70,9 @@ export async function restoreSettings(chips: Chips, kept: KeptSettings) {
   const selection = chips.controls().model.selection
   const current = selection.current()
   const same = current?.provider.id === kept.model?.providerID && current?.id === kept.model?.modelID
-  if (kept.model && !same) selection.set(kept.model)
+  // Set also when it is the current one: a config read later (after "Trust this repository") must not replace it.
+  const own = kept.model ?? (current && { providerID: current.provider.id, modelID: current.id })
+  if (own && ((kept.model && !same) || !selection.picked?.())) selection.set(own)
   await startTransition(() => {})
   if (kept.model && selection.variant.current() !== kept.variant) selection.variant.set(kept.variant)
   await startTransition(() => {})
