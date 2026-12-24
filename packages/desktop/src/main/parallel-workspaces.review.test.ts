@@ -1230,6 +1230,28 @@ describe("nothing is lost or merged unseen", () => {
     expect(await text(join(merged.checkpointPath!, "..", "left-behind", "conf.local"))).toBe("by hand\n")
   })
 
+  test("what is too large to copy keeps the folder, and Remove names it before it goes", async () => {
+    await repository({ "ok.ts": "export {}\n", ".gitignore": "*.db\ncache-*/\n.vector/\n" })
+    const record = await agent()
+    const folder = record.isolatedPath
+    await writeFile(join(folder, "ok.ts"), "export const a = 1\n")
+    await mkdir(join(folder, "data", "deep"), { recursive: true })
+    await writeFile(join(folder, "data", "deep", "small.db"), Buffer.alloc(12 * 1024 * 1024, 1))
+    await writeFile(join(folder, "my.db"), Buffer.alloc(21 * 1024 * 1024, 1))
+    await mkdir(join(folder, "cache-notes"))
+    for (let index = 0; index < 501; index++) await writeFile(join(folder, "cache-notes", `${index}.md`), "x\n")
+    await mkdir(join(folder, ".vector"), { recursive: true })
+    await writeFile(join(folder, ".vector", "team.json"), "{}\n")
+    const merged = await mergeParallelWorkspace(record.id)
+    expect(merged.mergeState).toBe("merged")
+    expect(merged.finalSummary).toMatch(/were not in the review: data\/deep\/small\.db\. /)
+    expect(merged.finalSummary).toMatch(/too large to copy: (my\.db, cache-notes\/|cache-notes\/, my\.db)\. /)
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(/^3 files.*my\.db/)
+    expect((await stat(join(folder, "my.db"))).size).toBe(21 * 1024 * 1024)
+    expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
+    expect(await exists(folder)).toBe(false)
+  })
+
   // Also with few open files allowed: `ulimit -n 256` failed here when all were read at once.
   test("every one of many files git ignores is kept", async () => {
     await repository({ "ok.ts": "export {}\n", ".gitignore": "*.log\nnotes/\n" })
@@ -1482,17 +1504,19 @@ describe("work nobody has looked at yet", () => {
   })
 
   test("a build folder inside an ignored folder, and a file git is told not to look at, are named too", async () => {
-    await repository({ ".gitignore": "notes/\nbuild/\n", "a.txt": "a\n", "kept.txt": "same\n", "gone.txt": "g\n" })
+    await repository({ ".gitignore": "notes/\nbuild/\n", "a.txt": "a\n", "kept.txt": "same\n", "gone.txt": "g\n", "link.txt": "l\n" })
     const record = await agent()
     const folder = record.isolatedPath
     await mkdir(join(folder, "notes", "build"), { recursive: true })
     await mkdir(join(folder, "notes", "node_modules"))
     await writeFile(join(folder, "notes", "build", "plan.md"), "by hand\n")
     await writeFile(join(folder, "notes", "node_modules", "made.js"), "1\n")
-    await runGit(["update-index", "--skip-worktree", "a.txt", "kept.txt", "gone.txt"], folder)
+    await runGit(["update-index", "--skip-worktree", "a.txt", "kept.txt", "gone.txt", "link.txt"], folder)
     await writeFile(join(folder, "a.txt"), "by hand\n")
     await rm(join(folder, "gone.txt"))
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(/^2 files.*: (?=.*\ba\.txt)(?=.*notes\/build\/plan\.md)/)
+    await rm(join(folder, "link.txt"))
+    await symlink("elsewhere", join(folder, "link.txt"))
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(/^3 files.*: (?=.*\ba\.txt)(?=.*link\.txt)(?=.*notes\/build\/plan\.md)/)
     expect(await text(join(folder, "a.txt"))).toBe("by hand\n")
   })
 

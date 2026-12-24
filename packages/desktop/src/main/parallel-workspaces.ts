@@ -3795,7 +3795,7 @@ async function leftBehind(record: ParallelWorkspaceRecord) {
           ...(await builtFiles(record.isolatedPath)),
         ]
   // What was merged is the same in the repository by now, so it is passed over below.
-  const candidates = files.filter((file) => file && !file.endsWith("/") && !isInternalWorkspaceFile(file))
+  const candidates = files.filter((file) => file && !file.endsWith("/"))
   const folders: string[] = []
   const seen: string[] = []
   const stamp = async (file: string) => {
@@ -3813,7 +3813,9 @@ async function leftBehind(record: ParallelWorkspaceRecord) {
   }
   const left: { file: string; from: string; size: number }[] = []
   // One after another: with thousands open at once the system refuses to open more.
-  for (const file of candidates) {
+  for (const file of new Set(candidates)) {
+    // Git can name a folder and also what is in it.
+    if (isInternalWorkspaceFile(file) || folders.some((folder) => file.startsWith(folder))) continue
     const from = join(record.isolatedPath, file)
     const info = await lstat(from).catch(() => undefined)
     if (!info?.isFile() && !info?.isSymbolicLink()) continue
@@ -3826,20 +3828,32 @@ async function leftBehind(record: ParallelWorkspaceRecord) {
 
 // Files that git was told not to look at and that are no longer what its index holds.
 async function unwatchedEdits(folder: string) {
-  const files = (await runGit(["ls-files", "-v", "-z"], folder)).stdout
-    .split("\0")
-    .flatMap((line) => (/^[a-zS] /.test(line) ? [line.slice(2)] : []))
+  const [listed, staged] = await Promise.all([
+    runGit(["ls-files", "-v", "-z"], folder),
+    runGit(["ls-files", "-s", "-z"], folder),
+  ])
+  const flagged = new Set(listed.stdout.split("\0").flatMap((line) => (/^[a-zS] /.test(line) ? [line.slice(2)] : [])))
+  if (!flagged.size) return []
   const edited: string[] = []
-  for (const file of files) {
+  const plain: { file: string; blob: string }[] = []
+  for (const line of staged.stdout.split("\0")) {
+    const [, mode, blob, file] = /^(\d+) ([0-9a-f]+) \d\t([^]+)$/.exec(line) ?? []
+    if (!mode || !blob || !file || !flagged.has(file)) continue
     const info = await lstat(join(folder, file)).catch(() => undefined)
-    if (!info?.isFile()) continue
-    const [held, hash] = await Promise.all([
-      runGit(["rev-parse", `:0:${file}`], folder, { allowFailure: true }),
-      runGit(["hash-object", "--", file], folder, { allowFailure: true }),
-    ])
-    if (held.failed || hash.failed || held.stdout.trim() !== hash.stdout.trim()) edited.push(file)
+    if (!info || info.isDirectory()) continue
+    // Only a plain file with a plain name can be compared in one go; any other is named to be safe.
+    if (info.isFile() && mode !== "120000" && !file.includes("\n")) plain.push({ file, blob })
+    if (info.isSymbolicLink() !== (mode === "120000") || file.includes("\n")) edited.push(file)
+    if (info.isSymbolicLink() && mode === "120000") {
+      const held = await runGit(["cat-file", "blob", blob], folder)
+      if (held.stdout !== (await readlink(join(folder, file)))) edited.push(file)
+    }
   }
-  return edited
+  if (!plain.length) return edited
+  const hashes = (
+    await runGit(["hash-object", "--stdin-paths"], folder, { input: plain.map((item) => `${item.file}\n`).join("") })
+  ).stdout.split("\n")
+  return [...edited, ...plain.flatMap((item, index) => (hashes[index] === item.blob ? [] : [item.file]))]
 }
 
 async function everyFile(root: string, folder: string): Promise<string[]> {
@@ -3852,10 +3866,16 @@ async function everyFile(root: string, folder: string): Promise<string[]> {
   return files
 }
 
+// `cleared` when nothing is only in the folder any more, so that it can go.
 async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: string) {
-  if (inRepositoryItself(record) || !(await stat(record.isolatedPath).catch(() => undefined))) return ""
+  if (inRepositoryItself(record) || !(await stat(record.isolatedPath).catch(() => undefined)))
+    return { note: "", cleared: true }
   const found = await leftBehind(record).catch(() => undefined)
-  if (!found) return undefined
+  if (!found)
+    return {
+      note: `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`,
+      cleared: false,
+    }
   const kept: string[] = []
   const lost = [...found.folders]
   const room = { left: LEFT_BEHIND_BYTES }
@@ -3869,18 +3889,18 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     if (copied) room.left -= size
     ;(copied ? kept : lost).push(file)
   }
-  return [
+  const note = [
     kept.length
       ? `Not merged, because git ignores them or they were not in the review: ${names(kept)}. They are kept in ${join(dirname(checkpointPath), "left-behind")}.`
       : "",
-    lost.length ? `Not merged and too large to keep: ${names(lost)}.` : "",
+    lost.length
+      ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. Removing this agent from the list deletes it.`
+      : "",
   ]
     .filter(Boolean)
     .join(" ")
+  return { note, cleared: !lost.length }
 }
-
-const notLookedThrough = (record: ParallelWorkspaceRecord) =>
-  `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`
 
 async function builtFiles(root: string, folder = root): Promise<string[]> {
   const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
@@ -4020,7 +4040,7 @@ async function mergeWork(
   finishingMerges.add(id)
   rewrittenByChecks.delete(id)
   const kept = await keepLeftBehind(record, checkpointPath)
-  const leftBehind = kept ?? notLookedThrough(record)
+  const leftBehind = kept.note
   closeGroup(sharing(record), record.name, checkpointPath)
   updateRecord(id, (current) => ({
     ...current,
@@ -4033,7 +4053,7 @@ async function mergeWork(
     lastAction: "Merged; removing the isolated copy",
     lastActivityAt: now(),
   }))
-  if (kept !== undefined) await cleanupIsolation(record)
+  if (kept.cleared) await cleanupIsolation(record)
 
   // Optional real commit: the merge already landed in main's working tree
   // (checkpoint + untracked backups preserved). Committing is a separate,
@@ -4121,9 +4141,11 @@ const finishingMerges = new Set<string>()
 // closed, and committing everything in it would sweep those changes in.
 async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
   finishingMerges.add(record.id)
-  const kept = record.checkpointPath ? await keepLeftBehind(record, record.checkpointPath) : ""
-  const leftBehind = kept ?? notLookedThrough(record)
-  if (kept !== undefined) await cleanupIsolation(record)
+  const kept = record.checkpointPath
+    ? await keepLeftBehind(record, record.checkpointPath)
+    : { note: "", cleared: true }
+  const leftBehind = kept.note
+  if (kept.cleared) await cleanupIsolation(record)
   const skipped = record.pendingCommit
     ? "Vector closed before it made the commit you asked for, so nothing was committed. Commit the merged changes yourself if you still want them committed."
     : ""
@@ -4456,10 +4478,12 @@ async function mergeWorkSelection(
     () => false,
   )
   const complete = idle && !remaining.changedFiles.some((file) => reviewed.has(file) || known.has(file))
-  const kept = complete ? await keepLeftBehind({ ...remaining, changedFiles: [] }, checkpointPath) : ""
-  const leftBehind = kept ?? notLookedThrough(record)
+  const kept = complete
+    ? await keepLeftBehind({ ...remaining, changedFiles: [] }, checkpointPath)
+    : { note: "", cleared: false }
+  const leftBehind = kept.note
   if (complete) closeGroup(sharing(record), record.name, checkpointPath)
-  if (complete && kept !== undefined) await cleanupIsolation(remaining)
+  if (complete && kept.cleared) await cleanupIsolation(remaining)
   const updated = updateRecord(id, (current) => ({
     ...current,
     status: complete ? "merged" : "needs review",
@@ -4529,7 +4553,8 @@ async function discardWork(id: string) {
 const askedRemovals = new Map<string, string>()
 
 async function askBeforeRemoving(record: ParallelWorkspaceRecord) {
-  if (record.mergeState !== "none" || inRepositoryItself(record) || sharing(record).length) return undefined
+  if (record.mergeState === "discarded" || inRepositoryItself(record) || sharing(record).length) return undefined
+  const merged = record.mergeState === "merged"
   const taken =
     "Vector could not read what this agent changed, so nothing was deleted. Remove it again to only take it off the list."
   const unread = { keep: true, seen: "", text: `${taken} Its files stay in ${record.isolatedPath}.` }
@@ -4542,8 +4567,8 @@ async function askBeforeRemoving(record: ParallelWorkspaceRecord) {
   const work = there ? await refreshParallelWorkspace(record.id).catch(() => undefined) : record
   if (!work) return unread
   // Also when the folder shows none of it: the branch goes too.
-  const committed = await hasOwnCommits(record)
-  if (work.changedFilesCount > 0 || committed)
+  const committed = merged ? false : await hasOwnCommits(record)
+  if (!merged && (work.changedFilesCount > 0 || committed))
     throw new Error("This workspace still has unreviewed changes. Merge or discard it first.")
   if (there && committed === undefined) return unread
   if (!there) return committed === undefined ? { keep: true, seen: "", text: taken } : undefined

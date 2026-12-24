@@ -55,6 +55,7 @@ const {
   refreshParallelWorkspace,
   rollBackUnfinishedMerge,
   runGit,
+  removeParallelWorkspaceRecord,
 } = await import("./parallel-workspaces")
 
 async function commitAll(path: string) {
@@ -419,6 +420,10 @@ describe("merging a workspace Vector closed part-way through", () => {
     const finished = getParallelWorkspace(created.id)!
     expect(finished.mergeState).toBe("merged")
     expect(finished.finalSummary).toContain(created.isolatedPath)
+    expect(await Bun.file(join(created.isolatedPath, "conf.local")).text()).toBe("by hand\n")
+    // Remove cannot look through it either, so it only leaves the list.
+    await expect(removeParallelWorkspaceRecord(created.id)).rejects.toThrow("nothing was deleted")
+    await removeParallelWorkspaceRecord(created.id)
     expect(await Bun.file(join(created.isolatedPath, "conf.local")).text()).toBe("by hand\n")
   })
 })
