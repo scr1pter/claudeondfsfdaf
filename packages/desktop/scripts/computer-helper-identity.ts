@@ -62,7 +62,7 @@ export function renderBlocklist() {
       wildcard: "a pattern ending in * matches by prefix",
       macos: "the identity's bundleId against macos",
       windows:
-        "windowClass first when the window's class is known, then aumid for an aumid identity or binary (the original file name from the signed image) for an exe identity",
+        "windowClass first when the window's class is known, then aumid for an aumid identity or binary (the original file name from the signed image) for an exe identity. A never entry's binary also matches the signed name and the file's name on disk without .exe and .mui",
     },
     never,
     noAlways: [...ComputerApps.NO_ALWAYS],
@@ -71,7 +71,7 @@ export function renderBlocklist() {
     rules: [
       {
         id: "never",
-        rule: "The first entry, in order, whose patterns match the identity decides when its category is in never.",
+        rule: "The first entry, in order, whose patterns match the identity decides when its category is in never; then, on Windows, the first never entry named by the signed name or the file's name.",
       },
       {
         id: "child-shell",
@@ -82,7 +82,10 @@ export function renderBlocklist() {
         id: "system",
         rule: "A system identity (an OS platform binary) is security unless it matches a benign-system or default-blocked entry. A macOS benign-system entry matches only an identity with apple: true.",
       },
-      { id: "listed", rule: "Otherwise the first matching entry's category, else general." },
+      {
+        id: "listed",
+        rule: "Otherwise the first matching entry's category; for a Windows exe without a readable signed name, the first entry named by the file's name; else general. A file's name never makes an exception to an earlier rule.",
+      },
       {
         id: "enforce",
         rule: "Helpers refuse every target whose category is in never with protected, whatever the session approved. Default-blocked entries are the desktop's verdict: a helper never refuses an app only because it is default-blocked, since the user can unblock it.",

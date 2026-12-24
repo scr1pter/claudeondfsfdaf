@@ -4,6 +4,7 @@ export const frame = {
   "vxs.frame.sidebarCollapsed": "Vector sidebar, collapsed",
   "vxs.frame.sidebar.hide": "Hide sidebar",
   "vxs.frame.sidebar.show": "Show sidebar",
+  "vxs.frame.sidebar.showUpdate": "Show sidebar, an update is ready",
   "vxs.frame.back": "Back",
   "vxs.frame.failed.page": "This page could not be shown.",
   "vxs.frame.failed.pane": "This pane could not be shown.",

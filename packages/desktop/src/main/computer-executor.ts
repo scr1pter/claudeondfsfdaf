@@ -974,7 +974,7 @@ export function createComputerExecutor(input: {
     task(flight.scope)
     if (request.command === "heartbeat") return input.controller.heartbeat(flight.scope)
     if (request.command === "release") {
-      await input.controller.release(flight.scope)
+      await input.controller.release(flight.scope, request.stopped)
       input.registry.clear(flight.scope)
       tasks.delete(flight.scope.lease)
       return { ok: true }

@@ -110,6 +110,26 @@ test("Take over and Resume swap with the run's phase", async ({ page }) => {
     ])
 })
 
+// Moving towards Take over pauses the run, and Resume then stands under the pointer.
+test("a click meant for Take over never resumes", async ({ page }) => {
+  const fixture = await openRun(page)
+  await pushState(page, state())
+  await fixture.launch.click()
+  await fixture.card.getByRole("button", { name: "Take over", exact: true }).hover()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+  await pushState(page, state({ phase: "paused", pause: "input", escStops: false }))
+  const resume = fixture.card.getByRole("button", { name: "Resume", exact: true })
+  await expect(resume).toBeDisabled()
+  await page.clock.runFor(1_400)
+  await resume.click({ force: true })
+  expect(await calls(page)).toEqual([])
+  await expect(fixture.card.getByRole("button", { name: "Stop", exact: true })).toBeEnabled()
+  await page.clock.runFor(100)
+  await expect(resume).toBeEnabled()
+  await resume.click()
+  await expect.poll(() => calls(page)).toEqual([{ method: "command", command: "resume" }])
+})
+
 test("a queued state waits for the other conversation and stops only its own call", async ({ page }) => {
   const fixture = await openRun(page)
   await pushState(

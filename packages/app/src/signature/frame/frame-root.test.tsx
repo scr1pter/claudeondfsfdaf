@@ -46,6 +46,9 @@ beforeAll(async () => {
     places: { match: () => undefined },
   }))
   mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "/" }) }))
+  mock.module("../sidebar/footer/update", () => ({
+    SidebarUpdate: (props: { children: unknown }) => props.children,
+  }))
   mock.module("../sidebar/sidebar", () => ({ SignatureSidebar: part("sidebar") }))
   mock.module("./feeds", () => ({ SignatureFeeds: part("feeds") }))
   mock.module("./session-tabs", () => ({ SessionTabs: part("tabs") }))

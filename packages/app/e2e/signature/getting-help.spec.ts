@@ -580,6 +580,8 @@ test.describe("a question that comes by itself", () => {
   test("waits until the bug report is closed, whose text goes on and stays", async ({ page }) => {
     const answer = await late(page)
     await fromHelp(page, "Send feedback")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await expect(feedback(page).getByRole("textbox")).toBeFocused()
     await page.keyboard.type("The panel ")
     await answer()
     await alone(page, feedback(page))
@@ -1426,10 +1428,27 @@ test.describe("release notes", () => {
     // Not shown yet, so not read: a window closed now has them again the next time.
     expect(await seenVersion(page)).toBe("0.0.1")
     await expect(feedback(page).getByRole("textbox", { name: "Bug report" })).toHaveValue("Half a report")
+    // Nothing is drawn over the report, so it stays on its own layer.
+    await expect(page.locator('[data-vxs="dialog-frame"]')).toHaveCSS("z-index", "200")
     await feedback(page).getByRole("button", { name: "Cancel" }).click()
     await expect(notes(page)).toBeVisible()
     await expect(notes(page).getByRole("button", { name: "Next" })).toBeFocused()
     await expect.poll(() => seenVersion(page)).not.toBe("0.0.1")
+  })
+
+  test("wait for the tour, which goes on", async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    await open(page, { notes: NOTES, answer: gate.promise })
+    await fromHelp(page, "Take the tour")
+    await expect(tour(page)).toBeVisible()
+    const answered = page.waitForResponse("https://vectordev.ai/changelog.json")
+    gate.resolve()
+    await answered
+    await wait(page)
+    await expect(tour(page)).toBeVisible()
+    await expect(notes(page)).toHaveCount(0)
+    await tour(page).getByRole("button", { name: "Skip" }).click()
+    await expect(notes(page)).toBeVisible()
   })
 
   test("a long word stays inside", async ({ page }) => {
