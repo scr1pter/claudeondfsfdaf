@@ -10,24 +10,118 @@ export function createPromptSubmissionState(input: {
   const initial = input.target
   let target = input.target
   let cleared: Prompt | undefined
+  // What the person wrote on behind the message while it was on its way, now without the message.
+  let continued: string | undefined
 
   return {
     prompt: input.prompt,
     context: input.context,
     target: () => target,
-    clear() {
-      if (initial !== target) initial.reset()
-      target.reset()
-      cleared = target.current()
+    /**
+     * Takes what was sent out of the box. `left`: what was written there since Enter; it stays, or moves to a new
+     * session unless `carry` is false. `used`: the new session's page was open already, with words in its box; they stay.
+     */
+    clear(options?: { carry?: boolean }): { left?: Prompt; used: boolean } {
+      const now = initial.current()
+      const behind = same(now, input.prompt) ? undefined : without(now, input.prompt)
+      const left = same(now, input.prompt) ? undefined : (behind ?? now)
+      const there = target.current()
+      const used = initial !== target && !blank(there) && !same(there, input.prompt)
+      const stays = options?.carry === false ? undefined : left
+      continued = stays && behind ? promptWords(behind) : undefined
+      cleared = undefined
+      const cursor = initial.cursor() ?? promptWords(now).length
+      if (initial !== target) {
+        const sent = new Set(input.context.map((item) => item.key))
+        initial.context
+          .items()
+          .filter((item) => !sent.has(item.key))
+          .forEach(target.context.add)
+        initial.reset()
+      }
+      if (stays && used) target.set(inFront(stays, there))
+      if (stays && !used) target.set(stays, behind ? Math.max(0, cursor - promptWords(input.prompt).length) : cursor)
+      if (!stays && !used) {
+        target.reset()
+        cleared = target.current()
+      }
+      return { left, used }
     },
     retarget(next: PromptTarget) {
       input.context.forEach(next.context.add)
       target = next
     },
     current: (value: PromptTarget) => target === value,
-    restore() {
-      if (cleared !== undefined && target.current() !== cleared) return
-      return { target, prompt: input.prompt, context: input.context }
+    /** What the box holds after a refusal: the message, in front of anything written since (`joined`). */
+    restore(): {
+      target: PromptTarget
+      prompt: Prompt
+      context: (ContextItem & { key: string })[]
+      joined?: boolean
+    } {
+      const now = target.current()
+      const own = { target, prompt: input.prompt, context: input.context }
+      if (same(now, input.prompt) || now === cleared || blank(now)) return own
+      if (cleared === undefined && continued === undefined && initial.current() === input.prompt) return own
+      const on = continued && promptWords(now).startsWith(continued)
+      return { ...own, prompt: inFront(input.prompt, now, on ? "" : "\n"), joined: true }
     },
   }
+}
+
+/** The editor writes an equal prompt again now and then (a caret move, a redraw): that is nothing new. */
+export const same = (a: Prompt, b: Prompt) =>
+  a === b ||
+  (a.length === b.length &&
+    a.every((part, index) => {
+      const other = b[index]!
+      if (part.type === "image" || other.type === "image")
+        return part.type === "image" && other.type === "image" && part.id === other.id
+      return part.type === other.type && part.content === other.content
+    }))
+
+const blank = (prompt: Prompt) => prompt.every((part) => part.type === "text" && !part.content.trim())
+
+export const promptWords = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
+
+/** What stands behind the sent message. Undefined when the box does not start with it any more. */
+function without(newer: Prompt, sent: Prompt): Prompt | undefined {
+  const length = promptWords(sent).length
+  if (!promptWords(newer).startsWith(promptWords(sent))) return undefined
+  const images = new Set(sent.flatMap((part) => (part.type === "image" ? [part.id] : [])))
+  let at = 0
+  const rest = newer.flatMap((part): Prompt => {
+    if (part.type === "image") return images.has(part.id) ? [] : [part]
+    const start = at
+    at += part.content.length
+    if (at <= length) return []
+    const content = part.content.slice(Math.max(0, length - start))
+    // A pill is whole or not there; only text can have been written on.
+    if (part.type !== "text" && content !== part.content) return [{ type: "text", content, start: 0, end: 0 }]
+    return [{ ...part, content }]
+  })
+  return placed(
+    rest.some((part) => part.type !== "image") ? rest : [{ type: "text", content: "", start: 0, end: 0 }, ...rest],
+  )
+}
+
+/** Two prompts in one box, by default on lines of their own. */
+export function inFront(first: Prompt, second: Prompt, between = "\n"): Prompt {
+  return placed([
+    ...first,
+    ...(between ? [{ type: "text" as const, content: between, start: 0, end: 0 }] : []),
+    ...second,
+  ])
+}
+
+/** Every part at its place in the words, and images last, as everywhere in a prompt. */
+function placed(parts: Prompt): Prompt {
+  let at = 0
+  const inline = parts.flatMap((part): Prompt => {
+    if (part.type === "image") return []
+    const start = at
+    at += part.content.length
+    return [{ ...part, start, end: at }]
+  })
+  return [...inline, ...parts.filter((part) => part.type === "image")]
 }

@@ -2124,16 +2124,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           ask: () =>
             new Promise<boolean>((resolve) =>
               dialog.show(
-                () => (
-                  <DialogFreeModelTraining
-                    model={model}
-                    onAccept={() => {
-                      resolve(true)
-                      dialog.close()
-                    }}
-                    onCancel={() => dialog.close()}
-                  />
-                ),
+                () => {
+                  // Also when another dialog takes its place, which closes nothing: the send must not wait for ever.
+                  onCleanup(() => resolve(false))
+                  return (
+                    <DialogFreeModelTraining
+                      model={model}
+                      onAccept={() => {
+                        resolve(true)
+                        dialog.close()
+                      }}
+                      onCancel={() => dialog.close()}
+                    />
+                  )
+                },
                 () => resolve(false),
               ),
             ),
@@ -2738,7 +2742,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             }
             send={{
               kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
-              disabled: sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              disabled:
+                (sending() && !send.stopping()) || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
               busy: sending(),
               tabIndex: store.mode === "normal" ? undefined : -1,
               tip: props.needs?.tip,
@@ -3167,7 +3172,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <IconButton
                     data-action="prompt-submit"
                     type="submit"
-                    disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                    disabled={
+                      (sending() && !send.stopping()) ||
+                      (!working() && send.blank()) ||
+                      (!send.stopping() && !!zdrHeld())
+                    }
                     aria-busy={sending() || undefined}
                     tabIndex={store.mode === "normal" ? undefined : -1}
                     icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
@@ -3380,7 +3389,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                      disabled={
+                        (sending() && !send.stopping()) ||
+                        (!working() && send.blank()) ||
+                        (!send.stopping() && !!zdrHeld())
+                      }
                       aria-busy={sending() || undefined}
                       tabIndex={store.mode === "normal" ? undefined : -1}
                       icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}

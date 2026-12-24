@@ -55,7 +55,7 @@ describe("prompt submission state", () => {
     expect(session.current()[0]).toMatchObject({ type: "text", content: "" })
   })
 
-  test("does not restore over a prompt edited after submission", () => {
+  test("restores in front of what was written after submission, never over it", () => {
     const target = createPromptState()
     target.set([{ type: "text", content: "submitted", start: 0, end: 9 }])
     const submission = createPromptSubmissionState({
@@ -67,7 +67,12 @@ describe("prompt submission state", () => {
     submission.clear()
     target.set([{ type: "text", content: "new draft", start: 0, end: 9 }])
 
-    expect(submission.restore()).toBeUndefined()
+    expect(submission.restore()).toMatchObject({ joined: true })
+    expect(submission.restore().prompt.map((part) => ("content" in part ? part.content : ""))).toEqual([
+      "submitted",
+      "\n",
+      "new draft",
+    ])
     expect(target.current()[0]).toMatchObject({ type: "text", content: "new draft" })
   })
 })

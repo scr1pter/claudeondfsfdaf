@@ -166,6 +166,52 @@ test("flag on: Send is off while the box is empty, on with text, and Enter sends
   await expect(editor).toHaveText("")
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: Enter twice on a slow engine sends once, and what is written meanwhile stays`, async ({
+    page,
+  }) => {
+    const setup = scenario({})
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    const send = page.locator('[data-action="prompt-submit"]').first()
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/prompt_async")) sent.push(request.postData() ?? "")
+    })
+    const gate = Promise.withResolvers<void>()
+    const asked = Promise.withResolvers<void>()
+    await page.route(/\/file(?:\?|$)/, async (route) => {
+      asked.resolve()
+      await gate.promise
+      return route.fallback()
+    })
+    await editor.click()
+    await page.keyboard.type("Check the evidence dates")
+    await page.keyboard.press("Enter")
+    await asked.promise
+    await expect(send).toHaveAttribute("aria-busy", "true")
+    await page.keyboard.press("Enter")
+    await page.keyboard.type(", but change nothing")
+    gate.resolve()
+    await expect.poll(() => sent.length).toBe(1)
+    await expect(send).not.toHaveAttribute("aria-busy")
+    expect(sent[0]).toContain("Check the evidence dates")
+    expect(sent[0]).not.toContain("but change nothing")
+    await expect(editor).toHaveText(", but change nothing")
+    // The caret is still behind them, and the next message is these words only.
+    await page.keyboard.type(" else")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.length).toBe(2)
+    expect(sent[1]).toContain(", but change nothing else")
+    expect(sent[1]).not.toContain("Check the evidence dates")
+    await expect(editor).toHaveText("")
+  })
+
 test("flag on: attach sits first in the box and opens the file picker", async ({ page }) => {
   await open(page)
   const box = page.locator('[data-vxs-composer="box"]')
@@ -449,7 +495,11 @@ test("turning the new design off and on keeps the unsent words and their file", 
   const toggle = async (on: boolean) => {
     await page.keyboard.press("Meta+Shift+p")
     await page.getByRole("dialog").locator("input").first().fill("Signature")
-    await page.getByRole("dialog").getByText(/Signature/).first().click()
+    await page
+      .getByRole("dialog")
+      .getByText(/Signature/)
+      .first()
+      .click()
     await expect(page.locator('html[data-shell="signature"]')).toHaveCount(on ? 1 : 0)
     await expect(page.getByRole("dialog")).toHaveCount(0)
   }
@@ -478,17 +528,21 @@ test("flag on: a comment's chip opens its file by keyboard, and Remove stays bes
   // The draft is kept under the address's own form of the folder (context/prompt.tsx, utils/persist.ts).
   const folder = base64Encode(setup.directory)
   const store = `vector.workspace.${folder.slice(0, 12)}.${checksum(folder)}.dat`
-  await open(page, {}, {
-    ...setup,
-    storage: {
-      ...setup.storage,
-      [`${store}:session:${setup.sessionID}:prompt`]: JSON.stringify({
-        prompt: [{ type: "text", content: "", start: 0, end: 0 }],
-        cursor: 0,
-        context: { items: [{ key: "c1", ...comment }] },
-      }),
+  await open(
+    page,
+    {},
+    {
+      ...setup,
+      storage: {
+        ...setup.storage,
+        [`${store}:session:${setup.sessionID}:prompt`]: JSON.stringify({
+          prompt: [{ type: "text", content: "", start: 0, end: 0 }],
+          cursor: 0,
+          context: { items: [{ key: "c1", ...comment }] },
+        }),
+      },
     },
-  })
+  )
   const chip = page.locator('[data-vxs-composer="box"] [data-slot="chip"]')
   await expect(chip).toContainText("Say when")
   await expect(chip).not.toHaveAttribute("data-active")
