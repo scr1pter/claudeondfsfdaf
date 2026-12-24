@@ -57,9 +57,10 @@ export const Setting = Context.Reference<boolean>("@vector/SessionMode/Setting",
  * the engine or from a snapshot read earlier, so the stored mark stands and none is brought in. A replay brings the
  * conversation's own history, so it may change the mark, but it never takes Manual from the window that set it. One a
  * client of this server sent (`strictOwner`) never loosens Manual at all: anyone who can read the conversation could
- * have written it. What a session hangs under, and whether it is one of Vector's own runs, is settled when it is made,
- * so no update takes a helper away from the conversation whose mode it follows. Must run inside the event's write
- * transaction, before it is projected or anybody hears of it.
+ * have written it. Manual with nobody's key (PermissionMode.STARTED) is no window's, so no replay changes it: only a
+ * window does, through the engine's Manual.set. What a session hangs under, and whether it is one of Vector's own runs,
+ * is settled when it is made, so no update takes a helper away from the conversation whose mode it follows. Must run
+ * inside the event's write transaction, before it is projected or anybody hears of it.
  */
 export const normalize = Effect.fn("SessionMode.normalize")(function* (
   db: Database.Interface["db"],

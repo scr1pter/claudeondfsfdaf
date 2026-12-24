@@ -46,6 +46,21 @@ const set = Effect.fnUntraced(function* (sessionID: SessionID, mode: PermissionM
   return yield* Manual.set({ db, events, sessions }, sessionID, { mode, key })
 })
 
+/** What the desktop does for a paired phone: Manual, with no window's key. */
+const start = Effect.fnUntraced(function* (sessionID: SessionID, mode: PermissionMode.Mode = "manual") {
+  const { db } = yield* Database.Service
+  const events = yield* EventV2Bridge.Service
+  const sessions = yield* Session.Service
+  return yield* Manual.set({ db, events, sessions }, sessionID, { mode })
+})
+
+const markOf = Effect.fnUntraced(function* (sessionID: SessionID) {
+  const sessions = yield* Session.Service
+  return (yield* sessions.get(sessionID)).metadata?.[PermissionMode.KEY]
+})
+
+const hash = (key: string) => createHash("sha256").update(key).digest("hex")
+
 const modeOf = Effect.fnUntraced(function* (sessionID: SessionID) {
   const sessions = yield* Session.Service
   return yield* Manual.mode(sessions, yield* sessions.get(sessionID))
@@ -919,6 +934,119 @@ describe("the mode of a conversation", () => {
 
         yield* set(chat.id, "manual", OTHER)
         expect(yield* modeOf(chat.id)).toBe("manual")
+        yield* set(chat.id, "full", OTHER)
+        expect(yield* modeOf(chat.id)).toBe("full")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "started with nobody's key, asks, and is the first window's from the mode it says",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const started = { mode: "manual", by: PermissionMode.STARTED }
+        expect(PermissionMode.STARTED).not.toMatch(/^[0-9a-f]{64}$/)
+        expect(PermissionMode.STARTED).not.toBe(PermissionMode.LOCKED.by)
+
+        const chat = yield* conversation(undefined, { metadata: { mine: 1 } })
+        // A note a plugin leaves in a new conversation is no answer of an agent.
+        yield* say(chat.id, "A note", { noReply: true })
+        expect((yield* start(chat.id)).metadata).toEqual({ mine: 1, [PermissionMode.KEY]: started })
+        expect((yield* start(chat.id, "full").pipe(Effect.flip))._tag).toBe("Manual.RefusedError")
+        yield* sessions.setMetadata({ sessionID: chat.id, metadata: { [PermissionMode.KEY]: { mode: "full", by: "x" } } })
+        expect(yield* markOf(chat.id)).toEqual(started)
+        yield* llm.tool("bash", bash("touch f"))
+        const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), reject)
+        expect(asks(questions)).toEqual([["bash", "touch f"]])
+        expect(yield* exists(directory, "f")).toBe(false)
+
+        // A copy is as free to take as the conversation, and a helper's view speaks for its conversation.
+        const fork = yield* sessions.fork({ sessionID: chat.id })
+        expect(yield* markOf(fork.id)).toEqual(started)
+        yield* set(fork.id, "full", OTHER)
+        expect(yield* markOf(fork.id)).toEqual({ mode: "full", by: hash(OTHER) })
+        const child = yield* sessions.create({ parentID: chat.id, title: "Helper" })
+        expect(yield* modeOf(child.id)).toBe("manual")
+        yield* set(child.id, "manual")
+        expect(yield* markOf(chat.id)).toEqual({ mode: "manual", by: hash(WINDOW) })
+        expect((yield* set(chat.id, "full", OTHER).pipe(Effect.flip))._tag).toBe("Manual.RefusedError")
+        yield* start(chat.id)
+        expect(yield* markOf(chat.id)).toEqual({ mode: "manual", by: hash(WINDOW) })
+        yield* set(chat.id, "full")
+        yield* start(chat.id)
+        expect(yield* markOf(chat.id)).toEqual({ mode: "full", by: hash(WINDOW) })
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "is not started without a key in a conversation at work, one of Vector's own runs, or one nobody can read",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        // An automation, or a conversation from before: it goes on as it did.
+        const chat = yield* conversation(undefined)
+        yield* llm.tool("bash", bash("touch a"))
+        yield* llm.text("done")
+        expect(asks((yield* asked(say(chat.id, "Do it", { size: "standard" }), reject)).questions)).toEqual([])
+        expect(yield* exists(directory, "a")).toBe(true)
+        const child = yield* sessions.create({ parentID: chat.id, title: "Helper" })
+        const run = yield* sessions.create({ parentID: chat.id, internal: "vectorscope.reviewer" })
+        const inside = yield* sessions.create({ parentID: run.id })
+        for (const id of [chat.id, child.id, run.id, inside.id]) {
+          yield* start(id)
+          expect(yield* modeOf(id)).toBeUndefined()
+        }
+
+        const broken = yield* sessions.create({ metadata: { [PermissionMode.KEY]: "full" } })
+        yield* start(broken.id)
+        expect(yield* markOf(broken.id)).toBe("full")
+        expect((yield* set(broken.id, "full").pipe(Effect.flip))._tag).toBe("Manual.RefusedError")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "started with nobody's key is loosened by no replay, from a client or from a workspace",
+    () =>
+      Effect.gen(function* () {
+        yield* project()
+        const sessions = yield* Session.Service
+        const events = yield* EventV2Bridge.Service
+        const { db } = yield* Database.Service
+        const chat = yield* conversation(undefined)
+        yield* start(chat.id)
+        for (const strictOwner of [true, false])
+          for (const mark of [
+            { mode: "full", by: PermissionMode.STARTED },
+            { mode: "full", by: hash(OTHER) },
+            { mode: "full", by: "" },
+            // Taken over first, it would be loosened next.
+            { mode: "manual", by: hash(OTHER) },
+            { mode: "full", by: hash(OTHER) },
+            undefined,
+          ]) {
+            const info = yield* sessions.get(chat.id)
+            yield* events.replay(
+              {
+                id: EventV2.ID.create(),
+                aggregateID: chat.id,
+                seq: (yield* EventV2.latestSequence(db, chat.id)) + 1,
+                type: `${SessionV1.Event.Updated.type}.1`,
+                data: JSON.parse(
+                  JSON.stringify({ sessionID: chat.id, info: { ...info, metadata: { [PermissionMode.KEY]: mark } } }),
+                ),
+              },
+              { strictOwner },
+            )
+            expect(yield* markOf(chat.id)).toEqual({ mode: "manual", by: PermissionMode.STARTED })
+          }
         yield* set(chat.id, "full", OTHER)
         expect(yield* modeOf(chat.id)).toBe("full")
       }),

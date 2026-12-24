@@ -39,7 +39,15 @@ test("a window that read the sessions says the same", () => {
 })
 
 test("what cannot be read is Manual, never a conversation without a mode", () => {
-  for (const value of [null, "full", { mode: "full" }, { mode: "other", by: "window" }])
+  for (const value of [
+    null,
+    "full",
+    { mode: "full" },
+    { mode: "other", by: "window" },
+    // Full access is always a window's choice.
+    { mode: "full", by: PermissionMode.STARTED },
+    { mode: "full", by: "" },
+  ])
     expect(effective({ own: { metadata: { [PermissionMode.KEY]: value } } })).toBe("manual")
   expect(effective({ own: { parentID: "up" }, up: { parentID: "own" } })).toBe("manual")
   const deep = Object.fromEntries(Array.from({ length: 80 }, (_, index) => [`${index}`, { parentID: `${index + 1}` }]))

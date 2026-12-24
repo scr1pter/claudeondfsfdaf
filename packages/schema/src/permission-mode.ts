@@ -12,8 +12,21 @@ export const KEY = "vector.mode"
 export const Mode = Schema.Literals(["manual", "full"])
 export type Mode = typeof Mode.Type
 
-/** `by` is the SHA-256 of the key of the window that set Manual: only that window can loosen it. */
-const Mark = Schema.Struct({ mode: Mode, by: Schema.String })
+/**
+ * `by` of a conversation that was started in Manual with nobody's key, as this computer does for a paired phone. The
+ * first window that says a mode takes it over. No key's SHA-256 can be this, and it stands only beside "manual".
+ */
+export const STARTED = "started"
+
+/**
+ * `by` is the SHA-256 of the key of the window that set the mode: only that window can loosen Manual. Full access is
+ * always some window's choice, so one that names no window cannot be read.
+ */
+const Mark = Schema.Struct({ mode: Mode, by: Schema.String }).check(
+  Schema.makeFilter((mark) => mark.mode === "manual" || (mark.by !== "" && mark.by !== STARTED), {
+    expected: "Full access set by a window",
+  }),
+)
 export type Mark = typeof Mark.Type
 
 /** A mark nobody can read is Manual, and nobody's to loosen. */

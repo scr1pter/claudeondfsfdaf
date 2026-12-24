@@ -88,8 +88,9 @@ export const ShellPayload = Schema.Struct(Struct.omit(SessionPrompt.ShellInput.f
 export const RevertPayload = Schema.Struct(Struct.omit(SessionRevert.RevertInput.fields, ["sessionID"]))
 export const ModePayload = Schema.Struct({
   mode: PermissionMode.Mode,
-  // The window's own secret. The engine keeps its hash, and lets only its holder loosen Manual again.
-  key: Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(256)),
+  // The window's own secret. The engine keeps its hash, and lets only its holder loosen Manual again. Without one the
+  // session can only be started in Manual (Manual.set).
+  key: Schema.optional(Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(256))),
 })
 export const PermissionResponsePayload = Schema.Struct({
   response: PermissionV1.Reply,
@@ -323,7 +324,7 @@ export const SessionApi = HttpApi.make("session")
             identifier: "session.mode",
             summary: "Set the mode",
             description:
-              "Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again.",
+              "Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again. Without a key, a session that has no mode and in which no agent has answered starts in manual, which the first window to set a mode takes over; any other session stays as it is.",
           }),
         ),
         HttpApiEndpoint.post("abort", SessionPaths.abort, {
