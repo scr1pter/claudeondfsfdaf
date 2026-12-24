@@ -39,6 +39,7 @@ import {
 } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
+import { SettingsServerNote } from "./server-scope"
 
 type IconName = ComponentProps<typeof VxsIcon>["name"]
 
@@ -57,6 +58,7 @@ export function SettingsPage(
         <Show when={props.eyebrow}>{(eyebrow) => <div data-part="eyebrow">{eyebrow()}</div>}</Show>
         <h1 data-part="title">{props.title}</h1>
         <Show when={props.subtitle}>{(subtitle) => <p data-part="subtitle">{subtitle()}</p>}</Show>
+        <SettingsServerNote />
         <div data-part="sections">{props.children}</div>
       </div>
     </div>

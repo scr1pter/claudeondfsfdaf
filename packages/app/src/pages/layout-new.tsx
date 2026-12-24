@@ -116,11 +116,11 @@ import {
   isInternalProjectPath,
   isManagedAgentWorkspacePath,
   isUsableProjectPath,
+  resolveRouteServer,
   ServerConnection,
   useServer,
   validatedRouteProjectPath,
   serverName,
-  resolveRouteServer,
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
 import { useTabs } from "@/context/tabs"
@@ -1255,7 +1255,31 @@ export default function NewLayout(props: ParentProps) {
         routeAgentScope()?.parentSession ||
         returnSessionID()
       : undefined
-  const coveredDirectory = () => (returnSessionID() && serverSync().session.get(returnSessionID()!)?.directory) || ""
+  /** The server that the address or the draft of the task on screen names, or of the one a place covers. */
+  const taskServerKey = () => {
+    // An agent's workspace names none: the path to go back to is the session from before it.
+    if (coveredWorkspace()) return undefined
+    const path = onPlace() ? fullscreenReturnPath() : location.pathname
+    const draftID = activeDraftID()
+    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+    return decode64(/\/server\/([^/?#]+)/.exec(path)?.[1]) ?? (draft ? draft.server : undefined)
+  }
+  /** The task's server when it is not the one in use; its key also once it was removed from the list. */
+  const otherServer = () => {
+    const agent = coveredWorkspace() || parallelWorkspaceIDFromPath(location.pathname)
+    const key = agent ? agentEngine().key : taskServerKey()
+    if (!key) return undefined
+    const connection = resolveRouteServer(server.list, key)
+    const own = connection ? ServerConnection.key(connection) : ServerConnection.Key.make(key)
+    return own === server.key ? undefined : { key: own, connection }
+  }
+  /** What is known about that server's sessions and repositories. */
+  const otherServerSync = () => {
+    const connection = otherServer()?.connection
+    return connection && global.ensureServerCtx(connection).sync
+  }
+  const coveredDirectory = () =>
+    (returnSessionID() && (otherServerSync() ?? serverSync()).session.get(returnSessionID()!)?.directory) || ""
   // The repository of the task that is open or covered, and nothing else: unlike activeProjectPath it never takes the
   // recent one instead, because Settings binds and changes what it names. Undefined when it is not known.
   const taskRepository = () => {
@@ -1279,7 +1303,9 @@ export default function NewLayout(props: ParentProps) {
       parallelRecords().find((record) => record.isolatedPath === directory) ??
       Object.values(workspacePlaces()).find((place) => place.isolatedPath === directory)
     if (record) return record.sourcePath
-    const project = layout.projects.list().find((project) => project.sandboxes?.includes(directory))
+    // The same path can be a different repository on another server.
+    const projects = otherServerSync()?.data.project ?? layout.projects.list()
+    const project = projects.find((project) => project.sandboxes?.includes(directory))
     if (project) return project.worktree
     return isInternalProjectPath(directory) ? undefined : directory
   }
@@ -1296,18 +1322,15 @@ export default function NewLayout(props: ParentProps) {
   const dashboardAlone = () =>
     onPlace() && !taskOpen() && !agentPlaceID() && parsePlacePath(location.pathname)?.id === "agent-dashboard"
   // The desktop looks only at folders of this computer; another server's are not here to look at.
-  const folderCheck = () =>
-    signature() && server.scope() === ServerScope.local
+  const folderCheck = (key?: ServerConnection.Key) =>
+    signature() && server.scope(key) === ServerScope.local
       ? (window as unknown as { api?: { pathExists?: (path: string) => Promise<boolean> } }).api?.pathExists
       : undefined
-  // A draft can be for another server than the one in use, whose engine is the one that Settings, Connected tools and
-  // Automations read and change: they get no folder then, rather than one of the other computer.
-  const draftElsewhere = () => {
-    const draftID = activeDraftID()
-    return tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draftID && tab.server !== server.key)
-  }
-  const presentRepository = createPresentFolder(() => (draftElsewhere() ? undefined : taskRepository()), folderCheck)
-  const presentLastRepository = createPresentFolder(server.projects.last, folderCheck)
+  const presentTask = createPresentFolder(taskRepository, () => folderCheck(otherServer()?.key))
+  // Automations and the sidebar read and change the server in use: over a task on another one they get no folder,
+  // rather than the same path on the wrong computer. `elsewhere` is for the pages that go to that server with it.
+  const presentRepository = () => (otherServer() ? undefined : presentTask())
+  const presentLastRepository = createPresentFolder(server.projects.last, () => folderCheck())
   /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
   const placeRepository = () => presentRepository() ?? (taskOpen() ? undefined : presentLastRepository())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
@@ -1359,10 +1382,7 @@ export default function NewLayout(props: ParentProps) {
   // The server of the task on screen, or of the one a place covers: its address or its draft names it. With neither, a
   // task belongs where the agents work. `serverSDK()` is only the one selected in the app.
   const taskServer = () => {
-    const path = onPlace() ? fullscreenReturnPath() : location.pathname
-    const draftID = activeDraftID()
-    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
-    const key = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1]) ?? (draft ? draft.server : undefined)
+    const key = taskServerKey()
     if (!key) return agentEngine()
     const connection = resolveRouteServer(global.servers.list(), key)
     return connection ? global.ensureServerCtx(connection) : undefined
@@ -5173,8 +5193,12 @@ export default function NewLayout(props: ParentProps) {
     review: reviewCallbacks,
     repository: presentRepository,
     taskOpen,
+    elsewhere: () => {
+      const other = otherServer()
+      return other && { server: other.key, repository: presentTask(), directory: taskDirectory() }
+    },
     lastRepository: presentLastRepository,
-    sessionDirectory: () => (draftElsewhere() ? undefined : taskDirectory()),
+    sessionDirectory: () => (otherServer() ? undefined : taskDirectory()),
     sessionDirectoryState: taskDirectoryState,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {
