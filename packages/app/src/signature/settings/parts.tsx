@@ -293,10 +293,16 @@ function StartAtChecked() {
   let mark: HTMLSpanElement | undefined
   onMount(() => {
     const wait = { timer: 0, frame: 0 }
+    // A key pressed before that has moved the focus already, and it stays where the key put it.
+    const menu = mark?.closest('[role="menu"]')
+    const pressed = new AbortController()
+    menu?.addEventListener("keydown", () => pressed.abort(), { signal: pressed.signal, capture: true })
     // The menu gives the focus to itself or its first row in a timeout, and is measured before the next frame.
     wait.timer = window.setTimeout(() => {
       wait.frame = requestAnimationFrame(() => {
-        const row = mark?.closest('[role="menu"]')?.querySelector<HTMLElement>('[aria-checked="true"]')
+        if (pressed.signal.aborted) return
+        pressed.abort()
+        const row = menu?.querySelector<HTMLElement>('[aria-checked="true"]')
         row?.scrollIntoView({ block: "nearest" })
         row?.focus({ preventScroll: true })
       })
