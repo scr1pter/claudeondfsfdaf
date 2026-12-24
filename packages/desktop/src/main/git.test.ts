@@ -3,8 +3,10 @@ import { existsSync, readFileSync } from "node:fs"
 import { chmod, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitState } from "@vectordevai/core/git-state"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { trust } from "../../../core/test/fixture/git-programs"
 import { commitStaged, GIT_MISSING, gitCommand, gitEnvironment, execGit, stageAll } from "./git"
 import { git, plantCommondir, plantGit, plantInside, plantLinkedBin, repository, temporary } from "./git.fixture"
 
@@ -20,6 +22,12 @@ afterEach(() => {
   local(false)
   process.env.PATH = PATH
 })
+
+// As the person trusts a repository: git then runs what its own settings name, as these tests are about.
+async function trusted(folder: string, root: string) {
+  GitState.setGlobal({ state: join(folder, "state") })
+  await trust(root)
+}
 
 const posix = describe.skipIf(process.platform === "win32")
 
@@ -77,6 +85,7 @@ posix("the git desktop main starts", () => {
     await writeFile(join(root, ".git", "info", "exclude"), ".venv\n")
     await writeFile(join(root, ".git", "info", "attributes"), "f filter=big\n")
     process.env.PATH = [planted, installed, PATH].join(delimiter)
+    await trusted(tmp.path, root)
     const run = async (use: () => Promise<unknown>) => {
       await rm(seen, { force: true })
       // Its size stays the same, so git reads it through the filter to know that it changed.
@@ -105,10 +114,11 @@ posix("the git desktop main starts", () => {
     expect(existsSync(marker)).toBe(false)
   })
 
-  test("gets the arguments and environment it was given with Vector Local off", async () => {
+  test("gets the arguments and environment it was given with Vector Local off, in a repository the person trusts", async () => {
     await using tmp = await temporary()
     const root = await repository(join(tmp.path, "project"))
     await plantCommondir(root, tmp.path)
+    await trusted(tmp.path, root)
     const env = { PATH, HOME: tmp.path }
     expect(gitCommand(["status", "--porcelain"], root, env)).toMatchObject({ args: ["status", "--porcelain"], env })
     expect(commitStaged("a message")).toEqual(["commit", "-m", "a message"])
@@ -119,6 +129,7 @@ posix("the git desktop main starts", () => {
     const root = await repository(join(tmp.path, "project"))
     const marker = join(tmp.path, "planted-ran")
     await plantInside(root, marker)
+    await trusted(tmp.path, root)
     expect((await execGit(["status", "--porcelain"], { cwd: root })).stdout).toBe(" M inner\n")
     // What this is about: with nothing in the way, git runs the planted program.
     expect(existsSync(marker)).toBe(true)

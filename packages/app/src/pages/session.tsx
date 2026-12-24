@@ -976,7 +976,10 @@ export default function Page() {
   }
 
   createEffect(() =>
-    setPanelFacts("listed", signature() && store.changes !== "git" && reviewReady() ? reviewCount() : undefined),
+    setPanelFacts(
+      "listed",
+      signature() && store.changes !== "git" && reviewReady() && !reviewProblem() ? reviewCount() : undefined,
+    ),
   )
   onCleanup(() => setPanelFacts("listed", undefined))
 

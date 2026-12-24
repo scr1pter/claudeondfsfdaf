@@ -19,6 +19,11 @@ export function setGlobal(input: { state: string }) {
   folder.state = input.state
 }
 
+/** The state folder, where it is set. */
+export function place() {
+  return folder.state
+}
+
 const state = () => {
   if (!folder.state) throw new Error("Vector's state folder is not set")
   return folder.state
