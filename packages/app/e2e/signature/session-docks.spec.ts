@@ -1318,6 +1318,8 @@ test("words written while a message is restored stay when that fails", async ({ 
   answer.resolve()
   await expect(page.getByText("No room").first()).toBeVisible()
   await expect(app.editor).toHaveText("Then update the tests to match. And the docs.")
+  // Both are still rolled back.
+  await expect(page.getByRole("button", { name: "2 rolled back messages" })).toBeVisible()
 })
 
 for (const fails of [true, false])

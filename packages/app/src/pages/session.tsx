@@ -23,7 +23,7 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { debounce } from "@solid-primitives/scheduled"
 import { useLocal } from "@/context/local"
 import { FileProvider, selectionFromLines, useFile, type FileSelection, type SelectedLineRange } from "@/context/file"
-import { createStore, reconcile } from "solid-js/store"
+import { createStore, reconcile, unwrap } from "solid-js/store"
 import type { SessionReviewLineComment } from "@vectordevai/session-ui/session-review"
 import { ResizeHandle } from "@vectordevai/ui/resize-handle"
 import { Select } from "@vectordevai/ui/select"
@@ -2201,7 +2201,8 @@ export default function Page() {
     mutationFn: async (input: { sessionID: string; messageID: string }) => {
       const client = sdk().client
       const target = sync()
-      const last = target.session.get(input.sessionID)?.revert
+      // A copy: the store writes the next mark into the same object.
+      const last = structuredClone(unwrap(target.session.get(input.sessionID)?.revert))
       const value = back(input.messageID)
       const parts = target.data.part[input.messageID]
       const held = last ? userMessages().map((item) => back(item.id)) : []
@@ -2229,7 +2230,7 @@ export default function Page() {
       const client = sdk().client
       const target = sync()
       const next = userMessages().find((item) => item.id > id)
-      const last = target.session.get(sessionID)?.revert
+      const last = structuredClone(unwrap(target.session.get(sessionID)?.revert))
       const held = userMessages().map((item) => back(item.id))
 
       await runPromptRollbackMutation({
