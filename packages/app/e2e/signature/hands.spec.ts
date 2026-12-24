@@ -489,6 +489,16 @@ for (const on of [true, false]) {
       .toEqual([{ method: "command", command: "stop", arg: { sessionID: expect.stringMatching(/^ses_/) } }])
   })
 
+  test(`${look}Undo while Hands works stops the computer too`, async ({ page }) => {
+    await open(page, { status: "busy", run: "screen" }, { on })
+    await editor(page).click()
+    await page.keyboard.type("/undo")
+    await page.keyboard.press("Enter")
+    await expect
+      .poll(async () => (await calls(page)).filter((call) => call.method === "command"))
+      .toEqual([{ method: "command", command: "stop", arg: { sessionID: expect.stringMatching(/^ses_/) } }])
+  })
+
   test(`${look}a Stop outside Vector that the engine did not hear is said until it is read`, async ({ page }) => {
     await open(page, { status: "busy", run: "screen" }, { on })
     await pushState(page, computerState("stopped"))

@@ -30,6 +30,7 @@ import {
   createRepeatGate,
   eventInView,
   sessionNotificationAllowed,
+  stoppedByPerson,
 } from "./notification-event-gate"
 import { alertTitle, sendPhoneAlert } from "./phone-alerts"
 import { createHelperPhoneAlerts } from "./helper-phone-alert"
@@ -375,16 +376,21 @@ function createServerNotificationState(input: {
       })
 
       const href = `/${base64Encode(directory)}/session/${sessionID}`
+      const data = serverSync().session.data
+      const stopped = stoppedByPerson(data.message[session.id], data.part)
       if (settings.notifications.agent()) {
-        void platform.notify(language.t("notification.session.responseReady.title"), session.title ?? sessionID, href, {
-          force: true,
-        })
+        void platform.notify(
+          language.t(stopped ? "notification.session.stopped.title" : "notification.session.responseReady.title"),
+          session.title ?? sessionID,
+          href,
+          { force: true },
+        )
       }
       // The paired phones hear of it too, unless the person is looking at this session here (WP A41).
       if (!viewedInCurrentSession(directory, sessionID))
         void sendPhoneAlert(platform, settings.notifications, {
           event: "finished",
-          title: alertTitle("Finished", session.title),
+          title: alertTitle(stopped ? "Stopped" : "Finished", session.title),
           route: "sessions",
         })
     })

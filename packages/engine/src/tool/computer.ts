@@ -12,7 +12,7 @@ import { Plan } from "@vectordevai/core/session/plan"
 import { Global } from "@vectordevai/core/global"
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
-import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Computer } from "@vectordevai/schema/computer"
 import { ComputerEvent } from "@vectordevai/schema/computer-event"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
@@ -36,6 +36,7 @@ import { Question } from "@/question"
 import { Provider } from "@/provider/provider"
 import { Instruction } from "@/session/instruction"
 import { SessionMemory } from "@/session/memory"
+import { MessageV2 } from "@/session/message-v2"
 import { PartID } from "@/session/schema"
 import { Session } from "@/session/session"
 import DESCRIPTION from "./computer.txt"
@@ -348,8 +349,6 @@ export const ComputerTool = Tool.define(
               ? 'This model cannot see screenshots; use read_ui refs. To scroll, press the Page Down key instead: action key, keys "pagedown" ("pageup" goes back).'
               : "This model cannot see screenshots; use read_ui refs",
           })
-        const asked = ctx.messages.findLast((message) => message.info.role === "user" && Plan.spoken(message.parts))
-          ?.info.time.created
         const envelope = {
           v: Computer.PROTOCOL,
           rootSessionID: ctx.sessionID,
@@ -372,6 +371,32 @@ export const ComputerTool = Tool.define(
             const request = <R extends Computer.BridgeRequest>(body: R) =>
               transport.request(body, { signal: state.signal })
             if (state.lease === undefined) {
+              // What the person did last: wrote here, or stopped it from anywhere, also from a phone or at a question.
+              // Read from the whole history, for a summary hides it. A question the engine asks again after a compaction
+              // is not theirs.
+              const last = Option.getOrUndefined(
+                yield* sessions
+                  .findMessage(ctx.sessionID, (message) =>
+                    message.info.role === "user"
+                      ? Plan.spoken(message.parts) &&
+                        !message.parts.some((part) => part.type === "text" && part.metadata?.[MessageV2.REPLAY])
+                      : SessionV1.AbortedError.isInstance(message.info.error) ||
+                        message.parts.some(
+                          (part) =>
+                            part.type === "tool" &&
+                            part.tool === "computer" &&
+                            part.state.status === "completed" &&
+                            part.state.metadata.ended === true,
+                        ),
+                  )
+                  .pipe(Effect.orDie),
+              )?.info
+              if (last?.role === "assistant")
+                return yield* new Refusal({
+                  code: "stopped",
+                  message: `The user stopped this conversation. ${Hands.NAME} waits until they write here again.`,
+                })
+              const asked = last?.time.created
               const acquire = (wait?: boolean) =>
                 Effect.uninterruptibleMask((restore) =>
                   restore(
