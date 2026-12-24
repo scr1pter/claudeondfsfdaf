@@ -342,13 +342,15 @@ describe("hosting the agent browser", () => {
     const first = await run({ contextId: "ses_park", command: "openUrl", url: "http://localhost:3000/" })
     expect(first.ok).toBe(true)
     const view = latest()
-    // Pages keep running unseen; dialogs are answered at once; no File System Access picker opens.
+    // Pages keep running unseen; dialogs are answered at once; no File System Access picker opens; a page that goes full
+    // screen fills its own view and leaves the window it is in as it is.
     expect(view.options.webPreferences).toMatchObject({
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
       disableDialogs: true,
+      disableHtmlFullscreenWindowResize: true,
       disableBlinkFeatures: "FileSystemAccessLocal",
     })
     const host = park()!
@@ -380,6 +382,16 @@ describe("hosting the agent browser", () => {
     // The park window lives only while it holds a view.
     await run({ contextId: "ses_park", command: "closeBrowser" })
     expect(host.destroyed).toBe(true)
+  })
+
+  test("a site that asks for a client certificate is told there is none", async () => {
+    await run({ contextId: "ses_certificate", command: "openUrl", url: "http://localhost:3000/" })
+    const asked = preventable({})
+    const callback = mock()
+    latest().webContents.emit("select-client-certificate", asked, "https://asks.example.com/", [{}], callback)
+    expect(asked.prevented()).toBe(true)
+    expect(callback.mock.calls).toEqual([[null]])
+    await run({ contextId: "ses_certificate", command: "closeBrowser" })
   })
 
   test("the hidden window closing as Vector quits opens no other for the pages still there", async () => {

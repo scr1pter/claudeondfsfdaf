@@ -258,7 +258,8 @@ export const PARK_BOUNDS = { x: 0, y: 0, width: 1280, height: 800 }
  * Vector Local's no-peer-connections preload (local-mode.ts) reaches a frame a page makes as well as the page. Pages
  * keep running when no Preview shows them. JavaScript dialogs are answered at once (alert returns, confirm is false,
  * prompt is null), so none stalls a command, and the File System Access pickers are off in every frame, so no native
- * file dialog opens from a click.
+ * file dialog opens from a click. A page that goes full screen fills its own view: it takes no window with it, not the
+ * one the person works in and not the hidden one, which would show itself to do so.
  */
 export const AGENT_BROWSER_PREFERENCES = {
   contextIsolation: true,
@@ -270,6 +271,7 @@ export const AGENT_BROWSER_PREFERENCES = {
   // The person may be typing in the chat, or in a page that is private, while one loads.
   focusOnNavigation: false,
   disableDialogs: true,
+  disableHtmlFullscreenWindowResize: true,
   disableBlinkFeatures: "FileSystemAccessLocal",
 } as const
 // A browser context the engine's browser tool opened is named by its session (tool/browser.ts, contextId).
@@ -1039,6 +1041,12 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   contents.on("dom-ready", () => {
     void contents.executeJavaScript(PAGE_ISSUE_HOOK, true).catch(() => undefined)
     context.picking?.loaded()
+  })
+  // Without an answer Electron would send the first certificate in the user's store. No certificate is null: Electron does
+  // not take an empty call for one.
+  contents.on("select-client-certificate", (event, _url, _list, callback) => {
+    event.preventDefault()
+    ;(callback as (certificate: Electron.Certificate | null) => void)(null)
   })
   // A page that asks before it is left is left: nobody is there to answer, and the command leaving it would wait.
   contents.on("will-prevent-unload", (event) => {
