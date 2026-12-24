@@ -44,9 +44,15 @@ mock.module("./store", () => ({
   removeStoreFileIfEmpty: () => undefined,
 }))
 
-const { discardSwarmRun, getSwarmRun, listSwarmRuns, mergeSwarmRunSelection, resumeSwarmRun, stopSwarmRun, stopSwarmTask } = await import(
-  "./swarm-orchestrator"
-)
+const {
+  discardSwarmRun,
+  getSwarmRun,
+  listSwarmRuns,
+  mergeSwarmRunSelection,
+  resumeSwarmRun,
+  stopSwarmRun,
+  stopSwarmTask,
+} = await import("./swarm-orchestrator")
 const { createParallelWorkspace, getParallelWorkspace, mergeParallelWorkspace, refreshParallelWorkspace, runGit } =
   await import("./parallel-workspaces")
 // These tests stop a merge part-way by making a folder read-only. That stops a write only on POSIX, and not for root.

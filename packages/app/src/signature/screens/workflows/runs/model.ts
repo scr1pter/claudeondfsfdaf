@@ -124,7 +124,10 @@ export type RunModel = {
  * desktop/src/main/swarm-plan.ts; model.test.ts compares the two): Codium's only when a Codium model was chosen, and
  * never Auto, a locked one or one that is only used when a person picks it.
  */
-export const otherRunModels = <T extends RunModel>(models: readonly T[], chosen: { providerID: string; modelID: string }) =>
+export const otherRunModels = <T extends RunModel>(
+  models: readonly T[],
+  chosen: { providerID: string; modelID: string },
+) =>
   models.filter((item) => {
     if (item.providerID === chosen.providerID && item.modelID === chosen.modelID) return false
     if (item.providerID !== ModelPlanStatus.PROVIDER_ID) return true

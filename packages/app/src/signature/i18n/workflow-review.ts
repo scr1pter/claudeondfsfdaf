@@ -106,9 +106,9 @@ export const workflowReview = {
   "vxs.review.missingNow": "Vector cannot find this agent right now. This is the last review it had.",
   "vxs.review.into": "Merges into {{branch}} of {{repository}}, the branch checked out now.",
   "vxs.review.intoNoBranch": "Merges into {{repository}} as it is now.",
-  "vxs.review.intoRun": "Merges into the run’s own copy, not into your repository. The run itself brings its work there.",
-  "vxs.review.branchChanged":
-    "Another branch is checked out now than when you looked, so nothing was merged.",
+  "vxs.review.intoRun":
+    "Merges into the run’s own copy, not into your repository. The run itself brings its work there.",
+  "vxs.review.branchChanged": "Another branch is checked out now than when you looked, so nothing was merged.",
   "vxs.review.branchUnread": "Vector could not read which branch is checked out, so nothing was merged. Try again.",
   "vxs.review.alreadyClosed": "This agent's changes were already merged or discarded.",
   "vxs.review.runClosed": "This run is no longer waiting for review, so nothing was merged.",

@@ -166,7 +166,8 @@ export const workflowRuns = {
   "vxs.launcher.run.quality": "Quality",
   "vxs.launcher.run.only": "Only this model",
   "vxs.launcher.run.only.on": "Every agent of the run, and its planning, use {{name}}.",
-  "vxs.launcher.run.only.off": "Vector picks a model for the planning and for each task: {{name}}, or one of your other connected models, {{names}}.",
+  "vxs.launcher.run.only.off":
+    "Vector picks a model for the planning and for each task: {{name}}, or one of your other connected models, {{names}}.",
   "vxs.launcher.run.only.offMore":
     "Vector picks a model for the planning and for each task: {{name}}, or one of your other connected models, {{names}} and {{count}} more from {{providers}}.",
   "vxs.launcher.run.atOnce": "Concurrent agents",

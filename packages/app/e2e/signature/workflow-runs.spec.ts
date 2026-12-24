@@ -418,8 +418,13 @@ test("a run says which other models it uses, and keeps to the chosen one when as
   const launcher = await openRunLauncher(page)
   const line = launcher.locator("[data-vxs-run-models]")
   await expect(line).toContainText("Codium Auto, or one of your other connected models, DeepSeek")
-  await expect(line).toContainText("Claude Haiku 5.5 (Vector Codium), GPT-6 Luna (Vector Codium) and 2 more from Vector Codium")
-  await expect(launcher.getByRole("button", { name: "Model: Codium Auto" })).toHaveAttribute("title", /another you have connected/)
+  await expect(line).toContainText(
+    "Claude Haiku 5.5 (Vector Codium), GPT-6 Luna (Vector Codium) and 2 more from Vector Codium",
+  )
+  await expect(launcher.getByRole("button", { name: "Model: Codium Auto" })).toHaveAttribute(
+    "title",
+    /another you have connected/,
+  )
   await launcher.getByRole("switch", { name: "Only this model" }).focus()
   await page.keyboard.press("Space")
   await expect(line).toContainText("Every agent of the run, and its planning, use Codium Auto.")

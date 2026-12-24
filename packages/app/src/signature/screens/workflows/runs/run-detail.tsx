@@ -146,17 +146,15 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   // would take it.
   const busy = () => stopping() || Boolean(action.now())
   // Resume and Discard delete the folders of the run's workers, also of one that was sent more work in its own chat.
-  const occupied = createMemo(
-    () =>
-      props.run.tasks.some((task) =>
-        ctx.bridge
-          .parallelRecords()
-          .some(
-            (record) =>
-              record.id === task.workspaceId &&
-              (record.live === "running" || (!!record.live && !runWorking(props.run))),
-          ),
-      ),
+  const occupied = createMemo(() =>
+    props.run.tasks.some((task) =>
+      ctx.bridge
+        .parallelRecords()
+        .some(
+          (record) =>
+            record.id === task.workspaceId && (record.live === "running" || (!!record.live && !runWorking(props.run))),
+        ),
+    ),
   )
   createEffect(on(occupied, disarm, { defer: true }))
   const twice = (name: "discard" | "merge", run: () => void) => {

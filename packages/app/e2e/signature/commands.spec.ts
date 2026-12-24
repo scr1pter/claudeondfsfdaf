@@ -235,7 +235,9 @@ for (const way of WAYS) {
     if (!way.row) await page.keyboard.press("Enter")
     const settings = page.locator('[data-vxs-settings="content"]')
     await expect(settings.getByRole("heading", { level: 1, name: Hands.NAME, exact: true })).toBeVisible()
-    await expect(settings.getByText("Another app may be using the Stop shortcut. Choose another.").first()).toBeVisible()
+    await expect(
+      settings.getByText("Another app may be using the Stop shortcut. Choose another.").first(),
+    ).toBeVisible()
     // The setting alone: none of the setup's questions.
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await page.keyboard.press("Escape")
