@@ -84,8 +84,9 @@ export function chipWidths(step: number, text: ChipText, model: number) {
   return {
     ...widths,
     how: widths.model + widths.mode + widths.effort + widths.speed + widths.ring + 2 * (1 + others + ring),
-    /** With the names cut as far as they go: the model's glyph and the ring are 26 px, any other chip has at least 24. */
-    least: 26 + (2 + CHIP_MIN) * (1 + others) + (2 + 26) * ring,
+    /** With the names cut as far as they go: the model's glyph and the ring are 26 px, any other chip has at least 24,
+        and one of them shows its chevron while it is hovered, focused or open. */
+    least: 26 + (2 + CHIP_MIN) * (1 + others) + (2 + 26) * ring + CHEVRON,
   }
 }
 

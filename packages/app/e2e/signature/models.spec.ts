@@ -580,6 +580,8 @@ test("flag on: a chat in another repository keeps the message box while the engi
   const before = page.url()
   await page.getByText("Fix Codium P8 CI").first().click()
   await expect(page).not.toHaveURL(before)
+  // While the message box changes chats there is no chip for a moment, and the shortcut opens the picker as a window.
+  await expect(page.locator('[data-chip="project"]')).toHaveText("vector-codium")
   // The shortcut opens the picker at the chip that is on the page, not at one that never got there.
   await page.keyboard.press("Meta+'")
   const picker = pickerOf(page)
@@ -863,15 +865,18 @@ for (const { repository, speed } of [
     }
     await apart()
     // A chevron that shows on hover takes its room from the names.
-    await page.locator('[data-chip="effort"]').hover()
-    await expect(page.locator('[data-chip="effort"] [data-slot="chevron"]')).toBeVisible()
-    await apart()
+    for (const chip of ["model", "mode", "effort", "speed"]) {
+      await page.locator(`[data-chip="${chip}"]`).hover()
+      await expect(page.locator(`[data-chip="${chip}"] [data-slot="chevron"]`)).toBeVisible()
+      await apart()
+    }
     await expect(page.getByRole("button", { name: `Speed: ${speed}` })).toHaveAttribute("title", `Speed: ${speed}`)
     // The mode is a dot now. It still says what it is, and still opens its menu.
     const mode = page.getByRole("button", { name: "Mode: Manual" })
     await expect(mode).toHaveAttribute("title", "Mode: Manual")
     await mode.click()
     await expect(page.getByRole("menu", { name: "Mode" })).toBeVisible()
+    await apart()
   })
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {

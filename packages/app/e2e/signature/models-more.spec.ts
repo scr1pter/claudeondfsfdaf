@@ -612,7 +612,11 @@ test("flag on: on Vector Local the providers it keeps off are listed, and their 
   const dialog = await openManage(page)
   const local = groupOf(dialog, "Vector Local")
   await expect(headOf(local)).toHaveAttribute("aria-expanded", "true")
-  await expect(local.locator('[data-slot="tag"]')).toHaveText(["gpu-box", "gpu-box", "this computer"])
+  await expect(local.locator('[data-slot="tag"]')).toHaveText(["gpu-box", "gpu-box", "gpu-box", "this computer"])
+  // The server's model for embeddings is listed too, off for good and not counted.
+  await expect(headOf(local)).toContainText("3 of 3 in the picker")
+  await expect(switchOf(dialog, "embed-small")).toBeDisabled()
+  await expect(switchOf(dialog, "embed-small")).not.toBeChecked()
   const codium = groupOf(dialog, "Vector Codium")
   await expect(headOf(codium)).toContainText("Off in Vector Local")
   await expect(codium.locator('[data-slot="switch"]')).toHaveCount(0)
