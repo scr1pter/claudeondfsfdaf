@@ -98,11 +98,15 @@ export function createTimelineModel(input: {
     const id = input.sessionID()
     if (id) void read(id)
   }
-  /** What a message written before the chat is here waits for; it ends in whether the chat came. */
-  const arriving = () => {
-    const id = input.sessionID()
-    if (!id || input.patience?.() === undefined || ready().done) return undefined
-    return read(id).then(() => serverSync().session.whole(id))
+  /** The page can stand before its chat does. */
+  const chat = {
+    coming: () => !!input.sessionID() && input.patience?.() !== undefined && !ready().done,
+    /** What a message written before the chat is here waits for; it ends in whether the chat came. */
+    arrival: () => {
+      const id = input.sessionID()
+      if (!id || !chat.coming()) return undefined
+      return read(id).then(() => serverSync().session.whole(id))
+    },
   }
   const userMessages = createMemo(() => selectUserMessages(messages()), emptyUserMessages, { equals: same })
   const visibleUserMessages = createMemo(
@@ -136,8 +140,8 @@ export function createTimelineModel(input: {
   onCleanup(clearRefresh)
 
   return {
-    arriving,
     broken,
+    chat,
     failed,
     history: { loadOlder, loading, more },
     lastUserMessage: createMemo(() => visibleUserMessages().at(-1)),

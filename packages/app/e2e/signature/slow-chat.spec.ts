@@ -397,6 +397,41 @@ test.describe("a message sent before the chat arrived", () => {
     expect(sent).toHaveLength(1)
   })
 
+  test("no chip names a model, an effort or a speed before the chat has brought its own", async ({ page }) => {
+    const { read } = await open(page, target.id, asking(target.id))
+    const chips = page.locator(
+      '[data-component="vxs-chip-row"] [data-chip]:is([data-chip="model"], [data-chip="effort"], [data-chip="speed"])',
+    )
+    await expect(chips.first()).toBeVisible()
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await expect(page.getByRole("button", { name: "Mode: Manual", exact: true })).toBeVisible()
+    await expect(chips).toHaveCount(0)
+    read.answer.resolve()
+    await expect(page.locator('[data-chip="model"]')).toContainText("Kimi")
+    await expect(page.locator('[data-chip="speed"]')).toBeVisible()
+  })
+
+  test("does not start Deep research, which nothing named when it was sent, before it is sent again", async ({
+    page,
+  }) => {
+    const researched = asking(target.id).map((message) => ({
+      ...message,
+      info: { ...message.info, agent: "research" },
+    }))
+    const { read, sent } = await send(page, "ok", researched)
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await expect(page.getByText("This conversation runs Deep research. Send it again to start one.")).toBeVisible()
+    await expect(page.locator('[data-chip="speed"]')).toContainText("Deep research")
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("ok")
+    await expect(box(page)).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.map((message) => message.agent)).toEqual(["research"])
+  })
+
   test("stays in the box when the chat cannot be read, and Try again keeps the keyboard", async ({ page }) => {
     const { read, sent } = await send(page, "Sent early", asking(target.id)).then((opened) => {
       opened.read.fails = true
@@ -471,27 +506,26 @@ test.describe("a message sent before the chat arrived", () => {
     expect(stopped).toEqual([])
   })
 
-  test("is not sent after a Stop, which ends the running work", async ({ page }) => {
-    const { setup, read, sent } = await open(page, target.id, asking(target.id))
-    const statuses = setup.mock.sessionStatus as Record<string, unknown>
-    statuses[target.id] = { type: "busy" }
-    await page.reload()
-    const stopped = page.waitForRequest(
-      (request) => request.method() === "POST" && /\/(?:abort|stop)$/.test(new URL(request.url()).pathname),
-    )
+  test("is not sent once the agent was stopped meanwhile, and says so", async ({ page }) => {
+    const { read, sent, tell } = await open(page, target.id, asking(target.id))
+    const stopped = page.waitForRequest((request) => new URL(request.url()).pathname === `/session/${target.id}/abort`)
+    tell("session.status", { sessionID: target.id, status: { type: "busy" } })
     await row(page, target.id).click()
     await expect(loading(page)).toBeVisible()
-    await box(page).fill("Add a test for the limits.")
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Sent early")
     await page.keyboard.press("Enter")
-    await page.waitForTimeout(300)
     await page.keyboard.press("Escape")
     await stopped
     await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
-    await expect(box(page)).toHaveText("Add a test for the limits.")
     read.answer.resolve()
     await expect(page.getByText(ASKED)).toBeVisible()
     await page.waitForTimeout(500)
     expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("Sent early")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.length).toBe(1)
   })
 
   for (const change of [
@@ -596,7 +630,7 @@ test.describe("a message sent before the chat arrived", () => {
     await expect(page.getByText("It is still in its message box.", { exact: false })).toBeVisible()
     await expect(box(page)).toHaveText("")
     read.answer.resolve()
-    await back(page).click()
+    await page.getByRole("button", { name: "Open session", exact: true }).click()
     await expect(page.getByText(ASKED)).toBeVisible()
     await expect(box(page)).toHaveText("Sent early")
     await page.waitForTimeout(500)

@@ -130,7 +130,9 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
     loading: createMemo(() => {
       const id = session()?.id
       if (!id) return false
-      if (!messages()) return true
+      // A message another window or a helper writes can be here before the conversation was read. The plan is not in it,
+      // which says nothing about the plan yet.
+      if (!messages() || !serverSync().session.whole(id)) return true
       return !!missing() && !failed() && sync().session.history.more(id)
     }),
     failed,

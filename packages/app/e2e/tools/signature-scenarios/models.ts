@@ -98,10 +98,14 @@ const provider = (
     ]),
   ),
 })
-/** Vector's shared free models: one whose provider may train on prompts, and one whose provider does not. */
+/**
+ * Vector's shared free models: one whose provider may train on prompts, one whose provider does not, and the free router,
+ * which Vector lists under a name of its own ("Auto (free)").
+ */
 export const FREE = provider("vector", "Vector", "custom", [
   { id: "free-1", name: "Free model 1", freeModel: { source: "shared", dataPolicy: "may-train" } },
   { id: "free-2", name: "Free model 2", freeModel: { source: "shared", dataPolicy: "no-training" } },
+  { id: "openrouter/free", name: "Free Models Router", freeModel: { source: "shared", dataPolicy: "may-train" } },
 ])
 const server = (id: string, context: number, toolcall = true) => ({
   id,
