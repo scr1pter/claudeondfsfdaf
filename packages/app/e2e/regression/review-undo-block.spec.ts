@@ -106,3 +106,11 @@ test("holding Enter on Undo block undoes that block only", async ({ page }) => {
   await expect(undo(page, 30)).toHaveCount(0)
   expect(undone.map((item) => item.line)).toEqual([10, 30])
 })
+
+test("undoing a file's last block by keyboard goes on at the file that took its place", async ({ page }) => {
+  const files = ["src/a.txt", "src/b.txt", "src/c.txt"].map((file) => ({ file, lines: [10] }))
+  await openFile(page, files, "b.txt")
+  await undo(page, 10).press("Enter")
+  await expect(row(page, "b.txt")).toHaveCount(0)
+  await expect(row(page, "c.txt")).toBeFocused()
+})
