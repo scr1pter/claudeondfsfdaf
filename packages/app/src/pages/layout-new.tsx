@@ -1067,8 +1067,10 @@ export default function NewLayout(props: ParentProps) {
   // wrote the task and the repository it works for into the session. Over a place it is the session the place covers.
   const routeAgentScope = () => {
     if (!signature() || contextSearch().has("parentSession")) return
-    const path = onPlace() ? fullscreenReturnPath() : location.pathname
-    const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(path)?.[1]))
+    // Not the return path itself: over an agent's workspace that is the session from before it, which is not covered.
+    const sessionID = onPlace()
+      ? returnSessionID()
+      : sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
     const scope = sessionID ? serverSync().session.get(sessionID)?.metadata?.vector : undefined
     if (!scope || typeof scope !== "object" || !("kind" in scope) || scope.kind !== "parallel-agent") return
     if (!("sourcePath" in scope) || !("parentSessionId" in scope)) return

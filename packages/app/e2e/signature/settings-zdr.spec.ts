@@ -296,7 +296,7 @@ test("problems and unreadable lines are shown as text", async ({ page }) => {
 test("add agreement: an empty field is refused here, then it is sent once and dated", async ({ page }) => {
   const engine = await open(page, { state: "on" })
   await row(page, "openai").getByRole("button", { name: "Add agreement" }).click()
-  const form = dialog(page, "Add your agreement with OpenAI")
+  const form = page.getByRole("dialog", { name: "Add your agreement with OpenAI", exact: true })
   near((await box(form)).width, 480)
   const operator = form.getByRole("textbox", { name: "Who processes the data" })
   const cache = form.getByRole("checkbox")

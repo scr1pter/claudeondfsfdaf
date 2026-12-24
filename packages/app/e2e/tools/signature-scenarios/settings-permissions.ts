@@ -41,6 +41,11 @@ export const permissionsServer = (): PermissionsServer => ({
   forgotten: [],
 })
 
+export const permissionAgents = [
+  { name: "build", mode: "primary", permission: buildRules, options: {} },
+  { name: "research", mode: "all", permission: buildRules, options: {} },
+]
+
 type Options = Parameters<typeof settingsScenario>[0] & { server?: PermissionsServer; folder?: boolean }
 
 export default function scenario(options: Options = {}): Scenario {
@@ -50,10 +55,7 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
-      agents: [
-        { name: "build", mode: "primary", permission: buildRules, options: {} },
-        { name: "research", mode: "all", permission: buildRules, options: {} },
-      ],
+      agents: permissionAgents,
     },
     storage: {
       ...inner.storage,
@@ -86,7 +88,7 @@ function sample() {
   )
 }
 
-async function routes(page: Page, server: PermissionsServer) {
+export async function routes(page: Page, server: PermissionsServer) {
   const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
   const refuse = { status: 500, headers, json: { message: "The engine did not answer" } }
   await page.route(
