@@ -2,7 +2,8 @@ import { onCleanup } from "solid-js"
 import { giveFocusBack } from "./give-focus-back"
 
 const KEEPER = '[data-vxs-keep], [data-vxs-settings="section"]'
-const HOME = '[data-vxs-home], :is(h2, h3)[tabindex="-1"]'
+/** Where the focus rests in a card or section once what had it is gone. */
+export const HOME = '[data-vxs-home], :is(h2, h3)[tabindex="-1"]'
 
 /**
  * Keeps the keyboard's place on a page whose rows and buttons come and go. When what had the focus is removed, the

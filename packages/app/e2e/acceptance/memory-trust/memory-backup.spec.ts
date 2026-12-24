@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import type { Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   composer,
   expect,
@@ -18,7 +19,6 @@ import {
   entries,
   holding,
   memory,
-  memoryPage,
   openMemory,
   remember,
   remembered,
@@ -26,6 +26,7 @@ import {
   vector,
   type Entry,
 } from "./support-b"
+import { act, choose, listed, openPanel, showEntries, showScope } from "./panel"
 
 // Export, import, erase and backup of memory (feature 59): what goes out comes back whole on another computer, waiting
 // for the person's approval; a broken, hostile or repeated file does no harm; and what is erased is gone from the disk,
@@ -64,7 +65,10 @@ async function importFile(page: Page, file: string) {
 }
 
 /** The page's own words after an export or an import. */
-const said = (page: Page) => page.locator('[data-component="settings-memory-transfer"]').getByRole("status")
+const said = (page: Page) =>
+  page
+    .locator('[data-component="settings-memory-transfer"], [data-section="vxs.brain.section.transfer"]')
+    .getByRole("status")
 
 async function eraseAll(directory: string) {
   const erased = await memory(directory, "/erase", { method: "POST", body: { scope: "all" } })
@@ -84,9 +88,9 @@ test("an export brought to another computer gives back the same memory, waiting 
   }
   const panel = await openMemory(page, project)
   await remember(panel, "I prefer tables for comparisons", "personal")
-  await remember(panel, "The API retries three times, then gives up", "repository", "fact")
+  await remember(panel, "The API retries three times, then gives up", "repository", "Fact")
 
-  await panel.getByRole("combobox", { name: "What to export" }).selectOption("all")
+  await choose(panel, "What to export", "Both")
   const json = await exported(page, "JSON")
   expect(json.name).toBe("vector-memory-all.json")
   await expect(said(page)).toHaveText("Exported as vector-memory-all.json.")
@@ -168,9 +172,9 @@ test("a file from somebody else puts nothing in use, and what reads as an instru
       .toSorted(),
   ).toEqual([plain, script].toSorted())
   // The markup is shown as the text it is.
-  await panel.getByRole("tablist", { name: "Which entries" }).getByRole("tab", { name: "In use" }).click()
-  await panel.getByRole("tablist", { name: "Whose memory" }).getByRole("tab", { name: "This repository" }).click()
-  await expect(panel.locator(".settings-memory-list").getByText(script, { exact: true })).toBeVisible()
+  await showEntries(panel, "In use")
+  await showScope(panel, "repository")
+  await expect(listed(panel).getByText(script, { exact: true })).toBeVisible()
   expect(dialogs).toEqual([])
 
   await closeSettings(page)
@@ -236,7 +240,7 @@ test("an import an engine restart cuts short is finished by importing the file a
   expect(half).toBeGreaterThan(5)
 
   await page.reload()
-  await memoryPage(page)
+  await openPanel(page)
   await importFile(page, file)
   await expect(said(page)).toHaveText(
     `Imported ${400 - half} items. Imported items wait for your approval. ${half} were already in memory.`,
@@ -287,16 +291,15 @@ test("what is erased is gone from the disk, from an open conversation and from a
   const other = await context.newPage()
   await other.goto(page.url())
   await expect(composer(other)).toBeVisible()
-  const theirs = await memoryPage(other)
-  await theirs
-    .getByRole("tablist", { name: "Whose memory" })
-    .getByRole("tab", { name: "Every repository", exact: true })
-    .click()
-  const row = theirs.locator(".settings-memory-row").filter({ hasText: about })
-  await row.getByRole("button", { name: "Edit", exact: true }).click()
+  const theirs = await openPanel(other)
+  await showScope(theirs, "personal")
+  await act(listed(theirs).filter({ hasText: about }), "Edit")
 
-  const panel = await memoryPage(page)
-  await panel.getByRole("button", { name: "Erase all learned memory", exact: true }).click()
+  const panel = await openPanel(page)
+  if (await signature(page)) {
+    await panel.getByRole("button", { name: "Erase…", exact: true }).click()
+    await choose(panel, "What to erase", "All learned memory")
+  } else await panel.getByRole("button", { name: "Erase all learned memory", exact: true }).click()
   await expect(panel.getByText(/Vector cannot restore it/)).toBeVisible()
   await panel.getByRole("button", { name: "Erase", exact: true }).click()
   await expect(panel.getByText("Erased.", { exact: true })).toBeVisible()

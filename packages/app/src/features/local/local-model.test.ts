@@ -892,6 +892,12 @@ describe("copy", () => {
       ])
         expect(text).not.toMatch(banned)
   })
+
+  test("names no other maker's agent, and calls an organization by its name", () => {
+    const shown = [...strings, ...sources.flatMap((item) => [item.why, item.sends])]
+    for (const text of shown) expect(text).not.toMatch(/Claude|\bCodex\b|\bCursor\b|Copilot|\bteams?\b/i)
+    expect(sourceName("teams")).toBe("Organization")
+  })
 })
 
 describe("cloudInLocal", () => {

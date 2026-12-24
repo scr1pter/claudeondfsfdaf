@@ -11,6 +11,7 @@ import {
   exportName,
   FACETS,
   importNotice,
+  importText,
   MODEL_LEARNER,
   remoteMemoryFile,
 } from "@/components/settings-v2/memory-model"
@@ -262,10 +263,13 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
     const here = brain.place()
     if (!file || !client) return
     // A character takes at most 4 bytes, so a larger file is too long before a byte of it is read.
-    const text = file.size > IMPORT_CHARS * 4 ? undefined : await file.text().catch(() => "")
+    if (file.size > IMPORT_CHARS * 4) return setNote(t("vxs.brain.transfer.long"))
+    const bytes = await file.arrayBuffer().catch(() => undefined)
     if (brain.place() !== here) return
-    if (text === undefined || text.length > IMPORT_CHARS) return setNote(t("vxs.brain.transfer.long"))
-    if (!text) return setNote(t("vxs.brain.transfer.unread"))
+    if (!bytes) return setNote(t("vxs.brain.transfer.unread"))
+    const text = importText(bytes)
+    if (text === undefined) return setNote(t("vxs.brain.transfer.encoding"))
+    if (text.length > IMPORT_CHARS) return setNote(t("vxs.brain.transfer.long"))
     setBusy(true)
     const result = await client.memory.import({ text }).catch((error: unknown) => ({ error, data: undefined }))
     setBusy(false)
