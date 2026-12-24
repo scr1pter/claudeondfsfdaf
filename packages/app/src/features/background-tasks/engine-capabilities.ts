@@ -4,8 +4,8 @@ import type { ServerScope } from "@/utils/server-scope"
 
 /*
  * What the connected engine can do, from `GET /experimental/capabilities` (I30). The desktop uses each feature only
- * behind its flag: a missing flag, a non-JSON answer or an HTML page (an engine older than the route, or a web server
- * in front of it) means "unsupported", so a new desktop on an older engine hides what that engine lacks.
+ * behind its flag: a missing flag, a 404 or the engine's own web page (an engine older than the route) means
+ * "unsupported", so a new desktop on an older engine hides what that engine lacks.
  */
 
 export const FLAGS = [
@@ -53,24 +53,27 @@ export function parseCapabilities(data: unknown): EngineCapabilities {
 const HTML_ANSWER = /Server responded with text\/html/
 
 type CapabilitiesClient = {
+  global: Pick<VectorClient["global"], "health">
   experimental: { capabilities: Pick<VectorClient["experimental"]["capabilities"], "get"> }
 }
 
 /**
- * Reads the flags once. Any answer the engine gave (a 404, an error status, HTML, text or JSON that is not an object)
- * is final and reads as every flag off. Only a failure with no answer at all (the network) throws, so the query
- * retries it instead of hiding features until the next reconnect.
+ * Reads the flags once. An engine without the route answers 404, or its web page, and reads as every flag off, like a
+ * 200 that is not an object. Any other status and a failure with no answer (the network) throw: what the engine can do
+ * is not known then, so the query retries, and zero data retention counts as on until it is (use-zdr.ts).
  */
 export async function readEngineCapabilities(client: CapabilitiesClient, signal?: AbortSignal) {
   const result = await client.experimental.capabilities
     .get(undefined, { throwOnError: false, signal: signal ?? AbortSignal.timeout(30_000) })
-    .catch((error: unknown) => {
-      if (error instanceof Error && HTML_ANSWER.test(error.message)) return undefined
-      throw error
+    .catch(async (error: unknown) => {
+      if (!(error instanceof Error && HTML_ANSWER.test(error.message))) throw error
+      // It can also be the error page of a web server in front of an engine that is away; only the engine says this.
+      const health = await client.global.health({ throwOnError: false, signal })
+      if (health.data?.healthy !== true) throw error
+      return undefined
     })
-  if (!result) return NO_CAPABILITIES
-  if (!result.response) throw result.error instanceof Error ? result.error : new Error("Cannot reach the engine")
-  if (!result.response.ok) return NO_CAPABILITIES
+  if (!result || result.response?.status === 404) return NO_CAPABILITIES
+  if (!result.response?.ok) throw result.error instanceof Error ? result.error : new Error("Cannot reach the engine")
   return parseCapabilities(result.data)
 }
 

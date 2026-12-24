@@ -13,11 +13,18 @@ import {
 
 type Answer = { data?: unknown; error?: unknown; response?: { ok: boolean; status: number } }
 
-function client(answer: Answer | (() => Promise<Answer>)) {
+/** `healthy` is what the engine says of itself, which a web server in front of one that is away cannot. */
+function client(answer: Answer | (() => Promise<Answer>), healthy = true) {
   const calls: unknown[] = []
   return {
     calls,
     client: {
+      global: {
+        health: (async () => {
+          if (!healthy) throw new Error(HTML)
+          return { data: { healthy, version: "1.99.90" }, response: ok }
+        }) as never,
+      },
       experimental: {
         capabilities: {
           get: (async (...args: unknown[]) => {
@@ -31,6 +38,8 @@ function client(answer: Answer | (() => Promise<Answer>)) {
 }
 
 const ok = { ok: true, status: 200 }
+// The SDK throws this for a text/html answer before any body is read.
+const HTML = "Request is not supported by this version of Vector Server (Server responded with text/html)"
 
 describe("engine capabilities", () => {
   test("reads each flag as on only when the engine sent true", () => {
@@ -99,23 +108,25 @@ describe("engine capabilities", () => {
     expect(Object.values(NO_CAPABILITIES).every((value) => value === false)).toBe(true)
   })
 
-  test("an engine without the route, an error status or an HTML page reads as unsupported", async () => {
+  test("an engine without the route, or one that sends its web page for it, reads as unsupported", async () => {
     expect(
       await readEngineCapabilities(client({ error: "Not Found", response: { ok: false, status: 404 } }).client),
     ).toEqual(NO_CAPABILITIES)
-    expect(await readEngineCapabilities(client({ error: {}, response: { ok: false, status: 500 } }).client)).toEqual(
-      NO_CAPABILITIES,
-    )
     expect(await readEngineCapabilities(client({ data: "<html>Vector</html>", response: ok }).client)).toEqual(
       NO_CAPABILITIES,
     )
-    // The SDK throws this for a text/html answer before any body is read.
-    const html = client(() =>
-      Promise.reject(
-        new Error("Request is not supported by this version of Vector Server (Server responded with text/html)"),
-      ),
-    )
+    const html = client(() => Promise.reject(new Error(HTML)))
     expect(await readEngineCapabilities(html.client)).toEqual(NO_CAPABILITIES)
+  })
+
+  test("any other error status throws: what the engine can do is not known, so it does not read as off", async () => {
+    for (const status of [401, 403, 429, 500, 502, 503])
+      await expect(
+        readEngineCapabilities(client({ error: {}, response: { ok: false, status } }).client),
+      ).rejects.toThrow("Cannot reach the engine")
+    // The error page of a web server in front of an engine that is away.
+    const away = client(() => Promise.reject(new Error(HTML)), false)
+    await expect(readEngineCapabilities(away.client)).rejects.toThrow(HTML)
   })
 
   test("reads a current engine's flags without throwing on errors", async () => {
