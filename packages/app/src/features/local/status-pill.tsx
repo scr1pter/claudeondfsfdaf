@@ -48,12 +48,15 @@ export function LocalStatusPill(props: {
   })
   const signature = useSignature()
   const [open, setOpen] = createSignal(false)
+  const [trigger, setTrigger] = createSignal<HTMLElement>()
   const show = async (view: "log" | "covers" | "settings") => {
     setOpen(false)
+    // A pushed dialog hands the focus back to what had it, and the popover's own button is gone by then.
+    trigger()?.focus()
     const status = props.reader.status()
     const client = props.reader.client()
     if (view === "log" && client)
-      return void dialog.show(() => (
+      return void dialog.push(() => (
         <DialogEgressLog
           client={client}
           sources={status?.sources}
@@ -62,7 +65,7 @@ export function LocalStatusPill(props: {
           sessionTitle={props.sessionTitle}
         />
       ))
-    if (view === "covers") return void dialog.show(() => <DialogLocalCovers reader={props.reader} />)
+    if (view === "covers") return void dialog.push(() => <DialogLocalCovers reader={props.reader} />)
     settings("local")
   }
   return (
@@ -74,6 +77,7 @@ export function LocalStatusPill(props: {
             <MenuV2 open={open()} onOpenChange={setOpen} gutter={6} modal={false} placement="top-start">
               <MenuV2.Trigger
                 as={ButtonV2}
+                ref={setTrigger}
                 data-action="prompt-local-pill"
                 data-locked={status().policy.lock ? "" : undefined}
                 variant="ghost-muted"
