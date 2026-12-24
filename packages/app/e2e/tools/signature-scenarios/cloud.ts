@@ -47,6 +47,8 @@ export type CloudOptions = ScenarioOptions & {
   account?: "signed-out" | "ended"
   /** Kept disks of an ended plan. */
   kept?: Record<string, unknown>
+  /** What the chat's session carries. */
+  metadata?: Record<string, unknown>
 }
 
 /** What a test reads and drives in the page. */
@@ -204,6 +206,10 @@ function fakeHosted(options: Install) {
       cloud.calls.push({ kind: "window", ...input })
       return { ok: true }
     },
+    endControl: async (id: string) => {
+      cloud.calls.push({ kind: "end-control", id })
+      return true
+    },
     files: async (input: { id: string }) => {
       cloud.calls.push({ kind: "files", ...input })
       return answers("files") || { ok: true, ready: true, expiresAt: Date.now() + 24 * 3_600_000 }
@@ -304,7 +310,10 @@ export const links = (runs: string[], now: number, input: { server?: string; ses
 
 export default function scenario(options: CloudOptions = {}): Scenario {
   const inner = sidebarScenario({ ...options, panels: true, open: "sim" })
-  const rename = <T extends { id: string }>(row: T) => (row.id === CLOUD_ID ? { ...row, title: CLOUD_TITLE } : row)
+  const rename = <T extends { id: string }>(row: T) =>
+    row.id === CLOUD_ID
+      ? { ...row, title: CLOUD_TITLE, ...(options.metadata ? { metadata: options.metadata } : {}) }
+      : row
   const sessions = inner.mock.sessions.map(rename)
   const messages = inner.mock.pageMessages
   type Item = { info: { role?: string }; parts: { type: string; text?: string }[] }

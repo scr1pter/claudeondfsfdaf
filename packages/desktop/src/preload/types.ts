@@ -140,6 +140,8 @@ export type { HostedActionResult, HostedResult } from "../main/hosted-client"
 export type HostedAPI = {
   request: (input: unknown) => Promise<HostedResult>
   liveView: (input: { id: string; mode: "view" | "control" }) => Promise<HostedActionResult>
+  /** Closes the run's window if it can type on the computer. Whether one was closed. */
+  endControl: (id: string) => Promise<boolean>
   files: (input: { id: string }) => Promise<HostedActionResult>
   open: (input: { kind: "pull-request" | "recording"; url: string }) => Promise<HostedActionResult>
   /** The live view over the Cloud computer pane (U49): the app gives a run and a rectangle, and hears its phase. */

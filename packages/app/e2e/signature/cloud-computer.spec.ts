@@ -3,9 +3,11 @@
 // picture drawn where the pane reports its bounds, and no computer starts.
 // Run: bunx playwright test e2e/signature/cloud-computer.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, {
+  CLOUD_ID,
   CLOUD_TITLE,
   links,
   LINKS_KEY,
@@ -25,13 +27,16 @@ type Seed = {
   retention?: Retention
   events?: object[]
   storage?: Record<string, string>
+  questions?: () => object[]
 }
 
 async function open(page: Page, options: CloudOptions = {}, seed: Seed = {}) {
   const inner = scenario(options)
-  const events = () => [...(inner.mock.events?.() ?? []), ...(seed.events ?? [])]
+  // Each of the test's events is sent once: the fake stream ends after every answer, and the page connects again.
+  const events = () => [...(inner.mock.events?.() ?? []), ...(seed.events?.splice(0) ?? [])]
   const engine = seed.retention ? { events, eventRetry: 200, capabilities: { zeroDataRetention: true } } : {}
-  const setup = { ...inner, mock: { ...inner.mock, ...engine } }
+  const asked = seed.questions ? { questions: seed.questions } : {}
+  const setup = { ...inner, mock: { ...inner.mock, ...engine, ...asked } }
   await page.setViewportSize({ width: seed.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -666,6 +671,68 @@ test("settings read again without a change leave the person in control", async (
   expect(await modes(page)).toEqual(["control"])
 })
 
+test("one read that fails ends nobody's control, and is asked again", async ({ page }) => {
+  const engine = { fails: false, reads: 0 }
+  const events: object[] = []
+  const retention = () => {
+    engine.reads++
+    return engine.fails ? undefined : { enabled: false, web: false }
+  }
+  await open(page, {}, { events, retention })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  engine.fails = true
+  events.push(RELOADED)
+  await page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
+  // Every part of the page that reads it has had its refusal, and nothing tells them that the engine is well again.
+  await page.waitForTimeout(1_000)
+  engine.fails = false
+  const reads = engine.reads
+  await page.waitForTimeout(6_000)
+  expect(engine.reads).toBeGreaterThan(reads)
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  expect(await modes(page)).toEqual(["control"])
+})
+
+test("after a read that failed, Take over in the bar gives control in the open pane too", async ({ page }) => {
+  const engine = { fails: false }
+  const events: object[] = []
+  await open(page, {}, { events, retention: () => (engine.fails ? undefined : { enabled: false, web: false }) })
+  await watch(page)
+  engine.fails = true
+  events.push(RELOADED)
+  await expect(pane(page).getByRole("button", { name: "Take over" })).toHaveAttribute("title", UNREAD)
+  engine.fails = false
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  await expect(pane(page)).not.toContainText(UNREAD)
+})
+
+test("a view that can type, kept while the pane was hidden, waits for the answer", async ({ page }) => {
+  const engine: { answer?: Promise<{ enabled: boolean; web: boolean }> } = {}
+  await open(page, {}, { retention: () => engine.answer ?? { enabled: false, web: false } })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(view(page)).toHaveCount(0)
+  const held = Promise.withResolvers<{ enabled: boolean; web: boolean }>()
+  engine.answer = held.promise
+  await page.locator('#review-panel [role="tab"]').filter({ hasText: "Cloud computer" }).click()
+  await expect(pane(page)).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(view(page)).toHaveCount(0)
+  held.resolve({ enabled: true, web: false })
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+})
+
+test("a chat that began under zero data retention keeps its run to watch", async ({ page }) => {
+  const metadata = { [ZDR_STICKY_METADATA]: true }
+  await open(page, { metadata }, { retention: () => ({ enabled: false, web: false }) })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+})
+
 test("a run already in control asks for a view that can type only once zero data retention is known", async ({
   page,
 }) => {
@@ -714,8 +781,34 @@ test("the card in the Tasks pane keeps to zero data retention too", async ({ pag
   retention.enabled = true
   events.push(RELOADED)
   await expect(card).toContainText(ONLY_WATCH)
+  // The window that could type is closed, and its reason said.
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+  await expect(toast(page)).toContainText(ONLY_WATCH)
   await card.getByRole("button", { name: "Watch" }).click()
   await expect.poll(windows).toEqual(["control", "view"])
+})
+
+test("a window with control closes under zero data retention, also with a question in the bar's place", async ({
+  page,
+}) => {
+  const retention = { enabled: false, web: false }
+  const events: object[] = []
+  const questions: object[] = []
+  await open(page, {}, { on: false, events, questions: () => questions, retention: () => retention })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await today.getByRole("button", { name: "Take over" }).click()
+  await expect(today.getByRole("button", { name: "Open control" })).toBeVisible()
+  const options = [{ label: "Docs", description: "" }]
+  const question = { question: "Which site?", header: "Site", options }
+  const asked = { id: "que_1", sessionID: CLOUD_ID, questions: [question] }
+  questions.push(asked)
+  events.push({ directory: projects[0]!.directory, payload: { type: "question.asked", properties: asked } })
+  await expect(today).toHaveCount(0)
+  expect(await calls(page, "end-control")).toEqual([])
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+  await expect(page.getByText(ONLY_WATCH)).toBeVisible()
 })
 
 test("with the redesign off, zero data retention leaves today's bar to watch too", async ({ page }) => {
@@ -741,62 +834,63 @@ test("with the redesign off, a run already in control opens to watch", async ({ 
   await expect(today.getByRole("button", { name: "Give back" })).toBeVisible()
 })
 
-test("zero data retention is asked of the chat's own server, not of the one selected in the app", async ({ page }) => {
-  const box = "http://127.0.0.1:4977"
-  const setup = scenario({ linked: [] })
-  const created = Date.now() - 600_000
-  const chat = {
-    id: "ses_box",
-    slug: "ses_box",
-    projectID: "proj_box",
-    directory: "/srv/packaging",
-    title: "Sign the nightly build",
-    version: "dev",
-    time: { created, updated: created },
-  }
-  const answers: Record<string, unknown> = {
-    "/global/health": { healthy: true, version: "2.0.0" },
-    "/session": [chat],
-    "/session/ses_box": chat,
-    "/session/status": {},
-    "/provider": { all: [], connected: [], default: {} },
-    "/global/config": {},
-    "/config": {},
-    "/provider/auth": {},
-    "/mcp": {},
-  }
-  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as { projects: Record<string, unknown> }
-  await page.setViewportSize({ width: 1520, height: 900 })
-  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, {
-    on: true,
-    storage: {
-      ...setup.storage,
-      "vector.global.dat:server": JSON.stringify({
-        ...saved,
-        list: [box],
-        projects: { ...saved.projects, [box]: [{ worktree: chat.directory, expanded: true }] },
-      }),
-      [LINKS_KEY]: links([RUN], Date.now(), { server: box, session: chat.id }),
-    },
+for (const shown of ["its own chat", "another server's chat"])
+  test(`a run keeps to its own server's zero data retention, seen from ${shown}`, async ({ page }) => {
+    const box = "http://127.0.0.1:4977"
+    const setup = scenario({ linked: [] })
+    const created = Date.now() - 600_000
+    const chat = {
+      id: "ses_box",
+      slug: "ses_box",
+      projectID: "proj_box",
+      directory: "/srv/packaging",
+      title: "Sign the nightly build",
+      version: "dev",
+      time: { created, updated: created },
+    }
+    const answers: Record<string, unknown> = {
+      "/global/health": { healthy: true, version: "2.0.0" },
+      "/session": [chat],
+      "/session/ses_box": chat,
+      "/session/status": {},
+      "/provider": { all: [], connected: [], default: {} },
+      "/global/config": {},
+      "/config": {},
+      "/provider/auth": {},
+      "/mcp": {},
+    }
+    const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as { projects: Record<string, unknown> }
+    await page.setViewportSize({ width: 1520, height: 900 })
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await seedSignature(page, {
+      on: true,
+      storage: {
+        ...setup.storage,
+        "vector.global.dat:server": JSON.stringify({
+          ...saved,
+          list: [box],
+          projects: { ...saved.projects, [box]: [{ worktree: chat.directory, expanded: true }] },
+        }),
+        [LINKS_KEY]: links([RUN], Date.now(), { server: box, session: chat.id }),
+      },
+    })
+    // This computer's server has no zero data retention; the chat's own has it on.
+    await page.route(`${box}/**`, (route) => {
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+      const path = new URL(route.request().url()).pathname
+      if (path === "/global/event")
+        return route.fulfill({
+          headers: { ...headers, "content-type": "text/event-stream" },
+          body: `retry: 60000\n\ndata: ${JSON.stringify({ payload: { id: "evt", type: "server.connected", properties: {} } })}\n\n`,
+        })
+      if (path === "/experimental/capabilities") return route.fulfill({ headers, json: { zeroDataRetention: true } })
+      return route.fulfill({ headers, json: answers[path] ?? [] })
+    })
+    await answerRetention(page, () => ({ enabled: true, web: false }))
+    // An address of its own does not change which server is selected.
+    await page.goto(shown === "its own chat" ? `/server/${base64Encode(box)}/session/${chat.id}` : setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await button(page, "Take over").click()
+    await expect(bar(page)).toContainText(ONLY_WATCH)
+    expect(await calls(page, "takeover")).toEqual([])
   })
-  // This computer's server has no zero data retention; the chat's own has it on.
-  await page.route(`${box}/**`, (route) => {
-    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
-    const path = new URL(route.request().url()).pathname
-    if (path === "/global/event")
-      return route.fulfill({
-        headers: { ...headers, "content-type": "text/event-stream" },
-        body: `retry: 60000\n\ndata: ${JSON.stringify({ payload: { id: "evt", type: "server.connected", properties: {} } })}\n\n`,
-      })
-    if (path === "/experimental/capabilities") return route.fulfill({ headers, json: { zeroDataRetention: true } })
-    return route.fulfill({ headers, json: answers[path] ?? [] })
-  })
-  await answerRetention(page, () => ({ enabled: true, web: false }))
-  // Its own address: it does not change which server is selected.
-  await page.goto(`/server/${base64Encode(box)}/session/${chat.id}`)
-  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await button(page, "Take over").click()
-  await expect(bar(page)).toContainText(ONLY_WATCH)
-  expect(await calls(page, "takeover")).toEqual([])
-})

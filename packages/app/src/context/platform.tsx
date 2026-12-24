@@ -216,6 +216,8 @@ export type HostedPlatform = {
   >
   /** Opens the session's live view in its own sandboxed window: watch, or control during a take-over. */
   liveView(input: { id: string; mode: "view" | "control" }): Promise<HostedActionResultLike>
+  /** Closes that window if it can type on the computer. Whether one was closed. Older desktops have none. */
+  endControl?(id: string): Promise<boolean>
   /** The live screen beside the chat; a shell without it opens the window. */
   pane?: HostedPanePlatform
   /**

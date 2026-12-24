@@ -19,12 +19,16 @@ import { write as writeLog } from "./logging"
 
 const windows = new Map<string, BrowserWindow>()
 const owned = new WeakSet<BrowserWindow>()
+/** The windows whose page can type on the computer. */
+const driving = new WeakSet<BrowserWindow>()
 
 export function openLiveViewWindow(input: LiveViewTarget, parent?: BrowserWindow | null) {
   const target = liveViewTarget(input)
   if (!target) return
   const open = windows.get(target.session)
   if (open && !open.isDestroyed()) {
+    if (target.mode === "control") driving.add(open)
+    if (target.mode === "view") driving.delete(open)
     // The open window keeps its own origin rule; a link to another computer gets its own window.
     if (URL.parse(open.webContents.getURL())?.origin === target.origin || open.webContents.getURL() === "") {
       open.setTitle(liveViewTitle(target.mode))
@@ -41,6 +45,7 @@ export function openLiveViewWindow(input: LiveViewTarget, parent?: BrowserWindow
     ...liveViewWindowOptions(target.mode, target.session, app.isPackaged),
   })
   owned.add(window)
+  if (target.mode === "control") driving.add(window)
   windows.set(target.session, window)
   const view = window.webContents.session
   const unregister = hardenLiveView(window.webContents, target.origin)
@@ -55,6 +60,14 @@ export function openLiveViewWindow(input: LiveViewTarget, parent?: BrowserWindow
     void view.clearStorageData().catch(() => undefined)
   })
   void window.loadURL(target.url).catch(() => undefined)
+}
+
+/** Closes the run's window if it can type on the computer. A window that only watches stays. Whether one was closed. */
+export function endLiveViewControl(run: unknown) {
+  const window = typeof run === "string" ? windows.get(run) : undefined
+  if (!window || window.isDestroyed() || !driving.has(window)) return false
+  window.close()
+  return true
 }
 
 /**

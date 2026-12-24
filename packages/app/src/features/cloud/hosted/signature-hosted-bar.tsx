@@ -101,9 +101,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
   // The pane shows this chat's newest run, so only that one opens beside the chat.
   const paned = (session: HostedSession) => session.id === props.computer.run() && frame.has(panelCommand(CLOUD_PANE))
   const beside = (session: HostedSession) => paned(session) && frame.openPanel(CLOUD_PANE)
-  const actions = useHostedActions(props.computer, async (session, mode) =>
-    beside(session) ? { ok: true } : props.computer.platform.hosted!.liveView({ id: session.id, mode }),
-  )
+  const actions = useHostedActions(props.computer, beside)
   useHostedToasts(actions, false)
   const kept = () => keptOffer(props.computer)
   // Signed out, or Vector Local on: the pane says so, and nothing here could act on a run.
@@ -123,7 +121,8 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
     const can = () => sessionControls(run.session)
     const control = () => run.session.state === "takeover"
     // Under zero data retention the screen can only be watched, whoever has the computer.
-    const typing = () => control() && !actions.held()
+    const held = () => actions.held(run.session.id)
+    const typing = () => control() && !held()
     const armed = () => actions.confirming() === run.session.id
     const shown = () => panel().open && panel().active === CLOUD_PANE && run.session.id === props.computer.run()
     const tip = () => {
@@ -142,7 +141,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
             {stateLabel(run.session)}
           </span>
           <Show when={control()}>
-            <span data-slot="line">{actions.held() ?? language.t("vxs.cloud.inControl")}</span>
+            <span data-slot="line">{held() ?? language.t("vxs.cloud.inControl")}</span>
           </Show>
           {/* Not read out: it changes every minute. */}
           <Show when={takeoverLine(run.session, now())}>
@@ -176,11 +175,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
             <VxsButton
               size={24}
               kind="primary"
-              title={
-                control()
-                  ? language.t("vxs.cloud.release.tip")
-                  : (actions.held() ?? language.t("vxs.cloud.takeover.tip"))
-              }
+              title={control() ? language.t("vxs.cloud.release.tip") : (held() ?? language.t("vxs.cloud.takeover.tip"))}
               onClick={() => void (control() ? actions.release(run.session) : actions.takeover(run.session))}
               onKeyDown={onePress}
               {...waiting()}

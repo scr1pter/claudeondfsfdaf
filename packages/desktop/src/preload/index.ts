@@ -126,6 +126,7 @@ const api: ElectronAPI = {
   hosted: {
     request: (input) => ipcRenderer.invoke("hosted-request", input),
     liveView: (input) => ipcRenderer.invoke("hosted-live-view", input),
+    endControl: (id) => ipcRenderer.invoke("hosted-control-end", id),
     files: (input) => ipcRenderer.invoke("hosted-files", input),
     open: (input) => ipcRenderer.invoke("hosted-open", input),
     pane: {
