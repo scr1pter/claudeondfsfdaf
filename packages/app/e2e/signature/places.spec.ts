@@ -195,17 +195,22 @@ test("in Settings a search is emptied first, and a longer text is kept wherever 
   await expect(door).toBeFocused()
 })
 
-/** The app loaded anew in a session whose chat does not come before the test says so: the way back to it is slow. */
-async function slow(page: Page) {
-  const { from } = await open(page, { review: true })
+/** A session's chat that does not come before the test says so, so the way to that session is slow. */
+async function hold(page: Page, session: string) {
   const chat = Promise.withResolvers<void>()
-  await page.route(new RegExp(`:4096/session/${new URL(from).pathname.split("/").at(-1)}/message`), async (route) => {
+  await page.route(new RegExp(`:4096/session/${session}/message`), async (route) => {
     await chat.promise
     await route.fallback()
   })
+  return () => chat.resolve()
+}
+/** The app loaded anew in such a session. */
+async function slow(page: Page) {
+  const { from } = await open(page, { review: true })
+  const arrive = await hold(page, new URL(from).pathname.split("/").at(-1)!)
   await page.goto(from)
   await expect(verb(page, "Vectorscope")).toBeVisible({ timeout: 30_000 })
-  return { from, arrive: () => chat.resolve() }
+  return { from, arrive }
 }
 
 for (const [id, name] of [
@@ -221,10 +226,24 @@ for (const [id, name] of [
     await expect(place(page, id)).toBeVisible()
     await page.keyboard.press("Escape")
     await page.waitForTimeout(700)
+    // Still on its way, or nothing was tested here.
+    await expect(place(page, id)).toHaveCount(1)
     arrive()
     await expect(place(page, id)).toHaveCount(0)
     expect(page.url()).toBe(from)
   })
+
+test("another session that was clicked opens, also when Escape is pressed before it is there", async ({ page }) => {
+  await open(page, { review: true })
+  const arrive = await hold(page, "ses_installer")
+  await page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first().click()
+  await page.keyboard.press("Escape")
+  await page.waitForTimeout(700)
+  await expect(place(page, "vectorscope")).toHaveCount(1)
+  arrive()
+  await expect(place(page, "vectorscope")).toHaveCount(0)
+  await expect(page).toHaveURL(/ses_installer$/)
+})
 
 test("Settings opened again while the way back is slow: it stays, and closes to the session after that", async ({
   page,
