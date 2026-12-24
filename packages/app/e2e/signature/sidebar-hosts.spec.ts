@@ -360,6 +360,7 @@ test("a row opens on its own server, and this computer's rows keep their marks, 
   await choose("Copy session link")
   await expect(page.locator("body")).toHaveAttribute("data-copied", /\/session\/ses_installer$/)
   expect(await page.locator("body").getAttribute("data-copied")).not.toContain(base64Encode(box.url))
+  await expect(page.getByText("Session link copied", { exact: true })).toBeVisible()
   await choose("Pin")
   await expect(page.locator('[data-vxs-part="tree-pinned"]').getByText(/installer/)).toBeVisible()
 })

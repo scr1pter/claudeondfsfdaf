@@ -59,6 +59,7 @@ export function EditRepositoryDialog(props: {
         commands: { start: start || undefined },
       })
       props.onOpenChange(false)
+      showToast({ variant: "success", title: language.t("vxs.tree.edit.saved") })
     },
     onError: (error) =>
       showToast({

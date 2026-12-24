@@ -296,6 +296,18 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(projectMore).toBeFocused()
 })
 
+test("Save in Edit repository closes it and says so", async ({ page }) => {
+  await openTree(page)
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  await repository.hover()
+  await repository.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText("Repository settings saved")
+})
+
 test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", async ({ page }) => {
   await openTree(page)
   const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
