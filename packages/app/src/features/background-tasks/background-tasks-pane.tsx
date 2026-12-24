@@ -63,22 +63,33 @@ const MAX_ROWS = 12
 /** How long a first click on Merge or Discard stays armed, as the workspace controls' confirmTwice. */
 const CONFIRM_MS = 4_000
 
+/** Two quick presses are one: the second answers only once the person could read what the button asks now. */
+const READ_MS = 400
+
 /** Destructive controls confirm inline: the first click arms the button, a second within 4 s runs it. */
 function createConfirm() {
   const [armed, setArmed] = createSignal<string>()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => clearTimeout(timer))
+  const timers: { off?: ReturnType<typeof setTimeout>; read?: ReturnType<typeof setTimeout> } = {}
+  const stop = () => {
+    clearTimeout(timers.off)
+    clearTimeout(timers.read)
+    timers.read = undefined
+  }
+  onCleanup(stop)
   return {
     armed,
     run(key: string, action: () => void) {
-      clearTimeout(timer)
       if (armed() === key) {
+        if (timers.read) return
+        stop()
         setArmed(undefined)
         action()
         return
       }
+      stop()
       setArmed(key)
-      timer = setTimeout(() => setArmed(undefined), CONFIRM_MS)
+      timers.read = setTimeout(() => (timers.read = undefined), READ_MS)
+      timers.off = setTimeout(() => setArmed(undefined), CONFIRM_MS)
     },
   }
 }

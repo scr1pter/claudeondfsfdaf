@@ -250,6 +250,25 @@ test("flag on: after a press on a caption the keys still drive the picker", asyn
   await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
 })
 
+test("flag on: a press right after the picker opened keeps the focus where it went", async ({ page }) => {
+  await open(page)
+  const picker = pickerOf(page)
+  // Open, then the press, before any timer runs: a busy browser takes the person's press first too.
+  const seen = await chipOf(page).evaluate(async (chip: HTMLElement) => {
+    chip.click()
+    const surface = document.querySelector<HTMLElement>('[data-vxs-picker="popover"]')!
+    const search = surface.querySelector("input")!
+    const first = document.activeElement === search
+    surface.focus()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    return { first, later: document.activeElement === search }
+  })
+  expect(seen).toEqual({ first: true, later: false })
+  await expect(picker).toBeFocused()
+  await page.keyboard.type("luna")
+  await expect(searchOf(picker)).toHaveValue("luna")
+})
+
 test("flag on: sections open and close by click, and stay as they were left", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)

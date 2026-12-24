@@ -101,11 +101,12 @@ export async function installDoorFixtures(page: Page, fixtures: DoorFixtures) {
   await page.addInitScript(([key, value]) => localStorage.setItem(key!, value!), [KEY, JSON.stringify(fixtures)])
   // The dev server only: the test build's modules are bundled, and already rewritten.
   await page.route(/\/signature\/registry\/load\.glob\.ts(\?.*)?$/, async (route) => {
-    const response = await route.fetch()
+    // The dev server closes a connection it did not use for five seconds. One used again in that moment breaks: ask again.
+    const response = await route.fetch({ maxRetries: 3 })
     // The dev server has already resolved the imports, and adds a time to the address of an edited module: the
     // addresses are taken from modules of the app that have them, or a second copy of the module would load.
     const address = async (module: string, name: string) => {
-      const source = await route.fetch({ url: new URL(module, route.request().url()).href })
+      const source = await route.fetch({ url: new URL(module, route.request().url()).href, maxRetries: 3 })
       const found = new RegExp(`from "([^"]*/${name}\\.[jt]sx?[^"]*)"`).exec(await source.text())?.[1]
       if (!found) throw new Error(`${module} does not import ${name}`)
       return found

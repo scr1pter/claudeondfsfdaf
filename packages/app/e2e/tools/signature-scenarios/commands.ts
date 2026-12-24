@@ -108,7 +108,8 @@ async function installHosted(page: Page, options: { refuse?: boolean }) {
     })
   }, options.refuse === true)
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
-    const response = await route.fetch()
+    // The dev server closes a connection it did not use for five seconds. One used again in that moment breaks: ask again.
+    const response = await route.fetch({ maxRetries: 3 })
     const body = (await response.text()).replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
     if (!body.includes("__hostedPlatform")) throw new Error("entry.tsx no longer declares its platform object")
     return route.fulfill({ response, body })

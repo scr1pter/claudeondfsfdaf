@@ -194,7 +194,7 @@ function Report(props: { runID: string; facts: string }) {
 function Source(props: { runID: string; source: MemoryResearchDetail["sources"][number] }) {
   const brain = useBrain()
   const t = brain.t
-  const once = createOnce(brain.settled)
+  const [asking, setAsking] = createSignal(false)
   let root: HTMLLIElement | undefined
   // After the last one, the run it belonged to.
   useHandOver(
@@ -202,25 +202,32 @@ function Source(props: { runID: string; source: MemoryResearchDetail["sources"][
     () => root?.closest("article")?.querySelector<HTMLElement>('[data-brain="link"]'),
   )
   return (
-    <li ref={(element) => (root = element)} data-row="">
+    <li ref={(element) => (root = element)} data-row="" data-asking={asking() ? "" : undefined}>
       <span>
         {[props.source.id, props.source.title || props.source.url, props.source.site, statusLabel(props.source)]
           .filter(Boolean)
           .join(" · ")}
       </span>
-      <Action
-        kind="ghost"
-        onClick={() =>
-          void once(() =>
-            brain.act(
-              (client) => client.memory.research.forgetSource({ runID: props.runID, sourceID: props.source.id }),
-              t("vxs.brain.research.source.forgot", { source: props.source.id }),
-            ),
-          )
-        }
-      >
+      <Action kind="ghost" onClick={() => setAsking(true)}>
         {t("vxs.brain.research.source.forget")}
       </Action>
+      <Show when={asking()}>
+        <Confirm
+          label={t("vxs.brain.research.source.forget.label", { source: props.source.id })}
+          confirm={t("vxs.brain.forget")}
+          onConfirm={async () => {
+            const gone = await brain.act(
+              (client) => client.memory.research.forgetSource({ runID: props.runID, sourceID: props.source.id }),
+              t("vxs.brain.research.source.forgot", { source: props.source.id }),
+            )
+            if (gone) setAsking(false)
+            return gone
+          }}
+          onCancel={() => setAsking(false)}
+        >
+          {t("vxs.brain.research.source.forget.question")}
+        </Confirm>
+      </Show>
     </li>
   )
 }
