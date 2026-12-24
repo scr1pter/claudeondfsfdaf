@@ -453,6 +453,8 @@ function CommitDialog(props: {
       // Closed while the check ran: that is a no.
       if (closed.signal.aborted || !dialogContext.isOpen()) return
       setChecking(false)
+      // The message was edited while the check ran: what was checked is not what would go out.
+      if (value !== message().trim()) return
       if (result.status !== "clean") {
         setWarned({ message: value, warning: commitWarning(result) })
         return
