@@ -766,6 +766,35 @@ describe("follow-up drainer", () => {
     drain.dispose()
   })
 
+  test("a stop while the engine is told the mode holds the queue and calls nothing failed", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const failures: unknown[] = []
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        // Stop is pressed then, and the mode is not taken because of it.
+        send: (item, id, stop) => {
+          fake.state.mode = false
+          const sending = fake.sendQueued(item, id, ServerScope.local, stop)
+          stopWaits(SESSION)
+          return sending
+        },
+        failed: (_item, error) => failures.push(error),
+      }),
+    })
+    await add(store, queue.queuedItem(draft("run the migration"), "item_1"))
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(failures).toEqual([])
+    const left = await store.read(SERVER, SESSION)
+    expect(left?.failed).toBeUndefined()
+    expect(left?.items[0]?.claim).toBeUndefined()
+    expect(left?.paused?.reason).toBe("aborted")
+    expect(fake.prompts).toEqual([])
+    drain.dispose()
+  })
+
   test("a queued message that goes by itself waits for the mode the person has just picked", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()

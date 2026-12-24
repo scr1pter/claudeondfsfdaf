@@ -317,9 +317,9 @@ export function createFollowupDrain(input: {
  * otherwise, so the next item waits for this turn to end. Send now and Retry while the session works steer the running
  * turn instead: that send marks nothing busy, and when it fails it never shows the running session idle (5.I.1).
  * `settle` sees to it that the conversation has a mode in the engine: an item an older version queued can wait in one
- * that has none. Where the engine does not take it, the item fails and stays for Retry. `allowed` is the last question
- * before the words leave: what zero data retention says by then. A no leaves the item where it is. `changing`: a mode
- * the person picked meanwhile, which the item waits for.
+ * that has none. Where the engine does not take it, the item fails and stays for Retry; a stop meanwhile is no failure.
+ * `allowed` is the last question before the words leave: what zero data retention says by then. A no leaves the item
+ * where it is. `changing`: a mode the person picked meanwhile, which the item waits for.
  */
 export async function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
@@ -335,7 +335,10 @@ export async function sendQueued(input: {
   t: (key: string) => string
   stop?: AbortSignal
 }) {
-  if (!(await input.settle())) throw new Error(input.t("toast.permissions.mode.failed.title"))
+  if (!(await input.settle())) {
+    if (input.stop?.aborted) return false
+    throw new Error(input.t("toast.permissions.mode.failed.title"))
+  }
   if (!(await mayLeave(input.allowed, input.changing))) return false
   const steering = input.serverSync.session.data.session_working(input.item.sessionID)
   return sendFollowupDraft({
