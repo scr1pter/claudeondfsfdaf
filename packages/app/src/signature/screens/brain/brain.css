@@ -386,7 +386,9 @@ html[data-shell="signature"] [data-vxs-brain] [data-brain="more"] {
   opacity: 0;
 }
 
-html[data-shell="signature"] [data-vxs-brain] [data-brain="more"]:is([data-always], [aria-expanded="true"], :focus-visible),
+html[data-shell="signature"]
+  [data-vxs-brain]
+  [data-brain="more"]:is([data-always], [aria-expanded="true"], :focus-visible),
 html[data-shell="signature"] [data-brain="item"]:is(:hover, :focus-within) [data-brain="more"] {
   opacity: 1;
 }
@@ -1115,7 +1117,10 @@ html[data-shell="signature"] [data-brain="document"] {
   padding-top: 12px;
 }
 
-html[data-shell="signature"] [data-vxs-brain] [data-brain="document"] > [data-back][data-component="vxs-button"][data-kind="ghost"] {
+html[data-shell="signature"]
+  [data-vxs-brain]
+  [data-brain="document"]
+  > [data-back][data-component="vxs-button"][data-kind="ghost"] {
   display: flex;
   gap: 4px;
   margin-left: -6px;

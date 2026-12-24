@@ -27,7 +27,8 @@ async function open(page: Page, input: Input = {}) {
 }
 
 const brain = (page: Page) => page.locator("[data-vxs-brain]")
-const says = (page: Page, text: string | RegExp) => expect(brain(page).locator('[data-brain="status"]')).toContainText(text)
+const says = (page: Page, text: string | RegExp) =>
+  expect(brain(page).locator('[data-brain="status"]')).toContainText(text)
 const entry = (page: Page, text: string) => brain(page).getByRole("article", { name: text })
 
 /** The bodies of what the page sends to one engine route, as it sends them. */
@@ -104,7 +105,7 @@ test("memory: an entry that waits says where it came from, and can be forgotten"
   await row.hover()
   await row.getByRole("button", { name: "More actions for this entry" }).click()
   await page.getByRole("menuitem", { name: "Where it came from" }).click()
-  await expect(row.getByRole("group", { name: "Where it came from" })).toContainText("not used yet")
+  await expect(row.getByRole("group", { name: "Where it came from" })).toContainText("Not used yet")
   await row.getByRole("button", { name: "Close" }).click()
   await row.getByRole("button", { name: "More actions for this entry" }).click()
   await page.getByRole("menuitem", { name: "Forget…" }).click()
@@ -177,11 +178,17 @@ test("memory: a file you import waits for your review, and a backup of it can be
   await open(page)
   await brain(page)
     .getByLabel("Import memory from a file")
-    .setInputFiles({ name: "memory.md", mimeType: "text/markdown", buffer: Buffer.from("- Imported from a sample file") })
+    .setInputFiles({
+      name: "memory.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("- Imported from a sample file"),
+    })
   const imported = entry(page, "Imported from a sample file")
   await expect(brain(page).locator('[data-filter="review"]')).toHaveAttribute("aria-pressed", "true")
   await expect(imported.getByRole("button", { name: "Approve" })).toBeVisible()
-  await brain(page).getByRole("button", { name: /^Approve all/ }).click()
+  await brain(page)
+    .getByRole("button", { name: /^Approve all/ })
+    .click()
   await expect(brain(page).getByText("Vector uses them now.")).toBeVisible()
   await expect(imported).toHaveCount(0)
   await brain(page).locator('[data-filter="active"]').click()
@@ -287,7 +294,10 @@ test("documents: another kind that cannot be read says so", async ({ page }) => 
     (url) => url.pathname === "/memory/records" && url.searchParams.get("kind") === "decision",
     (route) => route.fulfill({ status: 500, json: {} }),
   )
-  await brain(page).getByRole("group", { name: "Kind" }).getByRole("button", { name: /^Decision/ }).click()
+  await brain(page)
+    .getByRole("group", { name: "Kind of record" })
+    .getByRole("button", { name: /^Decision/ })
+    .click()
   await expect(brain(page).getByRole("alert").filter({ hasText: "could not read this" })).toBeVisible()
   await expect(brain(page).getByText(/Vector found no/)).toHaveCount(0)
 })
@@ -299,7 +309,10 @@ test("documents: forgetting one asks first", async ({ page }) => {
   await brain(page).getByRole("button", { name: "Forget this document…" }).click()
   await expect(brain(page).getByRole("button", { name: "Cancel" })).toBeFocused()
   expect(removed).toEqual([])
-  await brain(page).getByRole("button", { name: "Forget", exact: true }).click()
+  await brain(page)
+    .getByRole("group", { name: "Forget this document…" })
+    .getByRole("button", { name: "Forget", exact: true })
+    .click()
   await expect(brain(page).locator('[data-document="d8r5t1w6z"]')).toBeVisible()
   await expect(brain(page).locator('[data-document="d4k2q7m3x"]')).toHaveCount(0)
   expect(removed.map((item) => item.method)).toEqual(["DELETE"])
@@ -345,7 +358,10 @@ test("the first look at a repository is previewed, and only Send asks the model"
 test("backup: restoring asks first, over a fake vault", async ({ page }) => {
   await open(page, { tab: "Backup" })
   const restored = () => page.evaluate(() => window.__vectorRestored ?? [])
-  await brain(page).getByRole("button", { name: /^Restore/ }).first().click()
+  await brain(page)
+    .getByRole("button", { name: /^Restore/ })
+    .first()
+    .click()
   const confirm = brain(page).getByRole("button", { name: "Restore this version" })
   await expect(confirm).toBeVisible()
   expect(await restored()).toEqual([])
@@ -357,7 +373,10 @@ test("backup: restoring asks first, over a fake vault", async ({ page }) => {
 test("backup: a new computer gets its memory back with the recovery code", async ({ page }) => {
   await open(page, { tab: "Backup", vault: "other" })
   await brain(page).getByRole("button", { name: "Show versions" }).click()
-  await brain(page).getByRole("button", { name: /^Restore/ }).first().click()
+  await brain(page)
+    .getByRole("button", { name: /^Restore/ })
+    .first()
+    .click()
   const code = brain(page).getByRole("textbox", { name: "Recovery code" })
   const confirm = brain(page).getByRole("button", { name: "Restore this version" })
   await expect(confirm).toBeDisabled()

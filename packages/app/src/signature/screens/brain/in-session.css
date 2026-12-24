@@ -24,9 +24,11 @@ html[data-shell="signature"]
   [data-slot="knowledge-footer-trigger"] {
   display: inline-flex;
   align-items: center;
-  height: 24px;
+  max-width: 100%;
+  min-height: 24px;
+  box-sizing: border-box;
   margin-left: -6px;
-  padding: 0 6px;
+  padding: 4px 6px;
   border-radius: 6px;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
@@ -54,10 +56,22 @@ html[data-shell="signature"] [data-brain-session="documents"] button:focus-visib
 html[data-shell="signature"]
   [data-vxs-transcript]
   [data-component="knowledge-footer"]
-  [data-slot="knowledge-footer-chevron"] {
+  [data-slot="knowledge-footer-trigger"]
+  > svg {
+  flex: none;
   width: 12px;
   height: 12px;
   color: var(--vxs-text-3);
+  transform: rotate(-90deg);
+  transition: transform 120ms var(--vxs-ease);
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="knowledge-footer"][data-open]
+  [data-slot="knowledge-footer-trigger"]
+  > svg {
+  transform: none;
 }
 
 html[data-shell="signature"]
@@ -72,9 +86,9 @@ html[data-shell="signature"]
   [data-vxs-transcript]
   [data-component="knowledge-footer"]
   [data-slot="knowledge-footer-summary"] {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 html[data-shell="signature"]
@@ -296,6 +310,9 @@ html[data-shell="signature"] [data-vxs-composer="permission"][data-brain-session
   margin: 6px 0 0;
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
+  max-height: min(352px, 40dvh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 html[data-shell="signature"] [data-vxs-composer="permission"][data-brain-session="ask"] [data-slot="files"] code {
@@ -322,7 +339,7 @@ html[data-shell="signature"] [data-brain-session="documents"] [data-slot="docume
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  height: 28px;
+  min-height: 28px;
   box-sizing: border-box;
   padding: 0 4px 0 8px;
   border: 1px solid var(--vxs-hairline);
@@ -398,6 +415,10 @@ html[data-shell="signature"] [data-brain-session="documents"] [data-slot="cross"
   cursor: default;
 }
 
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-brain-session="documents"] [data-slot="cross"] {
+  width: 42px;
+}
+
 html[data-shell="signature"] [data-brain-session="documents"] [data-slot="cross"]:hover {
   background: var(--vxs-row-hover);
 }
@@ -407,6 +428,7 @@ html[data-shell="signature"] [data-brain-session="documents"] [data-slot="sugges
   flex: 0 0 100%;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
 }
 
 html[data-shell="signature"] [data-brain-session="documents"] [data-slot="suggest"] {
@@ -436,6 +458,11 @@ html[data-shell="signature"]:has([data-brain-session="consent"]) [data-component
 
 html[data-shell="signature"] [data-brain-session="consent"] {
   width: 440px;
+}
+
+html[data-shell="signature"] [data-brain-session="consent"],
+html[data-shell="signature"] [data-brain-session="consent"] * {
+  text-rendering: auto;
   letter-spacing: 0;
 }
 

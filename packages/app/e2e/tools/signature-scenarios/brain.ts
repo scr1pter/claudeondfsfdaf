@@ -651,7 +651,16 @@ async function desktop(page: Page, options: Options) {
         },
       })
     },
-    { plan, status: vaultStatus(options), empty: options.vault === "none", other: options.vault === "other" },
+    {
+      // A first backup needs a plan that has Brain Vault.
+      plan:
+        options.vault === "other"
+          ? { ...plan, listed: ["brain", "vault"], entitlements: { vault: { gb: 25, versionDays: 30 } } }
+          : plan,
+      status: vaultStatus(options),
+      empty: options.vault === "none",
+      other: options.vault === "other",
+    },
   )
 }
 

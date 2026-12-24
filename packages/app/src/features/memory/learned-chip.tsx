@@ -130,7 +130,10 @@ export function createLearned(message: Accessor<AssistantMessage>) {
       item.role === "assistant" && item.parentID === message().parentID ? [item.id] : [],
     ),
   )
-  const ids = createMemo(() => learnedFrom(message().sessionID, [message().parentID, ...replies()]))
+  // The same ids are no news: every new message asks again, and an entry read anew is drawn anew under the pointer.
+  const ids = createMemo(() => learnedFrom(message().sessionID, [message().parentID, ...replies()]), [], {
+    equals: (before, after) => before.length === after.length && before.every((id, index) => id === after[index]),
+  })
   const typed = createMemo(() => new Set(learnedFrom(message().sessionID, [message().parentID])))
 
   const [entries] = createResource(
@@ -161,7 +164,11 @@ export function createLearned(message: Accessor<AssistantMessage>) {
     ),
   )
 
+  // One answer at a time for each entry: a second Reject would be refused, the entry being gone, and read as a failure.
+  const busy = new Set<string>()
   const act = async (entry: MemoryEntry, action: LearnedAction) => {
+    if (busy.has(entry.id)) return
+    busy.add(entry.id)
     const client = sdk().client
     // A learned skill changes only through its own routes.
     const change: Promise<unknown> = entry.skill
@@ -171,6 +178,7 @@ export function createLearned(message: Accessor<AssistantMessage>) {
       (): Done => (action === "undo" ? "undone" : action === "approve" ? "approved" : "rejected"),
       (): Done => `failed-${action}`,
     )
+    busy.delete(entry.id)
     setDone((current) => ({ ...current, [entry.id]: result }))
   }
 

@@ -4,7 +4,7 @@
 // (features/memory, prompt-input/remember.ts, the permission dock's own answers); these only draw. Looks:
 // in-session.css.
 
-import { createEffect, createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import type { AssistantMessage, MemoryEntry } from "@vectordevai/sdk/v2/client"
 import { KnowledgeFooter } from "@vectordevai/session-ui/knowledge-footer"
@@ -17,6 +17,7 @@ import { ERASE_SESSION, entryText } from "@/components/settings-v2/memory-model"
 import type { ImageAttachmentPart } from "@/context/prompt"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
+import { showToast } from "@/utils/toast"
 import { awaits, createLearned, outcome, type LearnedAction } from "@/features/memory/learned-chip"
 import { focusFree, SignatureAsk } from "../../composer/docks-session"
 import { size } from "../../composer/box-rows"
@@ -81,7 +82,24 @@ function LearnedChip(props: { message: AssistantMessage }) {
       if (open() && (!active || active === document.body)) surface?.focus({ preventScroll: true })
     })
   }
-  const act = (entry: MemoryEntry, action: LearnedAction) => learned.act(entry, action).then(keep)
+  // Closed before the answer came, the popover cannot say that it failed.
+  const act = (entry: MemoryEntry, action: LearnedAction) =>
+    learned.act(entry, action).then(() => {
+      keep()
+      const done = learned.done()[entry.id]
+      if (open() || (done !== "failed-approve" && done !== "failed-reject" && done !== "failed-undo")) return
+      showToast({ title: language.t(FAILED[done]), variant: "error" })
+    })
+  const erase = () =>
+    learned.erase().then(() => {
+      keep()
+      if (!open()) showToast({ title: learned.notice() })
+    })
+  // With everything erased the chip leaves with its popover, and takes the place the focus would go back to.
+  const change = (next: boolean) => {
+    if (next || learned.items().length > 0) return setOpen(next)
+    handFocus(() => setOpen(false), EDITOR)
+  }
   const ask = (state: "confirm" | undefined) => {
     learned.setErasing(state)
     keep()
@@ -89,13 +107,13 @@ function LearnedChip(props: { message: AssistantMessage }) {
 
   return (
     <Show when={learned.items().length > 0 || (open() && learned.notice())}>
-      <VxsPopover open={open()} onOpenChange={setOpen} placement="top-start">
+      <VxsPopover open={open()} onOpenChange={change} placement="top-start">
         <VxsPopoverTrigger
           type="button"
           data-brain-session="chip"
           title={learned.items().length === 1 ? label() : language.t("vxs.brainSession.learned.title")}
         >
-          <VxsIcon name="brain" size={12} />
+          <VxsIcon name="brain" size={12} stroke={1.5} />
           <span data-slot="label">{label()}</span>
           <Show when={waiting()}>
             {(left) => (
@@ -118,17 +136,22 @@ function LearnedChip(props: { message: AssistantMessage }) {
         >
           <Show when={!learned.erasing() && learned.items().length > 0}>
             <ul>
-              <For each={learned.items()}>
-                {(entry) => (
-                  <li>
-                    <Learned
-                      entry={entry}
-                      typed={learned.typed().has(entry.id)}
-                      done={learned.done()[entry.id]}
-                      act={act}
-                      onLeave={() => setOpen(false)}
-                    />
-                  </li>
+              {/* By id: an entry read again is a new object, and its row must keep the focus. */}
+              <For each={learned.items().map((entry) => entry.id)}>
+                {(id) => (
+                  <Show when={learned.items().find((entry) => entry.id === id)}>
+                    {(entry) => (
+                      <li>
+                        <Learned
+                          entry={entry()}
+                          typed={learned.typed().has(id)}
+                          done={learned.done()[id]}
+                          act={act}
+                          onLeave={() => setOpen(false)}
+                        />
+                      </li>
+                    )}
+                  </Show>
                 )}
               </For>
             </ul>
@@ -149,12 +172,7 @@ function LearnedChip(props: { message: AssistantMessage }) {
             >
               <p>{typographic(ERASE_SESSION.confirm)}</p>
               <div data-slot="actions">
-                <VxsButton
-                  kind="danger"
-                  size={24}
-                  disabled={learned.erasing() === "busy"}
-                  onClick={() => void learned.erase().then(keep)}
-                >
+                <VxsButton kind="danger" size={24} disabled={learned.erasing() === "busy"} onClick={() => void erase()}>
                   {language.t("vxs.brainSession.learned.erase")}
                 </VxsButton>
                 <VxsButton
@@ -173,6 +191,12 @@ function LearnedChip(props: { message: AssistantMessage }) {
     </Show>
   )
 }
+
+const FAILED = {
+  "failed-approve": "vxs.brainSession.learned.failed.approve",
+  "failed-reject": "vxs.brainSession.learned.failed.reject",
+  "failed-undo": "vxs.brainSession.learned.failed.undo",
+} as const
 
 /** One learned thing: what it is, where it came from, and what can be done to it. */
 function Learned(props: {
@@ -220,11 +244,7 @@ function Learned(props: {
             </div>
             <Show when={props.done === "failed-approve" || props.done === "failed-reject"}>
               <p role="alert" data-slot="failed">
-                {language.t(
-                  props.done === "failed-approve"
-                    ? "vxs.brainSession.learned.failed.approve"
-                    : "vxs.brainSession.learned.failed.reject",
-                )}
+                {language.t(FAILED[props.done === "failed-approve" ? "failed-approve" : "failed-reject"])}
               </p>
             </Show>
           </Show>
@@ -233,12 +253,13 @@ function Learned(props: {
     >
       {(skill) => (
         <>
-          <p data-slot="text" title={skill().description}>
+          <p data-slot="text">
             {language.t(
               awaits(props.entry) ? "vxs.brainSession.learned.skill.draft" : "vxs.brainSession.learned.skill.active",
             )}{" "}
             <code>{skill().name}</code>
           </p>
+          <p>{typographic(skill().description)}</p>
           <p>{language.t("vxs.brainSession.learned.skill.about")}</p>
           <Show when={said()}>{(text) => <Said text={text()} />}</Show>
           <div data-slot="actions">
@@ -359,7 +380,7 @@ export function SignatureDocuments(props: {
         </For>
         <Show when={props.paste}>
           {(paste) => (
-            <span data-slot="document">
+            <span data-slot="document" title={paste().name}>
               <svg {...STROKE} width="14" height="14" stroke-width="1.75">
                 <path d="M5 6.5h14M5 10.5h14M5 14.5h14M5 18.5h8" />
               </svg>
@@ -424,6 +445,9 @@ function DocumentChip(props: {
       })
     return props.attachment.bytes === undefined ? undefined : size(props.attachment.bytes)
   }
+  // Two documents have the same switches: each says which one it is for.
+  const named = (action: string) =>
+    language.t("vxs.brainSession.document.for", { action, name: props.attachment.filename })
   const pill = (): JSX.Element => (
     <>
       <Show when={mode()} fallback={<Plus />}>
@@ -461,6 +485,7 @@ function DocumentChip(props: {
               data-on={mode() ? "" : undefined}
               data-action="prompt-remember"
               aria-pressed={!!mode()}
+              aria-label={named(chipLabel(mode()))}
               title={typographic(chipHint(mode()))}
               onClick={() => props.onMode(mode() ? undefined : "keep")}
             >
@@ -482,6 +507,7 @@ function DocumentChip(props: {
             <VxsButton
               size={24}
               data-action="prompt-remember-instead"
+              aria-label={named(language.t("vxs.brainSession.document.instead"))}
               onClick={() => handFocus(() => props.onMode("instead"), EDITOR)}
             >
               {language.t("vxs.brainSession.document.instead")}
@@ -490,6 +516,7 @@ function DocumentChip(props: {
               kind="ghost"
               size={24}
               data-action="prompt-remember-send"
+              aria-label={named(language.t("vxs.brainSession.document.send"))}
               onClick={() => handFocus(() => props.onMode("send"), EDITOR)}
             >
               {language.t("vxs.brainSession.document.send")}

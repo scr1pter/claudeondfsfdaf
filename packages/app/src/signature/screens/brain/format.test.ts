@@ -15,6 +15,15 @@ describe("the Memory page's own words", () => {
     expect(typographic("no marks here")).toBe("no marks here")
   })
 
+  test("a pair of straight double quotes becomes a typographic pair, and a lone one stays", () => {
+    expect(typographic('Learned from what you typed: "Keep it short, that\'s all."')).toBe(
+      "Learned from what you typed: “Keep it short, that’s all.”",
+    )
+    expect(typographic('"one" and "two words"')).toBe("“one” and “two words”")
+    expect(typographic('"the runs\' cost", "\'quoted\'"')).toBe("“the runs’ cost”, “‘quoted’”")
+    expect(typographic('a 13" screen')).toBe('a 13" screen')
+  })
+
   test("backticks mark commands, and a lone backtick stays text", () => {
     expect(codeParts("Run `bun test` first")).toEqual([
       { text: "Run ", code: false },
@@ -75,6 +84,12 @@ describe("the tabs", () => {
     expect(new Set(BRAIN_SECTIONS.map((item) => item.tab))).toEqual(new Set(BRAIN_TABS.map((item) => item.value)))
     expect(sectionTab("vxs.brain.section.research")).toBe("documents")
     expect(sectionTab("vxs.settings.page.general")).toBeUndefined()
+    expect(sectionTab(undefined)).toBeUndefined()
+  })
+
+  test("the address can name a tab, as a session's chips do", () => {
+    expect(sectionTab("skills")).toBe("skills")
+    expect(sectionTab("workflow")).toBe("insights")
   })
 
   test("the old names of the page's tabs still open the right one", () => {

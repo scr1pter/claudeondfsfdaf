@@ -27,6 +27,14 @@ const MODE_NOTE = {
   off: "vxs.brain.insights.mode.off",
 } as const
 
+// What a size runs with when nothing is learned (the old page's sizeDefault, in the words of the table below). The
+// engine names no model for it: it is whichever one the session uses.
+const SIZE_DEFAULT = {
+  light: "vxs.brain.insights.size.light",
+  standard: "vxs.brain.insights.size.standard",
+  thorough: "vxs.brain.insights.size.thorough",
+} as const
+
 export default function InsightsTab() {
   const brain = useBrain()
   const t = brain.t
@@ -186,7 +194,7 @@ export default function InsightsTab() {
                     </div>
                     <p data-part="label">{t("vxs.brain.insights.default")}</p>
                     <p data-part="value">
-                      <Show when={advice()} fallback={typographic(words().current)}>
+                      <Show when={advice()} fallback={t(SIZE_DEFAULT[tier.tier])}>
                         {(found) => arm(found().basis.instead)}
                       </Show>
                     </p>

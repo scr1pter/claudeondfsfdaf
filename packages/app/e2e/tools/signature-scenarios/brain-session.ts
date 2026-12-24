@@ -25,6 +25,12 @@ type Options = NonNullable<Parameters<typeof docks>[0]> & {
   workflow?: false
   /** The files Vector asks to change. */
   files?: string[]
+  /** Someone else's session, opened from an invitation. */
+  guest?: boolean
+  /** The engine takes a while to answer a change. */
+  slow?: boolean
+  /** The turn was stopped before it said anything. */
+  stopped?: boolean
   /** The engine refuses every change to memory. */
   refuse?: boolean
   /** The Codium account and the engine's helpers setting: the question opens by itself. */
@@ -130,12 +136,12 @@ export default function scenario(options: Options = {}): Scenario & { requests: 
   const inner = docks({
     header: true,
     ...(options.files
-      ? { ask: { permission: "prompt_source", patterns: options.files, always: [], metadata: {} } }
+      ? { ask: { permission: "prompt_source", patterns: options.files, always: ["*"], metadata: {} } }
       : {}),
     ...options,
   })
   const requests: Request[] = []
-  const memory = entries()
+  let memory = entries()
   const settings: Record<string, unknown> = {
     enabled: true,
     learning: "suggest",
@@ -159,6 +165,8 @@ export default function scenario(options: Options = {}): Scenario & { requests: 
       route.fulfill({ status, headers, contentType: "application/json", body: JSON.stringify(body) })
     const path = url.pathname
     const body = request.postData() ? (request.postDataJSON() as Record<string, unknown>) : undefined
+    // Memory is the owner's: a guest may not read it.
+    if (options.guest) return send({ name: "ForbiddenError", data: { message: "No." } }, 403)
     if (request.method() !== "GET") {
       requests.push({ method: request.method(), path, ...(body ? { body } : {}) })
       if (options.refuse) return send({ name: "UnknownError", data: { message: "No." } }, 500)
@@ -168,10 +176,24 @@ export default function scenario(options: Options = {}): Scenario & { requests: 
       return send(settings)
     }
     if (path === "/memory/documents/text") return send({ document: { id: "d1", name: body?.name }, status: "queued" })
-    if (path.startsWith("/memory/sessions/")) return send(2)
+    if (path.startsWith("/memory/sessions/")) {
+      const taught = new Set(learned.flatMap((item) => item.entryIDs))
+      const kept = memory.filter((item) => !taught.has(item.id))
+      const erased = memory.length - kept.length
+      memory = kept
+      return send(erased)
+    }
     const found = memory.find((item) => path === `/memory/${item.id}` || path === `/memory/skills/${item.id}`)
+    if (found && request.method() === "PATCH") {
+      // As the engine does: a rejected entry is gone, and a second answer finds nothing.
+      if (body?.action === "reject") memory = memory.filter((item) => item !== found)
+      const status = body?.action === "undo" ? "archived" : "active"
+      if (body?.action !== "reject") memory = memory.map((item) => (item === found ? { ...item, status } : item))
+      if (options.slow) await new Promise((done) => setTimeout(done, 600))
+    }
     if (found) return send({ entry: found, evidence: [] })
-    return route.fallback()
+    // The Memory page has its own engine (brain.ts); here it only has to open.
+    return send({ name: "NotFoundError", data: { message: "Not found" } }, 404)
   }
 
   // The address the app moves a session's old address to. That move draws the page a second time, which would close
@@ -186,7 +208,7 @@ export default function scenario(options: Options = {}): Scenario & { requests: 
       ...(options.draft
         ? {
             // utils/persist.ts: the open session's draft.
-            [`vector.workspace.${base64Encode(directory).slice(0, 12)}.${checksum(directory)}.dat:session:${WARN_ID}:prompt`]:
+            [`vector.workspace.${base64Encode(directory).slice(0, 12)}.${checksum(base64Encode(directory))}.dat:session:${WARN_ID}:prompt`]:
               JSON.stringify({
                 prompt: [
                   { type: "text", content: "", start: 0, end: 0 },
@@ -270,23 +292,25 @@ export default function scenario(options: Options = {}): Scenario & { requests: 
                     },
                   }),
             },
-            parts: [
-              // As high as the card of edited files on the board, which is the transcript's own (U13).
-              ...BEFORE.map((text, index) => ({
-                id: `prt_a_${index}`,
-                sessionID: WARN_ID,
-                messageID: REPLY,
-                type: "text",
-                text,
-              })),
-              {
-                id: "prt_reply",
-                sessionID: WARN_ID,
-                messageID: REPLY,
-                type: "text",
-                text: "Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.",
-              },
-            ],
+            parts: options.stopped
+              ? []
+              : [
+                  // As high as the card of edited files on the board, which is the transcript's own (U13).
+                  ...BEFORE.map((text, index) => ({
+                    id: `prt_a_${index}`,
+                    sessionID: WARN_ID,
+                    messageID: REPLY,
+                    type: "text",
+                    text,
+                  })),
+                  {
+                    id: "prt_reply",
+                    sessionID: WARN_ID,
+                    messageID: REPLY,
+                    type: "text",
+                    text: "Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.",
+                  },
+                ],
           }
         })
         return { ...page, items }
@@ -327,13 +351,22 @@ async function bringIn(page: Page) {
 async function account(page: Page, held: boolean) {
   await page.addInitScript(
     ({ status, held }) => {
-      const release = Promise.withResolvers<void>()
-      if (!held) release.resolve()
-      window.addEventListener("keydown", (event) => event.key === "F10" && release.resolve())
+      const signedIn = { authenticated: true, pending: false, name: "You", email: "you@example.com" }
+      const state = { held }
+      const listeners = new Set<(status: unknown) => void>()
+      window.addEventListener("keydown", (event) => {
+        if (event.key !== "F10") return
+        state.held = false
+        listeners.forEach((listener) => listener(signedIn))
+      })
       const bridge = {
-        status: async () => ({ authenticated: true, pending: false, name: "You", email: "you@example.com" }),
-        codium: () => release.promise.then(() => status),
-        onChange: () => () => undefined,
+        status: async () => signedIn,
+        // The service is not on offer yet, so nothing is asked.
+        codium: async () => (state.held ? { ...status, listed: [] } : status),
+        onChange: (listener: (status: unknown) => void) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
       }
       Object.defineProperty(Object.prototype, "vectorAccount", {
         configurable: true,
@@ -346,14 +379,17 @@ async function account(page: Page, held: boolean) {
       })
     },
     {
-      signedIn: true,
-      enabled: true,
-      access: true,
-      purchased: { bought: false },
-      empty: false,
-      low: false,
-      plan,
-      listed: ["brain"],
+      held,
+      status: {
+        signedIn: true,
+        enabled: true,
+        access: true,
+        purchased: { bought: false },
+        empty: false,
+        low: false,
+        plan,
+        listed: ["brain"],
+      },
     },
   )
 }

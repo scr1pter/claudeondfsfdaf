@@ -53,9 +53,9 @@ export const BRAIN_SECTIONS: readonly { section: VxsKey; tab: BrainTab; keywords
   { section: "vxs.brain.section.code", tab: "backup", keywords: ["recovery code", "delete the vault"] },
 ]
 
-/** The tab a section of the address is on. */
+/** The tab a section of the address is on: a section's copy key, or a tab's name, as a session's chips ask for it. */
 export function sectionTab(section: string | undefined) {
-  return BRAIN_SECTIONS.find((item) => item.section === section)?.tab
+  return BRAIN_SECTIONS.find((item) => item.section === section)?.tab ?? requestedTab(section)
 }
 
 /** The tab today's names for the page's sections open. */

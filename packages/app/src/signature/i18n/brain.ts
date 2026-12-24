@@ -2,7 +2,7 @@
 // are used from there and are not repeated here.
 export const brain = {
   "vxs.brain.subtitle":
-    "What Vector remembers, the skills it learned and the defaults it tuned. What needs your review is marked.",
+    "What Vector remembers, the skills it learned and the defaults it tuned. Anything Vector is not sure of waits for your review.",
   "vxs.brain.tabs": "Memory sections",
   "vxs.brain.tab.memory": "Memory",
   "vxs.brain.tab.skills": "Skills",
@@ -122,6 +122,9 @@ export const brain = {
   "vxs.brain.insights.applied": "Applied",
   "vxs.brain.insights.trying": "Trying",
   "vxs.brain.insights.would": "Would use",
+  "vxs.brain.insights.size.light": "Default effort · solo",
+  "vxs.brain.insights.size.standard": "Default effort · subagents when the agent decides",
+  "vxs.brain.insights.size.thorough": "High effort · subagents",
   "vxs.brain.insights.default": "Your default",
   "vxs.brain.insights.learned": "Learned",
   "vxs.brain.insights.setting": "{{effort}} · {{split}} · {{model}}",
@@ -226,7 +229,7 @@ export const brain = {
 
   "vxs.brain.memory.learn": "Let Vector learn as it works",
   "vxs.brain.memory.learn.on":
-    "Vector learns as it works and uses it from the next request. Outside content waits for your review.",
+    "Vector will learn as it works. New entries wait for your review if Vector is not sure of them.",
   "vxs.brain.memory.learn.off": "Vector will not add to its memory.",
   "vxs.brain.memory.learn.done": "Vector will learn as it works.",
   "vxs.brain.memory.untrusted":

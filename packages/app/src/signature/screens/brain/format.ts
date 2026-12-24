@@ -11,9 +11,10 @@ export function days(at: number, now = Date.now()) {
 /** Typographic apostrophes and quotes, for sentences written before the boards used them. */
 export function typographic(text: string) {
   return text
+    .replace(/"(?=\S)([^"]*[^"\s])"/g, "“$1”")
     .replace(/(\w)'(\w)/g, "$1’$2")
-    .replace(/(^|[\s(])'(?=\w)/g, "$1‘")
-    .replace(/(\w)'(?=\s|$|[.,;:!?)])/g, "$1’")
+    .replace(/(^|[\s(“])'(?=\w)/g, "$1‘")
+    .replace(/(\w)'(?=\s|$|[.,;:!?)”])/g, "$1’")
 }
 
 /** Text split at its backticks, so commands draw in the code font. An unpaired backtick stays text. */

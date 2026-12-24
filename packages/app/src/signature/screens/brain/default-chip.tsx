@@ -28,7 +28,7 @@ export function DefaultChip(props: { message: AssistantMessage }) {
             data-brain-session="chip"
             title={language.t("vxs.brainSession.default.title")}
           >
-            <VxsIcon name="sliders" size={12} />
+            <VxsIcon name="sliders" size={12} stroke={1.5} />
             <span data-slot="label">{chipLabel(workflow())}</span>
             <span data-slot="why">{language.t("vxs.brainSession.default.why")}</span>
           </VxsPopoverTrigger>

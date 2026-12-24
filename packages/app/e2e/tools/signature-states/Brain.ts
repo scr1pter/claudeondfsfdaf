@@ -90,6 +90,14 @@ export const controls = [
   {
     problem: "extra",
     role: "button",
+    name: "More actions for this entry",
+    state: "tab=memory",
+    reason:
+      "an entry that waits can be forgotten and says where it came from, as on today's page; shown on hover and focus",
+  },
+  {
+    problem: "extra",
+    role: "button",
     name: "docs/vector/release/README.md",
     state: "tab=documents",
     reason: "the board draws this name as plain text; the app can open every document it read",
