@@ -695,6 +695,21 @@ test("a sealed component's own drawing is left out of a picture, and what the pa
   expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
 })
 
+test("a picture has nothing typed at the end of a page of many thousand elements", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<div hidden>${"<i></i>".repeat(50_000)}</div><section id="box"><input id="name" value="MMMM"><b id="seen">Seen</b></section>`,
+    { head: "input{color:#00f;font:900 40px sans-serif}" },
+  )
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const clip = (await picker.run<Clip>(coverFields))!
+  const shot = await page.screenshot({ clip, caret: "initial" })
+  await picker.run(stopPicker)
+  expect((await painted(page, shot, [0, 0, 255])).count).toBe(0)
+  expect((await painted(page, shot, [0, 0, 0])).count).toBeGreaterThan(0)
+})
+
 test("no picture is taken of a page that has not drawn its fields empty", async ({ page }) => {
   const picker = await open(page, `<section id="box"><input value="typed"><b id="seen">Seen</b></section>`)
   await picker.at(...(await centre(page, "#seen")))
