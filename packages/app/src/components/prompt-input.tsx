@@ -2635,7 +2635,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       event.preventDefault()
       const id = props.controls.session.id
       const sessions = serverSync().session
-      const own = {
+      const own: NonNullable<ReturnType<typeof early>> = {
         words: prompt.current(),
         beside: beside(),
         shell: chips.shell(),
