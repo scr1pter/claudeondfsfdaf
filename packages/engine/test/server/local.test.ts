@@ -823,6 +823,29 @@ describe("the Local API", () => {
     }
   })
 
+  test("Check models sends the role's tools for a model the server has and the config does not list yet", async () => {
+    const fake = await LocalServers.serve("ollama", { routes: { "POST /v1/chat/completions": LocalServers.chat() } })
+    try {
+      const pin = (await json<Read>(await send("POST", "/local/probe", { url: fake.origin }))).server!.pin
+      await providers({
+        "ollama-test": {
+          npm: "@ai-sdk/openai-compatible",
+          name: "Ollama (test)",
+          options: { baseURL: `${fake.origin}/v1` },
+          models: { "qwen3-coder:30b": MODELS["qwen3-coder:30b"] },
+        },
+      })
+      await turnOn({ endpoints: { add: [fake.origin] }, pins: { [fake.origin]: pin } })
+      const checked = await json<Report>(
+        await send("POST", "/local/check", { model: "ollama-test/llama3.3:70b", confirmed: true }),
+      )
+      expect(checked.model).toMatchObject({ result: "works" })
+      expect(fake.hits().filter((hit) => hit.path === "/v1/chat/completions").length).toBeGreaterThan(0)
+    } finally {
+      await fake.close()
+    }
+  })
+
   test("Check models records the result in the default vector.jsonc for a server that does not report its version", async () => {
     // LM Studio's API does not report its version, so the recorded check has none: the first check of a model writes
     // an entry the config file does not have yet.

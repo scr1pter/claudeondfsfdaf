@@ -147,6 +147,11 @@ export interface Interface {
   /** The instruction texts for a prompt: systemPaths() without what a job's checkout holds, and remote instructions. */
   readonly system: (options?: { readonly cached?: boolean }) => Effect.Effect<string[], FSUtil.Error>
   /**
+   * The configured instruction URLs no prompt in this process has been sent the text of, leaving out the ones Vector
+   * Local would skip once on: what `system({ cached: true })` is short of.
+   */
+  readonly unread: () => Effect.Effect<string[]>
+  /**
    * What system() puts in a prompt, by whose it is: the repository's own instruction files are the work; the user's
    * (their global files, configured files outside the repository, remote instructions) private. Remote instructions
    * are the texts prompts in this process were sent, never fetched again here.
@@ -495,6 +500,18 @@ const layer: Layer.Layer<
       ]
     })
 
+    const unread = Effect.fn("Instruction.unread")(function* () {
+      return ((yield* cfg.get()).instructions ?? []).filter(
+        (url) =>
+          (url.startsWith("https://") || url.startsWith("http://")) &&
+          !fetched.has(url) &&
+          LocalPolicy.decide(
+            { ...Egress.policy(), enabled: true },
+            { purpose: "config-remote", url, source: "remote-config" },
+          ).decision === "allow",
+      )
+    })
+
     const contents = Effect.fn("Instruction.contents")(function* () {
       const ctx = yield* InstanceState.context
       const config = yield* cfg.get()
@@ -656,7 +673,7 @@ const layer: Layer.Layer<
       return { text: links.map((item) => linked("guard", item.file)).join("\n"), links }
     })
 
-    return Service.of({ clear, guard, place, systemPaths, system, contents, find, resolve })
+    return Service.of({ clear, guard, place, systemPaths, system, unread, contents, find, resolve })
   }),
 )
 

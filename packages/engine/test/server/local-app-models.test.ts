@@ -6,6 +6,7 @@ import { Global } from "@vectordevai/core/global"
 import { hostedServer, roleModels } from "../../../app/src/features/local/local-model"
 import { capLabel, hasResearch, modesFor } from "../../../app/src/features/research/research-model"
 import { Config } from "../../src/config/config"
+import { PromptTrust } from "../../src/config/prompt-trust"
 import { Server } from "../../src/server/server"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
@@ -55,6 +56,43 @@ async function listing(sdk: ReturnType<typeof client>, directory: string, provid
 }
 
 describe("a model server added in Vector, as the app reads it", () => {
+  test("says it cannot know the need while an instruction URL a session would send is unread", async () => {
+    const ollama = await LocalServers.serve("ollama")
+    ollama.route("GET /rules.md", () => new Response("Answer in French.\n".repeat(1_000)))
+    await using tmp = await tmpdir({ git: true })
+    try {
+      // The user's own config, written by hand and approved. This test runs first: a hand edit after another test's
+      // config is held until it is approved.
+      await Bun.write(globalFiles[1]!, JSON.stringify({ instructions: [`${ollama.origin}/rules.md`] }))
+      PromptTrust.accept([globalFiles[1]!])
+      const sdk = client(tmp.path)
+      const added = await sdk.local.servers.add({ url: `${ollama.origin}/v1` }, { throwOnError: true })
+      await listing(sdk, tmp.path, added.data.provider)
+      const modelID = added.data.models[0]!
+      const measure = () => sdk.local.requirement({ directory: tmp.path, model: `${added.data.provider}/${modelID}` })
+      const fetched = () => ollama.hits().filter((hit) => hit.path === "/rules.md")
+      const unread = await measure()
+      expect(unread.data).toBeUndefined()
+      expect(JSON.stringify(unread.error)).toContain(`${ollama.origin}/rules.md`)
+      expect(fetched()).toEqual([])
+
+      const session = (await sdk.session.create({ directory: tmp.path }, { throwOnError: true })).data
+      await sdk.session.prompt(
+        {
+          directory: tmp.path,
+          sessionID: session.id,
+          model: { providerID: added.data.provider, modelID },
+          parts: [{ type: "text", text: "Fix the failing test in src/app.ts." }],
+        },
+        { throwOnError: true },
+      )
+      expect(fetched().length).toBeGreaterThan(0)
+      expect((await measure()).data?.tokens).toBeGreaterThan(0)
+    } finally {
+      await ollama.close()
+    }
+  })
+
   test("hides Fast, fills Roles and caps research in steps, though the model's own address is empty", async () => {
     await using tmp = await tmpdir({ git: true })
     const ollama = await LocalServers.serve("ollama")

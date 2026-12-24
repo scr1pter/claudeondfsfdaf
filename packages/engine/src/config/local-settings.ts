@@ -18,6 +18,11 @@ import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { Agent } from "@/agent/agent"
 import { Provider } from "@/provider/provider"
 import { requirement } from "@/session/overflow"
+import { Instruction } from "@/session/instruction"
+import { ToolJsonSchema } from "@/tool/json-schema"
+import { ToolRegistry } from "@/tool/registry"
+import { Permission } from "@/permission"
+import { Token } from "@vectordevai/core/util/token"
 import { SessionPrompt } from "@/session/prompt"
 import { MCP } from "@/mcp"
 import { Skill } from "@/skill"
@@ -779,7 +784,25 @@ const measure = Effect.fn("LocalSettings.measure")(function* (ref: ReturnType<ty
   const sessions = yield* SessionPrompt.Service
   const agent = yield* agents.get(name)
   const model = yield* providers.getModel(ref.providerID, ref.modelID).pipe(Effect.option)
-  if (Option.isNone(model)) return { model, tools: [], required: 0 }
+  if (Option.isNone(model)) {
+    // A model the server has that the config does not list yet, such as one just pulled: no session could assemble a
+    // request for it, so it is checked with the role's own tools and prompt.
+    const registry = yield* ToolRegistry.Service
+    const offered = yield* registry.tools({ providerID: ref.providerID, modelID: ref.modelID, agent })
+    const off = Permission.disabled(
+      offered.map((tool) => tool.id),
+      agent.permission,
+    )
+    const tools = offered
+      .filter((tool) => !off.has(tool.id))
+      .map((tool) => ({
+        name: tool.id,
+        description: tool.description,
+        parameters: ToolJsonSchema.fromTool(tool) as Record<string, unknown>,
+      }))
+    const fixed = [...(agent.prompt ? [agent.prompt] : []), ...tools.map((tool) => JSON.stringify(tool))]
+    return { model, tools, required: requirement(Token.estimate(fixed.join("\n"))) }
+  }
   const request = yield* sessions.firstRequest({ agent, model: model.value })
   return {
     model,
@@ -828,6 +851,13 @@ export const contextNeeded = Effect.fn("LocalSettings.contextNeeded")(function* 
     (settings.skills?.urls?.length && !(yield* skill.loaded()))
   )
     return refused("invalid", "Vector is still reading this repository's MCP servers and skills. Try again.")
+  const instruction = yield* Instruction.Service
+  const unread = yield* instruction.unread()
+  if (unread.length)
+    return refused(
+      "invalid",
+      `Vector has not read the instructions at ${unread.join(" and ")} yet, and a first message carries them. Save them to a file and name that file under instructions in your config instead, or remove the address.`,
+    )
   const measured = yield* measure(ref, ROLES[role].agent)
   if (Option.isNone(measured.model)) return refused("not-found", `Vector has no model called ${chosen}.`)
   const model = measured.model.value
