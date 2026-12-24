@@ -296,6 +296,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Meldingen din ble ikke sendt",
   "prompt.zdr.unknown.description":
     "Vector kan ikke se om null datalagring er slått på, så meldingen din blir her. Send den på nytt for å sjekke en gang til.",
+  "prompt.zdr.dropped.description":
+    "Vector holdt fortsatt på å kontrollere den før sending. Den ligger i meldingsfeltet der du skrev den, så du kan sende den på nytt.",
   "prompt.toast.worktreeCreateFailed.title": "Kunne ikke opprette worktree",
   "prompt.toast.sessionCreateFailed.title": "Kunne ikke opprette sesjon",
   "prompt.toast.shellSendFailed.title": "Kunne ikke sende shell-kommando",

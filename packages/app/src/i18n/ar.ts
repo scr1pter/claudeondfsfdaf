@@ -272,6 +272,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "لم تُرسل رسالتك",
   "prompt.zdr.unknown.description":
     "لا يستطيع Vector معرفة ما إذا كان عدم الاحتفاظ بالبيانات مفعّلاً، لذلك تبقى رسالتك هنا. أرسلها مرة أخرى لإعادة التحقق.",
+  "prompt.zdr.dropped.description":
+    "كان Vector لا يزال يتحقق منها قبل إرسالها. وهي باقية في مربع الرسالة حيث كتبتها، ويمكنك إرسالها مرة أخرى.",
   "prompt.toast.worktreeCreateFailed.title": "فشل إنشاء شجرة العمل",
   "prompt.toast.sessionCreateFailed.title": "فشل إنشاء الجلسة",
   "prompt.toast.shellSendFailed.title": "فشل إرسال أمر shell",

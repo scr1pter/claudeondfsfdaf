@@ -26,6 +26,7 @@ const keys = [
   "prompt.zdr.waiting",
   "prompt.zdr.unknown.title",
   "prompt.zdr.unknown.description",
+  "prompt.zdr.dropped.description",
 ] as const
 
 describe("i18n parity", () => {

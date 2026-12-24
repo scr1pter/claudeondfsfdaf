@@ -310,6 +310,7 @@ export const dict = {
     "尚未发送。Vector 正在检查零数据保留允许哪些内容，确认后会发送你的消息。如果你在此之前修改了消息，请重新发送。",
   "prompt.zdr.unknown.title": "你的消息未发送",
   "prompt.zdr.unknown.description": "Vector 无法确定零数据保留是否已开启，因此你的消息留在这里。再次发送即可重新检查。",
+  "prompt.zdr.dropped.description": "Vector 当时仍在进行发送前检查。它还在你编写时所在的消息框里，你可以再次发送。",
   "prompt.toast.worktreeCreateFailed.title": "创建工作树失败",
   "prompt.toast.sessionCreateFailed.title": "创建会话失败",
   "prompt.toast.shellSendFailed.title": "发送 shell 命令失败",

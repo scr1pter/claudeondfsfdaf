@@ -728,11 +728,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return refusalOf(zdr.status(), zdrSticky(), key)
   })
   // The message whose send waits for the engine to say what zero data retention allows: the composer says so until then,
-  // unless the draft changed or became a shell command, which keeps it here.
-  const [zdrWaiting, setZdrWaiting] = createSignal<Prompt>()
+  // unless the draft changed or became a shell command, which keeps it here, or another conversation is open.
+  const [zdrWaiting, setZdrWaiting] = createSignal<{ message: Prompt; target: ReturnType<typeof prompt.capture> }>()
   const zdrWaits = () => {
     if (store.mode === "shell" && !planMode.enabled()) return false
-    return zdr.answer() === "reading" && zdrWaiting() === prompt.current()
+    const waiting = zdrWaiting()
+    if (!waiting || zdr.answer() !== "reading") return false
+    return waiting.target === prompt.capture() && isPromptEqual(waiting.message, prompt.current())
   }
   const openZdrSettings = async () => {
     const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
@@ -1782,9 +1784,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       zdrGate: {
         open: () => zdr.answer() === "known",
         wait: (message) => {
-          setZdrWaiting(message)
+          setZdrWaiting({ message, target: prompt.capture() })
           return zdr.known()
         },
+        done: () => setZdrWaiting(undefined),
       },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client

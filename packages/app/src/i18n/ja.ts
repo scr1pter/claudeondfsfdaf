@@ -276,6 +276,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "メッセージは送信されませんでした",
   "prompt.zdr.unknown.description":
     "データ保持ゼロがオンかどうかを Vector が確認できないため、メッセージはここに残っています。もう一度送信すると、再度確認します。",
+  "prompt.zdr.dropped.description":
+    "送信前の確認がまだ終わっていませんでした。メッセージは入力した欄に残っているので、もう一度送信できます。",
   "prompt.toast.worktreeCreateFailed.title": "ワークツリーの作成に失敗しました",
   "prompt.toast.sessionCreateFailed.title": "セッションの作成に失敗しました",
   "prompt.toast.shellSendFailed.title": "シェルコマンドの送信に失敗しました",

@@ -292,6 +292,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Din besked blev ikke sendt",
   "prompt.zdr.unknown.description":
     "Vector kan ikke se, om nul dataopbevaring er slået til, så din besked bliver her. Send den igen for at prøve på ny.",
+  "prompt.zdr.dropped.description":
+    "Vector var stadig ved at kontrollere den før afsendelse. Den ligger i beskedfeltet, hvor du skrev den, så du kan sende den igen.",
   "prompt.toast.worktreeCreateFailed.title": "Kunne ikke oprette worktree",
   "prompt.toast.sessionCreateFailed.title": "Kunne ikke oprette session",
   "prompt.toast.shellSendFailed.title": "Kunne ikke sende shell-kommando",

@@ -7,7 +7,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, type Accessor } from "solid-js"
+import { batch, onCleanup, type Accessor } from "solid-js"
 import { useTabs } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
@@ -17,6 +17,7 @@ import { usePermission } from "@/context/permission"
 import { usePlanMode } from "@/context/plan-mode"
 import { usePlatform } from "@/context/platform"
 import { type ContextItem, type ImageAttachmentPart, type Prompt, type usePrompt } from "@/context/prompt"
+import { isPromptEqual } from "@/context/prompt-equal"
 import { useSDK, type DirectorySDK } from "@/context/sdk"
 import { useSync, type DirectorySync } from "@/context/sync"
 import { Identifier } from "@/utils/id"
@@ -734,6 +735,18 @@ export type ZdrGate = {
   open: () => boolean
   /** Waits for the answer to check `prompt` with: true once it is in, false when it could not be read. */
   wait: (prompt: Prompt) => Promise<boolean>
+  /** The message no longer waits: it goes on, or it was given up. */
+  done: () => void
+}
+
+/** One message on its way, from its first Enter until its draft is cleared or it is refused. */
+type Sending = {
+  /** Whether the conversation it is for is still the open one. */
+  here: () => boolean
+  /** Whether an Enter on `prompt` is this same send. */
+  same: (prompt: Prompt, mode: "normal" | "shell") => boolean
+  /** Whether it waits to hear what zero data retention allows. */
+  waiting: boolean
 }
 
 /**
@@ -845,12 +858,24 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const planMode = usePlanMode()
   const platform = usePlatform()
   const pendingKey = (sessionID: string) => ScopedKey.from(sdk().scope, sessionID)
-  // The newest computer-marked submit's check, which runs before anything is cleared. Another Enter on the same draft
-  // while it reads is the same send; an Enter on an edited draft starts a newer check, and only the newest may report
-  // or send.
-  let gate: { prompt: Prompt; settled: boolean } | undefined
-  // The newest message waiting to hear what zero data retention allows.
-  let waiting: Prompt | undefined
+  // The newest message on its way. Its draft stays in the editor until everything that may refuse it has answered, so
+  // another Enter meanwhile is the same send; an Enter on an edited draft starts a newer one, and only the newest may
+  // report or send.
+  let sending: Sending | undefined
+
+  // A message that waited and is not sent after all: its draft is still where it was written.
+  const notSent = (why: "prompt.zdr.unknown.description" | "prompt.zdr.dropped.description") => {
+    showToast({ title: language.t("prompt.zdr.unknown.title"), description: language.t(why), variant: "error" })
+  }
+
+  // Nothing that waited goes later, once the user stopped it or its composer went away.
+  const stopWaiting = () => {
+    if (!sending?.waiting) return
+    sending = undefined
+    input.zdrGate?.done()
+    notSent("prompt.zdr.dropped.description")
+  }
+  onCleanup(stopWaiting)
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -916,6 +941,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
    * turn alone is the unchanged abort; after it, a toast says how many helpers still work and offers to stop them too.
    */
   const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
+    if (sending?.here()) stopWaiting()
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
     const target = stopTarget(sessionID)
@@ -997,10 +1023,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   }
 
   /** `alternate`: Alt+Enter, which flips Steer and Queue for this one message. */
-  const handleSubmit = async (event: Event, options?: { alternate?: boolean }): Promise<void> => {
+  const handleSubmit = async (event: Event, options?: { alternate?: boolean }) => {
     event.preventDefault()
-    const alternate = options?.alternate === true
+    const own: Sending = { here: () => false, same: () => false, waiting: false }
+    await submit(own, options?.alternate === true).finally(() => {
+      if (sending === own) sending = undefined
+    })
+  }
 
+  const submit = async (own: Sending, alternate: boolean): Promise<void> => {
     const target = prompt.capture()
     const submission = createPromptSubmissionState({
       target,
@@ -1063,52 +1094,50 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
 
-    // A shell command asks no model. Anything else waits until what zero data retention allows is known, then starts
-    // over with the model and settings as they are by then. Another Enter on the same draft is the same send. A draft
-    // edited meanwhile, turned into a shell command or left for another conversation, is not sent.
-    if (mode !== "shell" && input.zdrGate && !input.zdrGate.open()) {
-      if (waiting === currentPrompt) return
-      waiting = currentPrompt
-      const from = { client: sdk().client, sessionID: params.id, draftID: search.draftId }
-      const known = await input.zdrGate.wait(currentPrompt)
-      if (waiting !== currentPrompt) return
-      waiting = undefined
-      if (sdk().client !== from.client || params.id !== from.sessionID || search.draftId !== from.draftID) return
-      if (target.current() !== currentPrompt) return
-      if (!planMode.enabled() && input.mode() === "shell") return
-      if (known) return handleSubmit(event, options)
-      showToast({
-        title: language.t("prompt.zdr.unknown.title"),
-        description: language.t("prompt.zdr.unknown.description"),
-        variant: "error",
-      })
-      return
-    }
-
-    const destination = sdk()
     // The session route keeps this composer when only the session changes, so a send that outlasts a switch would
     // otherwise go to the session now open. A draft tab has no session id: its draft id names it instead, and the tab
     // the send started on is the one promoted to the new session.
+    const destination = sdk()
     const sessionID = params.id
     const draftID = search.draftId
+    own.here = () => sdk().client === destination.client && params.id === sessionID && search.draftId === draftID
+    own.same = (prompt, other) => own.here() && other === mode && isPromptEqual(prompt, currentPrompt)
+    if (sending !== own) {
+      if (sending?.same(currentPrompt, mode)) return
+      // An edited draft takes the place of the one that waited here. One that waits for another conversation is given up.
+      if (sending && !sending.here()) stopWaiting()
+      input.zdrGate?.done()
+      sending = own
+    }
+
+    // A shell command asks no model. Anything else waits until what zero data retention allows is known, then starts
+    // over with the model and settings as they are by then. A draft edited meanwhile, turned into a shell command or
+    // left for another conversation, is not sent.
+    if (mode !== "shell" && input.zdrGate && !input.zdrGate.open()) {
+      own.waiting = true
+      const known = await input.zdrGate.wait(currentPrompt)
+      if (sending !== own) return
+      own.waiting = false
+      input.zdrGate.done()
+      const kept = isPromptEqual(target.current(), currentPrompt) && (planMode.enabled() || input.mode() !== "shell")
+      if (!own.here() || !kept) return notSent("prompt.zdr.dropped.description")
+      if (!known) return notSent("prompt.zdr.unknown.description")
+      return submit(own, alternate)
+    }
+
     if (marked) {
-      if (gate?.prompt === currentPrompt && !gate.settled) return
-      const own = { prompt: currentPrompt, settled: false }
-      gate = own
       const refusal = await ComputerSendGate.check({
         prompt: currentPrompt,
         computer: platform.computer,
         client: destination.client,
-      }).finally(() => {
-        own.settled = true
       })
-      if (gate !== own) return
+      if (sending !== own) return
       if (refusal) {
         showComputerRefusal(refusal, language.t, input.openComputerSetup)
         return
       }
       // The user kept editing while the gate read: the composer now holds a newer draft than this message.
-      if (target.current() !== currentPrompt) return
+      if (!isPromptEqual(target.current(), currentPrompt)) return
     }
     try {
       requireResearch(mode !== "shell" && requestedExecutionMode === "research", sync().data.agent)
@@ -1117,7 +1146,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
       return
     }
-    if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
+    if (sending !== own || !own.here()) return
 
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
@@ -1243,12 +1272,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const researchScope = agent === RESEARCH ? input.researchScope?.() : undefined
 
     // A shell command asks no model. Anything else to a model zero data retention refuses stays in the composer.
-    const zdr = mode === "shell" ? undefined : input.zdr?.()
-    const held = zdr?.refusal(model)
-    if (held) {
-      showZdrRefusal(held, zdr, model)
-      return
+    const refused = () => {
+      const zdr = mode === "shell" ? undefined : input.zdr?.()
+      const held = zdr?.refusal(model)
+      if (held) showZdrRefusal(held, zdr, model)
+      return held !== undefined
     }
+    if (refused()) return
 
     // Section 1.4: Hands never sends the screen to a model that may train on prompts, and the engine withholds its tool
     // there, so the pill would do nothing. Routing picks such a model only when it is the one selected.
@@ -1269,6 +1299,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
+    // The checks above took time: a newer Enter may have taken over, another conversation may be open, and what zero data
+    // retention allows may have changed or be on its way again, which starts this over. Nothing is created before this.
+    if (!own.here()) return notSent("prompt.zdr.dropped.description")
+    if (sending !== own) return
+    if (mode !== "shell" && input.zdrGate && !input.zdrGate.open()) return submit(own, alternate)
+    if (refused()) return
 
     input.addToHistory(currentPrompt, mode)
     input.resetHistoryNavigation()
@@ -1407,6 +1443,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const clearInput = () => {
       submission.clear()
+      // The box is free again: the same words in it from now on are another message.
+      if (sending === own) sending = undefined
       input.setMode("normal")
       input.setPopover(null)
     }

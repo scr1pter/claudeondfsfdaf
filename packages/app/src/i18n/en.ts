@@ -348,6 +348,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Your message was not sent",
   "prompt.zdr.unknown.description":
     "Vector can't tell whether zero data retention is on, so your message stays here. Send it again to check again.",
+  "prompt.zdr.dropped.description":
+    "Vector was still checking it before sending. It is in the message box where you wrote it, so you can send it again.",
   "prompt.toast.providerRequired.title": "Connect a model to send this prompt",
   "prompt.toast.providerRequired.description":
     "Your prompt is kept. Sign in to Vector to use free models, or use an API key you already have.",

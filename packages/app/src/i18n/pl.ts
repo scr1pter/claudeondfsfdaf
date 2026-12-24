@@ -277,6 +277,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Wiadomość nie została wysłana",
   "prompt.zdr.unknown.description":
     "Vector nie może ustalić, czy zerowe przechowywanie danych jest włączone, więc wiadomość pozostaje tutaj. Wyślij ją ponownie, aby sprawdzić jeszcze raz.",
+  "prompt.zdr.dropped.description":
+    "Vector wciąż sprawdzał ją przed wysłaniem. Nadal jest w polu wiadomości, w którym ją napisano, więc można ją wysłać ponownie.",
   "prompt.toast.worktreeCreateFailed.title": "Nie udało się utworzyć drzewa roboczego",
   "prompt.toast.sessionCreateFailed.title": "Nie udało się utworzyć sesji",
   "prompt.toast.shellSendFailed.title": "Nie udało się wysłać polecenia powłoki",

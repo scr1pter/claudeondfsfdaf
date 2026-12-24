@@ -294,6 +294,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Tvoja poruka nije poslana",
   "prompt.zdr.unknown.description":
     "Vector ne može utvrditi da li je nulto zadržavanje podataka uključeno, pa tvoja poruka ostaje ovdje. Pošalji je ponovo za novu provjeru.",
+  "prompt.zdr.dropped.description":
+    "Vector ju je još provjeravao prije slanja. I dalje je u polju za poruke u kojem je napisana, pa je možeš ponovo poslati.",
   "prompt.toast.worktreeCreateFailed.title": "Neuspješno kreiranje worktree-a",
   "prompt.toast.sessionCreateFailed.title": "Neuspješno kreiranje sesije",
   "prompt.toast.shellSendFailed.title": "Neuspješno slanje shell naredbe",

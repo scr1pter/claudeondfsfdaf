@@ -301,6 +301,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Ваше повідомлення не надіслано",
   "prompt.zdr.unknown.description":
     "Vector не може визначити, чи ввімкнено режим без зберігання даних, тому повідомлення залишається тут. Надішліть його знову, щоб повторити перевірку.",
+  "prompt.zdr.dropped.description":
+    "Vector ще перевіряв його перед надсиланням. Воно залишилося в полі введення, де ви його написали, і його можна надіслати знову.",
   "prompt.toast.worktreeCreateFailed.title": "Не вдалося створити робоче дерево",
   "prompt.toast.sessionCreateFailed.title": "Не вдалося створити сесію",
   "prompt.toast.shellSendFailed.title": "Не вдалося надіслати команду термінала",

@@ -292,6 +292,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "ข้อความของคุณไม่ได้ถูกส่ง",
   "prompt.zdr.unknown.description":
     "Vector ไม่สามารถบอกได้ว่าการไม่เก็บรักษาข้อมูลเปิดอยู่หรือไม่ ข้อความของคุณจึงยังอยู่ที่นี่ ส่งอีกครั้งเพื่อตรวจสอบใหม่",
+  "prompt.zdr.dropped.description":
+    "Vector ยังตรวจสอบข้อความก่อนส่งไม่เสร็จ ข้อความยังอยู่ในช่องข้อความที่คุณเขียนไว้ คุณจึงส่งอีกครั้งได้",
   "prompt.toast.worktreeCreateFailed.title": "ไม่สามารถสร้าง worktree",
   "prompt.toast.sessionCreateFailed.title": "ไม่สามารถสร้างเซสชัน",
   "prompt.toast.shellSendFailed.title": "ไม่สามารถส่งคำสั่งเชลล์",

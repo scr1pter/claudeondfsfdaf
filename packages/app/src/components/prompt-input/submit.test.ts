@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Prompt } from "@/context/prompt"
@@ -8,6 +9,7 @@ let createPromptSubmit: typeof import("./submit").createPromptSubmit
 let resolveExecutionAgent: typeof import("./submit").resolveExecutionAgent
 let resolveSubmissionAgent: typeof import("./submit").resolveSubmissionAgent
 let queueEnabled: typeof import("./submit").queueEnabled
+let createPromptAttachmentsCore: typeof import("./attachments").createPromptAttachmentsCore
 
 const createdClients: string[] = []
 const createdSessions: string[] = []
@@ -53,6 +55,9 @@ let search: { draftId?: string } = {}
 let selected = "/repo/worktree-a"
 let variant: string | undefined
 let workspaceError: Error | undefined
+// What the folder check and a new session's creation wait for, in a test that acts while a message is on its way.
+let folderCheck: Promise<void> | undefined
+let creation: Promise<void> | undefined
 let promptResetCount = 0
 let currentModel: { id: string; provider: { id: string } } | undefined
 let availableModels: Array<{ id: string; provider: { id: string } }> = []
@@ -117,6 +122,7 @@ const clientFor = (directory: string) => {
     local: { get: async () => ({ data: undefined }) },
     file: {
       list: async () => {
+        await folderCheck
         if (workspaceError) throw workspaceError
         return { data: [] }
       },
@@ -125,6 +131,7 @@ const clientFor = (directory: string) => {
       create: async (input?: { title?: string }) => {
         beforeCreate?.()
         createdSessions.push(directory)
+        await creation
         return {
           data: {
             id: `session-${createdSessions.length}`,
@@ -362,6 +369,7 @@ beforeAll(async () => {
   resolveExecutionAgent = mod.resolveExecutionAgent
   resolveSubmissionAgent = mod.resolveSubmissionAgent
   queueEnabled = mod.queueEnabled
+  createPromptAttachmentsCore = (await import("./attachments")).createPromptAttachmentsCore
 })
 
 beforeEach(() => {
@@ -381,6 +389,8 @@ beforeEach(() => {
   selected = "/repo/worktree-a"
   variant = undefined
   workspaceError = undefined
+  folderCheck = undefined
+  creation = undefined
   promptResetCount = 0
   currentModel = { id: "model", provider: { id: "provider" } }
   availableModels = [currentModel]
@@ -3172,13 +3182,15 @@ describe("a message sent before the engine has said what zero data retention all
   const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
   // Each message that waits for the answer, oldest first, and what ends its wait.
   const waits: { prompt: Prompt; answer: (known: boolean) => void }[] = []
+  // The message the composer says it still waits with.
+  let line: Prompt | undefined
   let open = false
   let refusal: string | undefined
   let composerMode: "normal" | "shell" = "normal"
-  const submit = () =>
+  const submit = (options: { conversation?: string } = {}) =>
     createPromptSubmit({
       prompt,
-      info: () => undefined,
+      info: () => (options.conversation ? ({ id: options.conversation } as never) : undefined),
       imageAttachments: () => [],
       commentCount: () => 0,
       autoAccept: () => false,
@@ -3197,13 +3209,25 @@ describe("a message sent before the engine has said what zero data retention all
       zdr: () => (open ? { refusal: () => refusal, ready: () => [], use: () => undefined } : undefined),
       zdrGate: {
         open: () => open,
-        wait: (message) => new Promise((resolve) => waits.push({ prompt: message, answer: resolve })),
+        wait: (message) => {
+          line = message
+          return new Promise((resolve) => waits.push({ prompt: message, answer: resolve }))
+        },
+        done: () => {
+          line = undefined
+        },
       },
     })
   const answer = async (known: boolean) => {
     open = known
     for (const item of waits.splice(0)) item.answer(known)
     await settle()
+  }
+  /** What tells the user that a message that waited stays where it was written. */
+  const dropped = {
+    title: "prompt.zdr.unknown.title",
+    description: "prompt.zdr.dropped.description",
+    variant: "error",
   }
   const nothingLeft = () => {
     expect(createdSessions).toHaveLength(0)
@@ -3214,6 +3238,7 @@ describe("a message sent before the engine has said what zero data retention all
 
   beforeEach(() => {
     waits.length = 0
+    line = undefined
     open = false
     refusal = undefined
     composerMode = "normal"
@@ -3274,7 +3299,7 @@ describe("a message sent before the engine has said what zero data retention all
     promptValue = typed("Summarize the report in one line")
     await answer(true)
     nothingLeft()
-    expect(toasts).toEqual([])
+    expect(toasts).toEqual([dropped])
   })
 
   test("only the newest version goes when a changed one was sent too", async () => {
@@ -3291,11 +3316,14 @@ describe("a message sent before the engine has said what zero data retention all
 
   test("never goes to a conversation opened meanwhile", async () => {
     params = { id: "session-here" }
-    void submit().handleSubmit(event())
+    void submit({ conversation: "session-here" }).handleSubmit(event())
     await settle()
-    params = { id: "session-elsewhere" }
+    // The session route keeps its composer, and the router its params object, when only the session id changes.
+    params.id = "session-elsewhere"
     await answer(true)
     nothingLeft()
+    expect(toasts).toEqual([dropped])
+    expect(line).toBeUndefined()
   })
 
   test("a slash command waits too, and a shell command, which asks no model, does not", async () => {
@@ -3319,7 +3347,7 @@ describe("a message sent before the engine has said what zero data retention all
     await answer(true)
     nothingLeft()
     expect(sentShell).toHaveLength(0)
-    expect(toasts).toEqual([])
+    expect(toasts).toEqual([dropped])
 
     // Plan Mode runs no shell command, so there the same draft is still a message.
     planEnabled = true
@@ -3329,5 +3357,148 @@ describe("a message sent before the engine has said what zero data retention all
     await answer(true)
     expect(sentPrompts).toHaveLength(1)
     expect(sentShell).toHaveLength(0)
+  })
+
+  test("another Enter before the box is cleared is the same send, whether the message waited or not", async () => {
+    for (const id of ["session-1", undefined])
+      for (const waited of [true, false]) {
+        params = { id }
+        open = !waited
+        sentPrompts.length = 0
+        createdSessions.length = 0
+        const checks = Promise.withResolvers<void>()
+        folderCheck = checks.promise
+        creation = checks.promise
+        const composer = submit({ conversation: id })
+        void composer.handleSubmit(event())
+        await settle()
+        await answer(true)
+        void composer.handleSubmit(event())
+        await settle()
+        expect(sentPrompts).toHaveLength(0)
+        checks.resolve()
+        await settle()
+        expect(sentPrompts).toHaveLength(1)
+        expect(createdSessions).toHaveLength(id ? 0 : 1)
+
+        // The box was cleared: the same words again are another message.
+        await composer.handleSubmit(event())
+        await settle()
+        expect(sentPrompts).toHaveLength(2)
+      }
+  })
+
+  test("what changed while the rest was checked decides: it waits again, and is refused", async () => {
+    params = { id: "session-1" }
+    open = true
+    const folder = Promise.withResolvers<void>()
+    folderCheck = folder.promise
+    const composer = submit({ conversation: "session-1" })
+    void composer.handleSubmit(event())
+    await settle()
+    // The engine reloaded its settings, so what it said before is being asked again.
+    open = false
+    folder.resolve()
+    await settle()
+    nothingLeft()
+    expect(waits).toHaveLength(1)
+    expect(line).toEqual(typed("Summarize the report"))
+
+    const again = Promise.withResolvers<void>()
+    folderCheck = again.promise
+    await answer(true)
+    // The answer is in, and it now refuses the model.
+    refusal = "Not sent: zero data retention is on."
+    again.resolve()
+    await settle()
+    nothingLeft()
+    expect(toasts.map((toast) => toast.description)).toEqual([refusal])
+  })
+
+  test("never goes to a conversation opened while the rest was checked", async () => {
+    params = { id: "session-here" }
+    open = true
+    const folder = Promise.withResolvers<void>()
+    folderCheck = folder.promise
+    void submit({ conversation: "session-here" }).handleSubmit(event())
+    await settle()
+    params.id = "session-elsewhere"
+    folder.resolve()
+    await settle()
+    nothingLeft()
+    expect(toasts).toEqual([dropped])
+  })
+
+  test("still goes when Vector itself noted something on it, such as an attached PDF's page count", async () => {
+    const pdf = {
+      type: "image" as const,
+      id: "part-pdf",
+      filename: "report.pdf",
+      mime: "application/pdf",
+      dataUrl: "data:application/pdf;base64,",
+    }
+    promptValue = [...typed("Summarize the report"), pdf]
+    const composer = submit()
+    void composer.handleSubmit(event())
+    await settle()
+    const target = { ...prompt, set: (next: Prompt) => void (promptValue = next) }
+    createPromptAttachmentsCore({ capture: () => target as never, editor: () => undefined }).updateAttachment(pdf.id, {
+      probe: { pages: 12, tokens: 9_000, suggest: "none" },
+    })
+    expect(promptValue).not.toEqual([...typed("Summarize the report"), pdf])
+    // Enter on it is still the same send.
+    void composer.handleSubmit(event())
+    await settle()
+    expect(waits).toHaveLength(1)
+    await answer(true)
+    expect(sentPrompts).toHaveLength(1)
+    expect(toasts).toEqual([])
+  })
+
+  test("Stop gives up the message that waits here, and says so", async () => {
+    params = { id: "session-1" }
+    const composer = submit({ conversation: "session-1" })
+    void composer.handleSubmit(event())
+    await settle()
+    expect(line).toEqual(typed("Summarize the report"))
+    await composer.abort()
+    expect(line).toBeUndefined()
+    expect(toasts).toEqual([dropped])
+    await answer(true)
+    nothingLeft()
+    expect(toasts).toEqual([dropped])
+
+    // It is still in the box, and Enter sends it.
+    void composer.handleSubmit(event())
+    await settle()
+    expect(sentPrompts).toHaveLength(1)
+  })
+
+  test("a message box that goes away, for a question or another page, says that what waited in it was not sent", async () => {
+    const box = createRoot((close) => ({ composer: submit(), close }))
+    void box.composer.handleSubmit(event())
+    await settle()
+    box.close()
+    expect(toasts).toEqual([dropped])
+    await answer(true)
+    nothingLeft()
+    expect(toasts).toEqual([dropped])
+  })
+
+  test("a message sent in another conversation meanwhile goes, and the one that waited says it did not", async () => {
+    params = { id: "session-here" }
+    const composer = submit({ conversation: "session-here" })
+    void composer.handleSubmit(event())
+    await settle()
+    params.id = "session-elsewhere"
+    promptValue = typed("Write the release notes")
+    void composer.handleSubmit(event())
+    await settle()
+    expect(toasts).toEqual([dropped])
+    expect(line).toEqual(typed("Write the release notes"))
+    await answer(true)
+    expect(sentPrompts).toHaveLength(1)
+    expect(JSON.stringify(sentPrompts[0]!.input.parts)).toContain("Write the release notes")
+    expect(toasts).toEqual([dropped])
   })
 })

@@ -277,6 +277,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Votre message n'a pas été envoyé",
   "prompt.zdr.unknown.description":
     "Vector ne peut pas savoir si la rétention zéro des données est activée : votre message reste donc ici. Envoyez-le de nouveau pour relancer la vérification.",
+  "prompt.zdr.dropped.description":
+    "Vector le vérifiait encore avant l'envoi. Il se trouve toujours dans la zone de message où vous l'avez écrit, vous pouvez donc le renvoyer.",
   "prompt.toast.worktreeCreateFailed.title": "Échec de la création de l'arbre de travail",
   "prompt.toast.sessionCreateFailed.title": "Échec de la création de la session",
   "prompt.toast.shellSendFailed.title": "Échec de l'envoi de la commande shell",

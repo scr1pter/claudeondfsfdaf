@@ -293,6 +293,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Ваше сообщение не отправлено",
   "prompt.zdr.unknown.description":
     "Vector не может определить, включён ли режим без хранения данных, поэтому сообщение остаётся здесь. Отправьте его снова, чтобы повторить проверку.",
+  "prompt.zdr.dropped.description":
+    "Vector ещё проверял его перед отправкой. Оно осталось в поле ввода, где вы его написали, и его можно отправить снова.",
   "prompt.toast.worktreeCreateFailed.title": "Не удалось создать worktree",
   "prompt.toast.sessionCreateFailed.title": "Не удалось создать сессию",
   "prompt.toast.shellSendFailed.title": "Не удалось отправить команду оболочки",

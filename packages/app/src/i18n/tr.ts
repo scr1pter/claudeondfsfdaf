@@ -299,6 +299,8 @@ export const dict = {
   "prompt.zdr.unknown.title": "Mesajınız gönderilmedi",
   "prompt.zdr.unknown.description":
     "Vector, sıfır veri saklamanın açık olup olmadığını belirleyemiyor, bu yüzden mesajınız burada kalıyor. Yeniden denetlemek için tekrar gönderin.",
+  "prompt.zdr.dropped.description":
+    "Vector mesajı göndermeden önce hâlâ denetliyordu. Yazdığınız mesaj kutusunda duruyor, tekrar gönderebilirsiniz.",
   "prompt.toast.worktreeCreateFailed.title": "Çalışma ağacı oluşturulamadı",
   "prompt.toast.sessionCreateFailed.title": "Oturum oluşturulamadı",
   "prompt.toast.shellSendFailed.title": "Kabuk komutu gönderilemedi",
