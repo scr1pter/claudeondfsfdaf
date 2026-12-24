@@ -56,7 +56,7 @@ async function computer() {
   const provider = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: async (request) => {
+    fetch: async (request): Promise<Response> => {
       const input = (await request.json()) as {
         messages: { role: string; content: unknown }[]
         tools?: { function: { name: string } }[]
