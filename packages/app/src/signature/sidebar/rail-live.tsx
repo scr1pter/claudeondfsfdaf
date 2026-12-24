@@ -10,6 +10,7 @@ import {
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
 import { createEffect, createSignal, on, Show } from "solid-js"
+import { showAsk } from "../composer/ask-on-screen"
 import type { LiveItem } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { liveRequests } from "../frame/nav-order"
@@ -23,7 +24,10 @@ export function RailLive(props: { tree: Tree; onReview: () => void }) {
   const [open, setOpen] = createSignal(false)
   const [button, setButton] = createSignal<HTMLElement>()
   const live = () => props.tree.live.summary()
+  // Its session's ask takes the focus once the list has closed, or the list would give it back to its button.
+  let picked: LiveItem | undefined
   const pick = (item: LiveItem) => {
+    picked = item.review ? item : undefined
     setOpen(false)
     if (item.href) return ctx.navigate(item.href)
     // A review is no session: its row opens Vectorscope.
@@ -83,6 +87,10 @@ export function RailLive(props: { tree: Tree; onReview: () => void }) {
         data-vxs-header-surface
         data-vxs-live-popover
         data-vxs-rail-live
+        onCloseAutoFocus={(event: Event) => {
+          if (showAsk(picked?.session)) event.preventDefault()
+          picked = undefined
+        }}
       >
         <div data-vxs-part="live-head">
           <span data-vxs-part="live-title">{ctx.t("vxs.sidebar.live")}</span>

@@ -17,6 +17,7 @@ import {
   type ComponentProps,
   type JSX,
 } from "solid-js"
+import { useParams } from "@solidjs/router"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -30,6 +31,7 @@ import { createTodoSummary, type SessionTodoDock } from "@/pages/session/compose
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
 import { useLanguage } from "@/context/language"
+import { provideAsk } from "./ask-on-screen"
 
 /** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
 const WAIT_MS = 700
@@ -55,6 +57,8 @@ const ANSWERS = {
  */
 export function SignatureAsk(props: {
   kind: keyof typeof ANSWERS
+  /** Brings it back when it is folded, and puts the focus where its answer starts. Without it: on its first button. */
+  onShow?: () => void
   /** The page of a question: the next one's button stands where this one's was. */
   page?: number
   children: JSX.Element
@@ -139,6 +143,20 @@ export function SignatureAsk(props: {
     early = false
     stop(event)
   }
+
+  const params = useParams()
+  const first = () =>
+    root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button:enabled') ??
+    root.querySelector<HTMLElement>("button:enabled")
+  provideAsk((session) => {
+    // The ask has no box of its own (docks-session.css), what is in it has.
+    if (session !== params.id || !root.firstElementChild?.checkVisibility()) return false
+    // The person went to it, so a Space there is an answer.
+    given = undefined
+    const show = props.onShow ?? (() => first()?.focus({ preventScroll: true }))
+    show()
+    return true
+  })
 
   wait()
   createEffect(on(() => props.page, wait, { defer: true }))
@@ -306,7 +324,7 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
   let root: HTMLElement | undefined
   let field: HTMLTextAreaElement | undefined
   return (
-    <SignatureAsk kind="question" page={store.tab}>
+    <SignatureAsk kind="question" page={store.tab} onShow={dock.restore}>
       <section
         ref={(el) => {
           root = el
