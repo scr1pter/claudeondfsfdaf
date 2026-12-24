@@ -5,6 +5,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
+import { renderable } from "@vectordevai/session-ui/message-part"
 import { useMutation } from "@tanstack/solid-query"
 import { createMemo, createSignal, createUniqueId, For, Match, onMount, Show, Switch } from "solid-js"
 import { listServersByHealth, useDefaultServerKey } from "@/components/status-servers"
@@ -18,11 +19,14 @@ import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { ServerConnection, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
+import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
+import { useComputerState } from "@/features/computer/use-computer-state"
 import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
 import { useHostName } from "../../composer/where-chips"
 import { LiveOrbit } from "../../header/live-popover"
+import { handsPaused, handsStopped } from "../commands/hands-live"
 import { keepFocus } from "./focus"
 import { isPlugin, pluginFailures, type PluginFailure } from "./plugin-failures"
 
@@ -36,13 +40,35 @@ export function StatusChip() {
   const sync = useSync()
   const global = useGlobal()
   const server = useServerSDK()
+  const settings = useSettings()
+  const computer = useComputerState()
   const [open, setOpen] = createSignal(false)
   // What the session does is only known while its server answers. Today's button says so with its dot.
   const offline = () => global.servers.health[ServerConnection.key(server().server)]?.healthy === false
   // The board keeps the chip as it is while an MCP server waits for a sign-in; one that failed shows, as today.
   const failed = () => !offline() && mcpIssue(sync().data.mcp) === "critical"
+  // A question for the person comes before a paused Hands run, and that before the work it holds up. A stopped run is
+  // named only while nothing else goes on (Commands board, state=paused and state=stopped).
+  const status = createMemo(() => {
+    const activity = state.activity().status
+    if (activity === "waiting") return activity
+    if (handsPaused(computer?.state(), state.params.id)) return "paused"
+    if (activity !== "ready" || !state.params.id) return activity
+    const data = sync().data
+    const stopped = handsStopped(
+      {
+        messages: data.message[state.params.id] ?? [],
+        parts: (messageID) => data.part[messageID] ?? [],
+        keep: (part) => renderable(part, settings.general.showReasoningSummaries()),
+      },
+      language.t,
+    )
+    return stopped ? "stopped" : activity
+  })
   const label = () => {
     if (offline()) return language.t("vxs.dialogs.status.offline")
+    const hands = status()
+    if (hands === "paused" || hands === "stopped") return language.t(`computer.status.${hands}`)
     // The board of a subagent's session says it in one word.
     if (state.session()?.parentID && state.activity().status === "working")
       return language.t("vxs.dialogs.status.working")
@@ -56,7 +82,7 @@ export function StatusChip() {
       <VxsPopoverTrigger
         data-component="vxs-header-control"
         data-vxs-part="header-status"
-        data-status={offline() ? "offline" : state.activity().status}
+        data-status={offline() ? "offline" : status()}
         data-mcp={failed() ? "failed" : undefined}
         aria-label={language.t(failed() ? "vxs.dialogs.status.chipMcp" : "vxs.dialogs.status.chip", {
           status: label(),
@@ -64,14 +90,17 @@ export function StatusChip() {
         title={language.t(failed() ? "vxs.dialogs.status.mcpFailed" : "status.popover.ariaLabel")}
       >
         <Show
-          when={offline() || state.activity().status === "ready" || state.activity().status === "waiting"}
+          when={offline() || status() === "ready" || status() === "waiting" || status() === "stopped"}
           fallback={
             <span data-vxs-part="header-status-orbit" aria-hidden="true">
               <LiveOrbit size={10} spin />
             </span>
           }
         >
-          <span data-vxs-part="header-status-dot" aria-hidden="true" />
+          {/* The board gives Stopped the word alone; a failed MCP server still shows. */}
+          <Show when={status() !== "stopped" || offline() || failed()}>
+            <span data-vxs-part="header-status-dot" aria-hidden="true" />
+          </Show>
         </Show>
         <span role="status">{label()}</span>
       </VxsPopoverTrigger>
