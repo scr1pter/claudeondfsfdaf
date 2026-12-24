@@ -1756,8 +1756,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       await serverSync().providersSettled?.(destination.directory)
       if (!newest(own) || modelWaits()[waiting] !== currentPrompt) return
       endModelWait(waiting)
-      // Of a composer that left and came back, the words stand in the box.
-      if (strayed() || left.gone) return
+      if (strayed()) return
+      // Of a composer that left and came back, or made room for a question, the words stand in the box.
+      if (left.gone) return void dropped(own)
       // Edited while it waited: the composer now holds a newer draft than this message. Or Escape or "!" made a message
       // of a command, or the other way round: it must not run as what it was not.
       if (

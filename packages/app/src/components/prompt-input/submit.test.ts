@@ -3552,6 +3552,24 @@ describe("the first send of a draft", () => {
       await until(() => gone() === 2)
     })
 
+    test("it says that it stays when a question takes its box's place while the models are read", async () => {
+      providerReady = false
+      const read = Promise.withResolvers<void>()
+      providersSettled = () => read.promise
+      const box = written("also check the tests")
+      const page = createRoot((close) => ({ submit: composer({ ...here, prompt: box }), close }))
+      const sending = page.submit.handleSubmit(enter)
+      await later()
+      page.close()
+      providerReady = true
+      read.resolve()
+      await sending
+      await later()
+      expect(gone()).toBe(0)
+      expect(box.text()).toBe("also check the tests")
+      expect(toasts).toEqual([kept])
+    })
+
     test("a plan's own message does not go either, and its pane hears so", async () => {
       const { planComposer } = await import("./plan-send")
       const gate = Promise.withResolvers<boolean>()
