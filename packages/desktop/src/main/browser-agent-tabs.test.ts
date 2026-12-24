@@ -382,6 +382,16 @@ describe("hosting the agent browser", () => {
     expect(host.destroyed).toBe(true)
   })
 
+  test("a site that asks for a client certificate is told there is none", async () => {
+    await run({ contextId: "ses_certificate", command: "openUrl", url: "http://localhost:3000/" })
+    const asked = preventable({})
+    const callback = mock()
+    latest().webContents.emit("select-client-certificate", asked, "https://asks.example.com/", [{}], callback)
+    expect(asked.prevented()).toBe(true)
+    expect(callback.mock.calls).toEqual([[null]])
+    await run({ contextId: "ses_certificate", command: "closeBrowser" })
+  })
+
   test("the hidden window closing as Vector quits opens no other for the pages still there", async () => {
     await run({ contextId: "ses_quit", command: "openTab", url: "http://localhost:3000/one" })
     const [first, host] = [latest(), park()!]

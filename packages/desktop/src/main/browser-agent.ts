@@ -1040,6 +1040,12 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     void contents.executeJavaScript(PAGE_ISSUE_HOOK, true).catch(() => undefined)
     context.picking?.loaded()
   })
+  // Without an answer Electron would send the first certificate in the user's store. No certificate is null: Electron does
+  // not take an empty call for one.
+  contents.on("select-client-certificate", (event, _url, _list, callback) => {
+    event.preventDefault()
+    ;(callback as (certificate: Electron.Certificate | null) => void)(null)
+  })
   // A page that asks before it is left is left: nobody is there to answer, and the command leaving it would wait.
   contents.on("will-prevent-unload", (event) => {
     event.preventDefault()
