@@ -384,6 +384,30 @@ describe("FileUndo against git", () => {
   )
 
   it.instance(
+    "a refusal says what the file is",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* project
+        const said = (file: string) =>
+          undo(file, { line: 1, before: "one\n", after: "two\n" }).pipe(
+            Effect.flip,
+            Effect.map((error) => (error instanceof FileUndo.UndoError ? error.message : `${error}`)),
+          )
+        root.write("a.ts", "one\n")
+        yield* root.commit
+        root.write("a.ts", "two\n")
+        linkSync(root.at("a.ts"), root.at("b.ts"))
+        expect(yield* said("a.ts")).toBe("This file has a second name (a hard link), so Vector does not change it.")
+        rmSync(root.at("a.ts"))
+        mkdirSync(root.at("a.ts"))
+        const plain = "This is not a plain file in the open folder, so Vector does not change it."
+        expect(yield* said("a.ts")).toBe(plain)
+        expect(yield* said("../beside.ts")).toBe(plain)
+      }),
+    git,
+  )
+
+  it.instance(
     "changes nothing while an agent works in the folder",
     () =>
       Effect.gen(function* () {
