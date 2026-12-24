@@ -125,11 +125,12 @@ import { ZdrLog } from "@/zdr/log"
 import { ZdrState } from "@/zdr/state"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Git } from "@/git"
-import { DOCUMENTS as MEMORY_DOCUMENTS } from "@/tool/memory"
+import { DOCUMENTS as MEMORY_DOCUMENTS, shownText } from "@/tool/memory"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { TaskIsolation } from "@/task/isolation"
 import { PrivateAccess } from "@/tool/private-access"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { SessionTools } from "./tools"
 import { SessionFork } from "./fork"
 import { TitleUsage } from "./title-usage"
@@ -536,7 +537,8 @@ const layer = Layer.effect(
     // system prompt ahead of the whole conversation, so re-reading them every step meant one edit, often the agent's own
     // memory update, re-wrote the entire cached context at the cache-write price. They are read again only when that
     // context is re-written anyway: after compaction gives the session a new history start, on another model, or once
-    // the provider's cache has expired. Explicit user revocations also refresh it; normal learned writes do not.
+    // the provider's cache has expired. Explicit user revocations and other settings also refresh it; normal learned
+    // writes do not.
     // An edit the agent makes itself is already in its context. Keyed by session, so
     // concurrent sessions keep their own snapshot.
     // `personal` counts the owner's own entries the digest carries, for Vector Local's network log.
@@ -627,8 +629,10 @@ const layer = Layer.effect(
     ) {
       const place = yield* instruction.place()
       const revoked = yield* BrainRevocation.revision(brainDatabase.db, place.repository)
+      // What the settings in use add: a repository's own instruction files and memory go when its trust is withdrawn.
+      const named = JSON.stringify([place.held, (yield* config.get()).instructions ?? []])
       const snapshot = instructionSnapshots.get(sessionID)
-      const full = `${key}|${memory.personal ? "personal" : "shared"}|${memory.index ? "index" : "plain"}|${memory.audience}|${memory.kinds?.join(",") ?? "all"}|${memory.facets?.join(",") ?? "all"}|${memory.files ? "files" : "brief"}|${revoked}`
+      const full = `${key}|${memory.personal ? "personal" : "shared"}|${memory.index ? "index" : "plain"}|${memory.audience}|${memory.kinds?.join(",") ?? "all"}|${memory.facets?.join(",") ?? "all"}|${memory.files ? "files" : "brief"}|${revoked}|${named}`
       // Re-inserting keeps the most recently used sessions at the end; the oldest go once there are too many.
       instructionSnapshots.delete(sessionID)
       if (snapshot && snapshot.key === full && !cold) {
@@ -2383,6 +2387,10 @@ const layer = Layer.effect(
                                 ? { fingerprint: result.metadata.fingerprint, display: result.metadata.display }
                                 : {}),
                               ...(result.metadata.fileState ? { fileState: result.metadata.fileState } : {}),
+                              // The memory that came with the file, which each request fills in.
+                              ...(Instruction.loadedMemory(result.metadata.loaded).length
+                                ? { loaded: result.metadata.loaded }
+                                : {}),
                             },
                           },
                         }
@@ -4925,7 +4933,7 @@ const layer = Layer.effect(
         .map((entry) => entry.id)
     })
 
-    // Recalled memory is never saved in the transcript, nor is personal memory or document knowledge the memory tool
+    // Recalled memory is never saved in the transcript, nor are the entries or document knowledge the memory tool
     // returned, so a session that is shared, exported or opened by an invited guest later does not carry them, and
     // forgetting an entry or a document takes it out of later requests too, old sessions included. Each request fills
     // them in from the brain where allowed: personal memory and private documents only while personal memory is allowed
@@ -4951,6 +4959,8 @@ const layer = Layer.effect(
       })
       const kept = msgs.flatMap((message) => SessionMemory.remember(message))
       const toolPersonal = found ? parts.flatMap((part) => SessionMemory.personal(part)) : []
+      const written = parts.flatMap((part) => MemoryWords.own(part) ?? [])
+      const toolEntries = [...new Set([...parts.flatMap(SessionMemory.entries), ...written].map((item) => item.id))]
       const codeLinks = parts.flatMap((part) => Instruction.links(part))
       const loads = parts.flatMap((part) => SessionMemory.skill(part) ?? [])
       if (
@@ -4958,6 +4968,7 @@ const layer = Layer.effect(
         known.length === 0 &&
         kept.length === 0 &&
         toolPersonal.length === 0 &&
+        toolEntries.length === 0 &&
         codeLinks.length === 0 &&
         loads.length === 0
       )
@@ -5019,6 +5030,11 @@ const layer = Layer.effect(
           )
       const entries = [...new Set([...recalls.flatMap((recall) => recall.ids), ...toolPersonal])]
       const memory = entries.length ? yield* brain.lines(place, entries, { personal }) : new Map<string, string>()
+      const details = new Map(
+        yield* Effect.forEach(toolEntries, (id) =>
+          brain.get(place, id, { personal: found }).pipe(Effect.map((detail) => [id, detail] as const)),
+        ),
+      )
       const cardIds = [
         ...new Set([...recalls.flatMap((recall) => recall.cards), ...known.flatMap((item) => item.cards)]),
       ]
@@ -5040,11 +5056,23 @@ const layer = Layer.effect(
           (id) => knowledge.outline(place, id, { personal: found }).pipe(Effect.map((text) => [id, text] as const)),
         ),
       )
+      // What the agent itself wrote to memory, as the entry reads by now.
+      const current = (part: SessionV1.Part) => {
+        const wrote = MemoryWords.own(part)
+        if (!wrote) return part
+        if (wrote.personal && !found) return MemoryWords.rewritten(part, SessionMemory.withheld(wrote.id))
+        const entry = details.get(wrote.id)?.entry
+        const shown = SessionMemory.entries(part).find((item) => item.id === wrote.id)?.status
+        if (!entry || ((entry.status === "archived" || entry.status === "superseded") && entry.status !== shown))
+          return MemoryWords.rewritten(part, `[${wrote.id}] is no longer in memory.`)
+        if (entry.text === wrote.text) return part
+        return MemoryWords.rewritten(part, holdback ? holdbackText(entry.text) : entry.text)
+      }
       // A file kept instead of sending it is not sent: its outline and cards stand for it.
       const instead = new Set(kept.flatMap((item) => (item.mode === "instead" ? [item.file.id] : [])))
       return msgs.map((message) => ({
         ...message,
-        parts: message.parts.flatMap((part): SessionV1.Part[] => {
+        parts: message.parts.map(current).flatMap((part): SessionV1.Part[] => {
           if (instead.has(part.id)) return []
           const recall = SessionMemory.recall(part)
           if (part.type === "text" && recall && recall.ids.length > 0) {
@@ -5067,6 +5095,11 @@ const layer = Layer.effect(
           const value = SessionMemory.knowledge(part)
           if (part.type === "text" && value?.document && value.part)
             return [{ ...part, text: outlines.get(value.document) ?? part.text }]
+          const shared = SessionMemory.entries(part).map((item) => {
+            const text = shownText(item, details.get(item.id)) ?? `[${item.id}] is no longer in memory.`
+            return [SessionMemory.entry(item.id), holdback ? holdbackText(text) : text] as const
+          })
+          if (part.type === "text" && shared.length > 0) return [{ ...part, text: fill(part.text, shared) }]
           if (part.type !== "tool" || part.state.status !== "completed") return [part]
           const load = SessionMemory.skill(part)
           if (load)
@@ -5081,7 +5114,7 @@ const layer = Layer.effect(
             ]
           const withheld = found ? SessionMemory.personal(part) : []
           const own = Instruction.links(part)
-          if (withheld.length === 0 && !value && own.length === 0) return [part]
+          if (withheld.length === 0 && shared.length === 0 && !value && own.length === 0) return [part]
           const filled = withheld.reduce(
             (text, id) =>
               text.replaceAll(
@@ -5091,6 +5124,7 @@ const layer = Layer.effect(
             part.state.output,
           )
           const output = fill(filled, [
+            ...shared,
             ...(value?.cards ?? []).map(
               (id) =>
                 [
@@ -6584,9 +6618,12 @@ export function carriedOf(
   ])
   const cards = new Set([...recalls.flatMap((recall) => recall.cards), ...known.flatMap((item) => item.cards)])
   const passages = found ? known.flatMap((item) => item.get).length : 0
-  const repository = new Set(
-    recalls.flatMap((recall) => recall.ids.filter((id) => !recall.personal.includes(id) && !recall.cards.includes(id))),
-  )
+  const repository = new Set([
+    ...recalls.flatMap((recall) =>
+      recall.ids.filter((id) => !recall.personal.includes(id) && !recall.cards.includes(id)),
+    ),
+    ...parts.flatMap((part) => SessionMemory.entries(part).map((item) => item.id)),
+  ])
   const procedures = found ? parts.filter((part) => SessionMemory.skill(part) !== undefined).length : 0
   return { personal: own.size, documents: cards.size + passages, repository: repository.size + listed + procedures }
 }

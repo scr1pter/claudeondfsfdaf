@@ -264,7 +264,8 @@ describe("a conversation in Manual", () => {
             ],
             [],
             [["read", other]],
-            [["read", file, other]],
+            // Only the file that still needs an answer.
+            [["read", other]],
             [["bash", `rm ${file}`]],
           ])
           expect(yield* exists(directory, file)).toBe(true)
@@ -471,20 +472,24 @@ console.log("ready")`
         const { directory, llm } = yield* project()
         const chat = yield* conversation("manual")
         for (const name of ["a", "b"]) {
-          yield* llm.tool("bash", bash(`touch ${name}`))
+          yield* llm.tool("bash", bash(`echo ${name}`))
           yield* llm.tool("write", { filePath: path.join(directory, `${name}.txt`), content: "x" })
         }
         yield* llm.tool("bash", bash("git status"))
+        // Any command but the few that only read or print is remembered as it is written.
+        for (const name of ["a", "a", "b"]) yield* llm.tool("bash", bash(`touch ${name}`))
         yield* llm.text("done")
         const first = yield* asked(say(chat.id, "Do it", { size: "standard" }))
         expect(asks(first.questions)).toEqual([
-          ["bash", "touch a"],
+          ["bash", "echo a"],
           ["edit", "a.txt"],
           ["bash", "git status"],
+          ["bash", "touch a"],
+          ["bash", "touch b"],
         ])
         // Another conversation in the same repository.
         const next = yield* conversation("manual")
-        yield* llm.tool("bash", bash("touch c"))
+        yield* llm.tool("bash", bash("echo c"))
         yield* llm.tool("bash", bash("rm c"))
         yield* llm.text("done")
         const second = yield* asked(say(next.id, "Do it", { size: "standard" }))

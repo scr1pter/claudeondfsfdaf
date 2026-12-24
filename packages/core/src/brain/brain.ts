@@ -1,10 +1,11 @@
 export * as Brain from "./brain"
 
 import { createHash, randomBytes } from "node:crypto"
+import { watch } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Queue, Schema, Stream } from "effect"
 import { makeGlobalNode } from "../effect/app-node"
 import { Global } from "../global"
 import { Glob } from "../util/glob"
@@ -528,9 +529,40 @@ const build = (input: { readonly data?: string; readonly config?: string }) =>
     Effect.gen(function* () {
       const global = yield* Global.Service
       const database = yield* BrainDatabase.Service
-      return make(database.db, { data: input.data ?? global.data, config: input.config ?? global.config })
+      const config = input.config ?? global.config
+      const brain = make(database.db, { data: input.data ?? global.data, config })
+      // What the user takes out of MEMORY.md or RULES.md, or erases with it, goes from Vector's copy at once, and at the
+      // next start when Vector was not running: the next prompt or list may be days away. No repository is read for it.
+      const own = brain.sync({ repository: PERSONAL, root: config, sources: [], held: false })
+      yield* own.pipe(
+        Effect.andThen(Stream.runForEach(ownFiles(config), () => own)),
+        Effect.catchCause((cause) => Effect.logDebug("the user's memory files are not watched", { cause })),
+        Effect.forkScoped,
+      )
+      return brain
     }),
   )
+
+/**
+ * Speaks a moment after MEMORY.md or RULES.md changed. It fails for a folder that cannot be watched, and is silent for a
+ * file that is linked in and edited where it lives: those are read with the next prompt or list.
+ */
+const ownFiles = (config: string) =>
+  Stream.callback<void, unknown>((queue) =>
+    Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          const watcher = watch(config, { persistent: false }, (_event, name) => {
+            if (name === "MEMORY.md" || name === "RULES.md") Queue.offerUnsafe(queue, undefined)
+          })
+          // Without a listener, a folder removed under it would take the whole process down.
+          return watcher.on("error", () => undefined)
+        },
+        catch: (error) => error,
+      }),
+      (watcher) => Effect.sync(() => watcher.close()),
+    ),
+  ).pipe(Stream.debounce("200 millis"))
 
 /** The brain over the process's one brain.db, which document knowledge shares. */
 export const layer = build({})

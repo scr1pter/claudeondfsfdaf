@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
-import {
-  commandPermissionScope,
-  shownPatterns,
-  terminalPermissionScope,
-  unsandboxedPermissionScope,
-} from "./terminal-permission-scope"
+import { commandReason, terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
 
 describe("terminal permission scope", () => {
   test("names the terminal and shows the text exactly as it would be typed, with Enter", () => {
@@ -136,28 +130,11 @@ describe("terminal permission scope", () => {
     expect(unsandboxedPermissionScope({ permission: "unsandboxed_shell", metadata: { command: 1 } })).toBeUndefined()
   })
 
-  test("a command ask shows the whole line and where it runs, not only what its rules match", () => {
-    const metadata = { command: " cd src && touch g ", workdir: "app" }
-    expect(commandPermissionScope({ permission: "bash", metadata })).toEqual({
-      command: "cd src && touch g",
-      workdir: "app",
-      reason: undefined,
-    })
-    expect(commandPermissionScope({ permission: "bash", metadata: { command: "" } })).toBeUndefined()
-    expect(commandPermissionScope({ permission: "edit", metadata })).toBeUndefined()
-  })
-
-  test("a command after computer use is one command, with the reason it asks and without the engine's marker", () => {
-    const reason = PermissionPolicy.AFTER_SCREEN_COMMAND_REASON
-    const mark = PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX
-    expect(commandPermissionScope({ permission: "bash", metadata: { command: "git push", reason } })).toEqual({
-      command: "git push",
-      workdir: undefined,
-      reason,
-    })
-    expect(shownPatterns({ permission: "bash", patterns: ["git push", `${mark}git push`] })).toEqual(["git push"])
-    expect(shownPatterns({ permission: "bash", patterns: [`${mark}cd .`] })).toEqual(["cd ."])
-    // Another tool's own words stay as they are.
-    expect(shownPatterns({ permission: "grep", patterns: [`${mark}x`, "x"] })).toEqual([`${mark}x`, "x"])
+  test("a command after computer use says why it asks", () => {
+    expect(commandReason({ permission: "bash", metadata: { command: "git push", reason: " Check it. " } })).toBe(
+      "Check it.",
+    )
+    expect(commandReason({ permission: "bash", metadata: { command: "git push" } })).toBeUndefined()
+    expect(commandReason({ permission: "edit", metadata: { reason: "Check it." } })).toBeUndefined()
   })
 })
