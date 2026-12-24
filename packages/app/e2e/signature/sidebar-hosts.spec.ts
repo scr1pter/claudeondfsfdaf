@@ -32,7 +32,8 @@ const ask = {
   id: "per_box",
   sessionID: "ses_ask",
   permission: "bash",
-  patterns: ["make sign"],
+  // The marker the engine puts before a command after computer use is not for the reader.
+  patterns: ["#after-screen make sign"],
   always: [],
   metadata: {},
 }

@@ -5,10 +5,9 @@ import { useNavigate, useParams } from "@solidjs/router"
 import { useSync } from "@/context/sync"
 import { useSDK } from "@/context/sdk"
 import { usePrompt } from "@/context/prompt"
-import { useDialog } from "@vectordevai/ui/context/dialog"
 import { showToast } from "@/utils/toast"
 import { takenBack } from "@/utils/prompt"
-import { requireServerKey, sessionHref } from "@/utils/session-route"
+import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { useLanguage } from "@/context/language"
 import type { Message, Part, TextPart } from "@vectordevai/sdk/v2/client"
@@ -30,27 +29,30 @@ export function createForkSession() {
   const sync = useSync()
   const sdk = useSDK()
   const prompt = usePrompt()
-  const dialog = useDialog()
   const language = useLanguage()
   const dialogGone = { value: false }
   onCleanup(() => (dialogGone.value = true))
 
   const messages = createMemo(() => (params.id ? userMessages(sync().data, params.id) : []))
 
-  /** Forks before this message and opens the new session with its text in the message box. */
-  const fork = (item: ForkableMessage | undefined, done?: () => void, close = () => dialog.close()) => {
+  /**
+   * Forks before this message and opens the new session, on its own server, with the message's text in the message box.
+   * Whoever went to another session while the server answered stays there: the fork is in the sidebar.
+   */
+  const fork = (item: ForkableMessage | undefined, close: () => void, done?: () => void) => {
     if (!item) return
 
     const sessionID = params.id
     if (!sessionID) return
-    const serverKey = params.serverKey
 
     const parts = sync().data.part[item.id] ?? []
     const restored = takenBack(parts, {
       directory: sdk().directory,
       attachmentName: language.t("common.attachment"),
     })
-    const dir = base64Encode(sdk().directory)
+    const directory = sdk().directory
+    const dir = base64Encode(directory)
+    const server = params.serverKey
 
     return sdk()
       .client.session.fork({ sessionID, messageID: item.id })
@@ -63,9 +65,8 @@ export function createForkSession() {
         if (!dialogGone.value) close()
         const id = forked.data.id
         prompt.set(restored, undefined, { dir, id })
-        // Whoever went to another session meanwhile stays there.
-        if (params.id === sessionID && params.serverKey === serverKey)
-          navigate(serverKey ? sessionHref(requireServerKey(serverKey), id) : `/${dir}/session/${id}`)
+        if (params.id === sessionID && params.serverKey === server)
+          navigate(server ? sessionHref(requireServerKey(server), id) : legacySessionHref(directory, id))
         done?.()
       })
       .catch((err: unknown) => {

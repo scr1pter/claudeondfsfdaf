@@ -2635,10 +2635,10 @@ ToolRegistry.register({
         ms: typeof start === "number" && typeof end === "number" ? end - start : undefined,
       })
     })
+    const written = createMemo(() => stripAnsi(props.output || props.metadata.output || "").replace(/\r\n?/g, "\n"))
     const text = createMemo(() => {
       const cmd = props.input.command ?? props.metadata.command ?? ""
-      const out = stripAnsi(props.output || props.metadata.output || "").replace(/\r\n?/g, "\n")
-      return `$ ${cmd}${out ? "\n\n" + out : ""}`
+      return `$ ${cmd}${written() ? "\n\n" + written() : ""}`
     })
     const [copied, setCopied] = createSignal(false)
 
@@ -2655,6 +2655,8 @@ ToolRegistry.register({
       <BasicTool
         {...props}
         icon="console"
+        live
+        still={pending() && !written()}
         result={result()}
         trigger={(open) => (
           <div data-slot="basic-tool-tool-info-structured">
