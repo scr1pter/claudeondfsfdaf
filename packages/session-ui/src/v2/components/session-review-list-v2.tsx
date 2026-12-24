@@ -165,7 +165,11 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                 gutter={6}
                 onSelect={(mode) => mode && props.onModeChange?.(mode)}
               >
-                {(mode) => i18n.t(MODE_KEY[mode])}
+                {(mode) => (
+                  <Show when={props.signature} fallback={i18n.t(MODE_KEY[mode])}>
+                    <span data-slot="session-review-v2-mode-name">{i18n.t(MODE_KEY[mode])}</span>
+                  </Show>
+                )}
               </SelectV2>
             </Show>
           </span>

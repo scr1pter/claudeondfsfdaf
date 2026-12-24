@@ -9,11 +9,12 @@ import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import { parsePlacePath } from "../../registry/places"
 import { AutomationsGlyph, NewSessionGlyph, SearchGlyph, VectorscopeGlyph } from "../glyphs"
-import { shortcut } from "../keys"
+import { useShortcuts } from "../keys"
 import { SidebarMoreMenu } from "../menus/more-menu"
 
 export function SidebarVerbs() {
   const ctx = useFrameContext()
+  const shortcuts = useShortcuts()
   const onPlace = (id: string) => parsePlacePath(ctx.pathname())?.id === id
   const automationsTip = () => {
     const time = sidebarFacts().automationsNext
@@ -28,14 +29,14 @@ export function SidebarVerbs() {
     <div data-vxs-part="sidebar-verbs">
       <VxsRow
         glyph={<NewSessionGlyph />}
-        title={`${ctx.t("vxs.sidebar.verb.newSession")}  ${shortcut(ctx, "⌘N", "Ctrl+N")}`}
+        title={shortcuts.tip(ctx.t("vxs.sidebar.verb.newSession"), "newSession")}
         onClick={() => ctx.bridge.open.newSession()}
       >
         {ctx.t("vxs.sidebar.verb.newSession")}
       </VxsRow>
       <VxsRow
         glyph={<SearchGlyph />}
-        title={`${ctx.t("vxs.sidebar.verb.search")}  ${shortcut(ctx, "⌘K", "Ctrl+K")}`}
+        title={shortcuts.tip(ctx.t("vxs.sidebar.verb.search"), "search")}
         selected={onPlace("search")}
         data-tour="tour-search"
         onClick={() => openDoor("search", {}, ctx.bridge.open.find)}

@@ -691,6 +691,7 @@ export function ServerConnectionList(props: { controller: ReturnType<typeof useS
       >
         {(i) => {
           const key = ServerConnection.key(i)
+          let trigger: HTMLButtonElement | undefined
           return (
             <div class="flex items-center gap-3 min-w-0 flex-1 w-full group/item">
               <div class="flex flex-col h-full items-center w-5">
@@ -718,6 +719,7 @@ export function ServerConnectionList(props: { controller: ReturnType<typeof useS
                 <Show when={i.type === "http"}>
                   <DropdownMenu>
                     <DropdownMenu.Trigger
+                      ref={trigger}
                       as={IconButton}
                       icon="dot-grid"
                       variant="ghost"
@@ -725,7 +727,10 @@ export function ServerConnectionList(props: { controller: ReturnType<typeof useS
                       onClick={(e: MouseEvent) => e.stopPropagation()}
                       onPointerDown={(e: PointerEvent) => e.stopPropagation()}
                     />
-                    <DropdownMenu.Portal>
+                    {/* In a dialog the menu opens inside it, as ServerRowMenu's does: on the body it lies under it. */}
+                    <DropdownMenu.Portal
+                      mount={trigger?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? undefined}
+                    >
                       <DropdownMenu.Content class="mt-1">
                         <DropdownMenu.Item
                           onSelect={() => {

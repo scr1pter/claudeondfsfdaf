@@ -2,6 +2,7 @@
 // from the bottom of the stage, as More and Artifacts do. A dialog and the tour's card keep their buttons free: the toast
 // goes to the first place that is clear of them.
 import { createEffect, createSignal, onCleanup } from "solid-js"
+import { stageLeft } from "./stage-left"
 
 export type Box = { left: number; top: number; right: number; bottom: number }
 export type ToastSpot = { x: number; x2: number; y?: number; y2?: number; align: "center" | "flex-start" | "flex-end" }
@@ -98,6 +99,7 @@ function dockBox(region: HTMLElement) {
 export function createToastPlace() {
   const [shown, setShown] = createSignal(false)
   const [region, setRegion] = createSignal<HTMLDivElement>()
+  createEffect(() => region()?.style.setProperty("--vxs-stage-left", `${stageLeft()}px`))
   createEffect(() => {
     const element = region()
     if (!shown() || !element) return
@@ -106,7 +108,7 @@ export function createToastPlace() {
       if (!toast || document.documentElement.dataset.shell !== "signature") return
       const spot = toastSpot({
         window: { width: innerWidth, height: innerHeight },
-        left: parseFloat(document.documentElement.style.getPropertyValue("--vxs-toast-left")) || 0,
+        left: stageLeft(),
         toast: { width: toast.offsetWidth, height: toast.offsetHeight },
         dock: dockBox(element),
         keep: [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]

@@ -170,51 +170,51 @@ html[data-shell="signature"]
   color: #a8a6ad;
 }
 
-/* The mode menu at the board's width. It is drawn on the body, so it is named by the open control. */
-html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded]) [data-slot="select-v2-content"] {
+/* The mode menu at the board's width. It is drawn on the body, so it is named by its rows. */
+html[data-shell="signature"] [data-slot="select-v2-content"]:has([data-slot="session-review-v2-mode-name"]) {
   box-sizing: border-box;
   width: 220px;
 }
 
 /* The mode menu's rows as the board draws them: the shown one has a violet check and keeps its colour. */
-html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded])
-  [data-slot="select-v2-content"]
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
   [data-component="menu-v2-item"] {
   padding: 0 8px;
 }
 
-html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded])
-  [data-slot="select-v2-content"]
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
   [data-component="menu-v2-item"][data-selected]
   [data-slot="menu-v2-item-content"] {
   color: var(--menu-v2-fg);
   font-weight: 440;
 }
 
-html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded])
-  [data-slot="select-v2-content"]
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
   [data-component="menu-v2-item"][data-selected]
   [data-slot="menu-v2-item-indicator"] {
   display: inline-flex;
   color: #b69ff7;
 }
 
-html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded])
-  [data-slot="select-v2-content"]
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
   [data-component="menu-v2-item"][data-selected]
   [data-slot="menu-v2-item-indicator"]
   svg {
   visibility: visible;
 }
 
-html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded])
-  [data-slot="select-v2-content"]
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
   [data-slot="select-v2-listbox"] {
   padding: 2px;
 }
 
-html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded])
-  [data-slot="select-v2-content"]
+html[data-shell="signature"]
+  [data-slot="select-v2-content"]:has([data-slot="select-v2-listbox"] [data-slot="session-review-v2-mode-name"])
   [data-component="menu-v2-item"] {
   margin-top: 0;
 }

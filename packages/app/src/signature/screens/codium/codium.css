@@ -321,7 +321,7 @@ html[data-shell="signature"] [data-vxs-codium="jobs"] [data-slot="job"] [data-sl
 html[data-shell="signature"] [data-vxs="toast-region"]:has([data-vxs-codium="mark"]) {
   /* No wider than its toasts: the region takes the clicks meant for what is under it (the message box). */
   left: auto;
-  max-width: calc(100% - var(--vxs-toast-left, 0px));
+  max-width: calc(100% - var(--vxs-stage-left, 0px));
   box-sizing: border-box;
   padding: 0 12px;
 }
@@ -335,10 +335,6 @@ html[data-shell="signature"] [data-vxs="toast"]:has([data-vxs-codium="mark"]) {
   gap: 8px;
   width: 248px;
   padding: 10px 8px 10px 12px;
-}
-
-html[data-shell="signature"] [data-vxs="toast"]:has([data-vxs-codium="mark"]) * {
-  text-rendering: auto;
 }
 
 html[data-shell="signature"] [data-vxs="toast"]:has([data-vxs-codium="mark"]) [data-part="content"] {
@@ -448,9 +444,7 @@ html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"][r
 }
 
 /* It stands at the message box's model, which it changes: that chip shows as open too. */
-html[data-shell="signature"]
-  body:has([data-vxs-codium="others"]:not([data-closed]))
-  [data-component="vxs-chip"][data-action="prompt-model"] {
+html[data-shell="signature"] [data-component="vxs-chip"][data-action="prompt-model"][data-other-open] {
   background: var(--vxs-row-pressed);
   color: var(--vxs-text);
 }
