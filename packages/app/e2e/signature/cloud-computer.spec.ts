@@ -559,9 +559,6 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
   await installDoorFixtures(page, { overlays: ["walkthrough"], places: ["vectorscope"], toast: true })
   await open(page)
   await watch(page)
-  // A toast stands at the bottom of the window: only a tall one in a low window reaches the screen.
-  await page.setViewportSize({ width: 1520, height: 560 })
-  await expect(view(page)).toHaveCount(1)
   await page.evaluate(() =>
     (window as unknown as { showVxsToast(input: Record<string, unknown>): void }).showVxsToast({
       title: "Saved",
@@ -571,11 +568,21 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
     }),
   )
   const shown = toast(page).locator('[data-vxs="toast"]')
-  await expect(shown).toBeVisible()
-  const box = (await shown.boundingBox())!
   const frame = (await pane(page).locator('[data-slot="screen"]').boundingBox())!
-  const over = box.y < frame.y + frame.height && box.x < frame.x + frame.width && box.x + box.width > frame.x
-  expect(over).toBe(true)
+  const over = async () => {
+    const box = (await shown.boundingBox())!
+    return box.y < frame.y + frame.height && box.x < frame.x + frame.width && box.x + box.width > frame.x
+  }
+  // A toast stands over the message box, so it leaves the screen beside it alone.
+  await expect.poll(over).toBe(false)
+  await expect(view(page)).toHaveCount(1)
+  // Wherever else one may ever stand, the screen makes way for it.
+  const region = page.locator('[data-vxs="toast-region"]')
+  await region.evaluate((element) => {
+    element.style.setProperty("left", "auto", "important")
+    element.style.setProperty("right", "0px", "important")
+  })
+  await expect.poll(over).toBe(true)
   await expect(view(page)).toHaveCount(0)
   await toast(page).getByRole("button", { name: "Close" }).click()
   await expect(view(page)).toHaveCount(1)
