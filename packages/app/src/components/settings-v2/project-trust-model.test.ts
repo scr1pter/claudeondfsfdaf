@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  currentTrustEntries,
   projectTrustFolders,
   projectTrustRefusal,
   projectTrustSummary,
@@ -208,5 +209,18 @@ describe("uniqueTrustWorkspaces", () => {
       { path: "/work/app", status: undefined },
     ]
     expect(uniqueTrustWorkspaces(entries)).toEqual(entries)
+  })
+})
+
+describe("currentTrustEntries", () => {
+  const folder = { path: "/Users/you/vector", kind: "repository" as const }
+  const entries = [{ ...folder, scope: "one" }]
+
+  test("only this server's answers about these folders", () => {
+    expect(currentTrustEntries(entries, "one", [folder])).toEqual(entries)
+    expect(currentTrustEntries(entries, "two", [folder])).toBeUndefined()
+    expect(currentTrustEntries(entries, "one", [{ ...folder, path: "/Users/you/other" }])).toBeUndefined()
+    expect(currentTrustEntries(entries, undefined, [folder])).toBeUndefined()
+    expect(currentTrustEntries(undefined, "one", [folder])).toBeUndefined()
   })
 })

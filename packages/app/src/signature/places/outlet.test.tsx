@@ -23,6 +23,8 @@ const frame = { trigger: (command: string) => asked.push(command), navigate: (hr
 const loaded: {
   router?: typeof import("@solidjs/router")
   PlaceOutlet?: typeof import("./outlet").PlaceOutlet
+  VxsRouteHeader?: typeof import("@vectordevai/ui/signature/recipes/route-header").VxsRouteHeader
+  createLeave?: typeof import("./leave").createLeave
   /** The app's own history, which Back goes through. */
   history?: typeof import("../sidebar/top/history")
 } = {}
@@ -54,10 +56,13 @@ beforeAll(async () => {
   mock.module("../registry/load.glob", () => ({
     places: new Map([
       ["example", { id: "example", header: "none", component: (props: { rest: string }) => `example ${props.rest}` }],
+      ["closing", { id: "closing", header: "none", component: Closing }],
     ]),
   }))
   loaded.router = await import("@solidjs/router")
   loaded.PlaceOutlet = (await import("./outlet")).PlaceOutlet
+  loaded.VxsRouteHeader = (await import("@vectordevai/ui/signature/recipes/route-header")).VxsRouteHeader
+  loaded.createLeave = (await import("./leave")).createLeave
   loaded.history = await import("../sidebar/top/history")
 })
 
@@ -72,6 +77,12 @@ afterAll(() => {
   Bun.plugin.clearAll()
   mock.restore()
 })
+
+/** A place with a header of its own, as Settings and Vectorscope have it. */
+function Closing() {
+  const leave = loaded.createLeave!(frame, "closing")
+  return solid.createComponent(loaded.VxsRouteHeader!, { title: "Closing", closeLabel: "Close", onClose: leave.run })
+}
 
 /** The app opened at an address, as a reload or a link does it. */
 function open(address: string) {
@@ -127,16 +138,16 @@ test("with the switch off a place goes Home", async () => {
 
 const escape = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
 
-test("Escape leaves a place without a Close button once, however often it is pressed, past all of its pages", async () => {
+test("Escape presses Close, which leaves once however often it is pressed, past all of the place's pages", async () => {
   setReady(true)
-  for (const path of ["/session", "/place/example/one", "/place/example/two"]) loaded.history!.followHistory(path)
-  const app = open("/place/example/two")
+  for (const path of ["/session", "/place/closing/one", "/place/closing/two"]) loaded.history!.followHistory(path)
+  const app = open("/place/closing/two")
   await settle()
   escape()
   escape()
   expect(asked).toEqual(["common.goBack"])
   // The step before was another page of the same place.
-  app.go("/place/example/one")
+  app.go("/place/closing/one")
   await settle()
   expect(asked).toEqual(["common.goBack", "common.goBack"])
   app.go("/")
@@ -151,7 +162,7 @@ test("opened by its address, Escape goes Home, and gives the focus back once the
   document.body.innerHTML = "<button>Opened it</button>"
   const opener = document.querySelector("button")!
   opener.focus()
-  const app = open("/place/example")
+  const app = open("/place/closing")
   await settle()
   opener.blur()
   escape()

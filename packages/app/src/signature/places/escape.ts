@@ -1,6 +1,7 @@
 // Escape closes a place: one rule for all of them (outlet.tsx). It is the last to be asked. A menu, a dialog, a search
 // with words in it and a field the person changed have the key first, and so has the place itself, which takes back its
-// own last step (an open form, a question) and calls preventDefault.
+// own last step (an open form, a question) and calls preventDefault. A place without a Close button is left alone: the
+// page of one agent is a chat.
 
 /** Anything open over the page takes Escape first. */
 const OVER = [
@@ -56,12 +57,15 @@ const holdsPlace = (place: HTMLElement | undefined) => {
   return Boolean(at && at !== document.body && !place.contains(at) && place.querySelector(STEP))
 }
 
-/** Runs `close` on an Escape that nothing else wanted. The answer stops it. */
-export function onLeftoverEscape(place: () => HTMLElement | undefined, close: () => void) {
+const CLOSE = '[data-vxs="route-header"] [data-vxs="route-close"]'
+
+/** Presses the place's Close button on an Escape that nothing else wanted. The answer stops it. */
+export function onLeftoverEscape(place: () => HTMLElement | undefined) {
   const last = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) return
+    const close = place()?.querySelector<HTMLElement>(CLOSE)
+    if (event.defaultPrevented || !close) return
     event.preventDefault()
-    close()
+    close.click()
   }
   // What is open is read before anyone hears the key, because it may be gone, or emptied, once they have. The listener
   // that acts is added while the key is on its way, so it stands behind every other one, however late that one came.

@@ -56,8 +56,10 @@ export type SettingsFake = {
   scan: (phone?: string, code?: string) => void
   /** Remote's status changes by itself (a phone attaches, another window acts). */
   change: (next: Partial<RemoteStatus>) => void
-  /** Lets a held call go on, and stops holding or failing that name. */
-  release: (name: string) => void
+  /** Lets a held call go on, and stops holding or failing that name; `failing` leaves it failing. */
+  release: (name: string, failing?: boolean) => void
+  /** What the next reads of the account's plan answer; undefined when it cannot be read. */
+  setPlan: (plan: object | undefined) => void
 }
 
 export const HEAD = { revert: "7".repeat(40), card: "a".repeat(40) }
@@ -234,8 +236,18 @@ function answers(checks: NonNullable<RemoteOptions["checks"]>, hidden: boolean) 
       { id: MONITOR.home, url: "https://vectordev.ai", domainVerified: true, checked: true },
       ...(every
         ? [
-            { id: `mon_unverified${"0".repeat(6)}`, url: "https://docs.vectordev.ai", domainVerified: false, checked: false },
-            { id: `mon_overlimit${"0".repeat(7)}`, url: "https://vectordev.ai/blog", domainVerified: true, checked: false },
+            {
+              id: `mon_unverified${"0".repeat(6)}`,
+              url: "https://docs.vectordev.ai",
+              domainVerified: false,
+              checked: false,
+            },
+            {
+              id: `mon_overlimit${"0".repeat(7)}`,
+              url: "https://vectordev.ai/blog",
+              domainVerified: true,
+              checked: false,
+            },
             {
               id: `mon_dnsfailed${"0".repeat(7)}`,
               url: "https://vectordev.ai/docs",
@@ -314,7 +326,8 @@ export default function scenario(options: Options = {}): Scenario {
                 : plan === "limited"
                   ? ["remote"]
                   : [],
-            entitlements: plan === "signed-out" ? {} : { remote: { computers: 3 }, ...(plan === "ultra" ? { ops: {} } : {}) },
+            entitlements:
+              plan === "signed-out" ? {} : { remote: { computers: 3 }, ...(plan === "ultra" ? { ops: {} } : {}) },
           },
     checks: answers(options.checks ?? "board", options.hidden ?? false),
     shots: {
@@ -391,7 +404,8 @@ export default function scenario(options: Options = {}): Scenario {
             remote.pairing = { state: "failed", message: EXPIRED }
             queueMicrotask(emit)
           }
-          return {
+          // The desktop's status crosses to the page as a copy: every object in it is new each time.
+          return structuredClone({
             enabled: remote.enabled,
             state: remote.state,
             ...(remote.message ? { message: remote.message } : {}),
@@ -399,7 +413,7 @@ export default function scenario(options: Options = {}): Scenario {
             limit: 5,
             viewers: remote.phones.filter((phone) => phone.watching).length,
             pairing: remote.pairing,
-          }
+          })
         }
         const emit = () => {
           const next = status()
@@ -496,11 +510,15 @@ export default function scenario(options: Options = {}): Scenario {
         }
         const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "")
         const verified = (host: string) =>
-          data.domains.some((item) => item.status === "verified" && (host === item.domain || host.endsWith(`.${item.domain}`)))
+          data.domains.some(
+            (item) => item.status === "verified" && (host === item.domain || host.endsWith(`.${item.domain}`)),
+          )
         const change = (list: Body[], id: unknown, next: (item: Body) => Body) =>
           list.map((item) => (item.id === id ? next(item) : item))
         const answer = (request: Body): Body => {
-          const domain = String(request.domain ?? "").trim().toLowerCase()
+          const domain = String(request.domain ?? "")
+            .trim()
+            .toLowerCase()
           switch (request.kind) {
             case "incidents":
               return { incidents: data.incidents }
@@ -544,7 +562,9 @@ export default function scenario(options: Options = {}): Scenario {
               ]
               return {}
             case "verify-domain":
-              data.domains = data.domains.map((item) => (item.domain === domain ? { ...item, status: "verified" } : item))
+              data.domains = data.domains.map((item) =>
+                item.domain === domain ? { ...item, status: "verified" } : item,
+              )
               return {}
             case "remove-domain":
               data.domains = data.domains.filter((item) => item.domain !== domain)
@@ -583,13 +603,16 @@ export default function scenario(options: Options = {}): Scenario {
             data.cards = data.cards.map((card) => (card.number === target.number ? { ...card, state: "merged" } : card))
             data.incidents = data.incidents.map((item) => {
               const undo = (item.release as Body | undefined)?.undo as Body | undefined
-              return undo && undo.number === target.number ? { ...item, state: "resolved", resolvedAt: Date.now() } : item
+              return undo && undo.number === target.number
+                ? { ...item, state: "resolved", resolvedAt: Date.now() }
+                : item
             })
             return { ok: true, message: `Merged #${target.number} in ${target.repository}.` }
           },
         }
 
         // ── The account ──
+        const plan: { answer: object | undefined } = { answer: input.plan }
         const signedIn = input.plan ? input.plan.signedIn : true
         const account = signedIn
           ? { authenticated: true, pending: false, name: "You" }
@@ -602,7 +625,7 @@ export default function scenario(options: Options = {}): Scenario {
           codium: async () => {
             calls.push(["codium"])
             await gate("codium")
-            return input.plan
+            return plan.answer
           },
           offers: async () => ({ enabled: false, plans: [] }),
           onChange: () => () => undefined,
@@ -639,9 +662,12 @@ export default function scenario(options: Options = {}): Scenario {
               Object.assign(remote, next)
               emit()
             },
-            release: (name: string) => {
+            setPlan: (next: object | undefined) => {
+              plan.answer = next
+            },
+            release: (name: string, failing?: boolean) => {
               holds.delete(name)
-              fails.delete(name)
+              if (!failing) fails.delete(name)
               waiting.get(name)?.forEach((go) => go())
               waiting.delete(name)
             },

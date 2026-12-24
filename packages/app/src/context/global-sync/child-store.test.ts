@@ -261,4 +261,46 @@ describe("createChildStoreManager", () => {
       dispose()
     }
   })
+
+  test("loads a project's models, references and language servers only once something shows them", () => {
+    let manager: ReturnType<typeof createChildStoreManager> | undefined
+    const dispose = createOwner((owner) => {
+      manager = createChildStoreManager({
+        owner,
+        scope: ServerScope.local,
+        persist,
+        isBooting: () => false,
+        isLoadingSessions: () => false,
+        onBootstrap() {},
+        onMcp() {},
+        onDispose() {},
+        translate: (key) => key,
+        queryOptions: queryOptionsApi,
+        global: { provider },
+      })
+    })
+    try {
+      if (!manager) throw new Error("manager required")
+      const [store] = manager.child("/in-the-sidebar", { bootstrap: false })
+      const query = querySingles.findLast(
+        (item) => item().queryKey?.[0] === "/in-the-sidebar" && item().queryKey?.[1] === "providers",
+      )
+      expect(store.session).toEqual([])
+      expect(query?.().enabled).toBe(false)
+      expect(manager.providersShown("/in-the-sidebar")).toBe(false)
+
+      expect(store.provider_ready).toBe(true)
+      expect(query?.().enabled).toBe(true)
+      expect(manager.providersShown("/in-the-sidebar")).toBe(true)
+
+      const other = (name: string) =>
+        querySingles.findLast((item) => item().queryKey?.[0] === "/in-the-sidebar" && item().queryKey?.[1] === name)!()
+      expect([other("references").enabled, other("lsp").enabled]).toEqual([false, false])
+      expect([store.reference, store.lsp]).toEqual([[], []])
+      expect([other("references").enabled, other("lsp").enabled]).toEqual([true, true])
+      expect(manager.referencesShown("/in-the-sidebar")).toBe(true)
+    } finally {
+      dispose()
+    }
+  })
 })

@@ -2,8 +2,11 @@
 // from the address, /place/settings/<page>/<section>; with a section the page opens scrolled to it.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
+import { useLocation } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { Dynamic } from "solid-js/web"
+import { resolveRouteServer, useServer } from "@/context/server"
+import { decode64 } from "@/utils/base64"
 import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
 import { createLeave } from "../places/leave"
@@ -17,6 +20,7 @@ import { parseSettingsRest, settingsCatalogue } from "./search-index"
 
 export function SettingsShell(props: { rest: string }) {
   const ctx = useFrameContext()
+  const location = useLocation()
   const hairline = createScrolledHairline()
   const target = () => parseSettingsRest(props.rest)
   // An address with a page that does not exist, that this build does not have yet or that this person does not have,
@@ -38,6 +42,16 @@ export function SettingsShell(props: { rest: string }) {
   }
   const [content, setContent] = createSignal<HTMLElement>()
   const { leaving: closing, run: close } = createLeave(ctx, "settings")
+  const server = useServer()
+  onCleanup(() => {
+    if (!closing()) return
+    // The server of the session behind Settings may have been deleted on the Servers page. A tick later, when the
+    // address is the one that was gone back to.
+    setTimeout(() => {
+      const routed = decode64(/^\/server\/([^/]+)/.exec(location.pathname)?.[1])
+      if (routed && !resolveRouteServer(server.list, routed)) ctx.navigate("/")
+    })
+  })
 
   onMount(() => {
     refreshSettingsFacts()

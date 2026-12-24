@@ -8,5 +8,6 @@ export default definePlace({
   glyph: "artifact",
   component: ArtifactsPlace,
   sidebarSelect: "verb",
-  header: "route",
+  // The screen draws its own, with Close.
+  header: "none",
 })

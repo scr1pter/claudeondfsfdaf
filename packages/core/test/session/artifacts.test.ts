@@ -125,6 +125,18 @@ describe("what counts", () => {
 })
 
 describe("what later calls change", () => {
+  test("a file the edit tool created counts, and one it changed does not", () => {
+    const items = SessionArtifacts.collect(
+      [
+        row("edit", { metadata: { filediff: { file: `${root}/new.md` }, exists: false }, at: 1 }),
+        row("edit", { metadata: { filediff: { file: `${root}/old.md` }, exists: true }, at: 2 }),
+        edit(`${root}/new.md`, { at: 3 }),
+      ],
+      { root },
+    )
+    expect(items.map((item) => [item.title, item.created, item.updated])).toEqual([["new.md", 1, 3]])
+  })
+
   test("a rewrite, an edit and a patch keep one row and make it newer", () => {
     const items = collect([
       write(`${root}/a.md`, false, { at: 1 }),

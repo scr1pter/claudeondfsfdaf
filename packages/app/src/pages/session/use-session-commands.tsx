@@ -12,6 +12,7 @@ import { useLocal } from "@/context/local"
 import { usePermission } from "@/context/permission"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTerminal } from "@/context/terminal"
@@ -24,7 +25,7 @@ import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useTabs } from "@/context/tabs"
 import { openDoor } from "@/signature/frame/doors"
-import { registerSessionFiles } from "@/signature/screens/palette/session-files"
+import { editorFiles, registerSessionFiles } from "@/signature/screens/palette/session-files"
 import { requireServerKey } from "@/utils/session-route"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
@@ -70,6 +71,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const sdk = useSDK()
   const settings = useSettings()
   const sync = useSync()
+  const serverSync = useServerSync()
   const terminal = useTerminal()
   const sessionTabs = useTabs()
   const layout = useLayout()
@@ -192,6 +194,9 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       },
       search: (query) => file.searchFiles(query),
       open: (path) => {
+        // A file tab would close the code editor: the editor opens the file itself.
+        const edit = tabs().active() === "codespace" ? editorFiles() : undefined
+        if (edit) return edit(path)
         const tab = file.tab(path)
         void tabs().open(tab)
         void file.load(path)
@@ -411,6 +416,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const sessionID = params.id
     if (!sessionID) return
 
+    await serverSync().providersSettled(sdk().directory)
+    if (params.id !== sessionID) return
     const model = local.model.current()
     if (!model) {
       showToast({

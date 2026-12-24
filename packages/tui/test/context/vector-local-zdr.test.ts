@@ -54,6 +54,11 @@ describe("zero data retention in the terminal UI", () => {
     expect(zdrRefusal(rows[1]!)).toStartWith("Not sent: zero data retention is on, and Vector has no record")
   })
 
+  test("a newer engine's refusal this app has no words for still says that nothing was sent", () => {
+    const refusal = JSON.parse('"a-code-from-tomorrow"')
+    expect(zdrRefusal({ refusal })).toStartWith("Not sent: zero data retention is on, and Vector can't confirm")
+  })
+
   test("a prompt refused under zero data retention is told apart from any other failure", () => {
     const refused = new Error("Not sent", { cause: { body: { kind: "ZeroDataRetention", message: "Not sent" } } })
     expect(isZdrRefusal(refused)).toBe(true)

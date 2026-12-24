@@ -10,16 +10,13 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-/** A place with this inside, and how often it was closed. */
+/** A place with this inside under its header, and how often its Close button was pressed. */
 function place(html: string) {
-  document.body.innerHTML = `<div id="place">${html}</div><div id="over"></div>`
+  document.body.innerHTML = `<div id="place"><header data-vxs="route-header"><button data-vxs="route-close"></button>
+    </header><main>${html}</main></div><div id="over"></div>`
   const closed = { times: 0 }
-  ends.push(
-    onLeftoverEscape(
-      () => document.querySelector<HTMLElement>("#place") ?? undefined,
-      () => closed.times++,
-    ),
-  )
+  find('[data-vxs="route-close"]').addEventListener("click", () => closed.times++)
+  ends.push(onLeftoverEscape(() => find("#place")))
   return closed
 }
 const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!
@@ -36,13 +33,19 @@ const listen = (run: (event: KeyboardEvent) => void, target: Window | Element = 
 test("Escape closes the place, wherever the focus is", () => {
   const closed = place("<button>One</button><input />")
   expect(press().defaultPrevented).toBe(true)
-  press(find("button"))
-  press(find("input"))
+  press(find("main button"))
+  press(find("main input"))
   expect(closed.times).toBe(3)
   press(document.body, { key: "Enter" })
   press(document.body, { repeat: true })
   press(document.body, { isComposing: true })
   expect(closed.times).toBe(3)
+})
+
+test("a place without a Close button keeps the key for whoever wants it", () => {
+  place("<button>One</button>")
+  find("header").remove()
+  expect(press().defaultPrevented).toBe(false)
 })
 
 test("what the place does with the key itself comes first, also when it listens later", () => {
@@ -59,8 +62,8 @@ test("what the place does with the key itself comes first, also when it listens 
 test("a key that never gets here does not close the place with the next one", () => {
   const closed = place("<button>One</button>")
   const stop = (event: Event) => event.stopPropagation()
-  find("button").addEventListener("keydown", stop)
-  press(find("button"))
+  find("main button").addEventListener("keydown", stop)
+  press(find("main button"))
   press(document.body, { key: "a" })
   expect(closed.times).toBe(0)
 })
@@ -96,8 +99,8 @@ test("a search with words in it is emptied first", () => {
   expect(closed.times).toBe(1)
   // From elsewhere in the place the words of a search hold nothing back.
   type(search, "report")
-  find("button").focus()
-  press(find("button"))
+  find("main button").focus()
+  press(find("main button"))
   expect(closed.times).toBe(2)
   // Words that were in it when the focus came are emptied first as well.
   search.focus()
@@ -149,14 +152,14 @@ test("a line holds the key for what was typed since the focus came to it; longer
   press(line)
   expect(closed.times).toBe(0)
   // Saved, and the focus comes back to it.
-  find("button").focus()
+  find("main button").focus()
   line.focus()
   press(line)
   expect(closed.times).toBe(1)
   const text = find<HTMLTextAreaElement>("textarea")
   type(text, "A few sentences")
-  find("button").focus()
-  press(find("button"))
+  find("main button").focus()
+  press(find("main button"))
   press(document.body)
   expect(closed.times).toBe(1)
   text.remove()

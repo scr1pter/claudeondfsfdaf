@@ -11,7 +11,7 @@ export function useSettingsAvailable() {
   const platform = usePlatform()
   const serverSync = useOptionalServerSync()
   const { plan, refresh } = createSettingsPlan(platform)
-  const read = useEverywhereTab(() => plan.everywhere)
+  const read = useEverywhereTab(() => plan.everywhere, true)
   // Read in an effect: it waits for the computer's preferences on every change, which would blank the whole Settings
   // place if the navigation read it directly.
   const [everywhere, setEverywhere] = createSignal(false)
