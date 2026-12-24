@@ -1183,7 +1183,7 @@ function setShared(tabId: string | undefined, shared: boolean) {
 // A page Vector asked for that is still on its way would replace the one the user has just taken for themselves.
 function stopVectorsLoad(tab: BrowserTab | undefined) {
   const contents = tab?.view.webContents
-  if (!tab?.vectorsLoad || !contents || contents.isDestroyed() || !contents.isLoading()) return
+  if (!tab?.vectorsLoad || !contents || contents.isDestroyed() || !contents.isLoadingMainFrame()) return
   contents.stop()
 }
 

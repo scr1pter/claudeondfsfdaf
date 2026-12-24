@@ -143,6 +143,11 @@ class FakeContents extends Emitter {
   isLoading() {
     return this.loading
   }
+  /** Undefined: the page itself is what loads. */
+  frameOnly?: boolean
+  isLoadingMainFrame() {
+    return this.loading && !this.frameOnly
+  }
   stops = 0
   stop() {
     this.stops++
@@ -879,6 +884,15 @@ describe("tabs", () => {
     expect(login.stops).toBe(2)
     held.land()
     await second
+    // A click of Vector's that became a download brings no page: a frame that loads later is the user's page.
+    login.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
+    login.loading = true
+    login.frameOnly = true
+    await run({ contextId, command: "setShared", shared: false }, event)
+    expect(login.stops).toBe(2)
+    await run({ contextId, command: "setShared", shared: true }, event)
+    login.loading = false
+    login.frameOnly = undefined
     // Its page is there already and only a picture still loads: that is the user's page now, and stays whole.
     const third = run({ contextId, command: "openUrl", url: "http://localhost:3000/shown" })
     await Bun.sleep(5)

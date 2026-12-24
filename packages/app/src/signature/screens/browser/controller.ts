@@ -233,13 +233,14 @@ export function createBrowserController(input: {
   })
 
   // ---- The desktop ----
+  const opening = { count: 0 }
   const absorb = (report: BrowserAutomationRun | undefined) => {
     if (!report?.tabs) return
     // The list's addresses are redacted; the page event's is the one the page is really on.
     const known = state.tabs.find((tab) => tab.active)
     // Only private pages are left, and the desktop puts none of them in front by itself: a blank tab is, till one is
-    // picked.
-    if (report.tabs.length > 0 && !report.tabs.some((tab) => tab.active)) setState("blank", true)
+    // picked, or an address the user entered has its page.
+    if (!opening.count && report.tabs.length > 0 && !report.tabs.some((tab) => tab.active)) setState("blank", true)
     setTabs(
       report.tabs.map((tab) =>
         tab.active &&
@@ -306,6 +307,7 @@ export function createBrowserController(input: {
       return
     }
     const beside = (how.own || state.blank) && open().length > 0
+    opening.count++
     batch(() => {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
       setState({ blank: false, loading: true })
@@ -323,7 +325,14 @@ export function createBrowserController(input: {
         if (told) failed("vxs.browser.openFailed", error)
         return undefined
       })
-      .finally(() => setState("loading", false))
+      .finally(() => {
+        opening.count--
+        // It got no page, and still none is in front.
+        batch(() => {
+          setState("loading", false)
+          if (!opening.count && state.attached && open().length > 0 && !shown()) setState("blank", true)
+        })
+      })
   }
 
   // ---- Control ----
@@ -645,11 +654,12 @@ export function createBrowserController(input: {
   const pick = async (tab: BrowserAgentTab) => {
     if (tab.active) return setState("blank", false)
     if (!(await mine())) return
-    // With none in front the panel stays blank till the desktop has put this one there: it would find none again.
-    if (!agentTab()) await quiet({ command: "switchTab", tabId: tab.id })
-    const there = !!state.tabs.find((item) => item.id === tab.id)?.active
+    // With none in front the panel stays blank till the desktop has put this one there: it would find none again. The
+    // list says so at once, while the switch itself answers only when the page does.
+    const switched = quiet({ command: "switchTab", tabId: tab.id })
+    if (!shown()) await quiet({ command: "listTabs" })
     setState("blank", false)
-    if (!there) await quiet({ command: "switchTab", tabId: tab.id })
+    await switched
   }
   // The page behind the blank tab, or the first one when the desktop has none in front.
   const leaveBlank = () => {
@@ -727,7 +737,9 @@ export function createBrowserController(input: {
     giveBack: () => void giveBack(),
     /** The page is changing hands, so it cannot be given back yet. */
     giving: () => giving() || taking(),
-    showAgentTab: leaveBlank,
+    showAgentTab: () => setState("blank", false),
+    /** Vector has a page behind the blank tab. With only private ones left it has none. */
+    vectorsPage: () => !!agentTab(),
     stop,
     // Steps
     steps,

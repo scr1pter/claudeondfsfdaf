@@ -226,6 +226,63 @@ test("when only a private page is left, a blank tab is in front until the user p
   await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true")
 })
 
+// The desktop with two private pages and none in front, as Vector leaves it when it closes its own.
+async function onlyPrivate(page: Page, state: "idle" | "driving") {
+  const opened = await open(page, { browser: state })
+  await agent(page, { command: "setShared", tabId: "tab_1", shared: false })
+  await agent(page, { command: "openTab", url: "http://localhost:4321/vectors" })
+  await agent(page, { command: "setShared", tabId: "tab_2", shared: false })
+  await agent(page, { command: "closeTab", tabId: "tab_10" })
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  return opened
+}
+
+test("an address entered with only private pages left opens in the panel", async ({ page }) => {
+  await onlyPrivate(page, "idle")
+  await browser(page).getByRole("textbox").first().fill("http://localhost:4321/codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent(page, "openTab")).toHaveLength(1)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.waitForTimeout(300)
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveCount(0)
+  await expect(browser(page).getByRole("textbox").first()).toHaveValue("http://localhost:4321/codium")
+})
+
+test("a page picked with none in front shows at once, and a later pick stays", async ({ page }) => {
+  await onlyPrivate(page, "idle")
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: FakeCommand): Promise<unknown> } }).api
+    const real = api.runBrowserAgent
+    // The first page answers late.
+    api.runBrowserAgent = (input) => {
+      const report = real(input)
+      if (input.command !== "switchTab" || input.tabId !== "tab_1") return report
+      return new Promise((resolve) => setTimeout(() => resolve(real({ command: "listTabs" })), 1_500))
+    }
+  })
+  await browser(page)
+    .getByRole("tab", { name: /Codium/ })
+    .click()
+  await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true", {
+    timeout: 1_200,
+  })
+  const other = browser(page)
+    .getByRole("tab", { name: /vectordev.ai|Browser/ })
+    .last()
+  await other.click()
+  await page.waitForTimeout(2_000)
+  await expect(other).toHaveAttribute("aria-selected", "true")
+  expect((await sent(page, "switchTab")).map((item) => item.tabId)).toEqual(["tab_1", "tab_2"])
+})
+
+test("with no page of Vector's there is none to show, and its run goes on", async ({ page }) => {
+  const { posts } = await onlyPrivate(page, "driving")
+  await expect(browser(page)).toHaveAttribute("data-phase", "driving")
+  await expect(run(page).getByRole("button", { name: "Show" })).toHaveCount(0)
+  expect(posts(/\/abort$/)).toHaveLength(0)
+})
+
 test("a page that crashed is said to have", async ({ page }) => {
   await open(page, { browser: "idle" })
   await page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.crash())
