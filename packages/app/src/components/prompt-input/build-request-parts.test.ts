@@ -294,7 +294,7 @@ describe("buildRequestParts", () => {
 
   test("tells this computer's own engine where an attached file lies, and any other server its name only", () => {
     const sourcePath = "C:\\Users\\Luke\\AppData\\Roaming\\ai.vector.desktop.beta\\vector.global.dat"
-    const sent = (paths?: boolean) =>
+    const sent = (paths?: boolean, takenBack = false) =>
       buildRequestParts({
         prompt: [],
         context: [],
@@ -302,8 +302,8 @@ describe("buildRequestParts", () => {
           {
             type: "image",
             id: "img_external",
-            filename: "vector.global.dat",
-            sourcePath,
+            // Undo and the history give a message back as this computer's engine kept it: the path is the name.
+            ...(takenBack ? { filename: sourcePath } : { filename: "vector.global.dat", sourcePath }),
             mime: "text/plain",
             dataUrl: "data:text/plain;base64,AAA",
           },
@@ -315,9 +315,13 @@ describe("buildRequestParts", () => {
         paths,
       })
 
-    expect(sent(true).requestParts.find((part) => part.type === "file")?.filename).toBe(sourcePath)
-    expect(sent(false).requestParts.find((part) => part.type === "file")?.filename).toBe("vector.global.dat")
-    expect(JSON.stringify(sent())).not.toContain("Luke")
+    for (const takenBack of [false, true]) {
+      const name = (paths?: boolean) =>
+        sent(paths, takenBack).requestParts.find((part) => part.type === "file")?.filename
+      expect(name(true)).toBe(sourcePath)
+      expect(name(false)).toBe("vector.global.dat")
+      expect(JSON.stringify(sent(undefined, takenBack))).not.toContain("Luke")
+    }
   })
 
   test("preserves reference aliases as directory file parts", () => {
