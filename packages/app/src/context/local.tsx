@@ -8,8 +8,8 @@ import { bestOwnFreeModel } from "@vectordevai/core/free-model-choice"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { useParams, useSearchParams } from "@solidjs/router"
-import { batch, createEffect, createMemo, onCleanup, startTransition } from "solid-js"
+import { useParams } from "@solidjs/router"
+import { batch, createEffect, createMemo, startTransition } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useModels } from "@/context/models"
 import { useProviders } from "@/hooks/use-providers"
@@ -70,10 +70,6 @@ const clone = (value: State | undefined) => {
     model: value.model ? { ...value.model } : undefined,
   } satisfies State
 }
-
-/** The new session on screen, by its draft: its agent, model and effort are only in its page until it is a session. */
-const shown = new Map<string, (dir: string, session: string) => void>()
-export const promoteDraftChoice = (draftID: string, dir: string, session: string) => shown.get(draftID)?.(dir, session)
 
 export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
@@ -496,6 +492,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         reset() {
           setStore({ draft: undefined, promoting: undefined })
         },
+        /** The draft's choices as they are now, for a session that is made after its page was left. */
+        keep() {
+          const next = clone(snapshot())
+          const scope = serverSDK().scope
+          return (dir: string, session: string) => void (next && handoff.set(handoffKey(scope, dir, session), next))
+        },
         /** Carries the draft's choices into its new session; `model` is the one its first prompt was routed to. */
         promote(dir: string, session: string, model?: ModelKey) {
           const next = clone({ ...snapshot(), ...(model ? { model } : {}) })
@@ -532,15 +534,6 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         },
       },
     }
-
-    const [search] = useSearchParams<{ draftId?: string }>()
-    createEffect(() => {
-      const draftID = search.draftId
-      const promote = result.session.promote
-      if (!draftID || id()) return
-      shown.set(draftID, promote)
-      onCleanup(() => shown.get(draftID) === promote && shown.delete(draftID))
-    })
     return result
   },
 })

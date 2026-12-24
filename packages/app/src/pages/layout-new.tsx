@@ -123,9 +123,7 @@ import {
   serverName,
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
-import { useTabs } from "@/context/tabs"
-import { carryPrompt } from "@/context/prompt"
-import { promoteDraftChoice } from "@/context/local"
+import { useTabs, type DraftTab } from "@/context/tabs"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -1122,10 +1120,9 @@ export default function NewLayout(props: ParentProps) {
 
   // An agent's copy and its session are on this computer, whichever server is open.
   const agentEngine = createMemo(() => {
-    const local = signature()
-      ? (server.list.find(ServerConnection.builtin) ??
-        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
-      : undefined
+    const local =
+      server.list.find(ServerConnection.builtin) ??
+      (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item)))
     if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
     const context = global.ensureServerCtx(local)
     return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
@@ -1430,35 +1427,49 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
+  // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
+  const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
     const target = taskServer()
-    const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
-    return materializeParallelWorkspaceParent({
+    const draftID = activeDraftID()
+    const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
+    const under = draft && materializing.get(draft.draftID)
+    if (under) return under
+    const made = materializeParallelWorkspaceParent({
       scope,
-      draftID: activeDraftID(),
+      draftID: draft?.draftID,
       createSession: async (sourcePath) => {
-        const session = await target?.sdk
-          .createClient({ directory: sourcePath, throwOnError: true })
-          .session.create()
-          .then((result) => result.data ?? undefined)
-        if (!target || !session) throw new Error("Vector could not create the parent task for this agent workspace.")
-        // The draft was not sent. Its copy is deleted once it is this session.
-        if (draft?.type === "draft") {
-          const { movePastes } = await import("@/components/prompt-input/submit")
-          const carried = await carryPrompt(tabs, draft, session, target.sdk.scope)
-          movePastes(carried.from, carried.to)
-          promoteDraftChoice(draft.draftID, session.directory, session.id)
-        }
+        const { draftSession } = await import("@/components/prompt-input/carry-draft")
+        const session =
+          target &&
+          draft &&
+          (await draftSession({
+            tabs,
+            draft,
+            scope: target.sdk.scope,
+            create: () =>
+              target.sdk
+                .createClient({ directory: sourcePath, throwOnError: true })
+                .session.create()
+                .then((result) => result.data ?? undefined),
+          }))
+        if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
       },
       rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
-        const draft = tabs.draft(draftID)
+        if (!draft) return
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
         else launchedDraft = signature()
       },
+    })
+    if (!draft) return made
+    materializing.set(draft.draftID, made)
+    return made.catch((error: unknown) => {
+      materializing.delete(draft.draftID)
+      throw error
     })
   }
 
@@ -3119,9 +3130,9 @@ export default function NewLayout(props: ParentProps) {
     showToast({ variant: "error", title: "The agent did not start as asked", description: parallelError() })
     setParallelError("")
   }
-  /** Never for another server's session. */
+  /** Never for another server's session. Without the desktop app the launch itself says that it needs one. */
   const submitParallelLaunch = async () => {
-    const elsewhere = launchElsewhere()
+    const elsewhere = (parallelApi() ?? swarmApi()) && launchElsewhere()
     if (elsewhere) {
       setParallelError(elsewhere)
       return

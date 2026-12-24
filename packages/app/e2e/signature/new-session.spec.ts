@@ -3,6 +3,7 @@
 // written before there is a project waits for one. Then the first run's card, the offline notice, the branch menu, the
 // terminal, a small window and a long project name.
 // Run: bunx playwright test e2e/signature/new-session.spec.ts (CI only).
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { expect, test, type Page } from "@playwright/test"
 import base, { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { HOME, LONG, type NewSessionOptions } from "../tools/signature-scenarios/new-session"
@@ -638,6 +639,75 @@ test("access taken back after a send that failed stays taken back on the way bac
   await expect(mode).toHaveText(/Manual/)
   expect(tries).toBe(1)
 })
+
+for (const [access, left] of [
+  ["Full access", false],
+  ["Manual", false],
+  ["Full access", true],
+  ["Manual", true],
+] as const)
+  test(`${access} chosen before the repository goes with the draft into the session the Editor makes${left ? ", also when its page is left meanwhile" : ""}`, async ({
+    page,
+  }) => {
+    // The folder's own setting is the other one.
+    const folder = `${base64Encode(`${HOME}/vector-codium`)}/*`
+    await open(
+      page,
+      { home: true },
+      {
+        storage: { "vector.global.dat:permission": JSON.stringify({ autoAccept: { [folder]: access === "Manual" } }) },
+        // An engine that keeps each session's mode, which every page of its server reads.
+        before: () =>
+          page.route(/\/experimental\/capabilities(?:\?|$)/, (route) =>
+            route.fulfill({ json: { permissionMode: true }, headers: { "access-control-allow-origin": "*" } }),
+          ),
+      },
+    )
+    const told: string[] = []
+    page.on("request", (request) => {
+      if (request.method() !== "OPTIONS" && /\/session\/ses_new\/mode/.test(request.url()))
+        told.push(request.postDataJSON().mode)
+    })
+    const failing = { on: true, asked: 0 }
+    const gate = Promise.withResolvers<void>()
+    await page.route(/\/session(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      failing.asked++
+      if (!failing.on && left) await gate.promise
+      if (!failing.on) return route.fallback()
+      failing.on = false
+      return route.fulfill({
+        status: 500,
+        json: { name: "UnknownError", data: { message: "No" } },
+        headers: { "access-control-allow-origin": "*" },
+      })
+    })
+    const mode = page.locator('[data-chip="mode"]:visible').first()
+    await mode.click()
+    await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+    if (access === "Manual") {
+      await mode.click()
+      await page.getByRole("menuitemradio", { name: /^Manual/ }).click()
+    }
+    await editor(page).click()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(picker(page).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type("codium")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => failing.on).toBe(false)
+    await expect(mode).toHaveAccessibleName(new RegExp(access))
+    await page.locator('[data-vxs-part="mode-switch"]').getByRole("button", { name: "Editor" }).click()
+    if (left) {
+      await expect.poll(() => failing.asked).toBe(2)
+      await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+      await expect(page).toHaveURL(/\/place\/settings/)
+      gate.resolve()
+    }
+    await expect(page).toHaveURL(/ses_new/)
+    await expect(mode).toHaveAccessibleName(new RegExp(access))
+    if (left) await expect.poll(() => told).toEqual([access === "Manual" ? "manual" : "full"])
+  })
 
 test("a message that waited keeps its model, effort and speed", async ({ page }) => {
   const sent = await open(page, { home: true })

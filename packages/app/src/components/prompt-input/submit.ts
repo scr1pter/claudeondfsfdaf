@@ -172,7 +172,7 @@ export function queues(
 type FollowupSendInput = {
   client: DirectorySDK["client"]
   /** The server `client` asks. Only this computer's own engine is told the full path of an attached file. */
-  scope?: ServerScope
+  scope: ServerScope
   serverSync: ServerSync
   sync: DirectorySync
   draft: FollowupDraft
@@ -340,7 +340,8 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
           type: "file" as const,
           mime: attachment.mime,
           url: attachment.dataUrl,
-          filename: attachment.filename,
+          // A message taken back holds the whole path as the name.
+          filename: getFilename(attachment.filename),
         })),
       })
       return true
@@ -853,6 +854,21 @@ export const terminalBox = (box: { shell: () => boolean }) =>
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()
 
+type Made = { id: string; directory: string }
+// The composer of each draft on screen: its choices as they are now, to be given to the session made of the draft.
+const drafting = new Map<string, () => (session: Made) => void>()
+
+/**
+ * The Editor or an agent's launch makes a session of this draft without a message. Until `release` no message can make a
+ * second one. `give`: what the composer on screen gives that session. Undefined while the draft's first message is on its
+ * way.
+ */
+export function takeDraft(draftID: string) {
+  const first = firstSend(`draft:${draftID}`)
+  if (!first.take()) return undefined
+  return { give: drafting.get(draftID)?.(), release: first.release }
+}
+
 /** `from` is the repository the draft was in when it was sent: it may be in another by now. */
 export type NewSessionWorktreeMade = (
   directory: string,
@@ -972,6 +988,43 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus()
       })
     })
+  })
+  createEffect(() => {
+    const draftID = search.draftId
+    if (!draftID || params.id) return
+    // Read at once: the person can be on another page by the time the session is there.
+    const take = () => {
+      const box = prompt.capture()
+      const terminal = input.mode() === "shell"
+      const accept = !planMode.enabled() && input.autoAccept()
+      const ask = input.askInSession?.()
+      const cloud = input.elsewhere?.()
+      const keep = local.session.keep()
+      const client = sdk().client
+      return (session: Made) => {
+        if (accept) void permission.enableAutoAccept(session.id, session.directory)
+        // Manual chosen since then wins, as in a send.
+        if (ask || input.askInSession?.()) void permission.disableAutoAccept(session.id, session.directory)
+        if (cloud)
+          showToast({
+            title: language.t("vxs.composer.host.cloud.left"),
+            description: language.t("vxs.composer.host.cloud.left.about"),
+          })
+        const pass = passUnsent(box, session)
+        if (!shown.get(box)?.length) {
+          keep(session.directory, session.id)
+          // Another page of this server has its own copy of these choices by now, but every page asks the engine.
+          if (accept || ask) void permission.settle(session.id, session.directory, client)
+          return void pass(terminal)
+        }
+        local.session.promote(session.directory, session.id)
+        // Now, so that the history has the command by the time the session's composer reads it.
+        if (input.mode() === "shell") pass(true)
+        started.set(box, pass)
+      }
+    }
+    drafting.set(draftID, take)
+    onCleanup(() => drafting.get(draftID) === take && drafting.delete(draftID))
   })
 
   const errorMessage = (err: unknown) => {
@@ -1172,6 +1225,32 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     navigate(`/${base64Encode(directory)}/session/${session.id}`)
   }
 
+  /** Gives a session that was made without a message what stands in its draft's box. */
+  const passUnsent = (box: ReturnType<typeof prompt.capture>, session: Made) => {
+    const next = prompt.capture({ dir: base64Encode(session.directory), id: session.id })
+    const copy = () => {
+      next.set(box.current(), promptWords(box.current()).length)
+      next.context.items().forEach((item) => next.context.remove(item.key))
+      box.context.items().forEach(next.context.add)
+    }
+    // Saved with the session at once: Vector can be closed before its page is drawn, and the draft's own copy goes.
+    if (input.mode() !== "shell" && !box.shell()) copy()
+    return (terminal: boolean) => {
+      started.delete(box)
+      // The session's box would send a terminal command as a message.
+      const command = terminal || box.shell()
+      if (command && box.dirty()) input.addToHistory(box.current(), "shell")
+      if (command) next.reset()
+      if (!command) {
+        copy()
+        restorePastes(next, "", drafts.get(box))
+      }
+      drafts.delete(box)
+      box.reset()
+      return !command
+    }
+  }
+
   /**
    * Makes a draft's session with the draft's words in its box, and sends nothing: a job for the cloud computer starts
    * from an open conversation. `made` is told the session before its page opens.
@@ -1209,22 +1288,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     input.onNewSessionWorktreeReset?.(draftID)
     made(session.id)
-    const next = prompt.capture({ dir: base64Encode(directory), id: session.id })
     // The box stays on screen until the session's page is drawn, so its words go over then.
-    const pass = (terminal: boolean) => {
-      started.delete(box)
-      // The session's box would send a terminal command as a message.
-      const command = terminal || box.shell()
-      if (command) input.addToHistory(box.current(), "shell")
-      if (!command) {
-        next.set(box.current(), promptWords(box.current()).length)
-        box.context.items().forEach(next.context.add)
-        restorePastes(next, "", drafts.get(box))
-      }
-      drafts.delete(box)
-      box.reset()
-      return !command
-    }
+    const pass = passUnsent(box, { id: session.id, directory })
     const open = !!shown.get(box)?.length
     if (open) started.set(box, pass)
     openSession(session, directory, draft, autoAccept)
@@ -1675,7 +1740,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
                   currentPrompt.flatMap((part) => (part.type === "text" ? [part.content] : [])).join(""),
                   [
                     ...context.flatMap((item) => (item.comment ? [item.comment] : [])),
-                    ...images.map((item) => item.filename),
+                    ...images.map((item) => getFilename(item.filename)),
                     ...currentPrompt.flatMap((part) => (part.type === "file" ? [getFilename(part.path)] : [])),
                     ...context.map((item) => getFilename(item.path)),
                   ],
@@ -1927,7 +1992,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
               type: "file" as const,
               mime: attachment.mime,
               url: attachment.dataUrl,
-              filename: attachment.filename,
+              filename: getFilename(attachment.filename),
             })),
           })
           .catch((err) => {

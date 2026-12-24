@@ -20,11 +20,13 @@ const cleanups: (() => void)[] = []
 /** What the place asks of the frame. */
 const asked: string[] = []
 const frame = { trigger: (command: string) => asked.push(command), navigate: (href: string) => asked.push(href) }
+const follows = { on: false }
 const loaded: {
   router?: typeof import("@solidjs/router")
   PlaceOutlet?: typeof import("./outlet").PlaceOutlet
   VxsRouteHeader?: typeof import("@vectordevai/ui/signature/recipes/route-header").VxsRouteHeader
   createLeave?: typeof import("./leave").createLeave
+  createPlaceClose?: typeof import("../screens/connections/close-place").createPlaceClose
   /** The app's own history, which Back goes through. */
   history?: typeof import("../sidebar/top/history")
 } = {}
@@ -57,12 +59,14 @@ beforeAll(async () => {
     places: new Map([
       ["example", { id: "example", header: "none", component: (props: { rest: string }) => `example ${props.rest}` }],
       ["closing", { id: "closing", header: "none", component: Closing }],
+      ["connected", { id: "connected", header: "none", component: Connected }],
     ]),
   }))
   loaded.router = await import("@solidjs/router")
   loaded.PlaceOutlet = (await import("./outlet")).PlaceOutlet
   loaded.VxsRouteHeader = (await import("@vectordevai/ui/signature/recipes/route-header")).VxsRouteHeader
   loaded.createLeave = (await import("./leave")).createLeave
+  loaded.createPlaceClose = (await import("../screens/connections/close-place")).createPlaceClose
   loaded.history = await import("../sidebar/top/history")
 })
 
@@ -72,6 +76,7 @@ afterEach(() => {
   document.body.replaceChildren()
   setReady(false)
   setOn(true)
+  follows.on = false
 })
 afterAll(() => {
   Bun.plugin.clearAll()
@@ -81,7 +86,23 @@ afterAll(() => {
 /** A place with a header of its own, as Settings and Vectorscope have it. */
 function Closing() {
   const leave = loaded.createLeave!(frame, "closing")
+  // The frame follows the address too, and its effect can come after the one of the place.
+  const location = loaded.router!.useLocation()
+  if (follows.on) solid.createEffect(() => loaded.history!.followHistory(location.pathname))
   return solid.createComponent(loaded.VxsRouteHeader!, { title: "Closing", closeLabel: "Close", onClose: leave.run })
+}
+
+/** A place that closes as Connections does. */
+function Connected() {
+  const location = loaded.router!.useLocation()
+  loaded.createPlaceClose!(
+    { ...frame, pathname: () => location.pathname } as unknown as Parameters<
+      typeof loaded.createPlaceClose & object
+    >[0],
+    "connected",
+  )
+  if (follows.on) solid.createEffect(() => loaded.history!.followHistory(location.pathname))
+  return "Connected"
 }
 
 /** The app opened at an address, as a reload or a link does it. */
@@ -156,6 +177,22 @@ test("Escape presses Close, which leaves once however often it is pressed, past 
   escape()
   expect(asked).toEqual(["common.goBack", "common.goBack"])
 })
+
+for (const place of ["closing", "connected"])
+  test(`Close takes its next step only after the history has seen the last one arrive: ${place}`, async () => {
+    setReady(true)
+    while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
+    asked.splice(0)
+    for (const path of ["/session", `/place/${place}/one`, `/place/${place}/two`]) loaded.history!.followHistory(path)
+    follows.on = true
+    const app = open(`/place/${place}/two`)
+    await settle()
+    escape()
+    app.go(`/place/${place}/one`)
+    await settle()
+    expect(asked).toEqual(["common.goBack", "common.goBack"])
+    expect(loaded.history!.historyPath()).toBe("/session")
+  })
 
 test("opened by its address, Escape goes Home, and gives the focus back once the place is gone", async () => {
   setReady(true)

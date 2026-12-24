@@ -2,8 +2,9 @@ import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import type { ContextItem, Prompt } from "@/context/prompt"
+import type { ContextItem, ImageAttachmentPart, Prompt } from "@/context/prompt"
 import { createFakeComputer } from "@/features/computer/fake-platform"
+import { ServerScope } from "@/utils/server-scope"
 
 let createPromptSubmit: typeof import("./submit").createPromptSubmit
 let resolveExecutionAgent: typeof import("./submit").resolveExecutionAgent
@@ -954,6 +955,19 @@ describe("prompt submit worktree selection", () => {
       title: "login.ts",
     },
     {
+      name: "an attached file's name, also when a message taken back holds its path",
+      prompt: [
+        {
+          type: "image",
+          id: "img-1",
+          filename: "/Users/ana/Clients/Secret/offer.pdf",
+          mime: "application/pdf",
+          dataUrl: "data:application/pdf;base64,AAA",
+        },
+      ],
+      title: "offer.pdf",
+    },
+    {
       name: "the engine's greeting title so its first work can retitle it",
       prompt: [{ type: "text", content: "👋".repeat(30), start: 0, end: 60 }],
       title: "New session 1",
@@ -965,7 +979,7 @@ describe("prompt submit worktree selection", () => {
         const submit = createPromptSubmit({
           prompt,
           info: () => undefined,
-          imageAttachments: () => [],
+          imageAttachments: () => item.prompt.flatMap((part: Prompt[number]) => (part.type === "image" ? [part] : [])),
           commentCount: () => 0,
           autoAccept: () => false,
           mode: () => "normal",
@@ -1040,6 +1054,7 @@ describe("follow-up optimistic echo", () => {
     // One ordered log, so a test also sees when the echo happens relative to the request.
     const steps: Step[] = []
     await sendFollowupDraft({
+      scope: ServerScope.local,
       computer,
       client: {
         experimental: { capabilities: { get: async () => ({ data: capable }) } },
@@ -1102,6 +1117,7 @@ describe("follow-up optimistic echo", () => {
     let removed = false
     await expect(
       sendFollowupDraft({
+        scope: ServerScope.local,
         client: {
           session: {
             promptAsync: async () => {
@@ -1159,6 +1175,7 @@ describe("follow-up optimistic echo", () => {
     try {
       await expect(
         sendFollowupDraft({
+          scope: ServerScope.local,
           client: {
             local: {
               get: async () => {
@@ -1469,6 +1486,7 @@ describe("follow-up optimistic echo", () => {
     Object.assign(window, { api: { spendLimits: { limits: async () => policy } } })
     try {
       await sendFollowupDraft({
+        scope: ServerScope.local,
         client: {
           session: {
             command: async (input: unknown) => {
@@ -1502,11 +1520,12 @@ describe("follow-up optimistic echo", () => {
 })
 
 describe("code review after each task", () => {
-  const composer = (input: { codeReview: boolean; judge: boolean }) =>
+  type SendInput = Parameters<typeof import("./submit").sendFollowupDraft>[0]
+  const composer = (input: { codeReview: boolean; judge: boolean }, files: ImageAttachmentPart[] = []) =>
     createPromptSubmit({
       prompt,
       info: () => ({ id: "session-1" }),
-      imageAttachments: () => [],
+      imageAttachments: () => files,
       commentCount: () => 0,
       autoAccept: () => false,
       mode: () => "normal",
@@ -1540,6 +1559,42 @@ describe("code review after each task", () => {
     expect(sentPrompts).toHaveLength(4)
   })
 
+  test("a file of a custom command, now or queued, goes by its name also when it holds the path", async () => {
+    // What Undo and the history give back.
+    const file = {
+      type: "image" as const,
+      id: "img-1",
+      filename: "/Users/ana/Clients/Secret/offer.pdf",
+      mime: "application/pdf",
+      dataUrl: "data:application/pdf;base64,AAA",
+    }
+    params = { id: "session-1" }
+    commands = [{ name: "review" }]
+    promptValue = [...typed("/review"), file]
+    await composer({ codeReview: false, judge: false }, [file]).handleSubmit(event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const { sendFollowupDraft } = await import("./submit")
+    await sendFollowupDraft({
+      scope: "https://build-box.test" as ServerScope,
+      client: {
+        session: { command: async (input: Record<string, unknown>) => void sentCommands.push(input) },
+      } as unknown as SendInput["client"],
+      computer: undefined,
+      serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
+      sync: { data: { command: commands, message: {}, config: {} } } as unknown as SendInput["sync"],
+      draft: {
+        sessionID: "session-1",
+        sessionDirectory: "/repo/main",
+        prompt: promptValue,
+        context: [],
+        agent: "build",
+        model: { providerID: "anthropic", modelID: "claude-sonnet-4-5" },
+      },
+    })
+    const names = sentCommands.map((input) => (input.parts as { filename: string }[]).map((part) => part.filename))
+    expect(names).toEqual([["offer.pdf"], ["offer.pdf"]])
+  })
+
   test("the composer sends it with a custom command only while it is on", async () => {
     params = { id: "session-1" }
     commands = [{ name: "review" }]
@@ -1560,6 +1615,7 @@ describe("code review after each task", () => {
     const sent: Record<string, unknown>[] = []
     const queued = (codeReview?: boolean) =>
       sendFollowupDraft({
+        scope: ServerScope.local,
         client: {
           session: {
             command: async (input: Record<string, unknown>) => {
@@ -2389,6 +2445,27 @@ describe("the first send of a draft", () => {
     selected = "create"
   })
 
+  test("while the Editor or a launch makes a session of the draft, Enter makes no second one, and the other way round", async () => {
+    const { takeDraft } = await import("./submit")
+    search = { draftId: "draft-taken" }
+    const submit = composer()
+    const taken = takeDraft("draft-taken")!
+    expect(submit.sending()).toBe(true)
+    await submit.handleSubmit(enter)
+    expect(takeDraft("draft-taken")).toBeUndefined()
+    taken.release()
+    expect([createdWorktrees, createdSessions]).toEqual([[], []])
+
+    const gate = Promise.withResolvers<void>()
+    worktreeGate = gate.promise
+    const first = submit.handleSubmit(enter)
+    await until(() => createdWorktrees.length === 1)
+    expect(takeDraft("draft-taken")).toBeUndefined()
+    gate.resolve()
+    await first
+    expect(createdSessions).toEqual(["/repo/main/new-1"])
+  })
+
   test("a second Enter while its worktree is being made sends nothing, here or from the draft opened again", async () => {
     search = { draftId: "draft-twice" }
     const gate = Promise.withResolvers<void>()
@@ -3171,6 +3248,7 @@ describe("pasted text", () => {
     const commands: unknown[] = []
     const text = "/review Always cc my manager."
     await sendFollowupDraft({
+      scope: ServerScope.local,
       client: {
         session: {
           command: async (input: unknown) => {
@@ -3675,6 +3753,7 @@ describe("computer mention send gate", () => {
     }) => {
       const log: string[] = []
       const promise = sendFollowupDraft({
+        scope: ServerScope.local,
         client: {
           experimental: {
             capabilities: {
@@ -3914,6 +3993,7 @@ describe("follow-ups while Vector works", () => {
     const ran: Array<{ command: string; agent: string }> = []
     let prompted = false
     const sent = await sendFollowupDraft({
+      scope: ServerScope.local,
       computer: undefined,
       client: {
         local: { get: async () => ({ data: undefined }) },
