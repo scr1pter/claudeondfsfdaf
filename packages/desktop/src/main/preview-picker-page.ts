@@ -554,6 +554,9 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
       if (tag !== "template" && UNSEEN.has(tag)) return
       if (secretField(node)) return add(depth, "<!-- a password, code or card field, left out -->")
       if (VOID.has(tag)) return add(depth, open(node))
+      // What the page hides, the user cannot see they are sending.
+      const style = styleOf(node)
+      if (style.display === "none" || style.visibility === "hidden") return add(depth, `${open(node)}…</${tag}>`)
       if (CLOSED.has(tag) || editable(node))
         return add(
           depth,

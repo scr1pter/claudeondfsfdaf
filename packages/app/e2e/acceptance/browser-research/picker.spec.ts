@@ -359,6 +359,21 @@ test("an address in a style goes without its sign-in, query and data, as every a
   expect(named((await picker.read()).styles, "background-image")).toBe('url("data:image/svg+xml…")')
 })
 
+test("what the page does not show is in the outline without its text", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<section id="box"><b>Seen</b><span id="gone" hidden>gone-private</span><i class="off">off-<u>private</u></i><em class="unseen">unseen-private</em></section>`,
+    { head: ".off{display:none}.unseen{visibility:hidden}#box{display:block;height:60px}" },
+  )
+  const box = (await page.locator("#box").boundingBox())!
+  await picker.at(box.x + 400, box.y + 40)
+  const read = await picker.read()
+  expect(read.label).toBe("section#box")
+  expect(read.html).toContain("<b>Seen</b>")
+  expect(read.html).toContain('<span id="gone" hidden>…</span>')
+  expect(JSON.stringify(read)).not.toContain("private")
+})
+
 test("a picture has neither the outline nor what is typed into fields, and the page is put back as it was", async ({
   page,
 }) => {
