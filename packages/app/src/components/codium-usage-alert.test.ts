@@ -93,7 +93,9 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
     },
     usageAlerts: memory(),
     vectorAccount: { codium: async () => listed },
-  } satisfies Pick<Platform, "notify" | "phoneAlerts" | "usageAlerts"> & { vectorAccount: Pick<VectorAccountPlatform, "codium"> }
+  } satisfies Pick<Platform, "notify" | "phoneAlerts" | "usageAlerts"> & {
+    vectorAccount: Pick<VectorAccountPlatform, "codium">
+  }
   return {
     phone,
     desktop,
@@ -470,7 +472,8 @@ describe("the 80% usage alert without Settings open", () => {
     codiumTurnEnded()
     await app.elapse()
     expect(app.desktop).toEqual([DESKTOP_TITLE])
-    const source = await Bun.file(`${import.meta.dir}/use-codium-status.ts`).text()
+    // A Windows checkout has CRLF.
+    const source = (await Bun.file(`${import.meta.dir}/use-codium-status.ts`).text()).replaceAll("\r\n", "\n")
     expect(source.slice(source.indexOf("sendUsageAlert({"))).toMatch(/^sendUsageAlert\(\{[^}]*\n {6}platform,\n/)
     const layout = await Bun.file(`${import.meta.dir}/../pages/layout-new.tsx`).text()
     expect(layout).toContain("watchUsageAlerts({")

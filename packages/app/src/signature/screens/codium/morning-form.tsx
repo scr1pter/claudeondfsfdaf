@@ -1,6 +1,7 @@
 // Done by Morning's form (U32; Codium board, view=morning): the job, how the report judges it, its size and length,
 // when it aims to deliver, and the most it can use of the month. The logic is today's (`useHostedStart`): the same
-// checks, the same request, and the report returns to this conversation.
+// checks, the same request, and the report returns to this conversation. `/cloud` and the host menu open it to start a
+// job now (`mode: "now"`), which no board draws: the same form without what only the morning needs.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import {
@@ -18,24 +19,27 @@ import {
   accessLine,
   canStart,
   ceilingLine,
+  COMPOSER_ACTION,
+  HOSTED_LINE,
   hoursLine,
   minuteChoices,
   minutesLabel,
   rampLine,
   SIZE_LABELS,
 } from "@/features/cloud/hosted/hosted-model"
-import { LIMITS, SIZES, type HostedSize } from "@/features/cloud/hosted/hosted-requests"
+import { LIMITS, SIZES } from "@/features/cloud/hosted/hosted-requests"
 import { onePress, typeset } from "@/features/cloud/hosted/signature-hosted-bar"
 import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
 import { held } from "@/utils/resource"
+import { dropRepeats } from "./modal"
 import { showCodiumToast } from "./toast"
 
 export default function MorningForm(props: {
   computer: HostedComputer
   prompt?: string
-  size?: HostedSize
-  minutes?: number
+  /** Default: "morning". */
+  mode?: "now" | "morning"
   shut?: (again: () => void) => Promise<boolean>
   onStarted?: (cut: boolean) => void
   close: () => void
@@ -44,14 +48,13 @@ export default function MorningForm(props: {
   const id = createUniqueId()
   // A job sent as the form is closed still says how it went; it must not close a form opened since.
   const life = { shown: true }
+  const box: { what?: HTMLTextAreaElement } = {}
   onCleanup(() => {
     life.shown = false
   })
   const job = useHostedStart(props.computer, {
     prompt: props.prompt ?? "",
-    mode: "morning",
-    size: props.size,
-    minutes: props.minutes,
+    mode: props.mode ?? "morning",
     time: (at) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }),
     toast: (options) =>
       typeof options === "string" || options.variant === "error"
@@ -65,11 +68,13 @@ export default function MorningForm(props: {
     shut: props.shut,
     onStarted: (cut) => props.onStarted?.(cut),
     onLate: () => {
-      const title = language.t(job.unsure() ? "vxs.codium.morning.unsure" : "vxs.codium.morning.refused")
-      showToast({ variant: "error", title, description: problem() })
+      const refused = now() ? "vxs.commands.cloud.refused" : "vxs.codium.morning.refused"
+      showToast({ variant: "error", title: job.unsure() ? unsure() : language.t(refused), description: problem() })
     },
     close: () => life.shown && props.close(),
   })
+  const now = () => job.mode() === "now"
+  const unsure = () => language.t(now() ? "vxs.commands.cloud.unsure" : "vxs.codium.morning.unsure")
   const status = () => props.computer.status()
   const choices = () => minuteChoices(job.plan()?.jobMinutes)
   const estimate = () => (job.estimate.loading ? undefined : held(job.estimate))
@@ -80,40 +85,61 @@ export default function MorningForm(props: {
   const problem = () => {
     const text = job.problem()
     if (!text) return
-    return typeset(job.unsure() ? language.t("vxs.codium.morning.look", { problem: text }) : text)
+    return typeset(job.unsure() && !now() ? language.t("vxs.codium.morning.look", { problem: text }) : text)
   }
   const ready = () =>
     canStart(status()) && Boolean(job.prompt().trim()) && estimate()?.band?.share !== "more than your month"
 
   return (
     <VxsDialog open onOpenChange={(open) => !open && props.close()} width={520}>
-      <div data-vxs-codium="morning">
+      <div data-vxs-codium="morning" data-mode={job.mode()}>
         <VxsDialogHeader
-          title={language.t("vxs.codium.morning.title")}
-          description={language.t("vxs.codium.morning.about")}
+          title={now() ? COMPOSER_ACTION : language.t("vxs.codium.morning.title")}
+          description={now() ? typeset(HOSTED_LINE) : language.t("vxs.codium.morning.about")}
           closeLabel={language.t("vxs.codium.close")}
           closeTitle={language.t("vxs.codium.close")}
         />
         <VxsDialogBody>
+          <Show when={now() && props.computer.overnight()}>
+            <VxsSegmented
+              aria-label={language.t("vxs.codium.start.when")}
+              value="now"
+              onChange={(value) => {
+                if (value !== "morning") return
+                // The button goes, so the keyboard goes on first, without the rest of a key held down on it.
+                dropRepeats()
+                box.what?.focus({ preventScroll: true })
+                job.setMode("morning")
+              }}
+            >
+              <VxsSegmentedItem value="now">{language.t("vxs.codium.start.now")}</VxsSegmentedItem>
+              <VxsSegmentedItem value="morning">{language.t("vxs.codium.morning.title")}</VxsSegmentedItem>
+            </VxsSegmented>
+          </Show>
           <label for={`${id}-what`}>{language.t("vxs.codium.morning.what")}</label>
           <textarea
             id={`${id}-what`}
             rows={2}
             data-slot="what"
-            // The dialog gives the keyboard to its first button (Close) a task after it opens; this comes after that.
-            ref={(el) => setTimeout(() => setTimeout(() => el.focus({ preventScroll: true })))}
+            ref={(el) => {
+              box.what = el
+              // The dialog gives the keyboard to its first button (Close) a task after it opens; this comes after that.
+              setTimeout(() => setTimeout(() => el.focus({ preventScroll: true })))
+            }}
             value={job.prompt()}
-            maxLength={LIMITS.jobPrompt}
+            maxLength={now() ? LIMITS.prompt : LIMITS.jobPrompt}
             onInput={(event) => job.setPrompt(event.currentTarget.value)}
           />
-          <label for={`${id}-criteria`}>{language.t("vxs.codium.morning.criteria")}</label>
-          <textarea
-            id={`${id}-criteria`}
-            rows={3}
-            data-slot="criteria"
-            value={job.criteria()}
-            onInput={(event) => job.setCriteria(event.currentTarget.value)}
-          />
+          <Show when={!now()}>
+            <label for={`${id}-criteria`}>{language.t("vxs.codium.morning.criteria")}</label>
+            <textarea
+              id={`${id}-criteria`}
+              rows={3}
+              data-slot="criteria"
+              value={job.criteria()}
+              onInput={(event) => job.setCriteria(event.currentTarget.value)}
+            />
+          </Show>
           <div data-slot="row">
             <div>
               <div data-slot="label">{language.t("vxs.codium.morning.size")}</div>
@@ -165,15 +191,17 @@ export default function MorningForm(props: {
                 </VxsMenuContent>
               </VxsMenu>
             </div>
-            <div data-slot="by">
-              <label for={`${id}-by`}>{language.t("vxs.codium.morning.by")}</label>
-              <input
-                id={`${id}-by`}
-                type="time"
-                value={job.deliverAt()}
-                onInput={(event) => job.setDeliverAt(event.currentTarget.value)}
-              />
-            </div>
+            <Show when={!now()}>
+              <div data-slot="by">
+                <label for={`${id}-by`}>{language.t("vxs.codium.morning.by")}</label>
+                <input
+                  id={`${id}-by`}
+                  type="time"
+                  value={job.deliverAt()}
+                  onInput={(event) => job.setDeliverAt(event.currentTarget.value)}
+                />
+              </div>
+            </Show>
           </div>
           <p role="status" data-slot="ceiling" title={typeset(hoursLine(status()) ?? "") || undefined}>
             {ceiling()}
@@ -181,9 +209,11 @@ export default function MorningForm(props: {
           <For each={[accessLine(status()), rampLine(job.plan())].filter((line) => line !== undefined)}>
             {(line) => <p data-slot="note">{typeset(line)}</p>}
           </For>
-          <button type="button" data-slot="link" onClick={() => openDoor("cloud-jobs", { computer: props.computer })}>
-            {language.t("vxs.codium.morning.jobs")}
-          </button>
+          <Show when={!now()}>
+            <button type="button" data-slot="link" onClick={() => openDoor("cloud-jobs", { computer: props.computer })}>
+              {language.t("vxs.codium.morning.jobs")}
+            </button>
+          </Show>
           <Show when={problem()}>
             {(text) => (
               <p
@@ -191,6 +221,10 @@ export default function MorningForm(props: {
                 data-slot="problem"
                 ref={(el) => queueMicrotask(() => el.scrollIntoView({ block: "nearest" }))}
               >
+                <Show when={now() && job.unsure()}>
+                  {unsure()}
+                  <br />
+                </Show>
                 {text()}
               </p>
             )}
@@ -207,7 +241,7 @@ export default function MorningForm(props: {
             onKeyDown={onePress}
             onClick={() => void job.start()}
           >
-            {language.t("vxs.codium.morning.queue")}
+            {language.t(now() ? "vxs.codium.start.start" : "vxs.codium.morning.queue")}
           </VxsButton>
         </VxsDialogFooter>
       </div>

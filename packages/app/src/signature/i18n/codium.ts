@@ -2,6 +2,9 @@
 // view=jobs, view=alert and view=limit). What a job is doing, why it ended, the ceiling and every refusal come from
 // features/cloud/hosted/hosted-model.ts.
 export const codium = {
+  "vxs.codium.start.when": "When",
+  "vxs.codium.start.now": "Start now",
+  "vxs.codium.start.start": "Start",
   "vxs.codium.morning.title": "Done by Morning",
   "vxs.codium.morning.about":
     "A computer Vector runs for you: close the laptop and Vector finishes the job. Watch it live and take over whenever you like.",
@@ -52,6 +55,10 @@ export const codium = {
     "Codium {{plan}} ends {{date}}. Change plan to keep going now, or pick a model on your own key or a free model.",
   "vxs.codium.limit.switches":
     "Codium {{plan}} switches to {{next}} on {{date}}. Change plan to keep going now, or pick a model on your own key or a free model.",
+  // On a subagent's page, which has no message box to choose a model for.
+  "vxs.codium.limit.renews.plan": "Codium {{plan}} renews {{date}}. Change plan to keep going now.",
+  "vxs.codium.limit.ends.plan": "Codium {{plan}} ends {{date}}. Change plan to keep going now.",
+  "vxs.codium.limit.switches.plan": "Codium {{plan}} switches to {{next}} on {{date}}. Change plan to keep going now.",
   "vxs.codium.limit.change": "Change plan",
   "vxs.codium.limit.change.tip": "Opens Settings › Account with Monthly plans open",
   "vxs.codium.limit.choose": "Choose another model",

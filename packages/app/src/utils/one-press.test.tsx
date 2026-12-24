@@ -40,6 +40,14 @@ beforeAll(() => {
     },
   })
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  // The shell's list of its own parts, which Vite makes.
+  mock.module("@/signature/registry/load.glob", () => ({
+    commands: {},
+    feeds: {},
+    overlays: {},
+    panels: {},
+    places: {},
+  }))
 })
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()

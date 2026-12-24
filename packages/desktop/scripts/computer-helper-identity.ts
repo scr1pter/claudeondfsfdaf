@@ -8,7 +8,7 @@ import { Computer } from "@vectordevai/schema/computer"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
 import { Hands } from "@vectordevai/schema/hands"
 import { PositiveInt } from "@vectordevai/schema/schema"
-import { APP_IDS, EXECUTABLE_NAMES } from "./channel-ids"
+import { APP_IDS, WINDOWS_EXECUTABLE_NAMES } from "./channel-ids"
 
 /**
  * Vector Hands' shared helper inputs (build contract section 2.11, C1).
@@ -183,7 +183,7 @@ function requireConsistent(identity: Identity) {
   if (Object.values(APP_IDS).toSorted().join() !== [...ComputerApps.VECTOR_APP_IDS].toSorted().join())
     throw new Error("The desktop channel ids differ from ComputerApps.VECTOR_APP_IDS")
   const binaries: readonly string[] = ComputerApps.VECTOR_WINDOWS_BINARIES
-  const executables = [...Object.values(EXECUTABLE_NAMES).map((name) => `${name}.exe`), identity.windows.executable]
+  const executables = [...Object.values(WINDOWS_EXECUTABLE_NAMES).map((name) => `${name}.exe`), identity.windows.executable]
   const missing = executables.filter((name) => !binaries.includes(name))
   if (missing.length) throw new Error(`ComputerApps.VECTOR_WINDOWS_BINARIES lacks ${missing.join(", ")}`)
   if (identity.bundleIdSuffix !== ComputerApps.HELPER_SUFFIX)
@@ -202,7 +202,7 @@ function requireConsistent(identity: Identity) {
       helperBundleId: Hands.helperBundleId(APP_IDS[channel]),
       helperName,
       electronHelperIds: ComputerApps.ELECTRON_HELPER_SUFFIXES.map((suffix) => `${APP_IDS[channel]}.${suffix}`),
-      windowsExecutable: `${EXECUTABLE_NAMES[channel]}.exe`,
+      windowsExecutable: `${WINDOWS_EXECUTABLE_NAMES[channel]}.exe`,
     }
   })
 }

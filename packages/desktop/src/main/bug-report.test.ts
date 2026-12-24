@@ -54,6 +54,34 @@ const deps = (fetcher: typeof fetch, token?: string) => ({
   ...(token ? { token: async () => token } : {}),
 })
 
+test("a report names the channel the app was built for, not one from the computer it runs on", async () => {
+  const run = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "--define",
+      `import.meta.env.VECTOR_CHANNEL:${JSON.stringify("beta")}`,
+      "--eval",
+      `import { plugin } from "bun"
+plugin({ name: "electron", setup: (build) => void build.module("electron", () => ({ loader: "object", exports: { app: {} } })) })
+const { sendBugReport } = await import(${JSON.stringify(join(import.meta.dir, "bug-report.ts"))})
+const sent = []
+await sendBugReport({ message: "The window is empty" }, async () => undefined, {
+  file: ${JSON.stringify(file)},
+  version: "1.99.120",
+  fetch: async (url, init) => {
+    sent.push(JSON.parse(init.body).channel)
+    return Response.json({ delivered: true })
+  },
+})
+console.log(sent.join())`,
+    ],
+    { env: { ...process.env, VECTOR_CHANNEL: "prod" }, stdout: "pipe", stderr: "pipe" },
+  )
+  const [out, error] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()])
+  expect({ error, out: out.trim(), code: await run.exited }).toEqual({ error: "", out: "beta", code: 0 })
+})
+
 test("keeps the report's id with a 60-character title, and the renderer sees only its hash", async () => {
   const { calls, fetcher } = service(() => Response.json({ delivered: true, id: "email_1", report: { id: ID } }))
   const message = `\n  ${"The diff view froze when I opened a very large JSON file in the review pane".padEnd(90, "!")}\nmore`

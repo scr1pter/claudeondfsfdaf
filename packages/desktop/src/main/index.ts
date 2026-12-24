@@ -37,7 +37,9 @@ import {
   getMainWindows,
   isAppQuitting,
   isTrustedRendererUrl,
+  opensInSignature,
   registerRendererProtocol,
+  setDesignHandler,
   setLeavingHandler,
   setRelaunchHandler,
   setAppQuitting,
@@ -911,17 +913,25 @@ const main = Effect.gen(function* () {
 
   const windows = restoreMainWindows()
   if (windows.length) {
-    createMenu({
-      trigger: (id) => {
-        const win = getLastFocusedWindow()
-        if (win) sendMenuCommand(win, id)
-      },
-      checkForUpdates: () => {
-        void showUpdaterDialog(updater, true)
-      },
-      relaunch: () => {
-        relaunch()
-      },
+    const menu = (signature: boolean) => {
+      createMenu({
+        signature,
+        trigger: (id) => {
+          const win = getLastFocusedWindow()
+          if (win) sendMenuCommand(win, id)
+        },
+        checkForUpdates: () => {
+          void showUpdaterDialog(updater, true)
+        },
+        relaunch: () => {
+          relaunch()
+        },
+      })
+      return signature
+    }
+    let shown = menu(opensInSignature())
+    setDesignHandler((signature) => {
+      if (signature !== shown) shown = menu(signature)
     })
   }
 })

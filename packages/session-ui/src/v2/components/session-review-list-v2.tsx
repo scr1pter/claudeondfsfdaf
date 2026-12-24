@@ -44,6 +44,8 @@ export type SessionReviewListV2Props = {
   /** Shown instead of rows when there are no diffs: loading, empty and no-git states. */
   empty?: JSX.Element
   footer?: JSX.Element
+  /** The changes could not be read; `empty` says why. */
+  unread?: boolean
   /** The Signature shell's list: the board's tooltips. */
   signature?: boolean
 }
@@ -84,7 +86,9 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
       new Map<string, number>(),
     ),
   )
-  const summary = () => plural(SUMMARY_KEY[props.mode], props.diffs.length)
+  // Changes that could not be read are not "0 files changed".
+  const summary = () =>
+    props.unread ? i18n.t(MODE_KEY[props.mode]) : plural(SUMMARY_KEY[props.mode], props.diffs.length)
   const switchable = () => (props.modes?.length ?? 0) > 1
   const filterShown = () => props.diffs.length > FILTER_THRESHOLD || filterRequested() || props.filter.length > 0
   // Memoize the slot getters so the Show conditions do not instantiate throwaway elements.
@@ -161,7 +165,11 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                 gutter={6}
                 onSelect={(mode) => mode && props.onModeChange?.(mode)}
               >
-                {(mode) => i18n.t(MODE_KEY[mode])}
+                {(mode) => (
+                  <Show when={props.signature} fallback={i18n.t(MODE_KEY[mode])}>
+                    <span data-slot="session-review-v2-mode-name">{i18n.t(MODE_KEY[mode])}</span>
+                  </Show>
+                )}
               </SelectV2>
             </Show>
           </span>

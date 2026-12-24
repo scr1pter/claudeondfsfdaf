@@ -640,6 +640,24 @@ test("flag on: a shortcut the person recorded replaces the default one", async (
   await expect(sidebar).toBeHidden()
 })
 
+test("flag on: the sidebar's tooltips name the keys the person has", async ({ page }) => {
+  // Search has none, and Back's own went to the Live popover.
+  const keybinds = { "sidebar.toggle": "mod+shift+u", "file.open": "none", "live.open": "mod+[" }
+  await open(page, {}, { settings: { keybinds } })
+  const mac = (await mod(page)) === "Meta"
+  const hide = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Hide sidebar" })
+  await expect(hide).toHaveAttribute("title", mac ? "Hide sidebar  ⇧⌘U" : "Hide sidebar  Ctrl+Shift+U")
+  await expect(verb(page, "Search")).toHaveAttribute("title", "Search")
+  await expect(page.locator("[data-vxs-sidebar]").getByRole("button", { name: /^Back/ })).toHaveAttribute(
+    "title",
+    "Back",
+  )
+  await expect(verb(page, "New session")).toHaveAttribute("title", mac ? "New session  ⌘N" : "New session  Ctrl+N")
+  await hide.click()
+  const show = page.locator('[data-vxs-part="hidden-chrome"]').getByRole("button", { name: /^Show sidebar/ })
+  await expect(show).toHaveAttribute("title", mac ? "Show sidebar  ⇧⌘U" : "Show sidebar  Ctrl+Shift+U")
+})
+
 const chat = (page: Page) =>
   page.locator("[data-vector-session-conversation]").evaluate((node) => (node as HTMLElement).offsetWidth)
 

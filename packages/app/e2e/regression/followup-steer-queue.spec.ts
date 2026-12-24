@@ -274,6 +274,47 @@ for (const how of ["the message's button", "/undo"])
     await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
   })
 
+test("an undo between two runs holds a queued message that still waits for its last question", async ({ page }) => {
+  const headers = { "access-control-allow-origin": "*" }
+  const gate = Promise.withResolvers<void>()
+  const asked = { late: false, count: 0 }
+  const { app, idle } = await busySession(page, { followup: "queue" }, async () => {
+    await page.route(/\/experimental\/capabilities(?:\?|$)/, (route) =>
+      route.fulfill({ headers, json: { zeroDataRetention: true } }),
+    )
+    await page.route(/\/zdr(?:\?|$)/, async (route) => {
+      if (asked.late && route.request().method() === "GET") {
+        asked.count++
+        await gate.promise
+      }
+      return route.fulfill({ headers, json: { enabled: false, models: [], held: [] } })
+    })
+    await page.route(/\/session\/[^/]+\/revert(?:\?|$)/, (route) =>
+      route.fulfill({ headers, json: session(rootID, rootTitle, { revert: { messageID: "msg_0001_user" } }) }),
+    )
+  })
+  const text = "Then delete the old parser"
+  await type(page, text)
+  await page.keyboard.press("Enter")
+  await expect(row(page)).toContainText(text)
+
+  // The turn ends, and the engine first asks its model servers what they keep.
+  asked.late = true
+  await idle()
+  await expect.poll(() => asked.count).toBeGreaterThan(0)
+  const reverted = page.waitForRequest((request) => new URL(request.url()).pathname === `/session/${rootID}/revert`)
+  await page.getByRole("button", { name: "Revert message", exact: true }).first().press("Enter")
+  await reverted
+  gate.resolve()
+
+  const paused = followups(page).getByRole("status")
+  await expect(paused).toContainText("Queue paused")
+  await page.waitForTimeout(500)
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+  await paused.getByRole("button", { name: "Resume", exact: true }).click()
+  await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
+})
+
 test("a message that joins or leaves the queue leaves the keyboard where it is in the others", async ({ page }) => {
   const { app } = await busySession(page, { followup: "queue" })
   for (const text of ["First, the parser", "Then the tests"]) {
