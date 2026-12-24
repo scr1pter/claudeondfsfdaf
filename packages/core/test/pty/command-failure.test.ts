@@ -295,6 +295,37 @@ describe("the output of a failed command", () => {
     expect(same.map((text) => command(text, "", true))).toEqual(same)
   })
 
+  test("masks a secret inside quoted JSON, markup and an argument list", () => {
+    expect(
+      command(String.raw`curl -d "{\"user\":\"me\",\"password\":\"Zq81Hunter9\"}" https://example.com`, "", true),
+    ).toBe(String.raw`curl -d "{\"user\":\"me\",\"password\":\"[redacted]\"}" https://example.com`)
+    const printed = [
+      String.raw`{"user":"me","password":"a\"Zq81Hunter9"}`,
+      String.raw`body: "{\"token\": \"Zq81Hunter9\"}"`,
+      `{:password=>"Zq81Hunter9"}`,
+      "<password>Zq81Hunter9</password>",
+      `<add key="password" value="Zq81Hunter9" />`,
+      "Command '['curl', '-u', 'me:Zq81Hunter9', 'https://example.com']' returned non-zero exit status 22.",
+      "Command '['deploy', '--password', 'Zq81Hunter9']' returned non-zero exit status 1.",
+      `  spawnargs: [ "--token", "Zq81Hunter9" ],`,
+      "Your token is: Zq81Hunter9",
+      "machine example.com login me password Zq81Hunter9",
+      "> X-Auth: Zq81Hunter9",
+      "DB_PASSWORD   Zq81Hunter9",
+      "| password | Zq81Hunter9 |",
+    ]
+    expect(printed.filter((text) => output(text).output.includes("Zq81Hunter9"))).toEqual([])
+    const kept = [
+      `<input type="password" name="password">`,
+      "| password | varchar |",
+      "Command '['docker', 'run', '-u', '1000:1000']' returned non-zero exit status 1.",
+      "Command '['git', 'log', '--oneline', 'v2.0.1']' returned non-zero exit status 1.",
+      "x: error: argument --token: expected one argument",
+      "Error: the key is: undefined",
+    ]
+    expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
+  })
+
   test("masks the headers curl -v prints", () => {
     const printed = output(
       [

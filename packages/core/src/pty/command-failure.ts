@@ -230,6 +230,33 @@ const PASSED: readonly Rule[] = [
   {
     secret: /([?&](?:[\w-]{0,64}[_-])?(?:key|sig|signature|auth|code|credential)=)(?=[^\s?&"'#]*\d)([^\s?&"'#]{6,})/gi,
   },
+  // JSON, a literal of code or markup: a quoted value with quotes of its own, one inside another string, a tag's text.
+  {
+    secret: new RegExp(
+      String.raw`((?<![\w.$-])[\w.-]{0,128}?${NAME}s?["']?\s*(?::|=>)\s*)("(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+')`,
+      "gi",
+    ),
+  },
+  {
+    secret: new RegExp(
+      String.raw`((?<![\w.$-])[\w.-]{0,128}?${NAME}s?\\{1,8}["']\s*:\s*\\{1,8}["'])((?:[^\\"'\n]|\\{1,8}(?![\\"']))+)`,
+      "gi",
+    ),
+  },
+  { secret: new RegExp(String.raw`(<[\w:.-]{0,128}?${NAME}>)([^<>\s][^<>\n]*)(?=</)`, "gi") },
+  { secret: new RegExp(String.raw`(\b(?:key|name)=["'][\w:.-]{0,128}?${NAME}["']\s+value=["'])([^"'\n]+)`, "gi") },
+  // A program's list of arguments, as an error prints it: ['--password', 'secret'], ['-u', 'name:secret'].
+  { secret: new RegExp(String.raw`(["']${OPTION}["'],\s*["'])(?!-)([^"'\n]+)`, "gi") },
+  { secret: /(["'](?:-u|--user|-U|--proxy-user|-a|--auth)["'],\s*["'][^\s:"',\d][^\s:"',]*:)([^"'\n]+)/g },
+  // "Your token is: …", and a table of variables: only what has a digit is a value there and not a word or a heading.
+  { secret: /(\b(?:password|passphrase|token|secret|key|code)\s+is:\s+)(?=[^\s]*\d)(\S{4,})/gi },
+  {
+    secret: new RegExp(
+      String.raw`((?<![\w.$-])(?:[A-Z][A-Z0-9_]{0,128}(?:PASSWORD|TOKEN|SECRET|_KEY)(?:\s{2,}|\s*[|│]\s*)|[|│]\s*[\w.-]{0,128}?${NAME}\s*[|│]\s*))(?=[^\s|│]*\d)([^\s|│]+)`,
+      "g",
+    ),
+  },
+  { secret: /((?:^|\s)x-[\w-]{0,64}?(?:auth|token|key|secret|signature):\s+)([^\s"']+)/gi },
   // Headers, in a command or in what `curl -v` prints: a token of any length, and every cookie of the line.
   { secret: /(\bauthorization["']?:(?:\s|\\ )*["']?(?:basic|bearer|digest|token|apikey)(?:\s|\\ )+)([^\s"']+)/gi },
   { secret: /(\bauthorization["']?:\s*["']?)([^\s"']*\d[^\s"']*)/gi },
