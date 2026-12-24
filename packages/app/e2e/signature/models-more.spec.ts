@@ -502,6 +502,32 @@ const FAILED = "Vector could not read the models. Try again in a moment."
 const refuse = (route: Route) =>
   route.fulfill({ status: 500, json: {}, headers: { "access-control-allow-origin": "*" } })
 
+test("flag on: when the engine can't list the models, the picker opens, reads them again and says so", async ({
+  page,
+}) => {
+  const engine = { reads: 0 }
+  await open(
+    page,
+    {},
+    {
+      answer: (page) =>
+        page.route(PROVIDERS, (route) => {
+          engine.reads++
+          return refuse(route)
+        }),
+    },
+  )
+  const chip = page.locator('[data-chip="model"]')
+  await expect(chip).toHaveText("Choose a model")
+  const before = engine.reads
+  await chip.click()
+  const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
+  await expect(picker).toContainText("Vector could not read this repository’s models")
+  expect(engine.reads).toBeGreaterThan(before)
+  await expect(chip).toHaveAttribute("aria-expanded", "true")
+  await expect(picker.getByRole("textbox", { name: "Search models" })).toBeFocused()
+})
+
 test("flag on: when the engine can't list the models, Manage models says so, in a search too", async ({ page }) => {
   await open(page, {}, { answer: (page) => page.route(PROVIDERS, refuse) })
   const dialog = await openManage(page)
