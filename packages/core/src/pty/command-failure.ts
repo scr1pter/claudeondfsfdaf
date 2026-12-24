@@ -127,12 +127,53 @@ function tail(raw: string) {
 // shape, their name or the terminal's own environment give away, and long mixed runs, which are as likely a key as a
 // checksum and are no use to a reader either way.
 function masked(text: string, env: Env, typed = false) {
-  const named = BrainScan.named(passed(text, typed), env, { code: true }).text
-  return BrainScan.secrets(named, {}, { code: true })
-    .map((item) => item.value)
-    .filter((value) => value.length >= 32)
-    .toSorted((a, b) => b.length - a.length)
-    .reduce((out, value) => out.replaceAll(value, REDACTED), named)
+  const named = BrainScan.named(keys(passed(text, typed)), env, { code: true }).text
+  const mixed = named.replace(RANDOM, (run) => (random(run) ? REDACTED : run))
+  return (
+    BrainScan.secrets(mixed, {}, { code: true })
+      // Of a path, only the parts that are as long: the rest is where to look.
+      .flatMap((item) => item.value.split("/"))
+      .filter((value) => value.length >= 32)
+      .toSorted((a, b) => b.length - a.length)
+      .reduce((out, value) => out.replaceAll(value, REDACTED), mixed)
+  )
+}
+
+// Random letters in base64, which BrainScan leaves alone where slashes cut them into what could be the words of a path.
+// In random text most letters are of another kind than the one before (capital, small, digit or sign), in words few.
+const RANDOM = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}/g
+function random(run: string) {
+  // Hex is a commit as often as a key, which BrainScan tells by the words beside it.
+  if (/^[0-9a-f]+$/i.test(run)) return false
+  const kinds = run.replace(/[A-Z]/g, "A").replace(/[a-z]/g, "a").replace(/\d/g, "0")
+  const changes = Array.from(kinds).filter((kind, index) => index > 0 && kind !== kinds[index - 1]).length
+  return changes >= run.length * 0.4
+}
+
+// The lines of a private key that BrainScan does not take for one: its start or its end is missing, or a number, a file
+// name or a mark stands before each line. Its last line may be of any length.
+const KEY_END = /-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/
+const KEY_LINE = /(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]+)={0,2}(?=[^A-Za-z0-9+/=]*$)/
+function keys(text: string) {
+  if (!KEY_END.test(text)) return text
+  const lines = text.split("\n")
+  // How many lines of a key were read, going up from its end.
+  const read = { count: 0 }
+  for (const index of lines.keys().toArray().reverse()) {
+    const line = lines[index]
+    if (KEY_END.test(line)) {
+      read.count = 1
+      continue
+    }
+    const run = read.count === 0 ? undefined : KEY_LINE.exec(line)?.[1]
+    if (!run || line.includes("-----BEGIN") || (read.count > 1 && run.length < 16)) {
+      read.count = 0
+      continue
+    }
+    lines[index] = line.replace(KEY_LINE, REDACTED)
+    read.count += 1
+  }
+  return lines.join("\n")
 }
 
 // Secrets as a command line or an HTTP client's log gives them, which memories and code seldom do. Of each pattern, the

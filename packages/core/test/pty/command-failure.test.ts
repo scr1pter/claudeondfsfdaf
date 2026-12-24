@@ -326,6 +326,30 @@ describe("the output of a failed command", () => {
     expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
   })
 
+  test("masks every line of a private key that is cut, numbered or prefixed, and any other long random run", () => {
+    // Long letters-only stretches between slashes, which read like the words of a path.
+    const lines = [
+      "xKwmkSEBuQ/U0Jf+4fO6cjSbGuqmqHsEF++IZlfcyL/peAwnCWrVkDuvvcGMkBDn",
+      "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEYab/cdEFghIJklMNopQRstUVw",
+      "QyNTUxOQ==",
+    ]
+    const end = "-----END PRIVATE KEY-----"
+    const shown = (text: string[]) => lines.filter((line) => output(text.join("\r\n")).output.includes(line))
+    expect(shown([...lines, end])).toEqual([])
+    expect(shown(["-----BEGIN PRIVATE KEY-----", ...lines, end].map((line, index) => `${index + 1}  ${line}`))).toEqual(
+      [],
+    )
+    expect(shown(["-----BEGIN PRIVATE KEY-----", ...lines, end].map((line) => `id_rsa:${line}`))).toEqual([])
+    expect(output(`aws said ${lines[1].slice(0, 40)}`).output).toBe("aws said [redacted]")
+    const kept = [
+      "  at run (/work/packages/app/src/components/PromptInput/useAttachments2.tsx:12:3)",
+      "GET /api/users/2026/orders/17/items 500 in 12ms",
+      "error in /var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/build",
+      "commit 8e22ed0c7f2a6b1d4c3e5f7a9b0c1d2e3f4a5b6c",
+    ]
+    expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
+  })
+
   test("masks the headers curl -v prints", () => {
     const printed = output(
       [
