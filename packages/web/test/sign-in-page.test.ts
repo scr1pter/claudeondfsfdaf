@@ -61,19 +61,29 @@ test("a sign-in before deleting the account still says why it is asked for", () 
   expect(html).toContain("Vector asks for a fresh sign-in before it deletes your account.")
 })
 
-test("/login is two panels: Vector's art and logo beside the form, with the loading fallback in the form's place", async () => {
+test("/login shows the app itself beside the form, with one line for logging in and one for signing up", async () => {
   const page = await Bun.file(`${web}src/pages/login.astro`).text()
   expect(page).toContain('<a class="signin-logo" href="/" aria-label="Vector home">')
-  expect(page).toContain('<div class="signin-art" aria-hidden="true"></div>')
   expect(page).toContain('<main class="signin-panel">')
   expect(page).toContain('<AuthPage client:only="react">')
   expect(page).toContain('role="status">Loading sign-in…</div>')
-  // The art panel replaced the full-page rain on this page.
+  expect(page).toMatch(/<BoardDemo\s+class="signin-demo"\s+board="Chat"\s+state="session"/)
+  // Nothing plays by itself beside a form someone is filling in.
+  expect(page).not.toMatch(/\bstory=/)
+  expect(page.match(/<p class="signin-line">([^]*?)<\/p>/)?.[1]?.replace(/\s+/g, "")).toBe(
+    "<span>Welcomeback.</span><span>MeetVector.</span>",
+  )
+  // The form comes before the app in the page, which is the order a phone and a screen reader get them in.
+  expect(page.indexOf('class="signin-panel"')).toBeLessThan(page.indexOf('class="signin-art"'))
   expect(page).not.toContain("MatrixRain")
+
   const css = await Bun.file(`${web}src/components/marketing/account/account.css`).text()
   expect(css).toMatch(/\.signin-form \{[^}]*width: min\(384px, 100%\);/)
-  // The art panel hides inside the phone-width block itself, not in some later rule.
-  const start = css.indexOf("@media (max-width: 767px) {")
+  // Which of the two lines shows follows what the form is doing, by the attribute it sets.
+  expect(css).toContain('.signin:has([data-mode="register"]) .signin-line span:first-child')
+  expect(visit("")).toContain('data-mode="signin"')
+  // On small screens the form is the first row and the app is the second, inside the small-screen block itself.
+  const start = css.indexOf("@media (max-width: 959px), (max-aspect-ratio: 1/1) {")
   expect(start).toBeGreaterThan(-1)
   let depth = 0
   let end = start
@@ -84,7 +94,26 @@ test("/login is two panels: Vector's art and logo beside the form, with the load
       break
     }
   }
-  expect(css.slice(start, end)).toMatch(/\.signin-art \{\s*display: none;/)
+  expect(css.slice(start, end)).toMatch(/\.signin-panel \{\s*grid-area: 1 \/ 1;/)
+  expect(css.slice(start, end)).toMatch(/\.signin-art \{[^}]*grid-area: 2 \/ 1;/)
+})
+
+test("a field that is filled in wrong says so under itself, and a refused sign-in says no more than the account service", async () => {
+  const source = await Bun.file(`${web}src/components/marketing/account/AuthPage.tsx`).text()
+  expect(source).toContain('"Enter a full email address, like name@example.com."')
+  expect(source).toContain('"Use at least 8 characters."')
+  for (const field of ["email", "name", "password"]) {
+    expect(source).toContain(`aria-invalid={!!problems.${field}}`)
+    expect(source).toContain(`aria-describedby={problems.${field} && "${field}-problem"}`)
+    expect(source).toContain(`<Problem id="${field}-problem">{problems.${field}}</Problem>`)
+  }
+  // The browser still decides: every field keeps its own rules, and the form is not marked noValidate.
+  expect(source).not.toContain("noValidate")
+  expect(source.match(/^\s+required$/gm)).toHaveLength(3)
+  expect(source).toContain("minLength={8}")
+  // One message for a wrong password and for an email without an account.
+  expect(source).toMatch(/wrongPassword\(cause\)\s+\? "Wrong email or password\."/)
+  expect(source).toContain('cause.code === "invalid_credentials"')
 })
 
 test("Continue asks for the email first, then the same form signs in or creates the account as before", async () => {

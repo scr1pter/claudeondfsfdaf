@@ -333,27 +333,32 @@
 }
 
 /* ---- sign-in page (/login) ------------------------------------------------ */
-/* Two equal columns: Vector's aurora on the left under the logo, the form on the right in a
-   384px column. Under 768px the art goes and the form fills the page. */
+/* The app on the left, the form on the right, on two shared rows: the line and the form's heading stand on one baseline,
+   and the window and the form's first control start at one height, --top. The logo, the line and the app's own chat
+   share a left edge. The window runs off the screen to the left and at the bottom. */
 
 .signin {
+  --edge: 48px;
+  --art: min(60vw, 1400px, 100vw - 424px);
+  /* The window is drawn on 1520 x 900, with its chat from 592 to 1312: this is its whole width on the page. */
+  --wide: clamp(1094px, (var(--art) - 2 * var(--edge)) * 1.638, 2136px);
+  /* The screen cuts the window above its message box, so spare height goes above the window. */
+  --top: max(196px, 100svh - var(--wide) * 0.5211);
   position: relative;
   min-height: 100vh;
   min-height: 100svh;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  color: #eee7f7;
+  grid-template-columns: var(--art) minmax(0, 1fr);
+  color: #f5f2f8;
   color-scheme: dark;
-  background:
-    radial-gradient(120% 55% at 0% 0%, rgba(105, 66, 180, 0.2), transparent 70%),
-    linear-gradient(180deg, #120d1d, #08060d 72%);
-  font-family: var(--font-sans);
+  background: var(--page);
+  font-family: var(--font-landing);
 }
 
 .signin-top {
   position: absolute;
-  top: 19px;
-  left: 44px;
+  top: 40px;
+  left: var(--edge);
   z-index: 2;
 }
 
@@ -362,8 +367,8 @@
   margin: -9px 0;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  color: #f4effb;
+  gap: 10px;
+  color: #f5f2f8;
   border-radius: 10px;
   text-decoration: none;
 }
@@ -382,65 +387,98 @@
 }
 
 .signin-art {
-  position: relative;
-  overflow: hidden;
-  background:
-    radial-gradient(80% 50% at 100% 0%, rgba(124, 84, 214, 0.16), transparent 70%),
-    radial-gradient(110% 70% at 0% 100%, rgba(143, 82, 255, 0.3), transparent 62%),
-    linear-gradient(180deg, #160f26 0%, #1d1332 46%, #2b1a45 100%);
+  position: sticky;
+  top: 0;
+  grid-area: 1 / 1;
+  min-width: 0;
+  height: 100vh;
+  height: 100svh;
+  padding-top: var(--top);
+  overflow: clip;
 }
 
-/* The desktop app's chat backdrop, rising from the bottom-left edge of the panel. */
-.signin-art::before {
-  content: "";
+.signin-line {
   position: absolute;
-  inset: auto 0 0;
-  height: 62%;
-  background: url("/vector-space-backdrop.png") left bottom / cover no-repeat;
-  -webkit-mask-image: linear-gradient(to top, #000 50%, transparent);
-  mask-image: linear-gradient(to top, #000 50%, transparent);
+  left: var(--edge);
+  bottom: calc(100% - var(--top) + 30px);
+  margin: 0;
+  color: #f5f2f8;
+  font-size: 44px;
+  font-weight: 600;
+  line-height: 48px;
+  letter-spacing: -0.022em;
+}
+
+.signin:not(:has([data-mode="register"])) .signin-line span + span,
+.signin:has([data-mode="register"]) .signin-line span:first-child {
+  display: none;
+}
+
+/* The demo leaves the window's sidebar out, so it is 1137 of the window's 1520 wide, and its chat starts 209 in. */
+.signin-art .signin-demo {
+  width: calc(var(--wide) * 0.74803);
+  margin-left: calc(var(--edge) - var(--wide) * 0.1375);
+}
+
+/* The window's own edge is enough on this ground. */
+.signin-art .signin-demo .frame {
+  box-shadow: none;
 }
 
 .signin-panel {
+  grid-area: 1 / 2;
   min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 0 40px 48px;
-  background: rgba(12, 9, 18, 0.72);
-  border-left: 1px solid rgba(206, 182, 255, 0.1);
+  padding: 0 32px 48px;
 }
 
 .signin-form {
   width: min(384px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+}
+
+/* It ends where the form's first control starts, and a longer heading grows upwards. */
+.signin-head {
+  min-height: var(--top);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 88px 0 30px;
 }
 
 .signin-form h1 {
-  margin: 0 0 22px;
-  color: #f6f1fc;
-  font-size: 26px;
+  margin: 0;
+  color: #f5f2f8;
+  font-size: 28px;
   font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.024em;
+  line-height: 34px;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
 }
 
 .signin-sub {
-  margin: -16px 0 22px;
-  color: rgba(214, 203, 228, 0.72);
-  font-size: 14px;
-  line-height: 1.5;
+  margin: 8px 0 0;
+  color: rgba(245, 242, 248, 0.64);
+  font-size: 15px;
+  line-height: 22px;
 }
 
+/* Only a slow start gets to show this. */
 .signin-loading {
-  min-height: 376px;
-  align-items: center;
-  justify-content: center;
-  color: rgba(214, 203, 228, 0.66);
-  font-size: 13px;
+  padding-top: calc(var(--top) - 64px);
+  color: rgba(245, 242, 248, 0.64);
+  font-size: 15px;
+  line-height: 34px;
+  animation: signin-late 1ms 600ms backwards;
+}
+
+@keyframes signin-late {
+  from {
+    visibility: hidden;
+  }
 }
 
 .signin-button {
@@ -451,13 +489,16 @@
   justify-content: center;
   gap: 10px;
   padding: 0 16px;
-  border-radius: 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
   cursor: pointer;
   font-family: inherit;
-  font-size: 14.5px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   line-height: 1;
-  transition: background 160ms ease, border-color 160ms ease, box-shadow 200ms ease, transform 120ms ease;
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
 }
 
 .signin-button svg {
@@ -466,53 +507,48 @@
   flex: none;
 }
 
-.signin-button:active:not(:disabled) {
-  transform: scale(0.99);
-}
-
 .signin-button:disabled {
   opacity: 0.6;
   cursor: wait;
 }
 
-/* The site's light Login pill, with its violet side glow on hover. */
+/* The one main button: the next step. */
 .signin-primary {
-  color: #140d1d;
-  background: rgba(232, 222, 255, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  color: #120d17;
+  background: #ddd0ff;
 }
 
-.signin-primary:hover:not(:disabled),
-.signin-primary:focus-visible {
-  background: rgba(240, 233, 255, 0.98);
-  border-color: rgba(214, 196, 255, 0.95);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), -12px 0 26px -6px rgba(160, 110, 255, 0.85), 12px 0 26px -6px rgba(160, 110, 255, 0.85);
+.signin-primary:hover:not(:disabled) {
+  background: #ece4ff;
 }
 
-/* Glass with a violet glow beneath it. */
+.signin-primary:active:not(:disabled) {
+  background: #cfbffa;
+}
+
 .signin-secondary {
-  color: #eee7f7;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(214, 192, 255, 0.2);
-  box-shadow: 0 18px 34px rgba(143, 82, 255, 0.22), 0 4px 10px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: #f5f2f8;
+  background: transparent;
+  border-color: rgba(235, 228, 255, 0.18);
 }
 
 .signin-secondary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(214, 192, 255, 0.32);
-  box-shadow: 0 18px 38px rgba(143, 82, 255, 0.32), 0 4px 10px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: rgba(235, 228, 255, 0.06);
+  border-color: rgba(235, 228, 255, 0.28);
+}
+
+.signin-secondary:active:not(:disabled) {
+  background: rgba(235, 228, 255, 0.03);
 }
 
 .signin-divider {
-  height: 18px;
-  margin: 8px 0;
+  margin: 20px 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  color: rgba(214, 203, 228, 0.66);
-  font-size: 12.5px;
-  line-height: 18px;
+  gap: 12px;
+  color: rgba(245, 242, 248, 0.6);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .signin-divider::before,
@@ -520,14 +556,13 @@
   content: "";
   height: 1px;
   flex: 1;
-  background: rgba(206, 182, 255, 0.14);
+  background: rgba(235, 228, 255, 0.12);
 }
 
 .signin-email {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .signin-field {
@@ -536,46 +571,55 @@
   gap: 8px;
 }
 
-.signin-field + .signin-field {
-  margin-top: 8px;
+.signin-email > * + .signin-field,
+.signin-email > * + .signin-button {
+  margin-top: 16px;
 }
 
 .signin-field > span:first-child {
-  color: rgba(226, 216, 238, 0.82);
+  color: #f5f2f8;
   font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
+  font-weight: 500;
+  line-height: 20px;
 }
 
 .signin-input {
   width: 100%;
   height: 44px;
   padding: 0 14px;
-  color: #f1eaf9;
+  color: #f5f2f8;
   color-scheme: dark;
-  background: rgba(4, 3, 8, 0.66);
-  border: 1px solid rgba(207, 182, 240, 0.16);
-  border-radius: 12px;
+  background: rgba(235, 228, 255, 0.04);
+  border: 1px solid rgba(235, 228, 255, 0.18);
+  border-radius: 10px;
   font-family: inherit;
-  font-size: 14.5px;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  font-size: 15px;
+  transition: border-color 140ms ease-out;
 }
 
 .signin-input:hover {
-  border-color: rgba(207, 182, 240, 0.26);
+  border-color: rgba(235, 228, 255, 0.28);
 }
 
 /* The border and ring are the focus mark; the transparent outline shows in forced colours. */
 .signin-input:focus,
 .signin-input:focus-visible {
-  border-color: #a98be6;
+  border-color: #aa8cff;
   outline: 2px solid transparent;
   outline-offset: 2px;
-  box-shadow: 0 0 0 3px rgba(165, 121, 230, 0.16);
+  box-shadow: 0 0 0 3px rgba(170, 140, 255, 0.24);
+}
+
+.signin-input[aria-invalid="true"] {
+  border-color: #e58b98;
+}
+
+.signin-input[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 3px rgba(229, 139, 152, 0.22);
 }
 
 .signin-input::placeholder {
-  color: rgba(184, 170, 200, 0.7);
+  color: rgba(245, 242, 248, 0.48);
 }
 
 .signin-password {
@@ -595,15 +639,15 @@
   height: 44px;
   display: grid;
   place-items: center;
-  color: rgba(206, 194, 222, 0.66);
+  color: rgba(245, 242, 248, 0.6);
   background: transparent;
   border: 0;
-  border-radius: 12px;
+  border-radius: 10px;
   cursor: pointer;
 }
 
 .signin-password button:hover {
-  color: #efe6fa;
+  color: #f5f2f8;
 }
 
 .signin-password button:focus-visible {
@@ -611,128 +655,160 @@
 }
 
 .signin-form .auth-error,
-.signin-form .auth-notice {
-  padding: 10px 14px;
-  border-radius: 12px;
+.signin-problem {
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  gap: 8px;
+  color: #f4aab4;
+  background: none;
+  border: 0;
   font-size: 13px;
+  line-height: 20px;
+}
+
+.signin-form .auth-error {
+  margin-top: 16px;
+}
+
+.signin-form .auth-error svg,
+.signin-problem svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 2.5px;
+  flex: none;
+}
+
+.signin-form .auth-notice {
+  margin-top: 16px;
+  padding: 12px 14px;
+  color: #f5f2f8;
+  background: rgba(235, 228, 255, 0.06);
+  border: 0;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .signin-switch {
-  margin: 9px 0 0;
-  color: rgba(214, 203, 228, 0.72);
-  font-size: 14px;
-  line-height: 20px;
-  text-align: center;
+  margin: 24px 0 0;
+  color: rgba(245, 242, 248, 0.64);
+  font-size: 15px;
+  line-height: 22px;
 }
 
-.signin-switch button {
+.signin-switch button,
+.signin-forgot button {
   position: relative;
   padding: 0;
-  color: var(--accent, #aa8cff);
+  color: #c9b9ff;
   background: transparent;
   border: 0;
   border-radius: 4px;
   cursor: pointer;
   font: inherit;
-  font-weight: 600;
 }
 
-/* A 44px target around the link without moving the line. */
+.signin-switch button {
+  font-weight: 500;
+}
+
+/* A 44px target around the words without moving the line. */
 .signin-switch button::after {
   content: "";
   position: absolute;
-  inset: -12px -8px;
+  inset: -11px -8px;
 }
 
-.signin-switch button:hover:not(:disabled) {
-  color: var(--accent-strong, #c9b9ff);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.signin-forgot button::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 
-.signin-switch button:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-
-.signin-forgot {
-  margin: -4px 0 0;
-  text-align: right;
-}
-
-.signin-forgot button {
-  padding: 4px 0;
-  color: var(--accent, #aa8cff);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  font: inherit;
-  font-size: 13px;
-}
-
+.signin-switch button:hover:not(:disabled),
 .signin-forgot button:hover:not(:disabled) {
-  color: var(--accent-strong, #c9b9ff);
+  color: #e6dcff;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
+.signin-switch button:disabled,
 .signin-forgot button:disabled {
   opacity: 0.6;
   cursor: wait;
 }
 
+.signin-forgot {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
 .signin-legal {
-  max-width: 352px;
-  margin: 18px auto 0;
-  color: rgba(214, 203, 228, 0.66);
-  font-size: 12px;
-  line-height: 18px;
-  text-align: center;
+  margin: 12px 0 0;
+  color: rgba(245, 242, 248, 0.6);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .signin-legal a {
-  color: rgba(232, 222, 248, 0.88);
+  color: inherit;
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: rgba(245, 242, 248, 0.3);
+  text-underline-offset: 3px;
 }
 
 .signin-legal a:hover {
-  color: #f4effb;
+  color: #f5f2f8;
+  text-decoration-color: currentColor;
 }
 
-@media (max-width: 767px) {
+/* Here the window is wider than its column, so the screen's middle cuts it too. */
+@media (max-width: 1262px) {
   .signin {
-    grid-template-columns: 1fr;
+    --edge: 40px;
   }
+}
 
-  .signin-art {
-    display: none;
+/* No room side by side: the form comes first, and the app starts below it on the form's left edge and runs off the
+   screen to the right and at the bottom. */
+@media (max-width: 959px), (max-aspect-ratio: 1/1) {
+  .signin {
+    --edge: 24px;
+    --top: clamp(172px, 24svh, 260px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(420px, 1fr);
   }
 
   .signin-top {
-    top: 20px;
-    left: 20px;
+    top: 24px;
   }
 
-  /* Centred a little above the middle, so the heading sits about a quarter of the way down. */
   .signin-panel {
-    padding: 64px 20px 112px;
-    background: transparent;
-    border-left: 0;
+    grid-area: 1 / 1;
+    padding: 0 24px 56px;
   }
 
-  .signin-form h1 {
-    font-size: 32px;
+  .signin-art {
+    position: relative;
+    grid-area: 2 / 1;
+    height: auto;
+    padding: 1px 0 0 var(--edge);
+  }
+
+  .signin-art .signin-demo {
+    position: absolute;
+    width: calc(100% - var(--edge) + 16px);
+    margin: 0;
+  }
+
+  .signin-line {
+    display: none;
   }
 
   /* 16px keeps iOS from zooming into the field. */
   .signin-input {
     font-size: 16px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .signin-button:active:not(:disabled) {
-    transform: none;
   }
 }

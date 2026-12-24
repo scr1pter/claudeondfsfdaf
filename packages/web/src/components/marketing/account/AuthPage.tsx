@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
-import { Eye, EyeOff } from "lucide-react"
-import { type SubmitEventHandler, useEffect, useMemo, useRef, useState } from "react"
+import { CircleAlert, Eye, EyeOff } from "lucide-react"
+import { type SubmitEventHandler, type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react"
 import {
   rememberAccountReturnPath,
   requestPasswordReset,
@@ -11,6 +11,7 @@ import {
 import "./account.css"
 
 type Mode = "signin" | "register"
+type Field = "email" | "name" | "password"
 
 export function GoogleMark() {
   return (
@@ -47,6 +48,7 @@ export function AuthPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [problems, setProblems] = useState<Partial<Record<Field, string>>>({})
   const firstRevealed = useRef<HTMLInputElement>(null)
   const returnTo = useMemo(
     () => safeReturnPath(new URLSearchParams(globalThis.location?.search ?? "").get("returnTo")),
@@ -127,10 +129,30 @@ export function AuthPage() {
         setLoading(false)
       })
       .catch((cause) => {
-        setError(cause instanceof Error ? cause.message : "Vector could not sign you in.")
+        setError(
+          wrongPassword(cause)
+            ? "Wrong email or password."
+            : cause instanceof Error
+              ? cause.message
+              : "Vector could not sign you in.",
+        )
         setLoading(false)
       })
   }
+
+  // The browser still decides what is filled in wrong. This says it under the field instead of in the browser's bubble.
+  const refuse = (field: Field, missing: string) => (event: SyntheticEvent<HTMLInputElement>) => {
+    event.preventDefault()
+    const input = event.currentTarget
+    const problem = input.validity.valueMissing
+      ? missing
+      : field === "email"
+        ? "Enter a full email address, like name@example.com."
+        : "Use at least 8 characters."
+    setProblems((current) => ({ ...current, [field]: problem }))
+    if (input.form?.querySelector(":invalid") === input) input.focus()
+  }
+  const accept = (field: Field) => setProblems((current) => ({ ...current, [field]: undefined }))
 
   // The notice is the same whatever Supabase answers, so this never tells anyone which emails have an account.
   const forgot = () => {
@@ -151,18 +173,26 @@ export function AuthPage() {
   const switchMode = () => {
     setError("")
     setNotice("")
+    setProblems({})
     setMode(mode === "signin" ? "register" : "signin")
     setVisible(false)
   }
 
   return (
-    <section className="signin-form" aria-labelledby="auth-title">
-      <h1 id="auth-title">
-        {reauth ? "Sign in again to confirm it is you" : mode === "signin" ? "Log in" : "Create account"}
-      </h1>
-      {reauth && <p className="signin-sub">Vector asks for a fresh sign-in before it deletes your account.</p>}
+    <section className="signin-form" aria-labelledby="auth-title" data-mode={mode}>
+      <div className="signin-head">
+        <h1 id="auth-title">
+          {reauth ? "Sign in again to confirm it is you" : mode === "signin" ? "Log in" : "Create account"}
+        </h1>
+        {reauth && <p className="signin-sub">Vector asks for a fresh sign-in before it deletes your account.</p>}
+      </div>
 
-      <button className="signin-button signin-primary" type="button" onClick={google} disabled={loading}>
+      <button
+        className={`signin-button ${revealed ? "signin-secondary" : "signin-primary"}`}
+        type="button"
+        onClick={google}
+        disabled={loading}
+      >
         <GoogleMark />
         Continue with Google
       </button>
@@ -178,7 +208,13 @@ export function AuthPage() {
             className="signin-input"
             type="email"
             value={email}
-            onInput={(event) => setEmail(event.currentTarget.value)}
+            onInput={(event) => {
+              setEmail(event.currentTarget.value)
+              accept("email")
+            }}
+            onInvalid={refuse("email", "Enter your email.")}
+            aria-invalid={!!problems.email}
+            aria-describedby={problems.email && "email-problem"}
             autoComplete="email"
             autoCapitalize="none"
             spellCheck={false}
@@ -186,6 +222,7 @@ export function AuthPage() {
             required
           />
         </label>
+        {problems.email && <Problem id="email-problem">{problems.email}</Problem>}
         {revealed && mode === "register" && (
           <label className="signin-field">
             <span>Name</span>
@@ -193,13 +230,20 @@ export function AuthPage() {
               ref={firstRevealed}
               className="signin-input"
               value={name}
-              onInput={(event) => setName(event.currentTarget.value)}
+              onInput={(event) => {
+                setName(event.currentTarget.value)
+                accept("name")
+              }}
+              onInvalid={refuse("name", "Enter your name.")}
+              aria-invalid={!!problems.name}
+              aria-describedby={problems.name && "name-problem"}
               autoComplete="name"
               placeholder="Your name"
               required
             />
           </label>
         )}
+        {problems.name && <Problem id="name-problem">{problems.name}</Problem>}
         {revealed && (
           <label className="signin-field">
             <span>Password</span>
@@ -209,7 +253,13 @@ export function AuthPage() {
                 className="signin-input"
                 type={visible ? "text" : "password"}
                 value={password}
-                onInput={(event) => setPassword(event.currentTarget.value)}
+                onInput={(event) => {
+                  setPassword(event.currentTarget.value)
+                  accept("password")
+                }}
+                onInvalid={refuse("password", mode === "signin" ? "Enter your password." : "Choose a password.")}
+                aria-invalid={!!problems.password}
+                aria-describedby={problems.password && "password-problem"}
                 autoComplete={mode === "signin" ? "current-password" : "new-password"}
                 minLength={8}
                 placeholder={mode === "signin" ? "Your password" : "At least 8 characters"}
@@ -226,6 +276,7 @@ export function AuthPage() {
             </span>
           </label>
         )}
+        {problems.password && <Problem id="password-problem">{problems.password}</Problem>}
         {revealed && mode === "signin" && (
           <p className="signin-forgot">
             <button type="button" onClick={forgot} disabled={loading}>
@@ -241,11 +292,12 @@ export function AuthPage() {
         )}
         {error && (
           <p className="auth-error" role="alert">
+            <CircleAlert aria-hidden="true" />
             {error}
           </p>
         )}
 
-        <button className="signin-button signin-secondary" disabled={loading}>
+        <button className={`signin-button ${revealed ? "signin-primary" : "signin-secondary"}`} disabled={loading}>
           {loading ? "Please wait…" : !revealed ? "Continue" : mode === "signin" ? "Log in" : "Create account"}
         </button>
       </form>
@@ -262,4 +314,18 @@ export function AuthPage() {
       </p>
     </section>
   )
+}
+
+function Problem(props: { id: string; children: string }) {
+  return (
+    <p className="signin-problem" id={props.id}>
+      <CircleAlert aria-hidden="true" />
+      {props.children}
+    </p>
+  )
+}
+
+/** The account service answers a wrong password and an unknown email the same way, so this says no more than it does. */
+function wrongPassword(cause: unknown) {
+  return cause instanceof Error && "code" in cause && cause.code === "invalid_credentials"
 }
