@@ -2433,8 +2433,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  // What waits for `props.chat`: the words, and whether they were a command and what they were allowed to do.
-  const [early, setEarly] = createSignal<{ words: Prompt; shell: boolean; access: ComposerMode; sessionID?: string }>()
+  // What waits for `props.chat`: the words with their files and comments, and whether they were a command and what they
+  // were allowed to do.
+  const [early, setEarly] = createSignal<{
+    words: Prompt
+    beside: string
+    shell: boolean
+    access: ComposerMode
+    /** Whether its session was deleted. */
+    gone: () => boolean
+  }>()
+  const beside = () => JSON.stringify(prompt.context.items().map((item) => item.key))
   const sending = () =>
     !!early() ||
     waitingFirst() ||
@@ -2469,7 +2478,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     composerGone.value = true
     const own = early()
     // A session that was deleted took its message box along.
-    if (own && !(own.sessionID && serverSync().session.deleted(own.sessionID)))
+    if (own && !own.gone())
       showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
     if (left.settings) props.onSettingsLeft?.(left.settings)
   })
@@ -2486,11 +2495,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (early()) return event.preventDefault()
     if (chat) {
       event.preventDefault()
+      const id = props.controls.session.id
+      const sessions = serverSync().session
       const own = {
         words: prompt.current(),
+        beside: beside(),
         shell: chips.shell(),
         access: chips.access(),
-        sessionID: props.controls.session.id,
+        gone: () => !!id && sessions.deleted(id),
       }
       setEarly(own)
       return chat.then((came) => {
@@ -2525,7 +2537,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // Not the agent and the model: those are what the chat brings. It can bring Plan mode too, with a plan that waits
     // for its answer, so only a mode that allows more than the one at Send counts.
     const allows = ["plan", "manual", "full"].indexOf(chips.access()) - ["plan", "manual", "full"].indexOf(own.access)
-    if (prompt.current() === own.words && chips.shell() === own.shell && allows <= 0) return
+    // By content: the engine's count of a PDF's pages writes the prompt again with the same words and files.
+    if (same(prompt.current(), own.words) && beside() === own.beside && chips.shell() === own.shell && allows <= 0)
+      return
     setEarly(undefined)
     showToast({
       title: language.t("vxs.chatPlace.unsent"),

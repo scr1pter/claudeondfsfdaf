@@ -2572,6 +2572,8 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
+    // The messages are asked for again once the server is back: what was wrong may be over.
+    createEffect(on(timeline.broken, (now, before) => before && !now && reset()))
     return (
       <SessionErrorFallback
         error={error}
