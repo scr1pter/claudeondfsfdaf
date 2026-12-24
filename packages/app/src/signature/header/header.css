@@ -116,6 +116,11 @@ html[data-shell="signature"] [data-vxs-part="header-status-dot"] {
   border-radius: 50%;
   background: var(--vxs-ready);
 }
+html[data-shell="signature"]
+  [data-vxs-part="header-status"][data-status="waiting"]
+  [data-vxs-part="header-status-dot"] {
+  background: var(--vxs-needs);
+}
 html[data-shell="signature"] [data-vxs-part="header-status-orbit"] {
   display: grid;
   place-items: center;

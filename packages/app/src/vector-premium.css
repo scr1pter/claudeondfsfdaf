@@ -302,6 +302,11 @@ body::after {
   scrollbar-width: thin;
 }
 
+/* It draws its own bar over the content. The browser's beside it would push the text aside when it comes. */
+.scroll-view__viewport {
+  scrollbar-width: none;
+}
+
 *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -3555,8 +3560,13 @@ html[data-vector-reduce-animations="true"] [data-vector-update-spinner] {
   animation: vx-session-working 1.5s ease-in-out infinite;
 }
 
-[data-vector-session-status][data-status="testing"] {
+[data-vector-session-status]:is([data-status="testing"], [data-status="waiting"]) {
   color: var(--vx-amber);
+}
+
+[data-vector-session-status][data-status="waiting"] > span {
+  background: var(--vx-amber);
+  box-shadow: none;
 }
 
 [data-vector-session-status][data-status="testing"] > span {

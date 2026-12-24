@@ -4,9 +4,12 @@
 import { getFilename } from "@vectordevai/core/util/path"
 import { createMemo } from "solid-js"
 import { useLayout } from "@/context/layout"
+import { usePermission } from "@/context/permission"
+import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useTerminal } from "@/context/terminal"
 import { focusTerminalById } from "@/pages/session/helpers"
+import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { decode64 } from "@/utils/base64"
 import { hasActiveVerification } from "@/utils/session-activity"
@@ -15,6 +18,8 @@ import { sessionActivity } from "./session-actions-model"
 export function useSessionHeaderState() {
   const layout = useLayout()
   const sync = useSync()
+  const sdk = useSDK()
+  const permission = usePermission()
   const terminal = useTerminal()
   const { params, view } = useSessionLayout()
 
@@ -42,7 +47,19 @@ export function useSessionHeaderState() {
       (sync().data.message[params.id] ?? []).flatMap((message) => sync().data.part[message.id] ?? []),
     )
   })
-  const activity = createMemo(() => sessionActivity({ testing: testing(), working: working() }))
+  // A permission or a question, this session's or one of its subagents', that waits for the person.
+  const waiting = createMemo(() => {
+    const data = sync().data
+    return (
+      !!sessionPermissionRequest(
+        data.session,
+        data.permission,
+        params.id,
+        (item) => !permission.autoResponds(item, sdk().directory),
+      ) || !!sessionQuestionRequest(data.session, data.question, params.id)
+    )
+  })
+  const activity = createMemo(() => sessionActivity({ waiting: waiting(), testing: testing(), working: working() }))
 
   const toggleTerminal = () => {
     const next = !view().terminal.opened()
