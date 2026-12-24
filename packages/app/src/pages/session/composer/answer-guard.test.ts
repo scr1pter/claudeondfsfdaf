@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import path from "path"
 import { createRoot } from "solid-js"
 import { createAnswerGuard } from "./answer-guard"
 
@@ -139,4 +140,16 @@ describe("createAnswerGuard", () => {
     button.click()
     expect(heard).toEqual(["ignored", "answered"])
   })
+})
+
+test("the question above the message box answers only through the guard", async () => {
+  const region = await Bun.file(path.join(import.meta.dir, "session-composer-region.tsx")).text()
+  expect(region).toMatch(
+    /const early = createAnswerGuard\(\)\s+const decide = [^\n]+\n[^\n]+\n\s+if \(!PermissionPolicy\.handsAsk\(request\(\)\.permission\) && early\(\)\) return\n/,
+  )
+  expect(region.match(/state\.decide\(/g)).toHaveLength(1)
+  expect(region.match(/onDecide=\{[^\n]+/g)).toEqual([
+    "onDecide={decide}",
+    "onDecide={(response) => void decide(response)}",
+  ])
 })
