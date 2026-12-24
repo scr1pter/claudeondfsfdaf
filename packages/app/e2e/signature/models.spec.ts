@@ -247,6 +247,37 @@ test("flag on: sections open and close by click, and stay as they were left", as
   await expect(headOf(picker, "codium")).toHaveAttribute("aria-expanded", "false")
 })
 
+test("flag on: a double click on a section never chooses the model that comes under the pointer", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const chip = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
+  const name = (await chip.textContent()) ?? ""
+  await headOf(picker, "codium").click()
+  await picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((item) => item.finished)))
+  const head = await headOf(picker, "key").boundingBox()
+  if (!head) throw new Error("the section is not on screen")
+  const point = { x: Math.round(head.x + 80), y: Math.round(head.y + head.height / 2) }
+  await page.mouse.click(point.x, point.y)
+  // The popover has grown and a model stands where the header was.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (at) => document.elementFromPoint(at.x, at.y)?.closest('[data-slot="row"]')?.getAttribute("data-option-key"),
+        point,
+      ),
+    )
+    .toMatch(/^anthropic:/)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await expect(picker).toBeVisible()
+  await expect(headOf(picker, "key")).toHaveAttribute("aria-expanded", "true")
+  await expect(chip).toHaveText(name)
+  // A click of its own chooses it.
+  await page.mouse.click(point.x, point.y)
+  await expect(picker).toHaveCount(0)
+  await expect(chip).not.toHaveText(name)
+})
+
 test("flag on: the search finds a model in every section, Enter takes the first, and it can be cleared", async ({
   page,
 }) => {
