@@ -297,6 +297,8 @@ async function slow(page: Page, name: string, status = 200) {
   })
   return { release: () => gate.resolve(), recover: () => (state.status = 200), asked }
 }
+// Not the model the app starts with.
+const OWN_MODEL = "vector-plan/claude-sonnet-5-5"
 const sendButton = (page: Page) => page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
 
 test("a folder that is no repository never opens the whole disk as one", async ({ page }) => {
@@ -430,11 +432,12 @@ test("a message corrected while it waits goes out once with a second Enter, as i
 
 test("a message sent at once waits for the model the repository's own config names", async ({ page }) => {
   const sent = await open(page, { home: true })
+  const engine = await slow(page, "/fresh")
   const config = Promise.withResolvers<void>()
   await page.route(/\/config(?:\?|$)/, async (route) => {
     if (!new URL(route.request().url()).searchParams.get("directory")?.endsWith("/fresh")) return route.fallback()
     await config.promise
-    return route.fallback()
+    return route.fulfill({ json: { model: OWN_MODEL }, headers: { "access-control-allow-origin": "*" } })
   })
   // A folder nothing on the page has read before.
   await page.getByRole("button", { name: "Open a folder…" }).click()
@@ -445,11 +448,33 @@ test("a message sent at once waits for the model the repository's own config nam
   await expect(editor(page)).toBeFocused()
   await page.keyboard.type("Explain the release script")
   await page.keyboard.press("Enter")
+  // Longer than the config alone is waited for: that time starts when the agents and models are there.
+  await page.waitForTimeout(5_500)
+  engine.release()
   await page.waitForTimeout(700)
   await expect(sendButton(page)).toBeDisabled()
   expect(sent.created).toEqual([])
   config.resolve()
   await expect.poll(() => sent.prompts.length).toBe(1)
+  const model = JSON.parse(sent.prompts[0]!.body).model
+  expect(`${model.providerID}/${model.modelID}`).toBe(OWN_MODEL)
+})
+
+test("a handed-over message says why it stayed when the agents cannot be read, and does not leave later by itself", async ({
+  page,
+}) => {
+  const sent = await open(page)
+  await expect(page).toHaveURL(/draftId=/)
+  const engine = await slow(page, "/vector", 500)
+  engine.release()
+  await page.goto(`${page.url()}&prompt=${encodeURIComponent("Fix this deploy")}&send=1`)
+  await expect(toast(page).filter({ hasText: "could not read this repository’s agents" })).toBeVisible({
+    timeout: 60_000,
+  })
+  await expect(editor(page)).toHaveText("Fix this deploy")
+  engine.recover()
+  await page.waitForTimeout(1_500)
+  expect(sent.created).toEqual([])
 })
 
 test("agents that could not be read are read again by the next Send", async ({ page }) => {

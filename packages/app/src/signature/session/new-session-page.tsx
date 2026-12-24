@@ -215,18 +215,22 @@ export function SignatureNewSessionPage(props: {
 
   // The repository's agents and models are still being read: Send waits for them. What was read once stays good when a
   // later reading fails. An agent is in the composer's list a moment before it can be chosen.
-  const [late, setLate] = createSignal(false)
-  const limit = setTimeout(() => setLate(true), 5_000)
-  onCleanup(() => clearTimeout(limit))
-  const unread = () => {
+  const lists = () => {
     const data = sync().data
     const models = data.provider_loaded || (data.provider_ready && data.provider.all.size > 0)
     if (props.controls.agents.failed || (data.provider_ready && !models)) return "failed" as const
     if (!models || props.controls.model.loading || props.controls.agents.loading) return "loading" as const
-    // Its config can name a model of its own. That comes from another request, which nobody waits for longer than this.
-    if (!data.config_read && !late()) return "loading" as const
     return data.agent.length === 0 && props.controls.agents.available.length > 0 ? ("loading" as const) : undefined
   }
+  // Its config can name a model of its own. That comes from another request, which nobody waits for longer than five
+  // seconds after the lists are there.
+  const [late, setLate] = createSignal(false)
+  createEffect(() => {
+    if (lists() || sync().data.config_read) return
+    const limit = setTimeout(() => setLate(true), 5_000)
+    onCleanup(() => clearTimeout(limit))
+  })
+  const unread = () => lists() ?? (sync().data.config_read || late() ? undefined : ("loading" as const))
   const waits = new Set<(read: boolean) => void>()
   const answer = (read: boolean) => {
     const all = [...waits]

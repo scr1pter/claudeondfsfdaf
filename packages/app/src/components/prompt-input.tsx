@@ -2150,7 +2150,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setWaiting(undefined)
         if (!done) return
         const missing = props.needs
-        if (missing) return missing.open(own.shown)
+        if (missing) return missing.open(keepSettings(chips))
         return submission.handleSubmit(event, options)
       })
     }
@@ -2195,8 +2195,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   createEffect(() => {
     const text = props.autoSubmit
     if (!text || props.keptSettings) return
+    // After a failure too: the send reads them again, and says why when the message has to stay.
     const read = props.reading
-      ? props.reading === "ready"
+      ? props.reading !== "loading"
       : sync().data.provider_loaded && !props.controls.model.loading && !props.controls.agents.loading
     if (!read) return
     // Wait for the default model to be chosen, unless there is none to choose.
