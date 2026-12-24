@@ -2726,6 +2726,41 @@ describe("the first send of a draft", () => {
       expect(box.context.items()[0]).toMatchObject({ comment: "Rename this", commentID: "c1" })
     })
 
+  test("a typed message refused after a plan's button went out comes back once, and the plan's run stays shown", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    const [button, message] = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()]
+    const box = written("a typed message")
+    const submit = composer({
+      prompt: box,
+      info: () => ({ id: "session-1" }),
+      signature: () => true,
+      // The engine works from the moment it has the plan's message.
+      working: () => sentPrompts.length > 0,
+    })
+    modeTaken = button.promise
+    const approved = planComposer("session-1")!.send({
+      sessionID: "session-1",
+      text: "a plan's button",
+      op: { op: "continue", step: "s3" },
+      context: [],
+    })
+    await until(() => settled.length === 1)
+    modeTaken = message.promise
+    const sending = submit.handleSubmit(enter)
+    await until(() => settled.length === 2)
+    button.resolve(true)
+    expect(await approved).toBe(true)
+    promptError = new Error("The engine refused the message")
+    statusSets.length = 0
+    message.resolve(true)
+    await sending
+    await until(() => toasts.length > 0)
+    expect(sentPrompts.map((item) => item.input.parts?.[0]?.text)).toEqual(["a plan's button"])
+    expect(box.text()).toBe("a typed message")
+    expect(statusSets).toEqual([])
+  })
+
   test("what is written while a command is on its way stays in the box", async () => {
     params = { id: "session-1" }
     const gate = Promise.withResolvers<void>()
