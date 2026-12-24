@@ -156,7 +156,8 @@ export function remember(
   const opened = new Set(folders.map(WorkTree.real))
   new Set([...opened].flatMap(around)).forEach((place) => {
     const settings = settingsAt(place)
-    if (settings === undefined || WorkTree.entry(path.join(place, ".git"))?.isSymbolicLink())
+    if (settings === undefined) GitState.note(place, sharedOnce(place))
+    if (settings !== undefined && WorkTree.entry(path.join(place, ".git"))?.isSymbolicLink())
       GitState.note(place, settings)
   })
   new Set([...opened].flatMap((folder) => sources(checkout(folder)?.top ?? folder, env)?.paths ?? [])).forEach(
@@ -164,6 +165,15 @@ export function remember(
       if (WorkTree.route(file).slice(0, -1).some(writes)) GitState.noteLink(file, WorkTree.real(file))
     },
   )
+}
+
+// The settings a linked checkout read that was open at `place`, which holds none now. Its owner may make it again, and
+// one that reads the same is as good as the first, whoever made it: the sandbox keeps the settings of the repository
+// that holds it, which is open too. Not where each checkout may have a config of its own, which a command could write.
+function sharedOnce(place: string) {
+  const shared = OpenFolders.sharedBy(place)
+  if (shared === undefined) return undefined
+  return /\bworktreeconfig\b/i.test(read(path.join(shared, "config")) ?? "") ? undefined : shared
 }
 
 /** The arguments the engine's git gets: `args`, kept out of the repositories inside the one it runs in. */

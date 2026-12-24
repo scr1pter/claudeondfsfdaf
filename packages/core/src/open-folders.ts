@@ -9,9 +9,19 @@ import { WorkTree } from "./util/work-tree"
  * was open: what a command left in it is there still.
  */
 const opened = new Set<string>()
+const linked = new Map<string, string>()
 
 export function add(folder: string) {
   WorkTree.around(folder).forEach((place) => opened.add(place))
+  const top = WorkTree.root(WorkTree.real(folder))
+  const own = top === undefined ? undefined : WorkTree.gitFolder(top)
+  const shared = own === undefined ? undefined : WorkTree.sharedFolder(own)
+  if (top !== undefined && shared !== undefined && !linked.has(top)) linked.set(top, shared)
+}
+
+/** The Git folder a linked checkout at `place`, a real path, shared when it was first open here, also once it is gone. */
+export function sharedBy(place: string) {
+  return linked.get(place)
 }
 
 export function all(): readonly string[] {

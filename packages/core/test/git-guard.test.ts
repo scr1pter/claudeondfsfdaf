@@ -12,6 +12,7 @@ import { GitState } from "@vectordevai/core/git-state"
 import { Global } from "@vectordevai/core/global"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { OpenFolders } from "@vectordevai/core/open-folders"
 import { AppProcess } from "@vectordevai/core/process"
 import { AbsolutePath, RelativePath } from "@vectordevai/core/schema"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
@@ -640,6 +641,60 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     if (!file) throw new Error("no note")
     await fs.rm(file)
     expect((await git(folder, "log", "--format=%s")).text).toBe("initial\n")
+  })
+
+  test("works in a linked checkout its owner makes again where one was open", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const linked = path.join(main, ".worktrees", "feature")
+    const marker = path.join(tmp.path, "planted-ran")
+    await state(path.join(tmp.path, "state"))
+    await repository(main)
+    const add = () => $`git worktree add -q --detach ${linked}`.cwd(main).quiet()
+    const remove = () => $`rm -rf ${linked} && git worktree prune`.cwd(main).quiet()
+    const again = async () => {
+      await add()
+      await fs.writeFile(path.join(linked, "f"), "1111\n")
+      return git(linked, "status", "--porcelain")
+    }
+    await add()
+    OpenFolders.add(linked)
+    await remove()
+    local(true)
+    GitGuard.remember([main, linked], [main])
+    expect((await again()).text).toBe(" M f\n")
+
+    // Any other repository there is a command's still, also a checkout whose folder lies in one it made.
+    await remove()
+    await repository(linked)
+    await plant(path.join(linked, ".git"), marker)
+    await fs.writeFile(path.join(linked, "f"), "1111\n")
+    expect((await git(linked, "status", "--porcelain")).error).toContain(`The repository in ${linked} was made after`)
+    await fs.rename(path.join(linked, ".git"), path.join(main, "planted"))
+    const admin = path.join(main, "planted", "worktrees", "feature")
+    await $`mkdir -p ${admin} && cp planted/HEAD planted/index ${admin} && echo ../.. > ${path.join(admin, "commondir")} && echo ${path.join(linked, ".git")} > ${path.join(admin, "gitdir")} && echo gitdir: ${admin} > ${path.join(linked, ".git")}`
+      .cwd(main)
+      .quiet()
+    expect((await git(linked, "status", "--porcelain")).error).toContain(`The repository in ${linked} was made after`)
+    expect(existsSync(marker)).toBe(false)
+    local(false)
+    await git(linked, "status", "--porcelain")
+    expect(existsSync(marker)).toBe(true)
+  })
+
+  test("refuses one made again where each checkout may have a config of its own", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const linked = path.join(tmp.path, "linked")
+    await state(path.join(tmp.path, "state"))
+    await repository(main)
+    await $`git config extensions.worktreeConfig true && git worktree add -q --detach ${linked}`.cwd(main).quiet()
+    OpenFolders.add(linked)
+    await $`rm -r ${linked} && git worktree prune`.cwd(main).quiet()
+    local(true)
+    GitGuard.remember([main, linked], [main, linked])
+    await $`git worktree add -q --detach ${linked}`.cwd(main).quiet()
+    expect((await git(linked, "status", "--porcelain")).error).toContain(`The repository in ${linked} was made after`)
   })
 
   // The forms in which git takes a folder for a repository although its `.git` is no plain Git folder.
