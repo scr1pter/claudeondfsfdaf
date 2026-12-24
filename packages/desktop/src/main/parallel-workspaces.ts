@@ -3783,7 +3783,9 @@ const GENERATED = new Set([
 ])
 
 // Inside a folder that git ignores, "build" can be a person's own word.
-const PROGRAMS_ONLY = new Set([...GENERATED].filter((name) => !/^(dist|build|out|target|coverage|vendor|obj)$/.test(name)))
+const PROGRAMS_ONLY = new Set(
+  [...GENERATED].filter((name) => !/^(dist|build|out|target|coverage|vendor|obj)$/.test(name)),
+)
 
 const LEFT_BEHIND_BYTES = 20 * 1024 * 1024
 
@@ -3884,10 +3886,7 @@ async function ignoredBySubmodules(folder: string): Promise<string[]> {
     const path = join(folder, module)
     // One that was never fetched is an empty folder, where git would answer for the repository around it.
     if (!(await lstat(join(path, ".git")).catch(() => undefined))) continue
-    const ignored = await runGit(
-      ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
-      path,
-    )
+    const ignored = await runGit(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], path)
     const inner = [...ignored.stdout.split("\0").filter(Boolean), ...(await ignoredBySubmodules(path))]
     found.push(...inner.map((file) => `${module}/${file}`))
   }
@@ -4031,12 +4030,7 @@ export function mergeParallelWorkspace(...args: Parameters<typeof mergeWork>) {
   return settle(args[0], "merged", () => mergeWork(...args))
 }
 
-async function mergeWork(
-  id: string,
-  force = false,
-  commit?: { message: string },
-  expected?: ExpectedMerge,
-) {
+async function mergeWork(id: string, force = false, commit?: { message: string }, expected?: ExpectedMerge) {
   const refreshed = await refreshParallelWorkspace(id)
   if (refreshed.mergeState === "merged") return refreshed
   if (refreshed.mergeState === "discarded") throw new Error("Discarded workspaces cannot be merged.")
@@ -4179,9 +4173,7 @@ const finishingMerges = new Set<string>()
 // closed, and committing everything in it would sweep those changes in.
 async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
   finishingMerges.add(record.id)
-  const kept = record.checkpointPath
-    ? await keepLeftBehind(record, record.checkpointPath)
-    : { note: "", cleared: true }
+  const kept = record.checkpointPath ? await keepLeftBehind(record, record.checkpointPath) : { note: "", cleared: true }
   const leftBehind = kept.note
   if (kept.cleared) await cleanupIsolation(record)
   const skipped = record.pendingCommit

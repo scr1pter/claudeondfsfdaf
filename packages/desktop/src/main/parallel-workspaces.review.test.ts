@@ -1,5 +1,17 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import type { ParallelWorkspaceRecord } from "./parallel-workspaces"
@@ -1556,7 +1568,13 @@ describe("work nobody has looked at yet", () => {
   })
 
   test("a build folder inside an ignored folder, and a file git is told not to look at, are named too", async () => {
-    await repository({ ".gitignore": "notes/\nbuild/\n", "a.txt": "a\n", "kept.txt": "same\n", "gone.txt": "g\n", "link.txt": "l\n" })
+    await repository({
+      ".gitignore": "notes/\nbuild/\n",
+      "a.txt": "a\n",
+      "kept.txt": "same\n",
+      "gone.txt": "g\n",
+      "link.txt": "l\n",
+    })
     const record = await agent()
     const folder = record.isolatedPath
     await mkdir(join(folder, "notes", "build"), { recursive: true })
@@ -1568,7 +1586,9 @@ describe("work nobody has looked at yet", () => {
     await rm(join(folder, "gone.txt"))
     await rm(join(folder, "link.txt"))
     await symlink("elsewhere", join(folder, "link.txt"))
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(/^3 files.*: (?=.*\ba\.txt)(?=.*link\.txt)(?=.*notes\/build\/plan\.md)/)
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(
+      /^3 files.*: (?=.*\ba\.txt)(?=.*link\.txt)(?=.*notes\/build\/plan\.md)/,
+    )
     expect(await text(join(folder, "a.txt"))).toBe("by hand\n")
   })
 
