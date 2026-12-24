@@ -422,6 +422,11 @@ test("under a question, a model that zero data retention refuses gets no message
   await expect
     .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
     .toBeLessThan(dock.y)
+  // So does the one that has a place of its own when nothing waits: "Workflow started".
+  await notice.evaluate((el) => el.setAttribute("data-vxs-workflow-started", ""))
+  await expect
+    .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThan(dock.y)
   await expect(app.editor).toHaveText("Then update the changelog")
   await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
   expect(app.posts).toEqual([])
