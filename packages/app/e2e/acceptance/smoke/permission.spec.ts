@@ -2,9 +2,9 @@ import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 import {
+  allowWritingCommand,
   answerPermission,
   expect,
-  failedTool,
   newProject,
   newSession,
   openProject,
@@ -15,6 +15,7 @@ import {
   waitForIdle,
   waitForReply,
 } from "../helpers"
+import { signature } from "../../utils/app"
 
 // This engine's settings ask before a shell command, whatever the message box's mode (manual.spec.ts has the modes). Its
 // own project keeps the files out of the shared one.
@@ -28,7 +29,7 @@ test.describe("a shell command that asks permission", () => {
     await openProject(page, project)
     await newSession(page)
     await sendPrompt(page, "Write allowed.txt")
-    await answerPermission(page, "once")
+    await allowWritingCommand(page)
     await waitForReply(page, "Wrote it.")
     expect(await readFile(path.join(project, "allowed.txt"), "utf8")).toBe("allowed\n")
   })
@@ -40,8 +41,9 @@ test.describe("a shell command that asks permission", () => {
     await newSession(page)
     await sendPrompt(page, "Write denied.txt")
     await answerPermission(page, "deny")
-    const refused = "The user rejected permission to use this specific tool call."
-    await expect(await failedTool(transcript(page), "Shell", refused)).toBeVisible()
+    // The call's row: today's says Failed, the new design's who refused it.
+    const refused = (await signature(page)) ? "Not run: you denied it" : "Shell Failed"
+    await expect(transcript(page).getByRole("button", { name: refused })).toBeVisible()
     await waitForIdle(page)
     expect(existsSync(path.join(project, "denied.txt"))).toBe(false)
     // A denial ends the turn: the model is not asked again, so its follow-up reply stays queued.

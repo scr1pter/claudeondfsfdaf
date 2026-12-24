@@ -11,7 +11,7 @@ import {
   test,
   waitForReply,
 } from "../helpers"
-import { scriptedModel } from "../models/support"
+import { pickModel, scriptedModel } from "../models/support"
 import { forgetZdr, setZdr } from "./support"
 
 // Zero data retention with a model server on this computer that accepts connections and never answers, as one stuck
@@ -82,10 +82,7 @@ test("a conversation opens at once, and a message sent meanwhile goes only after
   await model.text("The archive holds three reports.")
   await openProject(page)
   await newSession(page)
-  await page.locator('[data-action="prompt-model"]').first().click()
-  const picker = page.getByRole("dialog", { name: "Select model" })
-  await picker.getByRole("button", { name: /^Archive, / }).click()
-  await picker.getByRole("button", { name: /^Mythos Preview, / }).click()
+  await pickModel(page, "Mythos", "Mythos Preview")
   await sendPrompt(page, "Summarize the archive")
   await waitForReply(page, "The archive holds three reports.")
   archived.url = page.url()

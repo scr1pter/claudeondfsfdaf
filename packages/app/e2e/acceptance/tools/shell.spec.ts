@@ -3,7 +3,10 @@ import { existsSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
+  allowOnce,
+  allowWritingCommand,
   answerPermission,
   expect,
   harness,
@@ -11,6 +14,7 @@ import {
   newProject,
   newSession,
   openProject,
+  permissionDock,
   pickMode,
   restartEngine,
   sendPrompt,
@@ -149,10 +153,11 @@ test("a background command shows in Background tasks and Stop ends it", async ({
 
   const panel = await openTasks(page)
   await expect(panel.getByRole("heading", { name: "Background commands" })).toBeVisible()
-  const row = panel.locator("li.vector-bg-tasks-shell").filter({ hasText: command })
+  const row = panel.locator("li.vector-bg-tasks-shell, li.vxs-tasks-command").filter({ hasText: command })
   await expect(row).toHaveAttribute("data-status", "running")
   await expect(row).toContainText("Running")
-  await row.getByRole("button", { name: "Stop", exact: true }).click()
+  // The new design's button names the command it stops.
+  await row.getByRole("button", { name: (await signature(page)) ? `Stop ${command}` : "Stop", exact: true }).click()
   await expect(row).toHaveAttribute("data-status", "stopped")
   await expect(row).toContainText("Stopped")
   await expect.poll(() => processesWith(command)).toEqual([])
@@ -181,7 +186,7 @@ test("a background command that ends wakes the session with its result", async (
   expect(note).toMatch(/<shell-notification id="shl_[^"]+" state="completed" exit_code="0">/)
   expect(note).toContain("finished-in-background")
   const panel = await openTasks(page)
-  const row = panel.locator("li.vector-bg-tasks-shell").filter({ hasText: "sleep 2" })
+  const row = panel.locator("li.vector-bg-tasks-shell, li.vxs-tasks-command").filter({ hasText: "sleep 2" })
   await expect(row).toHaveAttribute("data-status", "completed")
   await expect(row).toContainText("Done")
   await expect(row).toContainText("exit 0")
@@ -217,10 +222,14 @@ test.describe("the opt-in shell sandbox", () => {
     await sendPrompt(page, "Try writing inside and outside the project")
     // The command names paths in HOME, outside the project, so the engine asks first; allowed, the sandbox still
     // keeps the command's writes to the project and hides the secret.
-    const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+    const dock = permissionDock(page)
     await expect(dock).toContainText("Access files outside the repository")
     await expect(dock).toContainText(`${home()}/*`)
-    await answerPermission(page, "once")
+    await allowOnce(page, "Access files outside the repository")
+    // Then Manual asks about the files it writes and the command, and a file with a key in it is asked about last.
+    await allowOnce(page, "Modify files, including edits, writes, and patches")
+    await allowOnce(page, /Run shell commands|Vector wants to run a command in/)
+    await allowOnce(page, "Reading a file")
     await waitForReply(page, "Checked the sandbox.")
 
     expect(await readFile(path.join(project, "inside.txt"), "utf8")).toBe("inside\n")
@@ -255,6 +264,7 @@ test.describe("the opt-in shell sandbox", () => {
     await openProject(page, worktree)
     await newSession(page)
     await sendPrompt(page, "Commit change.txt")
+    await allowWritingCommand(page)
     await waitForReply(page, "Committed in the worktree.")
 
     // Nothing was committed, and the parent repository is as it was.
@@ -279,7 +289,7 @@ test.describe("the opt-in shell sandbox", () => {
     await openProject(page, project)
     await newSession(page)
     await sendPrompt(page, "Open a terminal")
-    const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+    const dock = permissionDock(page)
     await expect(dock).toContainText("echo from-a-terminal")
     await expect(dock).toContainText("Terminals run outside the shell sandbox.")
     // A terminal outside the sandbox may not be allowed always.

@@ -38,7 +38,9 @@ export async function answer(page: Page, label: "Allow once" | "Allow always" | 
 
 /** What the question says it is about: the commands, files or addresses, one line each, as they stand in the page. */
 export function asked(page: Page): Locator {
-  return dock(page).locator('[data-slot="permission-patterns"] code, [data-slot="command"]')
+  return dock(page).locator(
+    '[data-slot="permission-patterns"] code, [data-slot="permission-statement"] pre, [data-slot="command"]',
+  )
 }
 
 function route(path: string, directory: string) {
