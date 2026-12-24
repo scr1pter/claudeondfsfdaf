@@ -16,6 +16,8 @@ let sendFollowupDraft: typeof import("@/components/prompt-input/submit").sendFol
 beforeAll(async () => {
   // The router's client build is not what bun test loads; these drainers never navigate.
   mock.module("@solidjs/router", () => ({
+    useBeforeLeave: () => undefined,
+    useIsRouting: () => () => false,
     useNavigate: () => () => undefined,
     useParams: () => ({}),
     useLocation: () => ({}),
