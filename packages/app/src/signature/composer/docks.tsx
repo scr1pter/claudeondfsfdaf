@@ -64,7 +64,9 @@ export function SignatureCommandDock(props: {
         <span data-slot="project">{props.project}</span>
         {hint()[1]}
       </p>
-      <For each={props.request.patterns}>{(command) => <div data-slot="command">{command}</div>}</For>
+      <div data-slot="commands">
+        <For each={props.request.patterns}>{(command) => <div data-slot="command">{command}</div>}</For>
+      </div>
       <div data-slot="actions">
         <VxsButton kind="ghost" disabled={props.responding} onClick={() => props.onDecide("reject")}>
           {language.t("ui.permission.deny")}
