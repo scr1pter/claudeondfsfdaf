@@ -362,9 +362,9 @@ export function SignatureNewSessionPage(props: {
           onAutoSubmit={() => props.onAutoSubmit(undefined)}
           connect={() => void connect()}
           needs={needs()}
-          where={
+          where={(cloud) => (
             <>
-              <HostChip />
+              <HostChip cloud={cloud} />
               <ProjectPickerChip
                 controller={projects}
                 startFrom={
@@ -375,7 +375,7 @@ export function SignatureNewSessionPage(props: {
               />
               <Show when={branch()}>{(branch) => <BranchChip branch={branch()} start={start()} />}</Show>
             </>
-          }
+          )}
         />
       </Show>
     </SignatureNewSession>

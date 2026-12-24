@@ -38,10 +38,10 @@ import { isLoopbackServerUrl, serverName, ServerConnection, useServer } from "@/
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
-import { type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
 import { showToast } from "@/utils/toast"
 import { ChipMenuRadioItem } from "./chip-menu"
+import type { CloudPlace } from "./cloud-place"
 import { homePath } from "./home-path"
 import { useChipRow } from "./chip-row"
 
@@ -113,32 +113,38 @@ export function useHomes() {
 
 /** The host this composer runs on. Its menu names it and, in a session, offers the move to a cloud computer. */
 export function HostChip(props: {
-  /** Left out where there is no session to move (a new session). */
-  computer?: HostedComputer
-  runOnCloud?(): void
+  /** Left out where the cloud computer is not offered (an agent's own session). */
+  cloud?: CloudPlace
+  /** A conversation, which a job can also be started from under the rows. */
+  session?: boolean
 }) {
   const language = useLanguage()
   const serverSDK = useServerSDK()
   const hostName = useHostName()
   const global = useGlobal()
   const host = createMemo(() => hostName(serverSDK().server))
+  const chosen = () => props.cloud?.chosen() === true
+  const label = () => (chosen() ? language.t("vxs.composer.host.cloud") : host().label)
   const online = () => global.servers.health[ServerConnection.key(serverSDK().server)]?.healthy !== false
   return (
     <VxsMenu placement="top-start" modal={false}>
-      <VxsTooltip label={host().label} placement="top">
+      <VxsTooltip label={label()} placement="top">
         <VxsMenuTrigger
           type="button"
           data-component="vxs-chip"
           data-kind="blend"
           data-chip="host"
           data-action="prompt-host"
-          aria-label={host().label}
+          aria-label={label()}
         >
-          <HostGlyph cloud={!host().local} />
+          <HostGlyph cloud={chosen() || !host().local} />
         </VxsMenuTrigger>
       </VxsTooltip>
       <VxsMenuContent data-vxs-chips="host" width={240} label={language.t("vxs.composer.host.menu")}>
-        <VxsMenuRadioGroup value="current">
+        <VxsMenuRadioGroup
+          value={chosen() ? "cloud" : "current"}
+          onChange={(value) => props.cloud?.choose(value === "cloud")}
+        >
           <VxsMenuHeading>{language.t("vxs.composer.host.heading")}</VxsMenuHeading>
           <ChipMenuRadioItem
             value="current"
@@ -148,10 +154,22 @@ export function HostChip(props: {
           >
             {host().label}
           </ChipMenuRadioItem>
+          <Show when={props.cloud?.shown()}>
+            <ChipMenuRadioItem
+              value="cloud"
+              plain
+              icon={<HostGlyph cloud />}
+              meta={props.cloud?.blocked() ? undefined : language.t("vxs.composer.host.ready")}
+              disabled={!!props.cloud?.blocked()}
+            >
+              {language.t("vxs.composer.host.cloud")}
+            </ChipMenuRadioItem>
+            <Show when={props.cloud?.blocked()}>{(note) => <p data-slot="note">{note()}</p>}</Show>
+          </Show>
         </VxsMenuRadioGroup>
-        <Show when={props.computer?.shown()}>
+        <Show when={props.session && props.cloud?.shown()}>
           <VxsMenuSeparator />
-          <VxsMenuItem onSelect={() => props.runOnCloud?.()}>{language.t("vxs.composer.host.move")}</VxsMenuItem>
+          <VxsMenuItem onSelect={() => props.cloud?.choose(true)}>{language.t("vxs.composer.host.move")}</VxsMenuItem>
         </Show>
       </VxsMenuContent>
     </VxsMenu>
@@ -639,10 +657,10 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
 }
 
 /** The where group a session's composer shows by itself. A new session passes its own chips (new-session-page.tsx). */
-export function SignatureWhere(props: { computer: HostedComputer; runOnCloud(): void }) {
+export function SignatureWhere(props: { cloud: CloudPlace }) {
   return (
     <>
-      <HostChip computer={props.computer} runOnCloud={props.runOnCloud} />
+      <HostChip cloud={props.cloud} session />
       <ProjectChip />
     </>
   )

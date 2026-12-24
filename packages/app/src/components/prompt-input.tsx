@@ -122,6 +122,14 @@ import {
 } from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
+import { useSearchParams } from "@solidjs/router"
+import {
+  askInCloudSession,
+  cloudDraft,
+  setCloudDraft,
+  takeCloudSession,
+  type CloudPlace,
+} from "@/signature/composer/cloud-place"
 import { SignatureZdrCard, zdrNote } from "@/signature/composer/zdr"
 import { AT_ROWS, atOptionID, slashOptionID } from "@/signature/composer/popover"
 import { slashCatalogue } from "@/signature/commands/slash-catalogue"
@@ -187,6 +195,8 @@ export type PromptInputSubmission = {
   abort: (scope?: StopScope) => Promise<void> | void
   /** `alternate`: Alt+Enter flips Steer and Queue for this one message. */
   handleSubmit: (event: Event, options?: { alternate?: boolean }) => Promise<void> | void
+  /** Makes the draft's session with its words in the box, and sends nothing. */
+  openUnsent?: (made: (sessionID: string) => void) => Promise<void>
   /** The first message of a new session is on its way: Send is busy and takes no other. */
   sending?: () => boolean
 }
@@ -282,7 +292,7 @@ export interface PromptInputProps {
   onSubmit?: () => void
   toolbar?: JSX.Element
   /** Signature: the chips row's where group (host, project, branch). Left out, the composer shows its own. */
-  where?: JSX.Element
+  where?: JSX.Element | ((cloud: CloudPlace) => JSX.Element)
   /** Signature: no where group, for a composer that sits where the host and project are already named. */
   compact?: boolean
   /**
@@ -1472,6 +1482,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     ))
   }
 
+  /** Only a draft that went out whole goes. Its attachments were not part of the job. */
+  const cloudTook = (target: ReturnType<typeof prompt.capture>, own: Prompt, kept: boolean) => {
+    if (kept || target.current() !== own) return
+    target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
+  }
+
   const openCloud = (text: string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
@@ -1481,6 +1497,38 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       showCloud(text, started)
     })
   }
+
+  const [search] = useSearchParams<{ draftId?: string }>()
+  /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
+  const cloudPlace: CloudPlace = {
+    shown: () => cloudComputer.shown() && !localMode.guest(),
+    blocked: () => {
+      const note = slashNotes().cloud
+      if (note?.blocked) return note.text
+      const retention = zdr.status()
+      return (retention?.enabled || zdrSticky()) && !retention?.web ? language.t("vxs.commands.cloud.zdr") : undefined
+    },
+    chosen: () =>
+      signature() &&
+      !props.controls.session.id &&
+      cloudDraft(search.draftId) &&
+      cloudPlace.shown() &&
+      !cloudPlace.blocked(),
+    choose: (cloud) => {
+      if (props.controls.session.id) return cloud ? openCloud(delegationPromptText()) : undefined
+      if (search.draftId) setCloudDraft(search.draftId, cloud)
+    },
+  }
+  // The conversation such a draft made: its words stand in the box, and nothing goes out before Start in the form.
+  createEffect(() => {
+    const sessionID = props.controls.session.id
+    if (!sessionID || !cloudComputer.settled() || !prompt.ready() || !takeCloudSession(sessionID)) return
+    untrack(() => {
+      const target = prompt.capture()
+      const own = target.current()
+      openCloud(delegationPromptText(), (cut) => cloudTook(target, own, cut))
+    })
+  })
 
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
   const insertHands = (draft: Prompt, send?: () => void) => {
@@ -1514,11 +1562,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const target = prompt.capture()
       const own = target.current()
       if (!text) setDraft(rest)
-      return openCloud(text, (cut) => {
-        // Only a draft that went out whole goes. Its attachments were not part of the job.
-        if (cut || !text || target.current() !== own) return
-        target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
-      })
+      return openCloud(text, (cut) => cloudTook(target, own, cut || !text))
     }
     // A command that takes no words was the whole draft, a title of several words included.
     setDraft(row.text === "stays" ? [...DEFAULT_PROMPT, ...rest.filter((part) => part.type === "image")] : rest)
@@ -2190,6 +2234,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const needs = props.needs
     if (props.keptSettings && !needs) return event.preventDefault()
     if (!needs && waitingFirst()) return event.preventDefault()
+    if (!needs && cloudPlace.chosen() && !send.blank()) {
+      event.preventDefault()
+      // The job is a task in words; as one, a terminal command would come out as a message.
+      if (store.mode === "shell")
+        return void showToast({ title: language.t("vxs.composer.host.cloud.shell"), variant: "error" })
+      // Asked before the conversation is made, so a refusal leaves no empty one behind.
+      return whenCloudOpen(() => void submission.openUnsent?.(askInCloudSession))
+    }
     const before = needs || send.blank() ? undefined : props.before?.()
     if (before) {
       event.preventDefault()
@@ -2784,9 +2836,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             terminal={store.mode === "shell"}
             compact={props.compact}
             where={
-              props.where ?? (
-                <SignatureWhere computer={cloudComputer} runOnCloud={() => openCloud(delegationPromptText())} />
-              )
+              typeof props.where === "function"
+                ? props.where(cloudPlace)
+                : (props.where ?? <SignatureWhere cloud={cloudPlace} />)
             }
           />
         </Match>

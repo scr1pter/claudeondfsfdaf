@@ -1113,6 +1113,54 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     })
   }
 
+  /** The page goes on to the session its draft has just made. */
+  const openSession = (
+    session: Session,
+    directory: string,
+    draft: { id: string; server: DraftTab["server"] } | undefined,
+    autoAccept: boolean,
+  ) => {
+    seed(directory, session)
+    if (autoAccept) permission.enableAutoAccept(session.id, directory)
+    if (input.askInSession?.()) permission.disableAutoAccept(session.id, directory)
+    local.session.promote(directory, session.id)
+    layout.handoff.setTabs(base64Encode(directory), session.id)
+    if (draft) return tabs.promoteDraft(draft.id, { server: draft.server, sessionId: session.id })
+    navigate(`/${base64Encode(directory)}/session/${session.id}`)
+  }
+
+  /**
+   * Makes a draft's session with the draft's words in its box, and sends nothing: a job for the cloud computer starts
+   * from an open conversation. `made` is told the session before its page opens.
+   */
+  const openUnsent = async (made: (sessionID: string) => void) => {
+    const key = firstSendKey()
+    if (!key || firstSending() || started.has(prompt.capture())) return
+    const first = firstSend(key)
+    if (!first.take()) return
+    const destination = sdk()
+    const box = prompt.capture()
+    const draftID = search.draftId
+    const draft = draftID ? { id: draftID, server: tabs.draft(draftID).server } : undefined
+    const session = await destination.client.session
+      .create({ title: initialSessionTitle(promptWords(box.current()), []) })
+      .then((answer) => answer.data ?? undefined)
+      .catch((error) => {
+        showToast({ title: language.t("prompt.toast.sessionCreateFailed.title"), description: errorMessage(error) })
+        return undefined
+      })
+      .finally(first.release)
+    if (!session) return
+    made(session.id)
+    const next = prompt.capture({ dir: base64Encode(destination.directory), id: session.id })
+    // Typed on until now, so read now.
+    next.set(box.current(), box.cursor())
+    box.context.items().forEach(next.context.add)
+    restorePastes(next, "", drafts.get(box))
+    openSession(session, destination.directory, draft, !planMode.enabled() && input.autoAccept())
+    box.reset()
+  }
+
   const isCustomCommand = (text: string) => {
     const [head] = text.split(" ")
     return head.startsWith("/") && sync().data.command.some((command) => command.name === head.slice(1))
@@ -1563,16 +1611,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (!created && worktreeSelection === "create") input.onNewSessionWorktreeMade?.(sessionDirectory, from)
       if (created) {
         input.onNewSessionWorktreeReset?.(draftID)
-        seed(sessionDirectory, created)
         session = created
-        if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
-        if (input.askInSession?.()) permission.disableAutoAccept(session.id, sessionDirectory)
-        local.session.promote(sessionDirectory, session.id)
-        layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         // Read before the page changes, which starts the new session's box as a message box.
         shellBox = input.mode() === "shell"
-        if (from.draft) tabs.promoteDraft(from.draft.id, { server: from.draft.server, sessionId: session.id })
-        else navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
+        openSession(created, sessionDirectory, from.draft, shouldAutoAccept)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
       }
     }
@@ -1935,6 +1977,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   return {
     abort,
     handleSubmit,
+    openUnsent,
     sending,
   }
 }

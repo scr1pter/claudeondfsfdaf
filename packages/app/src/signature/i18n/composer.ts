@@ -7,6 +7,9 @@ export const composer = {
   "vxs.composer.host.menu": "Host",
   "vxs.composer.host.heading": "Run on",
   "vxs.composer.host.ready": "Ready",
+  "vxs.composer.host.cloud": "Cloud computer",
+  "vxs.composer.host.cloud.shell":
+    "A terminal command runs on this computer. Choose it under “Run on”, or say in words what the cloud computer should do.",
   "vxs.composer.host.move": "Run a job on Cloud computer…",
   "vxs.composer.project.choose": "Choose a repository",
   "vxs.composer.project.none": "No repositories yet",
