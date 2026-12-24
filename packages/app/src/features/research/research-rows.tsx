@@ -2,7 +2,7 @@ import { For, Show, Suspense, createComputed, createEffect, createMemo, createRo
 import { createStore, reconcile } from "solid-js/store"
 import type { Part, ToolPart } from "@vectordevai/sdk/v2/client"
 import { useLanguage } from "@/context/language"
-import { useSync } from "@/context/sync"
+import { useSync, type DirectorySync } from "@/context/sync"
 import { useSignature } from "@/signature/flag"
 import { planCard } from "./research-model"
 import {
@@ -53,9 +53,11 @@ export function useRunGroups(sessionID: () => string) {
   const sync = useSync()
   const groups = createMemo(() => {
     const id = sessionID()
-    const sessions = shared.get(sync) ?? new Map<string, SharedRuns>()
-    shared.set(sync, sessions)
-    const held = sessions.get(id) ?? createRoot((dispose) => ({ groups: readRunGroups(sync, id), users: 0, dispose }))
+    // `useSync` gives every row an accessor of its own; the repository's store behind them is one.
+    const store = sync()
+    const sessions = shared.get(store) ?? new Map<string, SharedRuns>()
+    shared.set(store, sessions)
+    const held = sessions.get(id) ?? createRoot((dispose) => ({ groups: readRunGroups(store, id), users: 0, dispose }))
     sessions.set(id, held)
     held.users++
     onCleanup(() => {
@@ -69,11 +71,11 @@ export function useRunGroups(sessionID: () => string) {
   return () => groups()()
 }
 
-function readRunGroups(sync: ReturnType<typeof useSync>, sessionID: string) {
+function readRunGroups(store: DirectorySync, sessionID: string) {
   return createMemo(() =>
     runGroups(
-      (sync().data.message[sessionID] ?? []).map((message) => ({
-        parts: sync().data.part[message.id] ?? [],
+      (store.data.message[sessionID] ?? []).map((message) => ({
+        parts: store.data.part[message.id] ?? [],
         ...(message.role === "assistant" ? { turn: message.parentID } : {}),
         ...(message.role === "assistant" && message.error
           ? { ending: message.error.name === "MessageAbortedError" ? ("stopped" as const) : ("failed" as const) }

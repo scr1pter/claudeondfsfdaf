@@ -44,7 +44,7 @@ beforeAll(() => {
       }))
     },
   })
-  const sync = () => ({
+  const store = {
     data: {
       message: {
         get ses_1() {
@@ -54,8 +54,9 @@ beforeAll(() => {
       },
       part: parts,
     },
-  })
-  mock.module("@/context/sync", () => ({ useSync: () => sync }))
+  }
+  // As the app's: every row that asks gets an accessor of its own, which answers with the repository's one store.
+  mock.module("@/context/sync", () => ({ useSync: () => solid.createMemo(() => store) }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
   mock.module("./use-research-run", () => ({ useResearchRun() {} }))
