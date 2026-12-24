@@ -2,7 +2,7 @@
 // before a command runs, the follow-up queue, and the notice that takes the box's place on a subagent's session. The
 // state and the decisions stay in pages/session/composer; these only draw. Their look is in docks.css.
 
-import { For, Show, onMount, type JSX } from "solid-js"
+import { For, Show, createEffect, on, onCleanup, onMount, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
@@ -11,6 +11,8 @@ import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
+import { handFocus } from "../frame/hand-focus"
+import { MESSAGE_BOX } from "../frame/toast-focus"
 import { giveFocus } from "./docks-session"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
@@ -108,8 +110,59 @@ export function SignatureQueueDock(props: {
     reason === language.t("followup.paused.aborted")
       ? language.t("vxs.composer.queue.paused")
       : language.t("session.followupDock.paused", { reason })
+
+  // The rows are drawn anew whenever the queue changes, and Steer is off while a message goes out: either lets go of the
+  // keyboard. It goes to the same button of the same row, else of the row now in its place, else to the message box,
+  // where it goes after Resume too.
+  let section!: HTMLElement
+  const held = { on: false, id: undefined as string | undefined, row: 0, button: 0 }
+  const rows = () => [...section.querySelectorAll<HTMLElement>('[data-slot="row"]')]
+  const hold = (event: FocusEvent & { target: Element }) => {
+    const row = rows().findIndex((row) => row.contains(event.target))
+    held.on = true
+    held.id = props.items[row]?.id
+    held.row = row
+    held.button = row < 0 ? 0 : [...rows()[row].querySelectorAll("button")].findIndex((item) => item === event.target)
+  }
+  // Someone who goes elsewhere is not fetched back. The focus also leaves with the window, and comes back with it. A
+  // button that is taken away is heard of while it is still there, so it is looked at a moment later.
+  const release = (event: FocusEvent & { target: Element }) =>
+    queueMicrotask(() => {
+      if (event.target === document.activeElement || section.contains(document.activeElement)) return
+      if (event.target.isConnected && !event.target.matches(":disabled")) held.on = false
+    })
+  createEffect(
+    on([() => props.items, () => props.sending, () => props.paused], ([items, sending]) => {
+      if (!held.on || sending) return
+      if (held.row < 0) return handFocus(() => {}, MESSAGE_BOX, true)
+      const same = items.findIndex((item) => item.id === held.id)
+      const row = same < 0 ? Math.min(held.row, items.length - 1) : same
+      // By its place and not the button itself: the queue can change once more before the focus moves.
+      handFocus(
+        () => {},
+        [
+          `[data-vxs-composer="queue"] [data-slot="row"]:nth-child(${row + 1}) button:nth-of-type(${held.button + 1})`,
+          ...MESSAGE_BOX,
+        ],
+        true,
+      )
+    }),
+  )
+  onCleanup(() => {
+    if (held.on) handFocus(() => {}, MESSAGE_BOX, true)
+  })
+
   return (
-    <section data-vxs-composer="queue" data-vxs-dock="" aria-label={language.t("vxs.composer.queue.title")}>
+    <section
+      ref={section}
+      data-vxs-composer="queue"
+      data-vxs-dock=""
+      aria-label={language.t("vxs.composer.queue.title")}
+      onFocusIn={hold}
+      onFocusOut={release}
+      // A held Enter is one press: its repeats would go on to the next row.
+      onKeyDown={(event) => event.repeat && event.key === "Enter" && event.preventDefault()}
+    >
       <For each={props.items}>
         {(item) => (
           <div data-slot="row" data-failed={item.failed ? "" : undefined}>

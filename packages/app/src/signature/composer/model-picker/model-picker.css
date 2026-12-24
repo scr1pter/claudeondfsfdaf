@@ -15,6 +15,11 @@ html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker] {
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker="popover"] {
   max-height: min(520px, var(--kb-popper-content-available-height, 520px));
 }
+/* With reduced motion today's sheet gives every change a millisecond, the way from the window's corner to the picker's
+   place too: that is one frame in the corner. */
+html[data-shell="signature"] [data-popper-positioner]:has(> [data-vxs-picker]) {
+  transition: none !important;
+}
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker="dialog"] {
   pointer-events: auto;
 }

@@ -1028,3 +1028,33 @@ test("flag off: the model button opens today's picker", async ({ page }) => {
   await expect(page.locator(".vector-select-model-dialog")).toBeVisible()
   await expect(page.locator("[data-vxs-picker]")).toHaveCount(0)
 })
+
+for (const height of [900, 560, 480])
+  test(`flag on: in a window ${height} px high the picker stands in its place from its first frame`, async ({
+    page,
+  }) => {
+    await open(page, {}, { height })
+    await chipOf(page).waitFor()
+    const seen = await page.evaluateHandle(() => {
+      const places = new Set<string>()
+      // Right after each frame is drawn: where it stood before that nobody saw.
+      const drawn = new MessageChannel()
+      const next = () => requestAnimationFrame(() => drawn.port2.postMessage(0))
+      drawn.port1.onmessage = () => {
+        const el = document.querySelector<HTMLElement>('[data-vxs-picker="popover"]')
+        if (el) places.add(`${Math.round(el.getBoundingClientRect().bottom)}, ${el.offsetHeight} high`)
+        next()
+      }
+      next()
+      return places
+    })
+    await chipOf(page).click()
+    const picker = pickerOf(page)
+    await expect(picker).toBeVisible()
+    await settled(picker)
+    expect(await seen.evaluate((places) => [...places])).toHaveLength(1)
+    const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+    const box = await page.locator('[data-vxs-composer="box"]').evaluate((el) => el.getBoundingClientRect().top)
+    expect(at.top).toBeGreaterThanOrEqual(8)
+    expect(Math.round(box - at.bottom)).toBe(8)
+  })
