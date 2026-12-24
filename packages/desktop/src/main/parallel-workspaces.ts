@@ -4097,11 +4097,14 @@ async function mergeWork(id: string, force = false, commit?: { message: string }
   const record = await validateBeforeIntegration(refreshed, force)
   const state = await workState(record)
   const checkpointPath = await createCheckpoint(record)
+  let kept = { note: "", cleared: true }
   try {
     await landOrUndo(record, state, expected, async () => {
       await (record.isolation === "git-worktree"
         ? mergeGitWorktree(record, force, checkpointPath, Boolean(refreshed.mergeStartedAt))
         : mergeCopy(record, force, checkpointPath))
+      // Copying these can take seconds, so it comes before the last look at the work.
+      kept = await keepLeftBehind(record, checkpointPath)
       // The folder goes next, so work that arrived during the merge would go with it.
       await requireUnchanged(record, state)
     })
@@ -4124,7 +4127,6 @@ async function mergeWork(id: string, force = false, commit?: { message: string }
   // record also says what is left to do, so a restart can finish the cleanup and report a commit it never made.
   finishingMerges.add(id)
   rewrittenByChecks.delete(id)
-  const kept = await keepLeftBehind(record, checkpointPath)
   const leftBehind = kept.note
   closeGroup(sharing(record), record.name, checkpointPath)
   updateRecord(id, (current) => ({
@@ -4579,11 +4581,15 @@ async function mergeWorkSelection(
     () => true,
     () => false,
   )
-  const complete = idle && !remaining.changedFiles.some((file) => reviewed.has(file) || known.has(file))
-  const kept = complete
+  const open = (work: ParallelWorkspaceRecord) =>
+    work.changedFiles.some((file) => reviewed.has(file) || known.has(file))
+  const finished = idle && !open(remaining)
+  const kept = finished
     ? await keepLeftBehind({ ...remaining, changedFiles: [] }, checkpointPath)
     : { note: "", cleared: false }
   const leftBehind = kept.note
+  // Copying can take seconds, and work that arrived during it would go with the folder.
+  const complete = finished && !open(await refreshParallelWorkspace(id))
   if (complete) closeGroup(sharing(record), record.name, checkpointPath)
   if (complete && kept.cleared) await cleanupIsolation(remaining)
   const updated = updateRecord(id, (current) => ({

@@ -1524,6 +1524,31 @@ describe("a merge that stops half-way", () => {
     expect((await runGit(["status", "--porcelain"], sourcePath)).stdout).toBe("")
   })
 
+  for (const way of ["whole", "selected"] as const)
+    test(`an edit made while a ${way} merge copies what git ignores is not deleted with the folder`, async () => {
+      await repository({ ".gitignore": "notes/\n", "b.txt": "before\n" })
+      const record = await agent()
+      const folder = record.isolatedPath
+      await writeFile(join(folder, "b.txt"), "agent\n")
+      await mkdir(join(folder, "notes"))
+      for (let index = 0; index < 400; index++) await writeFile(join(folder, "notes", `${index}.md`), "by hand\n")
+      const merging =
+        way === "whole"
+          ? mergeParallelWorkspace(record.id, true)
+          : mergeParallelWorkspaceSelection(record.id, { files: ["b.txt"] })
+      const copies = () => {
+        const checkpoint = getParallelWorkspace(record.id)?.mergeCheckpointPath
+        return checkpoint ? join(checkpoint, "..", "left-behind", "notes") : undefined
+      }
+      while (!copies() || !(await exists(copies()!))) await Bun.sleep(1)
+      await writeFile(join(folder, "b.txt"), "late\n")
+      const merged = await merging
+      expect(merged.mergeState).toBe("none")
+      expect(await text(join(folder, "b.txt"))).toBe("late\n")
+      // A whole merge is taken back; a selected one keeps what was approved.
+      expect(await text(join(sourcePath, "b.txt"))).toBe(way === "whole" ? "before\n" : "agent\n")
+    })
+
   test("git that is stopped at the limit writes nothing afterwards", async () => {
     await repository({ "ok.ts": "export {}\n" })
     const late = join(userDataPath, "late")
