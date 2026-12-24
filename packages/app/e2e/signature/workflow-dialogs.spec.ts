@@ -625,6 +625,7 @@ test("race: what was typed and chosen is there again after another dialog and af
   await expect(search(page)).toBeFocused()
   await page.keyboard.type("no such model")
   // An Enter after a search that finds nothing opens nothing: the arrow goes to what stands under the list.
+  await expect(models(page).getByRole("status")).toHaveText("No model results")
   await expect(active(page)).toHaveCount(0)
   await page.keyboard.press("ArrowDown")
   await expect(active(page)).toHaveText("Connect a provider…")
