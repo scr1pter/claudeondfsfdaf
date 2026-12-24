@@ -115,10 +115,15 @@ const memory = Effect.gen(function* () {
 const asRead = Effect.fnUntraced(function* (result: Tool.ExecuteResult) {
   const brain = yield* Brain.Service
   const place = yield* (yield* Instruction.Service).place()
-  const texts = yield* Effect.forEach(result.metadata[SessionMemory.ENTRIES] ?? [], (item) =>
-    brain.get(place, item.id, { personal: false }).pipe(
-      Effect.map((detail) => [SessionMemory.entry(item.id), shownText({ detail: false, ...item }, detail) ?? ""] as const),
-    ),
+  const shown: { id: string; status: string; detail?: boolean }[] = result.metadata[SessionMemory.ENTRIES] ?? []
+  const texts = yield* Effect.forEach(shown, (item) =>
+    brain
+      .get(place, item.id, { personal: false })
+      .pipe(
+        Effect.map(
+          (detail) => [SessionMemory.entry(item.id), shownText({ detail: false, ...item }, detail) ?? ""] as const,
+        ),
+      ),
   )
   return texts.reduce((output, [placeholder, text]) => output.replace(placeholder, () => text), result.output)
 })
