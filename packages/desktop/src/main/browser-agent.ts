@@ -265,14 +265,32 @@ export const MAX_TABS = 8
 const PANEL_COMMANDS = new Set(["attach", "setBounds", "detach", "setVisible", "setHeld"])
 // The Preview's own buttons, sent from the panel with an IPC event: the user's navigation and tabs never wait behind
 // the agent's command either. Close never waits, from anyone, and ends whatever the page is still running.
-const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload", "openTab", "switchTab", "closeTab", "setShared"])
+const USER_COMMANDS = new Set([
+  "openUrl",
+  "goBack",
+  "goForward",
+  "reload",
+  "openTab",
+  "switchTab",
+  "closeTab",
+  "setShared",
+])
 export const TAB_TAKEN =
   "The user put another tab in front while this command ran, so Vector stopped it. List the tabs before going on."
 export const PAGE_PRIVATE =
   "The user made this page private, so Vector cannot read, capture or use it. Do not look for a way around that, and open no other tab over it: ask the user to share the page again or to put another tab in front."
 // What the agent may still do while a private page is in front: none of these reads or touches that page. While the
 // Preview shows it, not even those of COVERS_PRIVATE.
-const BESIDE_PRIVATE = new Set(["listTabs", "openTab", "switchTab", "closeTab", "closeBrowser", "detach", "setBounds", "setVisible"])
+const BESIDE_PRIVATE = new Set([
+  "listTabs",
+  "openTab",
+  "switchTab",
+  "closeTab",
+  "closeBrowser",
+  "detach",
+  "setBounds",
+  "setVisible",
+])
 // Commands that change what the Preview shows. The user may be typing a password into the private page there: a tab put
 // over it would take their next keys, and Vector reads that one.
 const COVERS_PRIVATE = new Set(["openTab", "switchTab", "detach", "setVisible"])
@@ -286,7 +304,15 @@ const KEY_SETTLE_MS = 100
 // How long an address the user entered waits for its page to get a place in the panel.
 const FOCUS_WAIT_MS = 1_000
 // Commands that start no browser for a context that has none.
-const PASSIVE_COMMANDS = new Set(["setShared", "setHeld", "detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
+const PASSIVE_COMMANDS = new Set([
+  "setShared",
+  "setHeld",
+  "detach",
+  "setBounds",
+  "closeBrowser",
+  "setVisible",
+  "listTabs",
+])
 // Commands that send the page real input, scroll it or take its picture, which work only on a page the browser draws.
 const DRAWN_COMMANDS = new Set(["click", "clickRef", "hover", "type", "typeRef", "press", "scroll", "takeScreenshot"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
@@ -841,8 +867,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // key press goes wherever they chose, as in any browser, and approves that site the way
   // typing it into the address bar does.
   // Only of the page they did it in: what they type in one tab says nothing for another.
-  const byHand = () =>
-    isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
+  const byHand = () => isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
   // `from` is the origin of the page that starts it, where a page does: one that is open may go on to its own origin's
   // pages, approved or not. An address the agent opens gets no such leave, whatever page the tab shows. `users`: whether
   // the user stands behind it, as far as that says something for a site they opened.
@@ -1942,7 +1967,8 @@ export async function press(key: string) {
     // what makes Enter actually submit forms and reach framework key handlers.
     contents.sendInputEvent({ type: "keyDown", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
-    if (parsed.char) samePage(contents).sendInputEvent({ type: "char", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
+    if (parsed.char)
+      samePage(contents).sendInputEvent({ type: "char", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
     samePage(contents).sendInputEvent({ type: "keyUp", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     pushAction(`Pressed ${key}`)
@@ -2031,7 +2057,9 @@ async function clickTarget(ref: string, label: string, kind: ClickKind = {}) {
   const plain = count === 1 && button === "left"
   // A double or a right click has no DOM stand-in that acts as the user's would, so it needs the point uncovered.
   if (!point.hit && !plain)
-    throw new Error(`Something covers ${label} where Vector would click it, so it did not ${describeClick(count, button)} it.`)
+    throw new Error(
+      `Something covers ${label} where Vector would click it, so it did not ${describeClick(count, button)} it.`,
+    )
   // The page measures in CSS pixels; input goes to the view in its own coordinates.
   const zoom = contents.getZoomFactor()
   const at = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) }
@@ -2290,7 +2318,8 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
   const id = contextId.trim()
   const context = contexts.get(id)
   const tab = context?.tabs.find((item) => item.id === (tabId ?? context.active))
-  if (!context || !tab || tab.view.webContents.isDestroyed()) return { contextId: id, url: "", console: [], requests: [] }
+  if (!context || !tab || tab.view.webContents.isDestroyed())
+    return { contextId: id, url: "", console: [], requests: [] }
   return {
     contextId: id,
     tabId: tab.id,
@@ -2367,7 +2396,9 @@ async function checkExpected(input: BrowserAgentInput) {
     // The user can look at another tab while they are asked, also one of the same site.
     const context = currentContext()
     if (context.judged && context.judged !== context.active)
-      throw new Error("Another tab is in front since Vector checked the page, so nothing was done. Check the page again.")
+      throw new Error(
+        "Another tab is in front since Vector checked the page, so nothing was done. Check the page again.",
+      )
     const url = currentUrl()
     const origin = URL.canParse(url) ? new URL(url).origin : ""
     if (origin !== input.expectOrigin)

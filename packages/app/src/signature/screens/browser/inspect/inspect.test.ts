@@ -153,7 +153,7 @@ describe("the drawer's rows", () => {
 
   test("a server's output is read without its colours, redrawn lines and secrets", () => {
     const rows = read(
-      "\u001b]0;title\u0007\u001b[32mready\u001b[39m\r\n\r\nbuilding 1%\rbuilding 100%\r\ncookie: a=leaked1; b=leaked2\r\nAuthorization: Basic leaked3\r\nDB password=leaked4\r\nkey sk-aaaaaaaaaaaaaaaaaaaaaaaa\nAPI_KEY=leaked5\n{\"access_token\":\"leaked6\"}\nglpat-leakedleakedleaked\n-----BEGIN PRIVATE KEY-----\nleaked7\n-----END PRIVATE KEY-----\ndone",
+      '\u001b]0;title\u0007\u001b[32mready\u001b[39m\r\n\r\nbuilding 1%\rbuilding 100%\r\ncookie: a=leaked1; b=leaked2\r\nAuthorization: Basic leaked3\r\nDB password=leaked4\r\nkey sk-aaaaaaaaaaaaaaaaaaaaaaaa\nAPI_KEY=leaked5\n{"access_token":"leaked6"}\nglpat-leakedleakedleaked\n-----BEGIN PRIVATE KEY-----\nleaked7\n-----END PRIVATE KEY-----\ndone',
     ).rows()
     expect(rows.slice(0, 2).map((row) => row.message)).toEqual(["ready", "building 100%"])
     expect(rows.at(-1)?.message).toBe("done")
@@ -192,7 +192,10 @@ describe("the drawer's rows", () => {
   })
 
   test("a secret that goes on over lines is masked on each of them, and what comes after is not", () => {
-    const shown = (output: string) => read(output).rows().map((row) => row.message)
+    const shown = (output: string) =>
+      read(output)
+        .rows()
+        .map((row) => row.message)
     expect(shown("token:\n\n  leaked\nGET / 200\n")).toEqual(["token:", "[REDACTED]", "GET / 200"])
     expect(shown("password: |\n  leaked\n  leaked\nGET / 200\n")).toEqual([
       "password: [REDACTED]",
@@ -225,7 +228,12 @@ describe("the drawer's rows", () => {
       `${"a ".repeat(30_000)} token: {`,
       `${"a ".repeat(2_500)} token: {`,
     ].forEach((line) =>
-      expect(read([line, ...after, ""].join("\n")).rows().slice(1).map((row) => row.message)).toEqual(after),
+      expect(
+        read([line, ...after, ""].join("\n"))
+          .rows()
+          .slice(1)
+          .map((row) => row.message),
+      ).toEqual(after),
     )
     // Nor what is set in below one that was cut, or that goes on after its bracket.
     ;[
@@ -234,12 +242,12 @@ describe("the drawer's rows", () => {
       `${"a ".repeat(2_500)} token: {`,
       // Its colours come before the limit, and the end of its object after it.
       `${"\u001b[31m".repeat(7_998)}a token: { value: 1 }`,
-    ].forEach((line) =>
-      expect(read(`${line}\n  port: 3000\n`).rows().at(-1)?.message).toBe("port: 3000"),
-    )
+    ].forEach((line) => expect(read(`${line}\n  port: 3000\n`).rows().at(-1)?.message).toBe("port: 3000"))
     // Inside of a list or an object lines are masked, but not for long when it never closes.
     const inside = ["  value: 'leaked',", "  type: 'x',", "  more: [", "    'leaked',", "    leaked", "  ],", "}"]
-    const rows = read(["token: {", ...inside, ...after, ""].join("\n")).rows().map((row) => row.message)
+    const rows = read(["token: {", ...inside, ...after, ""].join("\n"))
+      .rows()
+      .map((row) => row.message)
     expect(rows).toEqual(["token: [REDACTED]", ...inside.map(() => "[REDACTED]"), ...after])
     const open = read(`token: {\n${"  x: 1,\n".repeat(60)}`).rows()
     expect(open.filter((row) => row.message === "[REDACTED]").length).toBeLessThan(25)
@@ -262,14 +270,23 @@ describe("the drawer's rows", () => {
     })
     const spoken = "Error: PEM must start with -----BEGIN PRIVATE KEY-----"
     const after = ["GET / 200", "TypeError: boom", "compiled ok"]
-    expect(read([spoken, ...after, ""].join("\n")).rows().slice(1).map((row) => row.message)).toEqual(after)
+    expect(
+      read([spoken, ...after, ""].join("\n"))
+        .rows()
+        .slice(1)
+        .map((row) => row.message),
+    ).toEqual(after)
     const within = `${spoken} but got nothing\nready\n`
     expect(read(within).rows().at(-1)?.message).toBe("ready")
   })
 
   test("a line of a key whose start is gone is hidden", () => {
     const line = "leaked+/".repeat(8)
-    expect(read(`${line}\nready\n`).rows().map((row) => row.message)).toEqual(["[REDACTED]", "ready"])
+    expect(
+      read(`${line}\nready\n`)
+        .rows()
+        .map((row) => row.message),
+    ).toEqual(["[REDACTED]", "ready"])
   })
 
   test("the first line is hidden when the engine no longer had its start, whether it has ended or not", () => {
