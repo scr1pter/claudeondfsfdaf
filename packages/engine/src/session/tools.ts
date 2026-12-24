@@ -206,8 +206,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const unasked = input.planning !== undefined && !input.approved
   const manual = () =>
     unasked ? Effect.succeed(false) : Manual.mode(sessions, input.session).pipe(Effect.map((mode) => mode === "manual"))
+  const written = () => Permission.merge(input.agent.permission, input.session.permission ?? [])
   const ruled = (request: Pick<PermissionV1.Request, "permission" | "patterns">) => {
-    const ruleset = Permission.merge(input.agent.permission, input.session.permission ?? [])
+    const ruleset = written()
     if (unasked || !acting.has(request.permission)) return Effect.succeed(ruleset)
     return Manual.rules({ sessions, config, session: input.session, agent: input.agent.name, request, ruleset })
   }
@@ -341,6 +342,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           sessionID: input.session.id,
           tool: { messageID: input.processor.message.id, callID: options.toolCallId },
           ruleset: yield* ruled(req),
+          written: written(),
         }
         if (req.permission === "edit" && !req.metadata?.command) {
           const instance = yield* InstanceState.context

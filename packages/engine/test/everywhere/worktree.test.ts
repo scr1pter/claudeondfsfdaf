@@ -111,6 +111,10 @@ const removeFolder = (target: string, left = 50): Promise<void> =>
     return removeFolder(target, left - 1)
   })
 
+// Git as a person starts it: Vector's own runs nothing that only the repository's settings name.
+const plain = (cwd: string, args: string[]) =>
+  Effect.promise(() => Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "ignore" }).exited)
+
 // The fixture's own git runs with hooks off, so only the positive controls fire them.
 const git = Effect.fn("EverywhereWorktreeTest.git")(function* (cwd: string, args: string[]) {
   const service = yield* Git.Service
@@ -212,7 +216,7 @@ describe("Worktree.createUnattended", () => {
         const service = yield* Git.Service
         const input = yield* job(f.base)
         // Positive control: plain git in this repository fires its hooks.
-        yield* service.run(["branch", "vector/control"], { cwd: f.ctx.directory })
+        yield* plain(f.ctx.directory, ["branch", "vector/control"])
         expect(yield* Effect.promise(() => present(f.hook))).toBe(true)
         yield* git(f.ctx.directory, ["branch", "-D", "vector/control"])
         yield* Effect.promise(() => rm(f.hook))
@@ -470,7 +474,7 @@ describe("Worktree.createUnattended", () => {
           `echo x >> '${filter.replaceAll("\\", "/")}'; cat`,
         ])
         // Positive control: plain git runs the smudge filter.
-        yield* git(f.ctx.directory, ["cat-file", "--filters", "HEAD:a.txt"])
+        yield* plain(f.ctx.directory, ["cat-file", "--filters", "HEAD:a.txt"])
         expect(yield* Effect.promise(() => present(filter))).toBe(true)
         yield* Effect.promise(() => rm(filter))
 

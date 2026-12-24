@@ -11,7 +11,8 @@ import { BrainSkill } from "@vectordevai/core/brain/skill"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { LocalCommand } from "@vectordevai/core/local-mode/command"
-import { attachedMemory, links, type Asking } from "./instruction"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
+import { attachedMemory, links, loadedMemory, type Asking } from "./instruction"
 import { MessageV2 } from "./message-v2"
 import { SessionTaskSize } from "./task-size"
 
@@ -21,7 +22,7 @@ import { SessionTaskSize } from "./task-size"
 // user then). All of it is read from the history, so it holds across restarts and is the same in every engine.
 
 /** Metadata key of the synthetic part that carries a request message's recalled memory. */
-export const RECALL = "vector.memory.recall"
+export const RECALL = MemoryWords.RECALL
 
 /**
  * Metadata key of a text part a slash command wrote: its template, an MCP server's prompt, a skill, or what its shell
@@ -34,9 +35,17 @@ export const COMMAND = "vector.command"
 export const PERSONAL = "vector.memory.personal"
 
 /** How a memory tool result stands in for a personal entry; each request fills the line in while that is allowed. */
-export function withheld(id: string) {
-  return `[${id}] (personal memory)`
-}
+export const withheld = MemoryWords.personal
+
+/**
+ * Metadata key of the repository's entries a tool result showed: `{ id, status, detail }[]`. The transcript keeps a
+ * placeholder for each, never its words, so that what is forgotten does not stay in the session. Each request fills in
+ * what the entry says by then. `status` is what it had when it was shown, `detail` whether its evidence came with it.
+ */
+export const ENTRIES = MemoryWords.ENTRIES
+
+/** How a tool result stands in for one of the repository's entries. */
+export { entry } from "./instruction"
 
 /**
  * Metadata key of the text part that marks an attachment for Vector to keep as a document: `{ mode, part }`, where
@@ -69,7 +78,13 @@ export const SKILL = "vector.memory.skill"
 export function admitted(metadata: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(metadata).filter(
-      ([key]) => key !== RECALL && key !== KNOWLEDGE && key !== PERSONAL && key !== SKILL && key !== MessageV2.REPLAY,
+      ([key]) =>
+        key !== RECALL &&
+        key !== KNOWLEDGE &&
+        key !== PERSONAL &&
+        key !== ENTRIES &&
+        key !== SKILL &&
+        key !== MessageV2.REPLAY,
     ),
   )
 }
@@ -535,6 +550,29 @@ export function personal(part: SessionV1.Part) {
   return Array.isArray(ids) ? ids.filter((id: unknown): id is string => typeof id === "string") : []
 }
 
+/** The repository's entries a tool result stands in for, or a file the user attached, whose memory came with it. */
+export function entries(part: SessionV1.Part) {
+  const read = part.type === "text" && part.synthetic ? part.metadata?.read : undefined
+  const loaded =
+    part.type === "tool" && part.tool === "read" && part.state.status === "completed"
+      ? part.state.metadata?.loaded
+      : read?.loaded
+  if (loaded !== undefined) return loadedMemory(loaded).map((id) => ({ id, status: "active", detail: false }))
+  if (part.type !== "tool" || part.state.status !== "completed") return []
+  const shown = part.state.metadata?.[ENTRIES]
+  return (Array.isArray(shown) ? (shown as unknown[]) : []).flatMap((item) =>
+    item && typeof item === "object" && "id" in item && typeof item.id === "string"
+      ? [
+          {
+            id: item.id,
+            status: "status" in item && typeof item.status === "string" ? item.status : "active",
+            detail: "detail" in item && item.detail === true,
+          },
+        ]
+      : [],
+  )
+}
+
 /** The files a message attached, as paths. */
 export function files(message: SessionV1.WithParts) {
   return message.parts.flatMap((part) => {
@@ -569,14 +607,14 @@ export function recall(part: SessionV1.Part) {
 }
 
 /** The kind of each repository entry recalled, which the timeline names: `- [m3k2a7] lesson (src): …` is a lesson. */
-export function kinds(shared: string | undefined) {
-  const found = [...(shared ?? "").matchAll(/^- \[([a-z0-9]+)\] ([a-z-]+)/gm)]
-  return found.length ? { kinds: Object.fromEntries(found.map((match) => [match[1], match[2]])) } : {}
-}
+export const kinds = MemoryWords.kinds
 
-/** The message without the memory recalled into it, for a request that must not repeat what may since be forgotten. */
+/**
+ * The message without the memory recalled into it or written by the agent, for a request that must not repeat what may
+ * since be forgotten.
+ */
 export function withoutRecall(message: SessionV1.WithParts): SessionV1.WithParts {
-  return { ...message, parts: message.parts.filter((part) => !recall(part)) }
+  return { ...message, parts: message.parts.filter((part) => !recall(part)).map(MemoryWords.leaving) }
 }
 
 /**

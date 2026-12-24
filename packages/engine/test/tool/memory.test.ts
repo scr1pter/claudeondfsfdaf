@@ -11,7 +11,7 @@ import path from "path"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { Instruction } from "../../src/session/instruction"
 import type { Tool } from "@/tool/tool"
-import { MemoryTool } from "../../src/tool/memory"
+import { MemoryTool, shownText } from "../../src/tool/memory"
 import { SessionMemory } from "../../src/session/memory"
 import { ToolRegistry } from "@/tool/registry"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
@@ -111,6 +111,23 @@ const memory = Effect.gen(function* () {
     } satisfies Tool.Context)
 })
 
+/** What the model reads of a result: the transcript holds the entries' ids, and each request says what they are. */
+const asRead = Effect.fnUntraced(function* (result: Tool.ExecuteResult) {
+  const brain = yield* Brain.Service
+  const place = yield* (yield* Instruction.Service).place()
+  const shown: { id: string; status: string; detail?: boolean }[] = result.metadata[SessionMemory.ENTRIES] ?? []
+  const texts = yield* Effect.forEach(shown, (item) =>
+    brain
+      .get(place, item.id, { personal: false })
+      .pipe(
+        Effect.map(
+          (detail) => [SessionMemory.entry(item.id), shownText({ detail: false, ...item }, detail) ?? ""] as const,
+        ),
+      ),
+  )
+  return texts.reduce((output, [placeholder, text]) => output.replace(placeholder, () => text), result.output)
+})
+
 /** Commits everything in the test repository, so a file's lines count as committed evidence. */
 const commit = (dir: string) =>
   Effect.promise(async () => {
@@ -158,7 +175,8 @@ describe("tool.memory", () => {
       expect(entry?.scope).toBe("repository")
       expect(entry?.confidence).toBe(0.5)
       const found = yield* run({ action: "search", text: "which package manager installs" }, messages, sessionID)
-      expect(found.output).toContain("Installs use pnpm.")
+      expect(found.output).not.toContain("Installs use pnpm.")
+      expect(yield* asRead(found)).toContain("Installs use pnpm.")
     }),
   )
 
@@ -216,7 +234,7 @@ describe("tool.memory", () => {
       const again = yield* run({ action: "add", kind: "fact", text }, history({ sessionID: later, said: "search is slow" }), later)
       expect(again.metadata.result).toBe("promoted")
       expect(again.metadata.id).toBe(saved.metadata.id)
-      expect(again.output).toBe(`In use again as ${saved.metadata.id}: "${text}"`)
+      expect(yield* asRead(again)).toBe(`In use again as ${saved.metadata.id}: [${saved.metadata.id}] fact: ${text}`)
       expect(again.metadata.learned).toEqual({ scope: "repository", text })
     }),
   )
@@ -390,8 +408,8 @@ describe("tool.memory", () => {
         )
         expect(found.metadata.result).toBe("added")
         const got = yield* run({ action: "get", id: found.metadata.id }, messages, sessionID)
-        expect(got.output).toContain("src/auth.ts")
-        expect(got.output).toContain("evidence")
+        expect(yield* asRead(got)).toContain("src/auth.ts")
+        expect(yield* asRead(got)).toContain("evidence")
         // Personal memory takes the user's words about themselves, never a file.
         const brain = yield* Brain.Service
         const place = yield* (yield* Instruction.Service).place()
@@ -500,7 +518,7 @@ describe("tool.memory", () => {
         expect(detail?.entry.confidence).toBe(0.5)
       }
       const checked = yield* run({ action: "get", id: marker.metadata.id }, local, SessionID.make("ses_memory_local"))
-      expect(checked.output).toContain("a check Vector could not confirm")
+      expect(yield* asRead(checked)).toContain("a check Vector could not confirm")
     }),
   )
 
@@ -525,7 +543,8 @@ describe("tool.memory", () => {
         sessionID,
       )
       expect(again.metadata.result).toBe("merged")
-      expect(again.output).toContain('"Feature flags live in config/flags.ts."')
+      expect(again.output).not.toContain("config/flags.ts")
+      expect(yield* asRead(again)).toContain("decision: Feature flags live in config/flags.ts.")
 
       // Once the user puts it away, saying it again does not bring it back, and the agent is told to ask them.
       if (mine.type !== "refused") yield* brain.update(place, mine.entry.id, { action: "archive" }, "user")
@@ -683,14 +702,18 @@ describe("tool.memory", () => {
         sessionID,
       )
       expect(second.metadata.result).toBe("added")
-      expect(second.output).toContain(`Related ${first.metadata.id}: "Always run the linter before each commit."`)
+      expect(yield* asRead(second)).toContain(
+        `Related ${first.metadata.id}: [${first.metadata.id}] lesson: Always run the linter before each commit.`,
+      )
       expect(second.output).toContain(`update(${first.metadata.id})`)
       const replaced = yield* run(
         { action: "update", id: first.metadata.id, text: "Do not run the linter before commits.", quote: "stop running the linter before each commit" },
         messages,
         sessionID,
       )
-      expect(replaced.output).toContain(`replacing ${first.metadata.id}: "Always run the linter before each commit."`)
+      expect(yield* asRead(replaced)).toContain(
+        `replacing ${first.metadata.id}: [${first.metadata.id}] lesson: Always run the linter before each commit.`,
+      )
 
       const secret = SessionID.make("ses_memory_password")
       const said = "Remember the staging admin password is Tr0ub4dor&3x for the seed script."

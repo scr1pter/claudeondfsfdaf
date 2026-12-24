@@ -14,6 +14,7 @@ import { createStore } from "solid-js/store"
 import { useModels } from "@/context/models"
 import { useProviders } from "@/hooks/use-providers"
 import { hostedServer } from "@/features/local/local-model"
+import { startedUnderZdr } from "@/features/zdr/started"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { withheld } from "@/components/settings-v2/zdr-model"
 import { Persist, persisted } from "@/utils/persist"
@@ -385,6 +386,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         return item ? hostedServer(providers.hosted(), { providerID: item.provider.id, modelID: item.id }) : undefined
       },
       recent,
+      /** Whether this session began under zero data retention, so it may use only what that allows once it is off too. */
+      started: () => startedUnderZdr(id(), sync().session.get),
       list: models.list,
       cycle(direction: 1 | -1) {
         const items = recent()

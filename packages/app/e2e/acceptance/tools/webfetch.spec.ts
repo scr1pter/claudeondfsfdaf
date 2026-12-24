@@ -11,6 +11,7 @@ import {
   waitForIdle,
   waitForReply,
 } from "../helpers"
+import { readPermission } from "../../utils/app"
 import { loopbackSite, openSessionID, toolParts, toolResults } from "./support"
 
 // Feature 24: web fetch with approval. The scripted model fetches a page served on loopback. Fetching asks first
@@ -31,6 +32,7 @@ const dock = (page: Page) => page.locator('[data-component="dock-prompt"][data-k
  * them (answerPermission waits for it to). Waits until the dock names the origin instead.
  */
 async function answerFetch(page: Page, label: "Allow once" | "Allow always", origin: string) {
+  await readPermission(page)
   await dock(page).getByRole("button", { name: label, exact: true }).click()
   await expect(dock(page).locator("code")).toHaveText([origin])
 }

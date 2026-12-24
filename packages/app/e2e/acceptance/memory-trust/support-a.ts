@@ -9,16 +9,20 @@ import {
   newProject,
   newSession,
   openProject,
+  openSettings,
   sendPrompt,
   textOf,
   waitForReply,
   type Hit,
   type ModelServer,
 } from "../helpers"
-import { listed } from "./panel"
 
-// Steps the memory specs share: the rows of Settings > Memory (panel.ts opens it), the engine's memory routes, brain.db as it is on
+// Steps the memory specs share: Settings > Memory in either design, the engine's memory routes, brain.db as it is on
 // disk, what a request to the model carried, and the second window.
+//
+// The new design has a Memory page of its own (src/signature/screens/brain): one list for a repository and one for the
+// person, what can be done to a row in its menu, and where it came from behind "Where it came from". What the specs
+// ask of either page is the same, so only the steps here differ.
 
 export type Entry = {
   id: string
@@ -124,6 +128,14 @@ export function filesWith(folder: string, text: string): string[] {
     .map((file) => path.relative(folder, file))
 }
 
+/**
+ * Every file of the run's Vector folders (data, config, state, cache) that holds `text`: brain.db, the session
+ * database, logs and copies alike. Only for words the test never types in a session, which keeps what was typed.
+ */
+export function keptIn(text: string) {
+  return filesWith(path.join(harness().root, "xdg"), text)
+}
+
 /** Every word a request sent the model: its system prompt, messages, tool calls and tool results. */
 export function sent(hit: Hit) {
   return messagesOf(hit.body)
@@ -131,14 +143,141 @@ export function sent(hit: Hit) {
     .join("\n")
 }
 
-/** The listed entries that hold `text`, on the Memory section. */
-export function memoryRow(memory: Locator, text: string | RegExp) {
-  return listed(memory).filter({ hasText: text })
+/** Whether a window shows the new design. */
+export async function signature(page: Page) {
+  return (await page.locator('html[data-shell="signature"]').count()) > 0
 }
 
-/** The listed entry with this ID: today's row shows it, the new design's only carries it. */
-export function memoryEntry(memory: Locator, id: string) {
-  return memory.locator(`[data-entry="${id}"]`).or(memoryRow(memory, id))
+/** Settings > Memory, at one of its sections. */
+export async function openMemory(page: Page, section = "Memory") {
+  const settings = await openSettings(page, "Memory")
+  const memory = settings.locator(".settings-memory, [data-vxs-brain]")
+  await expect(memory).toBeVisible()
+  if (section !== "Memory") await memorySection(memory, section)
+  return memory
+}
+
+/** Moves the open Memory page to another of its sections. In the new design, About you is the person's own list. */
+export async function memorySection(memory: Locator, section: string) {
+  const about = section === "About you" && (await signature(memory.page()))
+  // The new design's tab also says how much waits for review.
+  const name = about ? /^Memory/ : new RegExp(`^${section}`)
+  const tab = memory.getByRole("tablist", { name: "Memory sections" }).getByRole("tab", { name })
+  await tab.click()
+  await expect(tab).toHaveAttribute("aria-selected", "true")
+  if (about) await showScope(memory, "personal")
+}
+
+/** Shows the repository's memory, or the person's own, which goes with them to every repository. */
+export async function showScope(memory: Locator, scope: "repository" | "personal") {
+  if (!(await signature(memory.page()))) {
+    const name = scope === "repository" ? "This repository" : "Every repository"
+    return memory.getByRole("tab", { name, exact: true }).click()
+  }
+  const button = memory
+    .getByRole("group", { name: "Whose memory" })
+    .getByRole("button", { name: scope === "repository" ? "This repository" : "Your memory", exact: true })
+  await button.click()
+  await expect(button).toHaveAttribute("aria-pressed", "true")
+}
+
+const FILTERS = { active: "In use", review: "Needs review", archived: "Archived", all: "Everything" }
+
+/** Lists what is in use, what waits for review, or what was put away. */
+export async function showOnly(memory: Locator, filter: keyof typeof FILTERS) {
+  await memory
+    .getByRole("tab", { name: new RegExp(`^${FILTERS[filter]}`) })
+    .or(memory.locator(`[data-filter="${filter}"]`))
+    .click()
+}
+
+/** How many entries the page says are in use here. */
+export function inUse(memory: Locator, count: number) {
+  return memory
+    .getByText(new RegExp(`^${count} in use`))
+    .or(memory.locator('[data-filter="active"]').filter({ hasText: new RegExp(`^In use\\s*${count}$`) }))
+}
+
+/** Every listed entry. */
+export function memoryRows(memory: Locator) {
+  return memory.locator(
+    '[data-component="settings-memory-entry"], [data-component="settings-memory-about-entry"], article[data-entry]',
+  )
+}
+
+/** The listed entries that hold `text`, or the one with an id, whatever is being typed in it. */
+export function memoryRow(memory: Locator, entry: string | RegExp | { id: string }) {
+  if (typeof entry === "string" || entry instanceof RegExp) return memoryRows(memory).filter({ hasText: entry })
+  return memoryRows(memory)
+    .filter({ hasText: entry.id })
+    .or(memory.locator(`article[data-entry="${entry.id}"]`))
+}
+
+/** Presses one of a row's actions, such as Edit, Pin or Archive. */
+export async function press(row: Locator, action: string) {
+  if (!(await signature(row.page()))) return row.getByRole("button", { name: action, exact: true }).click()
+  await row.hover()
+  await row.getByRole("button", { name: "More actions for this entry" }).click()
+  await row.page().getByRole("menuitem", { name: action, exact: true }).click()
+}
+
+/** The actions a row offers. */
+export async function actions(row: Locator) {
+  if (!(await signature(row.page()))) return row.getByRole("button").allTextContents()
+  await row.getByRole("button", { name: "More actions for this entry" }).click()
+  await expect(row.page().getByRole("menuitem", { name: "Where it came from" })).toBeVisible()
+  const offered = [
+    ...(await row.getByRole("button").allTextContents()),
+    ...(await row.page().getByRole("menuitem").allTextContents()),
+  ]
+  await row.page().keyboard.press("Escape")
+  await expect(row.page().getByRole("menuitem")).toHaveCount(0)
+  // Reading where it came from changes nothing.
+  return offered.map((name) => name.trim()).filter((name) => name && name !== "Where it came from")
+}
+
+/** What a row says of its kind, who kept it and when, with straight quotes. */
+export async function about(row: Locator) {
+  if (!(await signature(row.page()))) return (await row.textContent()) ?? ""
+  await press(row, "Where it came from")
+  const details = row.getByRole("group", { name: "Where it came from" })
+  const text = (await details.textContent()) ?? ""
+  await details.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(details).toHaveCount(0)
+  return text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+}
+
+/** What the page says a change came to. */
+export function said(memory: Locator, text: string) {
+  return memory.getByRole("status").filter({ hasText: text })
+}
+
+/** What the page says went wrong, without the button that closes it. */
+export function problem(memory: Locator) {
+  return memory.locator('p[role="alert"], [role="alert"] p')
+}
+
+/** Picks one value of a choice: a select in the old design, a menu in the new one. */
+export async function choose(scope: Locator, label: string, value: { value: string; label: string }) {
+  if (!(await signature(scope.page()))) {
+    await scope.getByLabel(label).selectOption(value.value)
+    return
+  }
+  await scope.getByRole("button", { name: new RegExp(`^${label}, `) }).click()
+  await scope.page().getByRole("menuitemradio", { name: value.label }).click()
+}
+
+/** Turns a switch with the keyboard, which works on either design's drawing of it. */
+export async function flip(control: Locator, on: boolean) {
+  await expect(control).toBeChecked({ checked: !on })
+  await control.focus()
+  await control.press("Space")
+  await expect(control).toBeChecked({ checked: on })
+}
+
+/** For `allowedErrors`: a page logs this when a test leaves or reloads it while it lists its terminals. */
+export const LEFT = {
+  "a page is left while it lists its terminals": /Failed to list terminals TypeError: Failed to fetch/,
 }
 
 /** A word no other test uses, so what is found on disk or in a request is this test's. */
@@ -163,12 +302,36 @@ export async function focusWindow(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
 }
 
+/** Adds an entry through the Memory page's own box and returns the row it becomes. */
+export async function add(memory: Locator, text: string, kind?: string) {
+  if (kind) await choose(memory, "Kind of memory", { value: kind, label: kind[0].toUpperCase() + kind.slice(1) })
+  await memory.getByLabel("New memory").fill(text)
+  await memory.getByRole("button", { name: "Remember", exact: true }).click()
+  await expect(memory.getByLabel("New memory")).toHaveValue("")
+}
+
+/** Forgets an entry from its row, answering the page's question. */
+export async function forget(memory: Locator, text: string) {
+  const row = memoryRow(memory, text)
+  await press(row, (await signature(memory.page())) ? "Forget…" : "Forget")
+  await expect(row.getByText("Forget this for good? Vector will not learn it again.")).toBeVisible()
+  await row.getByRole("button", { name: "Forget", exact: true }).click()
+  await expect(said(memory, "Forgotten.")).toBeVisible()
+  await expect(row).toHaveCount(0)
+}
+
 /** A repository of the test's own, open on a new session. */
 export async function openSession(page: Page, name: string) {
   const project = await newProject(name)
   await openProject(page, project)
   await newSession(page)
   return project
+}
+
+/** A new session of a repository that is open already, reached from its Home as a person does. */
+export async function anotherSession(page: Page, project: string) {
+  await openProject(page, project)
+  await newSession(page)
 }
 
 /** Sends a prompt in the open session, waits for `reply`, and returns what the request that got it carried. */

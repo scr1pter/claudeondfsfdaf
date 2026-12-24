@@ -253,6 +253,13 @@ describe("the model picker's Not zero data retention group", () => {
     expect(pickerRows(status({ models: [lan] }))[0]).toMatchObject({ agreement: true, host: "192.168.1.50" })
     expect(rows[1]!.host).toBeUndefined()
   })
+
+  test("a chat that started under it keeps the group once it is off, as the engine decided each model", () => {
+    const off = status({ enabled: false })
+    expect(pickerRows(off, true)).toEqual(pickerRows(status()))
+    expect(pickerRows(off, false)).toEqual([])
+    expect(pickerRows(undefined, true)).toEqual([])
+  })
 })
 
 describe("a refusal code this app does not know, from a newer engine", () => {

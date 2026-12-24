@@ -65,7 +65,16 @@ beforeAll(async () => {
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "desktop" }) }))
   mock.module("@solidjs/router", () => ({ ...router, useNavigate: () => () => {} }))
   mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({ active: false, close: () => {} }) }))
-  mock.module("@vectordevai/ui/v2/switch-v2", () => ({ Switch: none }))
+  mock.module("@vectordevai/ui/v2/switch-v2", () => ({
+    Switch: (props: { checked?: boolean; onChange?: (checked: boolean) => void; children?: JSX.Element }) => {
+      const control = document.createElement("button")
+      control.setAttribute("role", "switch")
+      solid.createRenderEffect(() => control.setAttribute("aria-checked", String(!!props.checked)))
+      control.addEventListener("click", () => props.onChange?.(!props.checked))
+      web.insert(control, () => props.children)
+      return control
+    },
+  }))
   mock.module("@vectordevai/ui/v2/button-v2", () => ({
     ButtonV2: (props: {
       type?: "button" | "submit"
@@ -132,6 +141,8 @@ function mount(
     /** What the engine lists each time it is asked, instead of the same entries. */
     list?: () => MemoryEntryView[] | Answer
     answers?: Answer[]
+    /** What the engine answers each time its memory settings are read. */
+    settings?: () => Answer
     server?: object
     tab?: "about"
   } = {},
@@ -150,21 +161,40 @@ function mount(
       response: { status: 200 },
     }
   }
-  contexts.server = { current: input.server ?? BUILTIN, key: "server" }
+  const [place, setPlace] = solid.createSignal<{ server: object; repository?: string }>({
+    server: input.server ?? BUILTIN,
+  })
+  contexts.server = {
+    get current() {
+      return place().server
+    },
+    key: "server",
+  }
   contexts.client = {
     memory: {
       list: async () => listed(),
       get: async () => ({ data: { evidence: [] } }),
-      settings: { get: async () => ({ data: { learning: true, facets: {} } }), update: answer("settings") },
+      settings: {
+        get: async () => input.settings?.() ?? { data: { learning: true, facets: {} } },
+        update: answer("settings"),
+      },
       create: answer("create"),
       update: answer("update"),
     },
   }
   const host = document.createElement("div")
   document.body.append(host)
-  cleanups.push(web.render(() => solid.createComponent(Memory, input.tab ? { tab: input.tab } : {}), host))
+  const props = {
+    tab: input.tab,
+    get repositoryPath() {
+      return place().repository
+    },
+  }
+  cleanups.push(web.render(() => solid.createComponent(Memory, props), host))
   return {
     host,
+    /** Another server or repository is chosen while the page is open. */
+    move: (next: { server?: object; repository?: string }) => setPlace((from) => ({ ...from, ...next })),
     calls: (name: string) => calls.filter((call) => call.name === name),
     button: (text: string) =>
       [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === text),
@@ -360,5 +390,82 @@ describe("Settings → Memory", () => {
     state.answer = FORBIDDEN
     await back()
     expect(page.host.textContent).not.toContain("Keep answers short.")
+  })
+
+  for (const [name, next] of [
+    ["server", { server: REMOTE }],
+    ["repository", { repository: "/work/other" }],
+  ] as const)
+    test(`nothing of one ${name} stays on the page when the next one cannot be read`, async () => {
+      const answers = {
+        list: (): MemoryEntryView[] | Answer => [entry()],
+        settings: (): Answer | undefined => undefined,
+      }
+      const page = mount({
+        list: () => answers.list(),
+        settings: () => answers.settings() ?? { data: { learning: false, facets: {} } },
+      })
+      await until(() => page.host.textContent!.includes("Keep answers short."))
+      expect(page.host.querySelector('[role="switch"]')).not.toBeNull()
+      answers.list = () => GONE
+      answers.settings = () => GONE
+      page.move(next)
+      await until(() => !page.host.textContent!.includes("Keep answers short."))
+      expect(page.host.querySelector('[role="switch"]')).toBeNull()
+      expect(page.alert()).toBeDefined()
+    })
+
+  test("learning is never shown as on while the settings cannot be read", async () => {
+    for (const unread of [GONE, { error: { name: "UnknownError" }, response: { status: 500 } }]) {
+      for (const tab of [undefined, "about" as const]) {
+        const off = { learning: false, facets: { style: false }, modelLearner: "off" }
+        const state: { settings: Answer } = { settings: unread }
+        const page = mount({ ...(tab ? { tab } : {}), entries: [entry()], settings: () => state.settings })
+        const switches = () =>
+          [...page.host.querySelectorAll('[role="switch"]')].map((item) => item.getAttribute("aria-checked"))
+        await until(() => page.host.textContent!.includes("Keep answers short."))
+        await until(() => Boolean(page.button("Try again")))
+        expect(switches()).toEqual([])
+        expect(page.host.querySelector('[aria-label="When a model may help Vector learn"]')).toBeNull()
+
+        state.settings = { data: off }
+        page.button("Try again")!.click()
+        await until(() => switches().includes("false"))
+        expect(page.button("Try again")).toBeUndefined()
+        if (tab)
+          expect(
+            page.host.querySelector<HTMLSelectElement>('[aria-label="When a model may help Vector learn"]')?.value,
+          ).toBe("off")
+
+        // What was read stays on the page when a later read fails.
+        state.settings = unread
+        window.dispatchEvent(new Event("focus"))
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        expect(switches()).toContain("false")
+        cleanups.pop()!()
+        document.body.replaceChildren()
+      }
+    }
+  })
+
+  test("the learning switch goes back when the engine refuses the change", async () => {
+    const page = mount({
+      answers: [{ error: { name: "UnknownError", data: { message: "The engine could not save this." } } }],
+    })
+    const learning = () => page.host.querySelector<HTMLButtonElement>('[role="switch"]')
+    await until(() => learning()?.getAttribute("aria-checked") === "true")
+    learning()!.click()
+    await until(() => page.alert() !== undefined)
+    expect(learning()?.getAttribute("aria-checked")).toBe("true")
+  })
+
+  test("back in the window, the learning switch shows what was set elsewhere", async () => {
+    const state = { learning: true }
+    const page = mount({ settings: () => ({ data: { learning: state.learning, facets: {} } }) })
+    const learning = () => page.host.querySelector('[role="switch"]')
+    await until(() => learning()?.getAttribute("aria-checked") === "true")
+    state.learning = false
+    window.dispatchEvent(new Event("focus"))
+    await until(() => learning()?.getAttribute("aria-checked") === "false")
   })
 })

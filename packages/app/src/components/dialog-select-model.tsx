@@ -72,6 +72,8 @@ export type ModelSelectorModelState = {
   current: () => PickerModel | undefined
   set: (key: ModelKey | undefined, options?: { recent?: boolean }) => void
   recent?: () => readonly (PickerModel | undefined)[]
+  /** These are a chat's models, and it began under zero data retention, which holds it once that is off too. */
+  started?: () => boolean
 }
 type ModelItem = PickerModel
 type ModelSection = PickerSection<ModelItem>

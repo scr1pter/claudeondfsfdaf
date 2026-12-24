@@ -795,6 +795,8 @@ function OpenCard(props: {
   const platform = usePlatform()
   const id = createUniqueId()
   const merging = useMerge(props.ops)
+  let actions!: HTMLDivElement
+  const room = { height: 0 }
   const [asking, setAsking] = createSignal(false)
   return (
     <VxsCard as="article" strong data-part="card" data-vxs-keep="" aria-labelledby={id}>
@@ -842,7 +844,12 @@ function OpenCard(props: {
       <p data-part="note">
         {ctx.t("vxs.settings.production.ship.kept", { date: ModelPlanStatus.formatDate(props.card.expiresAt) })}
       </p>
-      <div data-part="actions" data-end="">
+      <div
+        ref={actions}
+        data-part="actions"
+        data-end=""
+        style={{ "min-height": asking() ? `${room.height}px` : undefined }}
+      >
         {props.children}
         {/* The question needs their room: on a second line its buttons would leave the place that was pressed. */}
         <Show when={!asking()}>
@@ -865,7 +872,11 @@ function OpenCard(props: {
               kind="primary"
               busy={props.ops.busy()}
               asking={asking()}
-              onAsk={setAsking}
+              onAsk={(value) => {
+                // Without them the row can be a line shorter: it keeps its height, or Cancel would move up.
+                if (value) room.height = actions.offsetHeight
+                setAsking(value)
+              }}
               onMerge={() => merging.merge(target(), props.onMerged)}
             />
           )}

@@ -1321,6 +1321,8 @@ function share(used: string[], archive?: SessionArchive.Interface) {
     unshare: unused("unshare"),
     removeTree: unused("removeTree"),
     auto: unused("auto"),
+    automatic: unused("automatic"),
+    stopAutomatic: unused("stopAutomatic"),
     read: unused("read"),
   })
 }
