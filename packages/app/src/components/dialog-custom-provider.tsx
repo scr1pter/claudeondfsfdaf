@@ -12,7 +12,7 @@ import { type Accessor, batch, createMemo, For, onCleanup, Show } from "solid-js
 import { createStore, produce } from "solid-js/store"
 import { Link } from "@/components/link"
 import { useServerSDK } from "@/context/server-sdk"
-import { useServer } from "@/context/server"
+import { ServerConnection, serverName } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import {
@@ -78,9 +78,11 @@ export function createCustomProvider(
   const serverSync = useServerSync()
   const serverSDK = useServerSDK()
   const language = useLanguage()
-  const server = useServer()
   // Find servers asks the engine's computer, which is another one when Vector is connected to a remote server.
-  const place = () => enginePlace(server.isLocal() ? undefined : server.name)
+  const place = () => {
+    const conn = serverSDK().server
+    return enginePlace(ServerConnection.local(conn) ? undefined : serverName(conn))
+  }
 
   const [form, setForm] = createStore<FormState>({
     providerID: "",

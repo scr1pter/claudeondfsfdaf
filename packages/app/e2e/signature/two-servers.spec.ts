@@ -464,3 +464,10 @@ test("Vector Local is set up on the server the new session is for", async ({ pag
   await expect(setup).toContainText("Vector asks build-box.test for Ollama")
   await expect.poll(() => looked).toEqual([box, box])
 })
+
+test("the server a custom model is looked for on is the one the new session is for", async ({ page }) => {
+  await open(page, { here: "off", box: "off", draft: true })
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="model"]').click()
+  await page.getByRole("button", { name: "Connect a custom provider" }).click()
+  await expect(page.getByRole("button", { name: "Find servers on build-box.test" })).toBeVisible()
+})
