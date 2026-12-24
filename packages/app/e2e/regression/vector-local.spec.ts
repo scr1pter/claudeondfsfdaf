@@ -4,7 +4,7 @@ import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { OFF_IN_LOCAL } from "@vectordevai/schema/provider-unavailable"
-import { openLauncher, openSettings, openSpeeds } from "../utils/app"
+import { modelSections, openLauncher, openSettings, openSidebarEntry, openSpeeds } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -185,6 +185,14 @@ async function setup(
     /\/local\/detect(?:\?|$)/,
     owner(() => [server]),
   )
+  // The new Settings page asks each server on the list whether it still answers, and as what.
+  await page.route(/\/local\/probe(?:\?|$)/, (route) =>
+    owner(() =>
+      LocalPolicy.origin(String(route.request().postDataJSON().url)) === origin
+        ? { server }
+        : { server: null, message: "No model server Vector knows answered there." },
+    )(route),
+  )
   // The wizard reads this computer's memory before it pre-fills roles: 32 GB holds either Qwen3 model but not both, so
   // titles and summaries stay on the agent's.
   await page.route(
@@ -323,6 +331,25 @@ async function setup(
   return state
 }
 
+// Vector Local on, with one model server on its list whose identity is pinned.
+const pinned = (web: LocalMode.Web) => ({
+  added: true,
+  policy: policy({ enabled: true, web, endpoints: [{ origin, from: "user" }], pins: { [origin]: server.pin } }),
+})
+
+// Vector Local on, turned on and kept so by the company; only Web access is left to the person.
+const companyLock = {
+  added: true,
+  policy: policy({
+    enabled: true,
+    lock: true,
+    web: "network",
+    endpoints: [{ origin, from: "managed" }],
+    user_may: ["web"],
+  }),
+  locked: ["enabled", "endpoints", "allow", "web_domains"],
+}
+
 const sessionPath = `/${base64Encode(directory)}/session/${sessionID}`
 
 // Opens the session; the app moves its address to the server's own route first, which mounts the page again.
@@ -335,7 +362,7 @@ const composer = (page: Page) => page.locator('[data-component="prompt-input"]')
 const pill = (page: Page) => page.locator('[data-action="prompt-local-pill"]').filter({ visible: true }).first()
 
 async function openLocalSettings(page: Page) {
-  return (await openSettings(page, "Vector Local")).locator('[data-component="settings-local"]')
+  return (await openSettings(page, "Vector Local")).locator('[data-component="settings-local"], [data-vxs-local]')
 }
 
 test.describe("the old design", () => {
@@ -484,35 +511,17 @@ test("Getting started says free models are off while Vector Local is on, beside 
   await setup(page, { onboarding: true, policy: policy({ enabled: true, web: "ask" }) })
   await page.goto("/")
   const card = page.locator('[data-component="onboarding-models-you-host"]')
-  await expect(card).toBeVisible({ timeout: 30_000 })
+  const sidebar = page.locator("[data-vxs-sidebar]")
+  await expect(card.or(sidebar)).toBeVisible({ timeout: 30_000 })
+  // The first screen in the old design; the new design has the checklist behind More.
+  if (await sidebar.isVisible()) await openSidebarEntry(page, page.getByRole("menuitem", { name: /^Getting started/ }))
+  await expect(card).toBeVisible()
   const off = card.locator('[data-component="local-off"][data-source="vector-free-models"]')
   await expect(off).toContainText("Off in Vector Local")
   await expect(off).toContainText("Free models provided by Vector")
   await expect(off.getByRole("button", { name: "Allow…" })).toHaveCount(0)
   await off.getByRole("button", { name: "Why" }).click()
   await expect(off).toContainText("It cannot be allowed while Vector Local is on.")
-})
-
-test("the model picker keeps what Vector Local turned off in a collapsed group that says why", async ({ page }) => {
-  await setup(page, {
-    added: true,
-    policy: policy({
-      enabled: true,
-      web: "ask",
-      endpoints: [{ origin, from: "user" }],
-      pins: { [origin]: server.pin },
-    }),
-  })
-  await openSession(page)
-  await expect(pill(page)).toHaveText("Local")
-  await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  const group = page.locator('[data-component="model-off-in-local"]').filter({ visible: true }).first()
-  await expect(group).toContainText("Off in Vector Local (1)")
-  await expect(group).not.toContainText(OFF_IN_LOCAL.listed)
-  await group.getByRole("button", { name: /Off in Vector Local/ }).click()
-  await expect(group).toContainText("OpenAI")
-  await expect(group).toContainText(OFF_IN_LOCAL.listed)
-  await page.screenshot({ path: test.info().outputPath("07-picker-off-in-local.png"), animations: "disabled" })
 })
 
 test("a block the engine says is worth telling shows once and opens the network log", async ({ page }) => {
@@ -541,132 +550,6 @@ test("a block the engine says is worth telling shows once and opens the network 
   await expect(page.locator(".vector-local-log-dialog")).toBeVisible()
 })
 
-test("Settings > Vector Local asks before Add server loosens it, and lists every server's labels", async ({ page }) => {
-  const state = await setup(page, {
-    added: true,
-    policy: policy({
-      enabled: true,
-      web: "network",
-      endpoints: [{ origin, from: "user" }],
-      pins: { [origin]: server.pin },
-    }),
-  })
-  await openSession(page)
-  const pane = await openLocalSettings(page)
-  await expect(pane.getByRole("switch", { name: "Vector Local" })).toBeChecked()
-  // Roles offers the models on the server added in Vector, though their own address is empty.
-  const agent = pane.locator('[data-section="roles"]').getByLabel("Main agent", { exact: true })
-  await expect(agent.locator("option")).toHaveText([
-    "Same as the session's model",
-    "Qwen3 30B (Ollama)",
-    "Qwen3 8B (Ollama)",
-  ])
-  const servers = pane.locator('[data-section="servers"]')
-  await expect(servers.locator(`[data-origin="${origin}"]`)).toContainText("Answers as Ollama 0.12.3")
-  await expect(servers.locator(`[data-origin="${origin}"]`)).toContainText("This computer")
-
-  await servers.getByLabel("Server address").fill("http://gpu-box:8000")
-  await servers.getByRole("button", { name: "Add server" }).click()
-  const confirm = page.locator(".vector-local-confirm-dialog")
-  await expect(confirm).toContainText("This change would loosen Vector Local. Apply it?")
-  await expect(confirm).toContainText("It lists http://gpu-box:8000 as a model server.")
-  expect(state.servers).toEqual([{ url: "http://gpu-box:8000" }])
-  await confirm.getByRole("button", { name: "Apply" }).click()
-  // Settings stays inert while the confirmation closes, and what is typed into it before then is lost.
-  await expect(confirm).toHaveCount(0)
-  await expect(servers.locator('[data-origin="http://gpu-box:8000"]')).toContainText(
-    "Not encrypted: prompts to this server travel in plain text on your network.",
-  )
-  expect(state.servers).toEqual([{ url: "http://gpu-box:8000" }, { url: "http://gpu-box:8000", confirm: true }])
-
-  // Cancelling sends nothing more. The field empties once the server is added, before it is typed in again.
-  // The closing content disappears before its stack entry is popped; wait until Settings can take focus again.
-  await expect.poll(() => pane.evaluate((element) => element.closest("[inert]") !== null)).toBe(false)
-  await expect(servers.getByLabel("Server address")).toHaveValue("")
-  // The dialog stack drops a closed confirmation 100 ms after it closes, and Settings stays inert until then. The
-  // confirmation can leave the page and the field can read empty before that, while what is typed still goes nowhere
-  // and Add server stays disabled, so type again until Add server takes it.
-  const addServer = servers.getByRole("button", { name: "Add server" })
-  await expect(async () => {
-    await servers.getByLabel("Server address").fill("http://other-box:8000")
-    await expect(addServer).toBeEnabled({ timeout: 1_000 })
-  }).toPass()
-  await addServer.click()
-  await page.locator(".vector-local-confirm-dialog").getByRole("button", { name: "Cancel" }).click()
-  await expect(pane).toContainText("Nothing changed.")
-  expect(state.servers).toHaveLength(3)
-  await page.screenshot({ path: test.info().outputPath("08-settings-local.png"), animations: "disabled" })
-})
-
-test("under a company lock the Allow dialog offers no Always allow, and the switch says who set it", async ({
-  page,
-}) => {
-  const state = await setup(page, {
-    added: true,
-    policy: policy({
-      enabled: true,
-      lock: true,
-      web: "network",
-      endpoints: [{ origin, from: "managed" }],
-      user_may: ["web"],
-    }),
-    locked: ["enabled", "endpoints", "allow", "web_domains"],
-  })
-  await openSession(page)
-  await expect(pill(page)).toHaveAttribute("data-locked", "")
-  const pane = await openLocalSettings(page)
-  await expect(pane.getByRole("switch", { name: "Vector Local" })).toBeDisabled()
-  await expect(pane.locator('[data-section="switch"]')).toContainText(
-    "Set by your company. Ask your administrator to change it.",
-  )
-  await expect(pane.getByRole("radio", { name: /^Ask/ })).toBeDisabled()
-  await expect(pane.getByRole("radio", { name: /^None/ })).toBeEnabled()
-
-  const github = pane.locator('[data-component="local-off"][data-source="github"]')
-  await github.getByRole("button", { name: "Why" }).click()
-  await expect(github).toContainText("GitHub pull requests sends")
-  await github.getByRole("button", { name: "Allow…" }).click()
-  const allow = page.locator(".vector-local-allow-dialog")
-  await expect(allow).toContainText("Allow GitHub pull requests?")
-  await expect(allow).toContainText("github.com, api.github.com and vectordev.ai")
-  await expect(allow).toContainText("Any host it reaches")
-  await expect(allow).toContainText("Set by your company. Ask your administrator to change it.")
-  await expect(allow.getByRole("button", { name: "Always allow" })).toHaveCount(0)
-  await expect(allow.getByRole("button", { name: "Allow once" })).toHaveCount(0)
-  await allow.getByRole("button", { name: "Cancel" }).click()
-  expect(state.updates).toEqual([])
-
-  // A download the engine makes still has Allow once, which is never saved.
-  const lsp = pane.locator('[data-component="local-off"][data-source="lsp-install"]')
-  await lsp.getByRole("button", { name: "Allow…" }).click()
-  await expect(page.locator(".vector-local-allow-dialog").getByRole("button", { name: "Allow once" })).toBeVisible()
-  await expect(page.locator(".vector-local-allow-dialog").getByRole("button", { name: "Always allow" })).toHaveCount(0)
-  await page.screenshot({ path: test.info().outputPath("09-allow-under-lock.png"), animations: "disabled" })
-})
-
-test("without a lock, Always allow saves the service with the owner's reason", async ({ page }) => {
-  const state = await setup(page, {
-    added: true,
-    policy: policy({ enabled: true, web: "ask", endpoints: [{ origin, from: "user" }] }),
-  })
-  await openSession(page)
-  const pane = await openLocalSettings(page)
-  await pane
-    .locator('[data-component="local-off"][data-source="github"]')
-    .getByRole("button", { name: "Allow…" })
-    .click()
-  const allow = page.locator(".vector-local-allow-dialog")
-  await allow.getByLabel("Reason").fill("Our pull requests")
-  await allow.getByRole("button", { name: "Always allow" }).click()
-  await expect(allow).toHaveCount(0)
-  expect(state.updates).toEqual([
-    { allow: { add: [{ source: "github", reason: "Our pull requests" }] }, confirm: true, by: "app" },
-  ])
-  const allowed = pane.locator('[data-section="allowed"] [data-source="github"]')
-  await expect(allowed).toContainText("Reason: Our pull requests")
-  await expect(pane.locator('[data-component="local-off"][data-source="github"]')).toContainText("Allowed")
-})
-
 test("a guest sees whose Vector Local this is, no network log and no pill", async ({ page }) => {
   await setup(page, { guest: true, added: true })
   await openSession(page)
@@ -676,6 +559,7 @@ test("a guest sees whose Vector Local this is, no network log and no pill", asyn
   await expect(pane).toContainText("Vector Local and its network log are visible to the owner of this Vector.")
   await expect(pane.getByRole("button", { name: "Open" })).toHaveCount(0)
   await expect(pane.locator('[data-section="log"]')).toHaveCount(0)
+  await expect(pane.getByText("Network log", { exact: true })).toHaveCount(0)
 })
 
 test("the launcher says outside agents are off in Vector Local", async ({ page }) => {
@@ -683,7 +567,9 @@ test("the launcher says outside agents are off in Vector Local", async ({ page }
 
   // The shared Host locally tile stays visible, with the Local refusal and no Allow….
   const launcher = await openLauncher(page)
-  await expect(launcher.getByRole("button", { name: /^Host locally:/ })).toBeVisible()
+  await expect(
+    launcher.getByRole("button", { name: /^Host locally:/ }).or(launcher.getByRole("radio", { name: /^Host locally/ })),
+  ).toBeVisible()
   const external = launcher.locator('[data-component="local-off"][data-source="external-agents"]')
   await expect(external).toContainText("Off in Vector Local")
   await expect(external.getByRole("button", { name: "Allow…" })).toHaveCount(0)
@@ -718,6 +604,132 @@ test.describe("the old design", () => {
     await expect(notes.getByRole("button", { name: "Allow…" })).toBeVisible()
     await page.screenshot({ path: test.info().outputPath("11-updates-off.png"), animations: "disabled" })
   })
+
+  test("the model picker keeps what Vector Local turned off in a collapsed group that says why", async ({ page }) => {
+    await setup(page, pinned("ask"))
+    await openSession(page)
+    await expect(pill(page)).toHaveText("Local")
+    await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
+    const group = page.locator('[data-component="model-off-in-local"]').filter({ visible: true }).first()
+    await expect(group).toContainText("Off in Vector Local (1)")
+    await expect(group).not.toContainText(OFF_IN_LOCAL.listed)
+    await group.getByRole("button", { name: /Off in Vector Local/ }).click()
+    await expect(group).toContainText("OpenAI")
+    await expect(group).toContainText(OFF_IN_LOCAL.listed)
+    await page.screenshot({ path: test.info().outputPath("07-picker-off-in-local.png"), animations: "disabled" })
+  })
+
+  test("Settings > Vector Local asks before Add server loosens it, and lists every server's labels", async ({
+    page,
+  }) => {
+    const state = await setup(page, pinned("network"))
+    await openSession(page)
+    const pane = await openLocalSettings(page)
+    await expect(pane.getByRole("switch", { name: "Vector Local" })).toBeChecked()
+    // Roles offers the models on the server added in Vector, though their own address is empty.
+    const agent = pane.locator('[data-section="roles"]').getByLabel("Main agent", { exact: true })
+    await expect(agent.locator("option")).toHaveText([
+      "Same as the session's model",
+      "Qwen3 30B (Ollama)",
+      "Qwen3 8B (Ollama)",
+    ])
+    const servers = pane.locator('[data-section="servers"]')
+    await expect(servers.locator(`[data-origin="${origin}"]`)).toContainText("Answers as Ollama 0.12.3")
+    await expect(servers.locator(`[data-origin="${origin}"]`)).toContainText("This computer")
+
+    await servers.getByLabel("Server address").fill("http://gpu-box:8000")
+    await servers.getByRole("button", { name: "Add server" }).click()
+    const confirm = page.locator(".vector-local-confirm-dialog")
+    await expect(confirm).toContainText("This change would loosen Vector Local. Apply it?")
+    await expect(confirm).toContainText("It lists http://gpu-box:8000 as a model server.")
+    expect(state.servers).toEqual([{ url: "http://gpu-box:8000" }])
+    await confirm.getByRole("button", { name: "Apply" }).click()
+    // Settings stays inert while the confirmation closes, and what is typed into it before then is lost.
+    await expect(confirm).toHaveCount(0)
+    await expect(servers.locator('[data-origin="http://gpu-box:8000"]')).toContainText(
+      "Not encrypted: prompts to this server travel in plain text on your network.",
+    )
+    expect(state.servers).toEqual([{ url: "http://gpu-box:8000" }, { url: "http://gpu-box:8000", confirm: true }])
+
+    // Cancelling sends nothing more. The field empties once the server is added, before it is typed in again.
+    // The closing content disappears before its stack entry is popped; wait until Settings can take focus again.
+    await expect.poll(() => pane.evaluate((element) => element.closest("[inert]") !== null)).toBe(false)
+    await expect(servers.getByLabel("Server address")).toHaveValue("")
+    // The dialog stack drops a closed confirmation 100 ms after it closes, and Settings stays inert until then. The
+    // confirmation can leave the page and the field can read empty before that, while what is typed still goes nowhere
+    // and Add server stays disabled, so type again until Add server takes it.
+    const addServer = servers.getByRole("button", { name: "Add server" })
+    await expect(async () => {
+      await servers.getByLabel("Server address").fill("http://other-box:8000")
+      await expect(addServer).toBeEnabled({ timeout: 1_000 })
+    }).toPass()
+    await addServer.click()
+    await page.locator(".vector-local-confirm-dialog").getByRole("button", { name: "Cancel" }).click()
+    await expect(pane).toContainText("Nothing changed.")
+    expect(state.servers).toHaveLength(3)
+    await page.screenshot({ path: test.info().outputPath("08-settings-local.png"), animations: "disabled" })
+  })
+
+  test("under a company lock the Allow dialog offers no Always allow, and the switch says who set it", async ({
+    page,
+  }) => {
+    const state = await setup(page, companyLock)
+    await openSession(page)
+    await expect(pill(page)).toHaveAttribute("data-locked", "")
+    const pane = await openLocalSettings(page)
+    await expect(pane.getByRole("switch", { name: "Vector Local" })).toBeDisabled()
+    await expect(pane.locator('[data-section="switch"]')).toContainText(
+      "Set by your company. Ask your administrator to change it.",
+    )
+    await expect(pane.getByRole("radio", { name: /^Ask/ })).toBeDisabled()
+    await expect(pane.getByRole("radio", { name: /^None/ })).toBeEnabled()
+
+    const github = pane.locator('[data-component="local-off"][data-source="github"]')
+    await github.getByRole("button", { name: "Why" }).click()
+    await expect(github).toContainText("GitHub pull requests sends")
+    await github.getByRole("button", { name: "Allow…" }).click()
+    const allow = page.locator(".vector-local-allow-dialog")
+    await expect(allow).toContainText("Allow GitHub pull requests?")
+    await expect(allow).toContainText("github.com, api.github.com and vectordev.ai")
+    await expect(allow).toContainText("Any host it reaches")
+    await expect(allow).toContainText("Set by your company. Ask your administrator to change it.")
+    await expect(allow.getByRole("button", { name: "Always allow" })).toHaveCount(0)
+    await expect(allow.getByRole("button", { name: "Allow once" })).toHaveCount(0)
+    await allow.getByRole("button", { name: "Cancel" }).click()
+    expect(state.updates).toEqual([])
+
+    // A download the engine makes still has Allow once, which is never saved.
+    const lsp = pane.locator('[data-component="local-off"][data-source="lsp-install"]')
+    await lsp.getByRole("button", { name: "Allow…" }).click()
+    await expect(page.locator(".vector-local-allow-dialog").getByRole("button", { name: "Allow once" })).toBeVisible()
+    await expect(page.locator(".vector-local-allow-dialog").getByRole("button", { name: "Always allow" })).toHaveCount(
+      0,
+    )
+    await page.screenshot({ path: test.info().outputPath("09-allow-under-lock.png"), animations: "disabled" })
+  })
+
+  test("without a lock, Always allow saves the service with the owner's reason", async ({ page }) => {
+    const state = await setup(page, {
+      added: true,
+      policy: policy({ enabled: true, web: "ask", endpoints: [{ origin, from: "user" }] }),
+    })
+    await openSession(page)
+    const pane = await openLocalSettings(page)
+    await pane
+      .locator('[data-component="local-off"][data-source="github"]')
+      .getByRole("button", { name: "Allow…" })
+      .click()
+    const allow = page.locator(".vector-local-allow-dialog")
+    await allow.getByLabel("Reason").fill("Our pull requests")
+    await allow.getByRole("button", { name: "Always allow" }).click()
+    await expect(allow).toHaveCount(0)
+    expect(state.updates).toEqual([
+      { allow: { add: [{ source: "github", reason: "Our pull requests" }] }, confirm: true, by: "app" },
+    ])
+    const allowed = pane.locator('[data-section="allowed"] [data-source="github"]')
+    await expect(allowed).toContainText("Reason: Our pull requests")
+    await expect(pane.locator('[data-component="local-off"][data-source="github"]')).toContainText("Allowed")
+  })
 })
 
 test.describe("the new design", () => {
@@ -732,6 +744,154 @@ test.describe("the new design", () => {
     await expect(notes).toContainText("Off in Vector Local")
     await expect(notes.getByRole("button", { name: "Allow Release notes in Vector Local" })).toBeVisible()
     await page.screenshot({ path: test.info().outputPath("11-updates-off.png"), animations: "disabled" })
+  })
+
+  test("the model picker lists what Vector Local turned off in a group of its own that says why", async ({ page }) => {
+    await setup(page, pinned("ask"))
+    await openSession(page)
+    await expect(pill(page)).toHaveText("Local")
+    await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
+    const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
+    const group = modelSections(page, "Off in Vector Local (1)")
+    // The group is open: its one row names the service and the first sentence, and Why has the whole reason.
+    await expect(group).toHaveAttribute("aria-expanded", "true")
+    const why = picker.getByRole("button", { name: "Why is OpenAI off", exact: true })
+    await expect(why).toHaveAttribute("aria-expanded", "false")
+    await expect(picker).not.toContainText(OFF_IN_LOCAL.listed)
+    await why.click()
+    await expect(picker).toContainText(OFF_IN_LOCAL.listed)
+    await page.screenshot({ path: test.info().outputPath("07-picker-off-in-local.png"), animations: "disabled" })
+    await group.click()
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    await expect(why).toHaveCount(0)
+    await expect(picker).not.toContainText("OpenAI")
+  })
+
+  test("Settings > Vector Local asks before Add server loosens it, and lists every server's labels", async ({
+    page,
+  }) => {
+    const state = await setup(page, pinned("network"))
+    await openSession(page)
+    const pane = await openLocalSettings(page)
+    await expect(pane.getByRole("switch", { name: "Vector Local" })).toBeChecked()
+    // Roles offers the models on the server added in Vector, though their own address is empty.
+    await pane
+      .getByRole("region", { name: "Roles", exact: true })
+      .getByRole("button", { name: /^Main agent/ })
+      .click()
+    await expect(page.getByRole("menuitemradio")).toHaveText([
+      "Same as the session’s model",
+      "Qwen3 30BThis computer",
+      "Qwen3 8BThis computer",
+    ])
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menuitemradio")).toHaveCount(0)
+    const servers = pane.getByRole("region", { name: "Model servers", exact: true })
+    const listed = (at: string) =>
+      servers.getByRole("list", { name: "Model servers" }).getByRole("listitem").filter({ hasText: at })
+    await expect(listed(origin).getByTitle(/Answers as Ollama 0\.12\.3/)).toBeVisible()
+    await expect(listed(origin)).toContainText("3 models · Reachable")
+    await expect(listed(origin)).toContainText("This computer")
+
+    const address = servers.getByRole("textbox", { name: "Server address" })
+    await servers.getByRole("button", { name: "Add server", exact: true }).click()
+    await address.fill("http://gpu-box:8000")
+    await servers.getByRole("button", { name: "Add", exact: true }).click()
+    const question = page.getByRole("alertdialog", { name: "This change would loosen Vector Local. Apply it?" })
+    await expect(question).toContainText("It lists http://gpu-box:8000 as a model server.")
+    expect(state.servers).toEqual([{ url: "http://gpu-box:8000" }])
+    await question.getByRole("button", { name: "Apply" }).click()
+    await expect(question).toHaveCount(0)
+    await expect(listed("http://gpu-box:8000")).toContainText(
+      "Not encrypted: prompts to this server travel in plain text on your network.",
+    )
+    expect(state.servers).toEqual([{ url: "http://gpu-box:8000" }, { url: "http://gpu-box:8000", confirm: true }])
+
+    // Cancelling sends nothing more. The field is gone once the server is added, and comes back empty.
+    await expect(address).toHaveCount(0)
+    await servers.getByRole("button", { name: "Add server", exact: true }).click()
+    await expect(address).toHaveValue("")
+    await address.fill("http://other-box:8000")
+    await servers.getByRole("button", { name: "Add", exact: true }).click()
+    await question.getByRole("button", { name: "Cancel" }).click()
+    await expect(pane).toContainText("Nothing changed.")
+    expect(state.servers).toHaveLength(3)
+    await expect(listed("http://other-box:8000")).toHaveCount(0)
+    await page.screenshot({ path: test.info().outputPath("08-settings-local.png"), animations: "disabled" })
+  })
+
+  test("under a company lock the Allow dialog offers no Always allow, and the switch says who set it", async ({
+    page,
+  }) => {
+    const state = await setup(page, companyLock)
+    await openSession(page)
+    await expect(pill(page)).toHaveAttribute("data-locked", "")
+    const pane = await openLocalSettings(page)
+    await expect(pane.getByRole("switch", { name: "Vector Local" })).toBeDisabled()
+    await expect(pane.getByRole("region", { name: "Vector Local", exact: true })).toContainText(
+      "Set by your company. Ask your administrator to change it.",
+    )
+    // Web access is the person's own to tighten: what would loosen it is not offered.
+    await pane
+      .getByRole("region", { name: "Web access", exact: true })
+      .getByRole("button", { name: /^Web access/ })
+      .click()
+    await expect(page.getByRole("menuitemradio")).toHaveText(["Your network only", "None"])
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menuitemradio")).toHaveCount(0)
+
+    const off = pane.getByRole("list", { name: "Off in Vector Local" })
+    await expect(
+      off
+        .getByRole("listitem")
+        .filter({ hasText: "GitHub pull requests" })
+        .getByTitle(/GitHub pull requests sends/),
+    ).toBeVisible()
+    await off.getByRole("button", { name: "Allow GitHub pull requests…", exact: true }).click()
+    const allow = page.getByRole("dialog", { name: "Allow GitHub pull requests?" })
+    await expect(allow).toContainText("github.com, api.github.com and vectordev.ai")
+    await expect(allow).toContainText("Any host it reaches")
+    await expect(allow).toContainText("Set by your company. Ask your administrator to change it.")
+    await expect(allow.getByRole("button", { name: "Always allow" })).toHaveCount(0)
+    await expect(allow.getByRole("button", { name: "Allow once" })).toHaveCount(0)
+    await allow.getByRole("button", { name: "Cancel" }).click()
+    await expect(allow).toHaveCount(0)
+    expect(state.updates).toEqual([])
+
+    // A download the engine makes still has Allow once, which is never saved.
+    await off.getByRole("button", { name: /^Allow Language server/ }).click()
+    const download = page.getByRole("dialog", { name: /^Allow Language server/ })
+    await expect(download.getByRole("button", { name: "Allow once" })).toBeVisible()
+    await expect(download.getByRole("button", { name: "Always allow" })).toHaveCount(0)
+    await page.screenshot({ path: test.info().outputPath("09-allow-under-lock.png"), animations: "disabled" })
+  })
+
+  test("without a lock, Always allow saves the service with the owner's reason", async ({ page }) => {
+    const state = await setup(page, {
+      added: true,
+      policy: policy({ enabled: true, web: "ask", endpoints: [{ origin, from: "user" }] }),
+    })
+    await openSession(page)
+    const pane = await openLocalSettings(page)
+    const off = pane.getByRole("list", { name: "Off in Vector Local" })
+    const github = off.getByRole("listitem").filter({ hasText: "GitHub pull requests" })
+    await github.getByRole("button", { name: "Allow GitHub pull requests…", exact: true }).click()
+    const allow = page.getByRole("dialog", { name: "Allow GitHub pull requests?" })
+    await allow.getByRole("textbox", { name: "Reason" }).fill("Our pull requests")
+    await allow.getByRole("button", { name: "Always allow" }).click()
+    await expect(allow).toHaveCount(0)
+    expect(state.updates).toEqual([
+      { allow: { add: [{ source: "github", reason: "Our pull requests" }] }, confirm: true, by: "app" },
+    ])
+    // It is under Allowed services now, with its reason, and no longer among what is off.
+    await expect(
+      pane
+        .getByRole("list", { name: "Allowed services" })
+        .getByRole("listitem")
+        .filter({ hasText: "GitHub pull requests" }),
+    ).toContainText("Reason: Our pull requests")
+    await expect(github).toHaveCount(0)
+    await expect(off).toBeVisible()
   })
 })
 

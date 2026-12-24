@@ -82,7 +82,42 @@ export async function openSidebarEntry(page: Page, entry: Locator) {
 
 /** The open list of models: a dialog in the old design, a popover over its chip in the new one. */
 export function modelPicker(page: Page) {
-  return page.locator(".vector-select-model-dialog, .vector-model-popover")
+  return page.locator(".vector-select-model-dialog, .vector-model-popover, [data-vxs-picker]")
+}
+
+/** The search field of the open list of models. */
+export function modelSearch(page: Page) {
+  const picker = modelPicker(page)
+  return picker.getByRole("searchbox").or(picker.getByRole("textbox", { name: "Search models", exact: true }))
+}
+
+/** The headers in the open list of models that open and close their section: all of them, or the one that says `label`. */
+export function modelSections(page: Page, label?: string | RegExp) {
+  const headers = modelPicker(page).locator('button[data-model-section-toggle], button[data-slot="head"]')
+  return label ? headers.filter({ hasText: label }) : headers
+}
+
+/** The open list of models, top to bottom: the words of each header or caption with the keys of the rows under it. */
+export function listedModels(page: Page) {
+  return modelPicker(page)
+    .locator(
+      [
+        '[data-slot="menu-v2-group-label"]:not(button)',
+        '[data-slot="caption"]',
+        '[data-slot="model-section-name"]',
+        '[data-slot="head"] [data-slot="name"]',
+        '[data-option-key]:not([data-model-section-toggle], [data-option-key^="action:"], [data-slot="head"], [data-slot="more"])',
+      ].join(", "),
+    )
+    .evaluateAll((all) =>
+      all.reduce<{ label: string; rows: string[] }[]>((sections, element) => {
+        const key = element.getAttribute("data-option-key")
+        if (!key) return [...sections, { label: element.textContent!.trim(), rows: [] }]
+        return sections.map((section, index) =>
+          index === sections.length - 1 ? { ...section, rows: [...section.rows, key] } : section,
+        )
+      }, []),
+    )
 }
 
 /** The rows of the composer's open Mode menu (Normal, Quick, Fast, Deep research). */

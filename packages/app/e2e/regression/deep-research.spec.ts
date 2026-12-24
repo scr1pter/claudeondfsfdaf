@@ -301,10 +301,12 @@ async function pickChip(page: Page, chip: "Depth" | "Sources", choice: RegExp) {
     .getByRole("group", { name: "Deep research options" })
     .getByRole("button", { name: new RegExp(`^${chip}`) })
     .click()
+  // The Mode menu, with its row Deep research, can still be closing: the choice is looked for in the chip's own menu.
+  const menu = page.getByRole("menu", { name: chip === "Depth" ? "Research depth" : "Where Vector looks", exact: true })
   await page
     .getByRole("group", { name: chip, exact: true })
     .getByRole("button", { name: choice })
-    .or(page.getByRole("menuitemradio", { name: choice }))
+    .or(menu.getByRole("menuitemradio", { name: choice }))
     .click()
 }
 
@@ -674,7 +676,8 @@ test("a guest never gets the owner's sources or report, in the chat or the Sourc
   await expect(reportCard(page)).toHaveCount(0)
   await showSources(page)
   const pane = sourcesPane(page)
-  await expect(pane).toHaveText("Sources are visible to the repository owner.")
+  // This sentence is all the tab says, under the old design's heading "Sources" and its Preview mark.
+  await expect(pane).toHaveText(/^(SourcesPreview)?Sources are visible to the repository owner\.$/)
   await expect(pane.getByRole("listitem")).toHaveCount(0)
   await expect(pane.getByRole("link")).toHaveCount(0)
   await expect(pane.getByRole("button")).toHaveCount(0)
