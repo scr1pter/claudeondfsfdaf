@@ -646,6 +646,8 @@ function make(
         .pipe(
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
           EgressHttpClient.labelled("embedding-model"),
+          // The engine's trace ids are nobody else's to know.
+          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
           Effect.mapError((error) => {
             const cause = error.reason._tag === "TransportError" ? error.reason.cause : undefined
             return new EmbedError({

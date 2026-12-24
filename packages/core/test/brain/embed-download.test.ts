@@ -181,6 +181,20 @@ describe("downloading the search model", () => {
     expect(result.vectors).toHaveLength(1)
   }, 60_000)
 
+  test("asks for a file and says nothing else, not even the engine's trace ids", async () => {
+    const headers: string[][] = []
+    const result = await download({
+      handler: (request, response, file) => {
+        headers.push(Object.keys(request.headers).toSorted())
+        send(request, response, file)
+      },
+    })
+    expect(result.outcome).toMatchObject({ ok: true })
+    expect(headers).toEqual(
+      Object.keys(FILES).map(() => ["accept", "accept-encoding", "connection", "host", "user-agent"]),
+    )
+  }, 60_000)
+
   test("goes to Hugging Face for a file the copy does not have or gives wrong", async () => {
     const result = await download({
       handler: (request, response, file, name) => {
