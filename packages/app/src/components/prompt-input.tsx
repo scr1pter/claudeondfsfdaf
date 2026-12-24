@@ -1989,6 +1989,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       autoAccept: () => accepting(),
       mode: () => store.mode,
       working,
+      signature,
       editor: () => editorRef,
       queueScroll,
       promptLength,

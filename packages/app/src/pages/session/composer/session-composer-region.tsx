@@ -37,6 +37,8 @@ import {
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
 import { useSignature } from "@/signature/flag"
+import { PlanDock } from "@/signature/screens/plan/plan-dock"
+import { shownPlan } from "@/signature/screens/plan/plan-shown"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -72,17 +74,23 @@ export function SessionComposerRegion(props: {
     const agents = backgroundTasks?.cards().flatMap((card) => card.agents) ?? []
     return agents.find((agent) => agent.status === "running")?.task?.currentStep
   }
+  // "Writing the plan", or the file a running plan is editing (U44).
+  const planLine = () => {
+    const plan = shownPlan(controller.sessionID())
+    if (plan?.view.state === "drafting") return language.t("vxs.plan.work")
+    return plan?.editing && language.t("vxs.plan.step.editing", { file: getFilename(plan.editing) })
+  }
   // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
   const researching = () =>
     signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
-  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", the
-  // running helper's step, or "Thinking".
+  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", what
+  // the plan is at, the running helper's step, or "Thinking".
   const phrase = () =>
     controller.phrase() ??
     (signature() && !computer()
       ? researching()
         ? language.t("vxs.research.working")
-        : (step() ?? language.t("ui.sessionTurn.status.thinking"))
+        : (planLine() ?? step() ?? language.t("ui.sessionTurn.status.thinking"))
       : undefined)
   const tasks = () => (researching() ? 0 : runningTasks())
   const status = () => (
@@ -150,6 +158,12 @@ export function SessionComposerRegion(props: {
         }}
       >
         <Show when={signature()}>
+          <PlanDock
+            sessionID={controller.sessionID()}
+            hidden={
+              controller.child() || !!controller.state.questionRequest() || !!controller.state.permissionRequest()
+            }
+          />
           <div role="status" class="sr-only">
             {spoken()}
           </div>
