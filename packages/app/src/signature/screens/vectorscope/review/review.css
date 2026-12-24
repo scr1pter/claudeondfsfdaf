@@ -1230,3 +1230,100 @@ html[data-shell="signature"] [data-vxs-part="vr-dismiss-menu"] [data-vxs="menu-h
     flex: 1;
   }
 }
+
+/* A finding in the conversation (chat-finding.tsx, Chat board): the same card with the chat's own lines and chip. */
+html[data-shell="signature"] [data-slot="vxs-review-findings"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] > article[data-vxs-part="vr-finding"] {
+  width: 100%;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] :is(h5, p) {
+  margin-bottom: 0;
+  padding: 0;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vs-strip-dot"][data-vxs-part] {
+  margin: 0 1px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-finding-head"] > [data-vxs-part="vr-tag"] {
+  gap: 4px;
+  padding-right: 7px;
+  border-color: var(--vxs-hairline);
+  font-weight: 400;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-tag"] svg {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-place"] {
+  gap: 0 8px;
+  margin-top: 2px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] button[data-vxs-part="vr-location"] {
+  display: block;
+  margin-left: 0;
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] button[data-vxs-part="vr-location"]:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] article[data-vxs-part="vr-finding"][data-dismissed] {
+  display: block;
+  padding: 12px 14px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-dismissed] [data-vxs-part="vr-word"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-dismissed] [data-vxs-part="vr-severity"] {
+  opacity: 0.5;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] h5[data-vxs-part="vr-struck"] {
+  margin-top: 8px;
+  font-weight: 500;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-reason"] {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-reason"] > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-actions"] [data-vxs-part="vr-apply"][data-component] {
+  padding: 0 12px;
+}
+html[data-shell="signature"]
+  [data-slot="vxs-review-findings"]
+  [data-vxs-part="vr-actions"]
+  :is([data-vxs-part="vr-ask"], [data-vxs-part="vr-workspace"])[data-component]
+  svg {
+  color: inherit;
+}
+html[data-shell="signature"]
+  [data-slot="vxs-review-findings"]
+  [data-vxs-part="vr-actions"]
+  [data-vxs-part="vr-apply"][data-status="applied"][data-component] {
+  border-color: var(--vxs-hairline-strong);
+  background: transparent;
+  font-weight: 500;
+}
+/* The board says "Fix applied" and no more. What it adds elsewhere is still read out. */
+html[data-shell="signature"] [data-slot="vxs-review-findings"] span[data-vxs-part="vs-note"][data-applied] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

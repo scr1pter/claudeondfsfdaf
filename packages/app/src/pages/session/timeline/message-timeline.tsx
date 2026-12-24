@@ -74,6 +74,7 @@ import { CodiumTurnError } from "@/signature/screens/codium/turn-error"
 import { EditedFilesCard, TimelineDiffSummaryRow } from "./diff-summary-row"
 import { editedFiles, mergeEditedFiles } from "./edited-files"
 import { TimelineReviewRow } from "./review-row"
+import { createSessionFindings } from "@/features/vectorscope/session-findings"
 import { createSessionReviews } from "@/features/vectorscope/session-reviews"
 import { repositoryPath } from "@/pages/session/helpers"
 import { TurnErrorCard } from "./turn-error-card"
@@ -321,11 +322,20 @@ export function MessageTimeline(props: {
     changed: createMemo(() => `${sessionStatus().type}:${props.userMessages.length}`),
   })
   // Changes lists its files from the repository's root, which is above the session's folder when that is a part of it.
-  const pathOf = (file: string) => {
+  const repositoryRoot = () => {
     const root = sync().data.path.worktree
-    const inside = root && root !== "/" ? repositoryPath(root, file) : file
+    return root && root !== "/" ? root : undefined
+  }
+  const pathOf = (file: string) => {
+    const root = repositoryRoot()
+    const inside = root ? repositoryPath(root, file) : file
     return inside === file ? repositoryPath(sdk().directory, file) : inside
   }
+  // The timeline is drawn anew for another session.
+  const session = untrack(sessionID)
+  const findings = session
+    ? createSessionFindings({ sessionID: session, root: () => repositoryRoot() ?? sdk().directory, reviews })
+    : undefined
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
@@ -1189,7 +1199,7 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={reviewRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <TimelineReviewRow review={reviewRow()} />
+              <TimelineReviewRow review={reviewRow()} findings={findings} onOpenFile={props.onReviewChanges} />
             </div>
           </TimelineRowFrame>
         )

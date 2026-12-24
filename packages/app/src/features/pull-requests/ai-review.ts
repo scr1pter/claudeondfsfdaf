@@ -2071,25 +2071,52 @@ function previousFindings(selection: Selection): Finding[] {
 // The suggestion as an edit, when every line it replaces is a head line the diff shows, so the edit can be checked
 // against the file before it is applied.
 function fixOf(index: AnchorIndex, finding: Finding): ReviewFix | undefined {
-  if (finding.suggestion === undefined || finding.side !== "RIGHT") return undefined
   const file = lookupFile(index, finding.path)?.file
   if (!file) return undefined
-  const end = Math.max(finding.line, finding.endLine ?? finding.line)
-  const known = new Map(
-    file.hunks.flatMap((hunk) =>
-      hunk.lines.flatMap((line) => (line.kind === "del" ? [] : [[line.newLine!, line.text] as const])),
+  return fixAt(
+    file.path,
+    finding,
+    new Map(
+      file.hunks.flatMap((hunk) =>
+        hunk.lines.flatMap((line) => (line.kind === "del" ? [] : [[line.newLine!, line.text] as const])),
+      ),
     ),
   )
+}
+
+/** The same for a review that kept no diff, where the finding quotes every line its suggestion replaces. */
+export function quotedFix(finding: Finding) {
+  return fixAt(
+    finding.path,
+    finding,
+    new Map(
+      (finding.quotes ?? [])
+        .filter((quote) => quote.side === "RIGHT" && (!quote.path || quote.path === finding.path))
+        .flatMap((quote) =>
+          quote.code
+            .replace(/\r\n?/g, "\n")
+            .replace(/\n$/, "")
+            .split("\n")
+            .map((text, offset) => [quote.line + offset, text] as const),
+        ),
+    ),
+  )
+}
+
+/** `known`: the file's lines the review is sure of, by their number. */
+function fixAt(path: string, finding: Finding, known: ReadonlyMap<number, string>): ReviewFix | undefined {
+  if (finding.suggestion === undefined || finding.side !== "RIGHT") return undefined
+  const end = Math.max(finding.line, finding.endLine ?? finding.line)
   const before = Array.from({ length: end - finding.line + 1 }, (_, offset) => known.get(finding.line + offset))
   if (before.some((line) => line === undefined)) return undefined
-  // The diff's own context lines next to the edit, nearest first, up to the first line the diff does not show.
+  // The known lines next to the edit, nearest first, up to the first one that is not known.
   const around = (step: number, from: number) =>
     Array.from({ length: FIX_CONTEXT }, (_, offset) => known.get(from + step * offset)).reduce<string[]>(
       (out, line, offset) => (line === undefined || out.length < offset ? out : [...out, line]),
       [],
     )
   return {
-    path: file.path,
+    path,
     line: finding.line,
     endLine: end,
     above: around(-1, finding.line - 1).toReversed(),
@@ -2200,7 +2227,10 @@ async function relatedCode(
         line: match.line_number,
         text: match.lines.text.trim().slice(0, MAX_HIT_CHARS),
       }))
-      .filter((hit) => !ignored(hit.path) && !reviewUnreadable(hit.path) && !(hit.path === symbol.path && hit.line === symbol.line))
+      .filter(
+        (hit) =>
+          !ignored(hit.path) && !reviewUnreadable(hit.path) && !(hit.path === symbol.path && hit.line === symbol.line),
+      )
       .slice(0, MAX_HITS)
     return hits.length ? [{ symbol: symbol.name, path: symbol.path, hits }] : []
   })
@@ -3003,6 +3033,7 @@ export function rememberedRules() {
       saved.set(key, { rules, id: id.catch(() => undefined) })
       return id
     },
+    has: (key: string) => saved.has(key),
     async undo(key: string) {
       const entry = saved.get(key)
       if (!entry) return

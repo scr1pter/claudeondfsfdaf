@@ -7,6 +7,7 @@ const fact = (runID: string, startedAt: number, input: Partial<ReviewFact> = {})
   startedAt,
   state: "done",
   findings: 0,
+  issues: [],
   agents: 0,
   working: 0,
   target: "working-tree:a",
