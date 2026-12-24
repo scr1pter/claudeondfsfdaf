@@ -3,7 +3,7 @@
 // written before there is a project waits for one. Then the first run's card, the offline notice, the branch menu, the
 // terminal, a small window and a long project name.
 // Run: bunx playwright test e2e/signature/new-session.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import base, { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { HOME, LONG, type NewSessionOptions } from "../tools/signature-scenarios/new-session"
 import { seedSignature } from "./flag"
@@ -968,6 +968,80 @@ test("the branch menu switches the branch or starts in a new worktree", async ({
   await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
   await expect.poll(() => switched).toEqual(["scope-evidence"])
   await expect(toast(page).filter({ hasText: "scope-evidence" })).toBeVisible()
+})
+
+test("a new worktree from a draft in another worktree: its list, its switch and its start are that worktree's", async ({
+  page,
+}) => {
+  const opened = `${HOME}/trees/one`
+  const draft = { type: "draft", draftID: "in-a-worktree", server: "http://127.0.0.1:4096", directory: opened }
+  const headers = { "access-control-allow-origin": "*" }
+  const branch = { name: "release-notes" }
+  const switched: string[] = []
+  const made: string[] = []
+  const folder = async (route: Route) =>
+    new URL(route.request().url()).searchParams.get("directory") ??
+    decodeURIComponent((await route.request().headerValue("x-vector-directory")) ?? "")
+  /** Answers a read about the opened worktree; the scenario answers for the repository's own folder. */
+  const inWorktree = (path: RegExp, answer: () => unknown) =>
+    page.route(path, async (route) =>
+      route.request().method() === "GET" && (await folder(route)) === opened
+        ? route.fulfill({ json: answer(), headers })
+        : route.fallback(),
+    )
+  const project = {
+    id: "proj_vector",
+    worktree: `${HOME}/vector`,
+    vcs: "git",
+    time: { created: 1, updated: 1 },
+    sandboxes: [opened],
+  }
+  await open(
+    page,
+    {},
+    {
+      path: `/new-session?draftId=${draft.draftID}`,
+      storage: { "vector.window.browser.dat:tabs": JSON.stringify([draft]) },
+      before: async () => {
+        await inWorktree(/\/project\/current(?:\?|$)/, () => project)
+        await page.route(/\/project(?:\?|$)/, (route) =>
+          route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+            ? route.fulfill({ json: [project], headers })
+            : route.fallback(),
+        )
+        await inWorktree(/\/vcs(?:\?|$)/, () => ({ branch: branch.name, default_branch: "main" }))
+        await inWorktree(/\/vcs\/branches(?:\?|$)/, () => ({
+          branches: ["main", "scope-evidence", "release-notes"].map((name) => ({
+            name,
+            current: name === branch.name,
+          })),
+        }))
+        await page.route(/\/vcs\/switch(?:\?|$)/, async (route) => {
+          if (route.request().method() !== "POST") return route.fallback()
+          switched.push(await folder(route))
+          return route.fulfill({ json: { branch: route.request().postDataJSON().branch }, headers })
+        })
+        await page.route(/\/experimental\/worktree(?:\?|$)/, async (route) => {
+          if (route.request().method() !== "POST") return route.fallback()
+          made.push(await folder(route))
+          return route.fulfill({ json: { name: "two", branch: "two", directory: `${HOME}/trees/two` }, headers })
+        })
+      },
+    },
+  )
+  await expect(chip(page, "branch")).toHaveText("release-notes")
+  await chip(page, "branch").click()
+  const menu = page.getByRole("menu")
+  await menu.getByRole("menuitemradio", { name: "New worktree…" }).click()
+  await expect(chip(page, "branch")).toHaveText("New worktree")
+  await chip(page, "branch").click()
+  await expect(menu.getByRole("menuitemradio", { name: "release-notes" })).toHaveAttribute("aria-checked", "true")
+  await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
+  await expect.poll(() => switched).toEqual([opened])
+  await editor(page).click()
+  await page.keyboard.type("Rename the sync helpers")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => made).toEqual([opened])
 })
 
 test("a message waits for the branch that is being switched to, and stays when the switch fails", async ({ page }) => {

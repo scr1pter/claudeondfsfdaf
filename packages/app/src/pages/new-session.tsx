@@ -132,7 +132,9 @@ export default function NewSessionPage() {
   const localBranch = createMemo(() => serverSync().child(projectRoot())[0].vcs?.branch)
   const selectedBranch = createMemo(() => {
     const worktree = newSessionWorktree()
-    if (worktree === "main" || worktree === "create") return localBranch()
+    if (worktree === "main") return localBranch()
+    // The branch a new worktree starts from: that of the folder it is made from.
+    if (worktree === "create") return serverSync().child(sdk().directory)[0].vcs?.branch
     return serverSync().child(worktree)[0].vcs?.branch ?? localBranch()
   })
 

@@ -292,7 +292,11 @@ export function SignatureNewSessionPage(props: {
   const start = createStartFrom({
     value: () => props.worktree,
     onChange: props.onWorktree,
-    directory: () => (["main", "create"].includes(props.worktree) ? props.root : props.worktree),
+    // A new worktree is made from the folder the draft is in, so its list and its switch are about that one.
+    directory: () => {
+      if (props.worktree === "create") return sdk().directory
+      return props.worktree === "main" ? props.root : props.worktree
+    },
     branch: () => props.branch,
     worktrees: () => sync().project?.sandboxes ?? [],
     root: () => props.root,
