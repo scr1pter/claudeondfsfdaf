@@ -278,6 +278,14 @@ export function useLayersAbove(input: { panel: Accessor<HTMLElement | undefined>
   )
 }
 
+/**
+ * Counts the calling component as an open dialog while it lives, as `useDialog().hold` does. For a part that is also
+ * drawn where there is no DialogProvider: there it does nothing. A dialog of the stack that opens leaves it as it is.
+ */
+export function holdDialog() {
+  useContext(Context)?.hold(() => undefined)
+}
+
 export function useDialog() {
   const ctx = useContext(Context)
   const owner = getOwner()
