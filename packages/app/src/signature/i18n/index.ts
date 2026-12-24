@@ -11,10 +11,13 @@ import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { connections } from "./connections"
+import { plan } from "./plan"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
 import { settings } from "./settings"
+import { settingsPermissions } from "./settings-permissions"
+import { settingsZdr } from "./settings-zdr"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
@@ -28,6 +31,8 @@ import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
+import { settingsRemote } from "./settings-remote"
+import { settingsServers } from "./settings-servers"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
 import { settingsAbout } from "./settings-about"
@@ -45,6 +50,7 @@ export const signature = {
   ...panels,
   ...tree,
   ...connections,
+  ...plan,
   ...commands,
   ...cloud,
   ...automations,
@@ -52,6 +58,8 @@ export const signature = {
   ...walkthrough,
   ...models,
   ...settings,
+  ...settingsPermissions,
+  ...settingsZdr,
   ...settingsGeneral,
   ...browser,
   ...settingsAccount,
@@ -65,6 +73,8 @@ export const signature = {
   ...hands,
   ...workflowReview,
   ...workflowRuns,
+  ...settingsRemote,
+  ...settingsServers,
   ...palette,
   ...research,
   ...newSession,

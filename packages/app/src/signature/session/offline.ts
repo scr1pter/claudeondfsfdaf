@@ -14,6 +14,10 @@ export function createOffline(server: Accessor<ServerConnection.Any | undefined>
   const global = useGlobal()
   const check = useCheckServerHealth()
   const [store, setStore] = createStore({ state: "offline" as OfflineNotice["state"], answered: false })
+  const key = () => {
+    const conn = server()
+    return conn && ServerConnection.key(conn)
+  }
   const healthy = createMemo(() => {
     const conn = server()
     return conn && global.servers.health[ServerConnection.key(conn)]?.healthy
@@ -27,7 +31,7 @@ export function createOffline(server: Accessor<ServerConnection.Any | undefined>
     if (!conn) return
     setStore("state", "trying")
     void check(conn.http).then((result) => {
-      if (store.state !== "trying" || server() !== conn) return
+      if (store.state !== "trying" || key() !== ServerConnection.key(conn)) return
       setStore({ state: "still", answered: result.healthy })
       clearTimeout(timer.id)
       if (result.healthy) timer.id = setTimeout(() => setStore({ state: "offline", answered: false }), ANSWER_MS)

@@ -637,10 +637,14 @@ export class ComputerHelper implements HelperClient {
 
   async resume() {
     if (this.stopped) throw new ComputerError("stopped", "The computer helper was stopped.")
+    const latched = this.needsResume
     this.needsResume = false
     // Only here, at the person's own Resume, does a fresh process replace one that cannot recover.
-    if (this.broken && !this.refreshing) return this.replace()
-    return this.start()
+    return (this.broken && !this.refreshing ? this.replace() : this.start()).catch((error) => {
+      // A start that failed used up this answer: the next one is the person's again, not a read's.
+      if (latched && !this.greeting) this.needsResume = true
+      throw error
+    })
   }
 
   private breakdown(client: HelperClient) {

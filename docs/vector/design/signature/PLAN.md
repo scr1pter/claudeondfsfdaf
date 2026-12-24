@@ -228,7 +228,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - The Artifacts row opens a full screen, as On-call would have: the same list on the left and the same preview on the right. Inside a session the pane beside the chat stays as its board shows.
 - Plan files are ignored by git. Delete in Artifacts removes the list entry, never the file. Public links leave pictures out.
 - Publishing from this computer waits for a security review. When On-call is built, it registers Slack first.
-- **Open:** "Manual" says it asks before edits and commands, but today it does not. Until the owner decides, do not change it, and write nothing new that claims it asks.
+- **Decided by the owner on 24 December:** "Manual" really asks before Vector edits a file or runs a command, in both designs. It is built on the branch `manual-asks`. Until that is joined, write nothing new that claims it asks; afterwards the boards' words are true and are used.
 
 ## 9. Also needed before release
 

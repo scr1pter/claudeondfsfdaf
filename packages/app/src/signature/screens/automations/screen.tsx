@@ -154,7 +154,8 @@ export function AutomationsScreen() {
   /** One that has sent under zero data retention would refuse every run, so it is not offered. */
   const sessions = createMemo(() => sources.sessions().filter((session) => !session.held))
   const startIn = () => {
-    const open = ctx.bridge.repository() ?? ctx.bridge.lastRepository()
+    // The recent one stands in only when no task is open: an automation never starts in a repository nobody named.
+    const open = ctx.bridge.repository() ?? (ctx.bridge.taskOpen() ? undefined : ctx.bridge.lastRepository())
     return sources.repositories().find((repository) => repository.directory === open)?.directory
   }
 

@@ -47,6 +47,8 @@ import { PrivateAccess } from "@/tool/private-access"
 import { PromptTrust } from "@/config/prompt-trust"
 import { Global } from "@vectordevai/core/global"
 import { PromptSource } from "./prompt-source"
+import { PlanGuard } from "./plan-guard"
+import { PlanShell } from "./plan-shell"
 import { UnattendedShell } from "./unattended-shell"
 import path from "path"
 
@@ -108,6 +110,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   effort?: TaskSize.Effort
   // The effort this request's own size gives, which the task tool passes down under Thorough (5.E.1).
   passdown?: TaskSize.Effort
+  // Set while the session plans, or for a helper it started: only tools that read are offered, and every call is
+  // checked again before it runs.
+  planning?: PlanGuard.Kind
+  // The plan tool this step is offered.
+  plan?: string
 }) {
   const tools: Record<string, AITool> = {}
   const run = yield* EffectBridge.make()
@@ -226,6 +233,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ...(input.delegation ? { delegation: input.delegation } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
       ...(input.passdown ? { passdown: input.passdown } : {}),
+      ...(input.planning ? { [PlanShell.EXTRA]: true } : {}),
       // Names this subagent to a session whose edit its write makes stale (FileState.verify).
       ...(subagentTitle ? { subagentTitle } : {}),
     },
@@ -371,7 +379,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     providerID: input.model.providerID,
     agent: input.agent,
     ...(restricted ? { review: true } : {}),
+    ...(input.plan ? { plan: input.plan } : {}),
   })) {
+    // A project's own tool can do anything, whatever its name says.
+    if (input.planning && (!PlanGuard.allows(input.planning, item.id) || ToolRegistry.isPluginToolDef(item))) continue
     const { schema, description } = definition(input.model, item)
     tools[item.id] = tool({
       description,
@@ -410,6 +421,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 { args },
               )
             yield* access.output(args).pipe(Effect.orDie)
+            // After the hooks above, which may change what the call does.
+            const refused = input.planning
+              ? yield* PlanGuard.refusal({ kind: input.planning, tool: item.id, args, sessions, instance })
+              : undefined
+            if (refused) throw new Error(refused)
             const result = yield* item.execute(args, ctx).pipe(
               // The owner approved these changes, so they are not held at the next start.
               Effect.tap(() => PromptTrust.accept(prompted.get(options.toolCallId) ?? [])),
@@ -447,6 +463,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   // reaches Deep research. What they return would be private text the outbound check does not see, and a resource's
   // address is the model's to write, so a hostile page could choose what is sent to an MCP server.
   if (Agent.researchTools(input.agent.name)) return tools
+  // Vector cannot know what an MCP tool changes, so planning is offered none, and none of their resources.
+  if (input.planning) return tools
 
   // The MCP servers a run on GitHub Actions withholds whole (INV-S13): none of their tools is offered, and none of their
   // resources is listed or read. The resource tools ask again when they run, since a server can connect later.
