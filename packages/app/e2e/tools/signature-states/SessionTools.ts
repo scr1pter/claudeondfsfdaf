@@ -1,7 +1,7 @@
 // SessionTools board states (docs/vector/design/signature/canvas/SessionTools.dc.html): the session views no other
 // board draws. The app is shot at the board's window size, 1520 x 900, with the Signature flag on.
 //
-// U34B: view=editor (the board's default) and view=terminal. U34A adds its views, U34C the docks, U35 the overlays:
+// U34B: view=editor (the board's default) and view=terminal. U34A: view=notfound and view=child. U34C the docks, U35 the overlays:
 // each adds its own values to `tweaks` and its own data to signature-scenarios/session-tools.ts or a file that wraps it.
 
 import { cloudHost, liveSample } from "./More"
@@ -56,6 +56,8 @@ const states: BoardStates = {
           { do: "hover", selector: '[data-vxs-part="terminal-body"]' },
         ],
       },
+      notfound: { scenario: "session-views", scenarioOptions: { view: "missing" } },
+      child: { scenario: "session-views", scenarioOptions: { view: "child" } },
     },
     overlay: { none: {} },
   },
