@@ -1102,14 +1102,21 @@ test("grouped by Status, archived sessions have a section of their own", async (
   await expect(page.locator('[data-vxs-part="tree-label"]').last()).toHaveText("Archived3")
 })
 
-test("with the switch off, no archived list is read", async ({ page }) => {
+test("with the switch off, no archived list is read, and the session lists are asked for as before", async ({
+  page,
+}) => {
   const server = archiveServer()
   const asked: string[] = []
+  const lists: URL[] = []
   page.on("request", (request) => {
-    if (/\/experimental\/session\?/.test(request.url())) asked.push(request.url())
+    const url = new URL(request.url())
+    if (url.pathname.endsWith("/experimental/session")) asked.push(request.url())
+    else if (url.pathname.endsWith("/session") && url.searchParams.has("roots")) lists.push(url)
   })
   await open(page, server, { archived: true }, false)
   await page.waitForTimeout(1500)
   await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
   expect(asked).toEqual([])
+  expect(lists.length).toBeGreaterThan(0)
+  expect(lists.filter((url) => url.searchParams.has("archived"))).toEqual([])
 })

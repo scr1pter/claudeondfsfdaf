@@ -47,6 +47,7 @@ import { createChildStoreManager } from "./global-sync/child-store"
 import { askingHelpers } from "./global-sync/asking-helpers"
 import { applyDirectoryEvent, applyGlobalEvent } from "./global-sync/event-reducer"
 import {
+  estimateRootSessionCount,
   estimateRootSessionTotal,
   loadFolderActivity,
   loadRootSessionsWithFallback,
@@ -54,6 +55,7 @@ import {
 } from "./global-sync/session-load"
 import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
+import { readSignatureMirror } from "@/signature/flag"
 import type { ProjectMeta, State } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { formatServerError, isPassingError } from "@/utils/server-errors"
@@ -441,9 +443,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           loadRootSessionsWithFallback({
             directory,
             limit,
-            // Archived sessions would fill the limit and hide older ones. An engine that does not know the option sends
-            // them too, so they are left out here again, and `rows` counts them.
-            list: (query) => serverSDK.client.session.list({ ...query, archived: false }),
+            // Archived sessions would fill the limit and hide older ones from the new sidebar; today's asks as it always
+            // did. An engine that does not know the option sends them too, so they are left out here again, and `rows`
+            // counts them. The mirror of the switch: this provider is above the settings.
+            active: readSignatureMirror(),
+            list: (query) => serverSDK.client.session.list(query),
           })
             .then((x) => {
               const rows = x.data ?? []
@@ -473,7 +477,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                 // The estimate stands until every session was counted; from then on events keep the count.
                 if (!active.has(key)) {
                   estimated.set(key, at)
-                  setStore("sessionCount", store.sessionTotal)
+                  setStore("sessionCount", estimateRootSessionCount(read))
                   setUncounted(key, moreRootSessions(read))
                 }
                 setStore("session", reconcile(next, { key: "id" }))

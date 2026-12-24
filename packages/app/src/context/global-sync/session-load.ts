@@ -9,15 +9,16 @@ import { cmp } from "./utils"
 const ENGINE_LIMIT = 100
 
 export async function loadRootSessionsWithFallback(input: RootLoadArgs) {
+  const query = { directory: input.directory, roots: true, ...(input.active ? { archived: false } : {}) } as const
   try {
-    const result = await input.list({ directory: input.directory, roots: true, limit: input.limit })
+    const result = await input.list({ ...query, limit: input.limit })
     return {
       data: result.data,
       limit: input.limit,
       limited: true,
     } as const
   } catch {
-    const result = await input.list({ directory: input.directory, roots: true })
+    const result = await input.list(query)
     return {
       data: result.data,
       limit: input.limit,
@@ -34,7 +35,15 @@ export function moreRootSessions(input: RootSessionsRead) {
   return (input.rows ?? input.count) >= (input.limited ? input.limit : ENGINE_LIMIT)
 }
 
+/** Today's sidebar's number (`sessionTotal`), as it always was: it does not know of the rows that were left out. */
 export function estimateRootSessionTotal(input: RootSessionsRead) {
+  if (!input.limited) return input.count
+  if (input.count < input.limit) return input.count
+  return input.count + 1
+}
+
+/** The new sidebar's number (`sessionCount`) until every session was counted. */
+export function estimateRootSessionCount(input: RootSessionsRead) {
   return moreRootSessions(input) ? input.count + 1 : input.count
 }
 
