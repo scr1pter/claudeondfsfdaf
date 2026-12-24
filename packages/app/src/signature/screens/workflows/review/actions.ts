@@ -255,6 +255,8 @@ export const mergeRunApproved = (
  */
 export const finish = (bridge: Bridge, id: string) =>
   exclusively(id, "remove", async () => {
+    // One failed list empties the bridge's records: it would then remove nothing and say nothing.
+    if (!bridge.parallelRecords().some((record) => record.id === id)) return warning("vxs.review.missing")
     bridge.workspaces.clearError()
     await bridge.workspaces.remove(id)
     const error = bridge.workspaces.error()

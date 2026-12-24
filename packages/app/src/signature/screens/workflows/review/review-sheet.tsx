@@ -59,7 +59,7 @@ import { createApprovals } from "./selection"
 
 type Agent = ParallelWorkspaceRecord
 type Mode = "agent" | "main" | "split"
-type Confirmed = Exclude<ReviewStep, "selection" | "remove">
+type Confirmed = Exclude<ReviewStep, "selection">
 const MODES: Mode[] = ["agent", "main", "split"]
 
 /** Today's time to answer "Confirm …", and the shortest time that counts as a second press, not a double click. */
@@ -201,7 +201,8 @@ function Review(props: {
       disarm()
       // That the changes are new stays on screen until something is done with them.
       const note = reviewNote(id())
-      if (!note || !("key" in note) || note.key !== "vxs.review.changed") setReviewNote(id())
+      // So does what the desktop asked before it removes: that is what the next presses answer.
+      if (next !== "remove" && (!note || !("key" in note) || note.key !== "vxs.review.changed")) setReviewNote(id())
       setArmed({ step: next, id: id(), shown: changes() })
       const question = armed()
       const wait = () => {
@@ -215,6 +216,8 @@ function Review(props: {
     }
     if (!ready) return
     disarm()
+    if (next === "remove")
+      return void finish(ctx.bridge, current.id).then((removed) => (removed ? props.close() : keepFocus()))
     const done =
       next === "merge"
         ? mergeAll(ctx.bridge, current.id, current.shown, named())
@@ -512,6 +515,11 @@ function Review(props: {
         </div>
       </Show>
 
+      <Show when={armed()?.step === "remove" && !inPlace()}>
+        <div class="vxs-rv-note" role="status">
+          {t("vxs.review.removeLine", { folder: props.record.isolatedPath })}
+        </div>
+      </Show>
       <Show when={armed()?.step === "pullRequest" && props.record.skipsCommitCheck}>
         <div class="vxs-rv-note" role="status">
           {t("vxs.review.skipsCheck")}
@@ -581,13 +589,15 @@ function Review(props: {
             {t("vxs.review.done")}
           </ActionButton>
         </Show>
-        <Show when={closed() && !props.record.swarmRunId}>
+        {/* Not for a discarded one: its folder is gone, or it is the folder its group still works in. */}
+        <Show when={props.record.mergeState === "merged" && !props.record.swarmRunId}>
           <ActionButton
+            kind={armed()?.step === "remove" ? "danger" : undefined}
             title={t("vxs.review.removeTip")}
             off={props.missing || !!step()}
-            press={() => void finish(ctx.bridge, id()).then((done) => (done ? props.close() : keepFocus()))}
+            press={() => confirm("remove")}
           >
-            {t("vxs.review.remove")}
+            {t(armed()?.step === "remove" ? "vxs.review.confirmRemove" : "vxs.review.remove")}
           </ActionButton>
         </Show>
         <Show when={!inPlace() && !closed() && !working()}>

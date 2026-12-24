@@ -4,6 +4,7 @@ import type { ParallelWorkspaceRecord, SwarmRunRecord } from "@/pages/layout-new
 import type { MergeSelection } from "@/signature/frame/shell-bridge"
 import {
   discardAll,
+  finish,
   mergeAll,
   mergeApproved,
   mergeRunApproved,
@@ -449,6 +450,19 @@ describe("Merge all, Open PR and Discard", () => {
     fake.state.unread = true
     await readAgain(fake.bridge, other.id)
     expect(reviewNote(other.id)).toBeUndefined()
+  })
+
+  test("removing says when the list has lost the agent, and removes nothing", async () => {
+    const agent = record({ status: "merged", mergeState: "merged" })
+    const fake = fakeBridge(agent)
+    const removed: string[] = []
+    fake.bridge.workspaces.remove = async (id) => void removed.push(id)
+    fake.state.records = []
+    expect(await finish(fake.bridge, agent.id)).toBe(false)
+    expect([keyOf(agent.id), removed]).toEqual(["vxs.review.missing", []])
+    fake.state.records = [agent]
+    expect(await finish(fake.bridge, agent.id)).toBe(true)
+    expect(removed).toEqual([agent.id])
   })
 
   test("an older read that fails late does not speak over a newer one", async () => {

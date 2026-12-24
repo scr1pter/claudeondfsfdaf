@@ -247,20 +247,38 @@ test("Open PR says when the repository's own check before a commit is skipped", 
   await expect(line).toBeVisible()
 })
 
-test("a merged agent whose folder was kept can be removed, after the desktop's question", async ({ page }) => {
+test("a merged agent is removed only on a second press, with what it deletes on screen", async ({ page }) => {
   const sheet = await openSheet(page, { agent: { swarmRole: undefined, swarmRunId: undefined } })
   await confirm(page, sheet, "Merge all", "Confirm merge")
-  const remove = button(sheet, "Remove from list")
-  await expect(remove).toBeVisible()
+  const removals = async () => (await calls(page)).filter((call) => call.startsWith("remove"))
+  const line = sheet.getByText("it is deleted with every file in it that was not merged")
+  await button(sheet, "Remove from list").dblclick()
+  await expect(line).toBeVisible()
+  expect(await removals()).toEqual([])
+  // The desktop's own question comes back, and stays on screen while the next press asks.
   await page.evaluate(
     () =>
       void (window.reviewDesk.fail.remove = "1 file that git ignores is deleted too: data/big.db. Remove it again."),
   )
-  await remove.click()
+  await page.waitForTimeout(500)
+  await button(sheet, "Confirm removal").dblclick()
   await expect(sheet.getByRole("alert")).toContainText("data/big.db")
-  await remove.click()
+  expect(await removals()).toHaveLength(1)
+  await expect(line).toHaveCount(0, { timeout: 5000 })
+  await button(sheet, "Remove from list").click()
+  await expect(line).toBeVisible()
+  await expect(sheet.getByRole("alert")).toContainText("data/big.db")
+  await page.waitForTimeout(500)
+  await button(sheet, "Confirm removal").click()
   await expect(sheet).toHaveCount(0)
-  expect((await calls(page)).filter((call) => call.startsWith("remove"))).toHaveLength(2)
+  expect(await removals()).toHaveLength(2)
+})
+
+test("a discarded agent has no Remove: its group may still use the folder", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined, swarmRunId: undefined } })
+  await confirm(page, sheet, "Discard", "Confirm discard")
+  await expect(button(sheet, "Merge all")).toHaveCount(0)
+  await expect(button(sheet, "Remove from list")).toHaveCount(0)
 })
 
 test("an agent that worked in the repository itself is only marked done", async ({ page }) => {
