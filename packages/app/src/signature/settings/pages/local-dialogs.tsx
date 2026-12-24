@@ -21,11 +21,9 @@ import {
 import { shortID, useEgressLog, type LogSetting } from "@/features/local/use-egress-log"
 import { held } from "@/utils/resource"
 import { useFrameContext } from "../../frame/frame-context"
+import { curly } from "../curly"
 import { SettingsSegmented } from "../parts"
 import "./local.css"
-
-/** The board's apostrophes and separators; the words themselves are today's. */
-export const curly = (text: string) => text.replaceAll("'", "’").replaceAll("Settings > ", "Settings › ")
 
 /** A question that must be answered: no close button, and closing it any other way is Cancel. */
 function Alert(
@@ -196,6 +194,8 @@ export function NetworkLogDialog(props: {
   retainDays: number
   /** The setting it is opened from; Vector Local when left out. */
   view?: LogSetting
+  /** Opens with this session's requests, its subagents' and helpers'. */
+  session?: string
   onClose: () => void
 }) {
   const ctx = useFrameContext()
@@ -208,6 +208,7 @@ export function NetworkLogDialog(props: {
     },
     keep: true,
     view: props.view,
+    session: props.session,
   })
   // The log is read again every five seconds. A row is its request's id, so it stays where it is, with the focus in it.
   const rows = createMemo(() => new Map(log.rows().map((row) => [row.id, row])))
@@ -233,7 +234,7 @@ export function NetworkLogDialog(props: {
           closeTitle={ctx.t("vxs.settings.local.close.title")}
         />
         <Show when={!log.guest()} fallback={<p data-part="empty">{props.view === "zdr" ? ZDR_GUEST : GUEST}</p>}>
-          <div data-part="toolbar">
+          <div data-part="toolbar" data-sessions={props.session ? "" : undefined}>
             <SettingsSegmented
               label={ctx.t("vxs.settings.local.log.result")}
               value={log.filter().result}
@@ -244,6 +245,21 @@ export function NetworkLogDialog(props: {
               ]}
               onChange={(result) => log.setFilter((current) => ({ ...current, result }))}
             />
+            <Show when={props.session}>
+              {(session) => (
+                <SettingsSegmented
+                  label={ctx.t("vxs.settings.local.log.sessions")}
+                  value={log.filter().session ? "one" : "all"}
+                  options={[
+                    { value: "one", label: ctx.t("vxs.settings.local.log.sessions.one") },
+                    { value: "all", label: ctx.t("vxs.settings.local.log.sessions.all") },
+                  ]}
+                  onChange={(value) =>
+                    log.setFilter((current) => ({ ...current, session: value === "one" ? session() : undefined }))
+                  }
+                />
+              )}
+            </Show>
             <VxsTextField
               type="search"
               icon="search"

@@ -2992,6 +2992,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               loading: providersLoading(),
               onClose: restoreFocus,
             }}
+            retention={
+              zdr.status()?.enabled || zdrSticky()
+                ? {
+                    on: zdr.status()?.enabled === true,
+                    reader: zdr,
+                    sessionID: props.controls.session.id,
+                    onSettings: () => void openZdrSettings(),
+                  }
+                : undefined
+            }
             mode={access}
             effort={effort}
             speed={speed}

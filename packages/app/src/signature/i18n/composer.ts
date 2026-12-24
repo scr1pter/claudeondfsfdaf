@@ -110,6 +110,7 @@ export const composer = {
   "vxs.composer.research.sourcesTip": "Where Vector looks",
   "vxs.composer.research.capTip":
     "What stops this research: your own run cap when you set one, otherwise Deep research's default for the depth.",
+  "vxs.composer.zdr.reading": "Reading the network log…",
   "vxs.composer.zdr.use": "Use {{name}}",
   "vxs.composer.settings.elsewhere": "This setting belongs to {{server}}",
   "vxs.composer.settings.elsewhere.about":
