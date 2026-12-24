@@ -213,17 +213,14 @@ export function SignatureNewSessionPage(props: {
     void dialog.show(() => <DialogLocalSetup />)
   }
 
-  // The repository's agents and models are still being read: Send waits for them. An agent is in the composer's list a
-  // moment before it can be chosen.
+  // The repository's agents and models are still being read: Send waits for them. What was read once stays good when a
+  // later reading fails. An agent is in the composer's list a moment before it can be chosen.
   const unread = () => {
     const data = sync().data
-    if (props.controls.agents.failed || (data.provider_ready && !data.provider_loaded)) return "failed" as const
-    if (!data.provider_loaded || props.controls.model.loading || props.controls.agents.loading)
-      return "loading" as const
-    const some = props.controls.agents.available.some(
-      (agent) => agent.mode !== "subagent" && !agent.hidden && agent.name !== "research",
-    )
-    return some && !local.agent.current() ? ("loading" as const) : undefined
+    const models = data.provider_loaded || (data.provider_ready && data.provider.all.size > 0)
+    if (props.controls.agents.failed || (data.provider_ready && !models)) return "failed" as const
+    if (!models || props.controls.model.loading || props.controls.agents.loading) return "loading" as const
+    return data.agent.length === 0 && props.controls.agents.available.length > 0 ? ("loading" as const) : undefined
   }
   const waits = new Set<(read: boolean) => void>()
   const answer = (read: boolean) => {
@@ -241,7 +238,10 @@ export function SignatureNewSessionPage(props: {
     const state = unread()
     if (!state) return undefined
     if (state === "loading") return new Promise<boolean>((resolve) => waits.add(resolve)).then(told)
-    return Promise.resolve(told(false))
+    // It failed before this Send: read once more. The state follows the answer a turn later.
+    return (props.controls.reload?.() ?? Promise.resolve())
+      .then(() => new Promise((resolve) => setTimeout(resolve)))
+      .then(() => told(unread() !== "failed"))
   }
   const left = { gone: false }
   onCleanup(() => (left.gone = true))
@@ -352,10 +352,11 @@ export function SignatureNewSessionPage(props: {
             if (kept.draft && kept.draft === given.draft) kept.settings = settings
           }}
           before={() => start().switching?.() ?? read()}
+          reading={unread() === "loading"}
           onChanged={() =>
             showToast({
               title: language.t("vxs.new.waiting.title"),
-              description: language.t("vxs.new.waiting.detail"),
+              description: language.t("vxs.new.waiting.changed"),
             })
           }
           onAutoSubmit={() => props.onAutoSubmit(undefined)}

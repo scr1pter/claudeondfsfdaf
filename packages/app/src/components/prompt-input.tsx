@@ -217,6 +217,8 @@ export type PromptInputControls = {
       open: () => void
     }
   }
+  /** Reads the agents and models again. */
+  reload?: () => Promise<void>
   newLayoutDesigns: boolean
 }
 
@@ -298,7 +300,9 @@ export interface PromptInputProps {
   onSettingsBack?: (all: boolean) => void
   /** The chips as they were left, once they are the person's again. */
   onSettingsLeft?: (settings: KeptSettings) => void
-  /** A message that waited for `before` stays, because its model, agent or access is another one now. */
+  /** The repository's agents and models are still being read. */
+  reading?: boolean
+  /** A message that waited for `before` stays, because it or its model, agent or access is another one now. */
   onChanged?: () => void
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
@@ -2108,7 +2112,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   const { abort } = submission
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
-  const [waitingFirst, setWaitingFirst] = createSignal(false)
+  const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
+  const waitingFirst = () => !!waiting()
   const sending = () => waitingFirst() || (!!props.keptSettings && !props.needs) || submission.sending?.() === true
   const chips = {
     controls: () => props.controls,
@@ -2137,26 +2142,33 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const before = needs || send.blank() ? undefined : props.before?.()
     if (before) {
       event.preventDefault()
-      const target = prompt.capture()
-      const words = target.current()
-      const shown = keepSettings(chips)
-      setWaitingFirst(true)
-      return settled(() => props.before?.(), before)
-        .then((done) => {
-          // The message stays in its box when it was edited since, or another draft or repository is open by now.
-          if (!done || composerGone.value || prompt.capture() !== target || target.current() !== words) return
-          // It goes to what the chips showed when Send was pressed, or it stays.
-          if (!sameChoice(shown, keepSettings(chips))) return props.onChanged?.()
-          const missing = props.needs
-          if (missing) return missing.open(shown)
-          return submission.handleSubmit(event, options)
-        })
-        .finally(() => setWaitingFirst(false))
+      const own = { words: prompt.current(), shown: keepSettings(chips) }
+      setWaiting(own)
+      return settled(() => props.before?.(), before).then((done) => {
+        // The wait ended (below), or another repository is open by now: the message stays in its box.
+        if (composerGone.value || waiting() !== own) return
+        setWaiting(undefined)
+        if (!done) return
+        const missing = props.needs
+        if (missing) return missing.open(own.shown)
+        return submission.handleSubmit(event, options)
+      })
     }
     if (!needs) return submission.handleSubmit(event, options)
     event.preventDefault()
     if (!send.blank()) needs.open(keepSettings(chips))
   }
+
+  // The message goes out as it was, to what the chips showed when Send was pressed. Any change ends the wait and frees
+  // Send for what is in the box now.
+  createEffect(() => {
+    const own = waiting()
+    if (!own || (prompt.current() === own.words && sameChoice(own.shown, keepSettings(chips)))) return
+    untrack(() => {
+      setWaiting(undefined)
+      props.onChanged?.()
+    })
+  })
 
   createEffect(() => {
     const kept = props.keptSettings
@@ -2169,6 +2181,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // The models could not be read: nothing more will come, so the message stays and Send works again.
     if (sync().data.provider_ready && !sync().data.provider_loaded) return untrack(() => props.onSettingsBack?.(false))
     if (!sync().data.provider_loaded || props.controls.model.loading || props.controls.agents.loading) return
+    if (props.reading) return
     untrack(() => {
       void restoreSettings(chips, kept).then((all) => {
         if (!composerGone.value) props.onSettingsBack?.(all)
@@ -2182,7 +2195,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // prompt in the composer and points the user at connecting one.
   createEffect(() => {
     const text = props.autoSubmit
-    if (!text || props.keptSettings) return
+    if (!text || props.keptSettings || props.reading) return
     if (!sync().data.provider_loaded || props.controls.model.loading || props.controls.agents.loading) return
     // Wait for the default model to be chosen, unless there is none to choose.
     const selection = props.controls.model.selection

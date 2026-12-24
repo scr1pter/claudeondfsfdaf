@@ -83,6 +83,7 @@ let worktreeGate: Promise<void> | undefined
 let sessionError: Error | undefined
 // The server of the draft's tab; undefined once the tab is gone.
 let draftServer: string | undefined = "project-server"
+let draftDirectory = "/repo/main"
 let serverScope = "local"
 const granted: Computer.PermissionsView = {
   rows: [
@@ -257,6 +258,9 @@ beforeAll(async () => {
 
   mock.module("@/context/tabs", () => ({
     useTabs: () => ({
+      get store() {
+        return [{ type: "draft", draftID: search.draftId, server: draftServer, directory: draftDirectory }]
+      },
       draft: () => {
         if (!draftServer) throw new Error("Draft not found")
         return { server: draftServer }
@@ -424,6 +428,7 @@ beforeEach(() => {
   worktreeGate = undefined
   sessionError = undefined
   draftServer = "project-server"
+  draftDirectory = "/repo/main"
   serverScope = "local"
   promptValue = defaultPrompt
   statusSets.length = 0
@@ -2054,6 +2059,16 @@ describe("the first send of a draft", () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(sentPrompts.length + queue.length).toBe(1)
     })
+
+  test("a draft moved to another repository before its message left is not sent to the one it left", async () => {
+    search = { draftId: "draft-moved" }
+    // The engine's answer about Vector Local is still out.
+    const sending = composer().handleSubmit(enter)
+    draftDirectory = "/repo/other"
+    await sending
+    expect(createdSessions).toEqual([])
+    expect(sentPrompts).toEqual([])
+  })
 
   test("a message kept as Manual sets its own session to ask", async () => {
     selected = "main"

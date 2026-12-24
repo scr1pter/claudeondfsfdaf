@@ -286,15 +286,16 @@ test("where the models cannot be read, the waiting command stays as one and Send
 async function slow(page: Page, name: string, status = 200) {
   const gate = Promise.withResolvers<void>()
   const asked = { count: 0 }
+  const state = { status }
   await page.route(/\/(agent|provider)(?:\?|$)/, async (route) => {
     const url = new URL(route.request().url())
     if (!url.searchParams.get("directory")?.endsWith(name)) return route.fallback()
     asked.count++
     await gate.promise
-    if (status === 200 || !url.pathname.endsWith("/agent")) return route.fallback()
-    return route.fulfill({ status, json: {}, headers: { "access-control-allow-origin": "*" } })
+    if (state.status === 200 || !url.pathname.endsWith("/agent")) return route.fallback()
+    return route.fulfill({ status: state.status, json: {}, headers: { "access-control-allow-origin": "*" } })
   })
-  return { release: () => gate.resolve(), asked }
+  return { release: () => gate.resolve(), recover: () => (state.status = 200), asked }
 }
 const sendButton = (page: Page) => page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
 
@@ -390,7 +391,11 @@ for (const change of ["words", "repository"] as const)
     await page.keyboard.type("Explain the release script")
     await page.keyboard.press("Enter")
     await expect(sendButton(page)).toBeDisabled()
-    if (change === "words") await page.keyboard.type(" and more")
+    if (change === "words") {
+      await page.keyboard.type(" and more")
+      await expect(toast(page).filter({ hasText: "Your message was not sent" })).toBeVisible()
+      await expect(sendButton(page)).toBeEnabled()
+    }
     if (change === "repository") {
       await pills(page).filter({ hasText: "vector-hands" }).click()
       await expect(chip(page, "project")).toHaveText("vector-hands")
@@ -401,6 +406,46 @@ for (const change of ["words", "repository"] as const)
     expect(sent.created).toEqual([])
     await expect(editor(page)).toContainText("Explain the release script")
   })
+
+test("a message corrected while it waits goes out once with a second Enter, as it is then", async ({ page }) => {
+  const sent = await open(page)
+  const engine = await slow(page, "vector-codium")
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Explain the relese")
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  await page.keyboard.press("Backspace")
+  await page.keyboard.press("Backspace")
+  await page.keyboard.type("ase script")
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  engine.release()
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  await page.waitForTimeout(500)
+  expect(sent.prompts).toHaveLength(1)
+  expect(sent.prompts[0]!.body).toContain("Explain the release script")
+})
+
+test("agents that could not be read are read again by the next Send", async ({ page }) => {
+  const sent = await open(page)
+  const engine = await slow(page, "vector-codium", 500)
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  engine.release()
+  await expect(toast(page).filter({ hasText: "could not read this repository’s agents" })).toBeVisible({
+    timeout: 40_000,
+  })
+  engine.recover()
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(sent.created).toEqual([`${HOME}/vector-codium`])
+})
 
 test("agents that cannot be read keep the message and say so", async ({ page }) => {
   const sent = await open(page)

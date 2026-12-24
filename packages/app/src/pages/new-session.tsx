@@ -32,8 +32,8 @@ import { composerTakes, handoffPrompt, onComposerPrompt, type ComposerPrompt } f
 
 const showWorkspaceBar = import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
 
-// The draft this page was last built for.
-const shown = { draft: undefined as string | undefined }
+// The draft this page was last built for, and its server and folder.
+const shown = { draft: undefined as string | undefined, place: "" }
 // Where the caret stood when the message box was left: picking a repository builds the page, and its box, again.
 const caret = { draft: undefined as string | undefined, at: 0 }
 
@@ -60,8 +60,9 @@ export default function NewSessionPage() {
 
   useComposerCommands()
 
-  const again = !!searchParams.draftId && shown.draft === searchParams.draftId
-  onMount(() => (shown.draft = searchParams.draftId))
+  const place = `${tabs.store.find((tab) => tab.type === "draft" && tab.draftID === searchParams.draftId)?.server}\0${sdk().directory}`
+  const again = !!searchParams.draftId && shown.draft === searchParams.draftId && shown.place !== place
+  onMount(() => Object.assign(shown, { draft: searchParams.draftId, place }))
 
   let inputRef: HTMLDivElement | undefined
   makeEventListener(document, "focusout", (event) => {
@@ -76,6 +77,9 @@ export default function NewSessionPage() {
     // Only for a draft that was on screen and is built again for another repository: the page before it would stay, and
     // take keys, until the new one's agents are read. A first page waits as ever; without the wait it can stay empty.
     now: () => signature() && again,
+    onAgents: (agents) => {
+      if (signature()) serverSync().child(sdk().directory)[1]("agent", agents)
+    },
   })
   const projectControls = createPromptProjectControls()
   const projectController = createPromptProjectController({

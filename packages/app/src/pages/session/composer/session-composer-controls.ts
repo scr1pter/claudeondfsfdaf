@@ -1,7 +1,8 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { createQuery, useQueryClient } from "@tanstack/solid-query"
 import { useNavigate, useSearchParams } from "@solidjs/router"
-import { type Accessor, createMemo } from "solid-js"
+import { type Accessor, createEffect, createMemo } from "solid-js"
+import type { Agent } from "@vectordevai/sdk/v2/client"
 import type { PromptInputControls } from "@/components/prompt-input"
 import type { PromptProjectControls } from "@/components/prompt-project-selector"
 import { useDirectoryPicker } from "@/components/directory-picker"
@@ -25,6 +26,8 @@ export function createPromptInputController(input: {
   queryOptions: Pick<QueryOptionsApi, "agents" | "providers">
   /** Show the composer while its agents are still read, instead of holding the page before it on screen (Signature). */
   now?: Accessor<boolean>
+  /** The engine's agents when the directory's store has none, because its own read of them failed (Signature). */
+  onAgents?: (agents: Agent[]) => void
 }) {
   const layout = useLayout()
   const local = useLocal()
@@ -40,14 +43,17 @@ export function createPromptInputController(input: {
   // The agents query is the engine's current list, and the directory store's copy only stands in until it loads.
   // Merging the two kept an agent the engine had since removed, such as a specialist turned off in Settings, in the
   // @ list.
-  const agents = () => {
-    if (!input.now?.()) return agentsQuery.data ?? sync().data.agent
-    // From the cache: the query's own `data` suspends the page around it until the engine answered.
-    const read = agentsQuery.dataUpdatedAt
+  // From the cache: the query's own `data` suspends the page around it until the engine answered.
+  const cached = () =>
+    agentsQuery.dataUpdatedAt
       ? client.getQueryData(input.queryOptions.agents(pathKey(sdk().directory)).queryKey)
       : undefined
-    return read ?? sync().data.agent
-  }
+  const agents = () => (input.now?.() ? cached() : agentsQuery.data) ?? sync().data.agent
+  createEffect(() => {
+    if (!input.onAgents || sync().data.agent.length > 0) return
+    const read = cached()
+    if (read?.length) input.onAgents(read)
+  })
   const availableAgents = createMemo(() =>
     agents().toSorted((a, b) => {
       if (a.mode !== b.mode) return a.mode === "subagent" ? -1 : 1
@@ -61,7 +67,7 @@ export function createPromptInputController(input: {
       options: local.agent.list().map((agent) => agent.name),
       current: local.agent.current()?.name ?? "",
       loading: agentsQuery.isLoading,
-      failed: agentsQuery.isError,
+      failed: agentsQuery.isError && !agentsQuery.dataUpdatedAt,
       visible: settings.visibility.customAgents(),
       select: local.agent.set,
     },
@@ -75,6 +81,7 @@ export function createPromptInputController(input: {
       tabs: layout.tabs(input.sessionKey),
       reviewPanel: view.reviewPanel,
     },
+    reload: () => Promise.all([agentsQuery.refetch(), providersQuery.refetch()]).then(() => undefined),
     newLayoutDesigns: settings.general.newLayoutDesigns(),
   }))
 }
