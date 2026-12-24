@@ -199,6 +199,26 @@ test("visitors without an account reach the installers from the footer and can s
   expect(signIn).toContain('"Create account"')
 })
 
+test("the checksums page is gone, its old address opens the download page, and the release check keeps its endpoint", async () => {
+  const repo = `${web}../../`
+  const footer = await Bun.file(`${web}src/components/marketing/SiteFooter.astro`).text()
+  expect(footer).not.toMatch(/checksum/i)
+  for (const href of ["/legal/license", "/legal/terms", "/legal/privacy", "/legal/third-party"])
+    expect(footer).toContain(`"${href}"]`)
+  expect(await Bun.file(`${web}src/pages/download/[target].ts`).text()).not.toMatch(/checksum/i)
+  const { redirects } = (await Bun.file(`${repo}vercel.json`).json()) as {
+    redirects: { source: string; destination: string; permanent: boolean }[]
+  }
+  expect(redirects.filter((rule) => /checksum/i.test(rule.source))).toEqual([
+    { source: "/download/checksums", destination: "/download", permanent: true },
+  ])
+  // The release workflow asks this endpoint which release is live, so it stays.
+  expect(await Bun.file(`${repo}.github/workflows/vector-desktop-release.yml`).text()).toContain(
+    '"$api_origin/api/download-checksums"',
+  )
+  expect(await Bun.file(`${repo}api/download-checksums.ts`).exists()).toBe(true)
+})
+
 test("troubleshooting explains in-app updates and their fallbacks", async () => {
   const page = await Bun.file(`${web}src/pages/docs/troubleshooting.astro`).text()
   const item = (title: string) => page.match(new RegExp(`<strong>${title}</strong><p>([\\s\\S]*?)</p>`))?.[1] ?? ""

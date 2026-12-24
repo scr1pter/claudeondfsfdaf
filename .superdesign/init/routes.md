@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | `/` | `packages/web/src/pages/index.astro` | MarketingLayout | Landing page; renders `Lander.astro` (nav + 9 chapters + footer). Prerendered. |
 | `/download` | `packages/web/src/pages/download.astro` | MarketingLayout | Download page with platform detection. |
-| `/download/*` | `packages/web/src/pages/download/` | MarketingLayout | Checksums etc. |
+| `/download/*` | `packages/web/src/pages/download/` | — | Each installer's short address; opens `/download`. |
 | `/docs` | `packages/web/src/pages/docs.astro` | Starlight | Documentation (separate Starlight theme — out of scope for marketing design). |
 | `/s/*` | `packages/web/src/pages/s/` | — | Share links (app UI, out of scope). |
 

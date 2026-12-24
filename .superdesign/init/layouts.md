@@ -1,5 +1,5 @@
 # Layout components — Vector marketing site
-Three shared layout files wrap every marketing page (`/`, `/download`, `/download/checksums`).
+Three shared layout files wrap every marketing page (`/`, `/download`).
 
 ### `packages/web/src/components/marketing/MarketingLayout.astro`
 
@@ -286,7 +286,6 @@ const { active = "product" } = Astro.props
       <a href="/">Product</a>
       <a href="/docs">Documentation</a>
       <a href="/download">Downloads</a>
-      <a href="/download/checksums">Checksums</a>
     </nav>
   </div>
   <p class="copyright">© 2026 Vector. Built for people who ship software.</p>

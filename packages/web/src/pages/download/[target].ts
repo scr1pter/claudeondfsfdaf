@@ -13,9 +13,6 @@ const aliases: Record<string, string> = {
 }
 
 export const GET: APIRoute = ({ params, site }) => {
-  if (params.target === "checksums") {
-    return Response.redirect(new URL("/api/download-checksums", site ?? "https://vectordev.ai"), 302)
-  }
   const target = aliases[params.target || ""]
   if (!target) return new Response("Download not found", { status: 404 })
   return Response.redirect(

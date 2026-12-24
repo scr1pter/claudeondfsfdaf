@@ -385,8 +385,8 @@
     },
     {
       "source": "/download/checksums",
-      "destination": "/api/download-checksums",
-      "permanent": false
+      "destination": "/download",
+      "permanent": true
     }
   ],
   "headers": [
