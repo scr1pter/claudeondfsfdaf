@@ -51,6 +51,8 @@ const SPOKEN_VALUE =
 const SPOKEN_CODE = /\b((?:otp|pin)\s+(?:is:?\s+)?|code\s+is:?\s+|code\s+(?=\d{6}))\d{4,10}\b/gi
 // "accessToken X": a name of several words, which prose has only before the words of NOT_GIVEN.
 const SPOKEN_NAME = /(?<![\w.-])([\w.-]+)([ \t]+)([^\s"'`,;:=()[\]{}<>]{6,})/g
+const SEVERAL_WORDS = /[a-z][A-Z]|\w[-_.]\w/
+const SPOKEN_WORD = /pass|pwd|token|jwt|secret/i
 const NOT_GIVEN =
   /^(?:accepted|cannot|changed|check|cleared|constraint|created|deleted|error|exists|expired|expires|expiry|failed|generated|header|invalid|loaded|middleware|missing|provided|received|refresh|refreshed|rejected|removed|required|should|source|stored|undefined|updated|validated|validation|verified|violates|violation|without)\b/i
 // "--token X" and "-u name:X", as commands are given them.
@@ -188,37 +190,44 @@ function byCommandRules(text: string) {
 }
 
 function maskText(text: string) {
-  return maskRuns(
-    maskNamed(
-      LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
-        .replace(SECRET_PATH, `$1${MASK}`)
-        .replace(ADDRESS_USER, `$1${MASK}@`)
-        .replace(ADDRESS_PASSWORD, `$1${MASK}@`)
-        .replace(SCHEME, `$1$2${MASK}`)
-        .replace(COOKIE_ROW, `$1${MASK}`)
-        .replace(ELEMENT, (whole, start: string, name: string) => (kindOf(name) ? `${start}${MASK}` : whole))
-        .replace(FORM_PART, (whole, start: string, name: string) => (kindOfField(name) ? `${start}${MASK}` : whole))
-        .replace(FLAG_USER, `$1$2${MASK}`)
-        .replace(FLAG, (whole, dash: string, name: string, space: string) =>
-          kindOf(name) ? `${dash}${name}${space}${MASK}` : whole,
-        ),
-    )
-      .replace(COOKIE_PAIR, `$1${MASK}`)
-      .replace(SPOKEN_NAME, (whole, name: string, space: string, value: string) =>
+  const named = maskNamed(
+    LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
+      .replace(SECRET_PATH, `$1${MASK}`)
+      .replace(ADDRESS_USER, `$1${MASK}@`)
+      .replace(ADDRESS_PASSWORD, `$1${MASK}@`)
+      .replace(SCHEME, `$1$2${MASK}`)
+      .replace(COOKIE_ROW, `$1${MASK}`)
+      .replace(ELEMENT, (whole, start: string, name: string) => (kindOf(name) ? `${start}${MASK}` : whole))
+      .replace(FORM_PART, (whole, start: string, name: string) => (kindOfField(name) ? `${start}${MASK}` : whole))
+      .replace(FLAG_USER, `$1$2${MASK}`)
+      .replace(FLAG, (whole, dash: string, name: string, space: string) =>
+        kindOf(name) ? `${dash}${name}${space}${MASK}` : whole,
+      ),
+  )
+  return maskRuns(maskSpoken(named.includes(";") ? named.replace(COOKIE_PAIR, `$1${MASK}`) : named))
+}
+
+/** What stands after its name with no separator. The rules are dear, so a text without such a name is not read by them. */
+function maskSpoken(text: string) {
+  const read = SEVERAL_WORDS.test(text)
+    ? text.replace(SPOKEN_NAME, (whole, name: string, space: string, value: string) =>
         value.startsWith(MASK) ||
         NOT_GIVEN.test(value) ||
         FILE.test(name) ||
-        !/[a-z][A-Z]|[\w][-_.][\w]/.test(name) ||
+        !SEVERAL_WORDS.test(name) ||
         !endsSecret(name)
           ? whole
           : `${name}${space}${MASK}`,
       )
-      .replace(SPOKEN, `$1$2${MASK}`)
-      .replace(SPOKEN_VALUE, (whole, name: string, space: string, value: string) =>
-        NOT_GIVEN.test(value) ? whole : `${name}${space}${masked(value).masked}`,
-      )
-      .replace(SPOKEN_CODE, `$1${MASK}`),
-  )
+    : text
+  const spoken = SPOKEN_WORD.test(read)
+    ? read
+        .replace(SPOKEN, `$1$2${MASK}`)
+        .replace(SPOKEN_VALUE, (whole, name: string, space: string, value: string) =>
+          NOT_GIVEN.test(value) ? whole : `${name}${space}${masked(value).masked}`,
+        )
+    : read
+  return spoken.replace(SPOKEN_CODE, `$1${MASK}`)
 }
 
 /** An address inside an address is written in escapes (`redirect=https%3A%2F%2F…%3Ftoken%3D…`), and read without them. */
