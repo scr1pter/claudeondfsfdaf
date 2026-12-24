@@ -29,7 +29,7 @@ import {
   spawnLocalServer,
   type SidecarListener,
 } from "./server"
-import { atMost, createQuitQuestion, createShutdownNotice } from "./quit-question"
+import { askOn, atMost, createQuitQuestion, createShutdownNotice } from "./quit-question"
 import { setupAutoUpdater, showUpdaterDialog } from "./updater"
 import {
   getLastFocusedWindow,
@@ -370,6 +370,7 @@ const main = Effect.gen(function* () {
       // Without a tray there is no other way back.
       if (!trayReady && getMainWindows().length === 0) restoreMainWindows()
     },
+    dropped: clearQuitRequest,
   })
   setLeavingHandler(quitQuestion.leave)
   app.on("before-quit", (event) => {
@@ -501,7 +502,7 @@ const main = Effect.gen(function* () {
     "shutdown",
     createShutdownNotice({
       leaving: (now) => {
-        if (now || !quitting) setAppQuitting(now)
+        if (now || (!quitting && !sidecarsStopping)) setAppQuitting(now)
       },
     }),
   )
@@ -938,8 +939,8 @@ function showMainWindow() {
  * Quitting ends the engine and with it every agent at work, so the person decides. The question belongs to a window:
  * without one it stops the whole main process on a Mac, where a log-out then waits for it, and may open out of sight.
  */
-async function askToQuit(work: string, signal: AbortSignal) {
-  const options: MessageBoxOptions = {
+async function askToQuit(work: string, leaving: AbortSignal) {
+  const options = (signal: AbortSignal): MessageBoxOptions => ({
     type: "question",
     title: "Vector",
     message: "Quit while agents are working?",
@@ -948,9 +949,14 @@ async function askToQuit(work: string, signal: AbortSignal) {
     defaultId: 0,
     cancelId: 0,
     signal,
-  }
+  })
   const win = showMainWindow()
-  const answer = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+  const answer = await (win
+    ? askOn(win, leaving, (signal) => dialog.showMessageBox(win, options(signal)), {
+        response: 0,
+        checkboxChecked: false,
+      })
+    : dialog.showMessageBox(options(leaving)))
   return answer.response === 1
 }
 

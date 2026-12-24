@@ -3843,7 +3843,9 @@ const layer = Layer.effect(
             })
           }
 
-          if (step === 1) {
+          // A resumed message keeps its numbers until its next step ends: the step that was cut off left no closing
+          // snapshot, so counting now would drop its files.
+          if (step === 1 && !resumed) {
             const background = yield* InstanceState.get(backgroundTasks)
             yield* summary
               .summarize({ sessionID, messageID: lastUser.id })
