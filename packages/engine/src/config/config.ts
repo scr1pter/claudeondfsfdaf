@@ -562,8 +562,11 @@ export type TrustStatus = WorkspaceTrust.Status & {
    * read of this status over HTTP schedule for when no work runs there. Absent means not.
    */
   revoked?: boolean
-  /** The workspace has an approval, of other files than these: its settings changed since. A withdrawn one is gone. */
-  changed: boolean
+  /**
+   * The workspace has an approval, of other files than these: its settings changed since. A withdrawn one is gone.
+   * Absent means not.
+   */
+  changed?: boolean
 }
 
 /** What a refused approval of a Vector everywhere job's checkout says. */
