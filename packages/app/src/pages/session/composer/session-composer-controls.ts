@@ -40,6 +40,12 @@ export function createPromptInputController(input: {
   const view = layout.view(input.sessionKey)
   const client = useQueryClient()
   const agentsQuery = createQuery(() => input.queryOptions.agents(pathKey(sdk().directory)))
+  // Opening the picker after a failed load reads the list again. Only a project's first load hides the model chip:
+  // hiding it then would close the picker that says what went wrong.
+  const modelsSettled = createMemo<string | undefined>((previous) => {
+    const directory = sdk().directory
+    return sync().data.provider_ready || previous === directory ? directory : undefined
+  })
   // The agents query is the engine's current list, and the directory store's copy only stands in until it loads.
   // Merging the two kept an agent the engine had since removed, such as a specialist turned off in Settings, in the
   // @ list.
@@ -74,14 +80,14 @@ export function createPromptInputController(input: {
     model: {
       selection: local.model,
       paid: providers.paid().length > 0,
-      loading: agentsQuery.isLoading || !sync().data.provider_ready,
+      loading: agentsQuery.isLoading || modelsSettled() !== sdk().directory,
     },
     session: {
       id: input.sessionID(),
       tabs: layout.tabs(input.sessionKey),
       reviewPanel: view.reviewPanel,
     },
-    reload: () => Promise.all([agentsQuery.refetch(), serverSync().refreshProviders()]).then(() => undefined),
+    reload: () => Promise.all([agentsQuery.refetch(), serverSync().refreshProviders(sdk().directory)]).then(() => undefined),
     newLayoutDesigns: settings.general.newLayoutDesigns(),
   }))
 }

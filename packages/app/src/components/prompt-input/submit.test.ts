@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Prompt } from "@/context/prompt"
@@ -45,7 +46,7 @@ const statusSets: Array<{ sessionID: string; type: string }> = []
 // Every stop request the root client received, in order.
 const stops: Array<{ route: string; input: Record<string, unknown> }> = []
 let promptError: Error | undefined
-let commands: Array<{ name: string }> = []
+let commands: Array<{ name: string; model?: string }> = []
 // Every custom command the composer sent, in order.
 const sentCommands: Array<Record<string, unknown>> = []
 
@@ -627,6 +628,78 @@ describe("prompt submit worktree selection", () => {
     expect(sentPrompts).toEqual([
       { directory: "/repo/main", input: expect.objectContaining({ executionMode: "fast" }) },
     ])
+  })
+
+  test("sends nothing to a model with no context size, unless the quick lane or a shell runs it", async () => {
+    params = { id: "session-1" }
+    const asked: { mode: string; model: string }[] = []
+    const submit = (mode: "normal" | "shell", executionMode: "normal" | "quick" = "normal") =>
+      createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => mode,
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        onSubmit: () => undefined,
+        executionMode: () => executionMode,
+        // Only the model that is selected lacks a size.
+        unsized: (model) => {
+          asked.push({ mode, model: `${model.providerID}/${model.modelID}` })
+          return true
+        },
+      }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+
+    await submit("normal")
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sentPrompts).toEqual([])
+    expect(promptResetCount).toBe(0)
+    await submit("shell")
+    expect(asked.map((item) => item.mode)).toEqual(["normal"])
+    expect(asked[0]!.model).toMatch(/^[^/]+\/.+/)
+    expect(sentShell).toHaveLength(1)
+    await submit("normal", "quick")
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toHaveLength(1)
+    expect(sentPrompts).toHaveLength(1)
+  })
+
+  test("a command with its own model is checked on that model, not the selected one", async () => {
+    params = { id: "session-1" }
+    commands = [{ name: "deploy", model: "other/sized-model" }]
+    promptValue = [{ type: "text", content: "/deploy now", start: 0, end: 11 }]
+    const asked: { providerID: string; modelID: string }[] = []
+    await createPromptSubmit({
+      prompt,
+      info: () => ({ id: "session-1" }),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      onSubmit: () => undefined,
+      unsized: (model) => {
+        asked.push(model)
+        return true
+      },
+    }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+
+    expect(asked).toEqual([{ providerID: "other", modelID: "sized-model" }])
   })
 
   test("routes explicit quick mode through the lightweight agent", async () => {
@@ -1629,15 +1702,15 @@ describe("workspace validation", () => {
 })
 
 describe("missing model", () => {
-  const submitWith = (connectProvider: () => void, id?: string) =>
+  const submitWith = (connectProvider: () => void, id?: string | (() => string), work?: { comments: () => number }) =>
     createPromptSubmit({
       prompt,
-      info: () => (id ? { id } : undefined),
+      info: () => (id ? { id: typeof id === "string" ? id : id() } : undefined),
       imageAttachments: () => [],
-      commentCount: () => 0,
+      commentCount: () => work?.comments() ?? 0,
       autoAccept: () => false,
       mode: () => "normal",
-      working: () => false,
+      working: () => !!work,
       editor: () => undefined,
       queueScroll: () => undefined,
       promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
@@ -1730,6 +1803,104 @@ describe("missing model", () => {
     await Promise.all([first, second])
     expect(toasts).toEqual([])
     expect(promptResetCount).toBe(1)
+    params = {}
+  })
+
+  const waitsForModels = (id: string) => {
+    currentModel = undefined
+    availableModels = []
+    providerReady = false
+    providerLoaded = false
+    params = { id }
+    const loaded = Promise.withResolvers<void>()
+    providersSettled = () => loaded.promise
+    const before = sentPrompts.length
+    return {
+      sent: () => sentPrompts.length - before,
+      finish: () => {
+        providerReady = true
+        providerLoaded = true
+        currentModel = { id: "own", provider: { id: "allowed" } }
+        availableModels = [currentModel]
+        loaded.resolve()
+      },
+    }
+  }
+  const enter = () => ({ preventDefault: () => undefined }) as unknown as Event
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+  test("sends a waiting message once after another session waited too", async () => {
+    const wait = waitsForModels("session-a")
+    let open = "session-a"
+    const submit = submitWith(
+      () => undefined,
+      () => open,
+    )
+    const sends = [submit.handleSubmit(enter())]
+    await settle()
+    open = "session-b"
+    params.id = open
+    sends.push(submit.handleSubmit(enter()))
+    await settle()
+    open = "session-a"
+    params.id = open
+    expect(submit.sending()).toBe(true)
+    sends.push(submit.handleSubmit(enter()))
+    await settle()
+    wait.finish()
+    await Promise.all(sends)
+    await settle()
+    expect(wait.sent()).toBe(1)
+    params = {}
+  })
+
+  test("a comment taken back during the wait does not stop the run", async () => {
+    const wait = waitsForModels("session-comment")
+    promptValue = [{ type: "text", content: "", start: 0, end: 0 }]
+    let comments = 1
+    const before = stops.length
+    const sent = submitWith(() => undefined, "session-comment", { comments: () => comments }).handleSubmit(enter())
+    await settle()
+    comments = 0
+    wait.finish()
+    await sent
+    await settle()
+    expect(stops.length - before).toBe(0)
+    expect(wait.sent()).toBe(0)
+    params = {}
+  })
+
+  test("a composer that left the page during the wait sends nothing", async () => {
+    const wait = waitsForModels("session-left")
+    const old = createRoot((dispose) => ({ dispose, submit: submitWith(() => undefined, "session-left") }))
+    const first = old.submit.handleSubmit(enter())
+    await settle()
+    old.dispose()
+    const second = submitWith(() => undefined, "session-left").handleSubmit(enter())
+    await settle()
+    wait.finish()
+    await Promise.all([first, second])
+    await settle()
+    expect(wait.sent()).toBe(1)
+    params = {}
+  })
+
+  test("sends the corrected words when Enter is pressed again during the wait", async () => {
+    const wait = waitsForModels("session-fix")
+    const submit = submitWith(() => undefined, "session-fix")
+    const first = submit.handleSubmit(enter())
+    await settle()
+    const words = promptValue
+    promptValue = [{ type: "text", content: "corrected", start: 0, end: 9 }]
+    expect(submit.sending()).toBe(false)
+    const second = submit.handleSubmit(enter())
+    await settle()
+    wait.finish()
+    await Promise.all([first, second])
+    await settle()
+    expect(wait.sent()).toBe(1)
+    expect(JSON.stringify(sentPrompts.at(-1))).toContain("corrected")
+    promptValue = words
     params = {}
   })
 
@@ -3529,7 +3700,8 @@ describe("the plan", () => {
     })
   const event = { preventDefault: () => undefined } as unknown as Event
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-  const first = () => (sentPrompts.at(-1)?.input as unknown as { parts: { text: string; metadata?: object }[] }).parts[0]
+  const first = () =>
+    (sentPrompts.at(-1)?.input as unknown as { parts: { text: string; metadata?: object }[] }).parts[0]
 
   test("a message sent in Plan mode asks for a plan, only in the Signature shell", async () => {
     params = { id: "session-1" }

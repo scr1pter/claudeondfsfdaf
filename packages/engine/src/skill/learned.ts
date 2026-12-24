@@ -64,6 +64,8 @@ export interface Interface {
   readonly listing: (
     input: Viewer & { readonly query: string; readonly first: boolean },
   ) => Effect.Effect<readonly Skill.Info[]>
+  /** The most a request's first step could list, for measuring what it takes. Nothing is kept. */
+  readonly largest: (input: Omit<Viewer, "session">) => Effect.Effect<readonly Skill.Info[]>
   /** A learned skill this step's listing shows, by name, while it is still in use. */
   readonly load: (input: Viewer & { readonly name: string }) => Effect.Effect<Loaded | undefined>
   /** Records a load once its asks passed: one use per request and skill. */
@@ -130,6 +132,18 @@ const layer = Layer.effect(
         yield* Effect.annotateCurrentSpan({ "skill.listed": chosen.length })
       }
       return (yield* shown(input)).map(info)
+    })
+
+    const largest = Effect.fn("LearnedSkill.largest")(function* (input: Omit<Viewer, "session">) {
+      if (
+        flags.pure ||
+        input.guest ||
+        OUTWARD.has(input.agent.name) ||
+        Permission.disabled(["skill"], input.agent.permission).has("skill")
+      )
+        return []
+      const place = yield* instruction.place()
+      return (yield* skills.listing(place, { personal: !freeModelMayTrain(input.model) })).map(info)
     })
 
     const load = Effect.fn("LearnedSkill.load")(function* (input: Viewer & { readonly name: string }) {
@@ -246,7 +260,7 @@ const layer = Layer.effect(
       }
     })
 
-    return Service.of({ listing, load, loaded, fill, share, preview })
+    return Service.of({ listing, largest, load, loaded, fill, share, preview })
   }),
 )
 

@@ -8,6 +8,7 @@ import {
   DEFINITION,
   LOCKED,
   ROLES,
+  SIZE_HINT,
   SUBTITLE,
   WEB_ACCESS,
   enginePlace,
@@ -268,6 +269,41 @@ export function DialogLocalSetup(props: { reader?: LocalStatusReader; onDone?: (
             </Match>
           </Switch>
         </Show>
+        {/* A size is asked where the roles are chosen, and again where Vector Local is turned on. */}
+        <Show when={!state.done && (step() === 2 || step() === STEPS.length - 1)}>
+          <For each={setup.unsized()}>
+            {(key) => (
+              <label data-slot="local-field" data-model={key}>
+                <span>
+                  Context size of {key.slice(key.indexOf("/") + 1)} (tokens)
+                  <span data-slot="local-sub">{SIZE_HINT}</span>
+                </span>
+                <input
+                  type="text"
+                  inputmode="numeric"
+                  data-slot="local-input"
+                  aria-label={`Context size of ${key.slice(key.indexOf("/") + 1)} (tokens)`}
+                  placeholder="32768"
+                  value={state.sizes[key] ?? ""}
+                  onInput={(event) => setup.setSize(key, event.currentTarget.value)}
+                />
+              </label>
+            )}
+          </For>
+          <Show when={setup.blocked()}>{(problem) => <p data-slot="local-note">{problem()}</p>}</Show>
+          <Show when={state.measureError}>
+            <ButtonV2 variant="outline" data-action="local-measure-retry" onClick={() => void setup.measure()}>
+              Try again
+            </ButtonV2>
+          </Show>
+        </Show>
+        <Show when={!state.done && step() > 0 && setup.toolless()}>
+          {(warning) => (
+            <p data-slot="local-note" data-component="local-no-tools">
+              {warning()}
+            </p>
+          )}
+        </Show>
         <Show when={state.error}>
           <p data-slot="local-error" role="alert">
             {state.error}
@@ -313,7 +349,7 @@ export function DialogLocalSetup(props: { reader?: LocalStatusReader; onDone?: (
               <ButtonV2
                 variant="contrast"
                 data-action="local-setup-enable"
-                disabled={state.finishing || (locked() && status()?.policy.enabled === true)}
+                disabled={state.finishing || !!setup.blocked() || (locked() && status()?.policy.enabled === true)}
                 onClick={() => void setup.finish(true)}
               >
                 Turn on Vector Local
@@ -358,7 +394,9 @@ function NoServer(props: { recommendation?: LocalRecommendation; place: string }
                   computer by its address.
                 </p>
               </Show>
-              <p data-slot="local-sub">{recommendation().label}</p>
+              <Show when={agent()}>
+                <p data-slot="local-sub">{recommendation().label}</p>
+              </Show>
             </>
           )
         }}
