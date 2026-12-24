@@ -56,7 +56,7 @@ export function LearnAbout() {
         </SettingsRow>
         <For each={FACETS}>
           {(facet) => {
-            const on = () => brain.settings()?.facets[facet.value] ?? true
+            const on = () => brain.settings()?.facets?.[facet.value] ?? true
             return (
               <SettingsRow title={facet.label} description={on() ? facet.description : ABOUT.off}>
                 {(row) => (

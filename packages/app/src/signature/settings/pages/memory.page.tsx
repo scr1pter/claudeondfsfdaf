@@ -26,7 +26,8 @@ provideSettingsCount("memory", () => {
       .memory.list({ filter: "review" }, { throwOnError: false })
       .then(
         (result) => {
-          if (current.live) setCount(result.data && result.data.stats.review + result.data.stats.skills.review)
+          if (current.live)
+            setCount(result.data?.stats?.skills && result.data.stats.review + result.data.stats.skills.review)
         },
         // Settings opens without the number when the engine cannot be reached; the page itself says so.
         () => undefined,

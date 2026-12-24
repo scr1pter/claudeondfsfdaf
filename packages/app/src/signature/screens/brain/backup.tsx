@@ -21,7 +21,7 @@ import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/p
 import { useBrain } from "./brain"
 import { days, shortDate, typographic } from "./format"
 import { Action, Confirm, Head, Meter, Unseen } from "./parts"
-import { holdFocus } from "./read"
+import { holdFocus, useHandOver } from "./read"
 
 type Listing = Extract<VaultVersions, { ok: true }>
 
@@ -68,7 +68,9 @@ function Backup(props: { vault: VaultPlatform }) {
     if (mine !== turn.last) return
     turn.reading = false
     if (!next) return brain.fail(t("vxs.brain.backup.failed"))
-    setVersions(next)
+    // A version never changes, so one already listed keeps its row, and the focus in it.
+    const listed = new Map(listing()?.snapshots.map((item) => [item.id, item]))
+    setVersions(next.ok ? { ...next, snapshots: next.snapshots.map((item) => listed.get(item.id) ?? item) } : next)
     setStatus(next.status)
   }
   /** Drops a list still on its way. A change that then fails leaves the place as it was, so `back` reads it again. */
@@ -215,9 +217,6 @@ function Backup(props: { vault: VaultPlatform }) {
                     value={repo()}
                     onInput={(event) => setRepo(event.currentTarget.value)}
                     onChange={saveRepo}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") event.currentTarget.blur()
-                    }}
                   />
                 )}
               </SettingsRow>
@@ -436,6 +435,8 @@ function Version(props: {
   const [key, setKey] = createSignal("")
   const label = () => moment(props.snapshot.createdAt, props.now, t)
   let opener: HTMLButtonElement | undefined
+  let root: HTMLElement | undefined
+  useHandOver(() => root)
   const close = () => {
     setOpen(undefined)
     setKey("")
@@ -443,7 +444,7 @@ function Version(props: {
   }
   const size = () => (props.snapshot.bytes ? bytes(props.snapshot.bytes) : undefined)
   return (
-    <article data-brain="item" aria-label={label()}>
+    <article ref={(element) => (root = element)} data-brain="item" aria-label={label()}>
       <div data-brain="row" data-height="48">
         <div data-part="text">
           <div data-part="title">{label()}</div>

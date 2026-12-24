@@ -240,7 +240,7 @@ export default function MemoryTab() {
       </Show>
       <Show when={scope() === "personal" && filter() !== "review"}>
         <LearnAbout />
-        <MemoryFile path={list.value?.files.memory} />
+        <MemoryFile path={list.value?.files?.memory} />
       </Show>
       <Transfer
         scope={scope()}

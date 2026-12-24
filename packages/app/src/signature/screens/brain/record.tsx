@@ -14,7 +14,7 @@ import {
 import { useBrain } from "./brain"
 import { typographic } from "./format"
 import { Action, escape, Glyph, More, Tag } from "./parts"
-import { createOnce, restoreFocus, useHandOver } from "./read"
+import { createOnce, holdFocus, restoreFocus, useHandOver } from "./read"
 
 export function RecordCard(props: { record: MemoryRecord; anchors: readonly MemoryAnchor[] }) {
   const brain = useBrain()
@@ -57,9 +57,11 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
   }
   const save = async () => {
     if (!draft().trim() || busy()) return
+    const back = holdFocus()
     setBusy(true)
     const saved = await update({ text: draft().trim() }, t("vxs.brain.record.edited"))
     setBusy(false)
+    back()
     if (saved) close()
   }
   return (

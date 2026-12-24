@@ -45,7 +45,7 @@ import {
 import { useBrain } from "./brain"
 import { tabStep, typographic } from "./format"
 import { Action, Diamond, Gate, Glyph, Tag, useReturn } from "./parts"
-import { createOnce, keepFocus, restoreFocus } from "./read"
+import { createOnce, holdFocus, keepFocus, restoreFocus } from "./read"
 import { RecordCard } from "./record"
 
 const VIEWS = [
@@ -365,22 +365,26 @@ function FindMore(props: { documentID: string; counts: string; offered: boolean;
   const ask = async () => {
     const client = brain.client()
     if (!client || busy()) return
+    const back = holdFocus()
     setBusy(true)
     const result = await client.memory.distill
       .estimate({ documentID: props.documentID }, { throwOnError: false })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
     setBusy(false)
+    back()
     if (!result.data) return brain.fail(refusal(result.error).message ?? t("vxs.brain.document.find.failed"))
     setEstimate(result.data)
   }
   const send = async () => {
     const client = brain.client()
     if (!client || busy()) return
+    const back = holdFocus()
     setBusy(true)
     const result = await client.memory.distill
       .run({ documentID: props.documentID }, { throwOnError: false })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
     setBusy(false)
+    back()
     setEstimate(undefined)
     if (!result.data) return brain.fail(refusal(result.error).message ?? t("vxs.brain.document.send.failed"))
     brain.say(distilledLabel(result.data))

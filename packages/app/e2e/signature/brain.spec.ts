@@ -379,6 +379,10 @@ test("documents: by keyboard, Replace asks for a file, and a control that is use
   await expect(brain(page).getByRole("button", { name: "Download (24 MB)" })).toHaveCount(0)
   await expect.poll(() => focused(page)).toBe("BUTTON")
 
+  // Pause becomes Resume in the same place, so the next Enter resumes.
+  await brain(page).getByRole("button", { name: "Pause embedding" }).press("Enter")
+  await expect(brain(page).getByRole("button", { name: "Resume embedding" })).toBeFocused()
+
   await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
   const more = brain(page).getByRole("button", { name: "Show more", exact: true })
   while (await more.count()) {
@@ -407,6 +411,9 @@ test("an engine that answers with nothing it was asked for takes no tab down", a
     await expect(tab).toHaveAttribute("aria-selected", "true")
     await page.waitForTimeout(500)
     await expect(brain(page)).toBeVisible()
+    if (name !== "Memory") continue
+    await brain(page).getByRole("button", { name: "Your memory", exact: true }).click()
+    await expect(brain(page).getByText("Your memory file", { exact: true })).toBeVisible()
   }
   expect(empty.length).toBeGreaterThan(0)
 })
@@ -417,6 +424,36 @@ test("backup: choosing the place keeps the focus", async ({ page }) => {
   await place.press("Enter")
   await page.waitForTimeout(600)
   await expect.poll(() => focused(page)).toBe("BUTTON")
+
+  const repository = brain(page).getByRole("textbox", { name: "Private GitHub repository for backups" })
+  await repository.fill("someone/brain-backup")
+  await repository.press("Enter")
+  await page.waitForTimeout(600)
+  await expect(
+    brain(page)
+      .getByText(/someone\/brain-backup/)
+      .first(),
+  ).toBeVisible()
+  await expect(repository).toBeFocused()
+})
+
+test("a save the engine refuses keeps the text and the focus", async ({ page }) => {
+  await open(page, {})
+  await page.route(/\/memory\//, (route) =>
+    route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 500, json: {} }),
+  )
+  const row = entry(page, "Release notes live in docs/vector/release/")
+  await row.hover()
+  await row.getByRole("button", { name: "More actions for this entry" }).click()
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click()
+  const box = brain(page).locator('[data-brain="editor"]')
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(box.getByRole("textbox")).toBeFocused()
+  await box.getByRole("textbox").fill("Release notes live elsewhere")
+  await box.getByRole("button", { name: "Save" }).press("Enter")
+  await expect(brain(page).getByRole("alert").first()).toBeVisible()
+  await expect(box.getByRole("textbox")).toHaveValue("Release notes live elsewhere")
+  await expect(box.getByRole("button", { name: "Save" })).toBeFocused()
 })
 
 test("documents: a row counts what a model suggested, not what is held in the document", async ({ page }) => {
@@ -561,6 +598,13 @@ test("backup: restoring asks first, over a fake vault", async ({ page }) => {
   await confirm.click()
   await says(page, /Restored/)
   expect(await restored()).toEqual(["v3"])
+  // The versions are read again after it, and the row that was used still has the focus.
+  await page.waitForTimeout(600)
+  await expect(
+    brain(page)
+      .getByRole("button", { name: /^Restore/ })
+      .first(),
+  ).toBeFocused()
 })
 
 test("research: forgetting a source sends once, and the focus stays with the run", async ({ page }) => {

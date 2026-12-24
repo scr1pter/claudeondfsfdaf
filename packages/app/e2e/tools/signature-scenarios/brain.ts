@@ -582,7 +582,7 @@ async function desktop(page: Page, options: Options) {
         versions: async () => ({
           ok: true,
           label: "Brain Vault",
-          snapshots: vault.versions,
+          snapshots: vault.versions.map((version) => ({ ...version })),
           usage: { usedBytes: 50_000_000, quotaBytes: 1_000_000_000 },
           mine: vault.mine,
           status: { ...vault.status },

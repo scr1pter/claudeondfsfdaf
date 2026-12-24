@@ -26,7 +26,7 @@ import {
 import type { VxsKey } from "../../i18n"
 import { useBrain, type ReadState } from "./brain"
 import { codeParts } from "./format"
-import { createOnce } from "./read"
+import { createOnce, holdFocus } from "./read"
 
 export { Glyph } from "./glyph"
 
@@ -288,9 +288,11 @@ export function Editor(props: {
   useReturn(() => root)
   const save = async () => {
     if (!draft().trim() || busy()) return
+    const back = holdFocus()
     setBusy(true)
     const saved = await props.onSave(draft().trim())
     setBusy(false)
+    back()
     if (saved) props.onClose()
   }
   return (
