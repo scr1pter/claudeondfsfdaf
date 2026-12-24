@@ -565,7 +565,8 @@ test.describe("the report", () => {
     await open(page, { phase: "report" })
     await card(page).getByRole("button", { name: "Open the report" }).click()
     const tab = page.locator('[data-vxs-part="panel-strip"]').getByRole("tab", { name: /^Artifacts/ })
-    await expect(tab.getByRole("img", { name: "1 artifact", exact: true })).toHaveText("1")
+    // This engine has no list of the repository's artifacts, so the words claim no more than the session.
+    await expect(tab.getByRole("img", { name: "1 artifact in this session" })).toHaveText("1")
     await page.route(new RegExp(`/memory/research/${RUN_ID}(?:\\?|$)`), (route) =>
       route.request().method() === "GET"
         ? route.fulfill({

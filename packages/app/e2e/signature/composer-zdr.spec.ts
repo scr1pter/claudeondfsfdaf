@@ -208,10 +208,13 @@ test("the card says why, offers three Ready models at most, and the one chosen i
   expect(sent[0]).toContain("Check the evidence dates")
 })
 
+const zdrPage = (page: Page) =>
+  page.locator('[data-vxs-settings="content"]').getByRole("heading", { level: 1, name: "Zero data retention" })
+
 test("the card's Settings opens the zero data retention page", async ({ page }) => {
   await open(page, { signature: true, status: held })
   await page.locator('[data-vxs-composer="zdr"]').getByRole("button", { name: "Settings" }).click()
-  await expect(page.getByRole("dialog").locator('[data-component="settings-zdr"]')).toBeVisible()
+  await expect(zdrPage(page)).toBeVisible()
 })
 
 test("the card works from the keyboard, and choosing a model puts the focus back in the box", async ({ page }) => {
@@ -230,11 +233,11 @@ test("the card works from the keyboard, and choosing a model puts the focus back
   await page.keyboard.press("Tab")
   await expect(settings).toBeFocused()
   await page.keyboard.press("Enter")
-  await expect(page.locator('[data-component="settings-zdr"]')).toBeVisible()
+  await expect(zdrPage(page)).toBeVisible()
   await page.keyboard.press("Escape")
-  await expect(page.locator('[data-component="settings-zdr"]')).toHaveCount(0)
+  await expect(zdrPage(page)).toHaveCount(0)
 
-  // Closing the dialog gives the focus back to nothing, in both looks (not from this card), so it is set again here.
+  // The session is drawn again after Settings, so the focus is set again here.
   await settings.focus()
   await page.keyboard.press("Shift+Tab")
   await expect(use).toBeFocused()
