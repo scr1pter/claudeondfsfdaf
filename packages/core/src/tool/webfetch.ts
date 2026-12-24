@@ -1,6 +1,5 @@
 export * as WebFetchTool from "./webfetch"
 
-import { ToolFailure } from "@vectordevai/llm"
 import { Duration, Effect, Layer, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { Parser } from "htmlparser2"
@@ -203,7 +202,7 @@ const layer = Layer.effectDiscard(
                 output: WebFence.clean(output),
                 ...(reached.private ? { private: true } : {}),
               }
-            }).pipe(Effect.mapError(() => new ToolFailure({ message: `Unable to fetch ${input.url}` }))),
+            }).pipe(Effect.mapError(Tool.failure(`Unable to fetch ${input.url}`))),
         }),
       })
       .pipe(Effect.orDie)

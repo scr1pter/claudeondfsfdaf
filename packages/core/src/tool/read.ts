@@ -1,6 +1,5 @@
 export * as ReadTool from "./read"
 
-import { ToolFailure } from "@vectordevai/llm"
 import { Effect, Layer, Schema } from "effect"
 import { makeLocationNode } from "../effect/app-node"
 import { FileSystem } from "../filesystem"
@@ -111,7 +110,7 @@ const layer = Layer.effectDiscard(
                   error instanceof Image.SizeError
                     ? error.message
                     : `Unable to read ${input.path}`
-                return new ToolFailure({ message })
+                return Tool.failure(message)(error)
               }),
             )
           },

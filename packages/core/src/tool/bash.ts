@@ -259,7 +259,7 @@ const layer = Layer.effectDiscard(
               Effect.mapError((error) =>
                 error instanceof ToolFailure
                   ? error
-                  : new ToolFailure({ message: `Unable to execute command: ${input.command}` }),
+                  : Tool.failure(`Unable to execute command: ${input.command}`)(error),
               ),
             ),
         }),

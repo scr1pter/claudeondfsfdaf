@@ -1,6 +1,5 @@
 export * as TodoWriteTool from "./todowrite"
 
-import { ToolFailure } from "@vectordevai/llm"
 import { Effect, Layer, Schema } from "effect"
 import { makeLocationNode } from "../effect/app-node"
 import { PermissionV2 } from "../permission"
@@ -53,11 +52,10 @@ const layer = Layer.effectDiscard(
               yield* todos.updateFromModel({ sessionID: context.sessionID, todos: input.todos, reset: input.reset })
               return { todos: input.todos }
             }).pipe(
-              Effect.mapError(
-                (error) =>
-                  new ToolFailure({
-                    message: error instanceof TodoTransition.Rejected ? error.message : "Unable to update todos",
-                  }),
+              Effect.mapError((error) =>
+                Tool.failure(error instanceof TodoTransition.Rejected ? error.message : "Unable to update todos")(
+                  error,
+                ),
               ),
             ),
         }),

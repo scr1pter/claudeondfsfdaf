@@ -40,6 +40,7 @@ import { SessionSchema } from "../schema"
 import { SessionStore } from "../store"
 import { SessionMessageTable } from "../sql"
 import { internalSessionPermissions } from "../permission"
+import { PermissionV2 } from "../../permission"
 import { type RunError, Service } from "./index"
 import { SessionRunnerModel } from "./model"
 import { codiumError } from "./model-plan-route"
@@ -307,6 +308,7 @@ const layer = Layer.effect(
             ...(yield* agents.held(agent.id)),
             agent.info?.permissions ?? [],
             internalSessionPermissions(session.internal),
+            PermissionV2.unattendedPermissions(),
             AgentV2.reserved(agent),
             ResearchPlan.withheld(),
           )

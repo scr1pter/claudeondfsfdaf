@@ -186,7 +186,11 @@ const layer = Layer.effectDiscard(
                   { discard: true },
                 )
                 return { applied, files: patchFiles }
-              }).pipe(Effect.mapError((error) => (error instanceof ToolFailure ? error : fail("patch"))))
+              }).pipe(
+                Effect.mapError((error) =>
+                  error instanceof ToolFailure ? error : Tool.failure(fail("patch").message)(error),
+                ),
+              )
             },
           }),
           "edit",
