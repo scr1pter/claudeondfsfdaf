@@ -1,5 +1,5 @@
 import net from "node:net"
-import type { Page, Route } from "@playwright/test"
+import type { Page, Request, Route } from "@playwright/test"
 import {
   composer,
   expect,
@@ -185,16 +185,22 @@ async function hold(page: Page) {
   }
 }
 
-/** From now on, in order: each answer to GET /zdr the page gets, and each message it sends the engine. */
+/**
+ * From now on, in order: each answer to a GET /zdr the page asks, and each message it sends the engine. What it asked
+ * before does not count: turning zero data retention on makes the open page ask again, and the engine answers that just
+ * as the test leaves for the next page.
+ */
 function follow(page: Page) {
   const seen: ("zdr answered" | "message sent")[] = []
   const engine = harness().engine
+  const asked = new Set<Request>()
   page.on("request", (request) => {
+    if (request.method() === "GET" && request.url().startsWith(`${engine}/zdr`)) asked.add(request)
     if (request.method() === "POST" && /\/session\/[^/]+\/(prompt_async|message|command)$/.test(pathOf(request.url())))
       seen.push("message sent")
   })
   page.on("response", (response) => {
-    if (response.url().startsWith(`${engine}/zdr`) && response.request().method() === "GET") seen.push("zdr answered")
+    if (asked.has(response.request())) seen.push("zdr answered")
   })
   return seen
 }
