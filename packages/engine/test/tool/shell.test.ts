@@ -3179,16 +3179,35 @@ describe("tool.shell what always-allow saves", () => {
             "Get-ChildItem \u2013Recurse",
             "foreach ($p in 1) { Get-Content a.txt }",
             "Set-Location src; Get-Location",
+            // PowerShell joins these to one word.
+            "Get-Content .'e'nv",
+            "Get-Content .'.'/x",
+            'Get-Content src/"a.txt"',
           ]
           const names = ["Get-ChildItem", "Get-Content", "Get-Location", "Select-String", "Write-Output"]
           const cmdlets = names.map((name) => `${name} *`)
           const stopped: string[] = []
-          for (const line of [...lines, "Get-Content a.txt | Select-String x", "Get-ChildItem -Name src; Get-Location"])
+          for (const line of [
+            ...lines,
+            "Get-Content a.txt | Select-String x",
+            "Get-ChildItem -Name src; Get-Location",
+            "Get-Content 'a b.txt' -Tail 5",
+          ])
             if (stops(yield* asks(line), cmdlets)) stopped.push(line)
           expect(stopped).toEqual(lines)
         }),
       ),
     60_000,
+  )
+
+  it.live("a line of many spaces is read in time", () =>
+    inEach(["bash"], () =>
+      Effect.gen(function* () {
+        const start = performance.now()
+        yield* asks(`cat a${" ".repeat(100_000)}b`)
+        expect(performance.now() - start).toBeLessThan(5_000)
+      }),
+    ),
   )
 
   it.live("under cmd a saved answer counts only for a line of plain words", () =>

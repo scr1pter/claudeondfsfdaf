@@ -273,10 +273,15 @@ function plain(line: string, kind: ShellID.Kind = "bash") {
   if (/[^ -~]|[$`\\]/.test(line)) return false
   if (kind === "cmd" ? /['%;]/.test(line) : kind !== "bash" && /[@%:]/.test(line)) return false
   return line
-    .replace(/'[^']*'|"[^"!]*"/g, ",")
-    .split(/ *(?:\|\||&&|[|;]) */)
+    .replace(kind === "bash" || kind === "cmd" ? /'[^']*'|"[^"!]*"/g : STRINGS, ",")
+    .split(/\|\||&&|[|;]/)
+    .map((part) => part.trim())
     .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(part.split(" ")[0].toLowerCase()))
 }
+
+// PowerShell joins a string to the text around it, and shellWord does not, so there only a string that is a whole word
+// is plain.
+const STRINGS = /(?<=^| )(?:'[^']*'|"[^"!]*")(?= |$)/g
 
 // Whether a line may leave its shell in another folder, or with other variables, names or options, for the lines typed
 // after it: by a statement that does so, one of the shell's own words, or a command whose name is not a plain word. In
