@@ -2,7 +2,7 @@ import { readdir, rm } from "node:fs/promises"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { signature } from "../../utils/app"
+import { readPermission } from "../../utils/app"
 import { expect, harness, messagesOf, newSession, openProject, sendPrompt, textOf, type Hit } from "../helpers"
 
 // Steps the permission specs share: the question above the message box, the engine's own list of waiting questions and
@@ -15,12 +15,6 @@ export type Ask = {
   patterns: string[]
   always: string[]
   metadata: Record<string, unknown>
-}
-
-/** The time a person takes to read a question before they answer it. */
-async function readPermission(page: Page) {
-  await expect(dock(page)).toBeVisible()
-  await page.waitForTimeout(600)
 }
 
 /** The permission question above the message box, in either design. */
@@ -40,7 +34,14 @@ export async function answer(page: Page, label: "Allow once" | "Allow always" | 
 
 /** What the question says it is about: the commands, files or addresses, one line each, as they stand in the page. */
 export function asked(page: Page): Locator {
-  return dock(page).locator('[data-slot="permission-patterns"] code, [data-slot="command"]')
+  return dock(page).locator(
+    '[data-slot="permission-patterns"] code, [data-slot="permission-statement"] pre, [data-slot="command"]',
+  )
+}
+
+/** The app's notices, in either design. */
+export function toasts(page: Page): Locator {
+  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
 }
 
 function route(path: string, directory: string) {
@@ -129,23 +130,6 @@ export async function calls(sessionID: string) {
       status: part.state?.status ?? "",
       error: part.state?.error,
     }))
-}
-
-/** Picks a mode from the message box: today's Mode menu, or the new design's Mode chip. */
-export async function pickMode(page: Page, mode: "Manual" | "Full access") {
-  if (await signature(page)) {
-    await page.locator('[data-chip="mode"]').click()
-    await page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }).click()
-    await expect(page.locator('[data-chip="mode"]')).toHaveText(new RegExp(mode))
-    return
-  }
-  const trigger = page.locator('[data-action="prompt-mode"]')
-  await trigger.click()
-  await page
-    .getByRole("group", { name: "Mode" })
-    .getByRole("button", { name: new RegExp(`^${mode}`) })
-    .click()
-  await expect(trigger).toHaveText(mode)
 }
 
 /**
