@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import type { ParallelWorkspaceRecord } from "./parallel-workspaces"
@@ -666,6 +666,26 @@ esac
     expect(await refusal(record.id)).toBe("opened")
   })
 
+  test("the answer about others' work holds for that file until it changes, and a folder can replace a file", async () => {
+    const record = await onFeature(true)
+    const folder = record.isolatedPath
+    await writeFile(join(folder, "ok.ts"), "export const mine = 1\n")
+    await commit(folder, "Mine")
+    await others({ "ok.ts": "export const theirs = 1\n", thing: "a file\n" })
+    await runGit([...identity, "merge", "-q", "--no-edit", "-X", "ours", "feature"], folder)
+    expect(await refusal(record.id)).toContain("ok.ts")
+    expect(await refusal(record.id)).toBe("opened")
+    await writeFile(join(folder, "x.ts"), "export const x = 5\n")
+    expect(await refusal(record.id)).toBe("opened")
+    await writeFile(join(folder, "ok.ts"), "export const mine = 2\n")
+    expect(await refusal(record.id)).toContain("ok.ts")
+    const next = await agent()
+    await rm(join(next.isolatedPath, "thing"))
+    await mkdir(join(next.isolatedPath, "thing"))
+    await writeFile(join(next.isolatedPath, "thing", "in.txt"), "in a folder\n")
+    expect(await refusal(next.id)).toBe("opened")
+  })
+
   test("others' line in a file the agent published too is not its own to take back unseen", async () => {
     const record = await onFeature(true)
     const folder = record.isolatedPath
@@ -1190,6 +1210,20 @@ describe("nothing is lost or merged unseen", () => {
     expect(await text(join(merged.checkpointPath!, "..", "left-behind", "conf.local"))).toBe("by hand\n")
   })
 
+  // Also with few open files allowed: `ulimit -n 256` failed here when all were read at once.
+  test("every one of many files git ignores is kept", async () => {
+    await repository({ "ok.ts": "export {}\n", ".gitignore": "*.log\nnotes/\n" })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "ok.ts"), "export const a = 1\n")
+    await mkdir(join(record.isolatedPath, "notes", "build"), { recursive: true })
+    await writeFile(join(record.isolatedPath, "notes", "build", "plan.md"), "by hand\n")
+    for (let index = 0; index < 900; index++) await writeFile(join(record.isolatedPath, `${index}.log`), `${index}\n`)
+    const merged = await mergeParallelWorkspace(record.id)
+    const kept = join(merged.checkpointPath!, "..", "left-behind")
+    expect((await readdir(kept)).filter((file) => file.endsWith(".log"))).toHaveLength(900)
+    expect(await text(join(kept, "notes", "build", "plan.md"))).toBe("by hand\n")
+  })
+
   test("text in another encoding arrives byte for byte, and trailing spaces stay", async () => {
     await repository({ "ok.txt": "one\n" })
     await runGit(["config", "apply.whitespace", "fix"], sourcePath)
@@ -1411,6 +1445,35 @@ describe("work nobody has looked at yet", () => {
     expect(await text(join(record.isolatedPath, "notes", "plan.md"))).toBe("by hand\n")
     expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
     expect(await exists(record.isolatedPath)).toBe(false)
+  })
+
+  test("an ignored file with other contents, also one past the first eight, is a new question", async () => {
+    await repository({ ".gitignore": "*.log\n", "a.txt": "a\n" })
+    const record = await agent()
+    const log = (name: string) => join(record.isolatedPath, `${name}.log`)
+    for (const name of "abcdefghi") await writeFile(log(name), "seen\n")
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("9 files that git ignores")
+    await rm(log("i"))
+    await writeFile(log("j"), "not seen\n")
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("9 files that git ignores")
+    await writeFile(log("a"), "by hand\n")
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("9 files that git ignores")
+    expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
+  })
+
+  test("a build folder inside an ignored folder, and a file git is told not to look at, are named too", async () => {
+    await repository({ ".gitignore": "notes/\nbuild/\n", "a.txt": "a\n", "kept.txt": "same\n", "gone.txt": "g\n" })
+    const record = await agent()
+    const folder = record.isolatedPath
+    await mkdir(join(folder, "notes", "build"), { recursive: true })
+    await mkdir(join(folder, "notes", "node_modules"))
+    await writeFile(join(folder, "notes", "build", "plan.md"), "by hand\n")
+    await writeFile(join(folder, "notes", "node_modules", "made.js"), "1\n")
+    await runGit(["update-index", "--skip-worktree", "a.txt", "kept.txt", "gone.txt"], folder)
+    await writeFile(join(folder, "a.txt"), "by hand\n")
+    await rm(join(folder, "gone.txt"))
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(/^2 files.*: (?=.*\ba\.txt)(?=.*notes\/build\/plan\.md)/)
+    expect(await text(join(folder, "a.txt"))).toBe("by hand\n")
   })
 
   test("commits on the agent's branch keep it in the list when its folder is gone", async () => {

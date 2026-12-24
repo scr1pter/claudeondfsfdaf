@@ -381,14 +381,16 @@ async function publishAgentWork(input: Opening & { cwd: string; into: AgentWork 
   if (shared !== input.into.commit && (await has(input.into.commit, shared))) {
     const undone = await undoneWork(input.cwd, { start: input.into.commit, shared, tree, published: mine, included })
     if (!undone) return stop(unread)
-    const question = `${shared} ${tree}`
-    if (undone.length && askedAboutOthers.get(input.into.from) !== question) {
-      askedAboutOthers.set(input.into.from, question)
+    const answered = askedAboutOthers.get(input.into.from)
+    askedAboutOthers.set(input.into.from, new Set(undone.map((item) => item.key)))
+    if (undone.some((item) => !answered?.has(item.key))) {
       return stop(
-        `This work changes or leaves out newer work that others put into ${base} on GitHub, and the review does not show that: ${undone.slice(0, 8).join(", ")}${undone.length > 8 ? `, and ${undone.length - 8} more` : ""}. Nothing was pushed. Have the agent look at those files again, or open the pull request once more to publish the work as it is.`,
+        `This work changes or leaves out newer work that others put into ${base} on GitHub, and the review does not show that: ${undone
+          .slice(0, 8)
+          .map((item) => item.file)
+          .join(", ")}${undone.length > 8 ? `, and ${undone.length - 8} more` : ""}. Nothing was pushed. Have the agent look at those files again, or open the pull request once more to publish the work as it is.`,
       )
     }
-    askedAboutOthers.delete(input.into.from)
   }
   const outdated = existing ? (await git(["merge-base", "--is-ancestor", shared, existing])).failed : false
   const parents = existing ? [existing, ...(outdated ? [shared] : [])] : [shared]
@@ -421,7 +423,8 @@ async function publishAgentWork(input: Opening & { cwd: string; into: AgentWork 
   })
 }
 
-const askedAboutOthers = new Map<string, string>()
+// By branch, the files a person was asked about, each as it was then.
+const askedAboutOthers = new Map<string, Set<string>>()
 
 // The files in which `tree` lacks lines that others added between `start` and `shared`, or still has lines they took
 // out. What the agent published itself, and the target took over, is the agent's to change.
@@ -461,7 +464,7 @@ async function undoneWork(
     const text = content && !content.failed && !/[\0\ufffd]/.test(content.stdout) ? content.stdout : undefined
     return new Set([`mode ${version.mode}`, ...(text?.split("\n").filter((line) => line.trim()) ?? [version.blob])])
   }
-  const undone: string[] = []
+  const undone: { file: string; key: string }[] = []
   for (const [file, { now, then }] of tree) {
     const began = start.get(file)
     if (!began) continue
@@ -474,7 +477,7 @@ async function undoneWork(
       added.some((line) => !own || !sent!.has(line) || taken!.has(line)) ||
       removed.some((line) => !own || sent!.has(line) || !taken!.has(line))
     )
-      undone.push(file)
+      undone.push({ file, key: [file, now.mode, now.blob, then.mode, then.blob].join(" ") })
   }
   return undone
 }
