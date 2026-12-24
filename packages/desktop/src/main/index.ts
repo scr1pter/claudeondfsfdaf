@@ -87,6 +87,7 @@ import {
   watchWithoutWindows,
   workInProgress,
 } from "./background-mode"
+import { settlingWork } from "./parallel-workspaces"
 import {
   onScheduledAgentRunFinished,
   onScheduledAgentsChanged,
@@ -367,6 +368,7 @@ const main = Effect.gen(function* () {
       agents: engines.reduce((sum, engine) => sum + engine.working, desktopRunCount()),
       agentsWaiting: engines.reduce((sum, engine) => sum + engine.waiting, 0),
       agentsWorking: runsInProgress(),
+      settling: settlingWork(),
       everywhereWaiting: waitingForEverywhereJobs(),
       noticeShown: noticeShown(),
     }

@@ -18,6 +18,9 @@ export type BackgroundWorkState = {
   everywhereWaiting?: boolean
   // A run this process holds (countRun), also in the moments when none of its sessions is at work.
   agentsWorking?: boolean
+  // An agent's work being merged, published, discarded or removed (settlingWork). Ended half-way, a merge leaves the
+  // repository with part of it.
+  settling?: string
   // A scheduled task's "finished" notification is on screen, and its click opens Vector only while Vector runs.
   noticeShown?: boolean
   // Epoch milliseconds of the soonest armed task; absent when nothing is armed.
@@ -71,6 +74,7 @@ export function workInProgress(input: BackgroundWorkState) {
     return `${plural(agents, "agent")} working${waiting > 0 ? `, ${waiting} waiting for an answer` : ""}`
   }
   if (input.inFlightRuns > 0) return `${plural(input.inFlightRuns, "background run")} in progress`
+  if (input.settling) return input.settling
   return input.agentsWorking ? "An agent is working" : undefined
 }
 

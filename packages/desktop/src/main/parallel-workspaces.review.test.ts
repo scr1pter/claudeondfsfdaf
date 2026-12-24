@@ -64,6 +64,7 @@ const {
   refreshParallelWorkspace,
   removeParallelWorkspaceRecord,
   runGit,
+  settlingWork,
   stopParallelWorkspace,
   useWorkspaceEngine,
 } = await import("./parallel-workspaces")
@@ -1576,6 +1577,42 @@ describe("a merge that stops half-way", () => {
     await discardParallelWorkspace(record.id)
     expect(await text(join(sourcePath, "a.txt"))).toBe("before\n")
     expect((await runGit(["status", "--porcelain"], sourcePath)).stdout).toBe("")
+  })
+
+  test.each(["merging again", "Discard"])("its card says so until %s settles it", async (how) => {
+    await repository({ "a.txt": "before\n", "b.txt": "before\n" })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "a.txt"), "agent\n")
+    await writeFile(join(record.isolatedPath, "b.txt"), "agent\n")
+    await refreshParallelWorkspace(record.id)
+    await writeFile(join(sourcePath, "a.txt"), "agent\n")
+    await interrupted(record.id, ["a.txt", "b.txt"], { "a.txt": "before\n", "b.txt": "before\n" })
+    const listed = () => listParallelWorkspaces().find((item) => item.id === record.id)!
+    const revision = listed().revision
+    expect(listed().error).toContain("your repository may hold only part of it")
+    // Said once, and looking at the work again does not take it away.
+    expect([listed().revision, listed().status, listed().mergeState]).toEqual([revision, "needs review", "none"])
+    await refreshParallelWorkspace(record.id)
+    expect(listed().error).toContain("your repository may hold only part of it")
+    if (how === "Discard") await discardParallelWorkspace(record.id)
+    if (how === "merging again") await mergeParallelWorkspace(record.id)
+    expect(listed().error).toBeUndefined()
+    const now = how === "Discard" ? "before\n" : "agent\n"
+    expect([await text(join(sourcePath, "a.txt")), await text(join(sourcePath, "b.txt"))]).toEqual([now, now])
+  })
+
+  test("while one is written its card says nothing of the kind, and quitting asks about it", async () => {
+    await repository({ "a.txt": "before\n" })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "a.txt"), "agent\n")
+    for (let index = 0; index < 400; index++) await writeFile(join(record.isolatedPath, `${index}.txt`), "agent\n")
+    expect(settlingWork()).toBeUndefined()
+    const merging = mergeParallelWorkspace(record.id)
+    while (!getParallelWorkspace(record.id)?.mergeStartedAt) await Bun.sleep(1)
+    expect(settlingWork()).toBe("An agent's work is being merged")
+    expect(listParallelWorkspaces().find((item) => item.id === record.id)?.error).toBeUndefined()
+    expect((await merging).status).toBe("merged")
+    expect(settlingWork()).toBeUndefined()
   })
 
   test("Discard writes nothing through a link the person made since", async () => {

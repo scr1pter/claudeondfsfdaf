@@ -664,6 +664,12 @@ async function settle<T>(id: string, what: string, work: () => Promise<T>): Prom
   })
 }
 
+/** What is being done with an agent's work right now, in the words of the question before quitting. */
+export function settlingWork() {
+  const now = settling.values().next().value
+  return now && `An agent's work is being ${now.what}`
+}
+
 /** Throws while the agent's work is being merged, published, discarded or removed. */
 export function requireUnsettled(id: string) {
   const now = settling.get(folderOf(id))
@@ -1862,6 +1868,20 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
   const records = readRecords()
   let changed = false
   const next = records.map((record) => {
+    if (cutOffMerge(record)) {
+      changed = true
+      const half: ParallelWorkspaceRecord = {
+        ...record,
+        revision: (record.revision ?? 0) + 1,
+        lastAction: "Merge stopped part-way",
+        lastActivityAt: now(),
+        error:
+          "Vector closed during this merge, so your repository may hold only part of it. Merge again or discard it: both first put your files back as they were.",
+        logs: ["Vector detected an unfinished merge after restart.", ...record.logs].slice(0, 120),
+      }
+      syncBackgroundTask(half, "Unfinished merge detected after Vector restarted.")
+      return half
+    }
     const wasRunning =
       RUNNING_STATUSES.includes(record.status) ||
       (record.status === "queued" && Boolean(record.runOwnerID) && record.runOwnerID !== PROCESS_ID)
@@ -1905,6 +1925,18 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
       return true
     })
     .map((record) => withKeptFolder(workspaceBilling(record), next))
+}
+
+// A merge into the person's repository that an earlier Vector began and never finished or undid. One that could not be
+// undone says so itself, and a swarm's own merges go into its staging folder, where Resume settles them.
+function cutOffMerge(record: ParallelWorkspaceRecord) {
+  return (
+    Boolean(record.mergeStartedAt) &&
+    record.mergeState === "none" &&
+    record.swarmRole !== "worker" &&
+    !record.error &&
+    !settling.has(record.isolatedPath)
+  )
 }
 
 // Cloud actions an agent takes from its isolated workspace belong to the
@@ -3515,6 +3547,8 @@ async function recordMergeStarted(
     ...current,
     mergeStartedAt: now(),
     mergeCheckpointPath: checkpointPath,
+    // An earlier attempt's: left here, it would hide that this one was cut off (listParallelWorkspaces).
+    error: undefined,
     lastActivityAt: now(),
   }))
 }
@@ -3573,6 +3607,8 @@ async function undoUnfinishedMerge(id: string, careful = false) {
     ...current,
     mergeStartedAt: undefined,
     mergeCheckpointPath: undefined,
+    // It said that the merge was not finished or not undone.
+    error: manifest ? undefined : current.error,
     lastActivityAt: now(),
     logs: [detail, ...current.logs].slice(0, 120),
   }))
