@@ -487,7 +487,7 @@ describe("picking an element in Preview", () => {
     const view = await preview()
     await view.inspect({ command: "pick" })
     const refused = await view.agent({ command: "openUrl", url: "file:///etc/passwd", settle: false })
-    expect(refused.status).toBe("failed")
+    expect(refused.ok).toBe(false)
     expect(view.of("stopped")).toEqual([])
   })
 

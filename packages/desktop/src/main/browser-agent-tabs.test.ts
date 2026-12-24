@@ -719,10 +719,11 @@ describe("tabs", () => {
     await run({ contextId, command: "closeBrowser" }, event)
   })
 
-  // Every page script answers as a field that took the focus and kept it.
+  // Every page script answers as a field that took the focus and kept it, in a page the browser draws.
   const typable = (page: FakeContents, at: (inputs: number) => unknown = () => {}) => {
     const asked = { count: 0 }
-    page.executeJavaScriptInIsolatedWorld = (async () => {
+    page.executeJavaScriptInIsolatedWorld = (async (_world: number, scripts: { code: string }[]) => {
+      if (scripts[0]!.code.startsWith(`(${drawn.toString()})`)) return true
       asked.count++
       await at(page.inputs.length)
       return asked.count === 1 ? { ok: true } : false
