@@ -1,6 +1,17 @@
 import type { Page } from "@playwright/test"
 import { expect, test } from "../utils/test"
-import { assistantInfo, assistantMessage, child, rootID, setup, task, toast, userMessage } from "../utils/multiagent"
+import {
+  assistantInfo,
+  assistantMessage,
+  child,
+  rootID,
+  rootTitle,
+  session,
+  setup,
+  task,
+  toast,
+  userMessage,
+} from "../utils/multiagent"
 
 // Work the person starts beside the message box (Continue after a spend stop, a helper resumed after a restart) runs in
 // the mode the box shows, as a message does: the engine is told it first, and nothing starts when it did not take it.
@@ -30,6 +41,27 @@ const refuseMode = (page: Page) =>
       body: JSON.stringify({ message: "The engine is restarting" }),
     }),
   )
+
+/** Takes the first message back while the engine is slow to take the mode, and lets it answer after that. */
+async function undoMeanwhile(page: Page, start: () => Promise<void>) {
+  const slow = Promise.withResolvers<void>()
+  await page.route(`**/session/${rootID}/mode*`, async (route) => {
+    await slow.promise
+    await route.fallback()
+  })
+  await page.route(/\/session\/[^/]+\/revert(?:\?|$)/, (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: session(rootID, rootTitle, { revert: { messageID: "msg_0001_user" } }),
+    }),
+  )
+  await start()
+  const undone = page.waitForRequest((request) => new URL(request.url()).pathname === `/session/${rootID}/revert`)
+  await page.getByRole("button", { name: "Revert message", exact: true }).first().press("Enter")
+  await undone
+  slow.resolve()
+  await page.waitForTimeout(500)
+}
 
 async function stoppedBySpend(page: Page) {
   const info = assistantInfo(rootID, "msg_0002_assistant", "msg_0001_user", {
@@ -69,7 +101,13 @@ test("Continue after a spend stop sends nothing when the engine does not take th
   expect(seen).toEqual(["mode manual"])
 })
 
-test("a helper resumed after a restart goes on in the mode the message box shows", async ({ page }) => {
+test("Continue after a spend stop sends nothing once the turn was taken back meanwhile", async ({ page }) => {
+  const { seen, resume } = await stoppedBySpend(page)
+  await undoMeanwhile(page, () => resume.click())
+  expect(seen).toEqual(["mode manual"])
+})
+
+async function helperStopped(page: Page) {
   const helper = task({
     id: "ses_int_lexer",
     title: "Port the lexer",
@@ -79,16 +117,25 @@ test("a helper resumed after a restart goes on in the mode the message box shows
   })
   const app = await setup(page, {
     capabilities,
+    messages: { [rootID]: [userMessage(rootID, "msg_0001_user", "Rewrite the parser")] },
     sessions: [child(helper.id, "Port the lexer (@general subagent)")],
     taskList: () => ({ tasks: [helper], truncated: false }),
     taskRoute: (request) => (request.action === "resume" ? { tasks: [helper] } : undefined),
   })
   const seen = sent(page)
   await app.open()
-  await page
-    .locator('[data-component="session-interrupted-dock"]')
-    .getByRole("button", { name: /^Resume/ })
-    .first()
-    .click()
+  const dock = page.locator('[data-component="session-interrupted-dock"]')
+  return { seen, resume: dock.getByRole("button", { name: /^Resume/ }).first() }
+}
+
+test("a helper resumed after a restart goes on in the mode the message box shows", async ({ page }) => {
+  const { seen, resume } = await helperStopped(page)
+  await resume.click()
   await expect.poll(() => seen).toEqual(["mode manual", "resume"])
+})
+
+test("a helper is not resumed once the turn was taken back meanwhile", async ({ page }) => {
+  const { seen, resume } = await helperStopped(page)
+  await undoMeanwhile(page, () => resume.click())
+  expect(seen).toEqual(["mode manual"])
 })

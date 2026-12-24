@@ -11,6 +11,7 @@ import { usePlatform } from "./platform"
 import { useParams } from "@solidjs/router"
 import { decode64 } from "@/utils/base64"
 import { formatServerError } from "@/utils/server-errors"
+import { stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { trackAutoAnswer } from "./auto-answers"
 import { useSignature } from "@/signature/flag"
@@ -496,12 +497,14 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       },
       /**
        * Before the person sends a message or starts work in a conversation: the engine it goes to has the mode the box
-       * shows. False when it did not take it, and then nothing may be sent. The person was told why.
+       * shows. False when it did not take it, and the person was told why, or when they stopped the conversation
+       * meanwhile: then nothing may be sent.
        */
-      settle(sessionID: string, directory: string, client?: VectorClient) {
-        if (wantsAutoAccept(sessionID, directory)) return tell(sessionID, directory, "full", client)
-        if (allowsAll()) return Promise.resolve(true)
-        return tell(sessionID, directory, "manual", client)
+      async settle(sessionID: string, directory: string, client?: VectorClient) {
+        const stop = stopSignal(sessionID)
+        const full = wantsAutoAccept(sessionID, directory)
+        const taken = !full && allowsAll() ? true : await tell(sessionID, directory, full ? "full" : "manual", client)
+        return taken && !stop.aborted
       },
       permissionsEnabled,
     }
