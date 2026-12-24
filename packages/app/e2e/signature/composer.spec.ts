@@ -819,8 +819,12 @@ test("flag on: a comment's chip opens its file by keyboard, and Remove stays bes
   await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
   await page.keyboard.press("Enter")
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
-  await chip.getByRole("button", { name: "Remove" }).click()
+  await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
+  await page.keyboard.press("Tab")
+  await expect(chip.getByRole("button", { name: "Remove" })).toBeFocused()
+  await page.keyboard.press("Enter")
   await expect(chip).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
 })
 
 test("flag on: Deep research puts its Depth and Sources chips in the box, each a menu", async ({ page }) => {

@@ -1118,6 +1118,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
+  /** Takes a tile or a chip out of the box, with the button that was pressed: by keyboard, the words have it next. */
+  const removing = (run: () => void) => {
+    const keyboard = document.activeElement?.matches(":focus-visible")
+    run()
+    if (keyboard) restoreFocus()
+  }
+  const removeItem = (item: ReturnType<typeof contextItems>[number]) =>
+    removing(() => {
+      if (item.commentID) comments.remove(item.path, item.commentID)
+      prompt.context.remove(item.key)
+    })
+
   const handleFocus = () => {
     if (!restoreEndOnFocus) return
     restoreEndOnFocus = false
@@ -2160,7 +2172,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     <PromptRemember
       attachments={imageAttachments()}
       onMode={(id, remember) => updateAttachment(id, { remember })}
-      onRemove={removeAttachment}
+      onRemove={(id) => removing(() => removeAttachment(id))}
       paste={pasted() ? { name: pasted()!.name, busy: pasted()!.busy } : undefined}
       onPasteKeep={() => void keepPasted()}
       onPasteDismiss={() => setPasted(undefined)}
@@ -2855,22 +2867,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     return !!item.commentID && item.commentID === active?.id && item.path === active?.file
                   }}
                   onOpen={openComment}
-                  onRemove={(item) => {
-                    if (item.commentID) comments.remove(item.path, item.commentID)
-                    prompt.context.remove(item.key)
-                  }}
+                  onRemove={removeItem}
                 />
                 <SignatureAttachments
                   attachments={imageAttachments().filter((item) => !documentKind(item))}
                   onOpen={(attachment) =>
                     dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
                   }
-                  onRemove={removeAttachment}
+                  onRemove={(id) => removing(() => removeAttachment(id))}
                 />
                 <SignatureDocuments
                   attachments={imageAttachments()}
                   onMode={(id, remember) => updateAttachment(id, { remember })}
-                  onRemove={removeAttachment}
+                  onRemove={(id) => removing(() => removeAttachment(id))}
                   paste={pasted() ? { ...pasted()!, lines: pasted()!.text.split(/\r?\n/).length } : undefined}
                   onPasteKeep={() => void keepPasted()}
                   onPasteDismiss={() => setPasted(undefined)}
@@ -3034,10 +3043,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   return !!item.commentID && item.commentID === active?.id && item.path === active?.file
                 }}
                 openComment={openComment}
-                remove={(item) => {
-                  if (item.commentID) comments.remove(item.path, item.commentID)
-                  prompt.context.remove(item.key)
-                }}
+                remove={removeItem}
                 t={(key) => language.t(key as Parameters<typeof language.t>[0])}
               />
               <PromptImageAttachments
@@ -3045,7 +3051,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 onOpen={(attachment) =>
                   dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
                 }
-                onRemove={removeAttachment}
+                onRemove={(id) => removing(() => removeAttachment(id))}
                 removeLabel={language.t("prompt.attachment.remove")}
               />
               {rememberChips()}
@@ -3460,10 +3466,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 return !!item.commentID && item.commentID === active?.id && item.path === active?.file
               }}
               openComment={openComment}
-              remove={(item) => {
-                if (item.commentID) comments.remove(item.path, item.commentID)
-                prompt.context.remove(item.key)
-              }}
+              remove={removeItem}
               t={(key) => language.t(key as Parameters<typeof language.t>[0])}
             />
             <PromptImageAttachments
@@ -3471,7 +3474,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               onOpen={(attachment) =>
                 dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
               }
-              onRemove={removeAttachment}
+              onRemove={(id) => removing(() => removeAttachment(id))}
               removeLabel={language.t("prompt.attachment.remove")}
             />
             {rememberChips()}
