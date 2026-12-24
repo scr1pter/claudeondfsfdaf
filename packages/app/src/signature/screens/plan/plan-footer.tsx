@@ -106,7 +106,7 @@ export function PlanFooter(props: {
           <Action
             kind="primary"
             action="save"
-            off={props.offline}
+            off={props.offline ?? (view().state === "drafting" ? ctx.t("vxs.plan.footer.saveLater") : undefined)}
             busy={props.actions.pending()}
             onPress={props.onSaveEdit}
           >

@@ -7,6 +7,7 @@ import { browserAgentApi } from "@/features/browser-agent/types"
 import { defineFeed } from "../registry/feeds"
 import { panelCommand } from "../registry/panels"
 import { parsePlacePath } from "../registry/places"
+import { openInBrowser } from "../screens/browser/open-link"
 import { lastSession, rememberSession, wantedSite, wantSite } from "../screens/browser/sign-in"
 
 export default defineFeed({
@@ -39,19 +40,14 @@ export default defineFeed({
       // A session that does not come back leaves nothing waiting to open by surprise later.
       const limit = setTimeout(() => wantSite(undefined), 10_000)
       onCleanup(() => clearTimeout(limit))
-      const api = browserAgentApi()
       const id = session()
-      if (!api || !id || !ctx.has(panelCommand("preview"))) return
+      if (!browserAgentApi() || !id || !ctx.has(panelCommand("preview"))) return
       wantSite(undefined)
-      ctx.openPanel("preview")
-      const failed = () =>
-        showVxsToast({ title: ctx.t("vxs.browser.import.signIn.failed", { site }), variant: "pill", duration: 4000 })
-      void api
-        .runBrowserAgent({ contextId: id, command: "openTab", url: `https://${site}/`, allowExternal: true })
-        .then((report) => {
-          if (report?.ok === false) failed()
-        })
-        .catch(failed)
+      // As a link in the chat: the person signs in there, so the browser takes the page over from Vector first, and it
+      // may stand in a window of its own.
+      openInBrowser(ctx, id, `https://${site}/`, () =>
+        showVxsToast({ title: ctx.t("vxs.browser.import.signIn.failed", { site }), variant: "pill", duration: 4000 }),
+      )
     })
   },
 })

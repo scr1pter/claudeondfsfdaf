@@ -1352,6 +1352,8 @@ export default function Page() {
     reviewScroll: undefined as HTMLDivElement | undefined,
     pendingDiff: undefined as string | undefined,
     activeDiff: undefined as string | undefined,
+    // The chat's Edited files card, waiting for the changes to be read: the file it named, if any.
+    asked: undefined as { file?: string; tried?: boolean } | undefined,
   })
 
   createEffect(
@@ -1362,6 +1364,7 @@ export default function Page() {
           reviewScroll: undefined,
           pendingDiff: undefined,
           activeDiff: undefined,
+          asked: undefined,
         })
       },
       { defer: true },
@@ -1680,22 +1683,35 @@ export default function Page() {
     return true
   }
 
-  /** Review and "Open diff" on a turn's Edited card: the list of changes, or the file whose button was pressed. */
+  const focusReviewDiff = (path: string) => {
+    openReviewPanel()
+    view().review.openPath(path)
+    setTree({ activeDiff: path, pendingDiff: path })
+  }
+
+  // "Review" and "Open diff" on the chat's Edited files card. Changes comes up whichever pane is on show; a file opens
+  // in the reader, with its row open in the list behind it.
   const reviewFromChat = (path?: string) => {
     if (!signature()) return openReviewPanel()
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    if (!isDesktop()) return path ? focusReviewDiff(path) : openReviewPanel()
+    const shown = desktopReviewOpen()
     openReviewPanel()
     tabs().setActive("review")
     if (path) {
-      if (store.changes === "turn" || reviewDiffs().some((diff) => diff.file === path)) return focusReviewDiff(path)
-      // Edited a moment ago: the list is read again before it is asked for the file.
-      const key = sessionKey()
-      return void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
-        if (sessionKey() === key && tabs().active() === "review") focusReviewDiff(path)
-      })
+      reviewV2State.setExpanded(path, true)
+      focusReviewDiff(path)
     }
-    setTree({ activeDiff: undefined, pendingDiff: undefined })
+    if (!path) setTree({ activeDiff: undefined, pendingDiff: undefined })
+    if (!path && !shown) return
+    if (!path || !vcsMode() || reviewDiffs().some((diff) => diff.file === path)) return setTree("asked", { file: path })
+    // Edited a moment ago: the list is read again before it is asked for the file.
+    const key = sessionKey()
+    void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+      if (sessionKey() === key && tabs().active() === "review") setTree("asked", { file: path })
+    })
   }
+
   // The chat card has no side panel: the window it floats in opens the file.
   createEffect(() => {
     const key = sessionKey()
@@ -1707,11 +1723,44 @@ export default function Page() {
     )
   })
 
-  const focusReviewDiff = (path: string) => {
-    openReviewPanel()
-    view().review.openPath(path)
-    setTree({ activeDiff: path, pendingDiff: path })
-  }
+  createEffect(() => {
+    const asked = tree.asked
+    if (!asked) return
+    // The pane was closed or left before its changes were read.
+    if (!desktopReviewOpen() || activeTab() !== "review") return setTree("asked", undefined)
+    // A list read before is out of date until it has been read again.
+    if (!reviewReady() || (vcsMode() && vcsQuery.isFetching)) return
+    const file = asked.file
+    const listed = (diffs: { file?: string }[]) => diffs.some((diff) => diff.file === file)
+    if (file && !listed(reviewDiffs())) {
+      // An earlier turn's file is not in the last turn's changes, but may still be uncommitted.
+      if (!vcsMode() && !asked.tried && changesOptions().includes("git")) {
+        setTree("asked", { file, tried: true })
+        return setStore("changes", "git")
+      }
+      // A file that is committed by now is still in the last turn's changes.
+      if (asked.tried || listed(turnDiffs())) setStore("changes", "turn")
+    }
+    setTree("asked", undefined)
+    // Again: the panel lets go of a file that its list did not hold.
+    if (file && listed(reviewDiffs())) focusReviewDiff(file)
+    requestAnimationFrame(() => {
+      const panel = document.getElementById("review-panel")
+      if (file) panel?.querySelector('[data-slot="session-review-v2-diff-scroll"]')?.scrollTo({ top: 0 })
+      // Not from someone who went on, to the message box for one.
+      const active = document.activeElement
+      if (active && active !== document.body && !active.closest('#review-panel, [data-component="vxs-edited-card"]'))
+        return
+      const target = [
+        '[data-slot="session-review-v2-back"]',
+        '[data-slot="session-review-v2-file-row"][data-opened]',
+        '[data-slot="session-review-v2-file-row"]',
+        '[data-vxs-part="panel-tabs"] [role="tab"][aria-selected="true"]',
+      ].flatMap((selector) => panel?.querySelector<HTMLElement>(selector) ?? [])[0]
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "nearest" })
+    })
+  })
 
   createEffect(() => {
     const pending = tree.pendingDiff
@@ -2145,12 +2194,14 @@ export default function Page() {
     void followups.remove(followupServer(), sessionID, id)
   }
 
-  const halt = (sessionID: string) =>
-    busy(sessionID)
-      ? sdk()
-          .client.session.abort({ sessionID })
-          .catch(() => {})
-      : Promise.resolve()
+  const halt = (sessionID: string) => {
+    if (!busy(sessionID)) return Promise.resolve()
+    // As Stop does: a queued message sent now would make the undo final.
+    void followups.pause(followupServer(), sessionID, "aborted")
+    return sdk()
+      .client.session.abort({ sessionID })
+      .catch(() => {})
+  }
 
   const revertMutation = useMutation(() => ({
     mutationFn: async (input: { sessionID: string; messageID: string }) => {

@@ -78,6 +78,12 @@ describe("follow-up model: limits", () => {
     })
     expect(attachmentBytes([first])).toBe(half)
   })
+
+  test("counts the picture an element picked in Preview carries", () => {
+    const picked = { ...image(100), shot: { mime: "image/png", dataUrl: "x".repeat(ATTACHMENT_LIMIT) } }
+    expect(attachmentBytes([item("a", { prompt: [picked] })])).toBe(ATTACHMENT_LIMIT + 100)
+    expect(enqueue(undefined, item("a", { prompt: [picked] }), 0)).toEqual({ refused: "attachments" })
+  })
 })
 
 describe("follow-up model: the gate", () => {

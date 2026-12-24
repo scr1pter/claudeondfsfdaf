@@ -5,7 +5,7 @@ import type { Message, Part, ToolPart, ToolState } from "@vectordevai/sdk/v2"
 import type { BrowserAgentTab } from "@/features/browser-agent/types"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
 import { devServers, elsewhereOf, packageManager, portOf, startedOn } from "./dev-servers"
-import { browserSteps, currentTurn, shortAddress, stepTime, typingNow, type BrowserTurn } from "./steps"
+import { browserSteps, currentTurn, rowCall, shortAddress, stepTime, typingNow, type BrowserTurn } from "./steps"
 
 const START = 1_000_000
 
@@ -154,6 +154,29 @@ describe("steps", () => {
       ),
     )
     expect(steps.map((step) => step.target)).toEqual(["", "“Max”", "“Search docs”"])
+  })
+
+  test("a row in the chat finds its call from the newest back, and reads the session no further than it has to", () => {
+    const parts = (index: number): Part[] => [
+      ...(index === 0 ? [LOOKED] : []),
+      done(`c${index}`, { action: "click", selector: "#pay" }),
+      done(`r${index}`, { action: "click", ref: "ref_4" }),
+    ]
+    const session = new Map<string, Part[]>(
+      Array.from({ length: 50 }, (_, index) => [`msg_${index}`, parts(index)] as const),
+    )
+    const messages = [...session.keys()].map((id) => ({ id }))
+    const read: string[] = []
+    const partsOf = (id: string) => {
+      read.push(id)
+      return session.get(id)!
+    }
+    const input = (id: string, index: number) => (session.get(id)!.at(index) as ToolPart).state.input
+    expect(rowCall(messages, partsOf, input("msg_49", -2))?.target).toBe("“#pay”")
+    expect(new Set(read)).toEqual(new Set(["msg_49"]))
+    // The name of an element stands in an earlier look at the page.
+    expect(rowCall(messages, partsOf, input("msg_49", -1))?.target).toBe("“Max”")
+    expect(rowCall(messages, partsOf, { action: "click" })).toBeUndefined()
   })
 
   test("a call that was refused, failed or waits for an answer is no step", () => {

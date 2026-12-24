@@ -176,11 +176,17 @@ export const answer = (page: Page, name: string, plan: Answer) =>
     [name, plan] as const,
   )
 
+/** Lets the held answers go. A button is off before its call has reached the fake, so this waits for the call. */
 export const release = (page: Page) =>
-  page.evaluate(() => {
-    const held = window as unknown as { __held?: (() => void)[] }
-    held.__held?.splice(0).forEach((resolve) => resolve())
-  })
+  expect
+    .poll(() =>
+      page.evaluate(() => {
+        const held = (window as unknown as { __held?: (() => void)[] }).__held?.splice(0) ?? []
+        held.forEach((resolve) => resolve())
+        return held.length
+      }),
+    )
+    .toBeGreaterThan(0)
 
 /** Which button or link the keyboard is on, or the part of the screen it is in. */
 export const focused = (page: Page) =>

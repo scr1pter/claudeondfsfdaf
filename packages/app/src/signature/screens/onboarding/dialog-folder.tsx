@@ -6,7 +6,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { createMemo, createResource, createSignal, Show } from "solid-js"
-import { displayPickerPath, joinPickerPath, pickerParent } from "@/components/directory-picker-domain"
+import { displayPickerPath, joinPickerPath, nativePickerPath, pickerParent } from "@/components/directory-picker-domain"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import type { ServerConnection } from "@/context/server"
@@ -97,7 +97,8 @@ export function DialogOpenFolder(props: { server: ServerConnection.Any; onSelect
   }
   const open = (directory: string | undefined) => {
     if (!directory) return
-    props.onSelect(directory)
+    // As the computer writes it: an open repository is known by its exact path.
+    props.onSelect(nativePickerPath(directory))
     dialog.close()
   }
   const label = () => language.t("vxs.onboarding.folder.list", { folder: text().trim() || "~" })

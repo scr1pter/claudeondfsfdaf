@@ -9,6 +9,8 @@ export function usePlaybooks() {
   const language = useLanguage()
   const [problem, setProblem] = createSignal<string>()
   const [busy, setBusy] = createSignal<string>()
+  // The installed file the next press replaces. It may hold the person's own changes, and no copy is kept of it.
+  const [asked, setAsked] = createSignal<string>()
   const [entries, { refetch }] = createResource(() => sdk().client, async (client) => {
     setProblem(undefined)
     return client.experimental.playbooks.list(undefined, { throwOnError: true }).then((answer) => answer.data)
@@ -17,6 +19,9 @@ export function usePlaybooks() {
   type Entry = NonNullable<ReturnType<typeof entries>>[number]
   const install = async (entry: Entry) => {
     if (busy()) return
+    const answered = asked() === entry.name
+    setAsked(entry.installed && !answered ? entry.name : undefined)
+    if (asked()) return
     setBusy(entry.name)
     setProblem(undefined)
     try {
@@ -26,5 +31,5 @@ export function usePlaybooks() {
     } catch (error) { setProblem(formatServerError(error, language.t)) }
     finally { setBusy(undefined) }
   }
-  return { entries, refetch, problem, busy, install }
+  return { entries, refetch, problem, busy, asked, install }
 }

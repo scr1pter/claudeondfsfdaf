@@ -79,6 +79,7 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
   }
   return {
     sent,
+    works: (type: "busy" | "idle") => push("session.status", { status: { type } }),
     /** A message of the person's with a plan marker, from this window or another. */
     user: (id: string, op: unknown) =>
       message(
@@ -117,6 +118,7 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
   }
 }
 
+const dockApprove = (page: Page) => page.locator('[data-vxs-plan="dock"] [data-plan-action="approve"]')
 const pane = (page: Page) => page.locator('#review-panel:not([inert]) [data-vxs-screen="plan"]')
 const footer = (page: Page) => pane(page).locator('[data-part="footer"]')
 const chips = (page: Page) => page.locator('[data-vxs-plan="chip"]')
@@ -493,4 +495,49 @@ test("a plan whose messages cannot be read says so, and Try again reads them", a
   await expect(pane(page).getByText(PLAN.steps[0]!.title, { exact: true })).toBeVisible()
   await expect(pane(page).getByRole("alert")).toHaveCount(0)
   await expect.poll(() => pane(page).evaluate((root) => root.contains(document.activeElement))).toBe(true)
+})
+
+test("while an edit has changes the dock cannot run the version before it, with the pane closed too", async ({
+  page,
+}) => {
+  const app = await open(page, { comments: {} })
+  await expect(dockApprove(page)).not.toHaveAttribute("aria-disabled", "true")
+  await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+  await title(page, 1).fill("Mine")
+  await expect(dockApprove(page)).toHaveAttribute("aria-disabled", "true")
+  await dockApprove(page).click({ force: true })
+  await expect(title(page, 1)).toHaveValue("Mine")
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitem", { name: /^Hide side panel/ }).click()
+  await expect(pane(page)).toHaveCount(0)
+  await expect(dockApprove(page)).toHaveAttribute("aria-disabled", "true")
+  await page.locator('[data-vxs-plan="dock"]').getByRole("button", { name: "Open plan", exact: true }).click()
+  await expect(title(page, 1)).toHaveValue("Mine")
+  await title(page, 1).fill(PLAN.steps[0]!.title)
+  await expect(dockApprove(page)).not.toHaveAttribute("aria-disabled", "true")
+  await pane(page).getByRole("button", { name: "+ file", exact: true }).first().click()
+  await path(page).fill("src/typed.ts")
+  await expect(dockApprove(page)).toHaveAttribute("aria-disabled", "true")
+  await footer(page).getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(dockApprove(page)).not.toHaveAttribute("aria-disabled", "true")
+  expect(app.sent).toHaveLength(0)
+})
+
+test("an edit waits while Vector answers in words, and is saved afterwards", async ({ page }) => {
+  const app = await open(page, { comments: {} })
+  await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+  await title(page, 1).fill("Mine")
+  app.works("busy")
+  app.user("msg_2000_user", { op: "request" })
+  await expect(pane(page)).toHaveAttribute("data-state", "drafting")
+  await button(page, "Save plan").click({ force: true })
+  await expect(button(page, "Save plan")).toHaveAttribute("aria-disabled", "true")
+  await expect(footer(page).getByRole("alert")).toHaveCount(0)
+  app.works("idle")
+  await expect(pane(page)).toHaveAttribute("data-state", "ready")
+  await expect(title(page, 1)).toHaveValue("Mine")
+  await button(page, "Save plan").click()
+  const op = await only(app.sent)
+  expect(op.base).toBe("plan_1")
+  expect(op.plan.steps[0]?.title).toBe("Mine")
 })

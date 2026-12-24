@@ -276,17 +276,28 @@ test("signed out: the changes can still be reviewed, and signing in brings the p
   // Only the changes' runs are in reach.
   await expect(runs(page)).toHaveCount(2)
   const signIn = page.getByRole("region", { name: "Pull requests on GitHub" })
-  await signIn.getByRole("button", { name: "Not now" }).click()
+  // The buttons of this box go with it: the keyboard then goes on from the page, not from the top of the window.
+  const pane = page.locator('[data-vxs-part="vs-pane"]')
+  await signIn.getByRole("button", { name: "Not now" }).press("Enter")
   await expect(signIn).toHaveCount(0)
+  await expect(pane).toBeFocused()
   await list(page).getByRole("button", { name: "Connect GitHub" }).click()
   await expect(signIn.getByText("WDJB-MJHT")).toBeVisible()
+  await signIn.getByRole("button", { name: "Not now" }).click()
+  await page.reload()
+  await signIn.getByRole("button", { name: "Connect GitHub" }).press("Enter", { timeout: 30_000 })
+  await expect(signIn.getByText("WDJB-MJHT")).toBeVisible()
+  await expect(pane).toBeFocused()
+  await signIn.getByRole("button", { name: "Open GitHub" }).click()
+  await expect.poll(() => calls(page, "auth.openVerification")).toHaveLength(1)
   await page.evaluate(() => (window as unknown as { __authorizeGithub: () => void }).__authorizeGithub())
   await expect(list(page).getByRole("button", { name: /Warn on review/ })).toBeVisible()
   await expect(signIn).toHaveCount(0)
   await expect(screen(page).getByText("@you", { exact: true }).first()).toBeVisible()
 
-  await page.getByRole("button", { name: "Sign out of GitHub" }).click()
+  await page.getByRole("button", { name: "Sign out of GitHub" }).press("Enter")
   await expect(signIn).toBeVisible()
+  await expect(pane).toBeFocused()
 })
 
 test("Vector Local on: no cloud review starts, and the GitHub row says why and can be allowed", async ({ page }) => {

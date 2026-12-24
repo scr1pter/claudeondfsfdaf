@@ -4,7 +4,7 @@
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
-import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, on, onCleanup } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
@@ -12,11 +12,12 @@ import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { giveFocusBack } from "../settings/pages/give-focus-back"
 import { SignatureSidebar } from "../sidebar/sidebar"
-import { HiddenNavOrder } from "../sidebar/tree/nav"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
+import { MESSAGE_BOX } from "./toast-focus"
+import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
@@ -86,9 +87,7 @@ function useDialogFocus() {
     if (!(event.target instanceof HTMLElement)) return
     // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
     const menu = event.target.closest('[role="menu"]')
-    const place = menu
-      ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`)
-      : event.target
+    const place = menu ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) : event.target
     if (place && !place.closest(PASSING)) focus.last = place
   })
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
@@ -110,12 +109,13 @@ function useDialogFocus() {
   }
   createEffect(
     on(
-      () => !!dialog.active,
+      () => dialog.active,
       (open, before) => {
         clearTimeout(focus.timer)
         if (open || !before) return
         focus.used = false
-        restore(focus.last, 10, 0)
+        // One that only holds (a modal of the redesign's own) gives the focus back itself, as far as it knows where to.
+        restore(focus.last, before === true ? 1 : 10, 0)
       },
     ),
   )
@@ -152,6 +152,7 @@ export function SignatureFrame() {
   useSingleEscape()
   const sidebar = useShellSidebar()
   const language = useLanguage()
+  const dialog = useDialog()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
   createEffect(() =>
@@ -162,17 +163,23 @@ export function SignatureFrame() {
   )
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
+  const toasts = createToastPlace()
+
   return (
     <>
-      <SignatureSidebar />
+      {/* A copy of the app draws one part of its session: no sidebar, which would read every repository, nor its keys. */}
+      {surface() ? null : <SignatureSidebar />}
       {surface() ? null : <HiddenSidebarChrome />}
-      <Show when={!surface() && sidebar.mode() !== "expanded"}>
-        <HiddenNavOrder />
-      </Show>
       <SignatureOverlays />
       <SignatureFeeds />
       {surface() ? null : <SessionTabs />}
-      <VxsToastRegion label={language.t("vxs.frame.toasts")} />
+      <VxsToastRegion
+        ref={toasts.ref}
+        label={language.t("vxs.frame.toasts")}
+        dismissLabel={language.t("common.dismiss")}
+        rest={() => (dialog.active ? undefined : document.querySelector<HTMLElement>(MESSAGE_BOX[0]))}
+        onShown={toasts.shown}
+      />
     </>
   )
 }

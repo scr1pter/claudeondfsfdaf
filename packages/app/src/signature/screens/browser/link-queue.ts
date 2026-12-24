@@ -5,11 +5,12 @@ import { createSignal, untrack } from "solid-js"
 
 export const LINK_WAITS = 4_000
 
-type Link = { contextId: string; url: string }
+/** `elsewhere` runs when the browser beside the chat cannot take the link. */
+type Link = { contextId: string; url: string; elsewhere: () => void }
 const [waiting, setWaiting] = createSignal<Link[]>([])
 
 export function addLink(contextId: string, url: string, elsewhere: () => void) {
-  const link = { contextId, url }
+  const link = { contextId, url, elsewhere }
   setWaiting((now) => [...now, link])
   setTimeout(() => {
     if (!untrack(waiting).includes(link)) return
@@ -22,5 +23,5 @@ export function addLink(contextId: string, url: string, elsewhere: () => void) {
 export function takeLinks(contextId: string) {
   const mine = waiting().filter((link) => link.contextId === contextId)
   if (mine.length > 0) untrack(() => setWaiting((now) => now.filter((link) => !mine.includes(link))))
-  return mine.map((link) => link.url)
+  return mine
 }

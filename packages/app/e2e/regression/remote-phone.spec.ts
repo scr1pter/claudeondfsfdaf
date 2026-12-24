@@ -173,6 +173,9 @@ test("an agent's connected review shows on the phone as a card read from the eng
   await phone.getByRole("button", { name: "Open sessions" }).click()
   await phone.getByRole("button", { name: /^Fix the login/ }).click()
   await expect(phone.getByText("I asked VectorScope to review the login changes.")).toBeVisible()
+  // HTML in an answer is only words here: nothing to press, and nothing that could lie over the page.
+  await expect(phone.getByText("<form><button>Press this</button></form><a href=")).toBeVisible()
+  await expect(phone.locator(".phone-message-text *")).toHaveCount(0)
 
   // The part's saved copy still says running; the card reads the engine's run, which is done.
   const card = phone.locator(".phone-messages .phone-card")
