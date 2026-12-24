@@ -85,6 +85,7 @@ export function SignatureChipRow(props: {
         data-component="vxs-chip-row"
         data-step={fit().step}
         data-tight={fit().tight ? "" : undefined}
+        style={{ "--vxs-chips-least": fit().tight && `${fit().tight}px` }}
         data-terminal={props.terminal ? "" : undefined}
         data-compact={props.compact ? "" : undefined}
       >
@@ -111,7 +112,7 @@ export function SignatureChipRow(props: {
               <EffortChip effort={props.effort} quiet={fit().step >= 3} />
             </Show>
             <Show when={!props.terminal}>
-              <SpeedChip speed={props.speed} quiet={fit().step >= 3} dot={fit().step >= 4} />
+              <SpeedChip speed={props.speed} quiet={fit().step >= 3} dot={fit().step >= 4} cut={!!fit().tight} />
             </Show>
           </div>
           <Show when={ring()}>{(value) => <RingChip ring={value()} compact={fit().step >= 1} />}</Show>

@@ -48,11 +48,12 @@ export type ChipFit = {
   model?: number
   /** The row is still too long after every step: the project's chevron waits for hover, focus or open. */
   project?: "quiet"
-  /** Not even that is enough: the names give way (chips.css). */
-  tight?: true
+  /** Not even that is enough: the names give way (chips.css). The width the how group's chips take at the least. */
+  tight?: number
 }
 
 const CHEVRON = 16
+const CHIP_MIN = 24
 const MODEL_MIN = 72
 export const MODEL_MAX = 200
 export const MODEL_MAX_COMPACT = 96
@@ -78,8 +79,14 @@ export function chipWidths(step: number, text: ChipText, model: number) {
         : Math.min(speed.research ? 184 : 116, 23 + speed.width + (speed.research && step < 3 ? 56 : 0) + chevron),
     ring: text.ring === undefined ? 0 : step >= 1 ? 26 : 31 + text.ring,
   }
-  const chips = 2 + (text.effort === undefined ? 0 : 1) + (speed ? 1 : 0) + (text.ring === undefined ? 0 : 1)
-  return { ...widths, how: widths.model + widths.mode + widths.effort + widths.speed + widths.ring + 2 * (chips - 1) }
+  const others = (text.effort === undefined ? 0 : 1) + (speed ? 1 : 0)
+  const ring = text.ring === undefined ? 0 : 1
+  return {
+    ...widths,
+    how: widths.model + widths.mode + widths.effort + widths.speed + widths.ring + 2 * (1 + others + ring),
+    /** With the names cut as far as they go: the model's glyph and the ring are 26 px, any other chip has at least 24. */
+    least: 26 + (2 + CHIP_MIN) * (1 + others) + (2 + 26) * ring,
+  }
 }
 
 /** The where group: the 24 px host button, the project chip, and the branch chip when it shows. */
@@ -113,12 +120,13 @@ export function chipFit(input: ChipFitInput): ChipFit {
     if (fit.step >= 3) fit.model = Math.min(fit.model, MODEL_MIN)
   }
   const quiet = input.project !== undefined && !fits()
+  const last = chipWidths(fit.step, input.text, fit.model)
   return {
     step: fit.step as ChipStep,
     branch,
     model: fit.step >= 2 && fit.step < 5 && fit.model < name ? fit.model : undefined,
     project: quiet ? "quiet" : undefined,
-    tight: chipWidths(fit.step, input.text, fit.model).how > room + (quiet ? CHEVRON : 0) ? true : undefined,
+    tight: last.how > room + (quiet ? CHEVRON : 0) ? last.least : undefined,
   }
 }
 

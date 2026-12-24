@@ -812,29 +812,67 @@ for (const { left, colour, title } of [
     await expect(page.getByRole("tooltip")).toHaveText(title)
   })
 
-test("flag on: beside a pane in a small window the chips' names give way, and no chip lies over another", async ({
-  page,
-}) => {
-  await open(page, {}, { width: 1100 })
-  const chips = page.locator('[data-component="vxs-chip-row"] [data-component="vxs-chip"]')
-  await expect(chips).toHaveCount(7)
-  await page.locator('[data-vxs-tool="changes"]').click()
-  const row = page.locator('[data-component="vxs-chip-row"]')
-  const boxes = () => chips.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
-  await expect.poll(() => row.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(230)
-  await expect(row).toHaveAttribute("data-tight", "")
-  const all = await boxes()
-  const end = await row.evaluate((el) => el.getBoundingClientRect().right)
-  all.forEach((box, index) => {
-    expect(box.width).toBeGreaterThanOrEqual(24)
-    expect(box.right).toBeLessThanOrEqual((all[index + 1]?.left ?? end) + 0.5)
+for (const { repository, speed } of [
+  { repository: undefined, speed: "Normal" },
+  { repository: "customer-portal-frontend-monorepo", speed: "Normal" },
+  { repository: "customer-portal-frontend-monorepo", speed: "Deep research" },
+])
+  test(`flag on: beside a pane in a small window no chip lies over another (${repository ?? "vector"}, ${speed})`, async ({
+    page,
+  }) => {
+    await open(page, {}, { width: 1100 })
+    if (repository) {
+      const directory = models().mock.directory
+      await page.route(/\/project(?:\/current)?(?:\?|$)/, (route) => {
+        if (route.request().resourceType() !== "fetch") return route.fallback()
+        const project = {
+          id: "proj_vector",
+          worktree: directory,
+          vcs: "git",
+          name: repository,
+          time: {},
+          sandboxes: [],
+        }
+        const one = new URL(route.request().url()).pathname.endsWith("/current")
+        return route.fulfill({
+          headers: { "access-control-allow-origin": "*" },
+          json: one ? project : [project],
+        })
+      })
+      await page.reload()
+      await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    }
+    const row = page.locator('[data-component="vxs-chip-row"]')
+    const chips = row.locator('[data-component="vxs-chip"]')
+    await expect(chips).toHaveCount(7)
+    await expect(row.locator('[data-chip="project"]')).toHaveText(repository ?? "vector")
+    if (speed !== "Normal") {
+      await page.locator('[data-action="prompt-execution-mode"]').click()
+      await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
+    }
+    await page.locator('[data-vxs-tool="changes"]').click()
+    await expect.poll(() => row.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(230)
+    await expect(row).toHaveAttribute("data-tight", "")
+    const apart = async () => {
+      const boxes = await chips.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
+      const end = await row.evaluate((el) => el.getBoundingClientRect().right)
+      boxes.forEach((box, index) => {
+        expect(box.width, `chip ${index}`).toBeGreaterThanOrEqual(24)
+        expect(box.right, `chip ${index}`).toBeLessThanOrEqual((boxes[index + 1]?.left ?? end) + 0.5)
+      })
+    }
+    await apart()
+    // A chevron that shows on hover takes its room from the names.
+    await page.locator('[data-chip="effort"]').hover()
+    await expect(page.locator('[data-chip="effort"] [data-slot="chevron"]')).toBeVisible()
+    await apart()
+    await expect(page.getByRole("button", { name: `Speed: ${speed}` })).toHaveAttribute("title", `Speed: ${speed}`)
+    // The mode is a dot now. It still says what it is, and still opens its menu.
+    const mode = page.getByRole("button", { name: "Mode: Manual" })
+    await expect(mode).toHaveAttribute("title", "Mode: Manual")
+    await mode.click()
+    await expect(page.getByRole("menu", { name: "Mode" })).toBeVisible()
   })
-  // The mode is a dot now. It still says what it is, and still opens its menu.
-  const mode = page.getByRole("button", { name: "Mode: Manual" })
-  await expect(mode).toHaveAttribute("title", "Mode: Manual")
-  await mode.click()
-  await expect(page.getByRole("menu", { name: "Mode" })).toBeVisible()
-})
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
   await open(page, { account: "free" })

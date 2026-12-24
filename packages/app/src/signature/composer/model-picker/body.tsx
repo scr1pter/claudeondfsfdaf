@@ -334,7 +334,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     }
     if (!typing && !arrow) return
     const action =
-      event.key === "ArrowDown" && !active()
+      event.key === "ArrowDown" && !active() && navigation().keys.length > 0
         ? { move: navigation().keys[0] }
         : pickerKeyAction(event, navigation(), active())
     if (!action) return
@@ -705,7 +705,14 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                 </Match>
                 <Match when={as("empty")()}>
                   {(item) => (
-                    <Show when={item().none} fallback={<div data-slot="empty">{language.t("dialog.model.empty")}</div>}>
+                    <Show
+                      when={item().none}
+                      fallback={
+                        <div data-slot="empty" role="status">
+                          {language.t("dialog.model.empty")}
+                        </div>
+                      }
+                    >
                       <div data-slot="empty">
                         <Show when={!loading()} fallback={language.t("vxs.models.loading")}>
                           <Show when={!failed()} fallback={language.t("vxs.models.failed")}>
