@@ -107,91 +107,100 @@ function LegacySources(props: ResearchSourcesProps) {
   }
 
   return (
-    <div data-component="research-sources">
-      <div data-slot="research-sources-head">
-        <div data-slot="research-row">
-          <span data-slot="research-title">Sources</span>
-          <span data-component="research-preview-label">{PREVIEW}</span>
-          <Show when={run()?.status === "running" && run()?.session_id === props.sessionID}>
-            <button type="button" data-slot="research-button" style={{ "margin-left": "auto" }} onClick={wrapUp}>
-              Wrap up
-            </button>
-          </Show>
+    <Show
+      when={!research.first()}
+      fallback={
+        <div role="status" class="p-4 text-13-regular text-text-weak">
+          Reading sources…
         </div>
-        <Show when={run()}>
-          {(current) => (
-            <>
-              <div data-slot="research-source-title">{current().question}</div>
-              <div data-slot="research-muted">
-                {[
-                  current().depth === "deep" ? "Deep" : "Focused",
-                  scopeLabel(current().scope),
-                  RUN_STATUS[current().status] ?? current().status,
-                  `${current().pages} page${current().pages === 1 ? "" : "s"}`,
-                  `${current().searches} search${current().searches === 1 ? "" : "es"}`,
-                ].join(" · ")}
-              </div>
-            </>
-          )}
-        </Show>
-        <Show when={runs().length > 1}>
-          <select
-            data-slot="research-input"
-            aria-label="Research run"
-            value={runID()}
-            onChange={(event) => {
-              setPicked(event.currentTarget.value)
-              setViewing(undefined)
-            }}
-          >
-            <For each={runs()}>
-              {(id, index) => (
-                <option value={id}>
-                  Research {index() + 1}
-                  {id === runID() && run() ? `: ${run()!.question.slice(0, 60)}` : ""}
-                </option>
-              )}
-            </For>
-          </select>
-        </Show>
-      </div>
-
-      <div data-slot="research-sources-body">
-        <Show when={!research.guest()} fallback={<div data-slot="research-notice">{GUEST}</div>}>
-          <ResearchBrowsers runs={runs()} lead={run()?.session_id ?? props.sessionID} />
-          <Show
-            when={viewed()}
-            fallback={
-              <SourceList
-                queries={detail()?.queries ?? []}
-                sources={detail()?.sources ?? []}
-                notes={notes()}
-                pending={research.pending()}
-                empty={
-                  !runID()
-                    ? "Sources appear here once a research plan starts."
-                    : research.loading()
-                      ? "Reading the run…"
-                      : "No sources yet."
-                }
-                onOpen={(source) => setViewing({ source })}
-              />
-            }
-          >
+      }
+    >
+      <div data-component="research-sources">
+        <div data-slot="research-sources-head">
+          <div data-slot="research-row">
+            <span data-slot="research-title">Sources</span>
+            <span data-component="research-preview-label">{PREVIEW}</span>
+            <Show when={run()?.status === "running" && run()?.session_id === props.sessionID}>
+              <button type="button" data-slot="research-button" style={{ "margin-left": "auto" }} onClick={wrapUp}>
+                Wrap up
+              </button>
+            </Show>
+          </div>
+          <Show when={run()}>
             {(current) => (
-              <ResearchSourceViewer
-                runID={runID()!}
-                source={current().source}
-                notes={notes().get(current().source.id) ?? []}
-                focus={current().note}
-                onBack={() => setViewing(undefined)}
-                onOpenInBrowser={props.onOpenInBrowser}
-              />
+              <>
+                <div data-slot="research-source-title">{current().question}</div>
+                <div data-slot="research-muted">
+                  {[
+                    current().depth === "deep" ? "Deep" : "Focused",
+                    scopeLabel(current().scope),
+                    RUN_STATUS[current().status] ?? current().status,
+                    `${current().pages} page${current().pages === 1 ? "" : "s"}`,
+                    `${current().searches} search${current().searches === 1 ? "" : "es"}`,
+                  ].join(" · ")}
+                </div>
+              </>
             )}
           </Show>
-        </Show>
+          <Show when={runs().length > 1}>
+            <select
+              data-slot="research-input"
+              aria-label="Research run"
+              value={runID()}
+              onChange={(event) => {
+                setPicked(event.currentTarget.value)
+                setViewing(undefined)
+              }}
+            >
+              <For each={runs()}>
+                {(id, index) => (
+                  <option value={id}>
+                    Research {index() + 1}
+                    {id === runID() && run() ? `: ${run()!.question.slice(0, 60)}` : ""}
+                  </option>
+                )}
+              </For>
+            </select>
+          </Show>
+        </div>
+
+        <div data-slot="research-sources-body">
+          <Show when={!research.guest()} fallback={<div data-slot="research-notice">{GUEST}</div>}>
+            <ResearchBrowsers runs={runs()} lead={run()?.session_id ?? props.sessionID} />
+            <Show
+              when={viewed()}
+              fallback={
+                <SourceList
+                  queries={detail()?.queries ?? []}
+                  sources={detail()?.sources ?? []}
+                  notes={notes()}
+                  pending={research.pending()}
+                  empty={
+                    !runID()
+                      ? "Sources appear here once a research plan starts."
+                      : research.loading()
+                        ? "Reading the run…"
+                        : "No sources yet."
+                  }
+                  onOpen={(source) => setViewing({ source })}
+                />
+              }
+            >
+              {(current) => (
+                <ResearchSourceViewer
+                  runID={runID()!}
+                  source={current().source}
+                  notes={notes().get(current().source.id) ?? []}
+                  focus={current().note}
+                  onBack={() => setViewing(undefined)}
+                  onOpenInBrowser={props.onOpenInBrowser}
+                />
+              )}
+            </Show>
+          </Show>
+        </div>
       </div>
-    </div>
+    </Show>
   )
 }
 
