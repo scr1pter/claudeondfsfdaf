@@ -16,6 +16,7 @@ import { createMemoryHistory, MemoryRouter, type BaseRouterProps } from "@solidj
 import { createSignal, Show } from "solid-js"
 import { render } from "solid-js/web"
 import { AppBaseProviders, AppInterface } from "../../src/app"
+import type { LaunchWindow } from "../../src/features/launch/launch-host"
 import { scrubDiagnosticEvent } from "../../src/features/privacy/telemetry"
 import { PlatformProvider, type Platform } from "../../src/context/platform"
 import { ServerConnection } from "../../src/context/server"
@@ -168,4 +169,4 @@ render(
   document.getElementById("root")!,
 )
 
-if (on("fail")) window.__vectorLaunch?.fail()
+if (on("fail")) (window as unknown as LaunchWindow).__vectorLaunch?.fail()

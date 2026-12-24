@@ -20,7 +20,7 @@ import { BackgroundTasksPane } from "@/features/background-tasks/background-task
 import { BACKGROUND_TASKS_COMMAND, backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { BackgroundTasksProvider } from "@/features/background-tasks/use-background-tasks"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
-import { homePath } from "../../../composer/where-chips"
+import { homePath } from "../../../composer/home-path"
 import { useFrameContext } from "../../../frame/frame-context"
 import { headerPaddingLeft } from "../../../frame/sidebar-store"
 import { BranchChip } from "../../../header/branch-popover"

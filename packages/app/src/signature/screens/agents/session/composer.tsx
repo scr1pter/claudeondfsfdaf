@@ -26,7 +26,8 @@ import { externalRuntimeModelName, externalRuntimeModelState } from "@/features/
 import type { ExternalRuntime } from "@/features/agents/external-runtimes"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { showToast } from "@/utils/toast"
-import { homePath, HostChip } from "../../../composer/where-chips"
+import { homePath } from "../../../composer/home-path"
+import { HostChip } from "../../../composer/where-chips"
 import { CustomModelDialog } from "./custom-model"
 import type { AgentRecord, InstalledAgentHost } from "./host"
 
