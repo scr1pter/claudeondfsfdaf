@@ -688,9 +688,13 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     // here, and reopening Settings showed whatever it read the first time.
     globalConfig: () => configQuery.data,
     globalConfigFailed: () => configQuery.isError,
-    refreshProviders: () =>
+    /** Reads the model lists again, or one project's alone. */
+    refreshProviders: (directory?: string) =>
       queryClient.invalidateQueries({
-        predicate: (query) => query.queryKey[0] === serverSDK.scope && query.queryKey[2] === "providers",
+        predicate: (query) =>
+          query.queryKey[0] === serverSDK.scope &&
+          query.queryKey[2] === "providers" &&
+          (!directory || query.queryKey[1] === directoryKey(directory)),
       }),
     /** Resolves once the project's store holds its own model list, or that list could not be read. */
     providersSettled: (directory: string) =>

@@ -3,7 +3,7 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { FakeComputerScript } from "../../src/features/computer/fake-platform"
-import { openSettings } from "../utils/app"
+import { openSettings, signature } from "../utils/app"
 import { calls, installFakeComputer, pushInputSetup, type ComputerTestWindow } from "../utils/fake-computer"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -246,8 +246,10 @@ async function openOnboarding(page: Page, script: FakeComputerScript) {
   await use.click({ force: true })
   const dialog = page.locator('[data-component="computer-onboarding"]')
   await expect(dialog).toBeVisible()
-  // Onboarding replaces Settings (D6b.4), so only onboarding's own checks run from here.
-  await expect(settings).toHaveCount(0)
+  // Onboarding replaces Settings (D6b.4), so only onboarding's own checks run from here. The new design's Settings is
+  // a page, not a dialog: it stays under onboarding, out of reach.
+  await expect(page.locator(".settings-v2-workspace")).toHaveCount(0)
+  await expect(settings).toHaveCount((await signature(page)) ? 1 : 0)
   await expect(dialog.getByRole("button", { name: `Turn on ${Hands.NAME}`, exact: true })).toBeEnabled()
   return dialog
 }

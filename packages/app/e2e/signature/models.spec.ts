@@ -48,6 +48,9 @@ const lines = (picker: Locator) =>
   picker
     .locator('[data-slot="list"] :is([data-slot="caption"], [data-slot="head"], [data-slot="row"], [data-slot="more"])')
     .evaluateAll((all) => all.map((row) => (row.querySelector('[data-slot="name"]') ?? row).textContent!.trim()))
+/** Waits until the picker has finished opening: its rows stand somewhere else while it grows. */
+const settled = (picker: Locator) =>
+  picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((item) => item.finished)))
 /** The highlighted row, read the way a screen reader does: through the search's aria-activedescendant. */
 const active = (picker: Locator) =>
   searchOf(picker).evaluate((input) =>
@@ -245,6 +248,37 @@ test("flag on: sections open and close by click, and stay as they were left", as
   await openPicker(page)
   await expect(headOf(picker, "key")).toHaveAttribute("aria-expanded", "true")
   await expect(headOf(picker, "codium")).toHaveAttribute("aria-expanded", "false")
+})
+
+test("flag on: a double click on a section never chooses the model that comes under the pointer", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const chip = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
+  const name = (await chip.textContent()) ?? ""
+  await headOf(picker, "codium").click()
+  await settled(picker)
+  const head = await headOf(picker, "key").boundingBox()
+  if (!head) throw new Error("the section is not on screen")
+  const point = { x: Math.round(head.x + 80), y: Math.round(head.y + head.height / 2) }
+  await page.mouse.click(point.x, point.y)
+  // The popover has grown and a model stands where the header was.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (at) => document.elementFromPoint(at.x, at.y)?.closest('[data-slot="row"]')?.getAttribute("data-option-key"),
+        point,
+      ),
+    )
+    .toMatch(/^anthropic:/)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await expect(picker).toBeVisible()
+  await expect(headOf(picker, "key")).toHaveAttribute("aria-expanded", "true")
+  await expect(chip).toHaveText(name)
+  // A click of its own chooses it.
+  await page.mouse.click(point.x, point.y)
+  await expect(picker).toHaveCount(0)
+  await expect(chip).not.toHaveText(name)
 })
 
 test("flag on: the search finds a model in every section, Enter takes the first, and it can be cleared", async ({
@@ -496,6 +530,7 @@ test("flag on: Enter never takes a model the pointer has left", async ({ page })
   await open(page)
   const picker = await openPicker(page)
   const row = picker.locator('[data-option-key="vector-plan:gpt-6-luna"]')
+  await settled(picker)
   const at = (await row.boundingBox())!
   await page.mouse.move(at.x + 40, at.y + 10)
   await page.mouse.move(at.x + 44, at.y + 12)
@@ -510,6 +545,7 @@ test("flag on: Enter never takes a model the pointer has left", async ({ page })
   await openPicker(page)
   await searchOf(picker).fill("sonnet")
   await expect(picker.locator('[data-slot="row"]')).toHaveCount(2)
+  await settled(picker)
   await picker.locator('[data-slot="row"]').nth(1).hover()
   const second = (await picker.locator('[data-slot="row"]').nth(1).boundingBox())!
   await page.mouse.move(second.x + 44, second.y + 12)

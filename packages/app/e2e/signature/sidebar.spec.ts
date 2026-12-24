@@ -424,6 +424,27 @@ test("Option Up and Down go through Live's rows, then the list", async ({ page }
   await expect.poll(open).toBe("ses_recheck")
 })
 
+for (const mode of ["hidden", "rail"] as const)
+  test(`with the sidebar ${mode}, previous and next session go through the same rows, by key and from Search`, async ({
+    page,
+  }) => {
+    await openTree(page, mode)
+    const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+    for (const id of ["ses_sim", "ses_hands_review", "ses_swarm2"]) {
+      await page.keyboard.press("Alt+ArrowUp")
+      await expect.poll(open).toBe(id)
+    }
+    for (const [name, id] of [
+      ["Next session", "ses_hands_review"],
+      ["Previous session", "ses_swarm2"],
+    ] as const) {
+      await page.keyboard.press("Meta+k")
+      await page.getByRole("combobox").fill(name)
+      await page.getByRole("option", { name }).click()
+      await expect.poll(open).toBe(id)
+    }
+  })
+
 test("Option Down goes on through the rows that Show N more has opened", async ({ page }) => {
   await openTree(page)
   await page.getByRole("button", { name: "Show 7 more" }).click()

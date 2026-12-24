@@ -61,6 +61,8 @@ beforeAll(async () => {
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => contexts.server }))
   mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
   mock.module("@/utils/toast", () => ({ showToast: () => undefined }))
+  // The dock takes a workflow's plan from today's dialog file, which also opens the new design's dialog.
+  mock.module("@/signature/screens/workflows/dialogs/workflow", () => ({ WorkflowDialog: () => null }))
   Dock = (await import("./session-permission-dock")).SessionPermissionDock
   createController = (await import("./session-composer-state")).createSessionComposerController
 })
