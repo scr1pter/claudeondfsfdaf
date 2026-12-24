@@ -112,7 +112,7 @@ export type ScheduledAgentsStore = {
 export type ScheduledAgentRequest = (
   engine: ScheduledAgentEngine,
   path: string,
-  init?: { method?: string; body?: unknown },
+  init?: { method?: string; body?: unknown; signal?: AbortSignal },
 ) => Promise<unknown>
 
 // The targets a record runs against. A record from before multi-repo targeting
@@ -160,6 +160,12 @@ export function slotHere(slot: string, offset: number | undefined) {
     wall.getUTCMinutes(),
     wall.getUTCSeconds(),
   )
+}
+
+// Node reads the computer's time zone once and keeps it, however long Vector stays open, while its windows follow the
+// computer. Taking TZ out of the environment makes Node read the zone again, also when TZ is not in it.
+function rereadZone() {
+  if (!process.env.TZ) delete process.env.TZ
 }
 
 const repeats = (record: Pick<ScheduledAgentRecord, "recurrence">) =>
@@ -217,6 +223,7 @@ const engineRequest: ScheduledAgentRequest = async (engine, path, init = {}) => 
     method: init.method ?? "GET",
     headers: engineHeaders(engine),
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: init.signal,
   })
   if (!response.ok) {
     throw engineFailure(response.status, await response.text().catch(() => ""))
@@ -323,7 +330,7 @@ export function createScheduledAgents(
   // The engine's JSON is untrusted, so this is the one place that pretends
   // otherwise: every call site declares the shape it reads and treats every
   // field in it as optional.
-  const request = <T>(engine: ScheduledAgentEngine, path: string, init?: { method?: string; body?: unknown }) =>
+  const request = <T>(engine: ScheduledAgentEngine, path: string, init?: Parameters<ScheduledAgentRequest>[2]) =>
     transport(engine, path, init) as Promise<T>
   const delay =
     deps.delay ?? ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)))
@@ -519,7 +526,9 @@ export function createScheduledAgents(
     // and a session opened for one would stay behind empty after each run. An
     // engine that does not answer this refuses the prompt itself.
     if (!target.sessionId) {
-      const policy = await request<{ enabled?: unknown } | undefined>(engine, "/zdr").catch(() => undefined)
+      const policy = await request<{ enabled?: unknown } | undefined>(engine, "/zdr", {
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => undefined)
       if (policy?.enabled === true) {
         const { ReviewSessionAdmission } = await import("@vectordevai/core/review/session-admission")
         throw new Error(ReviewSessionAdmission.GLOBAL_REFUSAL)
@@ -740,9 +749,15 @@ export function createScheduledAgents(
   // One pulled forward by hand is due at an instant, not at a time of day; its
   // occurrence is moved when the run ends.
   function followZone() {
+    rereadZone()
     const records = readRecords()
     const moved = records.map((record) => {
-      if (record.status !== "scheduled" || !repeats(record) || record.scheduledFor) return record
+      if (record.status !== "scheduled" || !repeats(record)) return record
+      const slot = new Date(record.scheduledFor ?? record.runAt)
+      // Saved by a version that did not keep the offset: this is the zone it counts from.
+      if (record.slotOffset === undefined && Number.isFinite(slot.getTime()))
+        return { ...record, slotOffset: slot.getTimezoneOffset() }
+      if (record.scheduledFor) return record
       const at = slotHere(record.runAt, record.slotOffset)
       if (!Number.isFinite(at.getTime()) || at.getTime() === Date.parse(record.runAt)) return record
       return { ...record, runAt: at.toISOString(), slotOffset: at.getTimezoneOffset() }
@@ -804,6 +819,7 @@ export function createScheduledAgents(
   }
 
   function setPaused(id: string, paused: boolean) {
+    rereadZone()
     return updateRecord(id, (record) => {
       const next = !paused && record.status !== "running" && repeats(record) && nextRun(record.recurrence!, clock())
       return {
@@ -909,6 +925,7 @@ export function createScheduledAgents(
       // Past times are clamped to now so the record fires on the next scheduler
       // tick instead of being rejected.
       const runAt = new Date(Math.max(parsed, clock().getTime()))
+      rereadZone()
       const record: ScheduledAgentRecord = {
         id: randomUUID(),
         title: input.title?.trim() || prompt.split("\n")[0]?.slice(0, 80),

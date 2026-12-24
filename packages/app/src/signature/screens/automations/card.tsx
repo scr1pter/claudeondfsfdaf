@@ -1,6 +1,6 @@
 // One automation: what it does, when it runs next, what its last run came to in each repository, and Pause and Delete.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { createEffect, createMemo, Index, on, Show, type ParentProps } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, on, Show, type ParentProps } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import {
   automationTargetResults,
@@ -42,7 +42,17 @@ export function AutomationCard(props: {
   const title = () => props.record.title ?? props.ctx.t("vxs.automations.untitled")
   const state = createMemo(() => standing(props.record, props.now))
   const paused = () => state().kind === "paused"
-  const late = () => overdue(props.record, props.now)
+  // The list's clock moves every half minute, and Resume must not start a run whose moment passed since it did.
+  const [pressed, setPressed] = createSignal<Date>()
+  const late = () => overdue(props.record, props.now) || overdue(props.record, pressed() ?? props.now)
+  const press = (event: MouseEvent) => {
+    // A paused card goes to the end of the list and the next one takes its place, under the second click of a double
+    // click.
+    if (event.detail > 1) return
+    const now = new Date()
+    if (!late() && overdue(props.record, now)) return setPressed(now)
+    props.onPause(!paused())
+  }
   const pauseWords = () => (paused() ? (late() ? "runNow" : "resume") : "pause")
   const targets = createMemo(() => automationTargetResults(props.record))
   const meta = () =>
@@ -101,9 +111,7 @@ export function AutomationCard(props: {
                 data-vxs-auto="pause"
                 aria-label={props.ctx.t(`vxs.automations.${pauseWords()}Label`, { title: title() })}
                 title={late() ? props.ctx.t("vxs.automations.runNowTip") : undefined}
-                // A paused card goes to the end of the list and the next one takes its place, under the second click
-                // of a double click.
-                onClick={(event: MouseEvent) => event.detail < 2 && props.onPause(!paused())}
+                onClick={press}
               >
                 <Show when={paused()} fallback={<PauseGlyph />}>
                   <PlayGlyph />
@@ -172,7 +180,7 @@ export function AutomationCard(props: {
       </ul>
 
       <Show when={describeMissedRuns(props.record.missedRuns)}>{(caught) => <Caution>{caught()}</Caution>}</Show>
-      <Show when={state().kind === "waiting" && props.refused}>
+      <Show when={(state().kind === "waiting" || late()) && props.refused}>
         {(refused) => <Caution>{props.ctx.t(`vxs.automations.zdr.next.${refused()}`)}</Caution>}
       </Show>
 

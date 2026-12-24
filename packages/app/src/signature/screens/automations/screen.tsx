@@ -39,6 +39,8 @@ export function AutomationsScreen() {
   const sources = useAutomationSources({ home, open: () => true })
   const supported = Boolean(automationsApi())
   const draft = supported ? takeDraft() : undefined
+  // Create was pressed just before the screen was left: it opens again only when nothing was made.
+  const opens = !!draft && !draft.sent
   const [state, setState] = createStore<{
     form: boolean
     /** The form holds words of the person's own. */
@@ -51,7 +53,8 @@ export function AutomationsScreen() {
     confirm?: string
     /** What the pill says about the automation just created, and the ones there were before: its card is the new one. */
     created?: { words: string; before: string[] }
-  }>({ form: !!draft, written: draft?.written ?? false, draft })
+  }>({ form: opens, written: opens && draft.written, draft })
+  void draft?.sent?.then((made) => made || state.form || setState({ form: true, written: draft.written }))
 
   const list = () => sharedAutomations()
   const records = createMemo(() => sortAutomations(list()?.records() ?? []))
@@ -74,7 +77,7 @@ export function AutomationsScreen() {
   })
   const zdr = useZdrStatus({ server: thisComputer })
   const [slow, setSlow] = createSignal(false)
-  const slowly = setTimeout(() => setSlow(true), 2_000)
+  const slowly = setTimeout(() => setSlow(true), 10_000)
   onCleanup(() => clearTimeout(slowly))
   // Until it is known, zero data retention counts as on. The first moments of asking are not said; and while the
   // engine is asked again, after a change of its settings, the last answer stands.
@@ -107,11 +110,14 @@ export function AutomationsScreen() {
     setState({ form: false, fill: undefined })
     focusNew()
   }
+  let sent: Promise<boolean> | undefined
   const create = async (input: AutomationInput) => {
     const before = records().map((record) => record.id)
-    if (!(await list()?.create(input))) return false
-    // The screen may have been left while the scheduler answered.
-    keepDraft(undefined)
+    sent = list()?.create(input)
+    if (!(await sent)) {
+      sent = undefined
+      return false
+    }
     setState({
       form: false,
       fill: undefined,
@@ -249,7 +255,7 @@ export function AutomationsScreen() {
                   onCancel={closeForm}
                   onCreate={create}
                   // Cancel and Create take the form away themselves; anything else that does leaves it to come back.
-                  onLeave={(draft) => state.form && keepDraft({ ...draft, written: state.written })}
+                  onLeave={(draft) => state.form && keepDraft({ ...draft, written: state.written, sent })}
                 />
               </Show>
 

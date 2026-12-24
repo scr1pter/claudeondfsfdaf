@@ -12,11 +12,23 @@ export type AutomationDraft = {
   /** What stands in the two typed fields, understood or not. */
   time: string
   moment: string
+  /** Run in GitHub Actions was ticked. */
+  github: boolean
+  /** The pull request for it was being opened, and nobody saw how that ended. */
+  unsure: boolean
+  /** Repositories whose picked session went away; the form says so. */
+  gone: string[]
 }
 
-const kept: { draft?: AutomationDraft & { written: boolean } } = {}
+type Kept = AutomationDraft & {
+  written: boolean
+  /** Create was pressed, and the scheduler had not answered: whether it made the automation. */
+  sent?: Promise<boolean>
+}
 
-export const keepDraft = (draft: typeof kept.draft) => void (kept.draft = draft)
+const kept: { draft?: Kept } = {}
+
+export const keepDraft = (draft?: Kept) => void (kept.draft = draft)
 
 /** The draft goes to the form that opens with it; leaving that one keeps it again. */
 export function takeDraft() {

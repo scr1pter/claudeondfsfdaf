@@ -3,6 +3,7 @@
 // they keep a list and note what was asked. Nothing is ever run, and no provider or host is reached.
 // Run: bunx playwright test e2e/signature/automations.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import type { AutomationRecord } from "../../src/features/scheduled/schedule-model"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { installSseTransport } from "../utils/sse-transport"
@@ -374,6 +375,19 @@ test("pause, resume, and delete after asking", async ({ page }) => {
   await expect(root(page)).toBeFocused()
 })
 
+/** A paused one-time automation, due at `at`. */
+const onceAt = (at: string, title: string): AutomationRecord => ({
+  ...nightly,
+  id: title.toLowerCase(),
+  title,
+  recurrence: { kind: "once", at },
+  runAt: at,
+  paused: true,
+  status: "canceled",
+  results: [],
+})
+const LATE = { ...onceAt("2026-11-11T09:00:00.000Z", "Move the data"), id: "late" }
+
 test("a second click right after the first pauses nothing else", async ({ page }) => {
   await open(page)
   await button(page, "Pause Nightly branch review").dblclick()
@@ -386,18 +400,7 @@ test("a second click right after the first pauses nothing else", async ({ page }
 test("a paused run whose moment has passed says that it runs now, and is never resumed by surprise", async ({
   page,
 }) => {
-  const at = "2026-11-11T09:00:00.000Z"
-  const late: AutomationRecord = {
-    ...nightly,
-    id: "late",
-    title: "Move the data",
-    recurrence: { kind: "once", at },
-    runAt: at,
-    paused: true,
-    status: "canceled",
-  }
-  const later = { ...late, id: "later", title: "Later", runAt: "2026-11-12T09:00:00.000Z" }
-  await open(page, { records: [late, { ...later, recurrence: { kind: "once", at: later.runAt } }, weekly] })
+  await open(page, { records: [LATE, onceAt("2026-11-11T17:00:10.000Z", "Later"), weekly] })
   await expect(button(page, "Resume Later")).toBeAttached()
   await expect(button(page, "Resume Weekly review")).toBeAttached()
   await expect(button(page, "Resume Move the data")).toHaveCount(0)
@@ -405,6 +408,19 @@ test("a paused run whose moment has passed says that it runs now, and is never r
   await button(page, "Run Move the data now").focus()
   await page.keyboard.press("Enter")
   await expect.poll(() => calls(page)).toEqual([["setPaused", "late", false]])
+
+  // Its moment passes with the screen open. The first press only finds out.
+  await page.clock.setFixedTime(Date.parse("2026-11-11T17:00:11.000Z"))
+  await button(page, "Resume Later").click()
+  await expect(button(page, "Run Later now")).toBeVisible()
+  expect(await calls(page)).toHaveLength(1)
+  await button(page, "Run Later now").click()
+  await expect
+    .poll(() => calls(page))
+    .toEqual([
+      ["setPaused", "late", false],
+      ["setPaused", "later", false],
+    ])
 })
 
 test("one that has run for the last time is not counted as scheduled", async ({ page }) => {
@@ -425,17 +441,22 @@ test("one that has run for the last time is not counted as scheduled", async ({ 
   await expect(card(page, "done")).toBeVisible()
 })
 
+/** To the new session and back again. */
+async function leave(page: Page) {
+  await page
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^New session/ })
+    .click()
+  await expect(root(page)).toHaveCount(0)
+}
+async function back(page: Page) {
+  await row(page).click()
+  await expect(root(page)).toBeVisible()
+}
+
 test("a half-written automation is there again after a look elsewhere, until Create or Cancel", async ({ page }) => {
   await open(page, { records: [] })
-  const elsewhere = async () => {
-    await page
-      .locator('[data-vxs-part="sidebar-verbs"]')
-      .getByRole("button", { name: /^New session/ })
-      .click()
-    await expect(root(page)).toHaveCount(0)
-    await row(page).click()
-    await expect(root(page)).toBeVisible()
-  }
+  const elsewhere = () => leave(page).then(() => back(page))
   // Nothing written, nothing kept.
   await button(page, "New automation").click()
   await elsewhere()
@@ -495,6 +516,40 @@ test("a half-written automation is there again after a look elsewhere, until Cre
   await expect(button(page, "New automation")).toBeVisible()
 })
 
+for (const [says, makes] of [
+  ["it opens no second form when the automation was made", true],
+  ["the words are there again when it was not", false],
+] as const)
+  test(`left while the scheduler was still making it, ${says}`, async ({ page }) => {
+    await open(page, { records: [] })
+    await page.evaluate(() => {
+      const self = window as unknown as Fake & { answer: () => void }
+      const api = self.api!.scheduledAgents as { create: (input: unknown) => Promise<unknown> }
+      const create = api.create
+      const held = new Promise<void>((resolve) => (self.answer = resolve))
+      api.create = (input) => held.then(() => create(input))
+    })
+    if (!makes) await fail(page, "create", "The disk is full")
+    await button(page, "New automation").click()
+    await task(page).fill("Check the site")
+    await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+    await create(page).click()
+    await expect(create(page)).toHaveAttribute("aria-disabled", "true")
+    await leave(page)
+    await back(page)
+    await expect(button(page, "New automation")).toBeVisible()
+    await page.evaluate(() => (window as unknown as { answer: () => void }).answer())
+    if (makes) {
+      await expect(page.locator("[data-automation]")).toHaveCount(1)
+      await expect(task(page)).toHaveCount(0)
+      return
+    }
+    await expect(page.getByText("The disk is full")).toBeVisible()
+    await expect(task(page)).toHaveValue("Check the site")
+    await page.keyboard.press("Escape")
+    await expect(task(page)).toHaveValue("Check the site")
+  })
+
 const ANSWER = { contentType: "application/json", headers: { "access-control-allow-origin": "*" } }
 /** An engine with zero data retention, as `state` says it is now; undefined is an engine that fails to say. */
 async function retention(page: Page, state: { enabled?: boolean }) {
@@ -516,7 +571,7 @@ test("while zero data retention refuses every run, the form and the waiting card
   const state: { enabled?: boolean } = { enabled: true }
   const events: { send: (event: unknown) => Promise<unknown> }[] = []
   await open(page, {
-    records: [morning, { ...nightly, status: "running" }, weekly],
+    records: [morning, { ...nightly, status: "running" }, weekly, LATE],
     before: async () => {
       await retention(page, state)
       events.push(
@@ -528,10 +583,11 @@ test("while zero data retention refuses every run, the form and the waiting card
       )
     },
   })
-  const next = "Zero data retention is on, so the next run will be refused."
+  const next = "Zero data retention is on. Until it is off, runs are refused."
   await expect(card(page, "morning")).toContainText(next)
-  // The one at work has begun, and the paused one has no next run.
-  await expect(page.getByText(next)).toHaveCount(1)
+  // The one at work has begun, and the paused one has no next run. Run now on the late one would be refused.
+  await expect(card(page, "late")).toContainText(next)
+  await expect(page.getByText(next)).toHaveCount(2)
   await button(page, "New automation").click()
   const notice = page.locator('[data-vxs-auto="notice"][data-refused]')
   await expect(notice).toHaveText("Zero data retention is on. Until it is off, every run is refused before it starts.")
@@ -539,6 +595,7 @@ test("while zero data retention refuses every run, the form and the waiting card
   await task(page).fill("Check the site")
   await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
   await expect(create(page)).not.toHaveAttribute("aria-disabled")
+  await expect(create(page)).toHaveAccessibleDescription(/^Zero data retention is on\..* Every day at 9:00 AM/)
 
   // Turned off in Settings, which makes the engine read its settings again.
   state.enabled = false
@@ -552,7 +609,7 @@ test("while zero data retention refuses every run, the form and the waiting card
 test("zero data retention that cannot be read counts as on", async ({ page }) => {
   await open(page, { records: [morning], before: () => retention(page, {}) })
   await expect(card(page, "morning")).toContainText(
-    "The next run will be refused if zero data retention is on. Vector could not read it.",
+    "Runs are refused while zero data retention is on, and Vector could not read it.",
   )
   await button(page, "New automation").click()
   await expect(page.locator('[data-vxs-auto="notice"][data-refused]')).toHaveText(
@@ -589,7 +646,7 @@ test("a picked session that is archived, or held to zero data retention, is let 
       },
     })
   const each = page.getByRole("button", { name: /^Each run in vector: / })
-  const gone = "The session picked in vector cannot be continued any more, so each run there starts a new one."
+  const gone = "The session picked in vector is not available any more, so each run there starts a new one."
   await button(page, "New automation").click()
   await task(page).fill("Check the site")
   await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
@@ -606,10 +663,84 @@ test("a picked session that is archived, or held to zero data retention, is let 
     await expect(page.getByRole("menuitemradio", { name: /^Continue: Warn/ })).toHaveCount(0)
     await page.keyboard.press("Escape")
   }
+  // It is still said after a look elsewhere, for every repository, until the person chooses there again.
+  await send({})
+  await page.getByRole("checkbox", { name: /^vectordev\.ai \d/ }).setChecked(true)
+  const site = page.getByRole("button", { name: /^Each run in vectordev\.ai: / })
+  await each.click()
+  await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+  await site.click()
+  await page
+    .getByRole("menuitemradio", { name: /^Continue: / })
+    .first()
+    .click()
+  await expect(site).toHaveAccessibleName(/Continue: /)
+  await leave(page)
+  const others = setup.mock.sessions.filter((item) => (item as { directory?: string }).directory === SITE)
+  await send({ archived: Date.now() })
+  for (const info of others)
+    await events[0]!.send({
+      directory: SITE,
+      payload: {
+        type: "session.updated",
+        properties: { info: { ...info, time: { created: 1, updated: 2, archived: Date.now() } } },
+      },
+    })
+  await back(page)
+  const both = `${gone} ${gone.replace("vector", "vectordev.ai")} Every day at 9:00 AM`
+  await expect(summary(page)).toContainText(both)
+  await leave(page)
+  await back(page)
+  await expect(summary(page)).toContainText(both)
+  await page.getByRole("checkbox", { name: /^vectordev\.ai \d/ }).setChecked(false)
+  await expect(summary(page)).not.toContainText("picked in vectordev.ai")
+  await expect(summary(page)).toContainText(gone)
   await create(page).click()
   await expect
     .poll(() => calls(page))
     .toEqual([["create", expect.objectContaining({ targets: [{ directory: VECTOR }] })]])
+})
+
+test("with another server open, runs and zero data retention are still this computer's", async ({ page }) => {
+  // https: the app's security policy allows plain http to this computer only.
+  const box = "https://build-box.test"
+  const session = {
+    ...{ id: "ses_box", slug: "ses_box", projectID: "proj_box", directory: VECTOR, title: "Sign the nightly build" },
+    ...{ version: "dev", time: { created: 1, updated: 1 } },
+  }
+  const saved = JSON.parse(scenario().storage["vector.global.dat:server"]!) as object
+  await open(page, {
+    records: [morning],
+    // The app starts with the other one open.
+    storage: {
+      "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }),
+      "vector.settings.dat:defaultServerUrl": box,
+    },
+    before: async () => {
+      await retention(page, { enabled: true })
+      await page.route(`${box}/**`, (route) => {
+        const path = new URL(route.request().url()).pathname
+        const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+        if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+        const answers: Record<string, unknown> = {
+          "/global/health": { healthy: true, version: "2.0.0" },
+          "/experimental/capabilities": {},
+          "/session": [session],
+          "/session/ses_box": session,
+          ...Object.fromEntries(
+            ["/session/status", "/global/config", "/config", "/provider/auth", "/mcp"].map((path) => [path, {}]),
+          ),
+          "/provider": { all: [], connected: [], default: {} },
+        }
+        return route.fulfill({ json: answers[path] ?? [], headers })
+      })
+    },
+  })
+  await expect(card(page, "morning")).toContainText("Zero data retention is on. Until it is off, runs are refused.")
+  await button(card(page, "morning"), "Open run: Morning repo brief in vectordev.ai").click()
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_site_1`,
+  )
 })
 
 test("what the scheduler refuses is said, and nothing is lost", async ({ page }) => {
@@ -810,33 +941,77 @@ test("without a scheduler the screen says so and offers nothing that would do no
   await expect(row(page)).toHaveText("Automations")
 })
 
+/** A repository whose GitHub Actions can take a schedule. Nothing is sent to GitHub: the calls are noted. */
+const github = (page: Page) =>
+  page.addInitScript(() => {
+    const self = window as unknown as Fake
+    self.githubCalls = []
+    self.api!.githubAgents = {
+      status: async () => ({
+        repo: "owner/one",
+        repositoryId: "17",
+        authorityId: "authority",
+        defaultBranch: "main",
+        publicRepository: true,
+        signedIn: true,
+        canDispatch: true,
+        workflow: "current",
+        options: { mode: "own-key", keys: [], autoReview: false, version: "1.99.113", schedules: [] },
+        listed: { agents: false },
+        bound: "yours",
+      }),
+      schedules: async (input: unknown) => {
+        self.githubCalls!.push(input)
+        await (window as unknown as { githubHeld?: Promise<void> }).githubHeld
+        return { url: "https://example.invalid/pull/1" }
+      },
+    }
+  })
+
+test("the tick for GitHub Actions is there again, and one that was being sent is not sent twice unseen", async ({
+  page,
+}) => {
+  await open(page, { records: [], before: () => github(page) })
+  const actions = page.getByRole("checkbox", { name: /^Run in GitHub Actions when this computer is off/ })
+  const unsure = "The pull request for GitHub Actions may be open already: check on GitHub before you create another."
+  await button(page, "New automation").click()
+  await task(page).fill("Check the site")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await actions.check()
+  await leave(page)
+  await back(page)
+  await expect(actions).toBeChecked()
+  await expect(summary(page)).toHaveText("Every day at 9:00 AM · first run Nov 12, 9:00 AM")
+
+  await page.evaluate(() => {
+    ;(window as unknown as { githubHeld: Promise<void> }).githubHeld = new Promise(() => {})
+  })
+  await create(page).click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as Fake).githubCalls!.length)).toBe(1)
+  await leave(page)
+  await back(page)
+  await expect(summary(page)).toContainText(unsure)
+  await expect(actions).toBeChecked()
+  await expect(create(page)).toHaveAccessibleDescription(new RegExp(unsure))
+
+  // GitHub Actions cannot take it any more: the form says that the tick is gone.
+  await leave(page)
+  await page.evaluate(() => {
+    const api = (window as unknown as Fake).api!.githubAgents as { status: () => Promise<unknown> }
+    api.status = async () => undefined
+  })
+  await back(page)
+  await expect(summary(page)).toContainText("Run in GitHub Actions is not ticked now.")
+  await expect(actions).toHaveCount(0)
+  // Choosing again settles it.
+  await button(repeat(page), "Weekdays").click()
+  await expect(summary(page)).not.toContainText("is not ticked now")
+})
+
 test("a schedule in GitHub Actions opens a pull request and creates nothing on this computer", async ({ page }) => {
   await open(page, {
     records: [],
-    before: () =>
-      page.addInitScript(() => {
-        const self = window as unknown as Fake
-        self.githubCalls = []
-        self.api!.githubAgents = {
-          status: async () => ({
-            repo: "owner/one",
-            repositoryId: "17",
-            authorityId: "authority",
-            defaultBranch: "main",
-            publicRepository: true,
-            signedIn: true,
-            canDispatch: true,
-            workflow: "current",
-            options: { mode: "own-key", keys: [], autoReview: false, version: "1.99.113", schedules: [] },
-            listed: { agents: false },
-            bound: "yours",
-          }),
-          schedules: async (input: unknown) => {
-            self.githubCalls!.push(input)
-            return { url: "https://example.invalid/pull/1" }
-          },
-        }
-      }),
+    before: () => github(page),
   })
   await button(page, "New automation").click()
   await task(page).fill("Check the site")

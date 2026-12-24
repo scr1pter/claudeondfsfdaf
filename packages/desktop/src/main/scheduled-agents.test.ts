@@ -622,14 +622,23 @@ describe("running across repositories", () => {
   })
 })
 
-// Every tick of three days after "every day at 9:00 AM" was saved in one zone and the computer woke up in another.
-const daysAfterTravel = (input: { at: string; offset: number }) => `
-  const store = { value: [{
-    id: "task-1", prompt: "Brief me.", model: { providerID: "p", id: "m" }, directory: "/repos/alpha",
-    recurrence: { kind: "daily", time: "09:00" }, status: "scheduled", createdAt: "2026-12-01T00:00:00.000Z",
-    runAt: ${JSON.stringify(input.at)}, slotOffset: ${input.offset},
-  }] }
-  const clock = { at: new Date(2026, 11, 24, 0, 0) }
+// The local day and hour of every run of "every day at 9:00 AM" while Vector stays open, ticking on every hour. `first`
+// runs before that; `then` runs before the tick of that hour, and `during` while a run is at work. The computer's zone
+// is changed by `process.env.TZ`.
+const openFor = (input: {
+  from: string
+  hours: number
+  record?: { runAt: string; slotOffset?: number }
+  first?: string
+  then?: Record<number, string>
+  during?: string
+}) => `
+  const recurrence = { kind: "daily", time: "09:00" }
+  const task = { prompt: "Brief me.", model: { providerID: "p", id: "m" }, directory: "/repos/alpha", recurrence }
+  const store = { value: ${JSON.stringify(input.record ? [input.record] : [])}.map((record) => (
+    { id: "task-1", status: "scheduled", createdAt: "2026-10-01T00:00:00.000Z", ...task, ...record }
+  )) }
+  const clock = { at: new Date(${JSON.stringify(input.from)}) }
   const ran = []
   const runtime = createScheduledAgents({
     store: { get: () => structuredClone(store.value), set: (_, value) => { store.value = structuredClone(value) } },
@@ -639,47 +648,66 @@ const daysAfterTravel = (input: { at: string; offset: number }) => `
       checkAllowance: async () => ({ allowed: true, state: "ok", unmeasuredRuns: 0 }),
       recordRunCost: async () => undefined, release: () => undefined,
     }),
-    request: async (_, path, init) => {
+    request: async (_, path) => {
       if (path === "/api/session") return { data: { id: "ses_1" } }
-      if (path === "/api/session/active") return { data: {} }
+      if (path === "/api/session/active") { ${input.during ?? ""}; return { data: {} } }
       if (path.endsWith("/prompt")) ran.push([clock.at.getDate(), clock.at.getHours()])
       if (path.endsWith("/context")) return { data: [{ type: "assistant", finish: "stop" }] }
       return {}
     },
   })
   runtime.start(async () => ({ url: "http://127.0.0.1:1", username: null, password: null }))
-  for (const hour of Array(72).keys()) {
-    clock.at = new Date(2026, 11, 24, hour)
+  ${input.first ?? ""}
+  const then = { ${Object.entries(input.then ?? {})
+    .map(([hour, code]) => `${hour}: () => { ${code} }`)
+    .join(", ")} }
+  const start = clock.at.getTime()
+  for (const hour of Array(${input.hours}).keys()) {
+    clock.at = new Date(start + hour * 3_600_000)
+    then[hour]?.()
     await runtime.tick()
   }
   runtime.stop()
   return ran
 `
+const nine = (...days: number[]) => days.map((day) => [day, 9])
 
 describe("a computer that travels", () => {
-  test("west, a daily task still runs once a day, at its time there", () => {
-    // 9:00 AM on Dec 24 in New York is 6:00 AM in Los Angeles.
-    expect(inZone("America/Los_Angeles", daysAfterTravel({ at: "2026-12-24T14:00:00.000Z", offset: 300 }))).toEqual(
-      [24, 25, 26].map((day) => [day, 9]),
+  // 9:00 AM on Dec 24 in New York: 6:00 AM in Los Angeles, 3:00 PM in Berlin.
+  const saved = { runAt: "2026-12-24T14:00:00.000Z", slotOffset: 300 }
+
+  test("a daily task saved elsewhere runs once a day, at its time here", () => {
+    const west = openFor({ from: "2026-12-24T08:00:00.000Z", hours: 72, record: saved })
+    expect(inZone("America/Los_Angeles", west)).toEqual(nine(24, 25, 26))
+    const east = openFor({ from: "2026-12-23T23:00:00.000Z", hours: 72, record: saved })
+    expect(inZone("Europe/Berlin", east)).toEqual(nine(24, 25, 26))
+  })
+
+  test("so does one saved before the offset was kept, with Vector open on the way", () => {
+    const flight = { 5: `process.env.TZ = "America/Los_Angeles"` }
+    const from = "2026-12-24T05:00:00.000Z"
+    expect(inNewYork(openFor({ from, hours: 75, record: { runAt: saved.runAt }, then: flight }))).toEqual(
+      nine(24, 25, 26),
     )
   })
 
-  test("east, its first run is not hours late", () => {
-    // 9:00 AM on Dec 24 in New York is 3:00 PM in Berlin.
-    expect(inZone("Europe/Berlin", daysAfterTravel({ at: "2026-12-24T14:00:00.000Z", offset: 300 }))).toEqual(
-      [24, 25, 26].map((day) => [day, 9]),
+  test("a run that is at work on the way does not come a second time that day", () => {
+    const during = `process.env.TZ = "America/Los_Angeles"`
+    expect(inNewYork(openFor({ from: "2026-12-24T05:00:00.000Z", hours: 75, record: saved, during }))).toEqual(
+      nine(24, 25, 26),
     )
   })
 
+  // New York's clocks go back in the night to Nov 1, so what counts is the offset on the day of the run.
   test("a clock change at home is no journey", () => {
-    // Saved in summer time for the first morning of winter time: the offset kept is that morning's own.
-    expect(
-      inNewYork(`
-        const { slotHere } = await import(${JSON.stringify(`${import.meta.dir}/scheduled-agents.ts`)})
-        const slot = new Date(2026, 10, 1, 9, 0)
-        return [slotHere(slot.toISOString(), slot.getTimezoneOffset()).getTime() - slot.getTime()]
-      `),
-    ).toEqual([0])
+    const from = "2026-10-31T14:00:00.000Z"
+    const next = "2026-11-01T14:00:00.000Z"
+    const create = `runtime.create({ ...task, runAt: "${next}" })`
+    expect(inNewYork(openFor({ from, hours: 75, first: create }))).toEqual(nine(1, 2, 3))
+    const paused = `runtime.setPaused("task-1", true); runtime.setPaused("task-1", false)`
+    const old = { runAt: "2026-10-31T13:00:00.000Z", slotOffset: 240 }
+    expect(inNewYork(openFor({ from, hours: 75, record: old, first: paused }))).toEqual(nine(1, 2, 3))
+    expect(inNewYork(openFor({ from: "2026-10-31T12:00:00.000Z", hours: 75, record: old }))).toEqual(nine(31, 1, 2, 3))
   })
 
   test("the offset is kept for repeating tasks only", () => {

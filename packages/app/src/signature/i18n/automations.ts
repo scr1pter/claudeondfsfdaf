@@ -53,14 +53,13 @@ export const automations = {
   "vxs.automations.form.createTip": "Creates the automation",
 
   "vxs.automations.form.gone":
-    "The session picked in {{name}} cannot be continued any more, so each run there starts a new one.",
+    "The session picked in {{name}} is not available any more, so each run there starts a new one.",
 
   "vxs.automations.zdr.on": "Zero data retention is on. Until it is off, every run is refused before it starts.",
   "vxs.automations.zdr.unread":
     "Vector could not read zero data retention. While it is on, every run is refused before it starts.",
-  "vxs.automations.zdr.next.on": "Zero data retention is on, so the next run will be refused.",
-  "vxs.automations.zdr.next.unread":
-    "The next run will be refused if zero data retention is on. Vector could not read it.",
+  "vxs.automations.zdr.next.on": "Zero data retention is on. Until it is off, runs are refused.",
+  "vxs.automations.zdr.next.unread": "Runs are refused while zero data retention is on, and Vector could not read it.",
 
   "vxs.automations.summary": "{{schedule}} · first run {{first}}",
   "vxs.automations.summaryOnce": "Once · {{first}}",
@@ -78,6 +77,9 @@ export const automations = {
   "vxs.automations.github.public": "This repository is public: its Actions logs are public.",
   "vxs.automations.github.open": "Open schedule update pull request",
   "vxs.automations.github.merge": "Merge it on the default branch to apply the schedule.",
+  "vxs.automations.github.unticked": "Run in GitHub Actions is not ticked now.",
+  "vxs.automations.github.unsure":
+    "The pull request for GitHub Actions may be open already: check on GitHub before you create another.",
   "vxs.automations.github.opened": "The pull request is open",
   "vxs.automations.github.noSchedule": "GitHub Actions cannot run this schedule",
 

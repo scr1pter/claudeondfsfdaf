@@ -95,6 +95,17 @@ export function AutomationForm(props: {
     form.setAt(readMoment(text, new Date()) ?? "")
   }
 
+  // Sessions that were picked here and went away, by repository.
+  const [gone, setGone] = createSignal(props.draft?.gone ?? [])
+  const unsure = props.draft?.unsure ?? false
+  // Ticked when the screen was left. Whether GitHub Actions can take it has to be read again first.
+  const [unticked, setUnticked] = createSignal(props.draft?.github ?? false)
+  createEffect(() => {
+    if (!form.githubAvailable() || !unticked()) return
+    form.setGithub({ enabled: true })
+    setUnticked(false)
+  })
+
   const draft = (): AutomationDraft => ({
     title: form.title(),
     prompt: form.prompt(),
@@ -103,6 +114,9 @@ export function AutomationForm(props: {
     weekday: form.weekday(),
     time: time(),
     moment: moment(),
+    github: form.github.enabled || unticked(),
+    unsure: form.github.pending || unsure,
+    gone: gone(),
   })
   const untouched = JSON.stringify(draft())
   if (props.draft) {
@@ -121,17 +135,22 @@ export function AutomationForm(props: {
 
   // The sidebar beside the form can archive or delete a session that is picked here. Left as it is, every run would go
   // into the hidden one, or fail.
-  const [gone, setGone] = createSignal<string>()
   createEffect(() => {
     if (!props.loaded) return
-    const lost = Object.entries(form.selection()).find(
-      ([, target]) => target.sessionId && !props.sessions.some((session) => session.id === target.sessionId),
-    )?.[0]
-    if (!lost) return
-    form.pickSession(lost, "")
-    setGone(lost)
+    const lost = props.repositories
+      .map((repository) => repository.directory)
+      .filter((directory) => {
+        const id = form.selection()[directory]?.sessionId
+        return id && !props.sessions.some((session) => session.id === id)
+      })
+    lost.forEach((directory) => form.pickSession(directory, ""))
+    if (lost.length) setGone((before) => [...before, ...lost])
   })
-  const settle = (repository: string) => gone() === repository && setGone(undefined)
+  /** The person has chosen again for this repository. */
+  const settle = (directory: string) => {
+    setGone((before) => before.filter((item) => item !== directory))
+    setUnticked(false)
+  }
 
   const wrote = () => props.onWritten(Boolean(form.prompt().trim() || form.title().trim()))
 
@@ -166,8 +185,15 @@ export function AutomationForm(props: {
   // Create was pressed too early: from then on the line at the foot says what is missing, and is read out.
   const [asked, setAsked] = createSignal(false)
   const summary = () => {
-    const name = props.repositories.find((repository) => repository.directory === gone())?.name
-    return [name && props.ctx.t("vxs.automations.form.gone", { name }), plan()].filter(Boolean).join(" ")
+    const lost = props.repositories
+      .filter((repository) => gone().includes(repository.directory))
+      .map((repository) => props.ctx.t("vxs.automations.form.gone", { name: repository.name }))
+    return [
+      ...lost,
+      ...(unsure ? [props.ctx.t("vxs.automations.github.unsure")] : []),
+      ...(unticked() ? [props.ctx.t("vxs.automations.github.unticked")] : []),
+      plan(),
+    ].join(" ")
   }
   const plan = () => {
     const missing = gap()
@@ -278,7 +304,10 @@ export function AutomationForm(props: {
           <VxsSegmented
             aria-label={props.ctx.t("vxs.automations.form.repeat")}
             value={form.kind()}
-            onChange={(kind) => form.setKind(kind as Recurrence["kind"])}
+            onChange={(kind) => {
+              setUnticked(false)
+              form.setKind(kind as Recurrence["kind"])
+            }}
           >
             <For each={REPEATS}>
               {(kind) => (
@@ -385,13 +414,15 @@ export function AutomationForm(props: {
         )}
       </Show>
 
-      <Show when={!form.github.enabled && props.refused}>
-        {(refused) => (
-          <p data-vxs-auto="notice" data-refused="">
-            {props.ctx.t(`vxs.automations.zdr.${refused()}`)}
-          </p>
-        )}
-      </Show>
+      <div id="vxs-auto-refused" role="status">
+        <Show when={!form.github.enabled && props.refused}>
+          {(refused) => (
+            <p data-vxs-auto="notice" data-refused="">
+              {props.ctx.t(`vxs.automations.zdr.${refused()}`)}
+            </p>
+          )}
+        </Show>
+      </div>
 
       <div data-slot="foot">
         <span id="vxs-auto-summary" data-slot="summary" aria-live="polite">
@@ -406,7 +437,7 @@ export function AutomationForm(props: {
           kind="primary"
           data-vxs-auto="create"
           aria-disabled={blocked() ? true : undefined}
-          aria-describedby={blocked() ? undefined : "vxs-auto-summary"}
+          aria-describedby={blocked() ? undefined : "vxs-auto-refused vxs-auto-summary"}
           title={
             blocked() ??
             props.ctx.t(form.github.enabled ? "vxs.automations.github.about" : "vxs.automations.form.createTip")
