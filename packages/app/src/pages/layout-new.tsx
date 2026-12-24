@@ -5368,6 +5368,11 @@ export default function NewLayout(props: ParentProps) {
       mergeSelection: mergeSwarmSelection,
       discard: (id) => unlessWorkerBusy(id, discardSwarm),
       branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
+      // The folder a run is put together in knows it. The lists above leave that folder out.
+      startBranch: async (id) => {
+        const own = await parallelApi()?.list({ parentSessionId: `swarm:${id}` })
+        return own?.find((record) => record.swarmRole === "coordinator")?.sourceBranch
+      },
     },
     launcher: {
       server: () => agentEngine().connection,
