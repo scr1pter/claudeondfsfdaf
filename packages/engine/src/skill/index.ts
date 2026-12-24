@@ -96,6 +96,8 @@ type ScanState = {
 }
 
 export interface Interface {
+  /** Whether this directory's skills have been read. The first read may pull the `skills.urls` in config. */
+  readonly loaded: () => Effect.Effect<boolean>
   readonly get: (name: string) => Effect.Effect<Info | undefined>
   readonly require: (name: string) => Effect.Effect<Info, NotFoundError>
   readonly all: () => Effect.Effect<Info[]>
@@ -280,6 +282,10 @@ const layer = Layer.effect(
         )
       }),
     )
+    const loaded = Effect.fn("Skill.loaded")(function* () {
+      return yield* InstanceState.has(discovered)
+    })
+
     const state = yield* InstanceState.make(
       Effect.fn("Skill.state")(function* () {
         const s: State = { skills: {}, dirs: new Set() }
@@ -324,7 +330,7 @@ const layer = Layer.effect(
       return list.filter((skill) => Permission.evaluate("skill", skill.name, agent.permission).action !== "deny")
     })
 
-    return Service.of({ get, require, all, dirs, available })
+    return Service.of({ loaded, get, require, all, dirs, available })
   }),
 )
 

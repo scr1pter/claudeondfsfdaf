@@ -531,15 +531,16 @@ test("flag on: More counts the first steps as the card does", async ({ page }) =
 })
 
 for (const on of [true, false])
-  test(`flag ${on ? "on" : "off"}: a first launch ${on ? "leaves today's checklist closed" : "opens the checklist"}`, async ({
+  test(`flag ${on ? "on" : "off"}: a first launch opens ${on ? "the redesign's" : "today's"} Getting started alone`, async ({
     page,
   }) => {
     await open(page, {}, { on, path: "/", storage: { "vector.onboarding.v1": "{}" } })
-    const checklist = page.getByRole("button", { name: "Close getting started" })
-    if (!on) return expect(checklist).toBeVisible()
-    // It opens 600 ms after the start.
+    const checklist = page.getByRole("button", { name: "Close getting started", exact: true })
+    const dialog = page.locator('[data-vxs-dialog="getting-started"]')
+    await expect(on ? dialog : checklist).toBeVisible()
+    // Both would come 600 ms after the start.
     await page.waitForTimeout(1_500)
-    await expect(checklist).toHaveCount(0)
+    await expect(on ? checklist : dialog).toHaveCount(0)
   })
 
 test("flag on: a shortcut the person recorded replaces the default one", async ({ page }) => {

@@ -275,6 +275,21 @@ export default function scenario(options: Options = {}): Scenario {
               })
             : route.fallback(),
       )
+      // What Settings > Vector Local reads besides: nothing was sent yet.
+      await page.route(/\/local\/egress\/summary(?:\?|$)/, (route) =>
+        asked(route)
+          ? answer(route, {
+              requests: 0,
+              helper_requests: 0,
+              model_calls: {},
+              pages: 0,
+              hosts: 0,
+              searches: 0,
+              carried: { personal: 0, documents: 0, repository: 0 },
+              blocked: {},
+            })
+          : route.fallback(),
+      )
       await page.route(/\/local\/probe(?:\?|$)/, (route) => {
         if (!asked(route)) return route.fallback()
         const url = (route.request().postDataJSON() as { url: string }).url

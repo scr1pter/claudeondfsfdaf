@@ -36,6 +36,8 @@ const [lists, setLists] = createStore<Record<string, { sessions: Session[]; more
 /** The checkouts whose older sessions were asked for: they are read whole again after a break. */
 const whole = new Set<string>()
 
+type Held = ReadonlyMap<string, Session>
+
 export function useServerHosts(input: {
   /** Whether the host's groups are drawn (its head row is not collapsed). */
   open: (key: string) => boolean
@@ -60,7 +62,6 @@ export function useServerHosts(input: {
   )
   const connection = (key: ServerConnection.Key) =>
     global.servers.list().find((conn) => ServerConnection.key(conn) === key)
-  const listed = (session: Session) => !isInternalSession(session) && !session.time?.archived
   const checkouts = (project: { worktree: string; sandboxes?: string[] }) => [
     project.worktree,
     ...(project.sandboxes ?? []),
@@ -136,7 +137,7 @@ export function useServerHosts(input: {
               sessions: [
                 ...[...found, ...helpers].filter((item) => !reading.sessions.has(item.id)),
                 ...[...reading.sessions.values()].flatMap((item) => (item ? [item] : [])),
-              ].filter(listed),
+              ].filter((item) => !isInternalSession(item)),
               more: !all && found.length >= SESSION_RECENT_LIMIT,
             })
             return true
@@ -204,7 +205,7 @@ export function useServerHosts(input: {
       if (change.type !== "session.created" && change.type !== "session.updated" && change.type !== "session.deleted")
         return
       const info = change.properties.info
-      const kept = change.type !== "session.deleted" && listed(info) ? info : undefined
+      const kept = change.type !== "session.deleted" && !isInternalSession(info) ? info : undefined
       during.forEach((item) => item.sessions.set(info.id, kept))
       if (!lists[id]) return
       setLists(id, "sessions", (sessions) => {
@@ -212,6 +213,16 @@ export function useServerHosts(input: {
         if (at === -1) return kept ? [...sessions, kept] : sessions
         return kept ? sessions.with(at, kept) : sessions.toSpliced(at, 1)
       })
+    })
+
+    // A helper that was told of can belong to a session that no list has: only that one says whether it is archived.
+    createEffect(() => {
+      const held = ctx.projects
+        .list()
+        .flatMap(checkouts)
+        .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions ?? [])
+      const ids = new Set(held.map((session) => session.id))
+      ctx.sync.lookUp(held.flatMap(({ parentID }) => (parentID && !ids.has(parentID) ? [parentID] : [])))
     })
 
     const asked = new Set<string>()
@@ -258,7 +269,18 @@ export function useServerHosts(input: {
       const ctx = global.ensureServerCtx(conn)
       const data = ctx.sync.session.data
       const marks = notification.ensureServerState(key).session
-      const row = (session: Session): TreeSession => {
+      const archivedAbove = (session: Session, held: Held, below: readonly string[] = []): boolean => {
+        if (!session.parentID || below.includes(session.id)) return false
+        const parent = held.get(session.parentID) ?? data.info[session.parentID]
+        return !!parent && (!!parent.time.archived || archivedAbove(parent, held, [...below, session.id]))
+      }
+      // An archived one only while it works or waits: there is no Unarchive here, so "Show archived" adds none.
+      const shown = (session: Session) =>
+        !session.time.archived ||
+        data.session_working(session.id) ||
+        !!data.permission[session.id]?.length ||
+        !!data.question[session.id]?.length
+      const row = (session: Session, held: Held): TreeSession => {
         const ask = data.permission[session.id]?.[0]
         const command = ask?.permission === "bash" ? ask.patterns?.[0] : undefined
         const unseen = marks.unseen(session.id)
@@ -268,6 +290,8 @@ export function useServerHosts(input: {
           id: onServer(key, session.id),
           title: session.title,
           parentID: session.parentID ? onServer(key, session.parentID) : undefined,
+          archived: !!session.time.archived,
+          archivedAbove: archivedAbove(session, held),
           created: session.time.created,
           updated: session.time.updated ?? session.time.created,
           additions: session.summary?.additions,
@@ -292,6 +316,7 @@ export function useServerHosts(input: {
       }
       const groups = ctx.projects.list().map((project): TreeGroup => {
         const held = checkouts(project).flatMap((directory) => lists[onServer(key, pathKey(directory))] ?? [])
+        const known = new Map(held.flatMap((list) => list.sessions.map((session) => [session.id, session])))
         const id = onServer(key, project.worktree)
         return {
           key: id,
@@ -299,7 +324,7 @@ export function useServerHosts(input: {
           expanded: input.expanded(id),
           // The server says that there are older ones, not how many.
           beyond: held.filter((list) => list.more).length,
-          sessions: held.flatMap((list) => list.sessions.map(row)),
+          sessions: held.flatMap((list) => list.sessions.filter(shown).map((session) => row(session, known))),
         }
       })
       const sessions = groups.flatMap((group) => group.sessions)

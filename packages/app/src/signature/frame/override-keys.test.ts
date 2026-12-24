@@ -1,7 +1,7 @@
 // The person's own shortcuts win over the override commands' defaults (override-keys.ts).
 import { expect, test } from "bun:test"
 import { keydownCommand } from "@/context/command"
-import { keyStays, overrideKeymap, type OverrideOption } from "./override-keys"
+import { keyStays, overrideKeymap, type OverrideOption, recordsKeys } from "./override-keys"
 
 // In the registry's order, by id.
 const defaults: OverrideOption[] = [
@@ -95,4 +95,17 @@ test("a finished terminal and a watched file use no keys, and K needs Edit with 
   const plain = '<div><div class="monaco-editor"><textarea></textarea></div></div>'
   for (const html of [ended, watched, plain]) expect(stays(html, { key: "k", ctrlKey: true })).toBe(false)
   expect(stays(watched, { key: "[", code: "BracketLeft", ctrlKey: true })).toBe(false)
+})
+
+test("while a new shortcut is recorded, every key is the recorder's", () => {
+  document.body.innerHTML = '<input data-part="recorder" readonly /><textarea></textarea>'
+  const taken = (selector: string) => {
+    const seen: boolean[] = []
+    window.addEventListener("keydown", (event) => seen.push(recordsKeys(event)), { once: true, capture: true })
+    document
+      .querySelector(selector)!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))
+    return seen[0]
+  }
+  expect([taken("input"), taken("textarea")]).toEqual([true, false])
 })
