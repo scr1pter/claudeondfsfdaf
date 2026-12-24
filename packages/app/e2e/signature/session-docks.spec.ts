@@ -1282,7 +1282,7 @@ test("an ask to use the computer: Enter does what the focused button says", asyn
     ask: handsAsk,
   })
   const dock = page.getByRole("region", { name: "Permission required" })
-  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Notes?` })).toBeVisible()
+  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Notes”?` })).toBeVisible()
   // It may come up while Vector is typing into another app, so it never takes the focus itself.
   const deny = dock.getByRole("button", { name: "Deny", exact: true })
   await expect(deny).not.toBeFocused()
