@@ -16,7 +16,7 @@ import { batch } from "solid-js"
 import { produce, reconcile, unwrap, type SetStoreFunction, type Store } from "solid-js/store"
 import type { State, VcsCache } from "./types"
 import type { ServerSession } from "../server-session"
-import { cmp, normalizeAgentList, normalizeProviderList } from "./utils"
+import { cmp, directoryKey, normalizeAgentList, normalizeProviderList } from "./utils"
 import { formatServerError } from "@/utils/server-errors"
 import { CancelledError, QueryClient, queryOptions, type FetchQueryOptions, type QueryKey } from "@tanstack/solid-query"
 import { loadMcpQuery, loadMcpResourcesQuery } from "../server-sync"
@@ -224,6 +224,7 @@ export const loadProvidersQuery = (scope: ServerScope, directory: string | null,
 export const loadAgentsQuery = (scope: ServerScope, directory: string | null, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "agents"],
+    networkMode: "always",
     queryFn: () => retry(() => sdk.app.agents().then((x) => normalizeAgentList(x.data))),
   })
 
@@ -236,6 +237,7 @@ export const loadCommandsQuery = (scope: ServerScope, directory: string, sdk: Ve
 export const loadPathQuery = (scope: ServerScope, directory: string | null, sdk: VectorClient) =>
   queryOptions<Path>({
     queryKey: [scope, directory, "path"],
+    networkMode: "always",
     queryFn: () => retry(() => sdk.path.get().then((x) => x.data!)),
   })
 
@@ -283,6 +285,9 @@ export async function bootstrapDirectory(input: {
   // A directory that has loaded before is reloading because the engine changed, for example the dispose after a
   // config save, so its queries must not take the result of a fetch that started before that.
   const restart = !loading
+  // The key the store reads its queries by: on Windows a path can come with backslashes, and the lists would be
+  // loaded twice, once where nothing reads them.
+  const key = directoryKey(input.directory)
   const seededProject = projectID(input.directory, input.global.project)
   const seededPath = input.global.path.directory === input.directory ? input.global.path : undefined
   if (seededProject) input.setStore("project", seededProject)
@@ -304,7 +309,7 @@ export async function bootstrapDirectory(input: {
       // dispose, for example after Settings → Agents turns a subagent off,
       // and cached agents would keep the removed agent in the @ list.
       () =>
-        fetchLatest(input.queryClient, loadAgentsQuery(input.scope, input.directory, input.sdk), restart).then((data) =>
+        fetchLatest(input.queryClient, loadAgentsQuery(input.scope, key, input.sdk), restart).then((data) =>
           input.setStore("agent", data),
         ),
       () =>
@@ -343,7 +348,7 @@ export async function bootstrapDirectory(input: {
         (() => retry(() => input.sdk.project.current()).then((x) => input.setStore("project", x.data!.id))),
       !seededPath &&
         (() =>
-          input.queryClient.ensureQueryData(loadPathQuery(input.scope, input.directory, input.sdk)).then((data) => {
+          input.queryClient.ensureQueryData(loadPathQuery(input.scope, key, input.sdk)).then((data) => {
             const next = projectID(data.directory ?? input.directory, input.global.project)
             if (next) input.setStore("project", next)
           })),
@@ -357,12 +362,12 @@ export async function bootstrapDirectory(input: {
         ),
       input.mcp &&
         (() =>
-          fetchLatest(input.queryClient, loadCommandsQuery(input.scope, input.directory, input.sdk), restart).then(
+          fetchLatest(input.queryClient, loadCommandsQuery(input.scope, key, input.sdk), restart).then(
             (data) => input.setStore("command", data),
           )),
       async () => {
         if (input.references?.() === false) return
-        await fetchLatest(input.queryClient, loadReferencesQuery(input.scope, input.directory, input.sdk), restart)
+        await fetchLatest(input.queryClient, loadReferencesQuery(input.scope, key, input.sdk), restart)
       },
       () =>
         retry(() =>
@@ -425,17 +430,11 @@ export async function bootstrapDirectory(input: {
           }),
         ),
       () => Promise.resolve(input.loadSessions(input.directory)),
-      input.mcp &&
-        (() => fetchLatest(input.queryClient, loadMcpQuery(input.scope, input.directory, input.sdk), restart)),
-      input.mcp &&
-        (() => fetchLatest(input.queryClient, loadMcpResourcesQuery(input.scope, input.directory, input.sdk), restart)),
+      input.mcp && (() => fetchLatest(input.queryClient, loadMcpQuery(input.scope, key, input.sdk), restart)),
+      input.mcp && (() => fetchLatest(input.queryClient, loadMcpResourcesQuery(input.scope, key, input.sdk), restart)),
       async () => {
         if (input.providers?.() === false) return
-        await fetchLatest(
-          input.queryClient,
-          loadProvidersQuery(input.scope, input.directory, input.sdk),
-          restart,
-        ).catch((err) => {
+        await fetchLatest(input.queryClient, loadProvidersQuery(input.scope, key, input.sdk), restart).catch((err) => {
           if (err instanceof CancelledError) throw err
           const project = getFilename(input.directory)
           showToast({

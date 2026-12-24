@@ -1,9 +1,12 @@
 import {
+  type Accessor,
   createContext,
   createEffect,
+  createMemo,
   createRoot,
   createSignal,
   getOwner,
+  on,
   onCleanup,
   type Owner,
   type ParentProps,
@@ -239,6 +242,39 @@ export function DialogProvider(props: ParentProps) {
         <For each={ctx.stack()}>{(item) => item.node}</For>
       </div>
     </Context.Provider>
+  )
+}
+
+/**
+ * For a modal that is not a layer of this stack (a VxsDialog, a drawer of the new design). While a layer opened after
+ * it lies above, the modal is inert, as a covered layer is: its focus trap would keep the keyboard from the layer.
+ * When that layer is gone and nothing took the focus, it goes back to where it was.
+ */
+export function useLayersAbove(input: { panel: Accessor<HTMLElement | undefined>; open?: Accessor<boolean> }) {
+  const ctx = useContext(Context)
+  if (!ctx) return
+  const open = createMemo(() => input.open?.() ?? true)
+  const before = createMemo(on(open, (value) => new Set(value ? ctx.stack().map((item) => item.id) : undefined)))
+  const covered = createMemo(() => open() && ctx.stack().some((item) => !before().has(item.id)))
+  let last: Element | null = null
+  createEffect(
+    on(
+      covered,
+      (value) => {
+        const panel = input.panel()
+        if (!panel) return
+        if (value && panel.contains(document.activeElement)) last = document.activeElement
+        panel.inert = value
+        if (value) return
+        // After the layer's own focus scope let go.
+        setTimeout(() => {
+          if (document.activeElement !== document.body) return
+          const back = last instanceof HTMLElement && last.isConnected ? last : panel
+          back.focus({ preventScroll: true })
+        })
+      },
+      { defer: true },
+    ),
   )
 }
 

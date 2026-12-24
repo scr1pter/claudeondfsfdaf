@@ -30,7 +30,7 @@ import { ProviderTransform } from "@/provider/transform"
 import { LLMRequestPrep } from "./llm/request"
 import { reviewRequestProjection } from "./review-request-size"
 
-import { type Tool as AITool, tool, jsonSchema } from "ai"
+import { type Tool as AITool, tool, jsonSchema, asSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
 import { SessionContextBreakdown } from "./context-breakdown"
@@ -60,6 +60,7 @@ import { Config } from "@/config/config"
 import { ConfigMarkdown } from "@/config/markdown"
 import { SessionSummary } from "./summary"
 import { NamedError } from "@vectordevai/core/util/error"
+import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { SessionProcessor } from "./processor"
 import { Permission } from "@/permission"
 import { SessionStatus } from "./status"
@@ -402,7 +403,28 @@ export interface ReviewFirstRequest {
   readonly conditional?: { pass: "verify" | "judge"; candidateLimit: number; maxSerializedTextChars?: number }
 }
 
+/** What a session's instructions hold besides the files: see Brain.digest. */
+type InstructionMemory = {
+  readonly personal: boolean
+  readonly index: boolean
+  readonly audience: Brain.Audience
+  readonly kinds?: readonly Brain.HabitKind[]
+  readonly facets?: readonly BrainSchema.Facet[]
+  /** Whether the instruction files (AGENTS.md and the rest) go too. */
+  readonly files: boolean
+}
+
 export interface Interface {
+  /**
+   * What a new session's first Work request on `model` takes before any conversation: its system prompt and tools, as
+   * the session assembles them in this directory, with every learned skill it could list. `fixed` is counted as the
+   * processor counts it before refusing a model; `tools` are the ones the request sends. Nothing is sent, and no
+   * instruction URL is fetched.
+   */
+  readonly firstRequest: (input: { readonly agent: Agent.Info; readonly model: Provider.Model }) => Effect.Effect<{
+    readonly fixed: number
+    readonly tools: readonly { readonly name: string; readonly description?: string; readonly parameters: unknown }[]
+  }>
   /** Locally size the fresh review helper's model-visible request, before creating or admitting a session. */
   readonly reviewFirstRequest?: (
     input: ReviewFirstRequest,
@@ -565,21 +587,34 @@ const layer = Layer.effect(
     const learners = new Map<SessionID, Fiber.Fiber<void>>()
     // The skill drafter a finished run left wording its skill, cancelled the same way.
     const drafters = new Map<SessionID, Fiber.Fiber<void>>()
+    const readInstructions = Effect.fnUntraced(function* (
+      place: Brain.Place,
+      memory: InstructionMemory,
+      options?: { readonly cached?: boolean },
+    ) {
+      // The repository's documents get one line beside the memory index, taken with the rest of the snapshot, and the
+      // memory tool says how to open them for as long as the snapshot holds.
+      // A role whose output leaves the machine is not told which private documents there are.
+      const documents = memory.index
+        ? yield* knowledge.digest(place, { personal: memory.personal && memory.audience === "owner" })
+        : undefined
+      const digest = yield* brain.digest(place, { ...memory, ...(documents ? { documents } : {}) })
+      return {
+        instructions: [
+          ...(memory.files ? yield* instruction.system(options) : []),
+          ...(digest.text ? [digest.text] : []),
+        ],
+        documents: documents !== undefined,
+        personal: digest.personal?.length ?? 0,
+      }
+    })
     // The brain's digest (rules, MEMORY.md, pinned memory) is part of the snapshot, so it is byte-stable for the session
     // too; a memory saved mid-session reaches later sessions, and this one through recall and search.
     const sessionInstructions = Effect.fn("SessionPrompt.sessionInstructions")(function* (
       sessionID: SessionID,
       key: string,
       cold: boolean,
-      memory: {
-        readonly personal: boolean
-        readonly index: boolean
-        readonly audience: Brain.Audience
-        readonly kinds?: readonly Brain.HabitKind[]
-        readonly facets?: readonly BrainSchema.Facet[]
-        /** Whether the instruction files (AGENTS.md and the rest) go too. */
-        readonly files: boolean
-      },
+      memory: InstructionMemory,
     ) {
       const place = yield* instruction.place()
       const revoked = yield* BrainRevocation.revision(brainDatabase.db, place.repository)
@@ -591,20 +626,7 @@ const layer = Layer.effect(
         instructionSnapshots.set(sessionID, snapshot)
         return snapshot
       }
-      // The repository's documents get one line beside the memory index, taken with the rest of the snapshot, and the
-      // memory tool says how to open them for as long as the snapshot holds.
-      // A role whose output leaves the machine is not told which private documents there are.
-      const documents = memory.index
-        ? yield* knowledge.digest(place, { personal: memory.personal && memory.audience === "owner" })
-        : undefined
-      const digest = yield* brain.digest(place, { ...memory, ...(documents ? { documents } : {}) })
-      const instructions = [...(memory.files ? yield* instruction.system() : []), ...(digest.text ? [digest.text] : [])]
-      const next = {
-        key: full,
-        instructions,
-        documents: documents !== undefined,
-        personal: digest.personal?.length ?? 0,
-      }
+      const next = { key: full, ...(yield* readInstructions(place, memory)) }
       instructionSnapshots.set(sessionID, next)
       if (instructionSnapshots.size > MAX_INSTRUCTION_SNAPSHOTS)
         instructionSnapshots.delete(instructionSnapshots.keys().next().value!)
@@ -3822,16 +3844,7 @@ const layer = Layer.effect(
           ]
           // Settings › Browser › Checks. Off, nothing is added. The browser tool keeps its own permissions, so
           // "Vector can use the browser" (which takes the tool away) and the site list still hold.
-          if (
-            !session.parentID &&
-            !session.internal &&
-            stepAgent.name !== "quick" &&
-            // Only an agent that can change a page has anything to check: not planning, and not research.
-            stepAgent.name !== "plan" &&
-            offered.includes("browser") &&
-            ["edit", "write", "apply_patch"].some((tool) => offered.includes(tool)) &&
-            (yield* config.get()).experimental?.browser_check
-          )
+          if (!session.parentID && !session.internal && (yield* checksInBrowser(stepAgent.name, offered)))
             system.push(CHECK_IN_BROWSER)
           const format = lastUser.format ?? { type: "text" as const }
           const computerRequested = lastUserMsg?.parts.some(
@@ -5478,7 +5491,167 @@ const layer = Layer.effect(
       Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(undefined))),
     )
 
+    const checksInBrowser = Effect.fnUntraced(function* (agent: string, offered: readonly string[]) {
+      return (
+        agent !== "quick" &&
+        // Only an agent that can change a page has anything to check: not planning, and not research.
+        agent !== "plan" &&
+        offered.includes("browser") &&
+        ["edit", "write", "apply_patch"].some((tool) => offered.includes(tool)) &&
+        !!(yield* config.get()).experimental?.browser_check
+      )
+    })
+
+    const firstRequest: Interface["firstRequest"] = Effect.fn("SessionPrompt.firstRequest")(function* (input) {
+      const ctx = yield* InstanceState.context
+      const agent = input.agent
+      const model = input.model
+      const main = agent.mode !== "subagent"
+      // A session-shaped value only in memory: nothing is stored, and no assistant message is created.
+      const session: Session.Info = {
+        id: SessionID.descending(),
+        slug: "measure",
+        projectID: ctx.project.id,
+        directory: ctx.directory,
+        title: "measure",
+        version: InstallationVersion,
+        time: { created: Date.now(), updated: Date.now() },
+      }
+      const user: SessionV1.User = {
+        id: MessageID.ascending(),
+        sessionID: session.id,
+        role: "user",
+        time: { created: Date.now() },
+        agent: agent.name,
+        model: { providerID: model.providerID, modelID: model.id },
+      }
+      const personal = !freeModelMayTrain(model)
+      const audience = audienceOf(session, agent.name)
+      const messages = [{ info: user, parts: [] }]
+      const tools = yield* SessionTools.resolve({
+        agent,
+        session,
+        model,
+        processor: {
+          message: {
+            id: MessageID.ascending(),
+            parentID: user.id,
+            role: "assistant",
+            mode: agent.name,
+            agent: agent.name,
+            path: { cwd: ctx.directory, root: ctx.worktree },
+            cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            modelID: model.id,
+            providerID: model.providerID,
+            time: { created: Date.now() },
+            sessionID: session.id,
+          },
+          updateToolCall: () => Effect.succeed(undefined),
+          completeToolCall: () => Effect.void,
+        },
+        invokedAgents: [],
+        messages,
+        promptOps: yield* ops(),
+        personal: personal && audience === "owner",
+        outward: audience === "outward",
+        taskSize: { tier: "standard", capped: false, held: false },
+      }).pipe(
+        Effect.provideService(Session.Service, sessions),
+        Effect.provideService(Plugin.Service, plugin),
+        Effect.provideService(Permission.Service, permission),
+        Effect.provideService(ToolRegistry.Service, registry),
+        Effect.provideService(MCP.Service, mcp),
+        Effect.provideService(Truncate.Service, truncate),
+        Effect.provideService(Brain.Service, brain),
+        Effect.provideService(Config.Service, config),
+        Effect.provideService(SessionAudience.Service, privacy),
+        Effect.provideService(Git.Service, git),
+      )
+      // As the loop trims them for a session of its own: a subagent has no memory or workflow tool.
+      if (!tools.task || !main) delete tools.workflow
+      if (!main) delete tools.memory
+      if (
+        ComputerAvailability.sessionReason({
+          parentID: undefined,
+          internal: undefined,
+          guest: false,
+          freeModel: model.freeModel,
+        })
+      )
+        delete tools.computer
+      const offered = Object.keys(LLMRequestPrep.resolveTools({ tools, agent, user }))
+      const learned = yield* learnedSkills.largest({ agent, model, guest: false })
+      const env = yield* sys.environment(model, {
+        subagents: {
+          ...delegation(
+            SystemPrompt.subagentAvailability({
+              agents: yield* agents.list(),
+              permission: agent.permission,
+              agent: agent.name,
+              nested: false,
+            }),
+            {
+              offered: offered.includes("task"),
+              manage: offered.includes("task_manage"),
+              named: [],
+              tier: "standard",
+              capped: false,
+            },
+          ),
+          teammates: offered.includes("send_teammate_message"),
+        },
+        tools: offered,
+        nested: false,
+        workspace: !OUTWARD_AGENTS.has(agent.name),
+        date: user.time.created,
+      })
+      const snapshot = yield* readInstructions(
+        yield* instruction.place(),
+        {
+          personal,
+          index: offered.includes("memory"),
+          audience,
+          files: !OUTWARD_AGENTS.has(agent.name),
+          ...(audience === "outward" ? habitsOf(session, agent.name, undefined) : {}),
+        },
+        { cached: true },
+      )
+      if (tools.memory && snapshot.documents)
+        tools.memory = { ...tools.memory, description: `${tools.memory.description}\n${MEMORY_DOCUMENTS.trim()}` }
+      const system = sessionSystem(
+        env.session,
+        snapshot.instructions,
+        yield* sys.mcp(agent, undefined, undefined),
+        yield* sys.skills(agent, { learned }),
+        undefined,
+      )
+      if (yield* checksInBrowser(agent.name, offered)) system.push(CHECK_IN_BROWSER)
+      return {
+        fixed: yield* SessionProcessor.fixedTokens({
+          agent,
+          model,
+          stableSystem: env.stable,
+          system,
+          user,
+          tools,
+        }),
+        tools: yield* Effect.promise(() =>
+          Promise.all(
+            Object.entries(tools)
+              .flatMap((entry) => (offered.includes(entry[0]) ? [entry] : []))
+              .map(async ([name, item]) => ({
+                name,
+                description: item.description,
+                parameters: item.inputSchema ? await asSchema(item.inputSchema).jsonSchema : {},
+              })),
+          ),
+        ),
+      }
+    }, Effect.orDie)
+
     return Service.of({
+      firstRequest,
       reviewFirstRequest,
       currentModel,
       awaitTitles,

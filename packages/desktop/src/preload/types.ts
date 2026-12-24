@@ -141,6 +141,8 @@ export type { HostedActionResult, HostedResult } from "../main/hosted-client"
 export type HostedAPI = {
   request: (input: unknown) => Promise<HostedResult>
   liveView: (input: { id: string; mode: "view" | "control" }) => Promise<HostedActionResult>
+  /** Closes the run's window if it can type on the computer. Whether one was closed. */
+  endControl: (id: string) => Promise<boolean>
   files: (input: { id: string }) => Promise<HostedActionResult>
   open: (input: { kind: "pull-request" | "recording"; url: string }) => Promise<HostedActionResult>
   /** The live view over the Cloud computer pane (U49): the app gives a run and a rectangle, and hears its phase. */
@@ -759,6 +761,8 @@ export type ParallelWorkspaceRecord = {
   sourceBranch?: string
   /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
   targetBranch?: string
+  /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
+  skipsCommitCheck?: boolean
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string
@@ -1137,7 +1141,7 @@ export type ElectronAPI = {
       expected?: { diff?: string; branch?: string },
     ) => Promise<ParallelWorkspaceRecord>
     mainDiff: (sourcePath: string) => Promise<string>
-    pullRequest: (id: string, expected?: { diff?: string }) => Promise<ParallelWorkspaceRecord>
+    pullRequest: (id: string, expected?: { diff?: string; branch?: string }) => Promise<ParallelWorkspaceRecord>
     mergeSelection: (
       id: string,
       selection: ParallelWorkspaceMergeSelection,
@@ -1185,8 +1189,14 @@ export type ElectronAPI = {
     create: (input: CreateSwarmRunInput) => Promise<SwarmRunRecord>
     resume: (id: string) => Promise<SwarmRunRecord>
     stop: (id: string) => Promise<SwarmRunRecord>
-    merge: (id: string, force?: boolean) => Promise<SwarmRunRecord>
-    mergeSelection: (id: string, selection: ParallelWorkspaceMergeSelection, force?: boolean) => Promise<SwarmRunRecord>
+    /** `expected.branch` is the branch that was on screen: with it, the first press goes there, and only there. */
+    merge: (id: string, force?: boolean, expected?: { branch?: string }) => Promise<SwarmRunRecord>
+    mergeSelection: (
+      id: string,
+      selection: ParallelWorkspaceMergeSelection,
+      force?: boolean,
+      expected?: { branch?: string },
+    ) => Promise<SwarmRunRecord>
     discard: (id: string) => Promise<SwarmRunRecord>
   }
   backgroundTasks: {

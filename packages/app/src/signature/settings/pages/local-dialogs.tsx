@@ -19,6 +19,7 @@ import {
   logEmpty,
 } from "@/features/local/local-model"
 import { shortID, useEgressLog } from "@/features/local/use-egress-log"
+import { held } from "@/utils/resource"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsSegmented } from "../parts"
 
@@ -299,7 +300,7 @@ export function NetworkLogDialog(props: {
               fallback={
                 <Show when={!log.failure() || log.all().length > 0}>
                   <p data-part="none" role="status">
-                    {log.events.loading && !log.events.latest
+                    {log.events.loading && !held(log.events)
                       ? ctx.t("vxs.settings.local.log.loading")
                       : log.all().length
                         ? ctx.t("vxs.settings.local.log.none")

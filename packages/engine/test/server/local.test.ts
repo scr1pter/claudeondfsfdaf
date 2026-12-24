@@ -44,10 +44,16 @@ const basic = (username: string, password: string) => ServerAuth.header({ userna
 const owner = { authorization: basic("vector", "owner-secret") }
 const guest = { authorization: basic("guest", "guest-secret") }
 
+const GLOBAL_FILES = ["config.json", "vector.json", "vector.jsonc"].map((file) => path.join(Global.Path.config, file))
+// Test files share this folder. A second config file that another one left would take the edits made by hand here, which
+// go into the first there is, while Vector writes into its default one.
+const found = GLOBAL_FILES.map((file) => ({ file, text: existsSync(file) ? readFileSync(file, "utf8") : undefined }))
+
 let listener: Awaited<ReturnType<typeof Server.listen>>
 let shared: Awaited<ReturnType<typeof tmpdir>>
 
 beforeAll(async () => {
+  GLOBAL_FILES.forEach((file) => rmSync(file, { force: true }))
   shared = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
@@ -71,9 +77,8 @@ afterAll(async () => {
     else process.env[key] = value
   }
   await shared[Symbol.asyncDispose]()
+  found.forEach(({ file, text }) => (text === undefined ? rmSync(file, { force: true }) : writeFileSync(file, text)))
 })
-
-const GLOBAL_FILES = ["config.json", "vector.json", "vector.jsonc"].map((file) => path.join(Global.Path.config, file))
 
 // The user's global config without a local block or providers, and Vector Local off with nothing held or logged.
 afterEach(async () => {
@@ -190,6 +195,7 @@ describe("the Local API", () => {
       ["POST", "/local/grant", { source: "embedding-model" }],
       ["POST", "/local/startup/release"],
       ["GET", "/local/recommend"],
+      ["GET", "/local/requirement?model=ollama/qwen3"],
     ]
     for (const [method, route, body] of routes) {
       const response = await send(method, route, body, guest)
@@ -817,6 +823,29 @@ describe("the Local API", () => {
 
       const unknown = await send("POST", "/local/check", { model: "nowhere/model" })
       expect([unknown.status, (await json<Refusal>(unknown)).data.code]).toEqual([400, "invalid"])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  test("Check models sends the role's tools for a model the server has and the config does not list yet", async () => {
+    const fake = await LocalServers.serve("ollama", { routes: { "POST /v1/chat/completions": LocalServers.chat() } })
+    try {
+      const pin = (await json<Read>(await send("POST", "/local/probe", { url: fake.origin }))).server!.pin
+      await providers({
+        "ollama-test": {
+          npm: "@ai-sdk/openai-compatible",
+          name: "Ollama (test)",
+          options: { baseURL: `${fake.origin}/v1` },
+          models: { "qwen3-coder:30b": MODELS["qwen3-coder:30b"] },
+        },
+      })
+      await turnOn({ endpoints: { add: [fake.origin] }, pins: { [fake.origin]: pin } })
+      const checked = await json<Report>(
+        await send("POST", "/local/check", { model: "ollama-test/llama3.3:70b", confirmed: true }),
+      )
+      expect(checked.model).toMatchObject({ result: "works" })
+      expect(fake.hits().filter((hit) => hit.path === "/v1/chat/completions").length).toBeGreaterThan(0)
     } finally {
       await fake.close()
     }

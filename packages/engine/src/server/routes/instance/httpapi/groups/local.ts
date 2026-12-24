@@ -148,6 +148,29 @@ export const LocalCheckResult = Schema.Struct({
   model: Schema.optional(LocalModelCheck),
 }).annotate({ identifier: "LocalCheckResult" })
 
+export const LocalRequirementQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  /** The model chosen for the role, as provider/model. Without one, the model a session would use. */
+  model: Schema.optional(Schema.String),
+  /** The role whose prompt and tools are measured. Default: agent. */
+  role: Schema.optional(LocalSettings.Role),
+})
+
+export const LocalRequirement = Schema.Struct({
+  /** The model a session would use for the role, as provider/model. */
+  model: Schema.String,
+  /** The context the role needs on this model, in tokens: its fixed prompt and tools, plus room to work. */
+  tokens: Schema.Finite,
+  /** The model's context size, or 0 when none is known. */
+  context: Schema.Finite,
+  /** The model's reply limit, or 0 when none is known. */
+  output: Schema.Finite,
+  /** Whether it is on a model server someone hosts. */
+  hosted: Schema.Boolean,
+  /** Whether it calls tools. */
+  tools: Schema.Boolean,
+}).annotate({ identifier: "LocalRequirement" })
+
 export const LocalGrantPayload = Schema.Struct({
   source: Schema.String,
 })
@@ -344,6 +367,18 @@ export const LocalApi = HttpApi.make("local")
             summary: "Let the startup fetches go",
             description:
               "On a desktop first run, the app starts its engine with the model catalog's refresh, the free models and Codium plans catalogs and the provider policy held until the person chooses how to run models. This lets them go: each loads now, in this Vector, with no restart. A Vector that holds nothing answers false.",
+          }),
+        ),
+        HttpApiEndpoint.get("requirement", `${root}/requirement`, {
+          query: LocalRequirementQuery,
+          success: described(LocalRequirement, "The context the role needs"),
+          error: LocalApiError,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "local.requirement",
+            summary: "Get the context a model needs",
+            description:
+              "How large a model's context must be for Vector to send it a role's requests, as Check models measures it. Nothing is sent to the model's server.",
           }),
         ),
         HttpApiEndpoint.get("recommend", `${root}/recommend`, {

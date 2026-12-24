@@ -32,6 +32,7 @@ import { SessionSummary } from "@/session/summary"
 import { SessionPrompt } from "@/session/prompt"
 import { SessionDistill } from "@/session/distill"
 import { Instruction } from "@/session/instruction"
+import { SystemPrompt } from "@/session/system"
 import { LLM } from "@/session/llm"
 import { LSP } from "@/lsp/lsp"
 import { MCP } from "@/mcp"
@@ -122,6 +123,7 @@ export const AppLayer = AppNodeBuilderV1.build(
     // `vector memory erase` forgets research with the memory it erases.
     ResearchStore.node,
     Instruction.node,
+    SystemPrompt.node,
     LLM.node,
     LSP.node,
     MCP.node,

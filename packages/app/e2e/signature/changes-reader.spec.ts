@@ -2,6 +2,7 @@
 // chip; with the flag off, today's reader. The diff is drawn in a shadow root, which the gate's text comparison does
 // not enter, so its words are read here line by line.
 // Run: bunx playwright test e2e/signature/changes-reader.spec.ts (CI only).
+import path from "node:path"
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
@@ -228,13 +229,26 @@ test("flag off: today's reader keeps four lines of context, its own bars and no 
 
 const draft = (page: Page) => page.getByPlaceholder("Add context for this change")
 
+/** Scrolls the reader, and nothing around it, until the comment being typed is just below its top edge. */
+async function toEdge(page: Page) {
+  const reader = slot(page, "diff-scroll")
+  const [box, view] = [await draft(page).boundingBox(), await reader.boundingBox()]
+  await reader.evaluate((node, by) => node.scrollBy(0, by), box!.y - view!.y - 10)
+}
+
 /** The reader with a server that says when a file was written: another file grows, or the open one does. */
-async function openWritten(page: Page, on: boolean) {
+async function openWritten(
+  page: Page,
+  on: boolean,
+  { tail, change = (patch) => patch }: { tail?: number; change?: (patch: string) => string } = {},
+) {
   const events: { send: (event: unknown) => Promise<unknown> }[] = []
   const written: { other: number; own?: string } = { other: 0 }
   const answers = { count: 0 }
-  const diffs = scenario().mock.vcsDiff as { file: string; patch: string; additions: number }[]
-  await open(page, on, undefined, async () => {
+  const diffs = (scenario({ tail }).mock.vcsDiff as { file: string; patch: string; additions: number }[]).map((diff) =>
+    diff.file === AI_REVIEW ? { ...diff, patch: change(diff.patch) } : diff,
+  )
+  await open(page, on, tail, async () => {
     events.push(
       await installSseTransport<unknown>(page, {
         server: "http://127.0.0.1:4096",
@@ -292,6 +306,27 @@ test("flag on: a file written elsewhere leaves the folds and a half-typed commen
   await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
 })
 
+test("flag on: folds stay open while the agent makes many edits of its own", async ({ page }) => {
+  const server = await openWritten(page, true)
+  await bar(page, 38).click()
+  await expect(folds(page)).toHaveText(["141 unmodified lines"])
+  // The chat's edits are parsed into the same small store, which drops the open file's diff.
+  const kept = await page.evaluate(
+    async ({ module, file }) => {
+      const store = (await import(module)) as typeof import("@vectordevai/session-ui/session-diff")
+      const parse = (name: string) =>
+        store.resolveFileDiff({ file: name, patch: `--- a/${name}\n+++ b/${name}\n@@ -0,0 +1 @@\n+Note\n` })
+      const first = parse(file)
+      Array.from({ length: 20 }, (_, index) => parse(`notes/${index}.md`))
+      return parse(file) === first
+    },
+    { module: `/@fs${path.resolve("../session-ui/src/components/session-diff.ts")}`, file: "notes/first.md" },
+  )
+  expect(kept).toBe(false)
+  await server.write()
+  await expect(folds(page)).toHaveText(["141 unmodified lines"])
+})
+
 test("flag off: a file written elsewhere leaves a half-typed comment alone", async ({ page }) => {
   const server = await openWritten(page, false)
   await page.locator('[data-column-number="152"]').last().click()
@@ -318,6 +353,152 @@ test("flag on: a comment typed on a line that a bar had hidden stays when the op
   await expect(line(page, "severity: raw.level,")).toBeVisible()
   await expect(draft(page)).toBeVisible()
   await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("comment")
+  await expect(draft(page)).toHaveValue("Half a comment")
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+})
+
+test("flag off: a half-typed comment keeps the keyboard when the open file itself is written", async ({ page }) => {
+  const server = await openWritten(page, false)
+  await page.locator('[data-column-number="152"]').last().click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  await server.write("severity: raw.level,")
+  await expect(line(page, "severity: raw.level,").first()).toBeVisible()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("comment")
+  await expect(draft(page)).toHaveValue("Half a comment")
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+})
+
+test("flag on: a comment beside a long fold stays where it is when the open file is written", async ({ page }) => {
+  const server = await openWritten(page, true)
+  await bar(page, 141).click()
+  await toTop(page)
+  await page.locator('[data-column-number="125"]').click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  const before = await draft(page).boundingBox()
+  await server.write("severity: raw.level,")
+  // A bar opened by hand is as far open as it was.
+  await expect(bar(page, 101)).toBeVisible()
+  await expect(folds(page)).toHaveCount(2)
+  await expect(draft(page)).toBeFocused()
+  expect((await draft(page).boundingBox())?.y).toBeCloseTo(before!.y, 0)
+  await page.keyboard.type("comment")
+  await expect(draft(page)).toHaveValue("Half a comment")
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+})
+
+test("flag on: a comment that a write moved just above the view is followed", async ({ page }) => {
+  const server = await openWritten(page, true, { tail: 200 })
+  // Two steps open, of which the comment needs one: the other step closes above it.
+  for (const lines of [141, 101]) {
+    await toTop(page)
+    await bar(page, lines).click()
+  }
+  await expect(bar(page, 61)).toBeVisible()
+  await slot(page, "diff-scroll").evaluate((node) => node.scrollTo(0, 700))
+  await page.locator('[data-column-number="125"]').click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  // Close to the top edge, where a few pixels too far would hide it.
+  await toEdge(page)
+  const before = await draft(page).boundingBox()
+  await server.write("severity: raw.level,")
+  await expect(bar(page, 101)).toBeAttached()
+  await expect(draft(page)).toBeFocused()
+  await expect.poll(async () => Math.round((await draft(page).boundingBox())!.y)).toBe(Math.round(before!.y))
+  await page.keyboard.type("comment")
+  await expect(draft(page)).toHaveValue("Half a comment")
+})
+
+test("flag on: the reader stays where the person scrolls it right after a write", async ({ page }) => {
+  const server = await openWritten(page, true, { tail: 200 })
+  await bar(page, 141).click()
+  await slot(page, "diff-scroll").evaluate((node) => node.scrollTo(0, 400))
+  await page.locator('[data-column-number="135"]').click()
+  await expect(draft(page)).toBeFocused()
+  await toEdge(page)
+  // The wheel turns in the moment in which the editor has the keyboard back.
+  const place = slot(page, "diff-scroll").evaluate(
+    (reader) =>
+      new Promise<{ scrolled: number; after: number }>((done) => {
+        const wait = (frames: number, then: () => void) =>
+          requestAnimationFrame(() => (frames ? wait(frames - 1, then) : then()))
+        const back = (event: Event) => {
+          if (!(event.target instanceof HTMLTextAreaElement)) return
+          document.removeEventListener("focusin", back)
+          wait(3, () => {
+            reader.dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true }))
+            reader.scrollBy(0, 60)
+            const scrolled = reader.scrollTop
+            wait(40, () => done({ scrolled, after: reader.scrollTop }))
+          })
+        }
+        document.addEventListener("focusin", back)
+      }),
+  )
+  await server.write("severity: raw.level,")
+  const { scrolled, after } = await place
+  expect(after).toBe(scrolled)
+})
+
+test("flag off: a write that folds a comment's line away does not move the reader", async ({ page }) => {
+  const server = await openWritten(page, false, { tail: 300 })
+  const place = () =>
+    slot(page, "diff-scroll").evaluate((node) => ({ top: node.scrollTop, end: node.scrollHeight - node.clientHeight }))
+  await page.locator("[data-expand-button]").first().click()
+  await page.locator('[data-column-number="130"]').last().click()
+  await expect(draft(page)).toBeFocused()
+  // Scrolled down, so that a move back up to the closed fold would show.
+  await toEdge(page)
+  const before = await place()
+  expect(before.top).toBeGreaterThan(100)
+  await server.write("severity: raw.level,")
+  await expect(draft(page)).toBeHidden()
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const wait = (frames: number) => (frames ? requestAnimationFrame(() => wait(frames - 1)) : done())
+        wait(60)
+      }),
+  )
+  // Without the fold's lines the file can end above the old place.
+  const after = await place()
+  expect(after.top).toBeCloseTo(Math.min(before.top, after.end), 0)
+})
+
+test("flag on: a comment that a write moved far out of view is brought back", async ({ page }) => {
+  // A third change of 200 lines far below, so that the reader does not get short when the folds above close.
+  const server = await openWritten(page, true, {
+    tail: 500,
+    change: (patch) =>
+      patch
+        .replace(/@@ -1,(\d+) \+1,(\d+) @@/, (_, old, next) => `@@ -1,${old} +1,${Number(next) + 200} @@`)
+        .replace(" // line 400\n", (line) => line + Array.from({ length: 200 }, (_, i) => `+// new ${i}\n`).join("")),
+  })
+  // The fold at the top opens whole: 141 lines above the comment that will be gone.
+  for (const lines of [141, 101, 61, 21]) {
+    await toTop(page)
+    await bar(page, lines).click()
+  }
+  const reader = slot(page, "diff-scroll")
+  const target = page.locator('[data-column-number="395"]')
+  await expect(async () => {
+    const more = page.locator("[data-column-number]").last()
+    await more.scrollIntoViewIfNeeded()
+    const fold = folds(page).filter({ hasText: /^20\d unmodified/ })
+    if (await fold.count()) await fold.click({ timeout: 1000 })
+    await expect(target).toBeVisible({ timeout: 500 })
+  }).toPass()
+  await target.click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  await reader.evaluate((node) => node.scrollBy(0, 100))
+  await server.write("severity: raw.level,")
+  await expect(draft(page)).toBeFocused()
+  await expect(draft(page)).toBeInViewport()
   await page.keyboard.type("comment")
   await expect(draft(page)).toHaveValue("Half a comment")
   await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")

@@ -932,6 +932,12 @@ const scenarios: Scenario[] = [
     .post("/local/startup/release", "local.startup.release")
     .at((ctx) => ({ path: "/local/startup/release", headers: ctx.headers() }))
     .json(200, (body) => check(body === false, "a Vector that started without the first run's hold holds nothing")),
+  http.protected
+    .get("/local/requirement", "local.requirement")
+    .at((ctx) => ({ path: "/local/requirement?model=nobody%2Fnone", headers: ctx.headers() }))
+    .json(400, (body) => {
+      object(body)
+    }),
   http.protected.get("/local/recommend", "local.recommend").json(200, (body) => {
     object(body)
     check(typeof body.label === "string", "model suggestions should carry their dated label")

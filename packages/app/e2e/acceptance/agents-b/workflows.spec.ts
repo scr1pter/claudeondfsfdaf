@@ -5,7 +5,9 @@ import type { Task } from "@vectordevai/schema/task"
 import {
   answerPermission,
   composer,
+  escapeSettings,
   expect,
+  flip,
   harness,
   lastUserText,
   newProject,
@@ -99,8 +101,8 @@ test("a workflow the agent writes asks with its plan, runs its stages, and repor
   await finished.click()
   await expect(finished).toHaveAttribute("aria-expanded", "true")
   await item.getByRole("button", { name: title, exact: true }).click()
-  await expect(item.locator(".vector-bg-tasks-phase")).toHaveCount(2)
-  await expect(item.locator('.vector-bg-tasks-phase[data-state="done"]')).toHaveCount(2)
+  await expect(item.locator("li[data-state]")).toHaveCount(2)
+  await expect(item.locator('li[data-state="done"]')).toHaveCount(2)
 
   // The engine ran every stage: each item's agent got its own prompt with its item as data, and the summary ran after
   // them.
@@ -237,7 +239,7 @@ test("a saved workflow starts from /workflow once its plan is checked", async ({
   await finished.click()
   const item = card(panel, "Survey the docs")
   await item.getByRole("button", { name: "Survey the docs", exact: true }).click()
-  await expect(item.locator('.vector-bg-tasks-phase[data-state="done"]')).toHaveCount(1)
+  await expect(item.locator('li[data-state="done"]')).toHaveCount(1)
   // The stage ran once as a subagent (chats() leaves subagent turns out), and the main session had only its own turn.
   const stages = (await model.hits()).filter((hit) => hit.kind === "chat" && hit.parent)
   expect(
@@ -250,15 +252,11 @@ test("a saved workflow starts from /workflow once its plan is checked", async ({
 /** Flips Settings > Agents > Workflows and waits until the global config file holds it. */
 async function switchWorkflows(page: Page, on: boolean) {
   const settings = await openSettings(page, "Agents")
-  const workflows = settings.locator('[data-component="workflow-settings"]')
-  await workflows.locator('[data-component="switch"]').filter({ hasText: "Workflows" }).locator('[data-slot="switch-control"]').click()
-  const control = workflows.getByRole("switch", { name: "Workflows", exact: true })
-  await (on ? expect(control).toBeChecked() : expect(control).not.toBeChecked())
+  await flip(settings, "Workflows", on)
   const saved = expect.poll(() => (globalConfig().permission as Record<string, unknown> | undefined)?.workflow)
   // Off writes "deny"; on writes the run mode the card shows (ask first, or allow within the limits).
   await (on ? saved.not.toBe("deny") : saved.toBe("deny"))
-  await page.keyboard.press("Escape")
-  await expect(settings).toBeHidden()
+  await escapeSettings(page)
 }
 
 /** What the engine's instance for `directory` says about workflows. */

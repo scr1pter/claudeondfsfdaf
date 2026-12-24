@@ -215,7 +215,7 @@ const layer = Layer.effect(
               roleStages[stage.id] = { ...roleStages[stage.id], [target.verifier ? "verifier" : "producer"]: chosenModel }
             }
             if (resolved?.estimate) playbookWarnings.push({ path: target.path,
-              message: `Codium ceiling: one request with this prompt and up to 8,192 output tokens is estimated at ${resolved.estimate} of your month. Tool steps, added context and repeated items use more.` })
+              message: `Codium ceiling: one request with this prompt and a long answer is estimated at ${resolved.estimate} of your month. Tool steps, added context and repeated items use more.` })
             const choice = yield* SubagentModel.choose({
               parent: {
                 model: { providerID: model.providerID, modelID: model.modelID },
@@ -243,7 +243,7 @@ const layer = Layer.effect(
                   continue
                 }
                 const band = yield* provider.codiumEstimate(choice.success.model.modelID, Token.estimate(target.verifier ? stage.verify!.prompt : stage.prompt))
-                playbookWarnings.push({ path: target.path, message: `Codium: one request on ${choice.success.model.modelID} with this prompt and up to 8,192 output tokens is estimated at ${band} of your month. Tool steps, added context and repeated items use more.` })
+                playbookWarnings.push({ path: target.path, message: `Codium: one request on ${choice.success.model.modelID} with this prompt and a long answer is estimated at ${band} of your month. Tool steps, added context and repeated items use more.` })
               }
               models[stage.id] = {
                 ...models[stage.id],
@@ -256,15 +256,17 @@ const layer = Layer.effect(
         }
         const plan = built.plan && {
           ...built.plan,
-          stages: built.plan.stages.map((stage) =>
-            stage.kind === "connect"
-              ? stage
-              : {
-                  ...stage,
-                  model: models[stage.id]?.producer ?? stage.model,
-                  effort: models[stage.id]?.effort ?? stage.effort,
-                },
-          ),
+          stages: built.plan.stages.map((stage) => {
+            if (stage.kind === "connect") return stage
+            const model = models[stage.id]?.producer ?? stage.model
+            const checker = models[stage.id]?.verifier
+            return {
+              ...stage,
+              model,
+              effort: models[stage.id]?.effort ?? stage.effort,
+              ...(stage.verify && checker && checker !== model ? { verify: { ...stage.verify, model: checker } } : {}),
+            }
+          }),
           ...(named ? { saved: { name: named.name, source: named.source } } : {}),
         }
         return {

@@ -47,7 +47,9 @@ async function open(page: Page, settings: string) {
     patches: [] as Json[],
     removed: [] as string[],
   }
-  const setup = scenario({ settings, board: "general" })
+  const sample = scenario({ settings, board: "general" })
+  // Nothing at work, or a save that reloads the engine asks first (settings-browser-stop.spec.ts).
+  const setup = { ...sample, mock: { ...sample.mock, sessionStatus: {} } }
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   const headers = {
@@ -453,4 +455,26 @@ test("a switch the server does not confirm says so and keeps what was active", a
   await page.getByRole("menuitemradio", { name: "Personal" }).click()
   await expect(page.getByRole("alert").filter({ hasText: "Vector could not confirm the switch." })).toBeVisible()
   await expect(select).toContainText("Acme")
+})
+
+test("Browser: Remember sign-ins claims nothing when its value could not be read", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.assign(window, {
+      __vectorE2E: {
+        computer: {},
+        browserProfile: {
+          remembers: () => Promise.reject(new Error("unreadable")),
+          setRemember: () => Promise.resolve(),
+          clear: () => Promise.resolve(),
+        },
+      },
+    }),
+  )
+  await open(page, "browser")
+  const remember = toggle(page, "Remember sign-ins between sessions")
+  await expect(
+    page.getByText("Vector could not read this setting. Open this page again to try once more."),
+  ).toBeVisible()
+  await expect(remember).toBeDisabled()
+  await expect(remember).not.toBeChecked()
 })

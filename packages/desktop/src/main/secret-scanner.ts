@@ -43,7 +43,8 @@ export async function scanChangedSecrets(sourcePath: string, isolatedPath: strin
         const isolated = await readText(join(isolatedPath, file))
         if (isolated.incomplete) return [{ file, line: 0, kind: isolated.incomplete }]
         if (!isolated.content) return []
-        const source = await readText(join(sourcePath, file))
+        // What is a file there can be a folder of the agent's: then nothing was there under this name.
+        const source = await readText(join(sourcePath, file), ["ENOENT", "ENOTDIR"])
         if (source.incomplete) return [{ file, line: 0, kind: source.incomplete }]
         const existing = new Set(source.content ? matches(source.content).map((item) => item.fingerprint) : [])
         return matches(isolated.content)
@@ -114,13 +115,13 @@ export async function scanProjectSecrets(projectPath: string, reportRoot = proje
   ].toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
 }
 
-async function readText(file: string) {
+async function readText(file: string, absent = ["ENOENT"]) {
   const result = await stat(file).then(
     (info) => ({ info }),
     (error: NodeJS.ErrnoException) => ({ error }),
   )
   if ("error" in result) {
-    if (result.error.code === "ENOENT") return {}
+    if (absent.includes(result.error.code ?? "")) return {}
     return { incomplete: "secret scan incomplete: file metadata could not be read" }
   }
   if (!result.info.isFile()) return {}

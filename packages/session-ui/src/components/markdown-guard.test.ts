@@ -22,6 +22,8 @@ export const read = async (path: string) => (await Bun.file(path).text()).split(
 `,
   ).join("\n")
 
+const code = `\`\`\`ts\n${'const row: Record<string, number[]> = { "a b": [1, 2] } // see `x`\n'.repeat(80)}\`\`\`\n`
+
 test("ordinary answers are drawn at once", () => {
   for (const text of [
     "",
@@ -32,6 +34,12 @@ test("ordinary answers are drawn at once", () => {
     "```sh\necho $$ '<b>' \\( [a]( [a](\n```\n",
     "The area is \\(x^2\\).\n\n$$\nx^2\n$$\n",
     "a < b, <kbd>Esc</kbd> and <br>\n",
+    // A formula, a tag or a step's own code does not make the rest of a long answer any harder to read.
+    `${answer(20)}\nThe area is \\(x^2\\), press <kbd>Esc</kbd>.\n\n$$\nx^2\n$$\n\n${code}${answer(20)}`,
+    `1. Run this:\n\n${code.replace(/^(?=.)/gm, "   ")}\n2. Then that\n\n${code}`,
+    "So \\(\\frac{a_1}{b}\\) and\n\n$$\n\\sum_{k=1}^{n} \\frac{k^2}{2}\n$$\n\n".repeat(30),
+    // All of it is the item's code.
+    `- a\n  \`\`\`\n\n${"  2. [[a]([a]([a](\n".repeat(1_400)}`,
     "\t\na\n\t\n",
     "1. Run this:\n   ```sh\n   echo [a] `b` $x\n   ```\n2. Then that\n".repeat(60),
     "- [ ] one\n- [x] two\n".repeat(100),
@@ -51,8 +59,28 @@ test("texts that may hold up the window are tried out first", () => {
     "- a\n".repeat(20_000),
     "> ".repeat(8_000),
     `- ${"> ".repeat(60)}\n`.repeat(30),
-    `- a\n  \`\`\`\n\n${"  2. [[a]([a]([a](\n".repeat(1_400)}`,
+    `- a\n  \`\`\`\n\n${" 2. [[a]([a]([a](\n".repeat(1_400)}`,
     "\\(x\\) ".repeat(500),
+    // Few characters, a million parts: a macro repeats what it stands for, a table's cell needs one character.
+    `\\(\\def\\a{${"\\sqrt x".repeat(100)}}${"\\a".repeat(300)}\\)`,
+    `\\(\\newcommand\\a{${"\\sqrt x".repeat(100)}}${"\\a".repeat(300)}\\)`,
+    `\\(\\begin{matrix}${"&".repeat(900)}\\end{matrix}\\)`,
+    // Which `$$` begin a formula is not certain in these, nor which fence ends the code.
+    ...["$$\n$$\n", "a\n$$\nx\n$$\n", "<!--\n\n$$\n-->\n\n$$\n", "$$\n```\n$$\n```\n", '[a]: b "\n\n$$\n"\n\n$$\n'].map(
+      (start) => `${start}${"a b ".repeat(1_200)}\n$$\n`,
+    ),
+    `- \`\`\`\n  \`\`\`\n  ${"[a](".repeat(750)}\n`,
+    `1. a\n\n    \`\`\`\n   \`\`\`\n   ${"[a](".repeat(750)}\n`,
+    // A link's address whose name goes on over a fence: what comes after is no code.
+    `[a\n\`\`\`\nx]: b\nq [${"``` ".repeat(18)}`,
+    `- [ ] [a\n  \`\`\`\n  x]: b\n  q [${"``` ".repeat(18)}`,
+    `[a\n\`\`\`\nx]: b\nq \\(\\def\\a{x}\\a\\)\n`,
+    // An answer that is being written gets its open formula closed.
+    `$$\n${`${"x^2 ".repeat(450)}\n`.repeat(3)}`,
+    // Cells, arrows and raised signs, and the cells a table adds to its short rows.
+    `$$\n\\begin{CD}\n${Array(46).fill("@|".repeat(40)).join("\n\n")}\n\\end{CD}\n$$\n`,
+    `\\(${"x²".repeat(1_900)}\\)`,
+    `${"|a".repeat(130)}|\n${"|-".repeat(130)}|\n${"a\n".repeat(1_480)}`,
     "<b></p>".repeat(100),
     `<a${" ".repeat(200)}>x</a>`,
     '<p style="filter:blur(90px)">x</p>',

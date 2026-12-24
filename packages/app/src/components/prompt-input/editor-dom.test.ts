@@ -8,6 +8,7 @@ import {
   getNodeLength,
   getTextLength,
   isNormalizedEditor,
+  leavePill,
   parsePromptFromDOM,
   setCursorPosition,
   setRangeEdge,
@@ -228,5 +229,41 @@ describe("prompt-input editor dom", () => {
       window.getSelection()?.removeAllRanges()
       editor.remove()
     }
+  })
+})
+
+describe("leavePill", () => {
+  const editor = () => {
+    const root = document.createElement("div")
+    const pill = createPill({ type: "file", path: "src/a.ts", content: "@src/a.ts", start: 4, end: 13 })
+    root.append("see ", pill, " now")
+    document.body.replaceChildren(root)
+    return { root, pill }
+  }
+
+  test("a caret that a click put into a pill goes behind it, where a letter can be typed", () => {
+    const { root, pill } = editor()
+    window.getSelection()!.collapse(pill.firstChild, 3)
+    leavePill(root)
+    const range = window.getSelection()!.getRangeAt(0)
+    expect(range.collapsed).toBe(true)
+    expect(range.startContainer).toBe(root)
+    expect(range.startOffset).toBe(2)
+    expect(getCursorPosition(root)).toBe("see @src/a.ts".length)
+
+    window.getSelection()!.collapse(pill.firstChild, 0)
+    leavePill(root)
+    expect(getCursorPosition(root)).toBe("see ".length)
+  })
+
+  test("a caret in the text and a selected piece of a pill stay", () => {
+    const { root, pill } = editor()
+    window.getSelection()!.collapse(root.firstChild, 2)
+    leavePill(root)
+    expect(getCursorPosition(root)).toBe(2)
+
+    window.getSelection()!.setBaseAndExtent(pill.firstChild!, 1, pill.firstChild!, 4)
+    leavePill(root)
+    expect(window.getSelection()!.toString()).toBe("src")
   })
 })

@@ -15,12 +15,14 @@ import { sessionDialogs } from "./session-dialogs"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { vectorscope } from "./vectorscope"
 import { connections } from "./connections"
 import { plan } from "./plan"
 import { agents } from "./agents"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
+import { modelsMore } from "./models-more"
 import { settings } from "./settings"
 import { settingsPermissions } from "./settings-permissions"
 import { settingsZdr } from "./settings-zdr"
@@ -63,6 +65,7 @@ export const signature = {
   ...tree,
   ...walkthrough,
   ...cloud,
+  ...vectorscope,
   ...sessionDialogs,
   ...connections,
   ...plan,
@@ -73,6 +76,7 @@ export const signature = {
   ...automations,
   ...editor,
   ...models,
+  ...modelsMore,
   ...settings,
   ...settingsPermissions,
   ...settingsZdr,

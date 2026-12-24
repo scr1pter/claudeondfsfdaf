@@ -4,13 +4,14 @@
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
-import { createEffect, createMemo, on, onCleanup } from "solid-js"
+import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { SignatureSidebar } from "../sidebar/sidebar"
+import { HiddenNavOrder } from "../sidebar/tree/nav"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
@@ -93,9 +94,33 @@ function useDialogFocus() {
   onCleanup(() => clearTimeout(focus.timer))
 }
 
+/**
+ * An Escape held down is one press. Its repeats would reach what is under the dialog, list or shell mode that the first
+ * one closed, and there stop the run, turn down the agent's question or leave Settings. A terminal's program gets all of
+ * a press that began there.
+ */
+function useSingleEscape() {
+  const inTerminal = (event: KeyboardEvent) =>
+    event.target instanceof Element && !!event.target.closest('[data-component="terminal"]')
+  const press = { terminal: false }
+  makeEventListener(
+    window,
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape") return
+      if (!event.repeat) press.terminal = inTerminal(event)
+      if (!event.repeat || (press.terminal && inTerminal(event))) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    },
+    { capture: true },
+  )
+}
+
 export function SignatureFrame() {
   useSignatureCommands()
   useDialogFocus()
+  useSingleEscape()
   const sidebar = useShellSidebar()
   const language = useLanguage()
 
@@ -112,6 +137,9 @@ export function SignatureFrame() {
     <>
       <SignatureSidebar />
       {surface() ? null : <HiddenSidebarChrome />}
+      <Show when={!surface() && sidebar.mode() !== "expanded"}>
+        <HiddenNavOrder />
+      </Show>
       <SignatureOverlays />
       <SignatureFeeds />
       {surface() ? null : <SessionTabs />}
