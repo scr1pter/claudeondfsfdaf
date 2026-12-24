@@ -11,7 +11,7 @@
 // menus act on the current server, so they stay away from these.
 import { getFilename } from "@vectordevai/core/util/path"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
-import { batch, createEffect, createMemo, onCleanup, untrack } from "solid-js"
+import { batch, createEffect, createMemo, mapArray, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { SESSION_RECENT_LIMIT } from "@/context/global-sync/types"
 import { useGlobal, type ServerCtx } from "@/context/global"
@@ -242,16 +242,14 @@ export function useServerHosts(input: {
     return { read }
   }
 
-  // One set of effects per server, kept while it is in the list and not the current one.
-  const followed = createMemo(
-    () =>
-      new Map(
-        keys().flatMap((key) => {
-          const conn = untrack(() => connection(key))
-          return conn ? [[key, follow(key, global.ensureServerCtx(conn))] as const] : []
-        }),
-      ),
+  // One set of effects per server, kept while it is in the list and not the current one, whatever happens to the others.
+  const following = createMemo(
+    mapArray(keys, (key) => {
+      const conn = connection(key)
+      return conn ? [[key, follow(key, global.ensureServerCtx(conn))] as const] : []
+    }),
   )
+  const followed = createMemo(() => new Map(following().flat()))
 
   const hosts = createMemo(() =>
     keys().flatMap((key): TreeHost[] => {
@@ -325,25 +323,8 @@ export function useServerHosts(input: {
     }),
   )
 
-  const ids = createMemo(
-    () =>
-      new Set(
-        keys().flatMap((key) =>
-          global
-            .ensureServerCtx(connection(key)!)
-            .projects.list()
-            .flatMap(checkouts)
-            .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions.map((item) => item.id) ?? []),
-        ),
-      ),
-    undefined,
-    { equals: (a, b) => a.size === b.size && [...a].every((id) => b.has(id)) },
-  )
-
   return {
     hosts,
-    /** Whether another host lists this session id too. */
-    twin: (id: string) => ids().has(id),
     /**
      * "Show N more" of another server's repository: reads its older sessions, all at once as the current server's are.
      * Undefined when the group is not one of these; false when the read failed.

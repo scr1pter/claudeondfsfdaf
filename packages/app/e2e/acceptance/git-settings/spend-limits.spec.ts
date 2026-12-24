@@ -9,6 +9,7 @@ import {
   openSettings,
   restartEngine,
   sendPrompt,
+  settingsPanel,
   test,
   transcript,
 } from "../helpers"
@@ -59,7 +60,7 @@ async function installSpendBridge(page: Page, dir: string) {
 
 async function spendPanel(page: Page) {
   const settings = await openSettings(page, "Spend limits")
-  return settings.getByRole("tabpanel", { name: "Spend limits" })
+  return settingsPanel(settings, "Spend limits")
 }
 
 function field(panel: Locator, column: string, label: string) {
@@ -81,7 +82,9 @@ test("the web build has no spend ledger, so Settings leaves Spend limits out", a
 test.describe("with the desktop spend ledger", () => {
   // $1,000 per million tokens: the scripted reply's 12 prompt and 8 completion tokens cost $0.02 a step.
   test.beforeAll(() =>
-    restartEngine({ config: { provider: { scripted: { models: { "test-model": { cost: { input: 1000, output: 1000 } } } } } } }),
+    restartEngine({
+      config: { provider: { scripted: { models: { "test-model": { cost: { input: 1000, output: 1000 } } } } } },
+    }),
   )
   test.afterAll(() => restartEngine())
 

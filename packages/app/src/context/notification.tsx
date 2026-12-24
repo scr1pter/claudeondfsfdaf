@@ -319,15 +319,22 @@ function createServerNotificationState(input: {
     })
   }
 
+  // An event has no Solid owner, so the lookup brings its own: what it opened for the project goes with it.
   const lookup = async (directory: string, sessionID?: string) => {
     if (!sessionID) return undefined
-    const sync = serverSync().ensureDirSyncContext(directory)
-    const session = sync.session.get(sessionID)
-    if (session) return session
-    return sync.session
-      .sync(sessionID)
-      .then(() => sync.session.get(sessionID))
-      .catch(() => undefined)
+    return createRoot((dispose) => {
+      const sync = serverSync().ensureDirSyncContext(directory)
+      const session = sync.session.get(sessionID)
+      if (session) {
+        dispose()
+        return session
+      }
+      return sync.session
+        .sync(sessionID)
+        .then(() => sync.session.get(sessionID))
+        .catch(() => undefined)
+        .finally(dispose)
+    })
   }
 
   const viewedInCurrentSession = (directory: string, sessionID?: string) => {
@@ -423,6 +430,8 @@ function createServerNotificationState(input: {
       })
       const href = sessionID ? `/${base64Encode(directory)}/session/${sessionID}` : `/${base64Encode(directory)}`
       if (
+        // The main window tells it: the browser's own copies stand over the page or the chat.
+        !platform.surface &&
         viewedInCurrentSession(directory, sessionID) &&
         !freeModelsLimitNotice(error) &&
         // A refused prompt is also the failed send's reply, which the composer shows.
@@ -468,6 +477,7 @@ function createServerNotificationState(input: {
       return
     }
     if (event.type === "tui.toast.show") {
+      if (platform.surface) return
       showToast({
         title: event.properties.title,
         description: event.properties.message,

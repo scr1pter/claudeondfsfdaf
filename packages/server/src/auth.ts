@@ -1,12 +1,13 @@
 export * as ServerAuth from "./auth"
 
+import { FSUtil } from "@vectordevai/core/fs-util"
 import { legacyName } from "@vectordevai/core/flag/legacy"
 import { SessionV2 } from "@vectordevai/core/session"
 import { WorkspaceV2 } from "@vectordevai/core/workspace"
 import type { Principal } from "@vectordevai/protocol/middleware/authorization"
 import { Config as EffectConfig, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { HttpRouter, HttpServerRequest } from "effect/unstable/http"
-import { realpathSync, statSync } from "node:fs"
+import { statSync } from "node:fs"
 import { isIP } from "node:net"
 
 export type Credentials = {
@@ -130,11 +131,13 @@ function directoryClaims(input: Option.Option<string>) {
   )
 }
 
+// A session's directory is spelled by FSUtil.resolve, and the two are compared as text. On Windows realpathSync alone
+// would keep short names (RUNNER~1) and letter case as they were given, and the guest could open nothing.
 function canonicalDirectories(input: Readonly<Record<string, string>> | undefined) {
   return new Map(
     Object.entries(input ?? {}).flatMap(([workspaceID, directory]) => {
       try {
-        const canonical = realpathSync(directory)
+        const canonical = FSUtil.resolve(directory)
         if (!statSync(canonical).isDirectory()) return []
         return [[workspaceID, canonical] as const]
       } catch {

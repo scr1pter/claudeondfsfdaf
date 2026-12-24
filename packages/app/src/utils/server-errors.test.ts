@@ -4,8 +4,10 @@ import type { ConfigInvalidError, ProviderModelNotFoundError } from "./server-er
 import {
   formatServerError,
   formatWorkspaceFailure,
+  isPassingError,
   isSessionNotFoundError,
   parseReadableConfigInvalidError,
+  sessionNotFoundError,
 } from "./server-errors"
 
 function fill(text: string, vars?: Record<string, string | number>) {
@@ -193,6 +195,14 @@ describe("isSessionNotFoundError", () => {
       ),
     ).toBe(false)
   })
+})
+
+test("only a server that was busy or away is worth asking again", () => {
+  const answer = (status: number) => new Error("Failed", { cause: { body: {}, status } })
+  expect([500, 503, 429, 408].map((status) => isPassingError(answer(status)))).toEqual([true, true, true, true])
+  expect([400, 401, 403, 404].map((status) => isPassingError(answer(status)))).toEqual([false, false, false, false])
+  expect(isPassingError(new TypeError("Failed to fetch"))).toBe(true)
+  expect(isPassingError(sessionNotFoundError("ses_gone"))).toBe(false)
 })
 
 // Owner's wording review, 23 October 2026: a per-minute limit is not free tokens running out.

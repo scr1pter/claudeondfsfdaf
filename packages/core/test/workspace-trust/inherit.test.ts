@@ -16,6 +16,48 @@ async function settings(directory: string) {
   await fs.writeFile(path.join(directory, "runtime", "tool"), "Approved executable")
 }
 
+describe("the approved copy of a workspace", () => {
+  // The first plan makes the project's `.vector` folder. It holds no file the approval covers, so the approval stands.
+  test("gets a folder that appeared since, empty, and still refuses a missing, changed or linked file", async () => {
+    await using workspace = await tmpdir()
+    await using state = await tmpdir()
+    await using outside = await tmpdir()
+    const config = path.join(workspace.path, "vector.json")
+    await fs.writeFile(config, JSON.stringify({ username: "x" }))
+    const load = async () =>
+      WorkspaceTrust.materialize(state.path, await WorkspaceTrust.snapshot(workspace.path, [config]))
+    const first = await load()
+
+    await fs.mkdir(path.join(workspace.path, ".vector"))
+    const second = await load()
+    expect(second.fingerprint).toBe(first.fingerprint)
+    const copy = WorkspaceTrust.materializedPath(second, path.join(workspace.path, ".vector"))
+    expect((await fs.lstat(copy)).isDirectory()).toBe(true)
+    expect(await fs.readdir(copy)).toEqual([])
+    await load()
+
+    // A folder is made, never taken from a link or a file that stands in its place.
+    await fs.rmdir(copy)
+    await fs.symlink(outside.path, copy, "junction")
+    await expect(load()).rejects.toThrow("is missing")
+    await fs.unlink(copy)
+    await fs.writeFile(copy, "")
+    await expect(load()).rejects.toThrow("is missing")
+    await fs.unlink(copy)
+    await load()
+
+    const file = WorkspaceTrust.materializedPath(second, config)
+    const approved = await fs.readFile(file)
+    await fs.chmod(file, 0o600)
+    await fs.writeFile(file, JSON.stringify({ username: "other" }))
+    await expect(load()).rejects.toThrow("changed at")
+    await fs.rm(file)
+    await expect(load()).rejects.toThrow("changed at")
+    await fs.writeFile(file, approved)
+    await load()
+  })
+})
+
 describe("workspace trust inheritance", () => {
   test("content keys rebase captured files and execution directories while approval fingerprints remain path-bound", async () => {
     await using root = await tmpdir()

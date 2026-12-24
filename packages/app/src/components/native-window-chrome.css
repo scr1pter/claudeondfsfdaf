@@ -51,3 +51,18 @@ html[data-vector-native-chrome]
   height: calc(100dvh - var(--vector-native-chrome-height)) !important;
   max-height: calc(100dvh - var(--vector-native-chrome-height)) !important;
 }
+
+/*
+ * Signature on Windows: no strip, so what opens at the window's top right leaves room for the window's own buttons.
+ * The stage's own rows do the same in signature/frame/frame.css and session-tabs.css. !important: the banner and the
+ * dashboard bring their padding as utility classes.
+ */
+html[data-shell="signature"][data-vector-native-chrome="windows"]
+  :is(
+    [data-component="prompt-trust-banner"],
+    .vxs-runs > header,
+    [data-vxs-review="sheet"] .vxs-rv-head,
+    [data-vector-agent-dashboard-header]
+  ) {
+  padding-right: calc(12px + var(--vector-native-chrome-right, 138px)) !important;
+}

@@ -1,5 +1,4 @@
 import type { Artifact } from "@vectordevai/schema/artifact"
-import type { MemoryResearchDetail } from "@vectordevai/sdk/v2/client"
 import { Markdown } from "@vectordevai/session-ui/markdown"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
@@ -12,17 +11,21 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
 import { usePlatform } from "@/context/platform"
-import { chipTitle, citedNote, reportMarkdown } from "@/features/research/research-model"
+import { SDKProvider } from "@/context/sdk"
+import { ResearchReportArticle, showCited } from "@/features/research/report-article"
 import type { PanelContext } from "../../registry/context"
 import type { Body, BodyLoader } from "./artifact-body"
 import { ArtifactGlyph, Chevron } from "./artifact-glyph"
 import { fileName } from "./artifacts-model"
+import type { Cited } from "./open"
 import { openTarget, type ArtifactActions } from "./use-artifact-actions"
 
 const FORMATS = ["markdown", "json", "docx", "pdf"] as const
 
 export function ArtifactPreview(props: {
   t: PanelContext["t"]
+  /** The project the artifact is from: the full screen has no project of its own around it. */
+  directory: string
   item: Artifact.Info
   title: string
   session: string
@@ -45,9 +48,11 @@ export function ArtifactPreview(props: {
 }) {
   const [body, setBody] = createSignal<Body>()
   const [tries, setTries] = createSignal(0)
+  const runID = () => (props.item.source.type === "report" ? props.item.source.runID : undefined)
   createEffect(
     on(
-      () => `${props.item.id}\n${props.item.updated}\n${tries()}`,
+      // A report's article reads a new version itself, and keeps the reader's place.
+      () => `${props.item.id}\n${runID() ? "" : props.item.updated}\n${tries()}`,
       () => {
         const abort = new AbortController()
         onCleanup(() => abort.abort())
@@ -62,12 +67,22 @@ export function ArtifactPreview(props: {
     ),
   )
 
+  // A report that could not be read has no article to notice a new version.
+  createEffect(
+    on(
+      () => props.item.updated,
+      () => {
+        if (runID() && body()?.type !== "report") setTries((count) => count + 1)
+      },
+      { defer: true },
+    ),
+  )
+
   const missing = () => {
     const value = body()
     if (props.item.source.type === "file" && props.item.source.exists === false) return true
     return value?.type === "none" && value.reason === "missing"
   }
-  const runID = () => (props.item.source.type === "report" ? props.item.source.runID : undefined)
   const target = () => (props.actions.reaches() ? openTarget(props.item) : undefined)
   const file = () => fileName(props.item, props.title)
   const menuWidth = 200
@@ -235,12 +250,13 @@ export function ArtifactPreview(props: {
       >
         <ArtifactBody
           t={props.t}
+          directory={props.directory}
           item={props.item}
           title={props.title}
           body={body()}
           onDownload={() => props.actions.download(props.item)}
           onRetry={() => setTries((count) => count + 1)}
-          onCite={(source) => props.actions.reaches() && props.actions.sources(props.item, source)}
+          onCite={props.actions.reaches() ? (cited) => props.actions.sources(props.item, cited) : undefined}
         />
       </div>
     </>
@@ -257,12 +273,14 @@ const REASONS = {
 
 function ArtifactBody(props: {
   t: PanelContext["t"]
+  directory: string
   item: Artifact.Info
   title: string
   body: Body | undefined
   onDownload(): void
   onRetry(): void
-  onCite(source: { source: string; note: string } | undefined): void
+  /** Left out where no Sources pane can open; a citation then goes to its line in the report's own list. */
+  onCite?: (cited: Cited) => void
 }) {
   const platform = usePlatform()
   // What the agent wrote may link anywhere. Only a web or mail address leaves, through the system browser; any other
@@ -292,7 +310,7 @@ function ArtifactBody(props: {
       </Match>
       <Match when={as("markdown")}>
         {(body) => (
-          <article aria-label={props.title} onClick={follow} onAuxClick={follow}>
+          <article data-part="document" aria-label={props.title} onClick={follow} onAuxClick={follow}>
             <Markdown text={body().text} cacheKey={`artifact:${key()}`} />
           </article>
         )}
@@ -317,10 +335,21 @@ function ArtifactBody(props: {
           </div>
         )}
       </Match>
-      <Match when={as("report")}>
-        {(body) => (
-          <ReportCard t={props.t} title={props.title} detail={body().detail} cacheKey={key()} onCite={props.onCite} />
-        )}
+      <Match when={as("report")} keyed>
+        {(body) => {
+          let page: HTMLDivElement | undefined
+          return (
+            <div ref={page} onClick={follow} onAuxClick={follow}>
+              <SDKProvider directory={props.directory}>
+                <ResearchReportArticle
+                  sessionID={body.detail?.run.session_id ?? props.item.sessionID}
+                  runID={props.item.source.type === "report" ? props.item.source.runID : ""}
+                  onCite={(cited) => (props.onCite ? props.onCite(cited) : showCited(page, cited))}
+                />
+              </SDKProvider>
+            </div>
+          )
+        }}
       </Match>
       <Match when={as("none")}>
         {(body) => (
@@ -340,67 +369,5 @@ function ArtifactBody(props: {
         )}
       </Match>
     </Switch>
-  )
-}
-
-/** The report in the board's frame, drawn with today's Markdown and citation rules. */
-function ReportCard(props: {
-  t: PanelContext["t"]
-  title: string
-  detail: MemoryResearchDetail
-  cacheKey: string
-  onCite(source: { source: string; note: string } | undefined): void
-}) {
-  const platform = usePlatform()
-  // The card draws the title itself.
-  const text = () => reportMarkdown(props.detail.report ?? "").replace(/^#[ \t]+.*\n*/, "")
-  const note = (link: Element) => {
-    const id = citedNote(link.getAttribute("href"))
-    return props.detail.notes.find((item) => item.id === id)
-  }
-  // Each citation shows its source's number, and names the source. Running this twice leaves the same page.
-  const decorate = (root: HTMLDivElement) => {
-    for (const link of root.querySelectorAll("a")) {
-      if (!citedNote(link.getAttribute("href"))) continue
-      const cited = note(link)
-      const index = props.detail.sources.findIndex((source) => source.id === cited?.source)
-      if (index >= 0) link.textContent = String(index + 1)
-      link.dataset.part = "citation"
-      link.removeAttribute("target")
-      link.title = chipTitle(cited, props.detail.sources[index])
-      link.setAttribute("aria-label", `${link.textContent}: ${link.title}`)
-    }
-  }
-  const follow = (event: MouseEvent) => {
-    const link = event.target instanceof Element ? event.target.closest("a") : null
-    if (!link) return
-    event.preventDefault()
-    event.stopPropagation()
-    const href = link.getAttribute("href") ?? ""
-    if (citedNote(href)) {
-      const cited = note(link)
-      props.onCite(cited && { source: cited.source, note: cited.id })
-      return
-    }
-    if (/^https?:\/\//i.test(href)) platform.openLink(href)
-  }
-
-  return (
-    <article data-part="report" aria-label={props.title} onClick={follow} onAuxClick={follow}>
-      <div data-part="tags">
-        <span data-part="label">{props.t("vxs.artifacts.report.label")}</span>
-        <span data-part="preview-tag">{props.t("vxs.artifacts.report.preview")}</span>
-        <Show when={props.detail.run.kept}>
-          <span data-part="tag">{props.t("vxs.artifacts.kept")}</span>
-        </Show>
-      </div>
-      <h1>{props.title}</h1>
-      <div data-part="line">
-        {props.t(props.detail.sources.length === 1 ? "vxs.artifacts.sources.one" : "vxs.artifacts.sources.other", {
-          count: props.detail.sources.length,
-        })}
-      </div>
-      <Markdown text={text()} cacheKey={`artifact:${props.cacheKey}`} decorate={decorate} />
-    </article>
   )
 }

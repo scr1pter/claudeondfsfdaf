@@ -50,6 +50,7 @@ const contents = () => {
       state.closed = true
     },
     isLoading: () => false,
+    isFocused: () => false,
     navigationHistory: { canGoBack: () => false, canGoForward: () => false, goBack: () => undefined },
     executeJavaScript: answer,
     // Only the wait helpers run in their own world.
