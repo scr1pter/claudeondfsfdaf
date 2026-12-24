@@ -413,6 +413,27 @@ test("a session of another server that is pinned stands in Pinned, says where it
   await expect(pinned).toHaveCount(2)
 })
 
+test("a session pinned in the sidebar keeps its pin when another server is selected", async ({ page, box }) => {
+  await open(page, [box])
+  // A page whose address names no server.
+  await page.goto("/")
+  const pinned = page.locator('[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]')
+  const mine = page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_warn"]')
+  await page.getByRole("button", { name: /^Show \d+ more$/ }).click()
+  await mine.hover()
+  await mine.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  await expect(pinned).toHaveText([/^Warn on review model evidence/])
+  await page.evaluate((url) => localStorage.setItem("vector.settings.dat:defaultServerUrl", url), box.url)
+  await page.reload()
+  // The box is "This computer" now, as a server on this machine that is selected.
+  await expect(host(page, "This computer").getByRole("button", { name: "packaging" })).toBeVisible()
+  await expect(pinned).toHaveText([/^Warn on review model evidence/])
+  await pinned.click()
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_warn$/)
+  await expect(page).not.toHaveURL(new RegExp(base64Encode(box.url)))
+})
+
 /** The open tabs, as "server session". */
 const tabs = (page: Page) =>
   page.evaluate(() =>

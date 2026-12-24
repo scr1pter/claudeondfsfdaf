@@ -272,11 +272,11 @@ export function useSessionActions(
 
   // Pinned under any name of the session's server is pinned, and Unpin takes away each of them, so the header, the row
   // and the sidebar's Pinned group always agree.
-  const pinServers = () => {
+  const pinServer = () => {
     const key = serverKey()
-    const own = key ? requireServerKey(key) : server.key
-    return pinNames(own, own === server.key)
+    return key ? requireServerKey(key) : server.key
   }
+  const pinServers = () => pinNames(pinServer(), pinServer() === server.key)
   const isPinned = (sessionID: string) => pinServers().some((name) => pinned.isPinned(name, sessionID))
 
   const canPush = () => ServerConnection.here(platform.platform, serverSDK().server)
@@ -313,7 +313,8 @@ export function useSessionActions(
     togglePin: (sessionID: string) =>
       isPinned(sessionID)
         ? pinServers().forEach((name) => pinned.unpin(name, sessionID))
-        : pinned.pin(serverKey() ?? "local", sessionID),
+        : // Under the server's own key: "local" would be the pin of whichever server is selected later.
+          pinned.pin(pinServer(), sessionID),
     copyLink: (sessionID: string, copied: string) =>
       navigator.clipboard
         .writeText(new URL(href(sessionID), location.origin).toString())
