@@ -60,6 +60,7 @@ import { ComputerMention } from "@/features/computer/mention"
 import { ComputerMentionLookup } from "@/features/computer/mention-lookup"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { Hands } from "@vectordevai/schema/hands"
+import { findCovers } from "@vectordevai/session-ui/pierre/find-cover"
 import { openComputerSetup } from "@/features/computer/open-setup"
 import { supportsImageInput } from "@/utils/task-intelligence"
 import { ACCEPTED_FILE_TYPES, pickAttachmentFiles } from "./prompt-input/files"
@@ -1178,13 +1179,37 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
   const appList = createMemo((): AtOption[] => (computer ? computerRows.apps : []))
   const setupComputer = computer
-    ? (target?: ComputerSendGate.SetupTarget) =>
+    ? (
+        target?: ComputerSendGate.SetupTarget,
+        options: Pick<NonNullable<Parameters<typeof openComputerSetup>[2]>, "active" | "next"> = {},
+      ) =>
         void openComputerSetup(dialog, computer, {
           target,
           active: () => !computerDisposed,
           onFinished: () => void mentionLookup?.refresh(),
+          ...options,
         })
     : undefined
+
+  let handsPicks = 0
+  /**
+   * After Hands was picked in the new design: opens only what is missing, while the draft stays, or runs `send`. What
+   * setup cannot fix keeps the row's sentence, and the send gate refuses with it.
+   */
+  const afterHands = (send?: () => void) => {
+    const pick = ++handsPicks
+    const target = prompt.capture()
+    const covers = findCovers()
+    // Another session may be open when the answer comes: neither setup nor the message belongs to it.
+    const here = () => !computerDisposed && prompt.capture() === target
+    // Only the newest pick opens setup, and never over what was opened since: it would replace a dialog and its words.
+    const free = () => here() && pick === handsPicks && findCovers().every((cover) => covers.includes(cover))
+    void ComputerSendGate.readiness(computer, { permissions: "consented" }).then((readiness) => {
+      if (!here()) return
+      if (!ComputerSendGate.needsSetup(readiness)) return send?.()
+      if (free()) setupComputer?.(readiness.only ?? "setup", { active: free, next: send ? "send" : "write" })
+    })
+  }
 
   const handleAtSelect = (option: AtOption | undefined) => {
     if (!option) return
@@ -1198,13 +1223,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         end: 0,
         ...(option.type === "app" ? { app: { key: option.key, name: option.name } } : {}),
       })
+      if (signature()) return afterHands()
       // A pill is a hint, never permission. When onboarding can make Hands ready, it opens and the draft stays; what it
       // cannot fix keeps the row's sentence, and the send gate refuses with it.
-      const target = prompt.capture()
-      void mentionLookup?.refresh().then(async (readiness) => {
-        if (!ComputerSendGate.needsSetup(readiness)) return
-        const step = await ComputerSendGate.setupTarget(computer, readiness)
-        if (!computerDisposed && prompt.capture() === target) setupComputer?.(step)
+      void mentionLookup?.refresh().then((readiness) => {
+        if (ComputerSendGate.needsSetup(readiness) && !computerDisposed) setupComputer?.()
       })
       return
     }
@@ -1440,21 +1463,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
     setDraft(draft)
     restoreFocus()
-    const target = prompt.capture()
     const own = prompt.current()
-    // A send checks the system's permissions too; picking the row never probes them.
-    const check = send ? ComputerSendGate.readiness(computer, { permissions: true }) : mentionLookup?.refresh()
-    void check?.then(async (readiness) => {
-      // Another session is open now: neither setup nor the message belongs to it.
-      if (computerDisposed || prompt.capture() !== target) return
-      if (ComputerSendGate.needsSetup(readiness)) {
-        const step = send ? (readiness.only ?? "setup") : await ComputerSendGate.setupTarget(computer, readiness)
-        if (computerDisposed || prompt.capture() !== target) return
-        return setupComputer?.(step)
-      }
-      // Edited since: that is not the message that was sent.
-      if (prompt.current() === own) send?.()
-    })
+    // Edited since: that is not the message that was sent.
+    afterHands(send && (() => prompt.current() === own && send()))
   }
 
   /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */

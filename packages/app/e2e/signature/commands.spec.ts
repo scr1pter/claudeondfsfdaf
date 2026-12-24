@@ -4,7 +4,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import type { ComputerTestWindow } from "../utils/fake-computer"
+import { pushInputSetup, type ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import { seedSignature, SETTINGS_KEY } from "./flag"
@@ -191,9 +191,9 @@ const WINDOWS: Options["hands"] = {
     },
   },
 }
+/** The desktop's status says ready: only its permission view knows that another app has the Stop shortcut. */
 const TAKEN: Options["hands"] = {
   ...READY,
-  status: { available: false, reason: "permissions" },
   permissions: { ...(READY!.permissions as Computer.PermissionsView), stopShortcut: "taken" },
 }
 /** The "@" list looks for files too; none are found. */
@@ -242,17 +242,122 @@ for (const way of WAYS) {
   })
 }
 
-test("someone new gets the whole setup at once, without waiting for the permission check", async ({ page }) => {
-  await open(page, { hands: {}, engineHands: ENGINE_READY })
+/** Every permission check waits; the returned function answers the oldest one that does. */
+async function holdPermissions(page: Page) {
   await page.waitForFunction(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)
-  // A permission check that never answers.
   await page.evaluate(() => {
-    ;(window as ComputerTestWindow).__vectorE2E!.computerControl!.permissions = () => new Promise(() => {})
+    const control = (window as ComputerTestWindow).__vectorE2E!.computerControl!
+    const answer = control.permissions
+    const held: (() => void)[] = []
+    Object.assign(window, { __heldPermissions: held })
+    control.permissions = () => new Promise((resolve) => held.push(() => resolve(answer())))
   })
+  const waiting = () =>
+    page.evaluate(() => (window as unknown as { __heldPermissions: unknown[] }).__heldPermissions.length)
+  return {
+    waiting,
+    answer: () =>
+      page.evaluate(() => (window as unknown as { __heldPermissions: (() => void)[] }).__heldPermissions.shift()!()),
+  }
+}
+
+for (const typed of ["/computeragent", "/computeragent open Notes"])
+  test(`${typed}: someone new gets the whole setup at once, before any permission check`, async ({ page }) => {
+    await open(page, { hands: {}, engineHands: ENGINE_READY })
+    const sends = watchSends(page)
+    const permissions = await holdPermissions(page)
+    await type(page, typed)
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Not now" })).toBeVisible({ timeout: 3_000 })
+    // The one read is the setup's own, once it is open.
+    expect(await permissions.waiting()).toBeLessThanOrEqual(1)
+    expect(sends).toEqual([])
+  })
+
+test("a slow answer to a pick opens nothing over what was opened meanwhile", async ({ page }) => {
+  await open(page, { hands: TAKEN, engineHands: ENGINE_READY, cloud: {} })
+  await noFiles(page)
+  const permissions = await holdPermissions(page)
+  const pick = async (count: number) => {
+    await type(page, `@${Hands.MENTION}`)
+    await page.locator('[data-computer-row="feature"]').click()
+    await expect(pill(page)).toHaveCount(count)
+    await expect.poll(permissions.waiting).toBe(1)
+  }
+  // The search palette, with words in it.
+  await pick(1)
+  await page.keyboard.press("Meta+k")
+  const palette = page.getByRole("dialog", { name: "Search" })
+  await expect(palette.getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("slow tests")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(palette.getByRole("combobox")).toHaveValue("slow tests")
+  await page.keyboard.press("Escape")
+  await expect(palette).toHaveCount(0)
+
+  // A dialog, with words in it.
+  await pick(2)
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+  const job = page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" })
+  await job.fill("run the slow tests")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(job).toHaveValue("run the slow tests")
+})
+
+test("of two picks only the newest opens anything", async ({ page }) => {
+  await open(page, { hands: TAKEN, engineHands: ENGINE_READY })
+  await noFiles(page)
+  const permissions = await holdPermissions(page)
+  for (const count of [1, 2]) {
+    await type(page, `@${Hands.MENTION}`)
+    await page.locator('[data-computer-row="feature"]').click()
+    await expect(pill(page)).toHaveCount(count)
+    await expect.poll(permissions.waiting).toBe(count)
+  }
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await permissions.answer()
+  await expect(page.getByRole("dialog").getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
+})
+
+test("a passed mouse and keyboard check says to send again only after a send", async ({ page }) => {
+  await open(page, { hands: WINDOWS, engineHands: ENGINE_READY })
+  const done = page.locator('[data-component="toast-v2"]', { hasText: "Your mouse and keyboard work." })
+  const pass = async () => {
+    await expect(page.getByRole("dialog")).toContainText("Move your mouse, then tap Shift.")
+    await pushInputSetup(page, { state: "ready", mouse: true, keyboard: true })
+    await expect(done).toBeVisible()
+  }
   await type(page, "/computeragent")
   await expect(row(page, "computeragent")).toBeVisible()
   await page.keyboard.press("Enter")
-  await expect(page.getByRole("dialog").getByRole("button", { name: "Not now" })).toBeVisible({ timeout: 3_000 })
+  await pass()
+  await expect(done).not.toContainText("Send your message again.")
+  await done.getByRole("button", { name: "Close" }).click()
+  await expect(done).toHaveCount(0)
+
+  await pushInputSetup(page, { state: "needs-calibration", mouse: false, keyboard: false })
+  await editor(page).press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await type(page, "/computeragent open Notes")
+  await page.keyboard.press("Enter")
+  await pass()
+  await expect(done).toContainText("Send your message again.")
+})
+
+test("with the switch off, the @ row opens today's whole setup, whatever is missing", async ({ page }) => {
+  await open(page, { hands: WINDOWS, engineHands: ENGINE_READY }, { on: false })
+  await noFiles(page)
+  await type(page, `@${Hands.MENTION}`)
+  await page.locator('[data-computer-row="feature"]').click()
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Not now", exact: true })).toBeVisible()
+  await expect(page.locator('[data-component="computer-input-check"]')).toHaveCount(0)
 })
 
 test("/computer with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
