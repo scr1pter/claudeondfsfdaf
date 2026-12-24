@@ -1011,9 +1011,9 @@ size_t run_input_tests() {
     }
   });
   test([] {
-    Fixture fixture; fixture.guardian->late_downs = 1; bool complete = false; uint32_t released = 0;
+    Fixture fixture; fixture.guardian->late_downs = 1; bool stopped = false, complete = false; uint32_t released = 0;
     fixture.guardian->on_observed = [&](bool down) {
-      if (!down) return; fixture.guardian->on_observed = {};
+      if (!down || stopped) return; stopped = true; // Clearing the hook here would destroy this closure while it runs.
       fixture.service->release_all_async([&](bool value, uint32_t count) { complete = value; released = count; }); fixture.pump();
     };
     fixture.send(L"input.click"); fixture.pump(); // Stop already answered the caller, so this handler stays silent.
