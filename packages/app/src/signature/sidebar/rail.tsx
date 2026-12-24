@@ -1,11 +1,12 @@
 // The collapsed rail (FRAME 3.12; Chat 348-383): Show sidebar, New session, Search, Live (rail-live.tsx) and
 // Vectorscope, then one tile per session that needs you, runs or is unread, and the account and Settings at the foot.
 // The tiles come from the tree's data (tree/use-tree.ts), in the order the tree lists them.
-import { For, Match, Show, Switch } from "solid-js"
+import { createEffect, For, Match, on, Show, Switch } from "solid-js"
 import { sidebarFacts } from "../data/sidebar-facts"
 import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
 import { handFocus, SIDEBAR_TOGGLE } from "../frame/hand-focus"
+import { MESSAGE_BOX } from "../frame/toast-focus"
 import { accountWords, useAccountRow } from "./footer/account"
 import { DiamondGlyph, NewSessionGlyph, SearchGlyph, VectorscopeGlyph } from "./glyphs"
 import { shortcut } from "./keys"
@@ -26,6 +27,18 @@ export function SidebarRail() {
       plan: row.plan && row.subscribed ? ctx.t("vxs.sidebar.account.plan", { plan: row.plan }) : row.plan,
     }
   }
+  // A session that is opened is read, and its tile goes: the keyboard goes with the session, to its message box.
+  const opened = { at: -Infinity }
+  createEffect(
+    on(
+      tree.tiles,
+      () => {
+        if (performance.now() - opened.at < 3000)
+          handFocus(() => {}, ['[data-vxs-rail-tile][aria-current="page"]', ...MESSAGE_BOX], true)
+      },
+      { defer: true },
+    ),
+  )
 
   return (
     <>
@@ -101,7 +114,9 @@ export function SidebarRail() {
                 })}
                 title={ctx.t("vxs.tree.rail.tileTip", { title: tile.title, project: tile.project })}
                 onClick={() => {
-                  if (tile.href) ctx.navigate(tile.href)
+                  if (!tile.href) return
+                  opened.at = performance.now()
+                  ctx.navigate(tile.href)
                 }}
               >
                 <span aria-hidden="true" data-slot="glyph">

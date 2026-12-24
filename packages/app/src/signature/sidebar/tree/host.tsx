@@ -182,6 +182,15 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
   const [button, setButton] = createSignal<HTMLElement>()
   const list = createMemo(() => props.tree.list(props.group))
   const counts = createMemo(() => projectCounts(props.group.sessions))
+  // "Show N more" goes once it is pressed: the keyboard is then on the first row it brought, or on the last one while
+  // older sessions are read.
+  const showMore = (button: HTMLElement) => {
+    const sidebar = button.closest("[data-vxs-sidebar]")
+    const before = new Set(list().rows.map((row) => row.id))
+    void props.tree.unfold(props.group)
+    const rows = list().rows.map((row) => row.id)
+    if (sidebar) focusRow(sidebar, [...rows.filter((id) => !before.has(id)), ...rows.toReversed()])
+  }
   const tip = () =>
     [
       props.group.name,
@@ -263,7 +272,7 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
         </Show>
         <Show when={list().more}>
           <div data-vxs-part="tree-more">
-            <button type="button" data-component="vxs-tree-more" onClick={() => void props.tree.unfold(props.group)}>
+            <button type="button" data-component="vxs-tree-more" onClick={(event) => showMore(event.currentTarget)}>
               {ctx.t(list().rows.length + list().live.length ? "vxs.tree.fold.more" : "vxs.tree.fold.sessions", {
                 count: list().more,
               })}
