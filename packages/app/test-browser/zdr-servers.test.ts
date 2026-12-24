@@ -53,15 +53,37 @@ const connection = (host: string): Connection.Any => ({ type: "http", http: { ur
 /** What each engine answers; anything else it is asked gets an empty answer. */
 const engines: Record<string, { zdr: Answer; capabilities: Answer; health: Answer }> = {}
 const asked: string[] = []
+/** The prompts each engine took. */
+const prompts: string[] = []
+const SESSION = { id: "ses_1", title: "Report", directory: "/repo", projectID: "prj_1", time: { created: 1, updated: 1 } }
+/** What a conversation's folder loads; everything else is an empty object. */
+const folder: Record<string, unknown> = {
+  "/project": [],
+  "/project/current": { id: "prj_1", worktree: "/repo", sandboxes: [] },
+  "/path": { directory: "/repo", worktree: "/repo", home: "/home/me", state: "/state", config: "/config" },
+  "/provider": { all: [], default: {}, connected: [] },
+  "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
+  "/command": [],
+  "/permission": [],
+  "/question": [],
+  "/experimental/reference": [],
+  "/session": [SESSION],
+  "/session/ses_1": SESSION,
+  "/session/ses_1/message": [],
+}
 const network = async (input: Request | string | URL) => {
   const url = new URL(input instanceof Request ? input.url : input)
   const engine = engines[url.host]!
+  if (url.pathname.endsWith("/prompt_async")) {
+    prompts.push(url.host)
+    return new Response(null, { status: 204 })
+  }
   if (url.pathname === "/zdr" || url.pathname === "/experimental/capabilities") asked.push(`${url.host}${url.pathname}`)
   if (url.pathname === "/zdr") return engine.zdr()
   if (url.pathname === "/experimental/capabilities") return engine.capabilities()
   if (url.pathname === "/global/health") return engine.health()
   if (url.pathname.endsWith("/event")) return new Promise<Response>(() => {})
-  return Response.json(["/project", "/session"].includes(url.pathname) ? [] : {})
+  return Response.json(folder[url.pathname] ?? {})
 }
 
 const cleanups: (() => void)[] = []
@@ -77,6 +99,9 @@ async function load() {
     sdk: await import("@/context/server-sdk"),
     sync: await import("@/context/server-sync"),
     zdr: await import("@/features/zdr/use-zdr"),
+    dialog: await import("@vectordevai/ui/context/dialog"),
+    queue: await import("@/features/followup/followup-queue"),
+    store: await import("@/features/followup/followup-store"),
   }
 }
 
@@ -86,6 +111,12 @@ beforeAll(async () => {
   // The event stream uses the page's own fetch; no test here may reach a real server.
   Object.defineProperty(globalThis, "fetch", { value: network, configurable: true, writable: true })
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web", fetch: network }) }))
+  mock.module("@solidjs/router", () => ({
+    useNavigate: () => () => undefined,
+    useParams: () => ({}),
+    useLocation: () => ({}),
+    useSearchParams: () => [{}, () => undefined],
+  }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   modules = await load()
 })
@@ -93,6 +124,7 @@ beforeEach(() => {
   for (const host of [here, there])
     engines[host] = { zdr: policy(false), capabilities: flags, health: json({ healthy: true, version: "9.9.9" }) }
   asked.length = 0
+  prompts.length = 0
 })
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
@@ -237,4 +269,87 @@ test("an engine that says it is from before the flags has no zero data retention
   const page = open()
   expect(await settled(page.reader)).toBe("known")
   expect(page.reader.hold()).toBeUndefined()
+})
+
+/** The app's queue, with one message saved from earlier for a conversation on the second server. */
+async function openQueue() {
+  const store = modules.store.createFollowupStore({ backend: modules.store.followupBackend({ platform: "web" }) })
+  const server = modules.server.ServerConnection.key(connection(there))
+  await store.update(server, SESSION.id, () => ({
+    items: [
+      {
+        id: "item_1",
+        sessionID: SESSION.id,
+        sessionDirectory: SESSION.directory,
+        prompt: [{ type: "text", content: "Summarize the report", start: 0, end: 20 }],
+        context: [],
+        agent: "build",
+        model: { providerID: "acme", modelID: "coder" },
+        replied: true,
+      },
+    ],
+  }))
+  store.close()
+
+  const component = modules.solid.createComponent
+  const page: { followups?: ReturnType<typeof modules.queue.useFollowups> } = {}
+  const Shown = () => {
+    page.followups = modules.queue.useFollowups()
+    // Without Web Locks only the conversation on screen drains.
+    page.followups.showing(server, SESSION.id)
+    return null
+  }
+  cleanups.push(
+    modules.web.render(
+      () =>
+        component(modules.query.QueryClientProvider, {
+          client: new modules.query.QueryClient(),
+          get children() {
+            return component(modules.server.ServerProvider, {
+              defaultServer: modules.server.ServerConnection.key(connection(here)),
+              servers: [connection(here), connection(there)],
+              get children() {
+                return component(modules.global.GlobalProvider, {
+                  get children() {
+                    return component(modules.dialog.DialogProvider, {
+                      get children() {
+                        return component(modules.queue.FollowupQueueProvider, {
+                          get children() {
+                            return component(Shown, {})
+                          },
+                        })
+                      },
+                    })
+                  },
+                })
+              },
+            })
+          },
+        }),
+      document.createElement("div"),
+    ),
+  )
+  return { items: () => page.followups!.items(server, SESSION.id) }
+}
+
+async function until(done: () => boolean, ms = 5_000) {
+  const end = Date.now() + ms
+  while (!done() && Date.now() < end) await Bun.sleep(10)
+  expect(done()).toBe(true)
+}
+
+test("a queue saved from earlier sends itself only once its own server has said what zero data retention allows", async () => {
+  const answer = Promise.withResolvers<Response>()
+  engines[there]!.zdr = () => answer.promise
+  const queue = await openQueue()
+  // The server is healthy and the folder loads at once; only the answer is missing.
+  await Bun.sleep(1_000)
+  expect(prompts).toEqual([])
+  expect(asked).toContain(`${there}/zdr`)
+  expect(queue.items()).toHaveLength(1)
+
+  answer.resolve(await policy(false)())
+  await until(() => prompts.length > 0)
+  expect(prompts).toEqual([there])
+  await until(() => queue.items().length === 0)
 })
