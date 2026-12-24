@@ -29,6 +29,8 @@ type Props = {
   title: string
   directory: string
   href?: string
+  /** In the Live strip, whose rows end 5 px before the list's. */
+  strip?: boolean
   anchor: () => HTMLElement | undefined
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -100,7 +102,7 @@ function Actions(props: Props) {
       </Show>
       <VxsMenu
         placement="right-start"
-        gutter={-4}
+        gutter={props.strip ? 1 : -4}
         shift={0}
         flip={false}
         getAnchorRect={() => props.anchor()?.getBoundingClientRect()}
