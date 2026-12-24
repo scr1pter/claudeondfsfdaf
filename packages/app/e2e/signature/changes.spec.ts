@@ -290,8 +290,6 @@ test("flag on: Review gives an open Changes pane the focus", async ({ page }) =>
   await page.locator('[data-vxs-tool="changes"]').click()
   const first = page.locator('[data-slot="session-review-v2-file-row"]').first()
   await expect(first).toBeVisible()
-  // A turn that edited one file shows its Review once the pointer is on the row.
-  await page.locator('[data-slot="vxs-edited-row"]').hover()
   await page.locator('[data-slot="vxs-edited-review"]').click()
   await expect(first).toBeFocused()
 })
