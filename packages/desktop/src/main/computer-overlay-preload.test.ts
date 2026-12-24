@@ -174,6 +174,10 @@ test("every field main sends goes through the preload to the page", async () => 
   expect(fields(steps.flatMap((step) => step.sent.buttons))).toEqual(
     ["action", "label", "requestID", "arm", "clickOnly", "primary"].sort(),
   )
+  // The preload keeps its own list of actions and drops a whole view for one it does not know.
+  expect([...new Set(steps.flatMap((step) => step.sent.buttons.map((button) => button.action)))].sort()).toEqual(
+    [...Computer.OverlayAction.literals].sort(),
+  )
 })
 
 /** The real window controller on one fake display. Its banner loads the page it is given beside the real preload. */
