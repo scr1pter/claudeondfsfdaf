@@ -104,7 +104,7 @@
           "ai.vector.app.*"
         ],
         "binary": [
-          "vector-desktop.exe",
+          "Vector.exe",
           "vector-desktop-beta.exe",
           "vector-desktop-dev.exe",
           "vector-computer.exe"
