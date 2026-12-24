@@ -1,4 +1,5 @@
 import windowState from "electron-window-state"
+import { signatureByDefault } from "@vectordevai/app/signature-default"
 import { resolveThemeVariant } from "@vectordevai/ui/theme/resolve"
 import type { DesktopTheme } from "@vectordevai/ui/theme/types"
 import vectorModernThemeJson from "../../../ui/src/theme/themes/vector-modern.json"
@@ -18,6 +19,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
+import { CHANNEL } from "./constants"
 import { exportDebugLogs, write as writeLog } from "./logging"
 import { loggedAddress } from "./security-redaction"
 import { getStore, removeStoreFile } from "./store"
@@ -89,6 +91,7 @@ const materials = createWindowMaterials({
   dark: (win) => (win && titlebarThemes.get(win)?.mode) !== "light",
   background: () => backgroundColor ?? defaultBackgroundColor(),
   updateTitlebar: (win) => updateTitlebar(win),
+  signatureByDefault: signatureByDefault(CHANNEL),
   read: () => getStore().get(WINDOW_DESIGN_KEY),
   write: (design) => (design ? getStore().set(WINDOW_DESIGN_KEY, design) : getStore().delete(WINDOW_DESIGN_KEY)),
 })
