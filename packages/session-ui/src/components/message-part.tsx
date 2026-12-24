@@ -1338,6 +1338,14 @@ export function UserMessageDisplay(props: {
                   onClick={() => {
                     if (type === "image") openImagePreview(file.url, name)
                   }}
+                  role={vxs() && type === "image" ? "button" : undefined}
+                  tabIndex={vxs() && type === "image" ? 0 : undefined}
+                  aria-label={vxs() && type === "image" ? name : undefined}
+                  onKeyDown={(event) => {
+                    if (!vxs() || type !== "image" || (event.key !== "Enter" && event.key !== " ")) return
+                    event.preventDefault()
+                    openImagePreview(file.url, name)
+                  }}
                 >
                   <Show
                     when={type === "image"}
