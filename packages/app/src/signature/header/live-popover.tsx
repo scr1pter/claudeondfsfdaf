@@ -170,8 +170,7 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
                       const href = item().href
                       picked = item().state === "needs" ? href : undefined
                       setOpen(false)
-                      // A review or a cloud run has no page of its own yet: its row only closes the list.
-                      if (href) navigate(href)
+                      navigate(href)
                     }}
                   >
                     <span data-vxs-part="live-row-glyph">

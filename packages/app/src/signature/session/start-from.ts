@@ -31,6 +31,8 @@ export function createStartFrom(input: {
   directory: Accessor<string>
   branch: Accessor<string | undefined>
   worktrees: Accessor<readonly string[]>
+  onReset: (folder: string) => void
+  onDelete: (folder: string) => void
   /** The repository's own folder, which the menu calls the local checkout. */
   root: Accessor<string>
   /** The folder the draft is in. One inside the repository is no worktree of it: it is the local checkout too. */
@@ -114,6 +116,7 @@ export function createStartFrom(input: {
     value: input.value(),
     onChange: input.onChange,
     worktrees: worktrees(),
+    manage: { folders: input.worktrees(), reset: input.onReset, remove: input.onDelete },
     branches: startBranches(store.branches, { busy: busy(), managed: managed() }),
     onBranch: change,
     switching: () => running.switch,

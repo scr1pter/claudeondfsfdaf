@@ -234,9 +234,12 @@ test("flag on: a plain question is answered on the card", async ({ page }) => {
 
 test("flag on: Ask the agent on a finding stays in this conversation while a question waits", async ({ page }) => {
   await open(page, { finding: true })
+  const asked: { path: string; body: string }[] = []
   const made: string[] = []
   page.on("request", (request) => {
-    if (request.method() === "POST" && /\/session$/.test(new URL(request.url()).pathname)) made.push(request.url())
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && /\/session$/.test(path)) made.push(request.url())
+    if (path.endsWith("/prompt_async")) asked.push({ path, body: request.postData() ?? "" })
   })
   await expect(page.locator('[data-component="session-prompt-dock"]')).toContainText("Should the list include")
   await page
@@ -253,6 +256,13 @@ test("flag on: Ask the agent on a finding stays in this conversation while a que
   await expect(box).toHaveText("")
   await expect(page.locator("#main-content, main").first()).toContainText("Vectorscope found a problem")
   await expect(page).toHaveURL(/ses_warn/)
+  expect(asked).toEqual([])
+  // Its button sends it to this conversation, while the question is still there.
+  await page.getByRole("button", { name: "Steer" }).click()
+  await expect.poll(() => asked.map((item) => item.path)).toEqual(["/session/ses_warn/prompt_async"])
+  expect(asked[0]!.body).toContain("Vectorscope found a problem")
+  await expect(page.getByRole("button", { name: "Steer" })).toHaveCount(0)
+  await expect(dock).toContainText("Should the list include")
   expect(made).toEqual([])
 })
 

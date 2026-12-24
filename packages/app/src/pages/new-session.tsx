@@ -156,6 +156,16 @@ export default function NewSessionPage() {
     if (sdk().directory === workspace) projectControls().select(root)
   }
 
+  const askReset = (workspace: string) =>
+    dialog.show(() => (
+      <DialogResetWorkspace
+        directory={workspace}
+        onReset={() => void workspaceActions.reset(projectRoot(), workspace)}
+      />
+    ))
+  const askDelete = (workspace: string) =>
+    dialog.show(() => <DialogDeleteWorkspace directory={workspace} onDelete={() => void deleteWorkspace(workspace)} />)
+
   const takePrompt = (request: ComposerPrompt) => {
     prompt.set(handoffPrompt(request), request.text.length)
     if (request.send) setAutoSubmit(request.text)
@@ -282,19 +292,8 @@ export default function NewSessionPage() {
                 workspaces={sync().project?.sandboxes ?? []}
                 branch={selectedBranch()}
                 onChange={changeWorktree}
-                onReset={(workspace) =>
-                  dialog.show(() => (
-                    <DialogResetWorkspace
-                      directory={workspace}
-                      onReset={() => void workspaceActions.reset(projectRoot(), workspace)}
-                    />
-                  ))
-                }
-                onDelete={(workspace) =>
-                  dialog.show(() => (
-                    <DialogDeleteWorkspace directory={workspace} onDelete={() => void deleteWorkspace(workspace)} />
-                  ))
-                }
+                onReset={askReset}
+                onDelete={askDelete}
                 onDone={() => inputRef?.focus()}
               />
             </Show>
@@ -333,6 +332,8 @@ export default function NewSessionPage() {
           onWorktree={(value) => (value ? changeWorktree(value) : chooseWorktree(undefined))}
           onWorktreeUsed={(draftID) => chooseWorktree(undefined, draftID)}
           onWorktreeMade={worktreeMade}
+          onWorktreeReset={askReset}
+          onWorktreeDelete={askDelete}
           root={projectRoot()}
           branch={selectedBranch()}
           ref={(el) => {

@@ -1,5 +1,3 @@
-import { readdir, rm } from "node:fs/promises"
-import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { signature } from "../../utils/app"
@@ -146,20 +144,4 @@ export async function pickMode(page: Page, mode: "Manual" | "Full access") {
     .getByRole("button", { name: new RegExp(`^${mode}`) })
     .click()
   await expect(trigger).toHaveText(mode)
-}
-
-/**
- * Zero data retention keeps its confirmed state in the engine's state folder, which an engine restart keeps: a spec that
- * turned it on removes it, or every later engine of the run would start with it on.
- */
-export const zdrState = {
-  async clear() {
-    const state = path.join(harness().root, "xdg/state/vector")
-    const files = await readdir(state).catch(() => [])
-    await Promise.all(
-      files
-        .filter((file) => file.startsWith("zdr-confirmed-"))
-        .map((file) => rm(path.join(state, file), { force: true })),
-    )
-  },
 }

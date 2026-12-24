@@ -71,8 +71,10 @@ export function createTimelineModel(input: {
     (before) => {
       const id = input.sessionID()
       if (!id) return { id, done: true }
-      if (sync().data.message[id] === undefined) return { id, done: false }
-      if (input.patience?.() === undefined) return { id, done: true }
+      const patient = input.patience?.() !== undefined
+      if (sync().data.message[id] === undefined && !(patient && serverSync().session.whole(id)))
+        return { id, done: false }
+      if (!patient) return { id, done: true }
       // Once it is on screen it stays: the first message of a new session is soon the engine's, and no longer only ours.
       return { id, done: (before.id === id && before.done) || serverSync().session.whole(id) }
     },
@@ -96,11 +98,15 @@ export function createTimelineModel(input: {
     const id = input.sessionID()
     if (id) void read(id)
   }
-  /** What a message written before the chat is here waits for; it ends in whether the chat came. */
-  const arriving = () => {
-    const id = input.sessionID()
-    if (!id || input.patience?.() === undefined || ready().done) return undefined
-    return read(id).then(() => serverSync().session.whole(id))
+  /** The page can stand before its chat does. */
+  const chat = {
+    coming: () => !!input.sessionID() && input.patience?.() !== undefined && !ready().done,
+    /** What a message written before the chat is here waits for; it ends in whether the chat came. */
+    arrival: () => {
+      const id = input.sessionID()
+      if (!id || !chat.coming()) return undefined
+      return read(id).then(() => serverSync().session.whole(id))
+    },
   }
   const userMessages = createMemo(() => selectUserMessages(messages()), emptyUserMessages, { equals: same })
   const visibleUserMessages = createMemo(
@@ -134,8 +140,8 @@ export function createTimelineModel(input: {
   onCleanup(clearRefresh)
 
   return {
-    arriving,
     broken,
+    chat,
     failed,
     history: { loadOlder, loading, more },
     lastUserMessage: createMemo(() => visibleUserMessages().at(-1)),
