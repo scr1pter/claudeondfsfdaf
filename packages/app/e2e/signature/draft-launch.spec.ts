@@ -338,3 +338,40 @@ for (const kind of ["git", "plain"] as const) {
     expect(asked).toEqual(wanted)
   })
 }
+
+test("a session that could not be made after its worktree was: the next message starts in that worktree", async ({
+  page,
+}) => {
+  const folder = `${directory}-worktrees/brave-otter`
+  await open(page, { selected: "here", at: "here", on: true })
+  const json = (value: unknown, status = 200) => ({
+    status,
+    json: value,
+    headers: { "access-control-allow-origin": "*" },
+  })
+  const asked: string[] = []
+  await page.route(/\/project\/current(?:\?|$)/, (route) =>
+    route.fulfill(json({ id: "proj_vector", worktree: directory, vcs: "git", time: { created: 1 } })),
+  )
+  await page.route(/\/experimental\/worktree(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    asked.push("worktree")
+    return route.fulfill(json({ name: "brave-otter", branch: "vector/brave-otter", directory: folder }))
+  })
+  await page.route(/\/session(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    asked.push("session")
+    return route.fulfill(json({ name: "UnknownError", data: { message: "no" } }, 500))
+  })
+  await page.reload()
+  await expect(box(page)).toBeVisible()
+  // Chosen on the chip, so the page has a copy of the choice as well as the draft.
+  await page.locator('[data-chip="branch"]').click()
+  await page.getByRole("menuitemradio", { name: /New worktree/ }).click()
+  await mode(page).getByRole("button", { name: "Editor" }).click()
+  await expect.poll(() => asked).toEqual(["worktree", "session"])
+  await box(page).click()
+  await page.keyboard.type("Go on")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => asked).toEqual(["worktree", "session", "session"])
+})

@@ -35,8 +35,11 @@ const take = (next: { state: TitlebarHistory } | undefined, trigger: Trigger, co
   if (!next) return
   setHistory(next.state)
   own = true
-  trigger(command)
-  own = false
+  try {
+    trigger(command)
+  } finally {
+    own = false
+  }
 }
 
 export const historyBack = (trigger: Trigger) => take(backPath(history), trigger, "common.goBack")

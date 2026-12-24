@@ -1449,6 +1449,8 @@ export default function NewLayout(props: ParentProps) {
             draft,
             scope: target.sdk.scope,
             create: async () => {
+              // The tab's own fields change when the draft is moved or its chip is used while this is under way.
+              const place = { server: draft.server, directory: draft.directory }
               const client = target.sdk.createClient({ directory: sourcePath, throwOnError: true })
               // "New worktree", as the first message would start it (prompt-input/submit.ts). Only git has worktrees.
               const project =
@@ -1461,7 +1463,7 @@ export default function NewLayout(props: ParentProps) {
               if (folder !== sourcePath) {
                 Worktree.pending(target.sdk.scope, folder)
                 // Should the session not be made, the draft starts in this one the next time.
-                tabs.updateDraft(draft.draftID, { worktree: folder }, draft)
+                if (draft.worktree === "create") tabs.updateDraft(draft.draftID, { worktree: folder }, place)
               }
               return target.sdk
                 .createClient({ directory: folder, throwOnError: true })
