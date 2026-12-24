@@ -59,7 +59,8 @@ type EditedFiles = {
 
 /**
  * FRAME 6.5. Two files or more: an outline card with a 36 px header and 32 px file rows. One file: its row alone, 36 px
- * tall, with Rewind and Review once the pointer or the keyboard is on it. Pressing a file's name opens what changed under it; "Open diff" opens Changes on the file.
+ * tall, with Rewind and Review once the pointer or the keyboard is on it. Pressing a file's name opens what changed
+ * under it; "Open diff" opens Changes on the file.
  */
 export function EditedFilesCard(
   props: Omit<DiffSummaryRowProps, "diffs"> & {

@@ -8,7 +8,7 @@ const page = (title: string) =>
     headers: { "content-type": "text/html; charset=utf-8" },
   })
 const healthy: Record<string, () => Response> = {
-  "/": () => page("Vector — the self-evolving, low-cost AI agentic harness"),
+  "/": () => page("Vector: the devtool for solopreneurs and micro-startups"),
   "/docs": () => page("Vector documentation — Vector docs"),
   "/login": () => page("Sign in to Vector"),
   "/download": () => page("Download Vector"),
@@ -71,7 +71,7 @@ test("a missing page, an HTML fallback, an empty changelog or unavailable accoun
 
 test("the checked titles are the pages' own", async () => {
   const source = (file: string) => Bun.file(path.join(repo, "packages/web/src/pages", file)).text()
-  expect(await source("index.astro")).toContain('title="Vector — ')
+  expect(await source("index.astro")).toContain('title="Vector: ')
   expect(await source("docs/index.astro")).toContain('title="Vector documentation"')
   expect(await source("login.astro")).toContain('title="Sign in to Vector"')
   expect(await source("download.astro")).toContain('title="Download Vector"')

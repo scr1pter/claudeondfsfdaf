@@ -334,9 +334,15 @@ test("changes the list notices take the question back and say so", async ({ page
   await changeFolder(page)
   await expect(sheet.locator(".vxs-rv-changes")).toContainText("somethingElse()")
   await expect(sheet.getByText("not the ones you were looking at")).toBeVisible()
-  // The next press asks again.
-  await sheet.locator("[data-vector-merge-action]").click()
-  await expect(sheet.locator("[data-vector-merge-action]")).toHaveText("Confirm merge")
+  const merge = sheet.locator("[data-vector-merge-action]")
+  await expect(merge).toHaveText("Merge all")
+  // A press that was on its way was meant for the old changes: it neither merges nor asks. The next one asks again.
+  await merge.click()
+  await expect(merge).toHaveText("Merge all")
+  await expect(sheet.getByText("not the ones you were looking at")).toBeVisible()
+  await merge.click()
+  await expect(merge).toHaveText("Confirm merge")
+  await expect(sheet.getByText("not the ones you were looking at")).toBeVisible()
   expect(await calls(page)).toEqual([])
 })
 
