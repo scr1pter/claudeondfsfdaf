@@ -379,6 +379,11 @@ test("documents: the focus stays with a record that is forgotten, and with the l
   const links = brain(page).getByRole("button", { name: "Unlink" })
   const count = await links.count()
   expect(count).toBeGreaterThan(0)
+  // One slow answer: the link is gone long before the page has read everything again.
+  await page.route(/\/memory\/settings(?:\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await route.fallback()
+  })
   await links.first().press("Enter")
   await expect(links).toHaveCount(count - 1)
   await expect(count > 1 ? links.first() : page.getByRole("tab", { name: "Code links" })).toBeFocused()
@@ -710,13 +715,13 @@ test("research: forgetting a source asks first, sends once, and the focus stays 
   // The second press of a double click does not answer the question the first one asks.
   await forget.dblclick()
   await expect(question).toContainText("Forget this source’s page? Notes that quoted it will say so.")
+  await question.getByRole("button", { name: "Cancel" }).click()
+  await expect(question).toHaveCount(0)
+  await forget.press("Enter")
   await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(question).toHaveCount(0)
   await expect(forget).toBeFocused()
-  await page.keyboard.press("Enter")
-  await question.getByRole("button", { name: "Cancel" }).press("Enter")
-  await expect(question).toHaveCount(0)
   expect(sent).toHaveLength(0)
   await forget.press("Enter")
   await question.getByRole("button", { name: "Forget", exact: true }).dblclick()

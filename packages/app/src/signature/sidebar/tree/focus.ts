@@ -41,6 +41,8 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   let trail: string[] = []
   let next: string[] = []
   let part: Element | null = null
+  // What had the focus in that row: a menu that closes gives it back to its button by itself, if that is still there.
+  let control: Element | undefined
   let pointer = false
   // A menu that closes leaves the focus on the page for a moment before its row gets it back. Until something takes
   // the focus, it still counts as the menu's.
@@ -70,6 +72,7 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
   createEffect(() => {
     drawn()
     const nav = sidebar()
+    if (inMenu && control?.isConnected) return
     if (nav && next.length && document.activeElement === document.body)
       focusRow(nav, next, part, { preventScroll: pointer })
   })
@@ -77,6 +80,7 @@ export function followFocus(sidebar: () => HTMLElement | undefined, tree: Tree) 
     const target = event.target as Element
     const key = target.closest<HTMLElement>(ROW)?.dataset.vxsKey
     if (!key && target.closest(MENU)) return
+    control = target
     trail = key ? tree.trail(key) : []
     part = target.closest(PART)
   }

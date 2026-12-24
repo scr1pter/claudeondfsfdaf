@@ -31,9 +31,9 @@ const app: UserConfig = {
     port: 3000,
   },
   optimizeDeps: {
-    // Only the speech worker imports it, and Vite does not look into workers before it starts: found later, on the first
-    // page with the desktop's bridge, it made the dev server reload whatever was open.
-    include: ["@huggingface/transformers"],
+    // Only workers import these, and Vite does not look into workers before it starts: found later, on the first page
+    // with the desktop's bridge or with code in an answer, each made the dev server reload whatever was open.
+    include: ["@huggingface/transformers", "@vectordevai/session-ui > @shikijs/stream"],
   },
   build: {
     target: "esnext",

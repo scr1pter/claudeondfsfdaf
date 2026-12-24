@@ -554,6 +554,28 @@ async function leaveWithoutFocus(page: Page, open: string) {
   await expect(box).not.toBeFocused()
 }
 
+test("a row's menu gives the focus back to its button, also when the list changes while it closes", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  await open(page, server)
+  // The row shows its buttons while the focus is in it.
+  await row(page, WARN_ID).locator('[data-component="vxs-tree-row"]').focus()
+  const more = row(page, WARN_ID).locator("[aria-haspopup]")
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible()
+  // The menu stays for as long as its animation runs, and has given the focus up by then.
+  await page.addStyleTag({ content: "[data-vxs=menu][data-closed] { animation-duration: 1500ms !important }" })
+  await page.keyboard.press("Escape")
+  await expect(page.locator("body")).toBeFocused()
+  server.tell("session.status", { sessionID: RELEASE.id, status: { type: "busy" } })
+  await expect(strip(page, RELEASE.id)).toBeVisible()
+  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(1)
+  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(0)
+  await expect(more).toBeFocused()
+})
+
 test("Delete that is answered with no takes no focus later, when the session is left", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)
