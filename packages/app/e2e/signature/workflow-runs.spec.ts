@@ -201,6 +201,28 @@ test("Merge result names the branch first, and stops when another one is checked
   await expect(drawer.getByRole("alert")).toHaveCount(0)
 })
 
+test("Merge result asks before work that started from another branch goes into this one", async ({ page }) => {
+  // The desktop's own sentence (requireBranch in its parallel-workspaces.ts).
+  const words =
+    "This work was to go into feature, but your repository is on main now. Nothing was merged. Switch back to feature, or merge again to put it into main."
+  const drawer = await openRuns(page, { refuseRun: words, startBranch: "feature" })
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+    route.fulfill({ json: { current: "main", branches: [] }, headers: { "access-control-allow-origin": "*" } }),
+  )
+  await run(drawer, "Windows packaging limit").click()
+  await drawer.getByRole("button", { name: "Merge result" }).click()
+  await expect(drawer.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
+  await page.waitForTimeout(500)
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
+  await expect(drawer.getByRole("alert")).toContainText(words)
+  expect(await calls(page, "run.merge.expected")).toEqual([{ branch: "feature" }])
+  // The next press is the answer.
+  await expect(drawer.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
+  await page.waitForTimeout(500)
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
+  await expect.poll(() => calls(page, "run.merge.expected")).toEqual([{ branch: "feature" }, { branch: "main" }])
+})
+
 test("a double click or a held Enter key only asks, for Discard and for Merge result", async ({ page }) => {
   const drawer = await openRuns(page)
   await run(drawer, "Windows packaging limit").click()
