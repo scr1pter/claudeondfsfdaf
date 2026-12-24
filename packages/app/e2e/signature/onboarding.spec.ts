@@ -627,6 +627,17 @@ test.describe("connect a model", () => {
     await expect(card(page)).toContainText("Finish signing in in your browser, then return to Vector.")
     expect(await bridgeCalls(page)).toEqual([["sign-in"]])
   })
+
+  for (const name of ["Sign in for Vector Codium", "Sign in for free models"])
+    test(`${name}: a sign-in that waits in the browser is shown where it waits`, async ({ page }) => {
+      await open(page, { providers: true, desktop: { account: "pending" } })
+      await page.locator('[data-action="prompt-model"]').click()
+      await dialog(page, "Connect a model").getByRole("button", { name }).click()
+      await expect(page.getByText("Finish signing in in your browser, then return to Vector.")).toBeVisible()
+      await expect(page.getByRole("button", { name: "Cancel sign-in" })).toBeVisible()
+      // Starting another would end the one that waits.
+      expect((await bridgeCalls(page)).filter(([name]) => name === "sign-in")).toEqual([])
+    })
 })
 
 test.describe("open a folder", () => {

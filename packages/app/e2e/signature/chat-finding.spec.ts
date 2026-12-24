@@ -122,6 +122,38 @@ test("Ask the agent puts the finding in this conversation's message box, and the
   expect(sent[0]).toContain(`concern · bug · ${AI_REVIEW}:147`)
 })
 
+test("a held Enter asks once and sends nothing, and a message box that takes commands gets a message", async ({
+  page,
+}) => {
+  await open(page)
+  const posts: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && path.startsWith(`/session/${WARN_ID}/`)) posts.push(path.split("/").at(-1)!)
+  })
+  const box = page.locator('[data-component="prompt-input"]')
+  const speed = page.getByRole("button", { name: /^Speed/ })
+  await expect(speed).toBeVisible()
+  await box.click()
+  await page.keyboard.type("!")
+  // A command has no speed.
+  await expect(speed).toHaveCount(0)
+  await button(page, "Ask the agent").focus()
+  // The second and third are what the keyboard repeats while the key is down.
+  for (const _ of [1, 2, 3]) await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(box).toContainText("Vectorscope found a problem")
+  await expect(speed).toBeVisible()
+  await page.waitForTimeout(500)
+  // A second press would find the box taken and open a new task.
+  await expect(page).toHaveURL(new RegExp(`/session/${WARN_ID}$`))
+  expect((await box.innerText()).split("Vectorscope found a problem")).toHaveLength(2)
+  expect(posts).toEqual([])
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  await expect.poll(() => posts).toContain("prompt_async")
+  expect(posts).not.toContain("shell")
+})
+
 test("Fix in a new workspace hands the finding to the launcher", async ({ page }) => {
   await open(page)
   await button(page, "Fix in a new workspace").click()
@@ -149,6 +181,12 @@ test("Dismiss by keyboard: the finding stays struck out, also after a reload, un
   await expect(cards(page)).toContainText("Dismissed · Not a bug")
   await expect(button(page, "Undo")).toBeFocused()
   await expect(button(page, "Apply fix")).toHaveCount(0)
+  // The key that chose the reason, still held down, does not press Undo.
+  await button(page, "Undo").evaluate((undo) => {
+    const held = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true })
+    if (undo.dispatchEvent(held)) (undo as HTMLElement).click()
+  })
+  await expect(cards(page)).toContainText("Dismissed · Not a bug")
   await page.reload()
   await expect(cards(page)).toContainText("Dismissed · Not a bug")
   await button(page, "Undo").focus()
@@ -157,7 +195,7 @@ test("Dismiss by keyboard: the finding stays struck out, also after a reload, un
   await expect(cards(page)).toHaveAccessibleName(/checked$/)
 })
 
-test("Don't flag this again saves a rule, and Undo takes it back only where it was saved", async ({ page }) => {
+test("Don't flag this again saves a rule, and Undo takes it back, also after a reload", async ({ page }) => {
   await open(page)
   const dismiss = async () => {
     await button(page, "Dismiss").click()
@@ -173,8 +211,27 @@ test("Don't flag this again saves a rule, and Undo takes it back only where it w
   ])
   await dismiss()
   await page.reload()
-  await expect(cards(page)).toContainText("To see it again, take its rule out of that file.")
-  await expect(button(page, "Undo")).toHaveCount(0)
+  await expect(cards(page)).toContainText("Won't be flagged again · saved to .vector/RULES.md")
+  await button(page, "Undo").click()
+  await expect(button(page, "Dismiss")).toBeVisible()
+  expect(await calls(page)).toEqual([["remove", "rule_1"]])
+})
+
+test("an action that ends after the conversation was left is still there on the way back", async ({ page }) => {
+  await open(page)
+  const written = Promise.withResolvers<void>()
+  await page.route(/\/file\/write(?:\?|$)/, async (route) => {
+    if (route.request().method() === "POST") await written.promise
+    await route.fallback()
+  })
+  await button(page, "Apply fix").click()
+  const sidebar = page.locator("[data-vxs-sidebar]")
+  await sidebar.getByText("Shorten Windows installer progress copy").first().click()
+  await expect(cards(page)).toHaveCount(0)
+  written.resolve()
+  await page.waitForTimeout(500)
+  await sidebar.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(button(page, "Fix applied")).toBeVisible()
 })
 
 test("its place opens the file in Changes", async ({ page }) => {

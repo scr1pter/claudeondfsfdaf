@@ -30,6 +30,8 @@ const storage: AsyncStorage = {
 
 beforeAll(async () => {
   mock.module("@solidjs/router", () => ({
+    useBeforeLeave: () => undefined,
+    useIsRouting: () => () => false,
     useParams: () => ({
       get serverKey() {
         return serverKey()

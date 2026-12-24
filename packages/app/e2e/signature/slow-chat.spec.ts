@@ -2,6 +2,7 @@
 // with its title and its message box, and its messages come in when they arrive. No other page waits for them.
 // Run: bunx playwright test e2e/signature/slow-chat.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { installScenario, minutes, projects, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
 import { planMessages } from "../tools/signature-scenarios/plan"
 import scenario from "../tools/signature-scenarios/sidebar"
@@ -78,7 +79,12 @@ const waitingPlan = (sessionID: string): unknown[] =>
  * Opens the Warn session. The messages of `held` wait for `answer`; while `fails` is on they are refused instead.
  * `sent` has the messages sent there and `others` the commands; `tell` is an event of the engine.
  */
-async function open(page: Page, held: string, items: unknown[] = questions(held)) {
+async function open(
+  page: Page,
+  held: string,
+  items: unknown[] = questions(held),
+  storage: Record<string, string> = {},
+) {
   const setup = scenario()
   const news: { payload: { type: string; properties: unknown } }[] = []
   const events = setup.mock.events
@@ -107,7 +113,7 @@ async function open(page: Page, held: string, items: unknown[] = questions(held)
     if (route.request().method() === "POST") others.push(route.request().postDataJSON())
     await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
   })
-  await seedSignature(page, { on: true, storage: setup.storage })
+  await seedSignature(page, { on: true, storage: { ...setup.storage, ...storage } })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vxs-header]").getByText(WARN_TITLE)).toBeVisible()
@@ -256,6 +262,36 @@ test("a chat that could not be read comes by itself once the connection is back"
   await expect(page.getByText(FAILED)).toHaveCount(0)
 })
 
+test("the error page of a chat goes by itself once the server is back and gives the chat", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  const engine = { ill: true, refused: 0 }
+  await page.route(new RegExp(`/session/${target.id}/message(?:\\?|$)`), (route) =>
+    engine.ill
+      ? route.fulfill({
+          status: 401,
+          headers: { "access-control-allow-origin": "*" },
+          json: { _tag: "UnauthorizedError", message: "The password is wrong." },
+        })
+      : route.fallback(),
+  )
+  await page.route(/\/global\/health(?:\?|$)/, (route) => {
+    if (!engine.ill) return route.fallback()
+    engine.refused++
+    return route.abort("connectionrefused")
+  })
+  read.answer.resolve()
+  await row(page, target.id).click()
+  const wrong = page.getByRole("textbox", { name: "Error Details" })
+  await expect(wrong).toHaveValue(/The password is wrong\./)
+  await expect.poll(() => engine.refused, { timeout: 25_000 }).toBeGreaterThan(2)
+  await page.waitForTimeout(300)
+  await expect(wrong).toBeVisible()
+  engine.ill = false
+  await expect(question(page, LAST)).toBeVisible({ timeout: 20_000 })
+  await expect(wrong).toHaveCount(0)
+})
+
 for (const [what, status, json, words] of [
   [
     "its engine's words",
@@ -401,6 +437,38 @@ test.describe("a message sent before the chat arrived", () => {
     await page.waitForTimeout(500)
     expect(sent).toEqual([])
     await expect(box(page)).toHaveText("Sent early or late")
+  })
+
+  test("is not sent when its comment is taken away meanwhile, and the running work goes on", async ({ page }) => {
+    const root = base64Encode(projects[0]!.directory)
+    const kept = `vector.workspace.${root.slice(0, 12)}.${checksum(root)}.dat:session:${target.id}:prompt`
+    const { setup, read, sent } = await open(page, target.id, asking(target.id), {
+      [kept]: JSON.stringify({
+        prompt: [{ type: "text", content: "", start: 0, end: 0 }],
+        context: { items: [{ type: "file", path: "src/limits.ts", comment: "Why 260?", commentID: "one" }] },
+      }),
+    })
+    const statuses = setup.mock.sessionStatus as Record<string, unknown>
+    statuses[target.id] = { type: "busy" }
+    await page.reload()
+    const stopped: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/(?:abort|stop)$/.test(new URL(request.url()).pathname))
+        stopped.push(request.url())
+    })
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await expect(page.getByText("Why 260?")).toBeVisible()
+    await box(page).click()
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    await page.getByRole("button", { name: "Remove file from context" }).click()
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    expect(stopped).toEqual([])
   })
 
   for (const change of [

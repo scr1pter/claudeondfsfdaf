@@ -71,8 +71,10 @@ export function createTimelineModel(input: {
     (before) => {
       const id = input.sessionID()
       if (!id) return { id, done: true }
-      if (sync().data.message[id] === undefined) return { id, done: false }
-      if (input.patience?.() === undefined) return { id, done: true }
+      const patient = input.patience?.() !== undefined
+      if (sync().data.message[id] === undefined && !(patient && serverSync().session.whole(id)))
+        return { id, done: false }
+      if (!patient) return { id, done: true }
       // Once it is on screen it stays: the first message of a new session is soon the engine's, and no longer only ours.
       return { id, done: (before.id === id && before.done) || serverSync().session.whole(id) }
     },

@@ -13,6 +13,8 @@ import { signatureSample } from "../../data/sample"
 export type PickerAccount = {
   /** Known to be signed out, on an app that can sign in. */
   signedOut: boolean
+  /** A sign-in waits in the browser. */
+  signing?: boolean
   /** Known to be signed in without a Codium plan. */
   offPlan: boolean
   /** The plan's own name ("Max"). */
@@ -24,7 +26,7 @@ export type PickerAccount = {
 export function pickerAccount(status?: VectorAccountStatus, codium?: ModelPlanStatus.Status): PickerAccount {
   // Nothing is said until the bridge has answered, so no line shows for a moment and goes again.
   if (!status) return { signedOut: false, offPlan: false }
-  if (!status.authenticated) return { signedOut: true, offPlan: false }
+  if (!status.authenticated) return { signedOut: true, offPlan: false, ...(status.pending ? { signing: true } : {}) }
   const plan = accountChip(status, codium).plan
   if (plan === undefined || plan === CodiumPlan.FREE) return { signedOut: false, offPlan: plan !== undefined }
   return { signedOut: false, offPlan: false, plan, left: usageShare(codium?.plan?.left)?.left }

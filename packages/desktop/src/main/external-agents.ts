@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { constants } from "node:fs"
+import { constants, readFileSync } from "node:fs"
 import { access, cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, relative } from "node:path"
@@ -630,10 +630,9 @@ async function prepareAgentTerminal(
     throw new Error(ExternalAgent.RUN_LIMIT_MESSAGE)
   const workspace = await (options.prepare ?? prepareWorkspace)(input.projectPath)
   // Hold the slot while the renderer opens the terminal. Its shell replaces this short-lived reservation with its PID.
-  await writeFile(
-    join(dirname(workspace.path), TERMINAL_AGENT_MARKER),
-    JSON.stringify({ pendingUntil: Date.now() + 60_000 }),
-  )
+  const pidFile = join(dirname(workspace.path), TERMINAL_AGENT_MARKER)
+  await writeFile(pidFile, JSON.stringify({ pendingUntil: Date.now() + 60_000 }))
+  terminalAgents.add(pidFile)
   return {
     workspace,
     launch: terminalLaunch({
@@ -643,7 +642,7 @@ async function prepareAgentTerminal(
       cwd: workspace.path,
       env,
       platform,
-      pidFile: join(dirname(workspace.path), TERMINAL_AGENT_MARKER),
+      pidFile,
     }),
   }
 }
@@ -682,6 +681,23 @@ export async function runningTerminalAgents(runs?: string) {
     }),
   )
   return live.filter(Boolean).length
+}
+
+// The markers of the agents this Vector opened in a terminal. Terminals end with it, and the process id in a marker an
+// earlier one left may be any program's by now, so only these say that quitting would stop an agent.
+const terminalAgents = new Set<string>()
+
+/** How many agents work in a terminal of this Vector now. Quitting asks at once, so nothing here waits. */
+export function openTerminalAgents() {
+  return [...terminalAgents].filter((marker) => {
+    try {
+      const pid = Number(readFileSync(marker, "utf8"))
+      return Number.isInteger(pid) && pid > 0 && processAlive(pid)
+    } catch {
+      // The shell took it away when the agent ended.
+      return false
+    }
+  }).length
 }
 
 // Signal 0 only asks whether the process exists. EPERM means it does, under another user.

@@ -272,5 +272,5 @@ const FLAGS: Record<string, string> = {
 
 /** Why `hardened` gave nothing: Vector's own git may not start there, which says what to do about it, or the settings. */
 export const unprepared = (cwd: string, env: NodeJS.ProcessEnv) =>
-  GitGuard.start(["status"], cwd, env).refused ??
+  GitGuard.start(["commit"], cwd, env).refused ??
   "Vector could not switch off the programs this repository's Git settings can start, so the command was not run."

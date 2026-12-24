@@ -25,6 +25,8 @@ const decide = (input: {
   agentsWaiting?: number
   everywhereWaiting?: boolean
   agentsWorking?: boolean
+  settling?: string
+  terminalAgents?: number
   noticeShown?: boolean
   platform: NodeJS.Platform
   quitRequested?: boolean
@@ -384,6 +386,23 @@ describe("agents at work", () => {
     expect(line(1, 1)).toBe("1 agent waiting for an answer")
     expect(line(1, 0, 1)).toBe("1 background run in progress")
     expect(line(2, 0, 1)).toBe("2 agents working")
+  })
+
+  test("a merge being written and an agent open in a terminal keep Vector, and quitting asks about them", () => {
+    const merging = { settling: "An agent's work is being merged" }
+    for (const [state, reason] of [
+      [merging, "An agent's work is being merged"],
+      [{ terminalAgents: 1 }, "1 agent open in a terminal"],
+      [{ terminalAgents: 2 }, "2 agents open in a terminal"],
+      [{ ...merging, terminalAgents: 2 }, "An agent's work is being merged"],
+      [{ ...merging, agents: 1 }, "1 agent working"],
+    ] as const) {
+      const work = { armedTasks: 0, inFlightRuns: 0, ...state }
+      expect(workInProgress(work)).toBe(reason)
+      for (const platform of PLATFORMS)
+        expect(decide({ ...work, preference: "never", platform })).toEqual({ keepAlive: true, reason })
+    }
+    expect(workInProgress({ armedTasks: 0, inFlightRuns: 0, terminalAgents: 0 })).toBeUndefined()
   })
 
   test("without a window it decides again only after a pause, and never while a window is open", async () => {
