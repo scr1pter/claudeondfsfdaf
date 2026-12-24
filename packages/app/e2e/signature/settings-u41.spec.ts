@@ -164,6 +164,8 @@ test("notification switches and quiet hours write today's settings", async ({ pa
     .click()
   await page.getByRole("menuitemradio", { name: "None" }).click()
   await expect.poll(async () => (await stored(page)).sounds?.agentEnabled).toBe(false)
+  // The menu gives the focus back once it is gone; a key pressed before that would be lost.
+  await expect(content(page).getByRole("button", { name: /Agent sound/ })).toBeFocused()
   await toggle(page, "Permission notifications").press(" ")
   await expect.poll(async () => (await stored(page)).notifications?.permissions).toBe(false)
 })
