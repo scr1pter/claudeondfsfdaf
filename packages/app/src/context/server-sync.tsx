@@ -270,7 +270,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       queue.clear(key)
       sessionMeta.delete(key)
       sdkCache.delete(key)
-      counted.delete(key)
+      estimated.delete(key)
+      active.delete(key)
       clearProviderRev(serverSDK.scope, key)
     },
     translate: language.t,
@@ -280,20 +281,16 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
   })
 
-  // Sessions read as archived that the session store has never held.
-  const archivedElsewhere = new Set<string>()
-  // When each directory's root sessions were counted, and which ones when all were read; else it is the list's estimate.
-  const counted = new Map<string, { at: number; active?: ReadonlySet<string> }>()
-  /** Whether a session was archived before this event of it, which decides if the count still has it. */
+  // When each directory's list last gave an estimate of its root sessions, and once all of them were read, which ones are
+  // not archived: their number is the count.
+  const estimated = new Map<string, number>()
+  const active = new Map<string, Set<string>>()
+  /** Whether a session was archived before this event of it, which decides if the estimate still has it. */
   const wasArchivedBefore = (key: string, info: Session, deleted: boolean) => {
     const known = session.get(info.id)
     if (known) return !!known.time.archived
-    if (archivedElsewhere.has(info.id)) return true
-    if (!info.time.archived) return false
-    // The session store never held it. If the count has it, this event says that it left.
-    const count = counted.get(key)
-    if (count?.active) return !count.active.has(info.id)
-    return deleted || info.time.archived < (count?.at ?? 0)
+    // This window never read it. One archived since the estimate is still in there, and this event says it left.
+    return !!info.time.archived && (deleted || info.time.archived < (estimated.get(key) ?? 0))
   }
 
   // For each read of a directory's root sessions on its way, the sessions an event spoke of since it began.
@@ -311,11 +308,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const pending = rootReads.get(id)
     if (pending) return pending
     const changed = new Set<string>()
-    const at = Date.now()
     reading.add(changed)
     const read = load()
       .then((rows) => {
-        if (connection === untrack(reconnects)) applyRoots(directory, rows, changed, at)
+        if (connection === untrack(reconnects)) applyRoots(directory, rows, changed)
         return { rows, changed }
       })
       .finally(() => {
@@ -326,24 +322,23 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     return read
   }
 
-  function applyRoots(directory: string, rows: readonly Session[], changed: ReadonlySet<string>, at: number) {
+  function applyRoots(directory: string, rows: readonly Session[], changed: ReadonlySet<string>) {
     const key = directoryKey(directory)
     const child = children.children[key]
     if (!child) return
     const roots = rows.filter((row) => !row.parentID && !isInternalSession(row) && !changed.has(row.id))
     const spoken = [...changed].flatMap((id) => session.get(id) ?? [])
-    const active = [
+    const ids = [
       ...roots,
       ...spoken.filter((item) => item.directory === directory && !item.parentID && !isInternalSession(item)),
-    ].filter((item) => !item.time.archived)
-    counted.set(key, { at, active: new Set(active.map((item) => item.id)) })
+    ].flatMap((item) => (item.time.archived ? [] : [item.id]))
+    active.set(key, new Set(ids))
     batch(() => {
       roots.forEach((row) => {
         const known = session.get(row.id)
-        if (!known && row.time.archived) archivedElsewhere.add(row.id)
         if (known && !!known.time.archived !== !!row.time.archived) session.remember({ ...row, time: { ...row.time } })
       })
-      child[1]("sessionCount", active.length)
+      child[1]("sessionCount", ids.length)
     })
   }
 
@@ -451,8 +446,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                   }),
                 )
                 // The estimate stands until every session was counted; from then on events keep the count.
-                if (!counted.get(key)?.active) {
-                  counted.set(key, { at })
+                if (!active.has(key)) {
+                  estimated.set(key, at)
                   setStore("sessionCount", store.sessionTotal)
                 }
                 setStore("session", reconcile(next, { key: "id" }))
@@ -587,6 +582,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       permission: session.data.permission,
       question: session.data.question,
       wasArchived,
+      active: active.get(key),
       vcsCache: children.vcsCache.get(key),
       loadLsp: () => {
         void queryClient.fetchQuery(queryOptionsApi.lsp(key))

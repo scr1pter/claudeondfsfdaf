@@ -372,6 +372,38 @@ describe("applyDirectoryEvent", () => {
     expect(apply("session.deleted", rootSession({ id: "ses_2" }), false)).toBe(3)
   })
 
+  test("sessionCount follows the ids once every root session was read, whatever the window still knows of them", () => {
+    const active = new Set(["ses_1", "ses_2"])
+    const [store, setStore] = createStore(baseState({ sessionTotal: 2, sessionCount: 2 }))
+    // `wasArchived` as a window guesses it that let the session go; the ids know better.
+    const apply = (type: string, info: Session, wasArchived: boolean, unarchived?: true) => {
+      applyDirectoryEvent({
+        event: { type, properties: { info, unarchived } },
+        store,
+        setStore,
+        push() {},
+        directory: "/tmp",
+        loadLsp() {},
+        wasArchived,
+        active,
+      })
+      return store.sessionCount
+    }
+    const archived = rootSession({ id: "ses_1", archived: 10 })
+    expect(apply("session.updated", archived, true)).toBe(1)
+    expect(apply("session.updated", archived, false)).toBe(1)
+    expect(apply("session.deleted", archived, false)).toBe(1)
+    expect(apply("session.created", rootSession({ id: "ses_3" }), false)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_3", archived: 10 }), true)).toBe(1)
+    expect(apply("session.updated", rootSession({ id: "ses_3" }), false, true)).toBe(2)
+    // The read had these two already when their events came.
+    expect(apply("session.created", rootSession({ id: "ses_2" }), false)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_2" }), false, true)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_h", parentID: "ses_2" }), false)).toBe(2)
+    expect(apply("session.deleted", rootSession({ id: "ses_2" }), false)).toBe(1)
+    expect([...active]).toEqual(["ses_3"])
+  })
+
   test("counts an unarchived root session back into sessionTotal, so more sessions can still load", () => {
     // Ten of eleven root sessions are listed, so the sidebar can load one more (sessionTotal > listed).
     const listed = Array.from({ length: 10 }, (_, index) =>
