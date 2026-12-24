@@ -93,13 +93,14 @@ export function useComputerSettings(computer: Computer.ComputerPlatform) {
     setStore({ recording: false, chord: undefined })
     if (result.accelerator !== settings()?.prefs.stopChord) void controller.setPrefs({ stopChord: result.accelerator })
   }
-  const search = (query: string) => {
+  /** `all`: with nothing typed the first apps are listed, as the board does; today's page lists none. */
+  const search = (query: string, all = false) => {
     setStore("query", query)
     clearTimeout(ui.timer)
     controller.cancelSearch()
-    if (!query.trim()) return setStore("results", undefined)
+    if (!query.trim() && !all) return setStore("results", undefined)
     ui.timer = setTimeout(() => {
-      void controller.searchApps(query.trim()).then((results) => {
+      void controller.searchApps(query.trim() || undefined).then((results) => {
         if (results && ui.mounted) setStore("results", results)
       })
     }, 150)
