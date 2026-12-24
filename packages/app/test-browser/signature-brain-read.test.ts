@@ -58,6 +58,22 @@ describe("reading from the engine", () => {
     root.dispose()
   })
 
+  test("what the engine says is not in memory any more is gone, not a read that failed", async () => {
+    const fake = engine()
+    const root = createRoot((dispose) => ({ dispose, read: createRead(() => 0, fake.call) }))
+    await tick()
+    // Memory answers a missing entry or document with 400, and says which it is in the code.
+    const answer = (code: string) => ({ ...refused(400), error: { name: "MemoryError", data: { code, message: "x" } } })
+    fake.asked[0]!(answer("not-found"))
+    await tick()
+    expect(root.read.state()).toBe("gone")
+    root.read.retry()
+    fake.asked[1]!(answer("refused"))
+    await tick()
+    expect(root.read.state()).toBe("failed")
+    root.dispose()
+  })
+
   test("polling waits for a slow answer before it asks again", async () => {
     const fake = engine()
     const [turn, setTurn] = createSignal(0)
