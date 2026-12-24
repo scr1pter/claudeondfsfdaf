@@ -7,7 +7,7 @@ import type { PluginDef } from "@/components/plugins/catalog"
 import { pluginServerName } from "@/components/plugins/use-plugins"
 import type { McpSource, Translate } from "./connections-model"
 import { PluginMark, type PluginMarkKind } from "./glyphs"
-import { holdShortcuts, keepFocus } from "./keep-focus"
+import { keepFocus } from "./keep-focus"
 import { FocusAfter, RemoveButton, Status, statusWord } from "./mcp-dialog"
 import type { RepositoryTools } from "./tool-sources"
 
@@ -48,7 +48,6 @@ export function PluginsDialog(props: DialogProps) {
 }
 
 function PluginsBody(props: DialogProps) {
-  holdShortcuts()
   const categories = createMemo(() => [...new Set(props.repository.catalog().map((plugin) => plugin.category))])
   const [removing, setRemoving] = createSignal<string>()
   // A key that was typed and not installed is forgotten with the dialog.

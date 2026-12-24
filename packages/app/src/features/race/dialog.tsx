@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js"
 import { Button } from "@vectordevai/ui/button"
 import { Dialog } from "@vectordevai/ui/dialog"
-import { WorkflowPlanView } from "@/features/background-tasks/workflow-dialog"
+import { WorkflowPlanView } from "@/features/background-tasks/workflow-plan-view"
 import { useSignature } from "@/signature/flag"
 import { RaceDialog } from "@/signature/screens/workflows/dialogs/race"
 import { createRace, type RaceProps } from "./create-race"

@@ -7,7 +7,10 @@ export default defineSettingsPage({
   ...settingsEntry("playbooks"),
   component: lazy(() => import("./playbooks")),
   search: [
-    { section: "vxs.settings.playbooks.workflows", keywords: ["playbooks", "install"] },
+    {
+      section: "vxs.settings.playbooks.workflows",
+      keywords: ["subagents and subagent specialists", "playbooks", "install"],
+    },
     {
       section: "vxs.settings.playbooks.workflows",
       row: "vxs.settings.playbooks.limits",

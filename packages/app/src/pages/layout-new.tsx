@@ -18,7 +18,7 @@ import { DebugBar } from "@/components/debug-bar"
 import { Titlebar } from "@/components/titlebar"
 import { PromptTrustBanner } from "@/components/prompt-trust-banner"
 import { useCommand } from "@/context/command"
-import { useLayout } from "@/context/layout"
+import { closeOldSidebar, useLayout } from "@/context/layout"
 import { usePlanMode } from "@/context/plan-mode"
 import { usePlatform } from "@/context/platform"
 import {
@@ -29,6 +29,7 @@ import {
   UpdateActionContext,
 } from "@/components/updater-action"
 import { pathKey, sameFolder } from "@/utils/path-key"
+import { ServerScope } from "@/utils/server-scope"
 import { listSwarmWorkers } from "@/utils/swarm-workers"
 import { samePolledRecords, sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 import { Persist, persisted } from "@/utils/persist"
@@ -147,6 +148,7 @@ import { readSignatureMirror, useSignature } from "@/signature/flag"
 import { FindBar } from "@/signature/screens/session-dialogs/find-bar"
 import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "@/signature/frame/doors"
 import { SignatureFrame } from "@/signature/frame/frame-root"
+import { createPresentFolder } from "@/signature/frame/present-folder"
 import { provideInstalledAgentHost } from "@/signature/screens/agents/session/host"
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
 import { provideShellBridge, type Expected, type ShellBridge } from "@/signature/frame/shell-bridge"
@@ -539,11 +541,12 @@ type SwarmOrchestratorApi = {
   }) => Promise<SwarmRunRecord>
   resume: (id: string) => Promise<SwarmRunRecord>
   stop: (id: string) => Promise<SwarmRunRecord>
-  merge: (id: string, force?: boolean) => Promise<SwarmRunRecord>
+  merge: (id: string, force?: boolean, expected?: { branch?: string }) => Promise<SwarmRunRecord>
   mergeSelection: (
     id: string,
     selection: { hunkIds?: string[]; files?: string[] },
     force?: boolean,
+    expected?: { branch?: string },
   ) => Promise<SwarmRunRecord>
   discard: (id: string) => Promise<SwarmRunRecord>
 }
@@ -638,6 +641,15 @@ function DiffModeToggle(props: { mode: DiffViewMode; onMode: (mode: DiffViewMode
     </div>
   )
 }
+
+/** What can be under way with an agent's finished work, as the desktop's own refusal says it. */
+const AGENT_STEPS = {
+  merge: "merged",
+  "pull request": "put into a pull request",
+  discard: "discarded",
+  rewind: "rewound",
+} as const
+type AgentStep = keyof typeof AGENT_STEPS
 
 export default function NewLayout(props: ParentProps) {
   const platform = usePlatform()
@@ -768,8 +780,8 @@ export default function NewLayout(props: ParentProps) {
   const [parallelBusy, setParallelBusy] = createSignal(false)
   // What is being done with an agent's finished work, by its id: until that is done nothing else may be, a discard
   // least of all.
-  const [agentSteps, setAgentSteps] = createSignal<Readonly<Record<string, "merge" | "pull request" | "discard">>>({})
-  const agentStep = <T,>(id: string, step: "merge" | "pull request" | "discard", run: () => Promise<T>) => {
+  const [agentSteps, setAgentSteps] = createSignal<Readonly<Record<string, AgentStep>>>({})
+  const agentStep = <T,>(id: string, step: AgentStep, run: () => Promise<T>) => {
     setAgentSteps((steps) => ({ ...steps, [id]: step }))
     // Started inside the promise: a desktop that lacks the call throws at once, and the step has to end then too.
     return Promise.resolve()
@@ -783,8 +795,7 @@ export default function NewLayout(props: ParentProps) {
   const stepRefusal = (id: string) => {
     const step = agentSteps()[id]
     if (!step) return undefined
-    const doing = step === "merge" ? "merged" : step === "discard" ? "discarded" : "put into a pull request"
-    return `This agent's work is being ${doing} right now. Wait until that is done, then try again.`
+    return `This agent's work is being ${AGENT_STEPS[step]} right now. Wait until that is done, then try again.`
   }
   const [parallelError, setParallelError] = createSignal("")
   // What a reload reported, every 1.5 s while agents run. The Signature shell keeps it apart, so that a reload takes back
@@ -976,7 +987,7 @@ export default function NewLayout(props: ParentProps) {
   setNavigate(navigate)
 
   createEffect(() => setV2Toast(true))
-  createEffect(() => layout.sidebar.close())
+  createEffect(() => closeOldSidebar(layout))
   createEffect(() => globalThis.localStorage?.setItem(NAVIGATION_WIDTH_KEY, String(navigationWidth())))
 
   const resizeNavigation = (width: number) => {
@@ -1103,11 +1114,22 @@ export default function NewLayout(props: ParentProps) {
     parallelLauncherWasOpen = open
   })
 
+  // An agent's copy and its session are on this computer, whichever server is open.
+  const agentEngine = createMemo(() => {
+    const local = signature()
+      ? (server.list.find(ServerConnection.builtin) ??
+        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
+      : undefined
+    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
+    const context = global.ensureServerCtx(local)
+    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
+  })
   const routeProjectPath = () => projectPathFromWorkspaceRoute(location.pathname)
   const routeSessionDirectory = () => {
     const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
     if (!sessionID) return ""
-    return serverSync().session.get(sessionID)?.directory ?? ""
+    // The session can be this computer's while another server is the open one.
+    return (serverSync().session.get(sessionID) ?? agentEngine().sync.session.get(sessionID))?.directory ?? ""
   }
   // What an address says about the task it belongs to (`project`, `parentSession`). A place has none of its own: it
   // keeps the one of the agent, or the agent's workspace, that it covers.
@@ -1269,8 +1291,20 @@ export default function NewLayout(props: ParentProps) {
   // of all of them when none is open. Asked for no task, the desktop would answer with the agents that belong to none.
   const dashboardAlone = () =>
     onPlace() && !taskOpen() && !agentPlaceID() && parsePlacePath(location.pathname)?.id === "agent-dashboard"
+  // The desktop looks only at folders of this computer; another server's are not here to look at.
+  const folderCheck = (key?: ServerConnection.Key) =>
+    signature() && server.scope(key) === ServerScope.local
+      ? (window as unknown as { api?: { pathExists?: (path: string) => Promise<boolean> } }).api?.pathExists
+      : undefined
+  // A draft can be for another server than the one in use.
+  const draftServer = () => {
+    const draftID = activeDraftID()
+    return tabs.store.flatMap((tab) => (tab.type === "draft" && tab.draftID === draftID ? [tab.server] : []))[0]
+  }
+  const presentRepository = createPresentFolder(taskRepository, () => folderCheck(draftServer()))
+  const presentLastRepository = createPresentFolder(server.projects.last, () => folderCheck())
   /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
-  const placeRepository = () => taskRepository() ?? (taskOpen() ? undefined : server.projects.last())
+  const placeRepository = () => presentRepository() ?? (taskOpen() ? undefined : presentLastRepository())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
   const projectPathCandidates = () => [
     ...new Set(
@@ -1320,11 +1354,11 @@ export default function NewLayout(props: ParentProps) {
   const resolveTaskWorkspace = async () => {
     const requestedSessionID = activeTaskSessionID() || coveredSessionID() || ""
     const lineage = requestedSessionID
-      ? await serverSync()
-          .session.lineage.resolve(requestedSessionID)
+      ? await agentEngine()
+          .sync.session.lineage.resolve(requestedSessionID)
           .catch(() => undefined)
       : undefined
-    const parentSessionId = lineage?.root.id ?? serverSync().session.get(requestedSessionID)?.id
+    const parentSessionId = lineage?.root.id ?? agentEngine().sync.session.get(requestedSessionID)?.id
     const candidates = [
       routeContextProjectPath(),
       coveredWorkspace()?.repository,
@@ -1356,19 +1390,26 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
+  // The parent task belongs where its draft is, or else where the agents work: not always the server that is open.
+  const taskEngine = () => {
+    const id = signature() ? activeDraftID() : undefined
+    const draft = id ? tabs.store.find((tab) => tab.type === "draft" && tab.draftID === id) : undefined
+    const connection = draft && server.list.find((item) => ServerConnection.key(item) === draft.server)
+    return connection ? global.ensureServerCtx(connection) : agentEngine()
+  }
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) =>
     materializeParallelWorkspaceParent({
       scope,
       draftID: activeDraftID(),
       createSession: async (sourcePath) => {
-        const session = await serverSDK()
-          .createClient({ directory: sourcePath, throwOnError: true })
+        const session = await taskEngine()
+          .sdk.createClient({ directory: sourcePath, throwOnError: true })
           .session.create()
           .then((result) => result.data ?? undefined)
         if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
       },
-      rememberSession: (session) => serverSync().session.remember(session),
+      rememberSession: (session) => taskEngine().sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
         const draft = tabs.draft(draftID)
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
@@ -1513,6 +1554,13 @@ export default function NewLayout(props: ParentProps) {
     if (browserAgentRoute() || parallelWorkspacesRoute() || cloudRoute() || onPlace()) return
     setFullscreenReturnPath(path + (location.search ?? ""))
   })
+  // A first message can become its session while a place covers the draft: from then on the place covers that session.
+  createEffect(() => {
+    const draftID = onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : undefined
+    if (!draftID || tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draftID)) return
+    const session = tabs.sentTo(draftID)
+    if (session) setFullscreenReturnPath(session)
+  })
 
   const closeFullscreenWorkspace = () => {
     setBrowserAgentOpen(false)
@@ -1655,16 +1703,6 @@ export default function NewLayout(props: ParentProps) {
     persistAgentTabOrder(next)
   }
 
-  // An agent's copy and its session are on this computer, whichever server is open.
-  const agentEngine = createMemo(() => {
-    const local = signature()
-      ? (server.list.find(ServerConnection.builtin) ??
-        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
-      : undefined
-    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
-    const context = global.ensureServerCtx(local)
-    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
-  })
   const liveAgentStatus = (record: ParallelWorkspaceRecord) => {
     const sessionID = record.agentSessionId
     if (!sessionID) return record.status
@@ -2155,10 +2193,15 @@ export default function NewLayout(props: ParentProps) {
       if (diffViewMode() === "agent") return undefined
       const record = selectedParallelWorkspace()
       if (!record) return undefined
-      return { id: record.id, sourcePath: record.sourcePath, tick: mainDiffTick() }
+      // An agent can work in the main tree itself, so the end of its turn asks again.
+      const running = isParallelWorkspaceRunning(record)
+      return { id: record.id, sourcePath: record.sourcePath, tick: mainDiffTick(), running }
     },
     undefined,
-    { equals: (a, b) => a?.id === b?.id && a?.sourcePath === b?.sourcePath && a?.tick === b?.tick },
+    {
+      equals: (a, b) =>
+        a?.id === b?.id && a?.sourcePath === b?.sourcePath && a?.tick === b?.tick && a?.running === b?.running,
+    },
   )
   const [mainWorkingTreeDiffResource] = createResource(mainDiffQuestion, async (key) => {
     // No diff says that nobody could look, which is not the same as a clean tree.
@@ -3035,7 +3078,17 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const openMainAgent = async () => {
-    const sessionID = mainTaskSessionID()
+    // An agent's task is on this computer. With another server open that one does not know it, so its record says.
+    const engine = agentEngine()
+    const closing = engine.key === server.key ? undefined : activeAgentWorkspace()
+    const parent =
+      closing &&
+      (routedWorkspaceScope()?.parentSessionId ??
+        swarmRuns().find((run) => run.id === closing.swarmRunId)?.parentSessionId ??
+        closing.parentSessionId)
+    const sessionID = parent || mainTaskSessionID()
+    const home = parent ? engine : { sync: serverSync(), key: server.key }
+    const projects = parent ? server.projects.forServer(engine.key) : server.projects
     if (!sessionID) {
       showToast({
         title: "Main agent unavailable",
@@ -3045,17 +3098,15 @@ export default function NewLayout(props: ParentProps) {
     }
     surfaces.review.hide()
     surfaces.runs.hide()
-    const resolved = await serverSync()
-      .session.lineage.resolve(sessionID)
-      .catch(() => undefined)
+    const resolved = await home.sync.session.lineage.resolve(sessionID).catch(() => undefined)
     const projectPath = resolved?.root.directory || routeContextProjectPath() || (await resolveActiveProjectPath())
     if (projectPath) {
-      server.projects.open(projectPath)
-      server.projects.touch(projectPath)
+      projects.open(projectPath)
+      projects.touch(projectPath)
       rememberProjectPath(projectPath)
     }
     const search = taskScopeSearch({ projectPath, taskId: resolved?.root.id ?? sessionID })
-    navigate(`${sessionHref(server.key, sessionID)}${search}`)
+    navigate(`${sessionHref(home.key, sessionID)}${search}`)
   }
 
   const openAgentByID = (id: string) => {
@@ -3117,7 +3168,7 @@ export default function NewLayout(props: ParentProps) {
     }
     const workspace = parallelRecords().find((record) => record.id === id)
     if (!workspace) return
-    const blocked = hostLocallyBlocked()
+    const blocked = hostLocallyBlocked() ?? stepRefusal(id)
     if (blocked) {
       fail(blocked)
       return
@@ -3151,7 +3202,7 @@ export default function NewLayout(props: ParentProps) {
       reportDesktopOnlyParallel()
       return
     }
-    const blocked = hostLocallyBlocked()
+    const blocked = hostLocallyBlocked() ?? stepRefusal(id)
     if (blocked) {
       fail(blocked)
       return
@@ -3521,13 +3572,13 @@ export default function NewLayout(props: ParentProps) {
     logParallelTimeline("Agent swarm resumed", "running", run.currentStep)
   }
 
-  const mergeSwarm = async (id: string) => {
+  const mergeSwarm = async (id: string, expected?: Pick<Expected, "branch">) => {
     const api = swarmApi()
     if (!api) {
       reportDesktopOnlyParallel()
       return
     }
-    const run = await api.merge(id).catch((error: unknown) => {
+    const run = await api.merge(id, false, expected).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       setParallelError(message)
       showToast({ variant: "error", title: "Swarm merge blocked", description: message })
@@ -3548,13 +3599,17 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
-  const mergeSwarmSelection = async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
+  const mergeSwarmSelection = async (
+    id: string,
+    selection: { hunkIds: string[]; files: string[] },
+    expected?: Pick<Expected, "branch">,
+  ) => {
     const api = swarmApi()
     if (!api) {
       reportDesktopOnlyParallel()
       return
     }
-    const run = await api.mergeSelection(id, selection).catch((error: unknown) => {
+    const run = await api.mergeSelection(id, selection, false, expected).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       setParallelError(message)
       showToast({ variant: "error", title: "Selective merge blocked", description: message })
@@ -4768,6 +4823,12 @@ export default function NewLayout(props: ParentProps) {
       merge: (record) => void onAgent(record.id, (fail) => mergeParallelWorkspace(record, false, undefined, fail)),
       busy: finishBusy,
       stepping,
+      rewind: (id, run) =>
+        onAgent(id, async (fail) => {
+          const refusal = stepRefusal(id)
+          if (refusal) return fail(refusal)
+          await agentStep(id, "rewind", run)
+        }),
       merging: (id) => agentSteps()[id] === "merge",
     },
     confirm: confirmTwice,
@@ -5045,9 +5106,9 @@ export default function NewLayout(props: ParentProps) {
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
-    repository: taskRepository,
+    repository: presentRepository,
     taskOpen,
-    lastRepository: () => server.projects.last(),
+    lastRepository: presentLastRepository,
     sessionDirectory: taskDirectory,
     sessionDirectoryState: taskDirectoryState,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
@@ -6006,15 +6067,16 @@ export default function NewLayout(props: ParentProps) {
                   </label>
                 </div>
                 <p class="rounded-[10px] border border-amber-300/15 bg-amber-300/[0.045] px-3 py-2 text-[11px] leading-5 text-amber-100/68">
-                  Concurrent agents share your configured provider keys and can multiply usage. Your repository remains
-                  untouched until you approve the final diff.
+                  Concurrent agents can multiply what is used of the plan, key or account they run on. Your repository
+                  remains untouched until you approve the final diff.
                 </p>
               </Show>
 
               <Show when={pastMachineCores()}>
                 <p class="rounded-[10px] border border-[color:var(--vx-amber)]/25 bg-[color:var(--vx-amber)]/[0.06] px-3 py-2 text-[11px] leading-5 text-[color:var(--vx-amber)]">
                   This puts {launchTotal()} agents on a {machineCores()}-core computer. Vector will start them all;
-                  builds and tests will wait their turn for CPU, and every agent spends on your own provider keys.
+                  builds and tests will wait their turn for CPU, and every agent uses up the
+                  plan, key or account it runs on.
                 </p>
               </Show>
 

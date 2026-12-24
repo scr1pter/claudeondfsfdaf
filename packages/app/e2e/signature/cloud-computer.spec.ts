@@ -5,6 +5,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import scenario, {
   CLOUD_ID,
   CLOUD_TITLE,
@@ -15,6 +16,7 @@ import scenario, {
   type CloudOptions,
   type CloudWindow,
   type FakeCloud,
+  type FakeRun,
 } from "../tools/signature-scenarios/cloud"
 import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
@@ -251,6 +253,112 @@ test("Stop in the bar takes two presses, and a held key is one", async ({ page }
   await expect(messageBox(page)).toBeFocused()
 })
 
+const TASKS = { "vector.backgroundTasks.pane.v2": JSON.stringify({ open: true, floating: false, expanded: false }) }
+const TWO_RUNS: FakeRun[] = [
+  { id: RUN, state: "running", title: CLOUD_TITLE },
+  { id: OTHER_RUN, state: "running", title: "Nightly import" },
+]
+for (const place of ["bar", "card"] as const) {
+  test(`one computer's action holds up neither another one nor Stop, in the ${place}`, async ({ page }) => {
+    await open(page, { runs: TWO_RUNS, linked: [RUN] }, { storage: TASKS })
+    const lines = place === "bar" ? bar(page) : page.locator('[data-component="vxs-tasks-cloud"]')
+    const of = (title: string, name: string) =>
+      lines.filter({ hasText: title }).getByRole("button", { name, exact: true })
+    await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+    await of(CLOUD_TITLE, "Files").click()
+    await expect(of(CLOUD_TITLE, "Take over")).toBeDisabled()
+    // A question put meanwhile stays when the first action ends.
+    await of("Nightly import", "Stop").click()
+    await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+    await expect(of(CLOUD_TITLE, "Take over")).toBeEnabled()
+    await expect(of("Nightly import", "Stop now")).toBeVisible()
+
+    await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+    await of(CLOUD_TITLE, "Files").click()
+    await expect(of(CLOUD_TITLE, "Take over")).toBeDisabled()
+    await of("Nightly import", "Stop now").or(of("Nightly import", "Stop")).click()
+    if (place === "card") await of("Nightly import", "Stop now").click()
+    await expect(lines).toHaveCount(1)
+    await of(CLOUD_TITLE, "Stop").click()
+    await of(CLOUD_TITLE, "Stop now").click()
+    await expect(lines).toHaveCount(0)
+    expect((await calls(page, "stop")).map((call) => call.id)).toEqual([OTHER_RUN, RUN])
+  })
+}
+
+test("Stop in the pane works while its files are being packed", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  await cloud(page, (cloud) => void (cloud.waits = ["files", "stop"]), undefined)
+  const files = pane(page).getByRole("button", { name: "Files" })
+  const stop = pane(page).getByRole("button", { name: "Stop", exact: true })
+  await files.click()
+  await expect(files).toHaveAttribute("aria-disabled", "true")
+  await expect(stop).not.toHaveAttribute("aria-disabled", "true")
+  await stop.click()
+  await expect(stop).toHaveAttribute("aria-disabled", "true")
+  await stop.click({ force: true })
+  expect(await calls(page, "stop")).toHaveLength(1)
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect(stop).toHaveCount(0)
+})
+
+test("a take over that comes back after Stop opens no window", async ({ page }) => {
+  await open(page, { pane: false })
+  await cloud(page, (cloud) => void (cloud.waits = ["takeover"]), undefined)
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "takeover")).toHaveLength(1)
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await page.waitForTimeout(500)
+  expect(await calls(page, "window")).toEqual([])
+})
+
+test("Stop on a card in the Tasks pane takes two presses, and a held key is one", async ({ page }) => {
+  await open(page, {}, { storage: TASKS })
+  const card = page.locator('[data-component="vxs-tasks-cloud"]')
+  await card.getByRole("button", { name: "Stop", exact: true }).focus()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(card.getByRole("button", { name: "Stop now" })).toBeFocused()
+  expect(await calls(page, "stop")).toEqual([])
+  await page.keyboard.press("Enter")
+  await expect(card).toHaveCount(0)
+  expect(await calls(page, "stop")).toHaveLength(1)
+})
+
+for (const code of ["LOCAL_OFF", "SIGN_IN"]) {
+  test(`the Tasks pane drops a computer that cannot be reached any more (${code})`, async ({ page }) => {
+    await page.clock.install()
+    await open(page, {}, { storage: TASKS })
+    const card = page.locator('[data-component="vxs-tasks-cloud"]')
+    await expect(card).toHaveCount(1)
+    const refuse = (failure: { code: string; message: string }) =>
+      cloud(page, (cloud, failure) => void (cloud.refuse.status = failure), failure)
+    await refuse({ code, message: "Not now." })
+    await page.clock.fastForward(16_000)
+    await expect(bar(page)).toHaveCount(0)
+    await expect(card).toHaveCount(0)
+    await expect(page.getByText("No background tasks")).toBeVisible()
+  })
+}
+
+test("with the redesign off, one computer's action does not hold up another one's Stop", async ({ page }) => {
+  await open(page, { runs: TWO_RUNS, linked: [RUN] }, { on: false })
+  const of = (title: string) => page.locator('[data-component="hosted-bar"]').filter({ hasText: title })
+  await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+  await of(CLOUD_TITLE).getByRole("button", { name: "Files" }).click()
+  await expect(of(CLOUD_TITLE).getByRole("button", { name: "Stop" })).toBeDisabled()
+  await of("Nightly import").getByRole("button", { name: "Stop", exact: true }).click()
+  await of("Nightly import").getByRole("button", { name: "Stop now" }).click()
+  await expect(of("Nightly import")).toHaveCount(0)
+  expect(await calls(page, "stop")).toEqual([{ kind: "stop", id: OTHER_RUN }])
+})
+
 test("a lost view is tried three more times, then the person decides", async ({ page }) => {
   await open(page)
   await cloud(page, (cloud) => (cloud.next = "lost"), undefined)
@@ -425,6 +533,207 @@ test("a job started from this chat can open beside it", async ({ page }) => {
   await expect(bar(page)).toContainText("Run the packaging dry run · Working")
   await watch(page)
   expect(await page.evaluate((key) => localStorage.getItem(key), LINKS_KEY)).toContain(`hs_${"c".repeat(26)}`)
+})
+
+/** A new session where /cloud is offered. `sent` holds every message, command or shell line that would run here. */
+async function draft(page: Page, input: { before?: () => Promise<unknown>; made?: () => Promise<unknown> } = {}) {
+  const setup = scenario({ runs: [] })
+  const json = (body: unknown) => ({ json: body, headers: { "access-control-allow-origin": "*" } })
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  const sent: string[] = []
+  await page.route(/\/session\/[^/]+\/(?:prompt_async|shell|command)(?:\?|$)/, (route) => {
+    if (route.request().method() === "POST") sent.push(route.request().url())
+    return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
+  })
+  const time = { created: Date.now(), updated: Date.now() }
+  const made = {
+    id: "ses_new",
+    slug: "new",
+    projectID: "proj_vector",
+    directory: setup.directory,
+    title: "New",
+    version: "dev",
+    time,
+  }
+  await page.route(/\/session(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    await input.made?.()
+    await route.fulfill(json(made))
+  })
+  await page.route(/\/session\/ses_new(?:\?|$)/, (route) => route.fulfill(json(made)))
+  await page.route(/\/session\/ses_new\/message(?:\?|$)/, (route) => route.fulfill(json([])))
+  await seedSignature(page, { on: true, storage: setup.storage })
+  await input.before?.()
+  await page.goto(`/${base64Encode(setup.directory)}/session`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  return { sent, host: page.locator('[data-chip="host"]'), form: page.getByRole("dialog") }
+}
+
+/** From now on the plan is read only once the returned function runs. */
+async function holdPlan(page: Page) {
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      __hostedPlatform: { vectorAccount: { codium: () => Promise<unknown> } }
+      __releasePlan: () => void
+    }
+    const account = state.__hostedPlatform.vectorAccount
+    const read = account.codium
+    const gate = Promise.withResolvers<void>()
+    state.__releasePlan = () => {
+      account.codium = read
+      gate.resolve()
+    }
+    account.codium = () => gate.promise.then(() => read())
+  })
+  return () => page.evaluate(() => (window as unknown as { __releasePlan: () => void }).__releasePlan())
+}
+
+test("a message for the cloud computer waits until the plan is read, and never runs here", async ({ page }) => {
+  const { sent, host, form } = await draft(page)
+  await host.click()
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  const url = page.url()
+  await page.locator("[data-vxs-sidebar]").getByText("Release 1.99.114 checklist").first().click()
+  await expect(page).not.toHaveURL(url)
+  const release = await holdPlan(page)
+  await page.goBack()
+  await expect(page).toHaveURL(url)
+  await expect(host).toHaveAccessibleName("Cloud computer")
+  await messageBox(page).click()
+  await page.keyboard.type("Run the packaging dry run")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(url)
+  expect(sent).toEqual([])
+  await release()
+  await expect(page).toHaveURL(/\/session\/ses_new$/)
+  await expect(form.getByRole("textbox").first()).toHaveValue("Run the packaging dry run")
+  expect(sent).toEqual([])
+})
+
+test("what is typed while the cloud computer's session opens goes along, and Enter there runs nothing", async ({
+  page,
+}) => {
+  const made = Promise.withResolvers<void>()
+  const { sent, host, form } = await draft(page, { made: () => made.promise })
+  await host.click()
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  await messageBox(page).click()
+  await page.keyboard.type("Run the packaging")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type(" dry run")
+  const release = await holdPlan(page)
+  made.resolve()
+  await expect(page).toHaveURL(/\/session\/ses_new$/)
+  await expect(messageBox(page)).toHaveText("Run the packaging dry run")
+  await messageBox(page).click()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(500)
+  expect(sent).toEqual([])
+  await release()
+  await expect(form.getByRole("textbox").first()).toHaveValue("Run the packaging dry run")
+  await page.keyboard.press("Escape")
+  await expect(form).toHaveCount(0)
+  // Closed, the box is one like any other.
+  await messageBox(page).click()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.length).toBe(1)
+})
+
+test("choosing the cloud computer while a message waits for its agents keeps the message", async ({ page }) => {
+  const agents = Promise.withResolvers<void>()
+  const { sent, host } = await draft(page, {
+    before: () =>
+      page.route(/\/agent(?:\?|$)/, async (route) => {
+        if (!new URL(route.request().url()).searchParams.get("directory")?.endsWith("vector-codium"))
+          return route.fallback()
+        await agents.promise
+        return route.fallback()
+      }),
+  })
+  await page.locator("[data-vxs-new-session]").getByRole("button", { name: "vector-codium" }).click()
+  await expect(page.locator('[data-chip="project"]')).toHaveText("vector-codium")
+  await messageBox(page).click()
+  await page.keyboard.type("Run the packaging dry run")
+  await page.keyboard.press("Enter")
+  await host.click()
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  await expect(page.getByText("Your message was not sent")).toBeVisible()
+  agents.resolve()
+  await page.waitForTimeout(700)
+  expect(sent).toEqual([])
+  await expect(messageBox(page)).toHaveText("Run the packaging dry run")
+})
+
+test("a new session on the cloud computer opens with its words in the form, and nothing runs here", async ({
+  page,
+}) => {
+  const { sent, host, form } = await draft(page)
+  await host.click()
+  await expect(page.getByRole("menuitemradio")).toHaveText(["This MacReady", "Cloud computerReady"])
+  await expect(page.getByRole("menuitem", { name: "Run a job on Cloud computer…" })).toHaveCount(0)
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  await expect(host).toHaveAccessibleName("Cloud computer")
+  await messageBox(page).click()
+  await page.keyboard.type("Run the packaging dry run")
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/\/session\/ses_new$/)
+  await expect(form.getByRole("textbox").first()).toHaveValue("Run the packaging dry run")
+  expect(await calls(page, "start")).toEqual([])
+
+  // Closed, the words are still there; started from the menu, they are gone.
+  await page.keyboard.press("Escape")
+  await expect(form).toHaveCount(0)
+  await expect(messageBox(page)).toHaveText("Run the packaging dry run")
+  await host.click()
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  await form.getByRole("button", { name: /^Start/ }).click()
+  await expect(bar(page)).toContainText("Run the packaging dry run · Working")
+  expect(sent).toEqual([])
+})
+
+test("with zero data retention and the web off, the cloud computer's row says why it cannot be picked", async ({
+  page,
+}) => {
+  const setup = scenario({ runs: [] })
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(
+    page,
+    { ...setup, mock: { ...setup.mock, capabilities: { zeroDataRetention: true } } },
+    test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
+  )
+  await page.route(/\/zdr(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        web: false,
+        attested: [],
+        forced: false,
+        locked: false,
+        held: [],
+        problems: [],
+        unreadable: [],
+        legacy: [],
+        review: { privacy: "standard", attested: [] },
+        models: [],
+      },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  )
+  await seedSignature(page, { on: true, storage: setup.storage })
+  await page.goto(`/${base64Encode(setup.directory)}/session`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator('[data-chip="host"]').click()
+  const row = page.getByRole("menuitemradio", { name: "Cloud computer" })
+  await expect(row).toHaveAttribute("aria-disabled", "true")
+  await expect(page.getByRole("menu", { name: "Host" })).toContainText(
+    "Zero data retention is on and the web is off, so nothing goes to your cloud computer.",
+  )
+  await row.click({ force: true })
+  await expect(page.locator('[data-chip="host"]')).toHaveAccessibleName("This Mac")
 })
 
 test("a second window on the chat comes up with the pane, and hiding it there leaves the first alone", async ({

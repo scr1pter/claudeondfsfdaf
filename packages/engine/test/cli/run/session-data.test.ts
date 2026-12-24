@@ -111,6 +111,20 @@ function tool(input: { id: string; messageID: string; tool: string; state: Recor
 }
 
 describe("run session data", () => {
+  test("a plan while it is written prints nothing, before or after its call is known", () => {
+    const data = createSessionData()
+    reduce(data, assistant("m", {}))
+    const event = delta("m", "plan", '{"title":"Warn early","steps":[]}\n')
+    const draft = { ...event, properties: { ...event.properties, field: "draft" } }
+    expect(reduce(data, draft).commits).toEqual([])
+    reduce(
+      data,
+      tool({ id: "plan", messageID: "m", tool: "plan_write", state: { status: "pending", input: {}, raw: "" } }),
+    )
+    expect(reduce(data, draft).commits).toEqual([])
+    expect(data.text.get("plan")).toBeUndefined()
+  })
+
   test("Codium context stays a percentage and mixed own spend remains visible", () => {
     const data = createSessionData()
     const codium = assistant("codium", {

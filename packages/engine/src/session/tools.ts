@@ -50,6 +50,7 @@ import { PromptSource } from "./prompt-source"
 import { PlanGuard } from "./plan-guard"
 import { PlanShell } from "./plan-shell"
 import { Manual } from "./manual"
+import { Shell } from "@vectordevai/core/shell"
 import { UnattendedShell } from "./unattended-shell"
 import path from "path"
 
@@ -324,7 +325,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     manual,
     denyRules: (permission, pattern) =>
       Effect.succeed(
-        Permission.merge(input.agent.permission, input.session.permission ?? []).filter(
+        (input.planning ? PlanGuard.own : (rules: PermissionV1.Ruleset) => rules)(
+          Permission.merge(input.agent.permission, input.session.permission ?? []),
+        ).filter(
           (rule) =>
             rule.action === "deny" &&
             Wildcard.match(permission, rule.permission) &&
@@ -451,7 +454,14 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             yield* access.output(args).pipe(Effect.orDie)
             // After the hooks above, which may change what the call does.
             const refused = input.planning
-              ? yield* PlanGuard.refusal({ kind: input.planning, tool: item.id, args, sessions, instance })
+              ? yield* PlanGuard.refusal({
+                  kind: input.planning,
+                  tool: item.id,
+                  args,
+                  sessions,
+                  instance,
+                  shell: Shell.acceptable((yield* config.get()).shell),
+                })
               : undefined
             if (refused) throw new Error(refused)
             if (ToolRegistry.isPluginToolDef(item)) {

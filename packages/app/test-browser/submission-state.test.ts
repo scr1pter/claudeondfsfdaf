@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createPromptState, type ImageAttachmentPart, type Prompt } from "@/context/prompt"
-import { createPromptSubmissionState } from "@/components/prompt-input/submission-state"
+import { cameInFront, createPromptSubmissionState } from "@/components/prompt-input/submission-state"
 
 const typed = (content: string): Prompt => [{ type: "text", content, start: 0, end: content.length }]
 const text = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
@@ -53,10 +53,13 @@ describe("the message box around a send", () => {
 
   test("leaves a message that was refused meanwhile, and what was written behind both, without the sent one", () => {
     for (const [now, stays] of [
-      ["first message\nsecond message", "first message"],
-      ["first message\nsecond message and more", "first message and more"],
+      ["continue with the tests\ncontinue", "continue with the tests"],
+      ["continue with the tests\ncontinue and more", "continue with the tests and more"],
+      ["continue with the tests\ncontinue\ncontinued", "continue with the tests\ncontinued"],
     ] as const) {
-      const { box, state } = sent(typed("second message"))
+      const { box, state } = sent(typed("continue"))
+      const held = typed(now.slice(now.indexOf("\n") + 1))
+      cameInFront(box.capture(), held, typed(now))
       box.set(typed(now))
       state.clear()
       expect(text(box.current())).toBe(stays)

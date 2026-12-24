@@ -1,6 +1,6 @@
 // Every row and section title of every Settings page is found by typing it: in the navigation's filter and in the search
 // palette. The titles are read from the page files, so a row added later without words fails here.
-// Run: bun test --isolate --conditions=browser --preload ./happydom.ts ./test-browser/search-words.test.ts
+// Run: bun test --isolate --conditions=browser --preload ./happydom.ts ./test-browser/settings-search-words.test.ts
 import { expect, test } from "bun:test"
 import { CODE_REVIEW_TITLE } from "@/components/settings-v2/code-review-model"
 import { PHONE_ALERT_EVENTS } from "@/components/settings-v2/notifications-model"
@@ -34,7 +34,8 @@ const t = (key: VxsKey) => say(key)
 /** The page of a file that is not named after it. */
 const HOME: Record<string, string[] | undefined> = {
   "browser-servers.tsx": ["browser"],
-  "link-row.tsx": ["playbooks"],
+  // A link to that page.
+  "link-row.tsx": ["subagents"],
   "organization.tsx": ["account"],
 }
 
@@ -50,7 +51,7 @@ const STATES = new Set([
   "vxs.settings.agents.how.update",
 ])
 
-/** Titles the page files make from lists, by page. */
+/** Titles the page files make from lists, or give a heading of their own, by page. */
 const LISTED: Record<string, readonly string[] | undefined> = {
   everywhere: [
     "US dollars per job",
@@ -64,13 +65,17 @@ const LISTED: Record<string, readonly string[] | undefined> = {
   ],
   general: [SECOND_OPINION_TITLE, CODE_REVIEW_TITLE],
   hands: [
+    say("computer.settings.company.allowed"),
+    say("computer.settings.blocked.builtIn"),
+    say("computer.settings.blocked.default"),
+    say("computer.settings.blocked.yours"),
     say("computer.onboarding.macos.screenRecording"),
     say("computer.onboarding.macos.accessibility"),
     "use my computer",
     "always allowed apps",
     "accessibility permission",
   ],
-  local: ROLES.map((role) => role.label),
+  local: [...ROLES.map((role) => role.label), say("vxs.settings.local.more.memory")],
   notifications: [
     ...PHONE_ALERT_EVENTS.map((item) => say(`vxs.settings.notifications.event.${item.event}`)),
     say("settings.notifications.advanced.sound.agent"),
@@ -89,18 +94,20 @@ const LISTED: Record<string, readonly string[] | undefined> = {
     "How many",
     "How deep",
   ],
+  spend: ["Per day", "Per month"],
+  usage: [say("vxs.settings.usage.map")],
   zdr: [SWITCH, WEB.label],
 }
 
 const TITLE =
-  /<Settings(?:Row|Section|LinkRow)\b(?:[^>]|=>)*?\b(?:title|label)=(?:"(vxs\.[^"]+)"|\{(?:\w+\.)?t\("([^"]+)")/g
+  /<Settings(?:Row|Section|LinkRow|Page)\b(?:[^>]|=>)*?\b(?:title|label)=(?:"(vxs\.[^"]+)"|\{(?:\w+\.)?t\("([^"]+)")/g
 
 async function titles(file: string) {
   const source = await Bun.file(PAGES + file).text()
   return [...source.matchAll(TITLE)].map((match) => match[1] ?? match[2]).filter((key) => !STATES.has(key))
 }
 
-test("every row and section title of every page is found by typing it", async () => {
+test("every row, section and page title of every page is found by typing it", async () => {
   const files = [...new Bun.Glob("*.tsx").scanSync(PAGES)]
   const pages = await Promise.all(
     files
