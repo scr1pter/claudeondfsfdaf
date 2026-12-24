@@ -2942,6 +2942,45 @@ describe("the first send of a draft", () => {
     expect(sentPrompts.map((item) => item.input.parts?.[0]?.text)).toEqual(["a plan's button", "a typed message"])
   })
 
+  for (const how of ["Stop", "an undo"])
+    test(`${how} while the last question waits keeps the message in its box`, async () => {
+      params = { id: "session-1" }
+      const asked: Array<(known: boolean) => void> = []
+      const session: { id: string; revert?: { messageID: string } } = { id: "session-1" }
+      const box = written("a typed message")
+      const submit = composer({
+        prompt: box,
+        info: () => session,
+        zdrGate: {
+          open: () => true,
+          wait: () => Promise.resolve(true),
+          done: () => undefined,
+          now: () => new Promise((resolve) => asked.push(resolve)),
+        },
+      })
+      const sending = submit.handleSubmit(enter)
+      await until(() => asked.length === 1)
+      if (how === "Stop") await submit.abort("turn")
+      else session.revert = { messageID: "msg_1" }
+      asked[0]!(true)
+      await sending
+      expect(sentPrompts).toEqual([])
+      expect(box.text()).toBe("a typed message")
+      expect(toasts.at(-1)).toMatchObject({
+        title: "prompt.zdr.unknown.title",
+        description: "prompt.zdr.dropped.description",
+      })
+
+      // The next Enter is the person's own word, also over what they rolled back.
+      const again = submit.handleSubmit(enter)
+      await until(() => asked.length === 2)
+      delete session.revert
+      asked[1]!(true)
+      await again
+      await until(() => sentPrompts.length === 1)
+      expect(box.text()).toBe("")
+    })
+
   test("a mode picked while a message waits for its last answer is in the engine before the message goes", async () => {
     params = { id: "session-1" }
     const [answered, picked] = [Promise.withResolvers<void>(), Promise.withResolvers<boolean>()]

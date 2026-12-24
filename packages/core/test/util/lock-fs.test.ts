@@ -200,7 +200,8 @@ describe("util.lock-fs", () => {
       // Held for much longer than a lock that never got an owner is left alone.
       await fs.lutimes(lock, old, old)
       const spy = spyOn(fs, "stat").mockImplementation((async (file: string) => {
-        await fs.rm(lock, { force: true })
+        // As Flock gives one back; on Windows the link is a junction, which is deleted like a folder.
+        await fs.rm(lock, { recursive: true, force: true })
         return stat(file)
       }) as never)
       try {

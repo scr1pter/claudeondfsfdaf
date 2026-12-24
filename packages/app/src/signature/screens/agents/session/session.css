@@ -671,7 +671,7 @@ html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane"] {
     margin-top: 8px;
   }
 
-  html[data-shell="signature"] [data-slot="stage"]:has([data-pane="changes"]) [data-slot="chat"] [data-vxs-agent="problem"] {
+  html[data-shell="signature"] [data-slot="stage"][data-beside="changes"] [data-slot="chat"] [data-vxs-agent="problem"] {
     display: none;
   }
 }

@@ -88,8 +88,11 @@ export type DrainEnv = {
   known(item: FollowupItem): boolean
   /** Waits for that when the user sends the item; false, and the user told, when the engine could not say it. */
   check(item: FollowupItem): Promise<boolean>
-  /** sendFollowupDraft with this message ID. */
-  send(item: FollowupItem, messageID: string): Promise<boolean>
+  /**
+   * sendFollowupDraft with this message ID. What it asks first can take seconds: `running` says, right before the words
+   * leave, whether the queue still goes on. Stop and an undo pause it, which takes the message back.
+   */
+  send(item: FollowupItem, messageID: string, running: () => Promise<boolean>): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
   delivered(item: FollowupItem, messageID: string): Promise<boolean>
   notFound(error: unknown, sessionID: string): boolean
@@ -194,7 +197,7 @@ export function createFollowupDrain(input: {
 
     input.onSending?.(session, head.id)
     try {
-      const sent = await env.send(head, messageID)
+      const sent = await env.send(head, messageID, async () => !(await store.read(server, session))?.paused)
       if (!sent) {
         await update(session, (current) => release(current, head.id) ?? KEEP)
         return "held"
@@ -589,7 +592,7 @@ function ServerDrain() {
       })
       return false
     },
-    async send(item, messageID) {
+    async send(item, messageID, running) {
       // The claim took time, and an engine that reloaded its settings meanwhile is being asked again.
       if (!env.known(item)) return false
       const sync = directoryOf(item.sessionDirectory)
@@ -608,7 +611,7 @@ function ServerDrain() {
         settle: async () =>
           permission.hasMode(item.sessionID, item.sessionDirectory) ||
           permission.settle(item.sessionID, item.sessionDirectory, client),
-        allowed: async () => item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS)),
+        allowed: async () => (item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS))) && (await running()),
         changing: () => permission.changing(item.sessionID, item.sessionDirectory),
         t: language.t,
       })

@@ -95,6 +95,7 @@ import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { ResearchRow } from "@/features/research/research-rows"
+import { researchSpeaks } from "@/features/research/speaking"
 import { taskBatchEntries } from "@vectordevai/ui/task-batch"
 
 const emptyMessages: MessageType[] = []
@@ -1020,6 +1021,7 @@ export function MessageTimeline(props: {
         data-message-id={input.row().userMessageID}
         data-timeline-row={input.row()._tag}
         data-vxs-tight={tight() ? "" : undefined}
+        data-vxs-spoken-for={vxs() && input.row()._tag === "Thinking" && researchSpeaks() ? "" : undefined}
         classList={{
           "min-w-0 w-full max-w-full": true,
           "md:max-w-200 2xl:max-w-[1000px]": props.centered,

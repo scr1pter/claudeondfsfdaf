@@ -9,13 +9,14 @@ import { createEffect, Show, untrack } from "solid-js"
 import { useTabs } from "@/context/tabs"
 import { useSidebarUpdate } from "../sidebar/footer/update"
 import { BackGlyph, ForwardGlyph, HideSidebarGlyph } from "../sidebar/glyphs"
-import { shortcut } from "../sidebar/keys"
+import { useShortcuts } from "../sidebar/keys"
 import { canBack, canForward, followHistory, historyBack, historyForward } from "../sidebar/top/history"
 import { useFrameContext } from "./frame-context"
 import { handFocus, SIDEBAR_TOGGLE } from "./hand-focus"
 
 export function HiddenSidebarChrome() {
   const ctx = useFrameContext()
+  const shortcuts = useShortcuts()
   const location = useLocation()
   const tabs = useTabs()
   const update = useSidebarUpdate()
@@ -34,7 +35,7 @@ export function HiddenSidebarChrome() {
         <VxsIconButton
           size={28}
           label={show()}
-          title={`${show()}  ${shortcut(ctx, "⌘B", "Ctrl+B")}`}
+          title={shortcuts.tip(show(), "sidebar")}
           data-update={waits() ? "" : undefined}
           onClick={() => handFocus(ctx.sidebar.toggle, SIDEBAR_TOGGLE)}
         >
@@ -43,7 +44,7 @@ export function HiddenSidebarChrome() {
         <VxsIconButton
           size={28}
           label={ctx.t("vxs.frame.back")}
-          title={`${ctx.t("vxs.frame.back")}  ${shortcut(ctx, "⌘[", "Ctrl+[")}`}
+          title={shortcuts.tip(ctx.t("vxs.frame.back"), "back")}
           disabled={!canBack()}
           onClick={() => historyBack(ctx.trigger)}
         >
@@ -52,7 +53,7 @@ export function HiddenSidebarChrome() {
         <VxsIconButton
           size={28}
           label={ctx.t("vxs.frame.forward")}
-          title={`${ctx.t("vxs.frame.forward")}  ${shortcut(ctx, "⌘]", "Ctrl+]")}`}
+          title={shortcuts.tip(ctx.t("vxs.frame.forward"), "forward")}
           disabled={!canForward()}
           onClick={() => historyForward(ctx.trigger)}
         >

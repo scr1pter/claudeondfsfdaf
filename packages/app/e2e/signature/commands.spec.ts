@@ -1043,7 +1043,7 @@ test("a refused cloud job keeps the box and the draft", async ({ page }) => {
   await page.keyboard.press("Enter")
   const dialog = page.getByRole("dialog")
   await dialog.getByRole("button", { name: "Start", exact: true }).click()
-  await expect(dialog.locator(".hosted-error")).toBeVisible()
+  await expect(dialog.getByRole("alert")).toBeVisible()
   await expect(editor(page)).toHaveText("/cloud run the slow tests")
 })
 

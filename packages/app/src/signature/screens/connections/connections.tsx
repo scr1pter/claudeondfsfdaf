@@ -252,7 +252,8 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       "cloud-watch": () => target && void watchCloud(target),
       "cloud-morning": () => {
         const computer = props.repository?.hosted()
-        if (computer) showDialog(() => <DialogHostedJobs computer={computer} />)
+        if (!computer) return
+        openDoor("cloud-jobs", { computer }, () => showDialog(() => <DialogHostedJobs computer={computer} />))
       },
       link: () => target && platform.openLink(target),
       "github-agents": () => ctx.bridge.open.settings("github"),

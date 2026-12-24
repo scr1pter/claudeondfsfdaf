@@ -105,7 +105,9 @@ export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
 
   // The Signature shell starts on its own launch screen, not on the glass (the end of launch-screen.css). It keeps the
   // look it began with even if the settings turn out to say otherwise, so it never changes while it is up.
-  if (read(LAUNCH_STORAGE_KEYS.signature) === "1") html.setAttribute("data-vector-launch-look", "signature")
+  const signature = read(LAUNCH_STORAGE_KEYS.signature)
+  if (signature ? signature === "1" : html.hasAttribute("data-signature-default"))
+    html.setAttribute("data-vector-launch-look", "signature")
   if (read(LAUNCH_STORAGE_KEYS.glass) === "false" || media("(prefers-reduced-transparency: reduce)"))
     html.setAttribute("data-vector-launch-glass", "off")
   if (reducedMotion) html.setAttribute("data-vector-launch-motion", "reduced")
