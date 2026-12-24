@@ -4,6 +4,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
+import { NO_MEMORY } from "../tools/signature-scenarios/connections"
 import scenario, { type GithubStep } from "../tools/signature-scenarios/settings-github"
 import { permissionAgents, permissionsServer, routes } from "../tools/signature-scenarios/settings-permissions"
 import { seedSignature } from "./flag"
@@ -240,6 +241,12 @@ const bind = async (page: Page) => {
   await expect.poll(async () => (await calls(page, "bind")).length).toBe(1)
 }
 
+/** The folders the Repository trust page has a card for: the session's own first, if it has one, then the repository. */
+const trusted = (page: Page) =>
+  root(page)
+    .locator("[data-vxs-trust] [data-workspace]")
+    .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-workspace")))
+
 test("it acts on the open session's repository, not on the one picked last, and names it", async ({ page }) => {
   // Neither the first repository in the list nor the last one.
   await open(page, { step: "bind", route: "ses_hands_0", last: projects[1]!.directory })
@@ -264,17 +271,13 @@ for (const [route, over] of [
     expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
   })
 
-  test(`over ${over} today's Repository trust is about its repository and its own folder`, async ({ page }) => {
+  test(`over ${over} Repository trust is about its repository and its own folder`, async ({ page }) => {
     await open(page, { route, last: projects[1]!.directory })
     await page
       .getByRole("navigation", { name: "Settings pages" })
       .getByRole("button", { name: "Repository trust", exact: true })
       .click()
-    const dialog = page.getByRole("dialog")
-    await expect(dialog).toContainText(projects[2]!.directory)
-    await expect(dialog).toContainText(AGENT_FOLDER)
-    await expect(dialog.getByText(projects[0]!.directory, { exact: true })).toHaveCount(0)
-    await expect(dialog.getByText(projects[1]!.directory, { exact: true })).toHaveCount(0)
+    await expect.poll(() => trusted(page)).toEqual([AGENT_FOLDER, projects[2]!.directory])
   })
 
   test(`over ${over} the launcher starts agents for the session it works for`, async ({ page }) => {
@@ -311,13 +314,7 @@ test("an agent's session clicked in the sidebar: Repository trust and Permission
   await open(page, { route: "agent-link", last: projects[1]!.directory, clicked: true })
   const nav = page.getByRole("navigation", { name: "Settings pages" })
   await nav.getByRole("button", { name: "Repository trust", exact: true }).click()
-  const dialog = page.getByRole("dialog")
-  await expect(dialog).toContainText(projects[2]!.directory)
-  await expect(dialog).toContainText(AGENT_FOLDER)
-  for (const other of [projects[0]!, projects[1]!])
-    await expect(dialog.getByText(other.directory, { exact: true })).toHaveCount(0)
-  await page.keyboard.press("Escape")
-  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => trusted(page)).toEqual([AGENT_FOLDER, projects[2]!.directory])
   await nav.getByRole("button", { name: "Permissions", exact: true }).click()
   await expect(root(page).locator('[data-vxs-permissions="folder"]')).toHaveText(AGENT_FOLDER)
   expect([...new Set(permissions.listed)]).toEqual([AGENT_FOLDER])
@@ -327,12 +324,17 @@ test("a page that is not built opens today's dialog at its tab, and one within a
   page,
 }) => {
   await open(page)
+  await page.route(/\/memory(?:\?|$)/, (route) =>
+    route.request().resourceType() === "document"
+      ? route.fallback()
+      : route.fulfill({ json: NO_MEMORY, headers: { "access-control-allow-origin": "*" } }),
+  )
   const row = (name: string) =>
     page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true })
-  await row("Repository trust").click()
+  // Memory is the one page the new design does not have yet.
+  await row("Memory").click()
   const dialog = page.getByRole("dialog")
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText(projects[0]!.directory)
+  await expect(dialog.getByLabel("Memory sections")).toBeVisible()
   await expect(page).toHaveURL(/\/place\/settings\/github$/)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
