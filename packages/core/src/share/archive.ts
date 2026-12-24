@@ -2,7 +2,7 @@ export * as SessionArchive from "./archive"
 
 import path from "node:path"
 import { and, asc, eq, inArray } from "drizzle-orm"
-import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
+import { Context, DateTime, Effect, Layer, Option, Predicate, Schema } from "effect"
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { Database } from "../database/database"
 import { makeGlobalNode } from "../effect/app-node"
@@ -30,7 +30,8 @@ import { SessionAudience } from "../session/audience"
 import { MemoryWords } from "../session/memory-words"
 import { ReviewMemoryFence } from "../review/memory-fence"
 
-const AncillaryUsage = Schema.Array(SessionEvent.AncillaryUsage.data).pipe(optional)
+export const Usage = Schema.Array(SessionEvent.AncillaryUsage.data)
+const AncillaryUsage = Usage.pipe(optional)
 // A portable local archive can only tighten its audience, including after importing into another database.
 const Privacy = Schema.optional(Schema.Literal("owner-only"))
 const GuestInput = Schema.optional(Schema.Literal(true))
@@ -68,6 +69,19 @@ export interface Interface {
   }) => Effect.Effect<{ sessionID: SessionSchema.ID; engine: "v1" | "v2" }, PublicSession.Error>
 }
 export class Service extends Context.Service<Service, Interface>()("@vector/SessionArchive") {}
+
+// `vector export` once wrote the time of a helper request as text. Such a file is still somebody's conversation.
+function withTimes(archive: unknown) {
+  if (!Predicate.hasProperty(archive, "ancillaryUsage") || !Array.isArray(archive.ancillaryUsage)) return archive
+  return {
+    ...archive,
+    ancillaryUsage: archive.ancillaryUsage.map((usage: unknown) =>
+      Predicate.hasProperty(usage, "timestamp") && typeof usage.timestamp === "string"
+        ? { ...usage, timestamp: Date.parse(usage.timestamp) }
+        : usage,
+    ),
+  }
+}
 
 const invalid = () =>
   new PublicSession.Error({
@@ -494,7 +508,9 @@ const layer = Layer.effect(
         ...decoded,
         messages: decoded.messages.filter((message) => message.id !== PublicSession.END_ID),
       }
-      const local = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Union([Native, Legacy]))(input.archive))
+      const local = Option.getOrUndefined(
+        Schema.decodeUnknownOption(Schema.Union([Native, Legacy]))(withTimes(input.archive)),
+      )
       if (!archive && !local) return yield* invalid()
       // Capture the source string once. Serialized display metadata can neither
       // remove this local history edge nor replace it after asynchronous setup.

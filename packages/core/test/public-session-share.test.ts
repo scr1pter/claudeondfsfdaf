@@ -2311,6 +2311,14 @@ for (const engine of ["v1", "v2"] as const) {
       expect(row?.cost).toBe(0.125)
       expect(row?.unpriced_steps).toBe(1)
       expect(row?.tokens_input).toBe(25)
+      // What `vector export` once wrote for a session of today's engine: the same with the time as text.
+      if (!("engine" in exported)) {
+        const older = yield* archives.import({
+          archive: JSON.parse(JSON.stringify(exported)),
+          location: { directory: AbsolutePath.make("/tmp") },
+        })
+        expect((yield* archives.export(older)).ancillaryUsage?.[0]?.timestamp).toEqual(DateTime.makeUnsafe(3))
+      }
       const duplicate = yield* archives
         .import({
           archive: { ...encoded, ancillaryUsage: [encoded.ancillaryUsage![0], encoded.ancillaryUsage![0]] },
