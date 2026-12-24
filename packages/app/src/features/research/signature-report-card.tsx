@@ -169,7 +169,7 @@ export function SignatureReportCard(
                 </VxsButton>
               }
             >
-              <span data-slot="ask" role="status">
+              <span data-slot="ask" role="status" title={language.t("vxs.research.report.forget.ask")}>
                 {language.t("vxs.research.report.forget.ask")}
               </span>
               <VxsButton
