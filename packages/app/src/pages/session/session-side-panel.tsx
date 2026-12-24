@@ -4848,7 +4848,6 @@ export function SessionSidePanel(props: {
             diffs={diffs}
             focusReviewDiff={props.focusReviewDiff}
             sessionId={() => params.id}
-            queueing={props.queueing}
             onClose={closePanel}
             follow={agentFollow}
           />

@@ -4753,10 +4753,11 @@ export default function NewLayout(props: ParentProps) {
         setSwarmSelectedID(undefined)
       },
       refresh: async (id) => {
-        await Promise.all([
+        const [read] = await Promise.all([
           refreshParallelWorkspace(id),
           readAgentSessions(parallelRecords().find((record) => record.id === id)),
         ])
+        return read
       },
       stop: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
