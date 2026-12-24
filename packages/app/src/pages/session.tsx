@@ -1624,7 +1624,14 @@ export default function Page() {
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
     openReviewPanel()
     tabs().setActive("review")
-    if (path) return focusReviewDiff(path)
+    if (path) {
+      if (store.changes === "turn" || reviewDiffs().some((diff) => diff.file === path)) return focusReviewDiff(path)
+      // Edited a moment ago: the list is read again before it is asked for the file.
+      const key = sessionKey()
+      return void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+        if (sessionKey() === key && tabs().active() === "review") focusReviewDiff(path)
+      })
+    }
     setTree({ activeDiff: undefined, pendingDiff: undefined })
   }
   // The chat card has no side panel: the window it floats in opens the file.

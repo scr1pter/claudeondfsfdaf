@@ -1589,6 +1589,29 @@ test("a session on another computer starts its dev server there, and offers no p
   await expect(card.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
 })
 
+/** The dev server's row in the Browser pane. */
+async function serverRow(page: Page) {
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  return browser(page).locator('[data-slot="card"]')
+}
+/** Its terminal there is gone, and nothing told this window. */
+const endStudioServer = (page: Page) =>
+  page.route(/\/pty\/pty_site(?:\?|$)/, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" })
+      : route.fallback(),
+  )
+
+test("a dev server on another computer that stops at once is said not to have started", async ({ page }) => {
+  await onStudio(page)
+  await endStudioServer(page)
+  const card = await serverRow(page)
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(page.getByText(/^Could(?:n[’']t| not) start vector-web/).first()).toBeVisible()
+  await expect(card.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
+})
+
 test("Settings says where a dev server on another computer is, not that it runs here", async ({ page }) => {
   const probes = await onStudio(page)
   await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
@@ -1599,4 +1622,19 @@ test("Settings says where a dev server on another computer is, not that it runs 
   await expect(servers).toContainText("On studio.test:4096")
   await page.waitForTimeout(2_500)
   expect(probes).toEqual([])
+})
+
+test("Settings forgets a dev server on another computer that ended", async ({ page }) => {
+  await onStudio(page)
+  const card = await serverRow(page)
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(card.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Browser", { exact: true }).click()
+  const servers = settings.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("Started on studio.test:4096")
+  await endStudioServer(page)
+  await expect(servers).toContainText("On studio.test:4096")
+  await expect(servers.getByRole("button", { name: "Stop vector-web" })).toHaveCount(0)
 })
