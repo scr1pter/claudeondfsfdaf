@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeAll, beforeEach, describe, expect, jest, mock, test } from "bun:test"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import type { PermissionConfig, PermissionRequest, Session, VectorClient } from "@vectordevai/sdk/v2/client"
 import { directoryAcceptKey } from "./permission-auto-respond"
@@ -28,17 +28,24 @@ const engine = {
   capabilities: { permissionMode: true } as { permissionMode: boolean } | undefined,
   read: true,
   gate: undefined as Promise<void> | undefined,
+  /** Answers that do not reach the engine. */
+  lost: 0,
 }
 const [config, setConfig] = solid.createSignal<{ permission?: PermissionConfig } | undefined>({})
 const [info, setInfo] = store.createStore<Record<string, Session | undefined>>({})
 /** The questions this window holds, by session. */
 const [held, setHeld] = store.createStore<Record<string, PermissionRequest[]>>({})
+/** The conversations and helpers something works in. */
+const [status, setStatus] = store.createStore<Record<string, { type: "busy" | "idle" }>>({})
 const listeners = new Set<(event: unknown) => void>()
 
 const client = {
   permission: {
     list: async () => ({ data: engine.waiting }),
-    respond: async (input: { permissionID: string }) => void engine.answered.push(input.permissionID),
+    respond: async (input: { permissionID: string }) => {
+      if (engine.lost-- > 0) throw new Error("the line dropped")
+      engine.answered.push(input.permissionID)
+    },
   },
   session: {
     mode: async (input: { sessionID: string; directory?: string; mode: PermissionMode.Mode; key: string }) => {
@@ -102,7 +109,7 @@ beforeAll(async () => {
       capabilitiesState: () => (engine.read ? "read" : "unread"),
       rereadCapabilities: async () => ({ data: engine.capabilities }),
       session: {
-        data: { permission: held },
+        data: { permission: held, session_status: status },
         peek: (id: string) => info[id],
         resolve: async (id: string) => {
           const session = engine.sessions[id]
@@ -131,6 +138,11 @@ const ask = (item: PermissionRequest) => {
   return Bun.sleep(5)
 }
 
+/** Lets everything that is not waiting for a timer happen. */
+const flush = async () => {
+  for (const _ of Array.from({ length: 50 })) await Promise.resolve()
+}
+
 const remembered = (autoAccept: Record<string, boolean>) =>
   localStorage.setItem("vector.global.dat:permission", JSON.stringify({ autoAccept }))
 
@@ -144,6 +156,8 @@ beforeEach(() => {
   engine.capabilities = { permissionMode: true }
   engine.read = true
   engine.gate = undefined
+  engine.lost = 0
+  setStatus(store.reconcile({}))
   setConfig({})
   setInfo(store.reconcile({}))
   setHeld(store.reconcile({}))
@@ -164,8 +178,11 @@ describe("the mode of the message box", () => {
     expect(await permission.enableAutoAccept(CHAT, DIRECTORY)).toBe(true)
     expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
     expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    // Before every message, whatever this window believes the engine holds.
     expect(engine.told.map((item) => [item.sessionID, item.directory, item.mode])).toEqual([
       [CHAT, DIRECTORY, "manual"],
+      [CHAT, DIRECTORY, "manual"],
+      [CHAT, DIRECTORY, "full"],
       [CHAT, DIRECTORY, "full"],
     ])
     expect(new Set(engine.told.map((item) => item.key)).size).toBe(1)
@@ -220,6 +237,88 @@ describe("the mode of the message box", () => {
     back.resolve()
     expect(await manual).toBe(true)
     expect(engine.answered).toEqual(["per_waits"])
+  })
+
+  test("the box says Manual once the engine asks, not before", async () => {
+    seed(marked(CHAT, "full"))
+    const permission = mount()
+    const gate = Promise.withResolvers<void>()
+    engine.gate = gate.promise
+    const manual = permission.disableAutoAccept(CHAT, DIRECTORY)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    expect(permission.wantsAutoAccept(CHAT, DIRECTORY)).toBe(false)
+    // A message sent meanwhile goes out in Manual, and Full access chosen meanwhile is the last word.
+    const sent = permission.settle(CHAT, DIRECTORY, target)
+    gate.resolve()
+    expect(await manual).toBe(true)
+    expect(await sent).toBe(true)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    expect(engine.told.map((item) => item.mode)).toEqual(["manual", "manual"])
+    await permission.enableAutoAccept(CHAT, DIRECTORY)
+    void permission.disableAutoAccept(CHAT, DIRECTORY)
+    await permission.enableAutoAccept(CHAT, DIRECTORY)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    expect(PermissionMode.read(engine.sessions[CHAT])?.mode).toBe("full")
+  })
+
+  test("work somebody else started runs without questions: the box says so, and Manual is told at once", async () => {
+    seed(marked(CHAT), marked("ses_helper", undefined, "", CHAT))
+    const permission = mount()
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    for (const id of [CHAT, "ses_helper"]) {
+      setStatus({ [CHAT]: { type: "idle" }, ses_helper: { type: "idle" }, [id]: { type: "busy" } })
+      expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    }
+    // An engine that knows no modes asks where its rules say so.
+    engine.capabilities = { permissionMode: false }
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    engine.capabilities = { permissionMode: true }
+    expect(await permission.toggleAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    expect(engine.told.map((item) => item.mode)).toEqual(["manual"])
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+  })
+
+  test("the providers of one window give one answer, and a choice in one counts in all", async () => {
+    seed(marked(CHAT, "full"))
+    const page = mount()
+    const layout = mount()
+    setHeld({ [CHAT]: [request("per_reload")] })
+    await Bun.sleep(5)
+    await ask(request("per_live"))
+    expect(engine.answered).toEqual(["per_reload", "per_live"])
+    const gate = Promise.withResolvers<void>()
+    engine.gate = gate.promise
+    const manual = page.disableAutoAccept(CHAT, DIRECTORY)
+    expect(layout.wantsAutoAccept(CHAT, DIRECTORY)).toBe(false)
+    await ask(request("per_after"))
+    gate.resolve()
+    await manual
+    expect(engine.answered).toEqual(["per_reload", "per_live"])
+  })
+
+  test("an answer that does not arrive is given again, then left to the person", async () => {
+    seed(marked(CHAT, "full"))
+    const permission = mount()
+    jest.useFakeTimers()
+    const passes = async (ms: number) => {
+      await flush()
+      jest.advanceTimersByTime(ms)
+      await flush()
+    }
+    engine.lost = 1
+    setHeld({ [CHAT]: [request("per_dropped")] })
+    await passes(1_000)
+    expect(engine.answered).toEqual(["per_dropped"])
+
+    engine.lost = 100
+    setHeld({ [CHAT]: [request("per_never")] })
+    for (const ms of [1_000, 3_000, 10_000]) {
+      expect(permission.autoResponds(request("per_never"), DIRECTORY)).toBe(true)
+      await passes(ms)
+    }
+    jest.useRealTimers()
+    expect(permission.autoResponds(request("per_never"), DIRECTORY)).toBe(false)
+    expect(engine.answered).toEqual(["per_dropped"])
   })
 
   test("Full access answers a question from before a reload, for a helper too, and Manual leaves it to the person", async () => {

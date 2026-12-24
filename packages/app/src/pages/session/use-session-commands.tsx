@@ -718,6 +718,7 @@ export const useSessionTaskCommands = () => {
   const command = useCommand()
   const dialog = useDialog()
   const language = useLanguage()
+  const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
   const serverSDK = useServerSDK()
@@ -800,10 +801,12 @@ export const useSessionTaskCommands = () => {
     const sessionID = root()
     if (!sessionID || !tasks?.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
     const props = {
       client,
       sessionID,
       name,
+      settle: () => permission.settle(sessionID, directory),
       busy: () => sync().data.session_working(sessionID),
       compose: (text: string) => {
         const target = prompt.capture()

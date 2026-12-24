@@ -1227,7 +1227,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   ) => {
     seed(directory, session)
     if (autoAccept) void permission.enableAutoAccept(session.id, directory)
-    if (input.askInSession?.()) void permission.disableAutoAccept(session.id, directory)
+    // The folder it starts in may be another one than the box spoke for, with Full access of its own.
+    if (input.askInSession?.() || (!input.autoAccept() && permission.wantsAutoAccept(session.id, directory)))
+      void permission.disableAutoAccept(session.id, directory)
     local.session.promote(directory, session.id, model)
     layout.handoff.setTabs(base64Encode(directory), session.id)
     if (draft) return tabs.promoteDraft(draft.id, { server: draft.server, sessionId: session.id })

@@ -2237,10 +2237,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     plan: planMode.enabled,
     setPlan: planMode.setEnabled,
     accepting,
-    toggleAccepting: () => {
+    wanted: () => {
       const id = props.controls.session.id
-      if (id) return void permission.toggleAutoAccept(id, sdk().directory)
-      const next = !accepting()
+      return id ? permission.wantsAutoAccept(id, sdk().directory) : accepting()
+    },
+    toggleAccepting: (next) => {
+      const id = props.controls.session.id
+      if (id) return void permission[next ? "enableAutoAccept" : "disableAutoAccept"](id, sdk().directory)
       setAcceptOnce(undefined)
       if (permission.isAutoAcceptingDirectory(sdk().directory) !== next)
         permission.toggleAutoAcceptDirectory(sdk().directory)

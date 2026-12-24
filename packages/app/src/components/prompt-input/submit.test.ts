@@ -15,6 +15,8 @@ const createdClients: string[] = []
 const createdSessions: string[] = []
 const enabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
 const disabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
+/** Folders this window remembers Full access for. */
+const fullAccess = new Set<string>()
 // Every time the engine was told the mode of the box, with how many messages had gone out by then.
 const settled: Array<{ sessionID: string; directory: string; sent: number }> = []
 let modeTaken: boolean | Promise<boolean> = true
@@ -257,6 +259,7 @@ beforeAll(async () => {
 
   mock.module("@/context/permission", () => ({
     usePermission: () => ({
+      wantsAutoAccept: (_sessionID: string, directory: string) => fullAccess.has(directory),
       disableAutoAccept(sessionID: string, directory: string) {
         disabledAutoAccept.push({ sessionID, directory })
       },
@@ -420,6 +423,7 @@ beforeEach(() => {
   createdSessions.length = 0
   enabledAutoAccept.length = 0
   disabledAutoAccept.length = 0
+  fullAccess.clear()
   settled.length = 0
   modeTaken = true
   optimistic.length = 0
@@ -3033,6 +3037,13 @@ describe("the first send of a draft", () => {
     await composer().handleSubmit(enter)
     expect(createdSessions).toHaveLength(2)
     expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/main" }])
+  })
+
+  test("a message sent as Manual stays Manual in a worktree whose folder has Full access", async () => {
+    selected = "/repo/worktree-a"
+    fullAccess.add("/repo/worktree-a")
+    await composer().handleSubmit(enter)
+    expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/worktree-a" }])
   })
 
   test("a chosen worktree is kept when the session cannot be made in it", async () => {
