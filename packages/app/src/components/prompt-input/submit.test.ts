@@ -5695,6 +5695,26 @@ describe("a message sent before the engine has said what zero data retention all
     expect(promptValue).toEqual(typed("Summarize the report"))
   })
 
+  test("a mode picked while the new worktree is made is in the engine before the first message goes", async () => {
+    open = true
+    const { Worktree } = await import("@/utils/worktree")
+    const { ServerScope } = await import("@/utils/server-scope")
+    const folder = "/repo/worktree-picked"
+    selected = folder
+    Worktree.pending(ServerScope.local, folder)
+    void submit().handleSubmit(event())
+    await settle()
+    const picked = Promise.withResolvers<boolean>()
+    modeChanging = picked.promise
+    Worktree.ready(ServerScope.local, folder)
+    await settle()
+    expect(sentPrompts).toHaveLength(0)
+    modeChanging = undefined
+    picked.resolve(true)
+    await settle()
+    expect(sentPrompts).toHaveLength(1)
+  })
+
   test("a plan's own message waits and is asked about like any other", async () => {
     const { planComposer } = await import("./plan-send")
     params = { id: "session-1" }

@@ -2174,12 +2174,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         return false
       }
     }
+    // A mode picked while the message waits is in the engine before it goes.
+    const clear = () => mayLeave(allowed, () => permission.changing(session.id, sessionDirectory))
     // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(
-        async () => (await reachable()) && mayLeave(allowed, () => permission.changing(session.id, sessionDirectory)),
-      )
+      .then(async () => (await reachable()) && clear())
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })
@@ -2341,7 +2341,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (stop.aborted) return false
       if (result.status === "failed") throw new Error(result.message)
       // The worktree can take minutes.
-      return allowed()
+      return clear()
     }
 
     const sending = sendFollowupDraft({
