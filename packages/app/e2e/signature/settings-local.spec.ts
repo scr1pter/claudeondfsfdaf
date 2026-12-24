@@ -279,6 +279,16 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   await expect(root(page).getByText("Model calls: none yet")).toBeVisible()
 })
 
+test("in a narrow window the log's columns line up", async ({ page }) => {
+  await open(page)
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  await page.setViewportSize({ width: 700, height: 900 })
+  const names = page.getByRole("dialog", { name: "What Vector sent" }).locator('[data-part="what"]')
+  await expect(names).toHaveCount(6)
+  const lefts = await names.evaluateAll((all) => all.map((node) => Math.round(node.getBoundingClientRect().left)))
+  expect(new Set(lefts).size).toBe(1)
+})
+
 test("a log that zero data retention writes to as well names both settings, also before Clear", async ({ page }) => {
   await open(page, { shared: true })
   await root(page).getByRole("button", { name: "Open", exact: true }).click()
