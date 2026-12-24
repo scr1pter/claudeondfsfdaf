@@ -35,6 +35,7 @@ test("macOS records consent, refreshes grants by button, timer and focus, then e
   })
   await expect(dialog.getByRole("heading", { name: "Let Vector use your apps", exact: true })).toBeVisible()
   await expect(dialog).toContainText("What it sees goes to the model you picked")
+  await expect(dialog).toContainText("Press ⌘⇧Esc or Stop at any time.")
   await expect(dialog).toContainText("It never uses terminals, Vector itself, password managers or security settings")
   expect(await calls(page)).toEqual([])
   await consent(page, dialog)

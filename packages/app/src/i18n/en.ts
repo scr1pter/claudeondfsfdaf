@@ -1680,7 +1680,7 @@ export const dict = {
   "computer.onboarding.description":
     "{{name}} lets Vector see and use apps on this computer to do what you ask. It asks before it uses each app, and again before anything you can't undo.",
   "computer.onboarding.indicators":
-    "While it works, the edges of your screen glow purple and a bar at the top says “Vector is using your computer”. Press Esc or Stop at any time.",
+    "While it works, the edges of your screen glow purple and a bar at the top says “Vector is using your computer”. Press {{shortcut}} or Stop at any time.",
   "computer.onboarding.screenPrivacy":
     "What it sees goes to the model you picked: whatever is on screen in the apps you allow. Other windows and notifications are blacked out.",
   "computer.onboarding.limits":

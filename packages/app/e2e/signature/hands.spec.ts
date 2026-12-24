@@ -41,6 +41,7 @@ test("nothing is turned on or started by opening the question, and Not now, Clos
   await open(page)
   await ask(page)
   const dialog = setup(page, "Let Vector use your apps")
+  await expect(dialog).toContainText("Press ⌘⇧Esc or Stop at any time.")
   await expect(dialog).toContainText("It never uses terminals, Vector itself, password managers or security settings")
   // No button holds the focus, so a second Enter does not answer the question.
   await expect(dialog).toBeFocused()
