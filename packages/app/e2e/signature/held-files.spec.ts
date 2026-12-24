@@ -24,11 +24,22 @@ const held = {
   [box]: { path: "/root/.config/vector/agent/night.md", fingerprint: "of-the-box" },
 }
 
-/**
- * This computer is selected in the app. Each server holds a file of its own until it is approved there. `old`: the box
- * answers without a list.
- */
-async function open(page: Page, on: boolean, address: string | ((paths: { session: string }) => string), old = false) {
+type More = {
+  /** The box answers without a list. */
+  old?: boolean
+  /** The open tabs; without it a draft for the box. */
+  tabs?: object[]
+  /** Runs last before the page loads. */
+  ready?: () => Promise<unknown>
+}
+
+/** This computer is selected in the app. Each server holds a file of its own until it is approved there. */
+async function open(
+  page: Page,
+  on: boolean,
+  address: string | ((paths: { session: string }) => string),
+  more: More = {},
+) {
   const setup = scenario()
   const files: Record<string, object[]> = { [here]: [held[here]!], [box]: [held[box]!] }
   const calls: { server: string; method: string; folder: string; body: unknown }[] = []
@@ -60,7 +71,7 @@ async function open(page: Page, on: boolean, address: string | ((paths: { sessio
       body: write ? request.postDataJSON() : undefined,
     })
     if (url.origin === box) await answer.box
-    if (url.origin === box && old) return route.fulfill({ json: {}, headers })
+    if (url.origin === box && more.old) return route.fulfill({ json: {}, headers })
     if (!write) {
       const now = files[url.origin]!
       return route.fulfill({ json: { held: now.map((file) => (file as { path: string }).path), files: now }, headers })
@@ -74,11 +85,12 @@ async function open(page: Page, on: boolean, address: string | ((paths: { sessio
     storage: {
       ...setup.storage,
       "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }),
-      "vector.window.browser.dat:tabs": JSON.stringify([
-        { type: "draft", draftID: "away", server: box, directory: "/srv/packaging" },
-      ]),
+      "vector.window.browser.dat:tabs": JSON.stringify(
+        more.tabs ?? [{ type: "draft", draftID: "away", server: box, directory: "/srv/packaging" }],
+      ),
     },
   })
+  await more.ready?.()
   await page.goto(typeof address === "string" ? address : address(setup.paths))
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return { calls, answer }
@@ -92,6 +104,26 @@ const move = (page: Page, address: string) =>
     history.pushState(null, "", address)
     dispatchEvent(new PopStateEvent("popstate"))
   }, address)
+
+/** The box is the server selected in the app. */
+const selected = (page: Page) =>
+  page.addInitScript(
+    ([box, directory]) => {
+      const key = "vector.global.dat:server"
+      const saved = JSON.parse(localStorage.getItem(key) ?? "{}")
+      const projects = { ...saved.projects, [box]: [{ worktree: directory, expanded: true }] }
+      localStorage.setItem("vector.settings.dat:defaultServerUrl", box)
+      localStorage.setItem(key, JSON.stringify({ ...saved, projects }))
+    },
+    [box, session.directory] as const,
+  )
+
+test("with no task open, the files are those held on the server selected in the app", async ({ page }) => {
+  const { calls } = await open(page, true, "/place/settings", { ready: () => selected(page), tabs: [] })
+  await banner(page).getByRole("button", { name: "Show files" }).click()
+  await expect(banner(page).getByRole("listitem")).toHaveText([held[box]!.path])
+  expect(calls.filter((call) => call.server === here)).toEqual([])
+})
 
 for (const on of [true, false]) {
   const design = on ? "in the new design" : "with the switch off"
@@ -118,7 +150,7 @@ for (const on of [true, false]) {
   test(`${design}, a chat whose engine answers without a list of held files says nothing and works`, async ({
     page,
   }) => {
-    const { calls } = await open(page, on, chat, true)
+    const { calls } = await open(page, on, chat, { old: true })
     await expect.poll(() => calls.length).toBeGreaterThan(0)
     await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
     await expect(banner(page)).toHaveCount(0)
@@ -141,5 +173,28 @@ for (const on of [true, false]) {
     wait.resolve()
     await expect(banner(page).getByRole("listitem")).toHaveText([held[box]!.path])
     expect(calls.filter((call) => call.method !== "GET")).toEqual([])
+  })
+
+  test(`${design}, coming back to the window while the next page loads does not lose what its server holds`, async ({
+    page,
+  }) => {
+    // The page of a draft is code of its own. It comes once the test lets it.
+    const code = Promise.withResolvers<void>()
+    const ready = () =>
+      page.route(/pages\/new-session/, async (route) => {
+        await code.promise
+        return route.fallback()
+      })
+    const { calls } = await open(page, on, (paths) => paths.session, { ready })
+    await expect(banner(page)).toBeVisible()
+    calls.length = 0
+    await page.evaluate(() => dispatchEvent(new Event("focus")))
+    await move(page, draft)
+    // The window asks the server it still shows once more.
+    await expect.poll(() => calls.some((call) => call.server === here)).toBe(true)
+    code.resolve()
+    await expect.poll(() => calls.some((call) => call.server === box)).toBe(true)
+    await banner(page).getByRole("button", { name: "Show files" }).click()
+    await expect(banner(page).getByRole("listitem")).toHaveText([held[box]!.path])
   })
 }

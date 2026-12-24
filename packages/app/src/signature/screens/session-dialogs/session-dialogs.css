@@ -31,8 +31,8 @@ html[data-shell="signature"] [data-dialog-layer]:has(> [data-vxs-session-dialog]
 /* The dialog stack is at z 300; a menu opened inside a dialog has to clear it. */
 html[data-shell="signature"] [data-vxs-dialog-menu] {
   z-index: 410;
-  max-width: calc(100vw - 32px);
-  max-height: min(320px, 60vh);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 32px);
+  max-height: min(320px, calc(60vh / var(--vxs-zoom, 1)));
   overflow-y: auto;
 }
 
@@ -1072,7 +1072,7 @@ html[data-shell="signature"] button[data-vxs-part="header-status"][aria-expanded
 }
 html[data-shell="signature"] [data-vxs-status-popover] {
   box-sizing: border-box;
-  max-width: calc(100vw - 16px);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
   padding: 8px;
 }
 html[data-shell="signature"] [data-vxs-status-popover] [data-part="tabs"] {
@@ -1104,7 +1104,7 @@ html[data-shell="signature"] [data-component="vxs-dialog-tab"][aria-selected="tr
 html[data-shell="signature"] [data-vxs-status-popover] [data-part="panel"] {
   display: flex;
   flex-direction: column;
-  max-height: min(420px, 60vh);
+  max-height: min(420px, calc(60vh / var(--vxs-zoom, 1)));
   margin-top: 6px;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -1201,7 +1201,7 @@ html[data-shell="signature"] [data-vxs-find] {
   align-items: center;
   gap: 2px;
   width: 300px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 32px);
   height: 36px;
   padding: 0 4px;
   border: 1px solid var(--vxs-raised-border);

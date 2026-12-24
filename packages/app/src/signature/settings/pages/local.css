@@ -437,6 +437,11 @@ html[data-shell="signature"] .vxs-local-log [data-component="vxs-text-field"].vx
   padding: 0 10px 0 8px;
 }
 
+/* With the choice of sessions beside it the row still holds every button. */
+html[data-shell="signature"] .vxs-local-log [data-sessions] [data-component="vxs-text-field"].vxs-local-filter {
+  flex-basis: 128px;
+}
+
 /* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
 html[data-shell="signature"] .vxs-local-filter.vxs-local-filter [data-slot="input"] {
   padding-top: 1px;

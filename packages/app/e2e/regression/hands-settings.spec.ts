@@ -44,12 +44,17 @@ test("Settings search finds the Hands page by its words and leaves keyboard and 
   const opened = await openFixture(page, enabled, false)
   const search = opened.getByRole("searchbox", { name: "Search settings" })
   const visibleTabs = settingsRows(opened)
-  for (const query of ["hands", "always allowed apps", "screenshots", "mouse"]) {
+  await search.fill("hands")
+  // The new design's Permissions page names Hands among what Vector always asks about.
+  await expect(visibleTabs).toHaveText((await signature(page)) ? [Hands.NAME, "Permissions"] : [Hands.NAME])
+  for (const query of ["always allowed apps", "screenshots", "mouse"]) {
     await search.fill(query)
     await expect(visibleTabs).toHaveText([Hands.NAME])
   }
   await search.fill("keyboard")
-  await expect(visibleTabs).toHaveText(["Keyboard shortcuts"])
+  await expect(visibleTabs).toHaveText(
+    (await signature(page)) ? ["Keyboard shortcuts", "Accessibility"] : ["Keyboard shortcuts"],
+  )
   await search.fill("terminal")
   // The new design's Agents page names the terminal too.
   await expect(visibleTabs).toHaveText((await signature(page)) ? ["General", "Agents"] : ["General"])
