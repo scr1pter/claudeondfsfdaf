@@ -22,7 +22,7 @@ async function open(
     mode?: Mode
     inset?: boolean
     route?: "session" | "new-session" | "home"
-    before?: () => Promise<void>
+    before?: () => Promise<unknown>
   } = {},
 ) {
   const setup = scenario()
