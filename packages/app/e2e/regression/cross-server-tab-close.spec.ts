@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Page, type Route } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 
 const serverA = "http://127.0.0.1:4096"
