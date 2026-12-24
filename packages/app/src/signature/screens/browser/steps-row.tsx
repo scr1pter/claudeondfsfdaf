@@ -58,7 +58,7 @@ export function StepRow(props: { browser: BrowserController; step: BrowserStep; 
               data-slot="send"
               data-hover
               title={t("vxs.browser.steps.sendTitle")}
-              onClick={() => props.browser.attach(shot())}
+              onClick={() => props.browser.attach(shot(), `step-${props.index + 1}`)}
             >
               {t("vxs.browser.steps.send")}
             </button>

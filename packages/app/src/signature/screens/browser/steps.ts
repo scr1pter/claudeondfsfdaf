@@ -218,6 +218,23 @@ export function browserSteps(turn: BrowserTurn, asking?: string): BrowserStep[] 
     })
 }
 
+/** The steps of the whole turn one message belongs to, so a row in the chat numbers and times them as the browser does. */
+export function stepsAround(
+  messages: readonly Message[],
+  messageID: string,
+  partsOf: (messageID: string) => readonly Part[],
+  carriesOn: (text: string) => boolean,
+) {
+  const at = messages.findIndex((message) => message.id === messageID)
+  const next = messages.findIndex(
+    (message, index) =>
+      index > at &&
+      message.role === "user" &&
+      !partsOf(message.id).some((part) => part.type === "text" && carriesOn(part.text)),
+  )
+  return browserSteps(currentTurn(next < 0 ? messages : messages.slice(0, next), partsOf, carriesOn))
+}
+
 /** What Vector is typing and where, for the sentence that says who is using the page. */
 export function typingNow(turn: BrowserTurn) {
   const calls = turn.tools.filter(isBrowserTool)

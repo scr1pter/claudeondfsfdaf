@@ -49,7 +49,16 @@ import { uuid } from "@/utils/uuid"
 import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
-import { askCopies, browserControl, browserRuns, onCopyAsks, setHeld, setTakenOver, surface } from "./control-store"
+import {
+  askCopies,
+  browserControl,
+  browserRuns,
+  onCopyAsks,
+  setHeld,
+  setRunCard,
+  setTakenOver,
+  surface,
+} from "./control-store"
 import { addLink, LINK_WAITS, takeLinks } from "./link-queue"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
 import { addShot, takeShot } from "./shot-queue"
@@ -251,13 +260,24 @@ export function createBrowserController(input: {
   /** The same for a screen reader, which hears each change: who has the page, and not every step Vector takes. */
   const said = () => (phase() === "driving" && !held() && !blank() ? t("vxs.browser.who.usingBare") : who())
 
+  /** The page Vector asks to open or to use, and the line under the steps that says so. */
+  const askedHost = () => {
+    const url = ask()?.metadata.url
+    return typeof url === "string" ? addressParts(url).host : ""
+  }
+  const asks = () => {
+    const host = askedHost()
+    if (!host) return t("vxs.browser.run.waiting")
+    const opens = ask()?.permission === "browser_external"
+    return t(opens ? "vxs.browser.steps.waitingOpen" : "vxs.browser.steps.waitingUse", { host })
+  }
+
   /** What the full view says over the page: the step Vector is on, or why it stands still. */
   const pill = createMemo(() => {
     const now = phase()
     if (now === "control") return { tone: "paused" as const, step: "", text: t("vxs.browser.pill.control") }
     if (now === "waiting") {
-      const url = ask()?.metadata.url
-      const host = typeof url === "string" ? addressParts(url).host : ""
+      const host = askedHost()
       return {
         tone: "waiting" as const,
         step: t("vxs.browser.pill.step", { n: steps().length + 1 }),
@@ -540,12 +560,15 @@ export function createBrowserController(input: {
       route: () => location.pathname,
       failed: () => failed("vxs.browser.send.failed"),
     })
-  const attach = (dataUrl: string, draft = prompt.capture()) => {
+  const attach = (dataUrl: string, name = "screenshot", draft = prompt.capture()) => {
+    // The picture lies in the message box, so the full view's card shows it (board Browser B).
+    if (browserRuns(input.sessionKey)) setRunCard(input.sessionKey, { minimized: false, tab: "chat" })
+    const mime = dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png"
     const image: ImageAttachmentPart = {
       type: "image",
       id: uuid(),
-      filename: "vector-browser.png",
-      mime: dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png",
+      filename: `${name}.${mime === "image/jpeg" ? "jpg" : (mime.split(/[/+]/)[1] ?? "png")}`,
+      mime,
       dataUrl,
     }
     const other = chat()
@@ -560,7 +583,8 @@ export function createBrowserController(input: {
     return send({ command: "takeScreenshot" })
       .then((report) => {
         // A view that has painted nothing yet comes back as a data URL with no picture in it.
-        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl)) return attach(report.screenshotDataUrl, draft)
+        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl))
+          return attach(report.screenshotDataUrl, undefined, draft)
         failed("vxs.browser.shot.failed", report?.error)
       })
       .catch((error: unknown) => failed("vxs.browser.shot.failed", error))
@@ -760,6 +784,7 @@ export function createBrowserController(input: {
     who,
     said,
     pill,
+    asks,
     held,
     typing: () => !!typingNow(turn()),
     working,

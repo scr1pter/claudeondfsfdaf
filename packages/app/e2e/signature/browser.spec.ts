@@ -499,19 +499,9 @@ test("Esc in the composer stops the run and leaves the panel open", async ({ pag
 
 test("a browser call in the chat says what was done, and opens to its picture", async ({ page }) => {
   await open(page, { browser: "driving" })
-  const row = page
-    .locator('[data-vector-session-conversation] [data-slot="collapsible-trigger"]')
-    .filter({ hasText: "Clicked Max · localhost:4321/codium" })
-    .last()
+  const row = rows(page).first().locator('[data-slot="log"] button').filter({ hasText: "Clicked “Max”" })
   await rows(page).first().locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(row).toHaveAttribute("aria-expanded", "false")
-  expect(
-    await row.locator('[data-slot="basic-tool-tool-subtitle"]').evaluate((node) => getComputedStyle(node).font),
-  ).toBe(
-    await row
-      .locator('[data-slot="basic-tool-tool-title"]')
-      .evaluate((node) => getComputedStyle(node).font.replace("500 ", "")),
-  )
   // By its words, not its role: the timeline hides a reply from screen readers while its turn is still running.
   await row.click()
   await expect(page.getByAltText("The page after this step")).toBeVisible()
@@ -1666,7 +1656,7 @@ test("a screenshot goes to the session it was taken in, also when another is ope
       return report
     }
   })
-  const shot = page.getByRole("button", { name: /vector-browser\.png/ })
+  const shot = page.getByRole("button", { name: /screenshot\.png/ })
   await browser(page).getByRole("button", { name: "More", exact: true }).click()
   await page.getByRole("menuitem", { name: "Add a screenshot to the chat" }).click()
   await page.waitForFunction(() => "__shoot" in window)
@@ -1972,7 +1962,7 @@ test("a picture in the chat opens the browser when its panel is closed", async (
   await expect(browser(page)).toHaveCount(0)
   await rows(page)
     .last()
-    .getByRole("button", { name: /^Step 1: / })
+    .getByRole("button", { name: /^Step 6: / })
     .click()
   await expect(page.getByRole("dialog", { name: "Screenshots" })).toContainText("Step 6 of 7")
   await expect(browser(page)).toHaveCount(1)
@@ -2054,7 +2044,7 @@ test("a picture in the chat card opens in the window the card floats in", async 
   await card.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await rows(card)
     .last()
-    .getByRole("button", { name: /^Step 2: / })
+    .getByRole("button", { name: /^Step 7: / })
     .click()
   await expect(page.getByRole("dialog", { name: "Screenshots" })).toContainText("Step 7 of 7")
 })
@@ -2063,14 +2053,19 @@ test("a step that runs says what it does and is no button until it has something
   await open(page, { browser: "driving" })
   const last = rows(page).last()
   await last.locator('[data-slot="collapsible-trigger"]').first().click()
-  const list = last.locator('[data-component="context-tool-group-list"]')
-  const calls = list.locator('[data-slot="collapsible-trigger"]')
-  await expect(calls).toHaveCount(2)
-  await expect(calls.last()).toContainText("Typing into Search docs")
+  const list = last.getByRole("list", { name: "Steps" })
+  await expect(list.getByRole("listitem")).toHaveText([
+    "6Opened in a new tab vectordev.ai/docs/browser0:12",
+    "7Typing into “Search docs”now",
+  ])
   await expect(last).not.toContainText("Not done")
-  // The one before it, with its picture, is one.
-  await expect(list.locator("button")).toHaveCount(1)
-  expect(await calls.last().evaluate((node) => node.tagName)).toBe("DIV")
+  // The one before it, with its picture, is one; the pictures stay in view.
+  await expect(list.getByRole("button")).toHaveCount(1)
+  await expect(last.locator('[data-slot="shots"] button')).toHaveCount(1)
+  await list.getByRole("button").click()
+  await expect(list.getByAltText("The page after this step")).toBeVisible()
+  await list.getByRole("button").click()
+  await expect(list.getByAltText("The page after this step")).toHaveCount(0)
 })
 
 test("the chat says what the browser waits for, and that the person has the page", async ({ page }) => {
@@ -2090,4 +2085,48 @@ test("the chat says what the browser waits for, and that the person has the page
   await expect(work).toHaveText("Paused · Codium · You have control of the browser")
   await expect(rows(page).last()).toContainText("Paused · you have control · vectordev.ai/docs/browser")
   await expect(page.locator('[data-vxs-row="thinking"]')).toHaveCount(0)
+})
+
+test("the full view has the board's own menus, screenshots over the page, and a card that says what it waits for", async ({
+  page,
+}) => {
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await browser(page).getByRole("button", { name: "More", exact: true }).click()
+  await expect(page.getByRole("menuitemcheckbox")).toHaveText("Check changes in the browser after each edit")
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Browsing data…",
+    "Site permissions…",
+    "Open in system browser",
+    /^Hide the sidebar/,
+  ])
+  await page.getByRole("menuitem", { name: /^Hide the sidebar/ }).click()
+  await browser(page).getByRole("button", { name: "More", exact: true }).click()
+  await page.getByRole("menuitem", { name: /^Show the sidebar/ }).click()
+  await browser(page).getByRole("button", { name: "Dev servers" }).click()
+  await expect(page.getByRole("button", { name: "Stop every server" })).toBeDisabled()
+  await page.keyboard.press("Escape")
+
+  // The count of the other pictures opens the card's list of all steps; a picture lies over the page, under its rows.
+  await rows(page).first().getByRole("button", { name: "Show all 5 steps" }).click()
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "steps")
+  await card(page)
+    .getByRole("button", { name: /^Step 1:/ })
+    .click()
+  const film = page.getByRole("dialog", { name: "Screenshots" })
+  const [over, under] = [film, page.locator('[data-vxs-part="browser-page"]')]
+  await expect.poll(async () => (await over.boundingBox())?.y).toBe((await under.boundingBox())?.y)
+  // Sent to the chat, it is in the message box, and the card shows it.
+  await film.getByRole("button", { name: "Send to chat" }).click()
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "chat")
+  await expect(
+    card(page)
+      .getByRole("button", { name: /step-1\./ })
+      .first(),
+  ).toBeVisible()
+
+  await open(page, { browser: "waiting", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await header(page).getByText("Steps").click()
+  await expect(card(page).getByRole("note")).toHaveText("Waiting for you · Click and type on vectordev.ai")
 })

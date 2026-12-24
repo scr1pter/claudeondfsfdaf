@@ -167,6 +167,16 @@ function Steps(props: { browser: BrowserController }) {
           <For each={props.browser.steps()}>
             {(step, index) => <StepRow browser={props.browser} step={step} index={index()} />}
           </For>
+          <Show when={props.browser.phase() === "waiting"}>
+            <li>
+              <div role="note" data-slot="note" data-waiting="">
+                <span data-slot="number">
+                  <NeedsGlyph />
+                </span>
+                <span>{props.browser.asks()}</span>
+              </div>
+            </li>
+          </Show>
           <Show when={paused()}>
             <li>
               <div role="note" data-slot="note">
@@ -186,6 +196,8 @@ function Steps(props: { browser: BrowserController }) {
 function Minimized(props: { browser: BrowserController }) {
   const t = props.browser.t
   const phase = () => props.browser.phase()
+  /** Nothing was done yet: the page waits for the app to start. */
+  const unused = () => !["driving", "control", "waiting"].includes(phase()) && props.browser.steps().length === 0
   const label = () => {
     if (props.browser.held()) return t("vxs.browser.card.private")
     if (phase() === "driving")
@@ -199,7 +211,7 @@ function Minimized(props: { browser: BrowserController }) {
   }
   return (
     <div data-vxs-part="card-pill">
-      <span data-slot="glyph" data-tone={props.browser.held() ? "control" : phase()}>
+      <span data-slot="glyph" data-tone={props.browser.held() ? "control" : unused() ? "unused" : phase()}>
         <Switch fallback={<DoneGlyph />}>
           <Match when={phase() === "driving" && !props.browser.held()}>
             <OrbitGlyph />
@@ -209,6 +221,9 @@ function Minimized(props: { browser: BrowserController }) {
           </Match>
           <Match when={phase() === "waiting"}>
             <NeedsGlyph />
+          </Match>
+          <Match when={unused()}>
+            <span data-slot="unused" />
           </Match>
         </Switch>
       </span>
