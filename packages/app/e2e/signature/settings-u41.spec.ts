@@ -192,12 +192,26 @@ test("notification switches and quiet hours write today's settings", async ({ pa
 test("the scaling slider and the switches change the app at once", async ({ page }) => {
   await open(page, { page: "a11y" })
   const slider = content(page).getByRole("slider", { name: "UI scaling" })
+  const row = toggle(page, "Reduced motion").locator("xpath=..")
+  // The window's own pixels, not the property the slider sets.
+  const height = async () => (await row.boundingBox())!.height
+  const before = await height()
   await slider.focus()
   await page.keyboard.press("ArrowRight")
   await expect(slider).toHaveAttribute("aria-valuetext", "105%")
-  await expect
-    .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--vector-ui-scale")))
-    .toBe("1.05")
+  await expect.poll(height).toBeCloseTo(before * 1.05, 0)
+  // Dragged, the page keeps still under the pointer until it is let go.
+  const place = (await slider.boundingBox())!
+  await page.mouse.move(place.x + place.width * 0.4, place.y + place.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(place.x + place.width * 0.8, place.y + place.height / 2, { steps: 5 })
+  await expect(slider).toHaveAttribute("aria-valuetext", "125%")
+  expect(await height()).toBeCloseTo(before * 1.05, 0)
+  await page.mouse.up()
+  await expect.poll(height).toBeCloseTo(before * 1.25, 0)
+  await expect(slider).toHaveAttribute("aria-valuetext", "125%")
+  await slider.press("Home")
+  await expect.poll(height).toBeCloseTo(before * 0.85, 0)
   await toggle(page, "Reduced motion").press(" ")
   await expect.poll(async () => (await stored(page)).appearance?.reduceAnimations).toBe(true)
 })

@@ -938,7 +938,7 @@ html[data-shell="signature"] [data-vxs-part="editor-resize"][data-side="end"] {
 html[data-shell="signature"] [data-vxs-part="editor-live"] [data-vxs-part="editor-resize"] {
   left: -3px;
   bottom: auto;
-  height: 100vh;
+  height: calc(100vh / var(--vxs-zoom, 1));
 }
 
 html[data-shell="signature"] [data-vxs-part="editor-resize"]::after {

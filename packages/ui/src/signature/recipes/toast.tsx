@@ -186,6 +186,8 @@ export function VxsToastRegion(props: {
   /** aria-label of the × on every card. */
   dismissLabel?: string
   ref?: (region: HTMLDivElement) => void
+  /** What takes the keyboard after a × when nothing had it before. */
+  rest?: () => HTMLElement | null | undefined
   /** Whether a toast is on show. */
   onShown?: (shown: boolean) => void
 }) {
@@ -194,6 +196,7 @@ export function VxsToastRegion(props: {
   // The toasts that were there when the one on show came: a done line makes way only for one that came later.
   let known = new Set<number>()
   let settling = false
+  let closed = false
   let since = 0
   let later: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(later))
@@ -258,7 +261,9 @@ export function VxsToastRegion(props: {
   const settle = () =>
     requestAnimationFrame(() => {
       if (!list) return
-      if (document.activeElement === document.body && from?.isConnected) from.focus({ preventScroll: true })
+      const back = from?.isConnected ? from : closed ? props.rest?.() : undefined
+      closed = false
+      if (document.activeElement === document.body) back?.focus({ preventScroll: true })
       if (document.activeElement === document.body || !list.contains(document.activeElement)) from = undefined
       // Away from the window the time stands still, until the person is back.
       if (held() || !document.hasFocus()) return
@@ -305,6 +310,9 @@ export function VxsToastRegion(props: {
                 if (left.isConnected) from = undefined
                 pick()
               })
+            }}
+            onClick={(event: MouseEvent) => {
+              if (event.target instanceof Element && event.target.closest('[data-vxs="toast-close"]')) closed = true
             }}
             onPointerLeave={() => {
               if (!settling) queueMicrotask(pick)

@@ -169,6 +169,7 @@ function Stage(props: {
       title: language.t("vxs.header.panels.toggle"),
       category: language.t("vxs.frame.group.navigation"),
       keybind: PANELS_TOGGLE_KEYBIND,
+      shell: true,
       onSelect: toggleSide,
     },
     {
@@ -439,7 +440,7 @@ function Header(props: {
       data-kind="session"
       data-sidebar={ctx.sidebar.mode()}
       data-scrolled=""
-      style={{ "padding-left": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
+      style={{ "padding-left": headerPaddingLeft(ctx.sidebar.mode()) }}
     >
       <Show when={ctx.sidebar.mode() === "hidden"}>
         <span data-vxs-part="header-sidebar-room" />

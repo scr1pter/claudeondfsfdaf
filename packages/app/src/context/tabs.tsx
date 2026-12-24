@@ -70,7 +70,6 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     const location = useLocation()
     const memory = createTabMemory(getOwner())
 
-    const closing = new Set<string>()
     let recentWrite = 0
     let recentValue: string | undefined
 
@@ -122,7 +121,6 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       const key = tabKey(tab)
       const draftID = tab.type === "draft" ? tab.draftID : undefined
       const nextTab = store[index + 1] ?? store[index - 1]
-      closing.add(key)
       void startTransition(() => {
         setStore(
           produce((tabs) => {
@@ -132,7 +130,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         if (recent.key === key) setRecentKey(nextTab && tabKey(nextTab))
         if (nextTab) navigateTab(nextTab)
         else navigate("/")
-      }).finally(() => closing.delete(key))
+      })
       memory.remove(key)
       if (draftID) removeDraftPersisted(draftID)
     }

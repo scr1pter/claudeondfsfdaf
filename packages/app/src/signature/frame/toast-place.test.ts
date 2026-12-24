@@ -20,7 +20,9 @@ test("a dialog in the way sends it to the top, or beside the dialog", () => {
 })
 
 test("the message box is not covered either when a dialog takes its place", () => {
-  expect(toastSpot({ ...base, dock, keep: [{ left: 383, right: 1600, top: 700, bottom: 870 }] })).toMatchObject({ y: 56 })
+  expect(toastSpot({ ...base, dock, keep: [{ left: 383, right: 1600, top: 700, bottom: 870 }] })).toMatchObject({
+    y: 56,
+  })
 })
 
 test("a dialog that fills the window keeps its foot free", () => {

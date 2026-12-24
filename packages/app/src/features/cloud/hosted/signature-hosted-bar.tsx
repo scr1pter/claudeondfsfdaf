@@ -202,8 +202,10 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               size={24}
               kind={armed() ? "danger" : "ghost"}
               title={language.t(armed() ? "vxs.cloud.stopNow.tip" : "vxs.cloud.stop.tip")}
-              onClick={() => {
+              onClick={(event: MouseEvent) => {
                 if (!armed()) return actions.setConfirming(run.session.id)
+                // The second click of a double click is no answer: nobody has read the question yet.
+                if (event.detail > 1) return
                 void actions.stop(run.session).then(() => keepKeyboard(messageBox()))
               }}
               onKeyDown={onePress}
@@ -294,8 +296,9 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                               kind={starting() ? "primary" : "ghost"}
                               disabled={busy()}
                               onKeyDown={onePress}
-                              onClick={() => {
+                              onClick={(event: MouseEvent) => {
                                 if (!starting()) return actions.setConfirming(`start-${item.computer}`)
+                                if (event.detail > 1) return
                                 void actions.startDownload(item.computer).then(() => keepKeyboard(messageBox()))
                               }}
                             >
@@ -310,8 +313,9 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                     size={24}
                     kind="ghost"
                     onKeyDown={onePress}
-                    onClick={() => {
+                    onClick={(event: MouseEvent) => {
                       if (confirming()) return actions.setConfirming(undefined)
+                      if (event.detail > 1) return
                       hideKeptOffer(view().until)
                       keepKeyboard(messageBox())
                     }}

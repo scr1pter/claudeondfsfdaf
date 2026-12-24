@@ -49,3 +49,15 @@ export function unsandboxedPermissionScope(request: Pick<PermissionRequest, "per
   if (command === undefined && reason === undefined) return
   return { command, reason }
 }
+
+/**
+ * What a command ask shows: the whole line as it would run, and the folder where it is not the conversation's own. The
+ * ask's patterns are only the parts the permission rules match, so they leave out what comes around them.
+ */
+export function commandPermissionScope(request: Pick<PermissionRequest, "permission" | "metadata">) {
+  if (request.permission !== "bash") return
+  const command = typeof request.metadata.command === "string" ? request.metadata.command.trim() : ""
+  if (!command) return
+  const workdir = typeof request.metadata.workdir === "string" ? request.metadata.workdir : undefined
+  return { command, workdir }
+}

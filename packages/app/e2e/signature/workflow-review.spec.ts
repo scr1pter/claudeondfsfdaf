@@ -621,6 +621,30 @@ test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a mai
   await expect(button(sheet, "Merge approved")).toBeVisible()
 })
 
+test("the main tree is read again when the agent's turn ends", async ({ page }) => {
+  const sheet = await openSheet(page)
+  const become = (status: string) =>
+    page.evaluate(
+      ([id, next]) => {
+        const agent = window.reviewDesk.agents.find((item) => item.id === id)!
+        Object.assign(agent, { status: next, revision: Number(agent.revision) + 1 })
+      },
+      [SWARM_AGENT, status],
+    )
+  const reads = () => page.evaluate(() => window.reviewDesk.calls.filter((call) => call === "mainDiff").length)
+  await sheet.getByRole("radio", { name: "Main" }).click()
+  await expect(sheet.getByText("Vector sees no changes in the main working tree.")).toBeVisible()
+  const before = await reads()
+  await become("editing")
+  await expect.poll(reads).toBe(before + 1)
+  await page.evaluate(() => {
+    window.reviewDesk.main = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+mine"
+  })
+  await become("needs review")
+  await expect(sheet.getByRole("group", { name: "Main working tree" })).toContainText("mine")
+  expect(await reads()).toBe(before + 2)
+})
+
 test("activity opens and closes, and Open Vector goes to the agent's session", async ({ page }) => {
   const sheet = await openSheet(page, { agent: { agentSessionId: "ses_swarm2" } })
   const activity = sheet.getByRole("button", { name: /Vector activity/ })
@@ -896,7 +920,10 @@ test("a narrow window keeps every action in view", async ({ page }) => {
 test("switch off: today's review sheet opens, not this one", async ({ page }) => {
   await open(page, {}, { on: false })
   await page.locator("[data-vector-nav-coordinated-runs]").click()
-  await page.locator("button:not([title])", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover({ position: { x: 24, y: 12 } })
+  await page
+    .locator("button:not([title])", { hasText: "Swarm worker 2" })
+    .filter({ hasText: "3 files" })
+    .hover({ position: { x: 24, y: 12 } })
   await page
     .getByRole("button", { name: /^Review (&|and) merge/ })
     .first()

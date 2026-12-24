@@ -26,7 +26,14 @@ export function toastSpot(input: {
   const stage = { x: input.left, x2: 0 }
   const spots: ToastSpot[] = [
     ...(input.dock
-      ? [{ x: input.dock.left, x2: input.window.width - input.dock.right, y2: input.window.height - input.dock.top + GAP, align: "center" as const }]
+      ? [
+          {
+            x: input.dock.left,
+            x2: input.window.width - input.dock.right,
+            y2: input.window.height - input.dock.top + GAP,
+            align: "center" as const,
+          },
+        ]
       : []),
     { ...stage, y2: EDGE, align: "center" },
     { ...stage, y: TOP, align: "center" },
@@ -37,10 +44,16 @@ export function toastSpot(input: {
   ]
   const keep = input.dock ? [...input.keep, input.dock] : input.keep
   // A full-screen dialog leaves nothing clear: its buttons are at its foot, so the toast goes to the top.
-  return spots.find((spot) => keep.every((box) => clear(box, area(spot, input)))) ?? spots.find((spot) => spot.y !== undefined)!
+  return (
+    spots.find((spot) => keep.every((box) => clear(box, area(spot, input)))) ??
+    spots.find((spot) => spot.y !== undefined)!
+  )
 }
 
-function area(spot: ToastSpot, input: { window: { width: number; height: number }; toast: { width: number; height: number } }): Box {
+function area(
+  spot: ToastSpot,
+  input: { window: { width: number; height: number }; toast: { width: number; height: number } },
+): Box {
   const right = input.window.width - spot.x2
   const left =
     spot.align === "center"

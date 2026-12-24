@@ -542,6 +542,23 @@ test("replay from Help on New session centres what it cannot point at, and gives
   expect(await saved(page)).toBe(false)
 })
 
+test("on a page without a message box, Escape gives the focus back to what had it", async ({ page }) => {
+  await open(page)
+  await page.goto("/place/connections")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  // For its first 600 ms Connections takes the focus a menu gives back.
+  await wait(page)
+  const more = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "More" })
+  await more.click()
+  await expect(page.getByRole("menu")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(more).toBeFocused()
+  await fromCommands(page)
+  await page.keyboard.press("Escape")
+  await expect(card(page, "welcome")).toHaveCount(0)
+  await expect(more).toBeFocused()
+})
+
 test("the browser's native pages hide once and show once", async ({ page }) => {
   await page.addInitScript(() => {
     const calls: unknown[] = []

@@ -2541,7 +2541,7 @@ export function CodespaceWorkbench(props: {
   const aiComplete = (input: InlineCompleteInput, signal?: AbortSignal) => {
     const context = boundInlineCompletionContext({ ...input, path: selectedPath() ?? input.path })
     return completionQueue.run(signal, async (active) => {
-      if (props.externalAgent || !settings.editor.aiAutocomplete()) return
+      if (!context || props.externalAgent || !settings.editor.aiAutocomplete()) return
       const model = selectedModelPayload()
       if (!model) return
       const server = sdk()
@@ -4660,7 +4660,9 @@ export function SessionSidePanel(props: {
 
   // Deep research's Sources tab: offered once the session has a research run, or the build agent delegated research
   // to a lead in a child session, and opened by the report card's citations and Sources button.
-  const [sourcesRequest, setSourcesRequest] = createSignal<OpenSources>()
+  // The panel outlives a switch to another conversation. What was asked for in one counts until the person leaves it.
+  const visit = createMemo(() => ({ id: params.id }))
+  const [sourcesRequest, setSourcesRequest] = createSignal<{ visit: { id?: string }; request: OpenSources }>()
   const hasResearch = createMemo(() => {
     const id = params.id
     if (!id) return false
@@ -4671,7 +4673,7 @@ export function SessionSidePanel(props: {
     layout.fileTree.close()
     void tabs().open("sources")
     tabs().setActive("sources")
-    if (request) setSourcesRequest({ ...request })
+    if (request) setSourcesRequest({ visit: visit(), request: { ...request } })
     announceWorkspaceMode("agent")
   }
   const onOpenSources = (event: Event) => {
@@ -4811,10 +4813,8 @@ export function SessionSidePanel(props: {
     setPanelFacts({
       review: props.canReview(),
       research: hasResearch(),
-      changes: props.hasReview() ? props.reviewCount() : undefined,
     }),
   )
-  onCleanup(() => setPanelFacts("changes", undefined))
 
   // The content of today's panes, drawn once here and handed out two ways: inside today's tab contents, and as the
   // slots the pane files in signature/panels render under the flag.
@@ -4853,7 +4853,7 @@ export function SessionSidePanel(props: {
       </Show>
     ),
     sources: () => (
-      <Show when={reviewOpen() && activeTab() === "sources" && params.id}>
+      <Show when={reviewOpen() && activeTab() === "sources" && params.id} keyed>
         {(id) => (
           <Suspense
             fallback={
@@ -4862,7 +4862,11 @@ export function SessionSidePanel(props: {
               </div>
             }
           >
-            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openAddress} />
+            <ResearchSourcesTab
+              sessionID={id}
+              request={sourcesRequest()?.visit === visit() ? sourcesRequest()?.request : undefined}
+              onOpenInBrowser={openAddress}
+            />
           </Suspense>
         )}
       </Show>

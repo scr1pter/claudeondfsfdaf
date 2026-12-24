@@ -20,6 +20,7 @@ import { showToast } from "@/utils/toast"
 import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
+import { putBack } from "@/components/prompt-input/submit"
 import { takenBack } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -32,10 +33,12 @@ import { createSessionOwnership } from "./session-ownership"
 import { undoDescriptionKey } from "./undo-scope"
 import { BACKGROUND_TASKS_COMMAND, backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { makeEventListener } from "@solid-primitives/event-listener"
+import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { ServerConnection } from "@/context/server"
 import { useFollowups } from "@/features/followup/followup-queue"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { helperTargets, stopSession } from "@/features/background-tasks/stop-helpers"
 import { isLive } from "@/features/background-tasks/subagent-model"
 import {
@@ -70,6 +73,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
+  const serverSDK = useServerSDK()
+  const followups = useFollowups()
   const settings = useSettings()
   const sync = useSync()
   const serverSync = useServerSync()
@@ -352,6 +357,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     })
   }
 
+  /** The messages as an undo writes them into the box: one of them can stand there. */
+  const takenBefore = (messages: UserMessage[]) =>
+    messages.map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
+
   const undo = async () => {
     const sessionID = params.id
     if (!sessionID) return
@@ -364,8 +373,11 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const message = findLast(messages, (x) => !revert || x.id < revert)
     if (!message) return
     const parts = sync().data.part[message.id]
+    const held = revert ? takenBefore(messages) : []
 
     if (sync().data.session_working(sessionID)) {
+      // As Stop does: a queued message sent now would make the undo final.
+      void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
       await client.session.abort({ sessionID }).catch(() => {})
     }
 
@@ -375,9 +387,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       request: () => client.session.revert({ sessionID, messageID: message.id }),
       updatePrompt: (promptSession) => {
         if (!parts) return
-        promptSession.set(takenBack(parts, { directory }))
-        // A message again, whatever the box held.
-        promptSession.setShell(false)
+        putBack(promptSession, takenBack(parts, { directory }), held, parts)
       },
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
     })
@@ -396,11 +406,12 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
     const next = messages.find((x) => x.id > revertMessageID)
     if (!next) {
+      const held = takenBefore(messages)
       await runCommand({
         owner,
         prompt: promptSession,
         request: () => client.session.unrevert({ sessionID }),
-        updatePrompt: (promptSession) => promptSession.reset(),
+        updatePrompt: (promptSession) => putBack(promptSession, undefined, held),
         updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id >= revertMessageID)),
       })
       return
@@ -712,12 +723,14 @@ export const useSessionTaskCommands = () => {
   const command = useCommand()
   const dialog = useDialog()
   const language = useLanguage()
+  const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const sync = useSync()
   const followups = useFollowups()
   const tasks = useBackgroundTasks()
+  const platform = usePlatform()
   const params = useParams()
   const sessionCommand = withCategory(language.t("command.category.session"))
 
@@ -753,6 +766,7 @@ export const useSessionTaskCommands = () => {
   const stopAll = async () => {
     const sessionID = tasks?.rootID() ?? params.id
     if (!sessionID || !tasks) return
+    stopComputer(platform, sessionID)
     // Stop pauses the conversation's queue until Resume, as the composer's Stop does (I7).
     void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
     const result = await stopSession({
@@ -792,10 +806,12 @@ export const useSessionTaskCommands = () => {
     const sessionID = root()
     if (!sessionID || !tasks?.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
     const props = {
       client,
       sessionID,
       name,
+      settle: () => permission.settle(sessionID, directory),
       busy: () => sync().data.session_working(sessionID),
       compose: (text: string) => {
         const target = prompt.capture()

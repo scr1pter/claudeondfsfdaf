@@ -38,7 +38,10 @@ test.afterAll(async () => {
 })
 
 function toast(page: Page, title: string) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: title }).first()
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: title })
+    .first()
 }
 
 const ROUTING = "Automatic model routing"

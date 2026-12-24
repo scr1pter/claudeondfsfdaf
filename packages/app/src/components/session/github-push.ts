@@ -10,6 +10,7 @@ import {
   type GithubRepo,
   type GithubStatus,
 } from "@/components/github-connect"
+import { filterGithubRepos, withChosen } from "@/components/github-connect-domain"
 import { showToast } from "@/utils/toast"
 
 type DialogMode = "checking" | "legacy" | "signed-out" | "picker"
@@ -58,6 +59,13 @@ export function createGithubPush(props: { projectPath: string }) {
   const selectedRepo = createMemo(() => {
     const current = selection()
     return current?.kind === "repo" ? current.repo.fullName : undefined
+  })
+
+  /** The repositories that match the search; undefined while they load. */
+  const shownRepos = createMemo(() => {
+    const list = repos()
+    const current = selection()
+    return list && withChosen(filterGithubRepos(list, search()), current?.kind === "repo" ? current.repo : undefined)
   })
 
   const dialogDescription = createMemo(() => {
@@ -246,7 +254,7 @@ export function createGithubPush(props: { projectPath: string }) {
     authStatus,
     connected,
     signOut,
-    repos,
+    shownRepos,
     repoError,
     loadRepos,
     search,

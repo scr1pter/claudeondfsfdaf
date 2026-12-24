@@ -732,10 +732,10 @@ function Details(props: {
 
 /** Erases what only this session taught Vector, and the app's model recommendation that came with it. */
 export function eraseSession(brain: Brain, sessionID: string) {
+  const directory = brain.directory()
   return brain.act(
     async (client) => {
       const result = await client.memory.eraseSession({ sessionID })
-      const directory = brain.directory()
       if (!result.error && directory) await clearOutcomes(directory, { sessionID })
       return result
     },

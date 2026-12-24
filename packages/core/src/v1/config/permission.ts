@@ -12,8 +12,9 @@ export const Rule = Schema.Union([Action, Object]).annotate({ identifier: "Permi
 export type Rule = Schema.Schema.Type<typeof Rule>
 
 // Known permission keys get explicit types in the Effect schema for generated
-// docs/types. Runtime config parsing uses Effect's `propertyOrder: "original"`
-// parse option so user key order is preserved for permission precedence.
+// docs/types. The last rule that matches counts, so the keys keep the order the
+// user wrote them in wherever the rules are read or written, over HTTP too: the
+// app works out from that order what Manual still asks about.
 const InputObject = Schema.StructWithRest(
   Schema.Struct({
     read: Schema.optional(Rule),
@@ -33,7 +34,7 @@ const InputObject = Schema.StructWithRest(
     skill: Schema.optional(Rule),
   }),
   [Schema.Record(Schema.String, Rule)],
-)
+).annotate({ parseOptions: { propertyOrder: "original" } })
 
 const InputSchema = Schema.Union([Action, InputObject])
 

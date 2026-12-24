@@ -450,12 +450,66 @@ for (const way of ["mouse", "keyboard"] as const) {
   })
 }
 
+for (const on of [true, false]) {
+  const look = on ? "" : "with the switch off, "
+  const notice = (page: Page) => page.locator('[data-vxs="toast"], [data-component="toast-v2"]')
+
+  test(`${look}Stop in the chat stops the computer first, and says so when the engine did not hear it`, async ({
+    page,
+  }) => {
+    await open(page, { status: "busy", run: "screen" }, { on })
+    const aborts: string[] = []
+    await page.route(/\/session\/[^/]+\/abort(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      aborts.push(new URL(route.request().url()).pathname)
+      await route.fulfill({ status: 500, contentType: "application/json", body: "{}" })
+    })
+    await editor(page).click()
+    await page.keyboard.press("Escape")
+    await expect(notice(page)).toContainText("The conversation could not be stopped")
+    await expect(notice(page)).toContainText("It may still be running. Press Stop in the conversation again.")
+    expect(aborts).toHaveLength(1)
+    expect((await calls(page)).filter((call) => call.method === "command")).toEqual([
+      { method: "command", command: "stop", arg: { sessionID: aborts[0]!.split("/")[2] } },
+    ])
+  })
+
+  test(`${look}Stop including helpers in the command palette stops the computer too`, async ({ page }) => {
+    await open(page, { status: "busy", run: "screen" }, { on })
+    await editor(page).click()
+    await page.keyboard.press("Meta+Shift+p")
+    await page
+      .getByRole("dialog")
+      .getByRole("combobox")
+      .or(page.getByRole("dialog").getByRole("textbox"))
+      .fill("including helpers")
+    await page.getByRole("dialog").getByText("Stop including helpers").first().click()
+    await expect
+      .poll(async () => (await calls(page)).filter((call) => call.method === "command"))
+      .toEqual([{ method: "command", command: "stop", arg: { sessionID: expect.stringMatching(/^ses_/) } }])
+  })
+
+  test(`${look}a Stop outside Vector that the engine did not hear is said until it is read`, async ({ page }) => {
+    await open(page, { status: "busy", run: "screen" }, { on })
+    await pushState(page, computerState("stopped"))
+    await pushState(page, { ...computerState("stopped"), problem: "turn_running" })
+    await expect(notice(page)).toContainText("Vector Hands stopped")
+    await expect(notice(page)).toContainText("The conversation may still be running. Press Stop there again.")
+    // Longer than any toast that goes by itself.
+    await page.waitForTimeout(6_000)
+    await expect(notice(page)).toHaveCount(1)
+  })
+}
+
 // The notice is made outside the pages, so what it opens must still find everything a page needs.
 const fromNotice = async (page: Page, on: boolean) => {
   await open(page, { status: "busy", run: "screen" }, { on })
   await expect(run(page)).toBeVisible()
   await pushState(page, { ...computerState("stopped"), problem: "stop_shortcut" })
-  await page.locator('[data-vxs="toast"], [data-component="toast-v2"]').getByRole("button", { name: "Change shortcut" }).click()
+  await page
+    .locator('[data-vxs="toast"], [data-component="toast-v2"]')
+    .getByRole("button", { name: "Change shortcut" })
+    .click()
 }
 
 test("every page of the new Settings opens after Change shortcut on the notice", async ({ page }) => {

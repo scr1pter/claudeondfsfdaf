@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -438,8 +439,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Kenar çubuğunda yalnızca ana çalışma ağacı gösterilecek",
 
   "toast.permissions.autoaccept.on.title": "Düzenlemeler otomatik kabul ediliyor",
-  "toast.permissions.autoaccept.on.description":
-    "İzin istekleri otomatik olarak onaylanır. Vector Cloud hesap değişiklikleri, hassas tarayıcı işlemleri, bilgisayar kullanımı ve tekrarlanan araç çağrıları yine onay ister.",
+  "toast.permissions.autoaccept.on.description": `İzin istekleri otomatik olarak onaylanır. Vector Cloud hesap değişiklikleri, hassas tarayıcı işlemleri, ${Hands.NAME} ve tekrarlanan araç çağrıları yine onay ister.`,
   "toast.permissions.autoaccept.off.title": "Otomatik kabul durduruldu",
   "toast.permissions.autoaccept.off.description": "Düzenleme ve yazma izinleri onay gerektirecek",
   "toast.permissions.mode.failed.title": "Vector modu değiştiremedi",
@@ -879,6 +879,7 @@ export const dict = {
     "Kabuk komutunu kabuk korumalı alanının dışında çalıştır. Her zaman izin ver, korumalı alana alınamayan sonraki her komutun sormadan bu alanın dışında çalışmasına izin verir",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Kabuk korumalı alanının dışında bir terminal aç. Her seferinde sorar",
+  "session.permission.read.link": "{{name}}, {{target}} dosyasına giden bir bağlantıdır",
   "session.permission.unsandboxed.command": "Komut",
 
   "session.delete.failed.title": "Oturum silinemedi",

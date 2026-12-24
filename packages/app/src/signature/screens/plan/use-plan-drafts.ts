@@ -34,6 +34,13 @@ const copy = (step: SessionPlan.Step): SessionPlan.Step => ({
   substeps: step.substeps.map((item) => ({ ...item })),
 })
 
+/** Whether an edit of this session's plan holds changes that are not saved: the plan without them must not run. */
+export function planUnsaved(session: string | undefined) {
+  const edit = session ? edits[session] : undefined
+  if (!edit) return false
+  return !sameSteps(edit.base.steps, edit.steps) || Object.values(edit.paths).some((path) => !!path?.text.trim())
+}
+
 /**
  * Keeps what waits for the plan true to the plan, wherever it changes: a plan that is gone takes its drafts and
  * comments along, and a new version renumbers the comments and drops those whose step it no longer has.
@@ -43,7 +50,7 @@ export function usePlanTidy(plan: UsePlan) {
   const language = useLanguage()
   createEffect(() => {
     const session = plan.session()?.id
-    if (!session || plan.loading() || plan.failed()) return
+    if (!session || plan.loading() || plan.missing()) return
     const view = plan.view()
     const comments = waiting()
     if (!comments) return
@@ -186,7 +193,7 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
     editing,
     problem: () => edit()?.problem,
     saving: actions.pending,
-    newer: () => !!edit()?.newer,
+    newer: () => !!edit()?.newer && plan.view().plan?.version !== edit()?.base.version,
     start() {
       const held = plan.view().plan
       if (!held) return
@@ -238,10 +245,12 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
         close()
         return true
       }
-      if (plan.view().state !== "ready" || plan.view().plan?.version !== held.base.version) {
+      if (plan.view().plan?.version !== held.base.version) {
         setEdits(session, "newer", true)
         return false
       }
+      // Vector is answering, and may still write another version.
+      if (plan.view().state !== "ready") return false
       const result = finishEdit(held.base, held.steps)
       if ("problem" in result) {
         setEdits(session, "problem", {

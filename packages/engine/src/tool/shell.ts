@@ -23,6 +23,8 @@ import { TaskClaims } from "@/task/claims"
 import { ShellJobs } from "@/task/shells"
 import type { TaskPromptOps } from "./task"
 import { FileLock } from "./file-lock"
+import { editPatterns } from "./external-directory"
+import { uncertain } from "./shell/uncertain"
 import { UNREAD } from "./shell/unread"
 
 import * as Truncate from "./truncate"
@@ -636,16 +638,18 @@ const VALUED = new Set(["-t", "--target-directory", "-m", "--mode", "-o", "--own
 
 type Write = { target: string; sources: string[]; folder: boolean }
 // The commands writes() reads.
-const WRITERS = new Set(["cp", "mv", "install", "ln", "tee", "sed", "dd"])
+const WRITERS = new Set(["cp", "mv", "install", "ln", "tee", "sed", "dd", "git"])
 
 // The files a bash command writes by name rather than through a redirect (section 8.2), best effort: the last operand of
-// cp, mv, install and ln, or the folder -t names, every file of tee and of sed -i, and dd's of=. Interpreters, git
-// apply and patch write files this does not see. PowerShell's and cmd's forms of these are psWrites and cmdWrites.
+// cp, mv, install and ln, or the folder -t names, every file of tee and of sed -i, dd's of=, and the file git's --output
+// names. Interpreters, git apply and patch write files this does not see. PowerShell's and cmd's forms of these are
+// psWrites and cmdWrites.
 function writes(cmd: string, words: readonly string[]): Write[] {
   const file = (target: string) => ({ target, sources: [], folder: false })
   if (cmd === "dd") return words.flatMap((word) => (word.startsWith("of=") ? [file(word.slice(3))] : []))
   if (cmd === "tee") return words.filter((word) => !word.startsWith("-")).map(file)
   if (cmd === "sed") return edited(words).map(file)
+  if (cmd === "git") return gitOutput(words).map(file)
   if (!["cp", "mv", "install", "ln"].includes(cmd)) return []
   // `install -d` only makes folders.
   if (cmd === "install" && words.some((word) => /^-[A-Za-z]*d/.test(word) || word === "--directory")) return []
@@ -657,6 +661,16 @@ function writes(cmd: string, words: readonly string[]): Write[] {
   if (folder) return [{ target: folder, sources: operands, folder: true }]
   if (operands.length < 2) return []
   return [{ target: operands[operands.length - 1], sources: operands.slice(0, -1), folder: false }]
+}
+
+// The file `git log`, `diff` or `show` writes what it prints to: `--output=a` or `--output a`, among the options.
+function gitOutput(words: readonly string[]) {
+  const end = words.indexOf("--")
+  return (end === -1 ? words : words.slice(0, end)).flatMap((word, index) => {
+    if (bashWord(word) === "--output") return words.slice(index + 1, index + 2)
+    if (word.startsWith("--output=")) return [word.slice("--output=".length)]
+    return bashWord(word).startsWith("--output=") ? [bashWord(word).slice("--output=".length)] : []
+  })
 }
 
 // The files `sed -i` edits in place: every operand but the script, which is the first one unless -e or -f gave it.
@@ -1065,11 +1079,19 @@ const assertOwnership = (ctx: Tool.Context, scans: readonly Scan[]) =>
     via: "shell",
   }) ?? Effect.void
 
+/** The folder a command runs in, for its question to name, where it is not the conversation's own. */
+const elsewhere = (cwd: string, directory: string) => {
+  const relative = path.relative(directory, cwd)
+  if (!relative) return {}
+  return { workdir: relative.split(path.sep)[0] === ".." || path.isAbsolute(relative) ? cwd : relative }
+}
+
 const ask = Effect.fn("ShellTool.ask")(function* (
   ctx: Tool.Context,
   scan: Scan,
   input: {
     readonly command: string
+    readonly cwd: string
     readonly afterScreen: Effect.Effect<boolean>
     readonly unread?: boolean
     readonly recalled?: boolean
@@ -1098,9 +1120,11 @@ const ask = Effect.fn("ShellTool.ask")(function* (
 
   // The same permission the edit tool asks for, so an agent that may not edit files cannot write one through a redirect.
   if (scan.writes.size > 0) {
+    const { worktree } = yield* InstanceState.context
+    const written = yield* Effect.forEach(scan.written, (file) => editPatterns(ctx, worktree, file))
     yield* ctx.ask({
       permission: "edit",
-      patterns: Array.from(scan.writes),
+      patterns: [...new Set([...scan.writes, ...written.flat()])],
       always: ["*"],
       metadata: {
         command: input.command,
@@ -1130,6 +1154,7 @@ const ask = Effect.fn("ShellTool.ask")(function* (
       always: afterScreen ? [] : bare ? patterns : Array.from(scan.always),
       metadata: {
         command: input.command,
+        ...elsewhere(input.cwd, (yield* InstanceState.context).directory),
         ...(afterScreen ? { reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON } : {}),
       },
     })
@@ -1889,7 +1914,11 @@ export const ShellPermission = Effect.gen(function* () {
           yield* checkComputer
           const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
-          if (input.unread) unread(scan, input.command)
+          // Manual promises a question before every command, so there a line that may run one the scan does not see is
+          // approved only as a whole.
+          const posix = !ps && ShellID.toKind(Shell.name(input.shell)) !== "cmd"
+          const guessed = posix && uncertain(tree.rootNode) && ctx.manual ? yield* ctx.manual() : false
+          if (input.unread || guessed) unread(scan, input.command)
           // A guest family may not start a command in, or name, a private task folder, nor run git against a
           // repository whose history a private task shares. The outside folders the scan resolved count too: a
           // private folder reached through `~`, a wildcard or `..` appears only there, and must be refused before the
@@ -1912,7 +1941,11 @@ export const ShellPermission = Effect.gen(function* () {
                 permission: ShellID.ToolID,
                 patterns: afterScreenPatterns(Array.from(scan.patterns), input.command),
                 always: [],
-                metadata: { command: input.command, reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON },
+                metadata: {
+                  command: input.command,
+                  ...elsewhere(input.cwd, instance.directory),
+                  reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON,
+                },
               })
               if (answer !== "once")
                 return yield* Effect.die(

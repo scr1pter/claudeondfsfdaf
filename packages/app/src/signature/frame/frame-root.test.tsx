@@ -37,7 +37,10 @@ beforeAll(async () => {
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/context/settings", () => ({ useSettings: () => ({ current: { keybinds: {} } }) }))
   mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({ active: undefined }) }))
-  mock.module("@vectordevai/ui/signature/recipes/toast", () => ({ VxsToastRegion: part("toasts") }))
+  mock.module("@vectordevai/ui/signature/recipes/toast", () => ({
+    VxsToastRegion: part("toasts"),
+    forgetToastFocus: () => {},
+  }))
   mock.module("../registry/load.glob", () => ({
     commands: { options: () => [], overrides: () => [] },
     places: { match: () => undefined },

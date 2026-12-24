@@ -156,10 +156,16 @@ export function createGithubDeviceSignIn(
     if (!auth || starting()) return
     setStarting(true)
     setAuthError(undefined)
+    // The last one has expired or was refused.
+    setDeviceCode(undefined)
     try {
-      setDeviceCode(await auth.start(props.workflow ? { workflow: true } : undefined))
+      const code = await auth.start(props.workflow ? { workflow: true } : undefined)
+      // Closed meanwhile: nobody has seen the code, and only waiting for it asks GitHub again and again.
+      if (disposed) return
+      setDeviceCode(code)
       void waitForAuthorization()
     } catch (error) {
+      if (disposed) return
       setAuthError(messageOf(error))
       showToast({ variant: "error", title: "Could not reach GitHub", description: messageOf(error) })
     }

@@ -264,7 +264,9 @@ export function submitButton(page: Page) {
 
 /** A toast, in either layout's toast region. */
 export function toast(page: Page, text: string | RegExp) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: text })
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: text })
 }
 
 /** Opens Background tasks from the session header. */
