@@ -224,6 +224,11 @@ for (const together of [false, true])
     const [saved, late, words] = first ? [app.one, app.two, "From the second"] : [app.two, app.one, "From the first"]
     await expect(title(saved, 1)).toHaveCount(0)
     if (together) await expect.poll(app.refused).toBe(1)
+    // What the one that saved had kept on disk is gone, and the words of the other are not.
+    if (!together) {
+      await expect(title(late, 1)).toHaveValue(words)
+      await late.reload()
+    }
     await expect(title(late, 1)).toHaveValue(words)
     if (!together) await press(late, "Save plan")
     await expect(footer(late).getByRole("alert")).toHaveText(

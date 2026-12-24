@@ -27,6 +27,7 @@ const loaded: {
   VxsRouteHeader?: typeof import("@vectordevai/ui/signature/recipes/route-header").VxsRouteHeader
   createLeave?: typeof import("./leave").createLeave
   createPlaceClose?: typeof import("../screens/connections/close-place").createPlaceClose
+  createClose?: typeof import("../screens/automations/close").createClose
   /** The app's own history, which Back goes through. */
   history?: typeof import("../sidebar/top/history")
 } = {}
@@ -60,6 +61,7 @@ beforeAll(async () => {
     places: new Map([
       ["example", { id: "example", header: "none", component: (props: { rest: string }) => `example ${props.rest}` }],
       ["closing", { id: "closing", header: "none", component: Closing }],
+      ["automated", { id: "automated", header: "none", component: Automated }],
       ["connected", { id: "connected", header: "none", component: Connected }],
     ]),
   }))
@@ -68,6 +70,7 @@ beforeAll(async () => {
   loaded.VxsRouteHeader = (await import("@vectordevai/ui/signature/recipes/route-header")).VxsRouteHeader
   loaded.createLeave = (await import("./leave")).createLeave
   loaded.createPlaceClose = (await import("../screens/connections/close-place")).createPlaceClose
+  loaded.createClose = (await import("../screens/automations/close")).createClose
   loaded.history = await import("../sidebar/top/history")
 })
 
@@ -85,7 +88,7 @@ afterAll(() => {
 })
 
 /** The router's own way to go somewhere, and the page that is drawn only once the test says so. */
-const route: { navigate?: (path: string) => void; arrive?: () => void } = {}
+const route: { navigate?: (path: string) => void; arrive?: () => void; close?: () => void } = {}
 function Slow() {
   const [chat] = solid.createResource(() => new Promise<string>((resolve) => (route.arrive = () => resolve("slow"))))
   return solid.createComponent(solid.Show, {
@@ -116,6 +119,14 @@ function Connected() {
   // The frame follows the address too, and its effect can come after the one of the place.
   if (follows.on) solid.createEffect(() => loaded.history!.followHistory(location.pathname))
   return "Connected"
+}
+
+/** A place that closes as Automations does: it says what its screen is told. */
+function Automated() {
+  route.navigate = loaded.router!.useNavigate()
+  const close = loaded.createClose!(frame as unknown as Parameters<typeof loaded.createClose & object>[0])
+  route.close = close.run
+  return solid.createMemo(() => `${close.hidden() ? "hidden" : "shown"} ${close.leaving() ? "leaving" : "in use"}`)
 }
 
 /** The app opened at an address, as a reload or a link does it. */
@@ -263,4 +274,35 @@ test("while another page is on its way, Escape does not take a step back in its 
   route.arrive!()
   await settle()
   expect([app.path(), app.text(), ...asked]).toEqual(["/slow", "slow"])
+})
+
+test("Automations stands again, with nothing to write in, while the page Close goes back to is slow", async () => {
+  setReady(true)
+  for (const path of ["/slow", "/place/automated"]) loaded.history!.followHistory(path)
+  const app = open("/place/automated")
+  await settle()
+  expect(app.text()).toBe("shown in use")
+  route.close!()
+  expect(asked).toEqual(["common.goBack"])
+  // The step itself, as the titlebar takes it.
+  route.navigate!("/slow")
+  await settle()
+  expect([app.path(), app.text()]).toEqual(["/place/automated", "hidden leaving"])
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  expect([app.path(), app.text()]).toEqual(["/place/automated", "shown leaving"])
+  // Pressed again meanwhile, it takes no second step.
+  route.close!()
+  route.arrive!()
+  await settle()
+  expect([app.path(), app.text(), ...asked]).toEqual(["/slow", "slow", "common.goBack"])
+})
+
+test("a Close of Automations that goes nowhere ends at Home", async () => {
+  setReady(true)
+  for (const path of ["/session", "/place/automated"]) loaded.history!.followHistory(path)
+  open("/place/automated")
+  await settle()
+  route.close!()
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  expect(asked).toEqual(["common.goBack", "/"])
 })

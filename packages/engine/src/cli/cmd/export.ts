@@ -570,10 +570,13 @@ const run = Effect.fn("Cli.export.body")(function* (args: {
 })
 
 // What an export in the local format prints. A native archive is encoded as stored: --sanitize never reaches it here,
-// since it sends a native archive to the portable format. A legacy archive is printed as exported, or sanitized.
+// since it sends a native archive to the portable format. A legacy archive is printed as exported, or sanitized. Only
+// the usage of helper requests holds a value that JSON would write as an import does not read it.
 export function localArchive(local: SessionArchive.Local, sanitize?: boolean) {
   if ("engine" in local) return Schema.encodeSync(SessionArchive.Native)(local)
-  return sanitize ? sanitizeLegacy(local) : local
+  if (sanitize) return sanitizeLegacy(local)
+  if (!local.ancillaryUsage) return local
+  return { ...local, ancillaryUsage: Schema.encodeSync(SessionArchive.Usage)(local.ancillaryUsage) }
 }
 
 function sanitizePublic(archive: PublicSession.Archive): PublicSession.Archive {

@@ -482,13 +482,14 @@ test("a terminal input ask shows the text and keys exactly as they would be sent
     terminalPermissionDetails({ permission: "terminal_input", metadata: { id: "pty_2", text: "", enter: true } })
       ?.lines,
   ).toEqual(["Text to type: (an empty line)", "Then presses Enter"])
-  // A title or text a model wrote cannot move the cursor or recolour the screen.
+  // A title or text a model wrote cannot move the cursor or recolour the screen: what it holds is spelled out.
   const sanitized = terminalPermissionDetails({
     permission: "terminal_input",
     metadata: { id: "pty_2", title: "x\u001b[2Jy", text: "ls\u001b]52;c;eA==\u0007\nrm" },
   })
   expect(JSON.stringify(sanitized)).not.toMatch(/\\u001b|\\u0007/)
-  expect(sanitized?.lines[1]).toBe("ls\nrm")
+  expect(sanitized?.title).toBe("Type in terminal x\\u{1b}[2Jy (pty_2)")
+  expect(sanitized?.lines[1]).toBe("ls\\u{1b}]52;c;eA==\\u{7}\nrm")
 })
 
 test("an ask to run outside the shell sandbox shows the command and the reason", () => {

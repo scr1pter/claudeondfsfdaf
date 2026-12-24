@@ -36,6 +36,7 @@ import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
 import { lt } from "drizzle-orm"
 import { or } from "drizzle-orm"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { MessageTable, PartTable, SessionTable } from "@vectordevai/core/session/sql"
 import { ProviderError } from "@/provider/error"
 import { iife } from "@/util/iife"
@@ -115,13 +116,14 @@ const info = (row: typeof MessageTable.$inferSelect) => {
   })
 }
 
-const part = (row: typeof PartTable.$inferSelect) =>
-  ({
+/** A stored part, without the words of memory an earlier version saved with it. */
+export const part = (row: typeof PartTable.$inferSelect) =>
+  MemoryWords.saved({
     ...row.data,
     id: row.id,
     sessionID: row.session_id,
     messageID: row.message_id,
-  }) as Part
+  } as Part)
 
 const older = (row: Cursor) =>
   or(lt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), lt(MessageTable.id, row.id)))

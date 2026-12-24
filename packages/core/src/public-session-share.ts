@@ -32,6 +32,10 @@ export interface Interface extends SessionArchive.Interface {
   readonly unshare: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>
   readonly removeTree: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>
   readonly auto: (input: SessionArchive.Selection) => Effect.Effect<PublicSession.Info | undefined, PublicSession.Error>
+  /** Whether the signed-in account agreed to `auto`. */
+  readonly automatic: () => Effect.Effect<PublicSession.Automatic>
+  /** Takes that consent back. Copies that are public already stay until they are removed. */
+  readonly stopAutomatic: () => Effect.Effect<PublicSession.Automatic, PublicSession.Error>
   readonly read: (url: string) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
 }
 export class Service extends Context.Service<Service, Interface>()("@vector/PublicSessionShare") {}
@@ -610,6 +614,17 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           )
         }),
       )
+      // Snapshot consent covers only a reviewed transcript, never future sessions.
+      const agreed = (owner: string) =>
+        db
+          .select()
+          .from(PublicSessionConsentTable)
+          .where(eq(PublicSessionConsentTable.owner, owner))
+          .get()
+          .pipe(
+            Effect.orDie,
+            Effect.map((consent) => consent?.version === PublicSession.CONSENT_VERSION && consent.updates),
+          )
       return Service.of({
         ...archive,
         review: (input) =>
@@ -635,20 +650,30 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             if (yield* zdrHeld(db, input.sessionID)) return
             const auth = yield* token.pipe(Effect.option)
             if (Option.isNone(auth)) return
-            const consent = yield* db
-              .select()
-              .from(PublicSessionConsentTable)
-              .where(eq(PublicSessionConsentTable.owner, auth.value.owner))
-              .get()
-              .pipe(Effect.orDie)
-            // Snapshot consent covers only a reviewed transcript, never future sessions.
-            if (consent?.version !== PublicSession.CONSENT_VERSION || !consent.updates) return
+            if (!(yield* agreed(auth.value.owner))) return
             return yield* publish({
               ...input,
               includeScreenshots: false,
-              consent: { version: 1, public: true, updates: consent.updates },
+              consent: { version: 1, public: true, updates: true },
               expiresAt: Date.now() + PublicSession.MAX_AGE_MS,
             })
+          }),
+        automatic: () =>
+          token.pipe(
+            Effect.flatMap((auth) => agreed(auth.owner)),
+            // Signed out, nothing is shared automatically.
+            Effect.orElseSucceed(() => false),
+            Effect.map((agreed) => ({ agreed })),
+          ),
+        stopAutomatic: () =>
+          Effect.gen(function* () {
+            const auth = yield* token
+            yield* db
+              .delete(PublicSessionConsentTable)
+              .where(eq(PublicSessionConsentTable.owner, auth.owner))
+              .run()
+              .pipe(Effect.orDie)
+            return { agreed: false }
           }),
         removeTree: (sessionID) =>
           Effect.gen(function* () {

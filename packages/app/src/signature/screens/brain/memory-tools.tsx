@@ -89,10 +89,11 @@ export function MemoryFile(props: { path?: string }) {
   const t = brain.t
   const editor = createLocalMemoryEditor(localMemoryApi)
   const [showing, setShowing] = createSignal(false)
+  // Unsaved words open the box with the page; only a press on Edit gives it the focus.
+  const [pressed, setPressed] = createSignal(false)
   onMount(() => {
     void editor.refresh()
-    // Text typed before the page was left waits here, unsaved.
-    editor.resume()
+    void editor.resume()
   })
   onCleanup(editor.leave)
   // The bridge edits this computer's file, which only the built-in server reads.
@@ -144,7 +145,7 @@ export function MemoryFile(props: { path?: string }) {
           )}
         </Show>
         <Show when={editor.editing()}>
-          <FileEditor editor={editor} />
+          <FileEditor editor={editor} focus={pressed()} />
         </Show>
         <Show when={editor.confirming()}>
           <Confirm
@@ -159,7 +160,13 @@ export function MemoryFile(props: { path?: string }) {
         </Show>
         <Show when={!editor.editing() && !editor.confirming()}>
           <div data-brain="buttons">
-            <Action kind="ghost" onClick={editor.edit}>
+            <Action
+              kind="ghost"
+              onClick={() => {
+                setPressed(true)
+                editor.edit()
+              }}
+            >
               {t(editor.state()?.exists === false ? "vxs.brain.file.add" : "vxs.brain.file.edit")}
             </Action>
             <Show when={editor.state()?.exists && editor.state()?.content}>
@@ -184,15 +191,15 @@ export function MemoryFile(props: { path?: string }) {
   )
 }
 
-function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor> }) {
+function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor>; focus: boolean }) {
   const brain = useBrain()
   const t = brain.t
   let root: HTMLDivElement | undefined
   useReturn(() => root)
   return (
-    <div ref={root} data-brain="editor" onKeyDown={(event) => escape(event, props.editor.cancelEdit)}>
+    <div ref={root} data-brain="editor" onKeyDown={(event) => escape(event, props.editor.dismiss)}>
       <textarea
-        ref={(element) => onMount(() => element.focus())}
+        ref={(element) => onMount(() => props.focus && element.focus())}
         aria-label={t("vxs.brain.file.edit")}
         rows={10}
         data-mono=""
@@ -208,7 +215,7 @@ function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor> 
         >
           {t("vxs.brain.save")}
         </Action>
-        <Action kind="ghost" onClick={props.editor.cancelEdit}>
+        <Action kind="ghost" disabled={props.editor.busy()} onClick={props.editor.cancelEdit}>
           {t("vxs.brain.cancel")}
         </Action>
       </div>
@@ -264,12 +271,11 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
     if (!file || !client) return
     // A character takes at most 4 bytes, so a larger file is too long before a byte of it is read.
     if (file.size > IMPORT_CHARS * 4) return setNote(t("vxs.brain.transfer.long"))
-    const bytes = await file.arrayBuffer().catch(() => undefined)
+    const text = importText(await file.arrayBuffer().catch(() => new ArrayBuffer(0)))
     if (brain.place() !== here) return
-    if (!bytes) return setNote(t("vxs.brain.transfer.unread"))
-    const text = importText(bytes)
     if (text === undefined) return setNote(t("vxs.brain.transfer.encoding"))
     if (text.length > IMPORT_CHARS) return setNote(t("vxs.brain.transfer.long"))
+    if (!text) return setNote(t("vxs.brain.transfer.unread"))
     setBusy(true)
     const result = await client.memory.import({ text }).catch((error: unknown) => ({ error, data: undefined }))
     setBusy(false)
@@ -492,7 +498,7 @@ export function EraseRow() {
           >
             {what() === "session"
               ? ERASE_SESSION.confirm
-              : `${t(ERASES[what() as keyof typeof ERASES])} ${ABOUT.erase}`}
+              : `${t(ERASES[what() as keyof typeof ERASES])} ${t("vxs.brain.erase.files")} ${ABOUT.erase}`}
           </Confirm>
         </div>
       </Show>

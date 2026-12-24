@@ -4,6 +4,7 @@ import { destinationLabel, metadataRunID, verdictLabel } from "@/features/connec
 import { connectConsentDetails, connectConsentDiff } from "@/features/connect/consent"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { goingFirst, runState, type TaskRow } from "@/features/connect/task-rows"
+import { terminalPermissionScope } from "@/pages/session/composer/terminal-permission-scope"
 import type { EngineAnswer, EngineEvent, RemoteRequest, RemoteState, RemoteView } from "./client"
 
 // What the phone's Remote pages show (WP A42), as pure functions of what the computer and Vector's API answer, and
@@ -436,6 +437,8 @@ export type PermissionView = {
   directory: string
   title: string
   detail?: string
+  /** What the detail leaves out, and where to see it. */
+  note?: string
   denyOnly?: true
 }
 export type QuestionView = {
@@ -454,6 +457,10 @@ const TITLES: Record<string, string> = {
   websearch: "Search the web",
   external_directory: "Work outside the repository",
   task: "Start an agent",
+  terminal: "Use a terminal",
+  terminal_input: "Type in a terminal",
+  unsandboxed_shell: "Run a command outside the shell sandbox",
+  unsandboxed_terminal: "Open a terminal outside the shell sandbox",
   // Connected tools (CW-23c). `connect_cloud` is left out: its presentation stays held (CN-14).
   connect: "Hand work to a connected tool",
   connect_model: "Send code to a review model",
@@ -461,6 +468,9 @@ const TITLES: Record<string, string> = {
   computer_app: `${Hands.NAME} wants to use an app`,
   computer_sensitive: `${Hands.NAME} asks before a step`,
 }
+
+/** How much of a command, of typed text or of a list of files the card of a permission request shows. */
+const MAX_DETAIL = 2_000
 
 /** One pending permission request, in words, with what it would do. */
 export function permissionView(value: unknown, directory: string): PermissionView | undefined {
@@ -473,13 +483,33 @@ export function permissionView(value: unknown, directory: string): PermissionVie
     ? request.patterns.filter((item): item is string => typeof item === "string")
     : []
   const command = typeof metadata.command === "string" ? metadata.command : undefined
+  const consent = consentDetail(permission, metadata)
+  const typed = terminalDetail(permission, metadata)
+  // An edit shows what the question on the computer does: its files, and the change or the command that makes it.
+  const change = permission === "edit" && typeof metadata.diff === "string" && metadata.diff ? metadata.diff : undefined
+  const edit = [patterns.join("\n"), change?.replaceAll("\r\n", "\n") ?? command].filter(Boolean).join("\n\n")
+  const what = PermissionPolicy.readable(typed ?? (permission === "edit" ? edit : (command ?? patterns.join("\n"))))
+  const room = change === undefined ? MAX_DETAIL : Connect.MAX_PHONE_APPROVAL_DIFF
   // The computer sends these without the app and the step, so only their pattern would be left to show.
   const hands = PermissionPolicy.handsAsk(permission)
+  // Nobody can allow what they were not shown: that is answered on the computer, or denied here.
+  const missing =
+    hands || consent !== undefined
+      ? undefined
+      : permission === PermissionPolicy.TERMINAL_INPUT && typed === undefined
+        ? "This does not show what would be typed. Allow it on your computer."
+        : what.length > room
+          ? "Too long to show here. Allow it on your computer."
+          : undefined
+  // An edit whose question carries no change names only its files, on the computer too: the change is in the chat there.
+  const names = permission === "edit" && change === undefined && command === undefined
+  const note = missing ?? (names ? "Open it on your computer to see the change." : undefined)
   const detail = hands
     ? "Open Vector on your computer to review this request. Here you can only deny it."
-    : (consentDetail(permission, metadata) ?? (command ?? patterns.join("\n")).slice(0, 2_000))
+    : (consent ?? head(what, room))
   const denyOnly =
     hands ||
+    missing !== undefined ||
     (PermissionPolicy.requiresConnectConfirmation(permission) &&
       (permission !== "connect_write" || !Connect.writeApprovalDetails(metadata, Connect.MAX_PHONE_APPROVAL_DIFF)))
   return {
@@ -488,8 +518,34 @@ export function permissionView(value: unknown, directory: string): PermissionVie
     directory,
     title: TITLES[permission] ?? `Use ${permission}`,
     ...(detail ? { detail } : {}),
+    ...(note ? { note } : {}),
     ...(denyOnly ? { denyOnly: true } : {}),
   }
+}
+
+const TERMINAL_ACTIONS = {
+  read: "Read its output",
+  wait: "Wait for its output",
+  resize: "Resize it",
+  rename: "Rename it",
+  signal: "Send a signal to its program",
+  close: "Close it and end its process",
+}
+
+/** What would be done to a terminal or typed into it, or undefined when the request does not say. */
+function terminalDetail(permission: string, metadata: Record<string, unknown>) {
+  const scope = terminalPermissionScope({ permission, metadata })
+  if (!scope || (permission === PermissionPolicy.TERMINAL_INPUT && scope.text === undefined && !scope.keys.length))
+    return undefined
+  return [
+    ...(scope.terminal ? [`Terminal: ${scope.terminal}`] : []),
+    ...(scope.action ? [TERMINAL_ACTIONS[scope.action]] : []),
+    ...(scope.signal ? [`Signal: ${scope.signal}`] : []),
+    ...(scope.rename ? [`New name: ${scope.rename}`] : []),
+    ...(scope.text !== undefined ? [`Text to type:\n${scope.text}`] : []),
+    ...(scope.enter ? ["Then presses Enter"] : []),
+    ...(scope.keys.length ? [`Keys to press: ${scope.keys.join(" ")}`] : []),
+  ].join("\n")
 }
 
 export function questionView(value: unknown, directory: string): QuestionView | undefined {
