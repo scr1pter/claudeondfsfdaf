@@ -111,6 +111,22 @@ describe.skipIf(process.platform === "win32")("parallel workspaces in a reposito
     expect(existsSync(marker)).toBe(false)
   })
 
+  test("keep the merge but commit nothing when git did not find a filter's program", async () => {
+    await using tmp = await temporary()
+    local(true)
+    const { root, id } = await workspace(tmp.path, async (root) => {
+      await writeFile(join(root, ".gitattributes"), "f filter=gone\n")
+      git(root, "add", ".gitattributes")
+      git(root, "commit", "-qm", "filter")
+      git(root, "config", "filter.gone.clean", "vector-test-no-such-program")
+    })
+    const merged = await mergeParallelWorkspace(id, false, { message: "Take the edit" })
+    expect(merged.status).toBe("merged")
+    expect(merged.error).toContain('Git did not find the program of the filter "vector-test-no-such-program"')
+    expect(git(root, "log", "-1", "--format=%s").trim()).toBe("filter")
+    expect(await readFile(join(root, "f"), "utf8")).toBe("2222\n")
+  })
+
   // Git itself says what is new in a submodule only by running there with that one's own settings.
   test("stop for what is new in a submodule, keep what it ignores, and run nothing its settings name", async () => {
     await using tmp = await temporary()
