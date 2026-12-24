@@ -40,6 +40,16 @@ beforeAll(() => {
     },
   })
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  // Only Vite knows import.meta.glob, and none of these buttons looks anything up there.
+  mock.module("@/signature/registry/load.glob", () => ({
+    places: new Map(),
+    panels: new Map(),
+    moreRows: new Map(),
+    commands: new Map(),
+    settingsPages: new Map(),
+    overlays: new Map(),
+    feeds: new Map(),
+  }))
 })
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
