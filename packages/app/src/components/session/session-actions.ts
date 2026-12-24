@@ -321,7 +321,7 @@ export function useSessionActions(
       navigator.clipboard
         .writeText(new URL(href(sessionID), location.origin).toString())
         .then(() =>
-          showToast({ variant: "success", icon: "circle-check", title: language.t("session.share.copy.copied") }),
+          showToast({ variant: "success", icon: "circle-check", title: language.t("vxs.header.menu.linkCopied") }),
         )
         .catch((err: unknown) =>
           showToast({ variant: "error", title: language.t("common.requestFailed"), description: errorMessage(err) }),

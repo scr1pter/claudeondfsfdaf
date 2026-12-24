@@ -2,7 +2,7 @@
 // keyboard does. Nothing here reaches a real service: pushes land in the fake GitHub bridge and shares, forks and
 // deletes in routed requests. Run: bunx playwright test e2e/signature/session-dialogs.spec.ts (CI only).
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import scenario, { KNOWN, OLD_LINKS, SHARE_URL } from "../tools/signature-scenarios/session-dialogs"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
@@ -877,6 +877,74 @@ test("watch: the run's steps, its picture over the window, and the controls", as
         .__vectorE2E.computerControl.calls,
   )
   expect(calls.flatMap((call) => (call.method === "command" ? [call.command] : []))).toEqual(["takeover", "stop"])
+})
+
+test("watch: Take over and Stop end the steps, and a stopped run stays readable", async ({ page }) => {
+  await page.clock.setFixedTime(NOW)
+  await open(page, { hands: "working" })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await page.getByRole("button", { name: "Watch" }).last().click()
+  const watch = dialog(page, "watch")
+  // What the desktop says after each press: the fake only records it. A run that ended has no holder any more.
+  const says = (patch: Record<string, unknown>) =>
+    page.evaluate(async (next) => {
+      const control = (
+        window as unknown as {
+          __vectorE2E: { computerControl: { state(): Promise<object>; emit(state: object): void } }
+        }
+      ).__vectorE2E.computerControl
+      control.emit({ ...(await control.state()), ...next })
+    }, patch)
+
+  await watch.getByRole("button", { name: "Take over" }).click()
+  await says({ phase: "paused", pause: "button", step: undefined })
+  const last = watch.getByRole("listitem").last()
+  await expect(last).toContainText("Paused while you have control")
+  await expect(last).toContainText("No screenshots while you use the computer")
+  await expect(last).toContainText("1:48")
+  await expect(watch.getByRole("listitem")).toHaveCount(5)
+
+  await says({ phase: "working", pause: undefined, step: "Pressing Tab" })
+  await expect(last).toContainText("now")
+
+  await watch.getByRole("button", { name: "Stop", exact: true }).click()
+  await says({ phase: "stopped", holder: undefined, pause: undefined, step: undefined })
+  await expect(watch.getByRole("article", { name: "Vector Hands, Stopped" })).toContainText(
+    "Stopped by you · 1m 48s · 9 actions",
+  )
+  await expect(watch.getByText("From Recheck keyboard focus across menu reads")).toBeVisible()
+  await expect(watch.getByRole("button", { name: "Open that task" })).toBeVisible()
+  await expect(last).toContainText("Stopped by you")
+  await expect(last).toContainText("Your computer is yours again")
+  await expect(watch.getByRole("listitem")).toHaveCount(5)
+  await expect(watch.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0)
+})
+
+test("watch: a run that nobody stopped here is not said to be stopped by you", async ({ page }) => {
+  await page.clock.setFixedTime(NOW)
+  await open(page, { hands: "working" })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await page.getByRole("button", { name: "Watch" }).last().click()
+  const watch = dialog(page, "watch")
+  await expect(watch.getByRole("listitem")).toHaveCount(5)
+  await page.evaluate(async () => {
+    const control = (
+      window as unknown as { __vectorE2E: { computerControl: { state(): Promise<object>; emit(state: object): void } } }
+    ).__vectorE2E.computerControl
+    control.emit({ ...(await control.state()), phase: "stopped", holder: undefined, step: undefined })
+  })
+  await expect(watch.getByRole("article", { name: "Vector Hands, Stopped" })).toContainText(
+    "Stopped · 1m 48s · 9 actions",
+  )
+  await expect(watch.getByText("Stopped by you")).toHaveCount(0)
+})
+
+test("Copy link says that the link was copied", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await open(page)
+  await pick(page, "Copy link")
+  await expect(page.getByText("Link copied", { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/session\/ses_/)
 })
 
 test("watch: after the computer was locked the mouse and keyboard check stands in for Resume", async ({ page }) => {

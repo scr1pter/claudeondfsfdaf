@@ -114,9 +114,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
       },
     ),
   )
-  const run = createMemo(() => {
-    const id = holder()?.sessionID
-    if (!id) return
+  const runOf = (id: string) => {
     const data = sync().data
     return holderRun({
       messages: data.message[id] ?? [],
@@ -124,6 +122,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
       keep: (part) => renderable(part, settings.general.showReasoningSummaries()),
       working: data.session_working(id),
     })
+  }
+  const run = createMemo(() => {
+    const id = holder()?.sessionID
+    return id ? runOf(id) : undefined
   })
   const openSession = (sessionID: string, directory?: string) =>
     navigate(
@@ -144,7 +146,8 @@ function Pane(props: { tasks: BackgroundTasks }) {
     dialog.show(() => (
       <ComputerWatch
         rootID={id}
-        run={run}
+        // By the conversation, not by who holds the computer: after Stop nobody does, and the steps stay readable.
+        run={() => runOf(id)}
         busy={() => sync().data.session_working(id)}
         onOpen={(target) => {
           dialog.close()

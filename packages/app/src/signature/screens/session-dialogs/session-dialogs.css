@@ -35,6 +35,10 @@ html[data-shell="signature"] [data-vxs-dialog-menu] {
   max-height: min(320px, calc(60vh / var(--vxs-zoom, 1)));
   overflow-y: auto;
 }
+/* The board's select menu has its check mark before the words. */
+html[data-shell="signature"] [data-vxs-dialog-menu] [data-vxs="menu-item"] [data-part="check"] {
+  order: -1;
+}
 
 /* Bodies: a column with the board's gaps. */
 html[data-shell="signature"] [data-vxs-session-dialog] [data-vxs="dialog-body"] {
@@ -985,7 +989,7 @@ html[data-shell="signature"] [data-part="step"][data-state="running"] > svg {
 html[data-shell="signature"] [data-part="step"][data-state="failed"] > svg {
   color: var(--vxs-failed);
 }
-html[data-shell="signature"] [data-part="step"][data-state="stopped"] > svg {
+html[data-shell="signature"] [data-part="step"]:is([data-state="paused"], [data-state="stopped"]) > svg {
   color: var(--vxs-text-2);
 }
 html[data-shell="signature"] [data-part="step-shot"] {
