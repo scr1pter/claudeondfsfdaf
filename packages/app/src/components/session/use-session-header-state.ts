@@ -14,6 +14,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { useSignature } from "@/signature/flag"
 import { decode64 } from "@/utils/base64"
 import { hasActiveVerification } from "@/utils/session-activity"
+import { planWaits } from "@/signature/screens/plan/use-plan"
 import { sessionActivity } from "./session-actions-model"
 
 /** How many files a session changed, for the header's Changes button and the Changes pane's name in the menus. */
@@ -56,8 +57,8 @@ export function useSessionHeaderState() {
       (sync().data.message[params.id] ?? []).flatMap((message) => sync().data.part[message.id] ?? []),
     )
   })
-  // A permission or a question, this session's or one of its subagents', that waits for the person. Today's design keeps
-  // its three words.
+  // A plan, or a permission or a question, this session's or one of its subagents', that waits for the person. Today's
+  // design keeps its three words.
   const waiting = createMemo(() => {
     if (!signature()) return false
     const data = sync().data
@@ -67,7 +68,9 @@ export function useSessionHeaderState() {
         data.permission,
         params.id,
         (item) => !permission.autoResponds(item, sdk().directory),
-      ) || !!sessionQuestionRequest(data.session, data.question, params.id)
+      ) ||
+      !!sessionQuestionRequest(data.session, data.question, params.id) ||
+      planWaits(session()?.metadata, working())
     )
   })
   const activity = createMemo(() => sessionActivity({ waiting: waiting(), testing: testing(), working: working() }))

@@ -9,6 +9,7 @@ import {
   describeCatchUp,
   pausedStatus,
   scheduledAgentTargets,
+  ZDR_UNKNOWN,
   type ScheduledAgentEngine,
   type ScheduledAgentRecord,
 } from "./scheduled-agents"
@@ -297,8 +298,8 @@ function harness(options: {
   ledger?: SpendLedger
   sessionUsage?: (completed: boolean) => Record<string, unknown>
   promptFailure?: string
-  // What the engine says of zero data retention; without it, it does not say.
-  zeroDataRetention?: boolean
+  // What the engine says of zero data retention: off, unless set. "unread": it does not say.
+  zeroDataRetention?: boolean | "unread"
   // How the turn's last assistant message finished, "stop" unless set.
   finish?: string
   // The error on the turn's last assistant message, as the engine recorded it.
@@ -369,7 +370,8 @@ function harness(options: {
       },
     }),
     request: async (_engine, path, init) => {
-      if (path === "/zdr") return { enabled: options.zeroDataRetention }
+      if (path === "/global/zdr" && options.zeroDataRetention === "unread") throw new Error("The engine is busy.")
+      if (path === "/global/zdr") return { enabled: options.zeroDataRetention ?? false }
       calls.push(`${init?.method ?? "GET"} ${path}`)
       if (path === "/api/session") {
         const id = `ses_new_${created.length + 1}`
@@ -651,6 +653,7 @@ const openFor = (input: {
       recordRunCost: async () => undefined, release: () => undefined,
     }),
     request: async (_, path) => {
+      if (path === "/global/zdr") return { enabled: false }
       if (path === "/api/session") return { data: { id: "ses_1" } }
       if (path === "/api/session/active") { ${input.during ?? ""}; return { data: {} } }
       if (path.endsWith("/prompt")) ran.push([clock.at.getDate(), clock.at.getHours()])
@@ -747,6 +750,22 @@ describe("a prompt the engine refuses", () => {
     expect(harnessed.prompts).toHaveLength(1)
   })
 
+  test("opens no session for a run while nothing says whether zero data retention is on", async () => {
+    const harnessed = harness({
+      at: new Date(2026, 7, 19, 9, 0, 0, 0),
+      zeroDataRetention: "unread",
+      records: [scheduledRecord({ recurrence: daily, targets: [{ directory: "/repos/alpha" }] })],
+    })
+    await harnessed.runtime.tick()
+
+    expect(harnessed.created).toEqual([])
+    expect(harnessed.prompts).toEqual([])
+    expect(harnessed.record()).toMatchObject({
+      status: "scheduled",
+      results: [{ status: "failed", error: ZDR_UNKNOWN }],
+    })
+  })
+
   test("shows the engine's own 403 message in the run status", async () => {
     // The engine's V2 session API answers 403 while zero data retention is on, before anything is sent. The scheduler
     // runs on its own transport here, against an engine on this computer.
@@ -755,6 +774,7 @@ describe("a prompt the engine refuses", () => {
       port: 0,
       fetch: (request) => {
         const path = new URL(request.url).pathname
+        if (path === "/global/zdr") return Response.json({ enabled: false })
         if (request.method === "POST" && path === "/api/session") return Response.json({ data: { id: "ses_held" } })
         if (path === "/api/session/ses_held/prompt")
           return Response.json(

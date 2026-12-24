@@ -21,7 +21,8 @@
 // base URL with its variables filled in, else the SDK's own origin, which for Amazon Bedrock, Google Vertex and Azure is
 // built from the region, location or resource. A variable left unfilled is "destination-unresolved"; a gateway, a
 // subscription sign-in, a web-search SDK or an SDK or catalog provider no one reviewed is refused as what it is; and a
-// provider's own `fetch` is "forwarding-provider", unless it only signs requests (ZdrOrigins.authOnly, Google Vertex's).
+// provider's own `fetch` is "forwarding-provider", unless it only signs requests (ZdrOrigins.authOnly, Google Vertex's)
+// or a held call goes out through one that does (ZdrOrigins.withHeld, OpenAI's WebSocket one).
 //
 // VS-23d (SF-15): the engine server's own hold. The desktop creates and prompts its review sessions over HTTP, so no
 // Review.run registers them. The session HTTP prompt (handlers/session.ts) adopts a `vectorscope.*` session no review
@@ -66,6 +67,11 @@ import { ZdrState } from "@/zdr/state"
 export interface Policy {
   readonly privacy: ReviewPrivacy
   readonly attested: readonly ZdrAttestedEntry[]
+  /**
+   * Some of a review's own entries name no project, so a Google Vertex or Azure route they attest is admitted without
+   * one, as it was before projects were checked. Never while zero data retention for this computer is on (policyOf).
+   */
+  readonly unpinned?: true
 }
 
 // While zero data retention is on for this computer (ZdrState), every review runs under "zdr", with the agreements in
@@ -73,7 +79,13 @@ export interface Policy {
 export function policyOf(config: Pick<ReviewConfig, "privacy" | "zdrAttested">): Policy {
   const attested = config.zdrAttested ?? []
   const global = ZdrState.current()
-  if (!global.enabled) return { privacy: config.privacy ?? "standard", attested }
+  if (!global.enabled && config.privacy !== "zdr") return { privacy: "standard", attested }
+  if (!global.enabled)
+    return {
+      privacy: "zdr",
+      attested,
+      ...(attested.some((entry) => typeof entry === "string" || !entry.project) ? { unpinned: true } : {}),
+    }
   return {
     privacy: "zdr",
     attested: [...new Map([...attested, ...global.attested].map((entry) => [JSON.stringify(entry), entry])).values()],
@@ -122,6 +134,8 @@ export type Held =
       readonly kind: RouteKind
       readonly attestations?: readonly ZdrAttestation[]
       readonly hosts?: readonly string[]
+      /** Policy.unpinned: a request nothing names an account for is sent. Never set with `site` "global". */
+      readonly unpinned?: true
       readonly site?: "global"
       /**
        * Whether the owner lets the agent use the web, under zero data retention for this computer (`site` "global"):
@@ -182,7 +196,7 @@ export function modelRefusal(subject: Subject, policy: Policy): RouteRefusal | u
  * route that privacy.ts allows is refused while any attestation it lists sets `verify: "api"` (verified). The result
  * carries what it was decided on (`decidedOn`), which the session registry keeps for the transport (hold). What the
  * transport would refuse on every call is refused here too: a model sent as one that searches the web by design, and a
- * Google Vertex or Azure route that nothing pins to an account ("account-unpinned").
+ * Google Vertex or Azure route that nothing pins to an account ("account-unpinned"), unless `policy.unpinned`.
  */
 export const decide = Effect.fn("ReviewRoutes.decide")(function* (
   provider: Provider.Interface,
@@ -249,6 +263,7 @@ export function decideFound(
   // Whether a request names the right project needs its full URL, which only the transport has; that nothing can name
   // one does not.
   const unpinned =
+    !policy.unpinned &&
     decision.allowed &&
     decidedOn.destinations.some(
       (url) =>
@@ -318,7 +333,7 @@ export function routeModel(
     ...(found && !found.cost.unpriced ? { price: { input: found.cost.input, output: found.cost.output } } : {}),
     freeModel: input.costKind === "free" || found?.freeModel !== undefined,
     forwards:
-      (typeof options.fetch === "function" && !ZdrOrigins.isAuthOnly(options.fetch)) ||
+      (typeof options.fetch === "function" && !ZdrOrigins.isAuthOnly(ZdrOrigins.heldFetch(options.fetch))) ||
       options.forwards === true ||
       (found !== undefined && OllamaServer.cloud({ name: found.api.id })) ||
       (input.line !== undefined && !input.line.local && destinations.length > 0 && here),
@@ -463,24 +478,11 @@ export function turn(input: {
     : undefined
 }
 
-/**
- * Whether zero data retention for this computer (ZdrState) holds model calls: read live on every call, so an SDK or an
- * instance built before it was turned on is held too. With a session, also whether that session has sent under it
- * (stick), which stays held once it is turned off.
- */
-export function held(sessionID?: string) {
-  return ZdrState.current().enabled || (sessionID !== undefined && stuck.has(sessionID))
-}
+/** Whether zero data retention for this computer holds model calls, a session's once it has sent under it (ZdrState). */
+export const held = ZdrState.held
 
-/**
- * Holds a session that has sent under zero data retention (its ZdrState.METADATA mark) to it for the rest of this
- * process, whether or not it stays on: hold decides its calls under privacy "zdr" with the agreements in effect, and
- * turn sends them on the AI SDK runtime only. prompt.ts registers it from the session's mark on every step, so a
- * restart does not drop it.
- */
-export function stick(sessionID: string) {
-  stuck.add(sessionID)
-}
+/** Holds a session that has sent under zero data retention to it for good (ZdrState). */
+export const stick = ZdrState.stick
 
 // A "zdr" review's own rules for a call of its session or of its session's child, or undefined.
 function reviewTurn(input: Parameters<typeof turn>[0]): Turn | undefined {
@@ -538,9 +540,9 @@ export function hold(input: HoldInput): Held | undefined {
 // Whether the call's header names a session that has sent under zero data retention (stick). The header is read only
 // while one is registered.
 function stuckCall(input: HoldInput) {
-  if (!stuck.size) return false
+  if (!ZdrState.started.size) return false
   const id = input.session()?.id
-  return id !== undefined && stuck.has(id)
+  return id !== undefined && ZdrState.started.has(id)
 }
 
 type HoldInput = {
@@ -655,6 +657,7 @@ function reviewHold(input: HoldInput): Held | undefined {
     kind: decision.kind,
     ...(decision.attestations ? { attestations: decision.attestations } : {}),
     ...(hosts.length ? { hosts } : {}),
+    ...(entry.policy.unpinned ? { unpinned: true } : {}),
   }
 }
 
@@ -664,15 +667,18 @@ function reviewHold(input: HoldInput): Held | undefined {
  * - "openrouter-attested": the path (zdrPathRefusal), then zdrRequestBody, whose body is sent (zdrBodyRefusal's reason
  *   when it gives none);
  * - an attested route to Google Vertex or Azure must go to the project one of its agreements names
- *   (ZdrBody.accountRefusal: "account-unpinned" or "account-mismatch");
+ *   (ZdrBody.accountRefusal: "account-unpinned" or "account-mismatch"); `unpinned` (Policy.unpinned) lets one no
+ *   agreement names a project for through, as before projects were checked;
  * - an Anthropic Messages request: zdrFeatureRefusal with its URL, which checks the path too, and with `web`, so that
  *   while zero data retention is on and the owner has not let the agent use the web, a request that asks Anthropic to
  *   search or fetch the web is "web-access-off";
  * - any other: the Batch and Files paths (zdrPathRefusal) and body (zdrBatchBodyRefusal), runner-wiring R1, and a Google
  *   request's tools, cache, file references and API path (zdrFeatureRefusal);
- * - a request in a ZdrBody format (Mistral, Groq, xAI, Cohere, Bedrock Converse, OpenAI-compatible) off this computer:
- *   its path and every top-level key against the format's allowlist (ZdrBody.check), and an xAI one is sent with
- *   `store: false`. A server on this computer keeps the rules above alone, as before.
+ * - a request in a ZdrBody format (OpenAI's Responses and Chat Completions on its own SDK, Azure's and Bedrock's Mantle
+ *   one, OpenAI-compatible, Mistral, Groq, xAI, Cohere, Bedrock Converse) off this computer: its path and every
+ *   top-level key against the format's allowlist (ZdrBody.check), and an xAI one is sent with `store: false`;
+ * - an Anthropic or Google request off this computer: every top-level key, and a Google one's path, against what Vector
+ *   sends (ZdrBody.fieldRefusal). A server on this computer keeps the rules above these two alone, as before.
  * Held direct OpenAI-family requests enforce the storage and cache policy after provider options are merged.
  */
 export function sendBody(input: {
@@ -684,13 +690,14 @@ export function sendBody(input: {
   readonly modelID: string
   readonly attestations?: readonly ZdrAttestation[]
   readonly hosts?: readonly string[]
+  readonly unpinned?: boolean
   readonly web?: boolean
 }): { readonly body: string } | { readonly refusal: RouteRefusal } {
   if (input.request || typeof input.body !== "string") return { refusal: "unreadable-body" }
   // A body that is not JSON reads as undefined, which every check below refuses as "unreadable-body".
   const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(input.body))
   const account = accountRefusal(input)
-  if (account) return { refusal: account }
+  if (account && !(input.unpinned && account === "account-unpinned")) return { refusal: account }
   if (input.kind === "openrouter-attested") {
     const path = zdrPathRefusal(input.url)
     if (path) return { refusal: path }
@@ -698,15 +705,22 @@ export function sendBody(input: {
     if (!sent) return { refusal: zdrBodyRefusal(parsed, input.modelID) ?? "unreadable-body" }
     return { body: JSON.stringify(sent) }
   }
-  const refusal = ANTHROPIC_FORMAT.includes(input.npm)
-    ? zdrFeatureRefusal({ format: "anthropic", body: parsed, path: input.url, web: input.web })
-    : (zdrPathRefusal(input.url) ??
-      zdrBatchBodyRefusal(parsed) ??
-      (GOOGLE_FORMAT.includes(input.npm)
-        ? zdrFeatureRefusal({ format: "google", body: parsed, path: input.url })
-        : undefined))
+  const own = ANTHROPIC_FORMAT.includes(input.npm)
+    ? "anthropic"
+    : GOOGLE_FORMAT.includes(input.npm)
+      ? "google"
+      : undefined
+  const refusal =
+    own === "anthropic"
+      ? zdrFeatureRefusal({ format: own, body: parsed, path: input.url, web: input.web })
+      : (zdrPathRefusal(input.url) ??
+        zdrBatchBodyRefusal(parsed) ??
+        (own ? zdrFeatureRefusal({ format: own, body: parsed, path: input.url }) : undefined))
   if (refusal) return { refusal }
-  const format = input.kind === "standard" || input.kind === "loopback" ? undefined : ZdrBody.formatOf(input.npm)
+  const leaves = input.kind !== "standard" && input.kind !== "loopback"
+  const unknown = leaves && own ? ZdrBody.fieldRefusal(own, input.url, parsed) : undefined
+  if (unknown) return { refusal: unknown }
+  const format = leaves ? ZdrBody.formatOf(input.npm, input.url) : undefined
   const checked = format ? ZdrBody.check({ format, path: input.url, body: parsed, modelID: input.modelID }) : undefined
   if (checked?.refusal) return { refusal: checked.refusal }
   if (input.kind !== "standard" && OPENAI_FORMAT.includes(input.npm)) {
@@ -721,7 +735,7 @@ export function sendBody(input: {
 // An attested route to Google Vertex or Azure goes to the project one of its agreements names, or to an Azure
 // resource's own host that a text entry (`hosts`) or an agreement without a project lists as its ID, which names that
 // resource (ZdrBody.hostAgreement). Without either (a text entry for the provider) nothing names one, so
-// ZdrBody.accountRefusal decides on none.
+// ZdrBody.accountRefusal decides on none. Beside an agreement that names a project, one that names none excuses nothing.
 function accountRefusal(input: {
   readonly kind: RouteKind
   readonly npm: string
@@ -739,7 +753,8 @@ function accountRefusal(input: {
   const refusals = (agreements.length ? agreements : [undefined]).map((attestation) =>
     ZdrBody.accountRefusal(input.url, attestation, input.npm),
   )
-  return refusals.includes(undefined) ? undefined : refusals[0]
+  if (refusals.includes(undefined)) return undefined
+  return refusals.find((refusal) => refusal !== "account-unpinned") ?? "account-unpinned"
 }
 
 // The sessions Review.run created and has not yet released, by session ID.
@@ -749,9 +764,6 @@ const sessions = new Map<string, Registered>()
 // (turn). Bounded, so a long-running server keeps the most recent; one forgotten past the bound is unregistered again.
 const released = new Set<string>()
 const RELEASED_LIMIT = 4096
-// The sessions that have sent under zero data retention for this computer (stick), held for the life of the process.
-// Unbounded, so none is ever dropped: each is one session ID.
-const stuck = new Set<string>()
 // The sessions the engine server adopted (adopt) and has not released, oldest first, so that a long-running server
 // holds at most ADOPTED_LIMIT of them.
 const adopted = new Set<SessionID>()
@@ -778,7 +790,8 @@ function sourceRefusal(
   origins: ZdrOrigins.Resolved | undefined,
 ): RouteRefusal | undefined {
   if (origins && "refusal" in origins) return origins.refusal
-  if (typeof options?.fetch === "function" && !ZdrOrigins.isAuthOnly(options.fetch)) return "forwarding-provider"
+  if (typeof options?.fetch === "function" && !ZdrOrigins.isAuthOnly(ZdrOrigins.heldFetch(options.fetch)))
+    return "forwarding-provider"
   return undefined
 }
 

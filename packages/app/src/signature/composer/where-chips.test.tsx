@@ -57,7 +57,7 @@ beforeAll(async () => {
     ServerConnection: {},
     useServer: () => ({}),
   }))
-  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({}) }))
+  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({}), useOptionalServerSDK: () => undefined }))
   mock.module("@/context/server-sync", () => ({
     useServerSync: () => () => ({ data: { path: { home: "/home/me" } } }),
   }))

@@ -218,10 +218,20 @@ html[data-shell="signature"] [data-vxs-plan="row"] [data-slot="text"] {
 /* ---- The Changes pane while the plan waits ---- */
 
 html[data-shell="signature"] [data-vxs-plan="changes"] {
-  margin: 0;
-  font: 400 13px/18px var(--vxs-font-ui);
+  max-width: 300px;
+  margin: 46px auto 0;
+  text-align: center;
   letter-spacing: 0;
-  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-plan="changes"] p {
+  margin: 4px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-plan="changes"] p[data-slot="title"] {
+  margin: 0;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
 }
 
 /* ---- The pane's badge ---- */

@@ -104,7 +104,7 @@ export function createGithubAgents(deps: Dependencies) {
   const now = deps.now ?? Date.now
   const sleep =
     deps.sleep ?? ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)))
-  const access = deps.access ?? resolveGithubAccess
+  const access = deps.access ?? (() => resolveGithubAccess())
   const repository = deps.repository ?? (async (cwd: string) => pickBaseRemote(await gitRemotes(cwd))?.repo)
   const authoritySecret = randomUUID()
   let authorityEpoch = 0

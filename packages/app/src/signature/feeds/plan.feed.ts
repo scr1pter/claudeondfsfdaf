@@ -8,7 +8,7 @@ import { legacySessionHref } from "@/utils/session-route"
 import { provideLiveSource } from "../data/live-items"
 import { provideLiveMarks } from "../data/live-marks"
 import { defineFeed } from "../registry/feeds"
-import { planSummary } from "../screens/plan/use-plan"
+import { planWaits } from "../screens/plan/use-plan"
 
 export default defineFeed({
   id: "plan",
@@ -20,15 +20,9 @@ export default defineFeed({
       return layout.projects.list().flatMap((project) =>
         [project.worktree, ...(project.sandboxes ?? [])].flatMap((directory) => {
           const [store] = sync.child(directory, { bootstrap: false })
-          return roots({ session: store.session, path: { ...store.path, directory } }).filter((session) => {
-            // A turn that answers a question about the plan shows as working. Once it ended without a new plan, the
-            // one it was about waits again.
-            const plan = planSummary(session.metadata)
-            return (
-              (plan?.state === "ready" || (plan?.state === "drafting" && !!plan.version)) &&
-              !sync.session.data.session_working(session.id)
-            )
-          })
+          return roots({ session: store.session, path: { ...store.path, directory } }).filter((session) =>
+            planWaits(session.metadata, sync.session.data.session_working(session.id)),
+          )
         }),
       )
     })

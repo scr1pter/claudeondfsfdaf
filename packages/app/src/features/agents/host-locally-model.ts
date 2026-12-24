@@ -45,8 +45,8 @@ export function canStart(row: HostRow) {
   return row.state === "ready" || (row.state === "unknown" && row.detection?.installed === true)
 }
 
-/** Rows matching every word of the search, by name, vendor, label, command or status. */
-export function filterHostRows(rows: readonly HostRow[], term: string) {
+/** Rows matching every word of the search, by name, vendor, label, command, status or what the row says (`shown`). */
+export function filterHostRows(rows: readonly HostRow[], term: string, shown?: (row: HostRow) => string) {
   const words = term.trim().toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return [...rows]
   return rows.filter((row) => {
@@ -56,6 +56,7 @@ export function filterHostRows(rows: readonly HostRow[], term: string) {
       row.agent.label ?? "",
       ...row.agent.binaries.map((binary) => binary.name),
       STATUS_LABEL[row.state],
+      shown?.(row) ?? "",
     ]
       .join(" ")
       .toLowerCase()
