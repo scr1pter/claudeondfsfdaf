@@ -1,6 +1,7 @@
 // Frame copy (U07): sidebar shell, header placeholder, frame commands. Short, plain, sentence case.
 export const frame = {
   "vxs.frame.sidebar": "Vector sidebar",
+  "vxs.frame.draft.serverAway": "The server of this draft is not running. Your words are kept and come back with it.",
   "vxs.frame.sidebarCollapsed": "Vector sidebar, collapsed",
   "vxs.frame.sidebar.hide": "Hide sidebar",
   "vxs.frame.sidebar.show": "Show sidebar",

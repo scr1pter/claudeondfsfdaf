@@ -24,6 +24,8 @@ async function open(
     on: boolean
     session?: boolean
     model?: string
+    /** The draft's own answer to where it starts, as the branch chip saves it. */
+    worktree?: "create"
     /** The answer to the request that makes a session waits for this, or the first read of the made one does. */
     making?: Promise<void>
     reading?: Promise<void>
@@ -98,7 +100,7 @@ async function open(
         projects: { ...saved.projects, [servers.box]: [{ worktree: directory, expanded: true }] },
       }),
       "vector.window.browser.dat:tabs": JSON.stringify([
-        { type: "draft", draftID: "typed", server: servers[input.at], directory },
+        { type: "draft", draftID: "typed", server: servers[input.at], directory, worktree: input.worktree },
       ]),
     },
   })
@@ -287,3 +289,52 @@ test("a draft's model goes with it into the session the Editor makes", async ({ 
   // The box beside the Editor is narrow: its model shows as a mark, with the name in its accessible name.
   await expect(page.locator('[data-chip="model"]:visible').first()).toHaveAccessibleName(/Sonnet 5\.5/)
 })
+
+for (const kind of ["git", "plain"] as const) {
+  const folder = `${directory}-worktrees/brave-otter`
+  const start = async (page: Page) => {
+    await open(page, { selected: "here", at: "here", on: true, worktree: "create" })
+    const asked: string[] = []
+    const json = (value: unknown) => ({ json: value, headers: { "access-control-allow-origin": "*" } })
+    await page.route(/\/project\/current(?:\?|$)/, (route) =>
+      route.fulfill(
+        json(
+          kind === "git"
+            ? { id: "proj_vector", worktree: directory, vcs: "git", time: { created: 1 } }
+            : { id: "global", worktree: "/", time: { created: 1 } },
+        ),
+      ),
+    )
+    await page.route(/\/experimental\/worktree(?:\?|$)/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      asked.push("worktree")
+      return route.fulfill(json({ name: "brave-otter", branch: "vector/brave-otter", directory: folder }))
+    })
+    page.on("request", (request) => {
+      const url = new URL(request.url())
+      if (request.method() !== "POST" || url.pathname !== "/session") return
+      asked.push(url.searchParams.get("directory") ?? decodeURIComponent(request.headers()["x-vector-directory"] ?? ""))
+    })
+    // Again, now that the answers above are in place.
+    await page.reload()
+    await expect(box(page)).toBeVisible()
+    return asked
+  }
+  const wanted = kind === "git" ? ["worktree", folder] : [directory]
+
+  test(`a draft set to New worktree in a ${kind} folder: the Editor's session starts there`, async ({ page }) => {
+    const asked = await start(page)
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    await expect(page).toHaveURL(/\/session\/ses_made/)
+    expect(asked).toEqual(wanted)
+  })
+
+  test(`a draft set to New worktree in a ${kind} folder: an agent's launch starts its session there`, async ({
+    page,
+  }) => {
+    const asked = await start(page)
+    await launch(page)
+    await expect.poll(() => launched(page)).toEqual(["ses_made"])
+    expect(asked).toEqual(wanted)
+  })
+}

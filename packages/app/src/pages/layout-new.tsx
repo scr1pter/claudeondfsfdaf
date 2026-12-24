@@ -124,6 +124,7 @@ import {
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
 import { useTabs, type DraftTab } from "@/context/tabs"
+import { Worktree } from "@/utils/worktree"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -1447,11 +1448,26 @@ export default function NewLayout(props: ParentProps) {
             tabs,
             draft,
             scope: target.sdk.scope,
-            create: () =>
-              target.sdk
-                .createClient({ directory: sourcePath, throwOnError: true })
+            create: async () => {
+              const client = target.sdk.createClient({ directory: sourcePath, throwOnError: true })
+              // "New worktree", as the first message would start it (prompt-input/submit.ts). Only git has worktrees.
+              const project =
+                draft.worktree === "create" ? await client.project.current().then((result) => result.data) : undefined
+              const folder =
+                project?.vcs === "git" && project.id !== "global"
+                  ? await client.worktree.create({ directory: sourcePath }).then((result) => result.data?.directory)
+                  : sourcePath
+              if (!folder) throw new Error(language.t("common.requestFailed"))
+              if (folder !== sourcePath) {
+                Worktree.pending(target.sdk.scope, folder)
+                // Should the session not be made, the draft starts in this one the next time.
+                tabs.updateDraft(draft.draftID, { worktree: folder }, draft)
+              }
+              return target.sdk
+                .createClient({ directory: folder, throwOnError: true })
                 .session.create()
-                .then((result) => result.data ?? undefined),
+                .then((result) => result.data ?? undefined)
+            },
           }))
         if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
