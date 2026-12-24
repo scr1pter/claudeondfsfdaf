@@ -1,4 +1,5 @@
 import { onCleanup } from "solid-js"
+import { giveFocusBack } from "./give-focus-back"
 
 const KEEPER = '[data-vxs-keep], [data-vxs-settings="section"]'
 const HOME = '[data-vxs-home], :is(h2, h3)[tabindex="-1"]'
@@ -20,7 +21,9 @@ export function keepFocus(root: HTMLElement) {
     last.keepers = around(event.target)
   })
   const observer = new MutationObserver(() => {
-    if (!last.element || last.element.isConnected) return
+    if (!last.element) return
+    // A button that saves is off until the answer is there: the focus it drops comes back to it then.
+    if (last.element.isConnected) return last.element.matches(":disabled") ? giveFocusBack(last.element) : undefined
     last.element = undefined
     if (document.activeElement && document.activeElement !== document.body) return
     const home = last.keepers
@@ -28,6 +31,6 @@ export function keepFocus(root: HTMLElement) {
       .flatMap((keeper) => keeper.querySelector<HTMLElement>(HOME) ?? [])[0]
     ;(home ?? root.closest<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true })
   })
-  observer.observe(root, { childList: true, subtree: true })
+  observer.observe(root, { childList: true, subtree: true, attributeFilter: ["disabled"] })
   onCleanup(() => observer.disconnect())
 }

@@ -52,7 +52,7 @@ async function start(page: Page, input: Input = {}) {
 }
 
 async function show(page: Page) {
-  await page.locator("[data-vxs-sidebar]").waitFor()
+  await page.locator("[data-vxs-sidebar]").waitFor({ state: "attached" })
   await page.keyboard.press("F9")
   await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible()
 }

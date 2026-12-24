@@ -269,7 +269,7 @@ html[data-shell="signature"] [data-vxs-production] [data-part="until"] {
   color: var(--vxs-text-2);
 }
 
-/* The two answers never part, and Cancel always stands where the button that asked did. */
+/* Cancel always stands where the button that asked did. */
 html[data-shell="signature"] [data-vxs-production] :is([data-part="merge"], [data-part="answers"]) {
   flex: none;
   display: inline-flex;
@@ -278,6 +278,12 @@ html[data-shell="signature"] [data-vxs-production] :is([data-part="merge"], [dat
 
 html[data-shell="signature"] [data-vxs-production] [data-part="merge"][data-end] > [data-part="answers"] {
   flex-direction: row-reverse;
+}
+
+/* In a narrow card only the merge button goes to the next line: together they would take Cancel along. */
+html[data-shell="signature"] [data-vxs-production] [data-part="merge"]:not([data-end]),
+html[data-shell="signature"] [data-vxs-production] [data-part="merge"]:not([data-end]) > [data-part="answers"] {
+  display: contents;
 }
 
 /* Releases. */

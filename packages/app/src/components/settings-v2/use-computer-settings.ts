@@ -22,7 +22,11 @@ export const PERMISSION_STATUS = {
  * What the Hands Settings page holds and does, for both looks of the page. It reads permissions on open, on window
  * focus and on Check again, never on a timer (D6b.7).
  */
-export function useComputerSettings(computer: Computer.ComputerPlatform) {
+export function useComputerSettings(
+  computer: Computer.ComputerPlatform,
+  /** `browse`: the search for an app to block lists every app before anything is typed. */
+  options: { browse?: boolean } = {},
+) {
   const language = useLanguage()
   const dialog = useDialog()
   const controller = createComputerSettings(computer)
@@ -93,12 +97,11 @@ export function useComputerSettings(computer: Computer.ComputerPlatform) {
     setStore({ recording: false, chord: undefined })
     if (result.accelerator !== settings()?.prefs.stopChord) void controller.setPrefs({ stopChord: result.accelerator })
   }
-  /** `all`: with nothing typed the first apps are listed, as the board does; today's page lists none. */
-  const search = (query: string, all = false) => {
+  const search = (query: string) => {
     setStore("query", query)
     clearTimeout(ui.timer)
     controller.cancelSearch()
-    if (!query.trim() && !all) return setStore("results", undefined)
+    if (!query.trim() && !options.browse) return setStore("results", undefined)
     ui.timer = setTimeout(() => {
       void controller.searchApps(query.trim() || undefined).then((results) => {
         if (results && ui.mounted) setStore("results", results)
