@@ -24,7 +24,7 @@ export function createPromptSubmissionState(input: {
     clear(options?: { keep?: boolean }): { left?: Prompt; used: boolean } {
       const now = initial.current()
       const behind = same(now, input.prompt) ? undefined : without(now, input.prompt)
-      const words = same(now, input.prompt) ? undefined : (behind ?? now)
+      const words = same(now, input.prompt) ? undefined : (behind ?? around(now, input.prompt) ?? now)
       const left = words && !blank(words) ? words : undefined
       const there = target.current()
       const used = initial !== target && !blank(there) && !same(there, input.prompt)
@@ -93,16 +93,28 @@ export const promptWords = (prompt: Prompt) => prompt.map((part) => ("content" i
 
 /** What stands behind the sent message. Undefined when the box does not start with it any more. */
 function without(newer: Prompt, sent: Prompt): Prompt | undefined {
-  const length = promptWords(sent).length
   if (!promptWords(newer).startsWith(promptWords(sent))) return undefined
+  return cut(newer, sent, promptWords(sent).length)
+}
+
+/** What stands around it, where a message refused meanwhile came back on the lines in front of it. */
+function around(newer: Prompt, sent: Prompt): Prompt | undefined {
+  const words = promptWords(sent)
+  const at = words ? promptWords(newer).lastIndexOf(`\n${words}`) : -1
+  if (at < 0) return undefined
+  return cut(newer, sent, at + 1 + words.length, at)
+}
+
+/** The words before `to` and from `from` on, and the images that were not sent. */
+function cut(newer: Prompt, sent: Prompt, from: number, to = 0): Prompt {
   const images = new Set(sent.flatMap((part) => (part.type === "image" ? [part.id] : [])))
   let at = 0
   const rest = newer.flatMap((part): Prompt => {
     if (part.type === "image") return images.has(part.id) ? [] : [part]
     const start = at
     at += part.content.length
-    if (at <= length) return []
-    const content = part.content.slice(Math.max(0, length - start))
+    const content = part.content.slice(0, Math.max(0, to - start)) + part.content.slice(Math.max(0, from - start))
+    if (!content) return []
     // A pill is whole or not there; only text can have been written on.
     if (part.type !== "text" && content !== part.content) return [{ type: "text", content, start: 0, end: 0 }]
     return [{ ...part, content }]

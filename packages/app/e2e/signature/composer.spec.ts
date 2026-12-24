@@ -212,6 +212,42 @@ for (const on of [true, false])
     await expect(editor).toHaveText("")
   })
 
+test("flag on: a terminal command refused while its session is left does not wait there as a message", async ({
+  page,
+}) => {
+  const setup = scenario({})
+  await open(page, {}, setup)
+  const editor = page.locator('[data-component="prompt-input"]').first()
+  const refused = Promise.withResolvers<void>()
+  const asked = Promise.withResolvers<void>()
+  await page.route(/\/session\/[^/]+\/shell(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    asked.resolve()
+    await refused.promise
+    await route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, body: "" })
+  })
+  // Within the window, as the browser's Back does.
+  const go = (path: string) =>
+    page.evaluate((to) => {
+      history.pushState({}, "", to)
+      dispatchEvent(new PopStateEvent("popstate"))
+    }, path)
+  await editor.click()
+  await page.keyboard.type("!npm publish")
+  await expect(editor).toHaveText("npm publish")
+  await page.keyboard.press("Enter")
+  await asked.promise
+  await expect(editor).toHaveText("")
+  await go(setup.paths.home!)
+  await expect(page).not.toHaveURL(new RegExp(setup.sessionID))
+  const answered = page.waitForResponse(/\/session\/[^/]+\/shell(?:\?|$)/)
+  refused.resolve()
+  await (await answered).finished()
+  await go(setup.paths.session)
+  await expect(page.locator('[data-chip="project"]').first()).toBeVisible()
+  await expect(editor).toHaveText("")
+})
+
 test("flag on: attach sits first in the box and opens the file picker", async ({ page }) => {
   await open(page)
   const box = page.locator('[data-vxs-composer="box"]')

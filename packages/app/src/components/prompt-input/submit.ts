@@ -830,8 +830,9 @@ const [sessionSends, setSessionSends] = createSignal<ReadonlySet<string>>(new Se
 const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: string, prepared = false) =>
   ScopedKey.from(scope, `${prepared ? "plan" : "session"}:${sessionID}`)
 
-// How many composers show each box: a draft can be left and opened again while its first message is on its way.
-const shown = new WeakMap<object, number>()
+// The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
+const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
+const terminalBox = (box: object) => !!shown.get(box)?.some((mode) => mode() === "shell")
 // Boxes still shown after their first message went out, with what gives their session the words written there since.
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()
@@ -938,9 +939,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // This composer can stay while the page goes from one box to another.
   createEffect(() => {
     const box = prompt.capture()
-    shown.set(box, (shown.get(box) ?? 0) + 1)
+    const mode = () => input.mode()
+    shown.set(box, [...(shown.get(box) ?? []), mode])
     onCleanup(() => {
-      shown.set(box, shown.get(box)! - 1)
+      const others = shown.get(box)!.filter((item) => item !== mode)
+      shown.set(box, others)
+      if (others.length) return
       if (!started.get(box)?.(input.mode() === "shell")) return
       // The keyboard goes along: with no box focused, a Space typed next would scroll the page and be missing.
       queueMicrotask(() => {
@@ -1633,7 +1637,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const command =
           there.dirty() && (isCustomCommand(promptWords(there.current())) || isCustomCommand(promptWords(words)))
         // As in restoreInput: the session's box would send a terminal command as a message, and a command shares no box.
-        if (target.dirty() && (terminal || shell || command)) {
+        if (target.dirty() && (terminal || shell || command || terminalBox(there))) {
           input.addToHistory(words, terminal || shell ? "shell" : "normal")
           target.reset()
         }
@@ -1642,7 +1646,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         drafts.delete(target)
         return true
       }
-      if (!shown.get(target)) return void pass(false)
+      if (!shown.get(target)?.length) return void pass(false)
       started.set(target, pass)
     }
 
@@ -1670,15 +1674,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const restoreInput = () => {
       const restored = submission.restore()
-      const open = submission.current(prompt.capture())
+      // A composer that has left the page still names the box it showed.
+      const open = !left.gone && submission.current(prompt.capture())
+      // Another composer can show the box by now.
+      const terminal = (open && input.mode() === "shell") || terminalBox(submission.target())
       // A command never shares the box, nor goes into one that would send it as a message. The history has it.
       const command =
         mode === "shell" ||
         isCustomCommand(text) ||
         isCustomCommand(promptWords(submission.target().current())) ||
-        (open && input.mode() === "shell")
+        terminal
       if (restored.joined && command) return false
       if (mode === "shell" && !open) return false
+      if (mode !== "shell" && terminal && !open) return false
       restored.target.set(restored.prompt, input.promptLength(restored.prompt))
       restorePastes(restored.target, text)
       if (prepared) return true

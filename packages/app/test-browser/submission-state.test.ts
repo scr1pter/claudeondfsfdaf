@@ -51,6 +51,18 @@ describe("the message box around a send", () => {
     expect(text(state.restore().prompt)).toBe("deploy it\ndo not deploy it")
   })
 
+  test("leaves a message that was refused meanwhile, and what was written behind both, without the sent one", () => {
+    for (const [now, stays] of [
+      ["first message\nsecond message", "first message"],
+      ["first message\nsecond message and more", "first message and more"],
+    ] as const) {
+      const { box, state } = sent(typed("second message"))
+      box.set(typed(now))
+      state.clear()
+      expect(text(box.current())).toBe(stays)
+    }
+  })
+
   test("keeps an image added since Enter, not the one that was sent", () => {
     const { box, state } = sent([...typed("look"), image("one")])
     box.set([...typed("look"), image("one"), image("two")])
