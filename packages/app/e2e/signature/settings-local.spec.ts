@@ -439,6 +439,40 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   expect(asked("config")[0]).toMatchObject({ model: "gpu-box/coder-medium" })
 })
 
+test("the setup can be walked by keyboard: no step, and no search for servers, loses the focus", async ({ page }) => {
+  await open(page, { off: true, policy: { endpoints: [], pins: {} } })
+  await button(page, "Set up Vector Local…").click()
+  const setup = page.getByRole("dialog", { name: "Set up Vector Local" })
+  const next = setup.getByRole("button", { name: "Next" })
+  const step = (index: number) =>
+    expect(setup.locator('[data-part="steps"] > li').nth(index)).toHaveAttribute("aria-current", "step")
+  const inside = () =>
+    expect.poll(() => setup.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+  await expect(setup.getByText("Your network · 3 models")).toBeVisible()
+  const again = setup.getByRole("button", { name: "Find again" })
+  await again.focus()
+  await page.keyboard.press("Enter")
+  await expect(again).toBeFocused()
+  await next.focus()
+  for (const index of [1, 2, 3, 4]) {
+    await page.keyboard.press("Enter")
+    await step(index)
+    await expect(next).toBeFocused()
+  }
+  // The last step has other buttons: neither of them is under the key that was just pressed.
+  await page.keyboard.press("Enter")
+  await step(5)
+  await inside()
+  await expect(setup.getByRole("button", { name: "Turn on Vector Local" })).not.toBeFocused()
+  await setup.getByRole("button", { name: "Back" }).focus()
+  for (const index of [4, 3, 2, 1, 0]) {
+    await page.keyboard.press("Enter")
+    await step(index)
+  }
+  // Back is off on the first step.
+  await inside()
+})
+
 test("the setup finished without turning it on saves the roles alone", async ({ page }) => {
   const asked = await open(page, { off: true })
   await button(page, "Set up Vector Local…").click()
