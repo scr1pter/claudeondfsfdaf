@@ -16,6 +16,7 @@ import {
   batch,
   createEffect,
   createMemo,
+  createRoot,
   createSignal,
   getOwner,
   onCleanup,
@@ -29,6 +30,7 @@ import { ServerSDK } from "./server-sdk"
 import {
   bootstrapDirectory,
   bootstrapGlobal,
+  coveredByBootstrap,
   clearProviderRev,
   fetchLatest,
   loadAgentsQuery,
@@ -95,6 +97,7 @@ export const loadMcpResourcesQuery = (scope: ServerScope, directory: string, sdk
 export const loadLspQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "lsp"] as const,
+    networkMode: "always",
     queryFn: () => sdk.lsp.status().then((r) => r.data ?? []),
   })
 
@@ -181,7 +184,6 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const capabilitiesQuery = useQuery(() => engineCapabilitiesQuery(serverSDK.scope, serverSDK.client))
 
   let bootedAt = 0
-  let bootingRoot = false
   // Each server.connected after the first is a new stream: whatever happened while the old one was down never
   // arrived, so views that show live session content count these to know when to reload it.
   let connected = false
@@ -408,6 +410,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         directory,
         scope: serverSDK.scope,
         mcp: children.mcp(key),
+        providers: () => children.providersShown(key),
+        references: () => children.referencesShown(key),
         global: {
           config: globalStore.config,
           path: globalStore.path,
@@ -437,7 +441,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const directory = e.name
     const key = directoryKey(directory)
     const event = e.details
-    const recent = bootingRoot || Date.now() - bootedAt < 1500
+    const recent = Date.now() - bootedAt < 1500
     const updated = event.type === "session.updated" ? event.properties.info.id : undefined
     // Read before the session store writes the event into the objects the list holds too.
     const wasActive =
@@ -454,7 +458,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         event,
         project: globalStore.project,
         refresh: () => {
-          if (recent) return
+          const booting = event.type === "server.connected" && bootstrap.isFetching
+          if (coveredByBootstrap({ connected, booting, bootedAt, now: Date.now() })) return
           bootstrap.refetch()
         },
         setGlobalProject: setProjects,
@@ -590,6 +595,18 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       queryClient.invalidateQueries({
         predicate: (query) => query.queryKey[0] === serverSDK.scope && query.queryKey[2] === "providers",
       }),
+    /** Resolves once the project's store holds its own model list, or that list could not be read. */
+    providersSettled: (directory: string) =>
+      new Promise<void>((resolve) =>
+        createRoot((dispose) => {
+          const [store] = children.child(directory, { bootstrap: false })
+          createEffect(() => {
+            if (!store.provider_ready) return
+            resolve()
+            queueMicrotask(dispose)
+          })
+        }),
+      ),
     // bootstrap,
     updateConfig: updateConfigMutation.mutateAsync,
     project: projectApi,

@@ -61,6 +61,7 @@ let availableModels: Array<{ id: string; provider: { id: string } }> = []
 let providerReady = true
 let engineAgents = [{ name: "build" }, { name: "research" }]
 let providerLoaded = true
+let providersSettled: (() => Promise<void>) | undefined
 let planEnabled = false
 // The desktop app's Vector account bridge; the web build has none.
 let vectorAccount: object | undefined = {}
@@ -340,6 +341,7 @@ beforeAll(async () => {
 
   mock.module("@/context/server-sync", () => ({
     useServerSync: () => () => ({
+      providersSettled: () => providersSettled?.(),
       session: {
         remember: () => undefined,
         set: (key: string, sessionID: string, value: { type: string }) => {
@@ -415,6 +417,7 @@ beforeEach(() => {
   providerReady = true
   engineAgents = [{ name: "build" }, { name: "research" }]
   providerLoaded = true
+  providersSettled = undefined
   planEnabled = false
   vectorAccount = {}
   toasts.length = 0
@@ -1626,10 +1629,10 @@ describe("workspace validation", () => {
 })
 
 describe("missing model", () => {
-  const submitWith = (connectProvider: () => void) =>
+  const submitWith = (connectProvider: () => void, id?: string) =>
     createPromptSubmit({
       prompt,
-      info: () => undefined,
+      info: () => (id ? { id } : undefined),
       imageAttachments: () => [],
       commentCount: () => 0,
       autoAccept: () => false,
@@ -1700,6 +1703,34 @@ describe("missing model", () => {
     ])
     expect(promptResetCount).toBe(0)
     expect(createdSessions).toHaveLength(0)
+  })
+
+  test("waits for the project's own models before it sends, once however often Enter is pressed", async () => {
+    // What the app's list would have offered; the project's own settings close it.
+    currentModel = undefined
+    availableModels = []
+    providerReady = false
+    providerLoaded = false
+    const loaded = Promise.withResolvers<void>()
+    providersSettled = () => loaded.promise
+    params = { id: "session-waits" }
+    const submit = submitWith(() => undefined, "session-waits")
+    const event = { preventDefault: () => undefined } as unknown as Event
+    const first = submit.handleSubmit(event)
+    const second = submit.handleSubmit(event)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(toasts).toEqual([])
+    expect(promptResetCount).toBe(0)
+
+    providerReady = true
+    providerLoaded = true
+    currentModel = { id: "own", provider: { id: "allowed" } }
+    availableModels = [currentModel]
+    loaded.resolve()
+    await Promise.all([first, second])
+    expect(toasts).toEqual([])
+    expect(promptResetCount).toBe(1)
+    params = {}
   })
 
   test("keeps the select-model toast when the provider catalog failed to load", async () => {

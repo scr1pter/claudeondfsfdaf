@@ -216,6 +216,8 @@ function warmSessions(input: {
 export const loadProvidersQuery = (scope: ServerScope, directory: string | null, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "providers"],
+    // The engine is usually on this computer, so being off the network is no reason to wait.
+    networkMode: "always",
     queryFn: () => retry(() => sdk.provider.list().then((x) => normalizeProviderList(x.data!))),
   })
 
@@ -234,14 +236,28 @@ export const loadPathQuery = (scope: ServerScope, directory: string | null, sdk:
 export const loadReferencesQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions<ReferenceInfo[]>({
     queryKey: [scope, directory, "references"] as const,
+    networkMode: "always",
     queryFn: () => retry(() => sdk.v2.reference.list().then((x) => x.data?.data ?? [])).catch(() => []),
     placeholderData: [],
   })
+
+/**
+ * Whether the app's own first load, still running or just done, already answers the first event stream. A busy engine
+ * opens that stream only while the load still runs. Projects are read again all the same: a session may have finished
+ * or asked something between their read and the stream.
+ */
+export function coveredByBootstrap(input: { connected: boolean; booting: boolean; bootedAt: number; now: number }) {
+  return (!input.connected && input.booting) || input.now - input.bootedAt < 1500
+}
 
 export async function bootstrapDirectory(input: {
   directory: string
   scope: ServerScope
   mcp: boolean
+  /** Whether anything shows this project's models. The list is the whole catalog: megabytes, and most of a second. */
+  providers?: () => boolean
+  /** Whether anything shows this project's references. */
+  references?: () => boolean
   sdk: VectorClient
   store: Store<State>
   setStore: SetStoreFunction<State>
@@ -334,7 +350,10 @@ export async function bootstrapDirectory(input: {
           }),
         ),
       input.mcp && (() => retry(() => input.sdk.command.list().then((x) => input.setStore("command", x.data ?? [])))),
-      () => fetchLatest(input.queryClient, loadReferencesQuery(input.scope, input.directory, input.sdk), restart),
+      async () => {
+        if (input.references?.() === false) return
+        await fetchLatest(input.queryClient, loadReferencesQuery(input.scope, input.directory, input.sdk), restart)
+      },
       () =>
         retry(() =>
           input.sdk.permission.list().then((x) => {
@@ -400,18 +419,22 @@ export async function bootstrapDirectory(input: {
         (() => fetchLatest(input.queryClient, loadMcpQuery(input.scope, input.directory, input.sdk), restart)),
       input.mcp &&
         (() => fetchLatest(input.queryClient, loadMcpResourcesQuery(input.scope, input.directory, input.sdk), restart)),
-      () =>
-        fetchLatest(input.queryClient, loadProvidersQuery(input.scope, input.directory, input.sdk), restart).catch(
-          (err) => {
-            if (err instanceof CancelledError) throw err
-            const project = getFilename(input.directory)
-            showToast({
-              variant: "error",
-              title: input.translate("toast.project.reloadFailed.title", { project }),
-              description: formatServerError(err, input.translate),
-            })
-          },
-        ),
+      async () => {
+        if (input.providers?.() === false) return
+        await fetchLatest(
+          input.queryClient,
+          loadProvidersQuery(input.scope, input.directory, input.sdk),
+          restart,
+        ).catch((err) => {
+          if (err instanceof CancelledError) throw err
+          const project = getFilename(input.directory)
+          showToast({
+            variant: "error",
+            title: input.translate("toast.project.reloadFailed.title", { project }),
+            description: formatServerError(err, input.translate),
+          })
+        })
+      },
     ].filter(Boolean) as (() => Promise<any>)[]
 
     await waitForPaint()

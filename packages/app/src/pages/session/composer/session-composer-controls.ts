@@ -23,7 +23,7 @@ import { pathKey } from "@/utils/path-key"
 export function createPromptInputController(input: {
   sessionKey: Accessor<string>
   sessionID: Accessor<string | undefined>
-  queryOptions: Pick<QueryOptionsApi, "agents" | "providers">
+  queryOptions: Pick<QueryOptionsApi, "agents">
   /** Show the composer while its agents are still read, instead of holding the page before it on screen (Signature). */
   now?: Accessor<boolean>
   /** The engine's agents when the directory's store has none, because its own read of them failed (Signature). */
@@ -38,8 +38,6 @@ export function createPromptInputController(input: {
   const view = layout.view(input.sessionKey)
   const client = useQueryClient()
   const agentsQuery = createQuery(() => input.queryOptions.agents(pathKey(sdk().directory)))
-  const globalProvidersQuery = createQuery(() => input.queryOptions.providers(null))
-  const providersQuery = createQuery(() => input.queryOptions.providers(pathKey(sdk().directory)))
   // The agents query is the engine's current list, and the directory store's copy only stands in until it loads.
   // Merging the two kept an agent the engine had since removed, such as a specialist turned off in Settings, in the
   // @ list.
@@ -74,7 +72,7 @@ export function createPromptInputController(input: {
     model: {
       selection: local.model,
       paid: providers.paid().length > 0,
-      loading: agentsQuery.isLoading || providersQuery.isLoading || globalProvidersQuery.isLoading,
+      loading: agentsQuery.isLoading || !sync().data.provider_ready,
     },
     session: {
       id: input.sessionID(),
