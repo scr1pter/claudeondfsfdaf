@@ -43,6 +43,7 @@ function replacements(
   projectDirectory = directory,
   vcs?: Project.Vcs,
   team?: Teams.TeamsStatus,
+  home = path.join(directory, "home"),
 ): LayerNode.Replacements {
   const locationLayer = Layer.succeed(
     Location.Service,
@@ -59,7 +60,7 @@ function replacements(
       Global.node,
       Global.layerWith({
         config: globalDirectory,
-        home: path.join(directory, "home"),
+        home,
         state: path.join(path.dirname(globalDirectory), "state"),
       }),
     ],
@@ -101,6 +102,73 @@ function withGlobalFolders<A, E, R>(own: string, named: string, self: Effect.Eff
       }),
   )
 }
+
+/**
+ * What the built-in agent of a session may do, as `action resource: effect`, with the settings read from the user's own
+ * folder, a VECTOR_AGENT_CONFIG_DIR and the project. `at` is the folder the session opened, else the project itself.
+ */
+function agentEffects(input: {
+  own: string
+  named: string
+  project: string
+  at?: string
+  home?: string
+  mode?: "manual" | "full"
+  asked: readonly (readonly [action: string, resource: string])[]
+}) {
+  const sessionID = SessionV2.ID.make("ses_agent")
+  return withGlobalFolders(
+    input.own,
+    input.named,
+    Effect.gen(function* () {
+      const { db } = yield* Database.Service
+      const agents = yield* AgentV2.Service
+      const permission = yield* PermissionV2.Service
+      const context = host({ agent: agentHost(agents) })
+      yield* AgentPlugin.Plugin.effect(context)
+      yield* ConfigAgentPlugin.Plugin.effect(context)
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: Project.ID.global, worktree: AbsolutePath.make(input.project), sandboxes: [] })
+        .onConflictDoNothing()
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values({
+          id: sessionID,
+          project_id: Project.ID.global,
+          slug: "agent",
+          directory: input.project,
+          title: "agent",
+          version: "test",
+          agent: "build",
+          metadata: { [PermissionMode.KEY]: { mode: input.mode ?? "full", by: "window" } },
+        })
+        .run()
+        .pipe(Effect.orDie)
+      return yield* Effect.forEach(input.asked, ([action, resource]) =>
+        permission
+          .ask({ sessionID, action, resources: [resource] })
+          .pipe(Effect.map((result) => `${action} ${resource}: ${result.effect}`)),
+      )
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        AppNodeBuilder.build(
+          LayerNode.group([Config.node, FSUtil.node, Location.node, Database.node, AgentV2.node, PermissionV2.node]),
+          replacements(input.at ?? input.project, input.named, input.project, undefined, undefined, input.home),
+        ),
+      ),
+    ),
+  )
+}
+
+const saveSettings = (directory: string, settings: object) =>
+  Effect.promise(async () => {
+    await fs.mkdir(directory, { recursive: true })
+    await fs.writeFile(path.join(directory, "vector.json"), JSON.stringify(settings))
+  })
 
 const provider = {
   api: { type: "native", settings: {} },
@@ -1243,70 +1311,22 @@ describe("Config", () => {
         const own = path.join(tmp.path, "xdg-config", "vector")
         const named = path.join(tmp.path, "config", "vector")
         const project = path.join(tmp.path, "project")
-        const sessionID = SessionV2.ID.make("ses_agent")
-        const asked: readonly (readonly [action: string, resource: string])[] = [
-          ["bash", "git status"],
-          ["bash", "bun test"],
-          ["bash", "rm -rf build"],
-          ["edit", "README.md"],
-          ["webfetch", "https://example.com"],
-          ["read", "README.md"],
-          ["read", ".env"],
-        ]
-        // What the built-in agent of a session may do, by its mode, with the settings read from the three folders.
         const effects = (mode: "manual" | "full") =>
-          withGlobalFolders(
+          agentEffects({
             own,
             named,
-            Effect.gen(function* () {
-              const { db } = yield* Database.Service
-              const agents = yield* AgentV2.Service
-              const permission = yield* PermissionV2.Service
-              const context = host({ agent: agentHost(agents) })
-              yield* AgentPlugin.Plugin.effect(context)
-              yield* ConfigAgentPlugin.Plugin.effect(context)
-              yield* db
-                .insert(ProjectTable)
-                .values({ id: Project.ID.global, worktree: AbsolutePath.make(project), sandboxes: [] })
-                .onConflictDoNothing()
-                .run()
-                .pipe(Effect.orDie)
-              yield* db
-                .insert(SessionTable)
-                .values({
-                  id: sessionID,
-                  project_id: Project.ID.global,
-                  slug: "agent",
-                  directory: project,
-                  title: "agent",
-                  version: "test",
-                  agent: "build",
-                  metadata: { [PermissionMode.KEY]: { mode, by: "window" } },
-                })
-                .run()
-                .pipe(Effect.orDie)
-              return yield* Effect.forEach(asked, ([action, resource]) =>
-                permission
-                  .ask({ sessionID, action, resources: [resource] })
-                  .pipe(Effect.map((result) => `${action} ${resource}: ${result.effect}`)),
-              )
-            }).pipe(
-              Effect.scoped,
-              Effect.provide(
-                AppNodeBuilder.build(
-                  LayerNode.group([
-                    Config.node,
-                    FSUtil.node,
-                    Location.node,
-                    Database.node,
-                    AgentV2.node,
-                    PermissionV2.node,
-                  ]),
-                  replacements(project, named),
-                ),
-              ),
-            ),
-          )
+            project,
+            mode,
+            asked: [
+              ["bash", "git status"],
+              ["bash", "bun test"],
+              ["bash", "rm -rf build"],
+              ["edit", "README.md"],
+              ["webfetch", "https://example.com"],
+              ["read", "README.md"],
+              ["read", ".env"],
+            ],
+          })
         return Effect.gen(function* () {
           yield* Effect.promise(async () => {
             for (const [directory, permission] of [
@@ -1349,6 +1369,114 @@ describe("Config", () => {
             "webfetch https://example.com: deny",
             "read README.md: allow",
             "read .env: allow",
+          ])
+        })
+      }),
+    ),
+  )
+
+  it.live("never lets one of the user's two folders loosen a deny in the other", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) => {
+        const project = path.join(tmp.path, "project")
+        const removal = { bash: { "rm *": "deny" } }
+        const rows: readonly {
+          readonly saved: string
+          readonly denies: object
+          readonly allows: object
+          readonly effects: readonly [remove: string, status: string]
+        }[] = [
+          {
+            saved: "a command in one, every command in the other",
+            denies: { permission: removal },
+            allows: { permission: { bash: "allow" } },
+            effects: ["deny", "allow"],
+          },
+          {
+            saved: "the whole tool in one, a command in the other",
+            denies: { permission: { bash: "deny" } },
+            allows: { permission: { bash: { "rm *": "allow", "git *": "allow" } } },
+            effects: ["deny", "deny"],
+          },
+          {
+            saved: "for one agent in one, for all in the other",
+            denies: { agent: { build: { permission: removal } } },
+            allows: { permission: { bash: "allow" } },
+            effects: ["deny", "allow"],
+          },
+          {
+            saved: "for all in one, for one agent in the other",
+            denies: { permission: removal },
+            allows: { agent: { build: { permission: { bash: "allow" } } } },
+            effects: ["deny", "allow"],
+          },
+        ]
+        return Effect.gen(function* () {
+          yield* Effect.promise(() => fs.mkdir(project))
+          for (const [index, row] of rows.entries())
+            for (const order of ["denied in their own", "denied in the named"] as const) {
+              const own = path.join(tmp.path, `${index}-${order.at(-1)}`, "own")
+              const named = path.join(path.dirname(own), "named")
+              yield* saveSettings(own, order === "denied in their own" ? row.denies : row.allows)
+              yield* saveSettings(named, order === "denied in their own" ? row.allows : row.denies)
+              expect({
+                saved: row.saved,
+                order,
+                effects: yield* agentEffects({
+                  own,
+                  named,
+                  project,
+                  asked: [
+                    ["bash", "rm -rf build"],
+                    ["bash", "git status"],
+                  ],
+                }),
+              }).toEqual({
+                saved: row.saved,
+                order,
+                effects: [`bash rm -rf build: ${row.effects[0]}`, `bash git status: ${row.effects[1]}`],
+              })
+            }
+        })
+      }),
+    ),
+  )
+
+  it.live("keeps an exception the user wrote after a deny in the same folder, and none from the other", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) => {
+        const own = path.join(tmp.path, "own")
+        const named = path.join(tmp.path, "named")
+        const project = path.join(tmp.path, "project")
+        return Effect.gen(function* () {
+          yield* Effect.promise(() => fs.mkdir(project))
+          yield* saveSettings(own, {
+            permission: { bash: { "*": "allow", "rm *": "deny", "rm -rf build": "allow" }, webfetch: "deny" },
+          })
+          yield* saveSettings(named, { permission: { bash: { "rm -rf dist": "allow" } } })
+          expect(
+            yield* agentEffects({
+              own,
+              named,
+              project,
+              asked: [
+                ["bash", "rm -rf build"],
+                ["bash", "rm -rf dist"],
+                ["bash", "rm -rf src"],
+                ["webfetch", "https://example.com"],
+              ],
+            }),
+          ).toEqual([
+            "bash rm -rf build: allow",
+            "bash rm -rf dist: deny",
+            "bash rm -rf src: deny",
+            "webfetch https://example.com: deny",
           ])
         })
       }),

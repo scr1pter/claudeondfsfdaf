@@ -304,6 +304,7 @@ const layer = Layer.effect(
       const toolMaterialization = isLastStep
         ? undefined
         : yield* tools.materialize(
+            ...(yield* agents.held(agent.id)),
             agent.info?.permissions ?? [],
             internalSessionPermissions(session.internal),
             AgentV2.reserved(agent),

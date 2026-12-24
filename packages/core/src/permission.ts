@@ -187,6 +187,7 @@ const layer = Layer.effect(
       const agent = yield* agents.resolve(agentID ?? session.agent, session.internal !== undefined)
       const mode = yield* SessionMode.stored(db, sessionID)
       return [
+        ...(agent ? yield* agents.held(agent.id) : []),
         agent?.permissions ?? missingAgentPermissions,
         internalSessionPermissions(session.internal),
         ...(mode?.mode === "manual" ? [manualPermissions] : []),
