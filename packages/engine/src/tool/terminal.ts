@@ -16,6 +16,7 @@ import { Shell } from "@vectordevai/core/shell"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { Config } from "@/config/config"
 import { ComputerSession } from "@/computer/session"
+import { Manual } from "@/session/manual"
 import { Session } from "@/session/session"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { InstanceState } from "@/effect/instance-state"
@@ -520,12 +521,25 @@ export const TerminalTool = Tool.define<
       // its own input and no shell command at all, so it goes as written, unread, with no shell history to recall.
       const reader = readerOf(info)
       const shell = reader === "shell" ? info.command : Shell.acceptable((yield* config.get()).shell)
+      // Manual asks before every command, and a program may act on a key as it comes: `ZZ` saves in vim and `P` pushes
+      // in lazygit. So what a program reads is asked there without waiting for Enter, also in one the shell runs right
+      // now (not told on Windows). Ctrl-c only stops it, as the signal action does.
+      const acts =
+        strokes.some((stroke) => !("key" in stroke) || stroke.key !== "ctrl-c") &&
+        (yield* Manual.mode(sessions, { id: ctx.sessionID, parentID: ctx.parentID })) === "manual" &&
+        (reader === "program" || PtyProcess.foreground(info.pid) !== info.pid)
       const from = yield* locked(info.id)(
         Effect.gen(function* () {
           const continuation = Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
           let line = pending.get(info.id) ?? EMPTY
           const typed = submit(line, strokes, continuation)
-          const scans = yield* Effect.forEach(typed.lines, (line) =>
+          const unasked =
+            acts && (typed.lines.length === 0 || (typed.line.text !== "" && !typed.lines.includes(typed.line)))
+          const keys = strokes.map((stroke) => ("key" in stroke ? stroke.key : stroke.text)).join(" ")
+          const lines = unasked
+            ? [...typed.lines, { text: typed.line.text.trim() ? typed.line.text : keys, exact: false }]
+            : typed.lines
+          const scans = yield* Effect.forEach(lines, (line) =>
             Effect.gen(function* () {
               if (reader === "program")
                 return yield* permission.ask(ctx, { command: line.text, cwd: info.cwd, shell, unread: true })

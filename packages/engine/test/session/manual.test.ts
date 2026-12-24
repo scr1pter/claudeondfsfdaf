@@ -21,6 +21,8 @@ import { testEffect } from "../lib/effect"
 import { asked, layer, mcpReaders, mcpRuns, model, patchModel, planned, project, say, tools, tree } from "../lib/plan"
 
 const it = testEffect(layer)
+// Raw keys and the program a shell runs need a real terminal's foreground group, which Windows does not tell.
+const ptyTest = process.platform === "win32" ? it.instance.skip : it.instance
 
 const WINDOW = "window-key-".padEnd(43, "a")
 const OTHER = "another-key-".padEnd(43, "b")
@@ -211,6 +213,74 @@ describe("a conversation in Manual", () => {
       }),
     { git: true },
     60_000,
+  )
+
+  // Writes down each key as it comes, as an editor or lazygit acts on one: none of them waits for Enter.
+  const KEYS = `process.stdin.setRawMode(true); process.stdin.on("data", (data) => require("node:fs").appendFileSync("keys.txt", data)); console.log("ready")`
+
+  ptyTest(
+    "asks before a key pressed inside a program, which acts on it without Enter",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const act = Effect.fnUntraced(function* (
+          sessionID: SessionID,
+          input: unknown,
+          answer: () => Effect.Effect<PermissionV1.Reply>,
+        ) {
+          yield* llm.reset
+          yield* llm.tool("terminal", input)
+          yield* llm.text("done")
+          return asks((yield* asked(say(sessionID, "Go on", { size: "standard" }), answer)).questions)
+        })
+        const terminal = Effect.fnUntraced(function* (sessionID: SessionID) {
+          const calls = tools(yield* sessions.messages({ sessionID }))
+          return /pty_\w+/.exec(JSON.stringify(calls))?.[0]
+        })
+        const pressed = Effect.sleep("300 millis").pipe(
+          Effect.andThen(
+            Effect.promise(() => fs.readFile(path.join(directory, "keys.txt"), "utf8").catch(() => undefined)),
+          ),
+        )
+
+        const chat = yield* conversation("manual")
+        const program = { action: "open", command: process.execPath, args: ["-e", KEYS], pattern: "ready" }
+        expect((yield* act(chat.id, program, once)).length).toBe(1)
+        const id = yield* terminal(chat.id)
+        const refused = yield* act(chat.id, { action: "type", id, text: "ddZZ" }, reject)
+        expect(refused).toEqual([["bash", "ddZZ", "#unread ddZZ"]])
+        const space = yield* act(chat.id, { action: "keys", id, keys: ["space"] }, reject)
+        expect(space.map((ask) => ask[0])).toEqual(["bash"])
+        expect(yield* pressed).toBeUndefined()
+        expect(yield* act(chat.id, { action: "type", id, text: "P" }, once)).toEqual([["bash", "P", "#unread P"]])
+        expect(yield* pressed).toBe("P")
+        // Stopping the program is no command.
+        expect(yield* act(chat.id, { action: "keys", id, keys: ["ctrl-c"] }, reject)).toEqual([])
+
+        // The same program, started from the shell the agent opened. At its prompt a line still waits for Enter.
+        const other = yield* conversation("manual")
+        yield* act(other.id, { action: "open" }, once)
+        const shell = yield* terminal(other.id)
+        yield* Effect.promise(() => fs.writeFile(path.join(directory, "keys.cjs"), KEYS))
+        const line = `${process.execPath} keys.cjs`
+        expect(yield* act(other.id, { action: "type", id: shell, text: line }, once)).toEqual([])
+        expect(yield* act(other.id, { action: "keys", id: shell, keys: ["enter"] }, once)).toEqual([["bash", line]])
+        yield* act(other.id, { action: "wait", id: shell, pattern: "ready" }, once)
+        expect(yield* act(other.id, { action: "type", id: shell, text: "Q" }, reject)).toEqual([
+          ["bash", "Q", "#unread Q"],
+        ])
+        expect(yield* pressed).toBe("P\u0003")
+
+        // Without the mode nothing is asked, as before.
+        const free = yield* conversation("full")
+        expect(yield* act(free.id, program, once)).toEqual([])
+        const open = { action: "type", id: yield* terminal(free.id), text: "x" }
+        expect(yield* act(free.id, open, once)).toEqual([])
+        expect(yield* pressed).toBe("P\u0003x")
+      }),
+    { git: true },
+    120_000,
   )
 
   it.instance(
