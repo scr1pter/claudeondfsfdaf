@@ -38,6 +38,9 @@ import { AuthTest } from "../fake/auth"
 import { NpmTest } from "../fake/npm"
 import { disposeAllInstances } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { Location } from "@vectordevai/core/location"
+import { Pty } from "@vectordevai/core/pty"
+import { AbsolutePath } from "@vectordevai/core/schema"
 
 // VS-12a (SF-07). Real Git, real fix placements in the test data folder, no model and no package installation. The
 // layer is isolation.test.ts's plus ReviewFix.
@@ -1039,7 +1042,14 @@ describe.skipIf(!linux)("review fix executor (VS-12a)", () => {
         expect((yield* worktrees.list()).map((item) => item.directory)).toContain(
           yield* Effect.promise(() => fs.realpath(worktree)),
         )
+        // A program left running in the checkout is stopped with it: nothing could list or stop it afterwards.
+        const map = yield* LocationServiceMap.Service
+        const left = yield* Effect.gen(function* () {
+          const pty = yield* Pty.Service
+          return yield* pty.create({ command: "/bin/sh", args: ["-c", "sleep 30"] })
+        }).pipe(Effect.provide(map.get(Location.Ref.make({ directory: AbsolutePath.make(worktree) }))))
         expect(yield* f.fix.cancel(fix.fixID)).toMatchObject({ removed: true })
+        expect(() => process.kill(left.pid, 0)).toThrow()
       }),
     { git: true },
     60_000,

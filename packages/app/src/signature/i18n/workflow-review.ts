@@ -96,6 +96,7 @@ export const workflowReview = {
   "vxs.review.viewPr": "View PR",
   "vxs.review.viewPreview": "View preview",
   "vxs.review.openPr": "Open PR",
+  "vxs.review.skipsCheck": "Your repository's own check before a commit does not run on this pull request.",
   "vxs.review.confirmPr": "Confirm GitHub PR",
   "vxs.review.openingPr": "Opening PR…",
   "vxs.review.discard": "Discard",

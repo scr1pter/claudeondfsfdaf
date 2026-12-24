@@ -511,11 +511,12 @@ export interface Interface {
   readonly list: (place: Brain.Place, filter?: Brain.Filter) => Effect.Effect<readonly BrainSchema.Entry[]>
   /**
    * The skills worth listing for a session, chosen from its first request: active, current, proven enough and not
-   * fading, by relevance to `query`, at most 8. Private ones only where personal memory may go.
+   * fading, by relevance to `query`, at most 8. Private ones only where personal memory may go. Without a `query`,
+   * the ones whose lines take the most room: the most any request could list.
    */
   readonly listing: (
     place: Brain.Place,
-    input: { readonly query: string; readonly personal: boolean },
+    input: { readonly query?: string; readonly personal: boolean },
   ) => Effect.Effect<readonly Listed[]>
   /** Keeps a session's listing in brain.db, once: a session that already has one keeps it. */
   readonly store: (place: Brain.Place, sessionID: string, listed: readonly Listed[]) => Effect.Effect<void>
@@ -1325,10 +1326,10 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
 
   const listing = Effect.fn("BrainSkill.listing")(function* (
     place: Brain.Place,
-    input: { readonly query: string; readonly personal: boolean },
+    input: { readonly query?: string; readonly personal: boolean },
   ) {
     yield* ready
-    const words = BrainLexical.terms(input.query)
+    const words = input.query === undefined ? undefined : BrainLexical.terms(input.query)
     return (yield* rowsOf(place.repository, eq(BrainEntryTable.status, "active")))
       .filter(
         (row) =>
@@ -1339,7 +1340,9 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
       )
       .map((row) => ({
         row,
-        score: BrainLexical.similarity(words, BrainLexical.terms([row.entry.body, ...row.entry.paths].join(" "))),
+        score: words
+          ? BrainLexical.similarity(words, BrainLexical.terms([row.entry.body, ...row.entry.paths].join(" ")))
+          : listed(row).name.length + listed(row).description.length,
       }))
       .filter((item) => item.score > 0)
       .toSorted(

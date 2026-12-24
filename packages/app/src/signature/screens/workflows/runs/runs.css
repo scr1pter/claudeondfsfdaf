@@ -490,7 +490,8 @@ html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) [data-component="vxs-
 }
 
 /* ---- Launcher ---- */
-html[data-shell="signature"] .vxs-launcher {
+/* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] .vxs-launcher.vxs-launcher {
   max-height: 88%;
 }
 html[data-shell="signature"] .vxs-launcher > form {
@@ -1217,7 +1218,7 @@ html[data-shell="signature"] [data-vxs-launcher-amounts] p {
 @media (prefers-reduced-motion: reduce) {
   html[data-shell="signature"] .vxs-runs,
   html[data-shell="signature"] .vxs-runs *,
-  html[data-shell="signature"] .vxs-launcher * {
+  html[data-shell="signature"] .vxs-launcher.vxs-launcher * {
     animation: none;
     transition: none;
   }

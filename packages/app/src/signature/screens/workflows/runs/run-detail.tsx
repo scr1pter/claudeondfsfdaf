@@ -15,7 +15,7 @@ import {
   workerName,
   type Phrase,
 } from "./model"
-import { otherTarget, readTarget, type Target } from "../review/actions"
+import { expectedBranch, otherTarget, readTarget, type Target } from "../review/actions"
 import { intoLabel } from "../review/labels"
 import { onePress } from "../review/parts"
 import { FailedGlyph, Keyed, RunGlyph, useRunAction } from "./parts"
@@ -191,7 +191,7 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   const merge = async (id: string, into: Target | undefined) => {
     const other = await otherTarget(() => runs().branch(id), into)
     if (other) return ctx.t(other)
-    await runs().merge(id)
+    await runs().merge(id, expectedBranch(into))
   }
   const discardLabel = () => {
     if (action.now() === "discard") return ctx.t("vxs.runs.discarding")

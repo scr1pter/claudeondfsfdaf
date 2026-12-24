@@ -76,8 +76,8 @@ export type RunActions = {
   stopping(id: string): boolean
   stop(id: string): Promise<void>
   resume(id: string): Promise<void>
-  merge(id: string): Promise<void>
-  mergeSelection(id: string, selection: MergeSelection): Promise<void>
+  merge(id: string, expected?: Pick<Expected, "branch">): Promise<void>
+  mergeSelection(id: string, selection: MergeSelection, expected?: Pick<Expected, "branch">): Promise<void>
   discard(id: string): Promise<void>
   /** As `workspaces.branch`: where the run's merge goes. */
   branch(id: string): Promise<string | undefined>

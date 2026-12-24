@@ -119,7 +119,11 @@ const LIVE_ROWS = '[data-vxs-part="live"] [data-component="vxs-tree-row"]'
 const LISTED_ROWS = '[data-vxs-part="tree-host"] [data-component="vxs-tree-row"]'
 const SIM = "Check Remote’s Sessions screen on iPhone, Ready to review"
 const P8 = "Fix Codium P8 CI, Needs you: Wants to run pnpm install --frozen-lockfile"
-const RECHECK = ["Recheck keyboard focus across menu reads, Running", "Swarm worker 2, Running", "Review: Hands Windows fixes, Ready to review"]
+const RECHECK = [
+  "Recheck keyboard focus across menu reads, Running",
+  "Swarm worker 2, Running",
+  "Review: Hands Windows fixes, Ready to review",
+]
 const REST = [
   "Warn on review model evidence, Ready to review",
   "Give the packaging dry-run a Windows-sized limit, Failed: Checks failed · 3",
@@ -286,10 +290,7 @@ test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", a
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
   await expect
     .poll(() => names(page, pinned))
-    .toEqual([
-      "Give the packaging dry-run a Windows-sized limit, Failed",
-      "Release 1.99.114 checklist, Done",
-    ])
+    .toEqual(["Give the packaging dry-run a Windows-sized limit, Failed", "Release 1.99.114 checklist, Done"])
   await row.hover()
   await row.locator("[aria-haspopup]").click()
   await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
@@ -417,6 +418,27 @@ test("Option Up and Down go through Live's rows, then the list", async ({ page }
   await expect.poll(open).toBe("ses_recheck")
 })
 
+for (const mode of ["hidden", "rail"] as const)
+  test(`with the sidebar ${mode}, previous and next session go through the same rows, by key and from Search`, async ({
+    page,
+  }) => {
+    await openTree(page, mode)
+    const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+    for (const id of ["ses_sim", "ses_hands_review", "ses_swarm2"]) {
+      await page.keyboard.press("Alt+ArrowUp")
+      await expect.poll(open).toBe(id)
+    }
+    for (const [name, id] of [
+      ["Next session", "ses_hands_review"],
+      ["Previous session", "ses_swarm2"],
+    ] as const) {
+      await page.keyboard.press("Meta+k")
+      await page.getByRole("combobox").fill(name)
+      await page.getByRole("option", { name }).click()
+      await expect.poll(open).toBe(id)
+    }
+  })
+
 test("Option Down goes on through the rows that Show N more has opened", async ({ page }) => {
   await openTree(page)
   await page.getByRole("button", { name: "Show 7 more" }).click()
@@ -441,9 +463,9 @@ test("a session that stops while the pointer is on the rows moves once the point
   feed.status("ses_recheck", "idle")
   // Its status and the count change at once, the rows do not.
   await expect(strip.locator('[data-slot="count"]')).toHaveText("1")
-  await expect(strip.locator('[data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]').first()).toHaveAccessibleName(
-    "Recheck keyboard focus across menu reads, Done",
-  )
+  await expect(
+    strip.locator('[data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]').first(),
+  ).toHaveAccessibleName("Recheck keyboard focus across menu reads, Done")
   await expect(page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_recheck"]')).toHaveCount(0)
   await page.mouse.move(900, 400)
   await expect
@@ -529,12 +551,15 @@ test("the focus moves on when the reply comes before the closing menu has handed
       const request = new Request(...input)
       const reply = await fetch(request)
       if (request.method === "PATCH" && request.url.includes(id))
-        await until(() => !document.querySelector('[data-vxs-sidebar-menu="row"]') && document.activeElement === document.body)
+        await until(
+          () => !document.querySelector('[data-vxs-sidebar-menu="row"]') && document.activeElement === document.body,
+        )
       return reply
     }, fetch)
     const focus = HTMLElement.prototype.focus
     HTMLElement.prototype.focus = function (options) {
-      const row = this.matches('[aria-haspopup="true"], [aria-haspopup="menu"]') && this.closest(`[data-vxs-key="${id}"]`)
+      const row =
+        this.matches('[aria-haspopup="true"], [aria-haspopup="menu"]') && this.closest(`[data-vxs-key="${id}"]`)
       if (!row || document.activeElement !== document.body) return focus.call(this, options)
       void until(() => !row.isConnected).then(() => focus.call(this, options))
     }
@@ -664,19 +689,17 @@ test("the View menu opens from the keyboard and hands the focus back to View", a
 test("the rail has Show sidebar, its four items and a tile per session that wants attention", async ({ page }) => {
   await openTree(page, "rail")
   const rail = page.locator('[data-vxs-sidebar][data-mode="rail"]')
-  await expect.poll(() => names(page, '[data-vxs-part="rail-group"] button')).toEqual([
-    "Show sidebar",
-    "New session",
-    "Search",
-    "Live: 2 items, 1 needs you",
-    "Vectorscope",
-  ])
-  await expect.poll(() => names(page, "[data-vxs-rail-tile]")).toEqual([
-    "Fix Codium P8 CI, Needs you",
-    "Recheck keyboard focus across menu reads, Running",
-    "Swarm worker 2, Running",
-    "Shorten Windows installer progress copy, unread",
-  ])
+  await expect
+    .poll(() => names(page, '[data-vxs-part="rail-group"] button'))
+    .toEqual(["Show sidebar", "New session", "Search", "Live: 2 items, 1 needs you", "Vectorscope"])
+  await expect
+    .poll(() => names(page, "[data-vxs-rail-tile]"))
+    .toEqual([
+      "Fix Codium P8 CI, Needs you",
+      "Recheck keyboard focus across menu reads, Running",
+      "Swarm worker 2, Running",
+      "Shorten Windows installer progress copy, unread",
+    ])
   await expect(rail.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
   await rail.getByRole("button", { name: "Show sidebar" }).click()
   await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()

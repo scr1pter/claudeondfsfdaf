@@ -187,6 +187,7 @@ test("Merge result names the branch first, and stops when another one is checked
   await ask()
   await drawer.getByRole("button", { name: "Confirm merge" }).click()
   await expect.poll(() => calls(page, "run.merge")).toEqual(["run_windows"])
+  expect(await calls(page, "run.merge.expected")).toEqual([{ branch: "feature" }])
   await expect(drawer.getByRole("alert")).toHaveCount(0)
 })
 

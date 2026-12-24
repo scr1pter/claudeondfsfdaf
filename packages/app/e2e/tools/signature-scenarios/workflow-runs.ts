@@ -395,7 +395,10 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
         },
         stop: (id: string) => act("stop", id, { status: "canceled", currentStep: "Stopped by you" }),
         resume: (id: string) => act("resume", id, { status: "running", currentStep: "Running again" }),
-        merge: (id: string) => act("merge", id, { status: "merged", currentStep: "Merged" }),
+        merge: async (id: string, _force?: boolean, expected?: unknown) => {
+          await note("run.merge.expected", expected)
+          return act("merge", id, { status: "merged", currentStep: "Merged" })
+        },
         mergeSelection: (id: string, selection: unknown) =>
           act("mergeSelection", id, { status: "merged", currentStep: "Merged" }, { id, selection }),
         discard: (id: string) => act("discard", id, { status: "discarded", currentStep: "Discarded" }),

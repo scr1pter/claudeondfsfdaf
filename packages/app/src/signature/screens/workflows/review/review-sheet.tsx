@@ -512,6 +512,11 @@ function Review(props: {
         </div>
       </Show>
 
+      <Show when={armed()?.step === "pullRequest" && props.record.skipsCommitCheck}>
+        <div class="vxs-rv-note" role="status">
+          {t("vxs.review.skipsCheck")}
+        </div>
+      </Show>
       <Show when={(armed()?.step === "merge" || otherBranch()) && named()}>
         <div class="vxs-rv-note" role="status">
           {goesTo()}

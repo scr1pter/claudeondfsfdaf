@@ -122,5 +122,10 @@ export default defineSettingsPage({
       section: "vxs.settings.accessibility.display",
       keywords: ["scaling", "contrast", "motion", "focus", "click targets", "pinch", "zoom"],
     },
+    {
+      section: "vxs.settings.accessibility.display",
+      row: "vxs.settings.accessibility.motion",
+      keywords: ["animation"],
+    },
   ],
 })

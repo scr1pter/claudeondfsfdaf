@@ -193,6 +193,7 @@ test("a run's selective review names the branch too, and stops at another one", 
   expect(await calls(page)).toEqual([])
   await merge.click()
   await expect.poll(async () => (await calls(page)).length).toBe(1)
+  expect(await page.evaluate(() => window.reviewDesk.expected["run.mergeSelection"])).toEqual({ branch: "main" })
 })
 
 test("Merge all, Merge approved and Open PR hold the desktop to what was on screen", async ({ page }) => {
@@ -233,6 +234,17 @@ test("when the changes cannot be read again nothing merges, and Try again reads 
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-review]"))).toBe(true)
   await confirm(page, sheet, "Merge all", "Confirm merge")
   await expect.poll(() => calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
+test("Open PR says when the repository's own check before a commit is skipped", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined, skipsCommitCheck: true } })
+  const line = sheet.getByText("Your repository's own check before a commit does not run on this pull request.")
+  await button(sheet, "Merge all").click()
+  await expect(button(sheet, "Confirm merge")).toBeVisible()
+  await expect(line).toHaveCount(0)
+  await button(sheet, "Open PR").click()
+  await expect(button(sheet, "Confirm GitHub PR")).toBeVisible()
+  await expect(line).toBeVisible()
 })
 
 test("an agent that worked in the repository itself is only marked done", async ({ page }) => {

@@ -137,7 +137,7 @@ export async function otherTarget(
  * The branch that was named, for the desktop to hold the merge to. Without one it is left out: the engine keeps saying
  * "not Git" after a `git init` in a terminal, and the desktop, which asks Git, would then refuse every time.
  */
-const expectedBranch = (into?: Target): Expected => (into?.branch ? { branch: into.branch } : {})
+export const expectedBranch = (into?: Target): Pick<Expected, "branch"> => (into?.branch ? { branch: into.branch } : {})
 
 type Worked = (record: ParallelWorkspaceRecord) => boolean
 
@@ -240,7 +240,7 @@ export const mergeRunApproved = (
     const other = await otherTarget(() => bridge.runs.branch(id), into)
     if (other) return warning(other)
     bridge.workspaces.clearError()
-    await bridge.runs.mergeSelection(id, selection)
+    await bridge.runs.mergeSelection(id, selection, expectedBranch(into))
     const error = bridge.workspaces.error()
     bridge.workspaces.clearError()
     const after = await listed(() => bridge.swarmRuns().find((item) => item.id === id))
