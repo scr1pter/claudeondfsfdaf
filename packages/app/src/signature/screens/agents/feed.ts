@@ -90,7 +90,8 @@ export function createAgentsFeed(cloudName: string) {
   const cloud = createCloudAgents(cloudName)
   const conversations = bridge.conversations.list
   // Read when the dashboard opens, and again when the repository it is about changes.
-  createEffect(on(bridge.repository, () => void bridge.conversations.refresh()))
+  // A memo, because each poll of the agents asks for the repository anew.
+  createEffect(on(createMemo(bridge.repository), () => void bridge.conversations.refresh()))
   return {
     agents: createMemo((): DashboardAgent[] => [...bridge.parallelRecords(), ...cloud.agents()]),
     conversations,

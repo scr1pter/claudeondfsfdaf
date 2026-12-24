@@ -304,8 +304,11 @@ export async function openHome(page: Page) {
   await expect(page.locator("[data-vector-home]").or(newHome(page))).toBeVisible()
 }
 
-/** Opens a repository the way a user does: Home, Add repository (or Open a folder…), type its `~/` path, pick it. */
-export async function openProject(page: Page, directory = harness().project) {
+/**
+ * Opens a repository the way a user does: Home, Add repository (or Open a folder…), type its `~/` path, pick it. With
+ * `settle: false` it does not wait for the engine to have read the repository, as a user in a hurry does not either.
+ */
+export async function openProject(page: Page, directory = harness().project, input = { settle: true }) {
   await openHome(page)
   const engine = engineRequests(page)
   // The first-run card of the new design offers the folder too.
@@ -321,7 +324,7 @@ export async function openProject(page: Page, directory = harness().project) {
       .or(newHome(page).getByRole("button", { name: `Repository: ${path.basename(relative)}`, exact: true })),
   ).toBeVisible()
   // The new design has the message box on this same page, and sends once the repository's agents and models are read.
-  if (await newHome(page).isVisible()) await engine.settled()
+  if (input.settle && (await newHome(page).isVisible())) await engine.settled()
 }
 
 /** Chooses a folder of HOME in the open folder dialog: each design has its own. */

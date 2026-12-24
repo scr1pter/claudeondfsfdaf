@@ -379,6 +379,32 @@ test("a workflow within the defaults can be approved once or always, and shows i
     "- Review each file · explore · 12 items · read only · checked by judge, up to 2 rounds · asks: bash",
     "Up to 12 agents · 4 at once · 480 steps · 60 steps per agent · 120 minutes · shares the $25.00 subagent ceiling",
   ])
+  // On Codium alone, whose usage is a share of the month, no tokens and no dollars.
+  const on = (model: string, checker?: string) =>
+    workflowPlanLines(
+      workflowAsk({
+        permission: "workflow",
+        patterns: ["run"],
+        metadata: {
+          ...plan,
+          usd: 5,
+          tokens: 1000,
+          stages: [
+            {
+              ...plan.stages[0],
+              model,
+              verify: { agent: "judge", maxRounds: 2, ...(checker ? { model: checker } : {}) },
+            },
+          ],
+        },
+      })!.plan!,
+      { usd: 25 },
+    ).at(-1)
+  const short = "Up to 12 agents · 4 at once · 480 steps · 60 steps per agent · 120 minutes"
+  const full = `${short} · 1,000 tokens · $5.00 for this run · shares the $25.00 subagent ceiling`
+  expect(on("vector-plan/one")).toBe(short)
+  expect(on("lab/one")).toBe(full)
+  expect(on("vector-plan/one", "lab/one")).toBe(full)
   // A workflow ask with no pattern at all is elevated too.
   expect(canAutoApprovePermission("workflow", ["run"], [])).toBe(false)
   expect(workflowAsk({ permission: "workflow", patterns: [], always: ["run"] })?.canAlways).toBe(false)

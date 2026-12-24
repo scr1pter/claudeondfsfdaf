@@ -117,7 +117,9 @@ import {
   ServerConnection,
   useServer,
   validatedRouteProjectPath,
+  serverName,
 } from "@/context/server"
+import { decode64 } from "@/utils/base64"
 import { useTabs } from "@/context/tabs"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
@@ -146,7 +148,7 @@ import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsT
 import { SignatureFrame } from "@/signature/frame/frame-root"
 import { provideInstalledAgentHost } from "@/signature/screens/agents/session/host"
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
-import { provideShellBridge, type ShellBridge } from "@/signature/frame/shell-bridge"
+import { provideShellBridge, type Expected, type ShellBridge } from "@/signature/frame/shell-bridge"
 import { useShellSidebar } from "@/signature/frame/stores"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
 import { parsePlacePath, placeHref } from "@/signature/registry/places"
@@ -276,6 +278,8 @@ export type ParallelWorkspaceRecord = {
   sourceBranch?: string
   /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
   targetBranch?: string
+  /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
+  skipsCommitCheck?: boolean
   parentSessionId?: string
   isolatedPath: string
   isolation: "git-worktree" | "copy"
@@ -1575,7 +1579,8 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     // Opened from the sidebar or Search after its work was merged, its conversation is there to read.
-    if ((routeAgentScope() || (signature() && parallelWorkspaceIDFromRoute())) && openAgentWorkspace !== record.id) return
+    if ((routeAgentScope() || (signature() && parallelWorkspaceIDFromRoute())) && openAgentWorkspace !== record.id)
+      return
     openAgentWorkspace = ""
     // Over a place the sheet closes and the place stays. An agent's own page closed with its work: the dashboard is next.
     if (onPlace()) {
@@ -2241,7 +2246,7 @@ export default function NewLayout(props: ParentProps) {
 
   const loadSwarmRuns = async (scope = activeWorkspaceScope()) => {
     const api = swarmApi()
-    if (!api) return [] as SwarmRunRecord[]
+    if (!api?.list) return [] as SwarmRunRecord[]
     const alone = dashboardAlone()
     const records = await api.list(listScope(scope)).catch((error: unknown) => {
       reportReload(error instanceof Error ? error.message : String(error))
@@ -2320,7 +2325,7 @@ export default function NewLayout(props: ParentProps) {
   const [workspacesRead, setWorkspacesRead] = createSignal(false)
   const loadParallelWorkspaces = async (scope = activeWorkspaceScope()) => {
     const api = parallelApi()
-    if (!api) {
+    if (!api?.list) {
       setWorkspacesRead(true)
       reportReload(PARALLEL_CONNECTION_MESSAGE)
       return
@@ -2410,6 +2415,10 @@ export default function NewLayout(props: ParentProps) {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
+      return false
+    }
+    if (!api.refresh) {
+      fail(PARALLEL_CONNECTION_MESSAGE)
       return false
     }
     const scope = activeWorkspaceScope()
@@ -2783,12 +2792,19 @@ export default function NewLayout(props: ParentProps) {
   }
   // The desktop starts every agent on this computer, with its own engine and keys, whatever server this window shows.
   const launchElsewhere = () => {
+    // The session's own server, from its address or its draft: `server.current` is the window's default one.
+    const path = onPlace() ? fullscreenReturnPath() : location.pathname
+    const routed = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1])
+    const draftID = activeDraftID()
+    // Over a place the draft may be a session by now, or closed.
+    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+    const key = routed ?? (draft ? draft.server : undefined)
+    const connection = key ? server.list.find((item) => ServerConnection.key(item) === key) : server.current
     const local =
-      platform.platform === "desktop"
-        ? Boolean(server.current && ServerConnection.builtin(server.current))
-        : server.isLocal()
+      connection &&
+      (platform.platform === "desktop" ? ServerConnection.builtin(connection) : ServerConnection.local(connection))
     if (local) return
-    return `Separate agents run only on this computer; this session is on ${server.name || "another server"}.`
+    return `Separate agents run only on this computer; this session is on ${connection ? serverName(connection) : (key ?? "another server")}.`
   }
   let launchingAgents = false
   /** The redesign's Launch: once at a time, never for another server's session, and a late failure is still said. */
@@ -3191,6 +3207,7 @@ export default function NewLayout(props: ParentProps) {
   const openWorkspacePullRequest = async (
     record: ParallelWorkspaceRecord,
     fail: (text: string) => void = setParallelError,
+    expected?: Expected,
   ) => {
     const api = parallelApi()
     if (!api?.pullRequest) {
@@ -3203,7 +3220,7 @@ export default function NewLayout(props: ParentProps) {
     }
     startAgentAction()
     setParallelBusy(true)
-    const updated = await api.pullRequest(record.id, { diff: record.diff }).catch((error: unknown) => {
+    const updated = await api.pullRequest(record.id, { diff: record.diff, ...expected }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       fail(message)
       showToast({ variant: "error", title: "Pull request blocked", description: message })
@@ -3230,6 +3247,7 @@ export default function NewLayout(props: ParentProps) {
     force = false,
     commit?: { message: string },
     fail: (text: string) => void = setParallelError,
+    expected?: Expected,
   ) => {
     const api = parallelApi()
     if (!api) {
@@ -3251,13 +3269,15 @@ export default function NewLayout(props: ParentProps) {
       showToast({ title: "Nothing to merge", description: message })
       return
     }
-    const merged = await api.merge(current.id, force, commit, { diff: record.diff }).catch((error: unknown) => {
-      const message = error instanceof Error && error.message ? error.message : String(error)
-      fail(message)
-      showToast({ variant: "error", title: committing ? "Commit blocked" : "Merge blocked", description: message })
-      void refreshParallelWorkspace(current.id)
-      return undefined
-    })
+    const merged = await api
+      .merge(current.id, force, commit, { diff: record.diff, ...expected })
+      .catch((error: unknown) => {
+        const message = error instanceof Error && error.message ? error.message : String(error)
+        fail(message)
+        showToast({ variant: "error", title: committing ? "Commit blocked" : "Merge blocked", description: message })
+        void refreshParallelWorkspace(current.id)
+        return undefined
+      })
     setParallelBusy(false)
     if (!merged) return
     setParallelRecords((records) => records.map((item) => (item.id === merged.id ? merged : item)))
@@ -3292,6 +3312,7 @@ export default function NewLayout(props: ParentProps) {
   const mergeParallelWorkspaceSelection = async (
     record: ParallelWorkspaceRecord,
     selection: { hunkIds: string[]; files: string[] },
+    expected?: Expected,
   ) => {
     const api = parallelApi()
     if (!api) {
@@ -3301,7 +3322,7 @@ export default function NewLayout(props: ParentProps) {
     const count = selection.hunkIds.length + selection.files.length
     if (!count) return
     const merged = await api
-      .mergeSelection(record.id, selection, false, { diff: record.diff })
+      .mergeSelection(record.id, selection, false, { diff: record.diff, ...expected })
       .catch((error: unknown) => {
         const message = error instanceof Error && error.message ? error.message : String(error)
         setParallelError(message)
@@ -4768,6 +4789,17 @@ export default function NewLayout(props: ParentProps) {
     setParallelError("A worker of this run is busy in its own chat. Stop it there first.")
   }
 
+  const checkedOutBranch = async (directory: string | undefined) => {
+    if (!directory) return undefined
+    return (
+      serverSDK()
+        .createClient({ directory, throwOnError: true })
+        // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
+        .vcs.branches()
+        .then((result) => result.data?.current || undefined)
+    )
+  }
+
   provideShellBridge({
     parallelRecords: bridgeRecords,
     swarmRuns,
@@ -4812,26 +4844,18 @@ export default function NewLayout(props: ParentProps) {
           ),
         )
       },
-      merge: (id, message) =>
-        onWorkspace(id, (record) => mergeParallelWorkspace(record, false, message ? { message } : undefined)),
-      mergeSelection: (id, selection) =>
-        onWorkspace(id, (record) => mergeParallelWorkspaceSelection(record, selection)),
+      merge: (id, message, expected) =>
+        onWorkspace(id, (record) =>
+          mergeParallelWorkspace(record, false, message ? { message } : undefined, undefined, expected),
+        ),
+      mergeSelection: (id, selection, expected) =>
+        onWorkspace(id, (record) => mergeParallelWorkspaceSelection(record, selection, expected)),
       discard: (id) => onWorkspace(id, (record) => discardParallelWorkspace(record)),
       reviewing: surfaces.review.open,
       closeReview: surfaces.review.hide,
       remove: (id) => onWorkspace(id, removeParallelWorkspace),
-      pullRequest: (id) => onWorkspace(id, (record) => openWorkspacePullRequest(record)),
-      branch: async (id) => {
-        const record = parallelRecords().find((item) => item.id === id)
-        if (!record) return undefined
-        return (
-          serverSDK()
-            .createClient({ directory: record.sourcePath, throwOnError: true })
-            // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
-            .vcs.branches()
-            .then((result) => result.data?.current || undefined)
-        )
-      },
+      pullRequest: (id, expected) => onWorkspace(id, (record) => openWorkspacePullRequest(record, undefined, expected)),
+      branch: (id) => checkedOutBranch(parallelRecords().find((record) => record.id === id)?.sourcePath),
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
         return (record && (await parallelApi()?.mainDiff?.(record.sourcePath))) ?? ""
@@ -4857,6 +4881,7 @@ export default function NewLayout(props: ParentProps) {
       merge: mergeSwarm,
       mergeSelection: mergeSwarmSelection,
       discard: (id) => unlessWorkerBusy(id, discardSwarm),
+      branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
     },
     launcher: {
       mode: {
