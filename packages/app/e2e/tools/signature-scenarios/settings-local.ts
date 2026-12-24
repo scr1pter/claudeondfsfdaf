@@ -345,6 +345,15 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
       ...(sent.model ? { model: { model: sent.model, result: "works", requests: 3, checked_at: 1 } } : {}),
     }
   })
+  // What a first message needs, which every model of these two servers has room for.
+  await answer("/local/requirement", (route) => ({
+    model: new URL(route.request().url()).searchParams.get("model") ?? "gpu-box/coder-large",
+    tokens: 18_400,
+    context: 131_072,
+    output: 0,
+    hosted: true,
+    tools: true,
+  }))
   await answer("/local/egress/summary", () => summary)
   await answer("/local/egress/export", () => "time,what\n")
   await answer("/local/egress", (route) => {

@@ -34,11 +34,13 @@ export function rememberFocus(from: Element | null = document.activeElement) {
 
 function ZdrConfirm(props: OverlayProps<{ copy: Copy; answer: (yes: boolean) => void; from?: Element | null }>) {
   const restore = rememberFocus(props.from ?? undefined)
+  // The page around the switch, which a mouse press on it gives the focus to.
+  const page = props.from?.closest('[data-vxs-settings="content"]')
   const answer = props.answer
   const said = { yes: false }
   onCleanup(() => {
     answer(said.yes)
-    setTimeout(restore)
+    setTimeout(() => restore(page))
   })
   return (
     <VxsDialog open onOpenChange={(open) => !open && props.close()} width={440} class="vxs-zdr-confirm">
