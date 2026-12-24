@@ -96,6 +96,7 @@ import { startVault, stopVault } from "./vault-runtime"
 import { getStore } from "./store"
 import { USAGE_STORE } from "./store-keys"
 import { createUsageCheckin, usageCheckinEndpoint } from "./usage-checkin"
+import { Hands } from "@vectordevai/schema/hands"
 import { UsageReport } from "@vectordevai/schema/usage-report"
 
 const APP_NAMES: Record<string, string> = {
@@ -572,7 +573,7 @@ const main = Effect.gen(function* () {
           startComputer(electronComputerDeps({ warn: (message, ...fields) => logger.warn(message, ...fields) })),
         )
         .catch((error: unknown) => {
-          logger.error("Computer use could not start", error instanceof Error ? error.name : "Error")
+          logger.error(`${Hands.NAME} could not start`, error instanceof Error ? error.name : "Error")
           return undefined
         }),
     )

@@ -74,7 +74,7 @@ export const apply = Effect.fn("SessionReminders.apply")(function* (input: {
             : input.explore === false
               ? PROMPT_PLAN.replace("delegate explore agents", "delegate to specialists from the task tool's list")
               : PROMPT_PLAN
-          : agent === "build" && afterPlan
+          : afterPlan && (agent === "build" || Plan.opOf(message.parts) !== undefined)
             ? BUILD_SWITCH
             : undefined
       // Read from the message's own marker, so it says the same on every request.

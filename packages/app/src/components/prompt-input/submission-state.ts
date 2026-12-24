@@ -2,12 +2,20 @@ import { type ContextItem, type Prompt, type usePrompt } from "@/context/prompt"
 
 type PromptTarget = ReturnType<ReturnType<typeof usePrompt>["capture"]>
 
+// How many characters refused messages have put in front of each box so far. A message on its way counts from its start.
+const fronts = new WeakMap<object, number>()
+
+/** Says that a refused message came back in front of what the box held: `now` is what it holds with it. */
+export const cameInFront = (box: object, held: Prompt, now: Prompt) =>
+  void fronts.set(box, (fronts.get(box) ?? 0) + promptWords(now).length - promptWords(held).length)
+
 export function createPromptSubmissionState(input: {
   target: PromptTarget
   prompt: Prompt
   context: (ContextItem & { key: string })[]
 }) {
   const initial = input.target
+  const front = fronts.get(initial) ?? 0
   let target = input.target
   let cleared: Prompt | undefined
   // What the person wrote on behind the message while it was on its way, now without the message.
@@ -23,8 +31,9 @@ export function createPromptSubmissionState(input: {
      */
     clear(options?: { keep?: boolean }): { left?: Prompt; used: boolean } {
       const now = initial.current()
-      const behind = same(now, input.prompt) ? undefined : without(now, input.prompt)
-      const words = same(now, input.prompt) ? undefined : (behind ?? around(now, input.prompt) ?? now)
+      const refused = around(now, input.prompt, (fronts.get(initial) ?? 0) - front)
+      const behind = refused || same(now, input.prompt) ? undefined : without(now, input.prompt)
+      const words = same(now, input.prompt) ? undefined : (refused ?? behind ?? now)
       const left = words && !blank(words) ? words : undefined
       const there = target.current()
       const used = initial !== target && !blank(there) && !same(there, input.prompt)
@@ -97,12 +106,11 @@ function without(newer: Prompt, sent: Prompt): Prompt | undefined {
   return cut(newer, sent, promptWords(sent).length)
 }
 
-/** What stands around it, where a message refused meanwhile came back on the lines in front of it. */
-function around(newer: Prompt, sent: Prompt): Prompt | undefined {
-  const words = promptWords(sent)
-  const at = words ? promptWords(newer).lastIndexOf(`\n${words}`) : -1
-  if (at < 0) return undefined
-  return cut(newer, sent, at + 1 + words.length, at)
+/** What stands around it, where a message refused meanwhile came back in front of it: `front` characters. */
+function around(newer: Prompt, sent: Prompt, front: number): Prompt | undefined {
+  const words = promptWords(newer)
+  if (front <= 0 || !words.startsWith(promptWords(sent), front)) return undefined
+  return cut(newer, sent, front + promptWords(sent).length, words[front - 1] === "\n" ? front - 1 : front)
 }
 
 /** The words before `to` and from `from` on, and the images that were not sent. */

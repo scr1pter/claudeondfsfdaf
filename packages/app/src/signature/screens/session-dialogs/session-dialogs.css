@@ -1259,10 +1259,12 @@ html[data-shell="signature"] [data-component="vxs-find-button"]:hover:not(:disab
 html[data-shell="signature"] [data-component="vxs-find-button"]:disabled {
   color: var(--vxs-text-disabled);
 }
-html[data-shell="signature"] ::highlight(vxs-find) {
+/* Only while the bar is open (find-bar.tsx): these rules are every element's, and with them the browser styles the whole
+   page again for each row that a scroll draws. */
+html[data-shell="signature"][data-vxs-finding] ::highlight(vxs-find) {
   background-color: rgba(214, 169, 92, 0.22);
 }
-html[data-shell="signature"] ::highlight(vxs-find-current) {
+html[data-shell="signature"][data-vxs-finding] ::highlight(vxs-find-current) {
   background-color: rgba(214, 169, 92, 0.45);
 }
 @media (prefers-reduced-motion: reduce) {

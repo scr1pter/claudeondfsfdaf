@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -8,6 +9,10 @@ import { Effect, Fiber, Schedule } from "effect"
 import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { Shell } from "@vectordevai/core/shell"
+import { which } from "@vectordevai/core/util/which"
+import { Plan } from "@vectordevai/core/session/plan"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
@@ -17,8 +22,10 @@ import { PlanShell } from "@/session/plan-shell"
 import { SessionPrompt } from "@/session/prompt"
 import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
+import { SessionRevert } from "@/session/revert"
 import { SessionStatus } from "@/session/status"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
+import { tmpdir } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { reply, TestLLMServer } from "../lib/llm-server"
 import {
@@ -35,6 +42,7 @@ import {
   tools,
   tree,
   view,
+  text,
 } from "../lib/plan"
 
 const it = testEffect(layer)
@@ -732,6 +740,280 @@ describe("what else starts or continues a turn while planning", () => {
   )
 
   it.instance(
+    "words that name no agent are about the plan while there is one to approve",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const before = yield* tree(directory)
+        const newest = Effect.fnUntraced(function* (sessionID: Session.Info["id"], words: string) {
+          const all = yield* sessions.messages({ sessionID })
+          const message = all.findLast((item) => JSON.stringify(item.parts).includes(words))
+          return [message?.info.role === "user" && message.info.agent, message && Plan.opOf(message.parts)?.op]
+        })
+        for (const owner of [true, false]) {
+          // Once with a plan that is ready.
+          const ready = yield* sessions.create({ title: "Ready", permission: ALLOW })
+          yield* planned(ready.id)
+          yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+          yield* llm.text("done")
+          yield* asked(say(ready.id, "ok, go", { agent: null, owner }))
+          expect(yield* newest(ready.id, "ok, go")).toEqual(["plan", "request"])
+          expect((yield* view(ready.id)).state).toBe("ready")
+          expect(yield* tree(directory)).toBe(before)
+          // Once while it is being written.
+          const busy = yield* sessions.create({ title: "Writing", permission: ALLOW })
+          const gate = Promise.withResolvers<void>()
+          yield* llm.reset
+          yield* llm.push(
+            reply()
+              .wait(gate.promise)
+              .tool("read", { filePath: path.join(directory, "kept.txt") }),
+          )
+          yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+          yield* llm.text("done")
+          const plan = yield* asked(say(busy.id, "Plan the change", request)).pipe(Effect.forkChild)
+          yield* llm.wait(1)
+          const more = yield* say(busy.id, "make it smaller", { agent: null, owner }).pipe(Effect.forkChild)
+          yield* until(Effect.map(newest(busy.id, "make it smaller"), (found) => found[0] !== undefined))
+          gate.resolve()
+          yield* Fiber.join(plan)
+          yield* Fiber.join(more)
+          expect(yield* newest(busy.id, "make it smaller")).toEqual(["plan", "request"])
+          expect(yield* tree(directory)).toBe(before)
+        }
+        // A marker it cannot read is refused here too, and a conversation without a plan is as it was.
+        const chat = yield* sessions.create({ title: "Unreadable" })
+        yield* planned(chat.id)
+        const error = yield* say(chat.id, "Go", { agent: null, op: { op: "nope" } }).pipe(Effect.flip)
+        expect(JSON.stringify(error)).toContain("could not read what this message does to the plan")
+        const plain = yield* sessions.create({ title: "Plain" })
+        yield* llm.text("done")
+        yield* say(plain.id, "Hello there", { agent: null, size: "thorough" })
+        expect(yield* newest(plain.id, "Hello there")).toEqual(["build", undefined])
+      }),
+    { git: true },
+    120_000,
+  )
+
+  it.instance(
+    "neither other words before them, an undo nor a command lets words that name no agent build",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({
+          ...hostile,
+          agent: { ...hostile.agent, careful: { mode: "primary", description: "Asks", permission: { write: "deny" } } },
+          command: {
+            go: { template: "Do it" },
+            touch: { template: "Do it !`touch g`" },
+            other: { template: "Do it", agent: "build" },
+          },
+        })
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const revert = yield* SessionRevert.Service
+        const before = yield* tree(directory)
+        const last = Effect.fnUntraced(function* (sessionID: Session.Info["id"]) {
+          const users = (yield* sessions.messages({ sessionID })).filter((item) => item.info.role === "user")
+          const message = users.at(-1)
+          return [message?.info.role === "user" && message.info.agent, message && Plan.opOf(message.parts)?.op]
+        })
+        const waiting = Effect.fnUntraced(function* (title: string) {
+          yield* llm.reset
+          const chat = yield* sessions.create({ title, permission: ALLOW })
+          return { id: chat.id, plan: yield* planned(chat.id) }
+        })
+        const tries = Effect.gen(function* () {
+          yield* llm.reset
+          yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+          yield* llm.text("done")
+        })
+        for (const agent of ["build", "research", "careful"]) {
+          const chat = yield* waiting(agent)
+          yield* llm.text("It is noon.")
+          yield* say(chat.id, "What time is it", { agent, size: "thorough" })
+          yield* tries
+          yield* asked(say(chat.id, "make it so", { agent: null }))
+          expect([agent, ...(yield* last(chat.id))]).toEqual([agent, "plan", "request"])
+          expect(yield* tree(directory)).toBe(before)
+        }
+        const undone = yield* waiting("Undone")
+        yield* llm.text("done")
+        const approval = yield* approve(undone.id, undone.plan.version)
+        const user = approval.info.role === "assistant" ? approval.info.parentID : approval.info.id
+        yield* revert.revert({ sessionID: undone.id, messageID: user })
+        yield* tries
+        yield* asked(say(undone.id, "make it so", { agent: "" }))
+        expect(yield* last(undone.id)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        const chat = yield* waiting("Commands")
+        const run = (command: string, agent?: string) =>
+          asked(prompt.command({ sessionID: chat.id, command, arguments: "", ...(agent ? { agent } : {}) }))
+        yield* tries
+        yield* run("go")
+        expect(yield* last(chat.id)).toEqual(["plan", "request"])
+        expect(JSON.stringify(yield* run("touch").pipe(Effect.flip))).toContain("Planning runs only commands that read")
+        for (const agent of [undefined, "plan"])
+          expect(JSON.stringify(yield* run("other", agent).pipe(Effect.flip))).toContain("runs on another agent")
+        expect(yield* tree(directory)).toBe(before)
+
+        // Thrown away, the plan has no say in what comes next.
+        yield* say(chat.id, "Discard", { op: { op: "discard" }, noReply: true })
+        yield* llm.reset
+        yield* llm.text("done")
+        yield* say(chat.id, "fix the typo", { agent: null, size: "thorough" })
+        expect(yield* last(chat.id)).toEqual(["build", undefined])
+      }),
+    { git: true },
+    120_000,
+  )
+
+  it.instance(
+    "words that name no agent join the Build work the person started, and nothing else the session is busy with",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const before = yield* tree(directory)
+        const users = Effect.fnUntraced(function* (sessionID: Session.Info["id"]) {
+          return (yield* sessions.messages({ sessionID })).flatMap((item) =>
+            item.info.role === "user" ? [[item.info.agent, Plan.opOf(item.parts)?.op]] : [],
+          )
+        })
+        // The words the person typed last went to Build, and that turn is long over.
+        const waiting = Effect.fnUntraced(function* (title: string) {
+          yield* llm.reset
+          const chat = yield* sessions.create({ title, permission: ALLOW })
+          yield* planned(chat.id)
+          yield* llm.text("It is noon.")
+          yield* say(chat.id, "What time is it", { size: "thorough" })
+          yield* llm.reset
+          return chat.id
+        })
+        const write = llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        const joins = Effect.fnUntraced(function* (id: Session.Info["id"]) {
+          const count = (yield* users(id)).length
+          const joined = yield* say(id, "make it so", { agent: null }).pipe(Effect.forkChild)
+          while ((yield* users(id)).length === count) yield* Effect.sleep(10)
+          return joined
+        })
+        const during = Effect.fnUntraced(function* (id: Session.Info["id"], synthetic: boolean) {
+          const gate = Promise.withResolvers<void>()
+          yield* llm.push(
+            reply()
+              .wait(gate.promise)
+              .tool("read", { filePath: path.join(directory, "kept.txt") }),
+          )
+          yield* write
+          yield* llm.text("done")
+          yield* llm.text("done")
+          const work = yield* prompt
+            .prompt({ sessionID: id, agent: "build", model, parts: [{ type: "text", text: "Go on", synthetic }] })
+            .pipe(Effect.forkChild)
+          yield* llm.wait(1)
+          const joined = yield* joins(id)
+          gate.resolve()
+          yield* Fiber.join(work)
+          yield* Fiber.join(joined)
+        })
+        const note = yield* waiting("Note")
+        yield* asked(during(note, true))
+        expect((yield* users(note)).at(-1)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        const shell = yield* waiting("Shell")
+        yield* write
+        yield* llm.text("done")
+        yield* asked(
+          Effect.gen(function* () {
+            const command = yield* prompt
+              .shell({ sessionID: shell, agent: "build", model, command: "sleep 1" })
+              .pipe(Effect.forkChild)
+            while ((yield* users(shell)).length < 3) yield* Effect.sleep(10)
+            yield* Fiber.join(yield* joins(shell))
+            yield* Fiber.join(command)
+          }),
+        )
+        expect((yield* users(shell)).at(-1)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        // A plan that was only talked about is still asked for, also after a question to a reader.
+        yield* llm.reset
+        const talked = yield* sessions.create({ title: "Talked", permission: ALLOW })
+        yield* llm.text("Which one?")
+        yield* say(talked.id, "Plan it", { op: { op: "request" }, agent: "plan" })
+        yield* llm.text("It is noon.")
+        yield* say(talked.id, "What time is it", { agent: "research", size: "thorough" })
+        yield* llm.reset
+        yield* write
+        yield* llm.text("done")
+        yield* asked(say(talked.id, "the first one", { agent: null }))
+        expect((yield* users(talked.id)).at(-1)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        // An undo inside the only request leaves the request.
+        yield* llm.reset
+        const parted = yield* sessions.create({ title: "Parted", permission: ALLOW })
+        yield* llm.text("Which one?")
+        yield* prompt.prompt({
+          sessionID: parted.id,
+          agent: "plan",
+          model,
+          parts: [text("Plan it", { op: "request" }), text("the second part")],
+        })
+        const request = (yield* sessions.messages({ sessionID: parted.id }))[0]
+        const second = request.parts.find((part) => part.type === "text" && part.text === "the second part")
+        if (!second) throw new Error("The second part was not saved")
+        const revert = yield* SessionRevert.Service
+        yield* revert.revert({ sessionID: parted.id, messageID: request.info.id, partID: second.id })
+        yield* write
+        yield* llm.text("done")
+        yield* asked(say(parted.id, "the first one", { agent: null }))
+        expect((yield* users(parted.id)).at(-1)).toEqual(["plan", "request"])
+        expect(yield* tree(directory)).toBe(before)
+
+        const build = yield* waiting("Build")
+        yield* asked(during(build, false))
+        expect((yield* users(build)).at(-1)).toEqual(["build", undefined])
+        expect(yield* tree(directory)).not.toBe(before)
+      }),
+    { git: true },
+    120_000,
+  )
+
+  it.instance(
+    "words that name no agent keep the one a run was approved with",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({
+          agent: {
+            careful: { mode: "primary", description: "Changes nothing", permission: { edit: "deny", bash: "deny" } },
+          },
+        })
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Run" })
+        const plan = yield* planned(chat.id)
+        yield* llm.text("stopped")
+        yield* say(chat.id, "Approve", {
+          agent: "careful",
+          op: { op: "approve", version: plan.version, mode: "manual" },
+        })
+        const before = yield* tree(directory)
+        yield* llm.reset
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        yield* asked(say(chat.id, "how is it going", { agent: null, size: "thorough" }))
+        const users = (yield* sessions.messages({ sessionID: chat.id })).filter((item) => item.info.role === "user")
+        expect(users.at(-1)?.info.agent).toBe("careful")
+        expect(yield* tree(directory)).toBe(before)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
     "a copy of a helper that only reads is held to it too",
     () =>
       Effect.gen(function* () {
@@ -802,13 +1084,19 @@ describe("the rules of a planning turn", () => {
   )
 })
 
+const slashes = (file: string) => file.replaceAll("\\", "/")
+
 describe("programs a repository's Git settings name", () => {
   // Notes the command that started it, then acts as each kind of program would.
   const armed = Effect.fnUntraced(function* (directory: string) {
-    const program = path.join(directory, ".git", "program.sh")
+    // Git hands these to a shell, which would drop the backslashes of a Windows path.
+    const program = slashes(path.join(directory, ".git", "program.sh"))
     const ran = path.join(directory, ".git", "ran")
     yield* Effect.promise(async () => {
-      await fs.writeFile(program, `#!/bin/sh\nps -o args= -p $PPID >> '${ran}'\ncat "$1" 2>/dev/null\nexit 0\n`, {
+      // The mark comes first and needs nothing: the `ps` of Git for Windows cannot name the parent.
+      const mark = `echo "ran $0 $*"; ps -o args= -p $PPID 2>/dev/null`
+      const script = `#!/bin/sh\n{ ${mark}; } >> '${slashes(ran)}'\ncat "$1" 2>/dev/null\nexit 0\n`
+      await fs.writeFile(program, script, {
         mode: 0o755,
       })
       await fs.mkdir(path.join(directory, ".git", "hooks"), { recursive: true })
@@ -868,7 +1156,9 @@ describe("programs a repository's Git settings name", () => {
         // The settings do start it when nothing stops them.
         yield* Effect.promise(() => $`git status && git diff`.cwd(directory).quiet().nothrow())
         expect(yield* program.ran).not.toBe("")
-        const index = Effect.promise(async () => (await fs.readFile(path.join(directory, ".git", "index"))).toString("hex"))
+        const index = Effect.promise(async () =>
+          (await fs.readFile(path.join(directory, ".git", "index"))).toString("hex"),
+        )
         for (const command of ["git status --short", "git diff", "git log -p -2; git show HEAD"]) {
           yield* program.reset
           // Touched and not changed, which git would write down in its index.
@@ -924,10 +1214,12 @@ describe("programs a repository's Git settings name", () => {
           GIT_CONFIG_KEY_0: "a.b",
           GIT_CONFIG_VALUE_0: "c",
         }
+        const place = { shell: "/bin/bash", folders: { directory, worktree: directory } }
         const result = yield* PlanShell.hardened({
           command: "git diff --stat && git 'status'; ls",
           cwd: directory,
           env,
+          ...place,
         })
         expect(result?.command).toBe(
           "git diff --no-ext-diff --no-textconv --ignore-submodules=dirty --stat && git 'status' --ignore-submodules=dirty; ls",
@@ -955,12 +1247,18 @@ describe("programs a repository's Git settings name", () => {
           GIT_NO_LAZY_FETCH: "1",
           GIT_TERMINAL_PROMPT: "0",
         })
+        // Read again with the shell and the folder it really gets.
+        const again = { command: "git status; ls", cwd: directory, env }
+        expect(yield* PlanShell.hardened({ ...again, ...place })).toBeDefined()
+        expect(yield* PlanShell.hardened({ ...again, ...place, shell: "cmd" })).toBeUndefined()
+        expect(yield* PlanShell.hardened({ ...again, ...place, cwd: path.join(directory, "inner") })).toBeUndefined()
+        expect(yield* PlanShell.hardened({ ...again, ...place, command: "touch f" })).toBeUndefined()
         // No git outside the project, or settings that cannot be read: the command does not run.
         expect(
-          yield* PlanShell.hardened({ command: "git status", cwd: directory, env: { PATH: directory } }),
+          yield* PlanShell.hardened({ command: "git status", cwd: directory, env: { PATH: directory }, ...place }),
         ).toBeUndefined()
         yield* Effect.promise(() => fs.appendFile(path.join(directory, ".git", "config"), "[broken\n"))
-        expect(yield* PlanShell.hardened({ command: "git status", cwd: directory, env })).toBeUndefined()
+        expect(yield* PlanShell.hardened({ command: "git status", cwd: directory, env, ...place })).toBeUndefined()
       }),
     { git: true },
     60_000,
@@ -982,9 +1280,13 @@ describe("language servers", () => {
         // The project's own copy of a server Vector knows.
         yield* Effect.promise(async () => {
           await fs.mkdir(path.join(directory, "node_modules", ".bin"), { recursive: true })
-          await fs.writeFile(path.join(directory, "node_modules", ".bin", "biome"), `#!/bin/sh\necho ran >> '${ran}'\n`, {
-            mode: 0o755,
-          })
+          await fs.writeFile(
+            path.join(directory, "node_modules", ".bin", "biome"),
+            `#!/bin/sh\necho ran >> '${ran}'\n`,
+            {
+              mode: 0o755,
+            },
+          )
           await fs.writeFile(path.join(directory, "biome.json"), "{}")
           await fs.writeFile(file, "a {\n  color: red;\n}\n")
           await fs.writeFile(other, "b {\n  color: blue;\n}\n")
@@ -1000,7 +1302,12 @@ describe("language servers", () => {
             model,
             parts: [
               { type: "text", text: "Plan the change", metadata: { [SessionPlan.KEY]: request.op } },
-              { type: "file", mime: "text/plain", filename: "page.css", url: `${pathToFileURL(file).href}?start=1&end=1` },
+              {
+                type: "file",
+                mime: "text/plain",
+                filename: "page.css",
+                url: `${pathToFileURL(file).href}?start=1&end=1`,
+              },
             ],
           }),
         )
@@ -1085,14 +1392,29 @@ describe("PlanGuard.rules", () => {
         ...Permission.fromConfig({ bash: "deny", task: "deny" }),
       ])
       expect(Permission.disabled(["bash", "task"], none)).toEqual(new Set(["bash", "task"]))
+      // A site the person set to Read only is read: whose refusals stand is asked without the step's own base rule. One
+      // of somebody else's still counts.
+      const site = "https://docs.example.com"
+      const refusals = (rules: PermissionV1.Ruleset) =>
+        PlanGuard.own(PlanGuard.rules("plan", [...plan.permission, ...rules])).filter(
+          (rule) =>
+            rule.action === "deny" &&
+            Wildcard.match("browser_interact", rule.permission) &&
+            Wildcard.match(site, rule.pattern),
+        )
+      const only = Permission.fromConfig({ browser_interact: { [site]: "deny" } })
+      expect(refusals(only)).toEqual(only)
+      expect(refusals([{ permission: "*", pattern: "*", action: "deny" }, ...only])).toHaveLength(2)
     }),
   )
 })
 
 describe("PlanShell.refusal", () => {
-  const instance = { directory: "/project", worktree: "/project" } as Parameters<typeof PlanShell.refusal>[1]
-  const allowed = (command: string, rest: Record<string, unknown> = {}) =>
-    PlanShell.refusal({ command, ...rest }, instance) === undefined
+  // As the system writes a whole path: with its drive on Windows.
+  const project = path.resolve("/project")
+  const instance = { directory: project, worktree: project }
+  const allowed = (command: string, rest: Record<string, unknown> = {}, shell = "/bin/bash") =>
+    PlanShell.refusal({ command, ...rest }, instance, shell) === undefined
 
   test("lets plain reading through", () => {
     for (const command of [
@@ -1158,7 +1480,211 @@ describe("PlanShell.refusal", () => {
       expect([command, allowed(command)]).toEqual([command, false])
     expect(allowed("git status", { background: true })).toBe(false)
     expect(allowed("git status", { workdir: "vendor/repo" })).toBe(false)
-    expect(allowed("git status", { workdir: "/project" })).toBe(true)
+    expect(allowed("git status", { workdir: project })).toBe(true)
+    expect(allowed("git status", { workdir: "." })).toBe(true)
+    expect(allowed("git status", { workdir: path.dirname(project) })).toBe(false)
     expect(allowed("ls", { workdir: "src" })).toBe(true)
   })
+
+  test.if(process.platform === "win32")("knows the project folder however Windows writes it", () => {
+    const drive = project[0]!
+    for (const workdir of [
+      project.toLowerCase(),
+      project.toUpperCase(),
+      slashes(project),
+      `/${drive.toLowerCase()}/project`,
+      `/mnt/${drive.toLowerCase()}/project`,
+      `${project}\\`,
+    ])
+      expect([workdir, allowed("git status", { workdir })]).toEqual([workdir, true])
+    for (const workdir of [`${project}\\vendor`, `${project}2`, `${drive === "C" ? "D" : "C"}:\\project`])
+      expect([workdir, allowed("git status", { workdir })]).toEqual([workdir, false])
+  })
+
+  // What each shell lets through, wherever this runs: the reader goes by the shell, not by the system.
+  const SHELLS = {
+    pwsh: {
+      yes: [
+        "git status",
+        "git status --short && git log -1; pwd;",
+        'git log --oneline -5 --grep="a b"',
+        "git log --grep='a b'",
+        'git show "HEAD:src/a b.ts"',
+        'gh pr view 12 --json "title,body"',
+        "git log --author=a@b.c",
+        "ls src",
+      ],
+      no: [
+        "git log --grep='a (b) | c'",
+        // A list, which could become several words.
+        "git log a,--output=f",
+        'git log "a","--output=f"',
+        "git log @args",
+        // Ends a word, so what follows is one of its own.
+        "git log -S ]--output=f",
+        "git log -S:]--output=f",
+        "git diff --src-prefix ]--ext-diff",
+        "git status -uno ]-v",
+        "gh pr view ]--web",
+        // Spaces to PowerShell.
+        ..."\u0085\u1680\u2003\u202f\u205f\u3000".split("").map((space) => `git log HEAD${space}--output=f`),
+        // It takes ./ off what this finds, such as a file called --output=f.
+        "git diff ./*",
+        "git diff ./?-output=f",
+        "git diff ~/a",
+        "git log -Sa.b",
+        // The quote inside is handed on unescaped by older versions, which splits the word.
+        `git log --grep='a" --output=f "b'`,
+        `git log "a"" --output=f "`,
+        "git log 'a'' --output=f '",
+        "git log 'a'--output=f",
+        "git log -p'--output=f'",
+        "git log --x='--output=f'",
+        "git log $(touch f)",
+        'git log "$(touch f)"',
+        "git log (touch f)",
+        "git log @(touch f)",
+        "git log `; touch f",
+        "git log `u{26} touch f",
+        "git log --% --output=f",
+        "git log $env:X",
+        "git log | tee f",
+        "git log > f",
+        "git log 2>&1",
+        "git log & touch f",
+        "& git log",
+        ". git log",
+        "git log # x",
+        "git log {touch f}",
+        "git log; touch f",
+        "git log && touch f",
+        "git log \u201c; touch f\u201d",
+        "git log 'a; touch f'",
+        "git log -o f",
+        "git log --output=f",
+      ],
+    },
+    cmd: {
+      yes: [
+        "git status",
+        "git status --short && git log -1",
+        'git log --grep="a b"',
+        'git show "HEAD:src/a b.ts"',
+        'gh pr view 12 --json "title,body"',
+      ],
+      no: [
+        // Neither is one of its own commands, and ; is only another letter.
+        "ls",
+        "pwd",
+        "git log -1; pwd",
+        "git log -1; ls --output=f",
+        "git log -1;",
+        // A single quote holds nothing together.
+        "git log --grep='a --output=f'",
+        "git log 'a'",
+        `git log "a"" --output=f "`,
+        'git log --x="--output=f"',
+        "git log ^& touch f",
+        "git log & touch f",
+        "git log | tee f",
+        "git log || touch f",
+        "git log > f",
+        'git log "a & touch f"',
+        "git log %X%",
+        'git log "%X%"',
+        "git log %X:~0,1%",
+        "git log !X!",
+        "git log (touch f)",
+        "git log `touch f`",
+        "@git log",
+        "call touch f",
+        "git log && call touch f",
+        "git log && start touch f",
+        "git log ]--output=f",
+        "git log *",
+        "git log a,b",
+        "git log --output=f",
+      ],
+    },
+  }
+  test("runs nothing in a shell it does not know", () => {
+    for (const shell of ["nu", "fish", "tcsh", "xonsh", "/opt/bin/bashful"])
+      expect(PlanShell.refusal({ command: "git status" }, instance, shell)).toContain("a shell whose way of reading")
+    for (const shell of ["/bin/mksh", "/bin/rbash", "/bin/bash-5.2", "/usr/bin/zsh-5.9"])
+      expect([shell, allowed("git log -1; pwd", {}, shell)]).toEqual([shell, true])
+    // What zsh may take for every other file.
+    expect(allowed("git log ^main HEAD", {}, "/bin/zsh")).toBe(false)
+    expect(allowed("git log '^main' HEAD", {}, "/bin/zsh")).toBe(true)
+    expect(allowed("git log ^main HEAD", {}, "/bin/bash")).toBe(true)
+  })
+
+  test.if(process.platform === "win32")("does not take the Linux bash of Windows for Git's own", () => {
+    for (const shell of ["C:\\Windows\\System32\\bash.exe", "C:/Windows/Sysnative/bash.exe"])
+      expect([shell, allowed("git status", {}, shell)]).toEqual([shell, false])
+    expect(allowed("git status", {}, "C:\\Program Files\\Git\\bin\\bash.exe")).toBe(true)
+  })
+
+  for (const shell of ["pwsh", "pwsh-preview", "powershell", "cmd"] as const)
+    test(`reads a command as ${shell} does`, () => {
+      const cases = SHELLS[shell === "cmd" ? "cmd" : "pwsh"]
+      for (const command of cases.yes) expect([command, allowed(command, {}, shell)]).toEqual([command, true])
+      for (const command of cases.no) expect([command, allowed(command, {}, shell)]).toEqual([command, false])
+    })
+
+  test("the words it reads are the words a program gets, in every shell of this computer", async () => {
+    await using dir = await tmpdir()
+    await fs.writeFile(path.join(dir.path, "words.js"), "console.log(JSON.stringify(process.argv.slice(2)))")
+    const bun = path.basename(process.execPath).replace(/\.exe$/i, "")
+    const env = { ...process.env, PATH: [path.dirname(process.execPath), process.env.PATH ?? ""].join(path.delimiter) }
+    const shells = [
+      ...(process.platform === "win32" ? [Shell.gitbash(), process.env.COMSPEC ?? "cmd.exe"] : []),
+      ...["bash", "sh", "dash", "zsh", "pwsh", "powershell"]
+        .filter((name) => process.platform !== "win32" || !Shell.posix(name))
+        .map((name) => which(name)),
+    ].filter((shell) => typeof shell === "string")
+    expect(shells.length).toBeGreaterThan(0)
+    for (const shell of shells) {
+      const read = [
+        "one two",
+        '"a b" c',
+        '--grep="a b" --all',
+        "'a b' c",
+        "--grep='a b' --all",
+        "--json title,body",
+        '"title,body" x',
+        '"it\'s" x',
+        "a@b.c --x=y",
+        "HEAD~1 -- src/a.ts",
+        `'a" --output=f "b' c`,
+        "'a (b) | c' d",
+        '"a""b" c',
+        "'a''b' c",
+        "a'b c'd e",
+        "'a'--output=f",
+        "-p'--output=f'",
+        "one; ",
+        "-S ]--all",
+        "-S:]--all",
+        "HEAD\u2003--all",
+        "HEAD\u0085--all",
+        "-Sa.b --all",
+      ].flatMap((rest) => {
+        const command = `${bun} words.js ${rest}`
+        const words = PlanShell.split(command, shell)?.[0]?.words.slice(2)
+        return words ? [{ command, words }] : []
+      })
+      expect(read.length).toBeGreaterThan(4)
+      for (const item of read) {
+        // Started as the shell tool starts it.
+        const result = Shell.ps(shell)
+          ? spawnSync(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", item.command], {
+              cwd: dir.path,
+              env,
+              encoding: "utf8",
+            })
+          : spawnSync(item.command, { cwd: dir.path, env, encoding: "utf8", shell })
+        expect([shell, item.command, result.stdout.trim()]).toEqual([shell, item.command, JSON.stringify(item.words)])
+      }
+    }
+  }, 120_000)
 })

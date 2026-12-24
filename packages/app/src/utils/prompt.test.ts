@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Part } from "@vectordevai/sdk/v2"
 import { Hands } from "@vectordevai/schema/hands"
-import { extractPromptFromParts } from "./prompt"
+import { extractPromptFromParts, takenBack } from "./prompt"
 
 describe("extractPromptFromParts", () => {
   test("restores multiple uploaded attachments", () => {
@@ -175,4 +175,14 @@ describe("extractPromptFromParts computer mentions", () => {
     ])
     expect(shape(restored).map((part) => part.type)).toEqual(["computer", "text", "image"])
   })
+})
+
+test("an approved plan taken back leaves the message box empty, any other message its words", () => {
+  const said = (metadata: Record<string, unknown>): Part[] => [
+    { id: "text_1", type: "text", text: "Run it in Manual.", sessionID: "ses_1", messageID: "msg_1", metadata },
+  ]
+  expect(takenBack(said({ "vector.plan": { op: "approve", version: "plan_1", mode: "manual" } }))).toEqual([
+    { type: "text", content: "", start: 0, end: 0 },
+  ])
+  expect(takenBack(said({ "vector.plan": { op: "request" } }))).toMatchObject([{ content: "Run it in Manual." }])
 })

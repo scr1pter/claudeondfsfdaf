@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- A dialog over a page: what lies behind it is not this state's. The board draws the same without saying so. -->
+<meta charset="utf-8" />
+<title>Dialog</title>
+<style>
+  body { font: 13px sans-serif; margin: 8px }
+  .scrim { position: fixed; inset: 0; background: #0004 }
+  .dialog { position: fixed; left: 300px; top: 100px; width: 300px; height: 300px; background: #fff }
+</style>
+<p><button onclick="this.textContent = 'Behind it, pressed'">Behind it</button></p>
+<div class="scrim"></div>
+<div class="dialog" role="dialog" aria-modal="true" aria-label="Destination">
+  <div role="radiogroup" id="group" aria-label="Rows">
+    <input type="search" id="search" aria-label="Search rows" oninput="say('searched')" />
+    <button role="radio" aria-checked="false" tabindex="0">First row</button>
+    <button role="radio" aria-checked="false" tabindex="-1">Second row</button>
+  </div>
+  <div id="out"></div>
+</div>
+<script>
+  const say = (text) => { const line = document.createElement("div"); line.textContent = text; document.getElementById("out").append(line) }
+  // The arrows choose a row. In the search field they do so too, but the focus stays there.
+  const rows = [...document.querySelectorAll("[role=radio]")]
+  const choose = (row) => rows.forEach((item) => { item.setAttribute("aria-checked", String(item === row)); item.tabIndex = item === row ? 0 : -1 }) || say(`${row.textContent} chosen`)
+  for (const row of rows) row.onclick = () => choose(row)
+  document.getElementById("group").onkeydown = (event) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+    if (!step) return
+    const at = rows.findIndex((row) => row.getAttribute("aria-checked") === "true")
+    const next = rows[(at + step + rows.length) % rows.length]
+    choose(next)
+    if (event.target.getAttribute("role") === "radio") next.focus()
+  }
+</script>
