@@ -8,9 +8,9 @@ import { usePermission } from "@/context/permission"
 import { useServerSync } from "@/context/server-sync"
 import { roots } from "@/pages/layout/helpers"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
-import { legacySessionHref } from "@/utils/session-route"
 import { orderLive, summarizeLive, type LiveSource } from "./live-order"
 import { signatureSample } from "./sample"
+import { useSessionHref } from "./session-href"
 
 export { LIVE_VISIBLE, compactAge, orderLive, summarizeLive } from "./live-order"
 export type { LiveItem, LiveSource, LiveState } from "./live-order"
@@ -27,6 +27,7 @@ export function useLiveItems() {
   const layout = useLayout()
   const serverSync = useServerSync()
   const permission = usePermission()
+  const sessionHref = useSessionHref()
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
@@ -67,7 +68,7 @@ export function useLiveItems() {
               state: asks ? "needs" : "running",
               created: session.time.created,
               updated: session.time.updated ?? session.time.created,
-              href: legacySessionHref(session.directory, session.id),
+              href: sessionHref(session.id),
               session: session.id,
             },
           ]

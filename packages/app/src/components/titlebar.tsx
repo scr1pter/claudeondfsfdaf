@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createUniqueId, Match, Show, Switch, untrack } from "solid-js"
+import { createEffect, createMemo, createResource, Match, Show, Switch, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLocation, useNavigate, useParams } from "@solidjs/router"
 import { IconButton } from "@vectordevai/ui/icon-button"
@@ -67,10 +67,6 @@ export function Titlebar() {
   const navigate = useNavigate()
   const location = useLocation()
   const params = useParams()
-  // Choosing a session builds a second title bar while the route changes and drops it again. Under the same key it takes
-  // the place of this one's commands and leaves with them: New session then did nothing.
-  const copy = createUniqueId()
-  const commandKey = (name: string) => (signature() ? `${name}-${copy}` : name)
   const useV2Titlebar = createMemo(() => settings.general.newLayoutDesigns())
   const mobile = createMediaQuery("(max-width: 767px)")
   const bottom = createMemo(() => useV2Titlebar() && mobile() && settings.general.mobileTitlebarPosition() === "bottom")
@@ -153,7 +149,7 @@ export function Titlebar() {
       onSelect: forward,
     },
   ])
-  command.register(commandKey("desktop-window"), () => desktopWindowCommands(platform, language.t))
+  command.register("desktop-window", () => desktopWindowCommands(platform, language.t))
 
   const getWin = () => {
     if (platform.platform !== "desktop") return
@@ -371,7 +367,7 @@ export function Titlebar() {
             }
             const toggleHome = () => tabs.toggleHome({ home: layout.route().type === "home", current: currentTab() })
 
-            command.register(commandKey("titlebar-home"), () => [
+            command.register("titlebar-home", () => [
               {
                 id: "home.toggle",
                 title: language.t("home.title"),
@@ -382,7 +378,7 @@ export function Titlebar() {
               },
             ])
 
-            command.register(commandKey("tabs"), () => {
+            command.register("tabs", () => {
               const current = currentTab()
 
               return [

@@ -9,6 +9,7 @@ import newSession from "../tools/signature-scenarios/new-session"
 import { installDoorFixtures, type DoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
+const SERVER = "http://127.0.0.1:4096"
 const PLACES = ["settings", "vectorscope", "agent-dashboard", "connections", "automations", "search"]
 const OVERLAYS = [
   "launcher",
@@ -169,7 +170,7 @@ test("flag on: New session on a place starts in the repository of the work it co
   // This scenario's engine answers for the folder it is asked about, so the chip names the draft's own repository.
   await open(page, {}, { setup: newSession() })
   // A session of the third repository in the list, so that the first cannot stand in for it.
-  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_hands_0`)
+  await page.goto(`/server/${base64Encode(SERVER)}/session/ses_hands_0`)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vector-session-header]")).toContainText("Port the hover cards")
   await verb(page, "Artifacts").click()
@@ -187,11 +188,7 @@ test("flag on: New session on a place starts in the repository of the work it co
 })
 
 test("flag on: New session still answers after a session was chosen in the sidebar", async ({ page }) => {
-  await open(
-    page,
-    {},
-    { setup: newSession(), path: `/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_warn` },
-  )
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
   await page.getByRole("button", { name: /^Fix Codium P8 CI, Needs you/ }).click()
   await expect(page.locator("[data-vector-session-header]")).toContainText("Fix Codium P8 CI")
   await verb(page, "New session").click()
@@ -199,12 +196,96 @@ test("flag on: New session still answers after a session was chosen in the sideb
   await expect(newSessionIn(page)).toHaveText("vector-codium")
 })
 
+/** The old layout's addresses, by folder: notifications and today's links still use them, so they are clicked in the page. */
+const follow = (page: Page, href: string) =>
+  page.evaluate((href) => {
+    const link = document.createElement("a")
+    link.href = href
+    document.getElementById("root")!.append(link)
+    link.click()
+    link.remove()
+  }, href)
+const oldSession = (id: string, repository: string) =>
+  `/${base64Encode(projects.find((project) => project.name === repository)!.directory)}/session/${id}`
+
+for (const on of [true, false]) {
+  const flag = `flag ${on ? "on" : "off"}`
+
+  test(`${flag}: after another session was opened, New session writes into a new one`, async ({ page }) => {
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (/\/prompt_async(\?|$)/.test(request.url())) sent.push(new URL(request.url()).pathname)
+    })
+    await open(page, {}, { on, setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+    await installLaunched(page, projects.find((project) => project.name === "vector-codium")!.directory)
+    const key = `${await mod(page)}+KeyT`
+    await page.keyboard.press(key)
+    await expect(page).toHaveURL(/draftId=/)
+    if (on) await page.getByRole("button", { name: /^Fix Codium P8 CI, Needs you/ }).click()
+    if (!on) await follow(page, oldSession("ses_p8", "vector-codium"))
+    await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+    await page.keyboard.press(key)
+    await expect(page).toHaveURL(/draftId=/)
+    await page.locator('[data-component="prompt-input"]').click()
+    await page.keyboard.type("Port the last test")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent).toEqual(["/session/ses_launched/prompt_async"])
+  })
+
+  test(`${flag}: an old address of a session opens it, and New session still answers`, async ({ page }) => {
+    await open(page, {}, { on, setup: newSession(), path: oldSession("ses_p8", "vector-codium") })
+    await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+    await page.keyboard.press(`${await mod(page)}+KeyT`)
+    await expect(page).toHaveURL(/draftId=/)
+  })
+
+  test(`${flag}: the old addresses redirect without the old layout, and Back leaves them out`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const built: string[] = []
+      Object.assign(window, { built })
+      // Solid makes an element by copying its template, also when it never reaches the page.
+      const copy = Node.prototype.cloneNode
+      const take = Document.prototype.importNode
+      const look = (node: Node) => {
+        if (node instanceof Element && node.querySelector('[data-component="sidebar-nav-desktop"]'))
+          built.push(location.pathname)
+      }
+      Node.prototype.cloneNode = function (deep) {
+        look(this)
+        return copy.call(this, deep)
+      }
+      Document.prototype.importNode = function <T extends Node>(node: T, deep?: boolean | ImportNodeOptions) {
+        look(node)
+        return Reflect.apply(take, this, [node, deep])
+      }
+    })
+    await open(page, {}, { on, setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+    await follow(page, oldSession("ses_p8", "vector-codium"))
+    await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+    await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
+    await expect(page).toHaveURL(/\/new-session\?draftId=/)
+    await expect(page.locator('[data-component="prompt-input"]')).toHaveText("Port it")
+    const first = page.url()
+    await follow(page, oldSession("", "vector-hands").replace(/\/session\/$/, ""))
+    await expect(page).not.toHaveURL(first)
+    await expect(page).toHaveURL(/\/new-session\?draftId=/)
+    expect(await page.evaluate(() => Reflect.get(window, "built"))).toEqual([])
+    await page.goBack()
+    await expect(page).toHaveURL(first)
+    await page.goBack()
+    await expect(page).toHaveURL(/\/session\/ses_p8$/)
+  })
+}
+
+test("flag on: an address that names no folder says so and goes to the start", async ({ page }) => {
+  await open(page, {}, { setup: newSession() })
+  await follow(page, "/abcde/session/ses_p8")
+  await expect(page.getByText("Invalid directory in URL.")).toBeVisible()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+})
+
 test("flag on: New session knows the session's repository while its server does not answer", async ({ page }) => {
-  await open(
-    page,
-    {},
-    { setup: newSession(), path: `/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_warn` },
-  )
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
   await page.route(/127\.0\.0\.1:4096\/session\/ses_p8(\?|$)/, (route) => route.abort())
   await page.getByRole("button", { name: /^Fix Codium P8 CI, Needs you/ }).click()
   await expect(page).toHaveURL(/ses_p8/)

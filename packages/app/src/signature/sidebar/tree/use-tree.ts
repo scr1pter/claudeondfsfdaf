@@ -20,7 +20,7 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
-import { legacySessionHref, sessionHref } from "@/utils/session-route"
+import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
@@ -173,10 +173,7 @@ export function useTree(options: { archived?: boolean } = {}) {
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
       mark: liveMark(session.id),
-      // A folder's address opens the tab of that session id, which may be another server's.
-      href: servers.twin(session.id)
-        ? sessionHref(home(), session.id)
-        : legacySessionHref(session.directory, session.id),
+      href: sessionHref(home(), session.id),
       directory: session.directory,
     }
   }
