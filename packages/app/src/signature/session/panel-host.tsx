@@ -12,6 +12,7 @@ import { VxsMenu, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { createMemo, For, Show, type JSX } from "solid-js"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
+import { CLOUD_PANE } from "@/features/cloud/hosted/hosted-pane-model"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
 import { AFTER_CLOSE, handFocus } from "../frame/hand-focus"
@@ -399,30 +400,36 @@ export function SignaturePanelBody(props: { active: string; session: () => Sessi
  * `ctx.openPanel(id)` runs it from anywhere. A key or ⌘K hides the side panel when the pane is already on show; "/" and
  * code only open it. Today's panes stay out of ⌘K, which has their own commands, and Changes keeps its key on
  * `review.toggle`.
+ * `covers`: the panel lies over the chat, in a narrow window. What the chat opens by itself then goes where the browser
+ * and the cloud computer have a place of their own; a person still picks both in the Panels menu.
  */
-export function SignaturePanelShortcuts(props: { session: () => Session; open(id: string): void }) {
+export function SignaturePanelShortcuts(props: { session: () => Session; open(id: string): void; covers: boolean }) {
   const command = useCommand()
   const language = useLanguage()
   const layout = useSessionLayout()
   const state = useSidePanelState()
   const ctx = usePanelContext(props.session)
   panels.list().forEach((panel) => panel.hold?.(ctx))
+  const apart = (id: string) => props.covers && (id === "preview" || id === CLOUD_PANE)
   command.register("vector-signature-panes", () =>
-    panels.openable(ctx).map((panel) => ({
-      id: panelCommand(panel.id),
-      title: language.t("vxs.panels.toggle", { pane: ctx.t(panel.label) }),
-      category: language.t("vxs.frame.group.navigation"),
-      keybind: panel.id === "review" ? undefined : panel.shortcut,
-      hidden: LEGACY_PANEL_IDS.some((id) => id === panel.id),
-      shell: true,
-      onSelect: (source) => {
-        const now = state()
-        if ((source === "keybind" || source === "palette") && now.open && now.active === panel.id)
-          return layout.view().reviewPanel.close()
-        props.open(panel.id)
-        panel.onCommand?.(ctx, source)
-      },
-    })),
+    panels
+      .openable(ctx)
+      .filter((panel) => !apart(panel.id))
+      .map((panel) => ({
+        id: panelCommand(panel.id),
+        title: language.t("vxs.panels.toggle", { pane: ctx.t(panel.label) }),
+        category: language.t("vxs.frame.group.navigation"),
+        keybind: panel.id === "review" ? undefined : panel.shortcut,
+        hidden: LEGACY_PANEL_IDS.some((id) => id === panel.id),
+        shell: true,
+        onSelect: (source) => {
+          const now = state()
+          if ((source === "keybind" || source === "palette") && now.open && now.active === panel.id)
+            return layout.view().reviewPanel.close()
+          props.open(panel.id)
+          panel.onCommand?.(ctx, source)
+        },
+      })),
   )
   return null
 }

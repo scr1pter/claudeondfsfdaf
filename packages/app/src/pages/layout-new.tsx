@@ -4260,8 +4260,11 @@ export default function NewLayout(props: ParentProps) {
     })
   })
 
+  // The new design has its side panel in a narrower window too, over the conversation (session.tsx).
   const sidePanelAvailable = () =>
-    typeof globalThis.window === "undefined" || globalThis.window.matchMedia("(min-width: 768px)").matches
+    signature() ||
+    typeof globalThis.window === "undefined" ||
+    globalThis.window.matchMedia("(min-width: 768px)").matches
 
   const requireTaskRoute = (feature: string) => {
     if (taskConversationRoute() && activeProjectPath()) return true
