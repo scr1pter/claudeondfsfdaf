@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from "bun:test"
 import {
   lstat,
   mkdir,
@@ -76,6 +76,12 @@ const { sameProject } = await import("./project-path")
 
 let sourcePath = ""
 const text = (path: string) => readFile(path, "utf8")
+/** What Remove asks instead of removing. */
+const removalQuestion = (id: string, shown?: { question: string }) =>
+  removeParallelWorkspaceRecord(id, shown).then(
+    () => "",
+    (error: Error) => error.message,
+  )
 const exists = async (path: string) => Boolean(await stat(path).catch(() => undefined))
 
 const idle = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ data: {} }) })
@@ -224,6 +230,33 @@ describe("the review names everything a merge brings over (188)", () => {
     await mkdir(join(sourcePath, "web"))
     await writeFile(join(sourcePath, "web", "My server.go"), "package main\n")
     expect(await mainWorkingTreeDiff(join(sourcePath, "web"))).toContain("+package main")
+  })
+
+  test("a main working tree that git cannot read is not reported as clean", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    await writeFile(join(sourcePath, "ok.ts"), "export const a = 1\n")
+    expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const a = 1")
+    const index = await readFile(join(sourcePath, ".git", "index"))
+    await writeFile(join(sourcePath, ".git", "index"), "broken")
+    await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow()
+    await writeFile(join(sourcePath, ".git", "index"), index)
+    // Git calls this "not a git repository", and so does it a folder without one.
+    await writeFile(join(sourcePath, ".git", "HEAD"), "broken")
+    await mkdir(join(sourcePath, "web"))
+    await expect(mainWorkingTreeDiff(join(sourcePath, "web"))).rejects.toThrow("could not read")
+    await expect(mainWorkingTreeDiff(join(sourcePath, "gone"))).rejects.toThrow("could not read")
+  })
+
+  test("a folder without git has no main diff, and one before its first commit shows what is there", async () => {
+    await mkdir(sourcePath, { recursive: true })
+    await writeFile(join(sourcePath, "staged.ts"), "export const staged = 1\n")
+    await writeFile(join(sourcePath, "new.ts"), "export const fresh = 1\n")
+    expect(await mainWorkingTreeDiff(sourcePath)).toBe("")
+    await runGit(["init", "-q"], sourcePath)
+    await runGit(["add", "staged.ts"], sourcePath)
+    const diff = await mainWorkingTreeDiff(sourcePath)
+    expect(diff).toContain("+export const staged = 1")
+    expect(diff).toContain("+export const fresh = 1")
   })
 
   const checked = (script: string) =>
@@ -1285,11 +1318,20 @@ describe("nothing is lost or merged unseen", () => {
     expect(merged.mergeState).toBe("merged")
     expect(merged.finalSummary).toMatch(/were not in the review: data\/deep\/small\.db\. /)
     expect(merged.finalSummary).toMatch(/too large to copy: (my\.db, cache-notes\/|cache-notes\/, my\.db)\. /)
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(/^3 files.*my\.db/)
+    // The list says so while the folder is there, and nothing of it is stored.
+    const listed = () => listParallelWorkspaces().find((item) => item.id === record.id)
+    expect(listed()?.folderKept).toBe(true)
+    await rename(folder, `${folder}-away`)
+    expect(listed()?.folderKept).toBeUndefined()
+    await rename(`${folder}-away`, folder)
+    expect(getParallelWorkspace(record.id)?.folderKept).toBeUndefined()
+    const question = await removalQuestion(record.id)
+    expect(question).toMatch(/^3 files.*my\.db/)
     expect((await stat(join(folder, "my.db"))).size).toBe(21 * 1024 * 1024)
     // A program left running still writes there. The work is merged, so the same names are the same question.
     await writeFile(join(folder, "my.db"), "written again\n")
-    expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
+    await removeParallelWorkspaceRecord(record.id, { question })
+    expect(getParallelWorkspace(record.id)).toBeUndefined()
     expect(await exists(folder)).toBe(false)
   })
 
@@ -1519,9 +1561,11 @@ describe("work nobody has looked at yet", () => {
     const record = await agent()
     await writeFile(join(record.isolatedPath, "a.txt"), "agent\n")
     await rename(sourcePath, `${sourcePath}-moved`)
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("nothing was deleted")
+    const question = await removalQuestion(record.id)
+    expect(question).toContain("nothing was deleted")
     expect(getParallelWorkspace(record.id)).toBeDefined()
-    expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
+    await removeParallelWorkspaceRecord(record.id, { question })
+    expect(getParallelWorkspace(record.id)).toBeUndefined()
     expect(await text(join(record.isolatedPath, "a.txt"))).toBe("agent\n")
   })
 
@@ -1547,10 +1591,54 @@ describe("work nobody has looked at yet", () => {
     )
     // Something new since the question is a new question.
     await writeFile(join(record.isolatedPath, "run.log"), "log\n")
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("2 files that git ignores are deleted too")
+    const question = await removalQuestion(record.id)
+    expect(question).toContain("2 files that git ignores are deleted too")
     expect(await text(join(record.isolatedPath, "notes", "plan.md"))).toBe("by hand\n")
-    expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
+    await removeParallelWorkspaceRecord(record.id, { question })
+    expect(getParallelWorkspace(record.id)).toBeUndefined()
     expect(await exists(record.isolatedPath)).toBe(false)
+  })
+
+  test("a question about files that go is answered only by a press that saw it, within a minute", async () => {
+    await repository({ ".gitignore": "*.log\n", "a.txt": "a\n" })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "run.log"), "log\n")
+    const question = await removalQuestion(record.id)
+    expect(question).toContain("run.log")
+    // The review was closed since: the press knows of no question, so it is asked once more.
+    expect(await removalQuestion(record.id)).toBe(question)
+    expect(await removalQuestion(record.id, { question: "Another question." })).toBe(question)
+    setSystemTime(new Date(Date.now() + 61_000))
+    const late = await removalQuestion(record.id, { question })
+    setSystemTime()
+    expect(late).toBe(question)
+    expect(await text(join(record.isolatedPath, "run.log"))).toBe("log\n")
+    expect(await removalQuestion(record.id)).toBe(question)
+    await removeParallelWorkspaceRecord(record.id, { question })
+    expect(await exists(record.isolatedPath)).toBe(false)
+  })
+
+  test("a folder that a merge kept stays while its record is there, and that record asks before it goes", async () => {
+    await repository({ ".gitignore": "*.db\n", "ok.ts": "export {}\n" })
+    const a = await member("Ada")
+    const b = await member("Ben", { sharedPath: a.isolatedPath })
+    const c = await member("Cem", { sharedPath: a.isolatedPath })
+    await writeFile(join(a.isolatedPath, "big.db"), "by hand\n")
+    // As a merge leaves them that could not copy big.db out.
+    patchRecord(a.id, { status: "discarded", mergeState: "discarded" })
+    patchRecord(b.id, { status: "merged", mergeState: "merged" })
+    expect((await discardParallelWorkspace(c.id)).lastAction).toContain(
+      "Its edits stay in the folder it shared with Ben",
+    )
+    expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
+    await removeParallelWorkspaceRecord(a.id)
+    expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
+    // Cem is still listed, but a discarded agent has nothing in the folder to come back for.
+    const question = await removalQuestion(b.id)
+    expect(question).toContain("big.db")
+    expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
+    await removeParallelWorkspaceRecord(b.id, { question })
+    expect(await exists(a.isolatedPath)).toBe(false)
   })
 
   test("an ignored file with other contents, also one past the first eight, is a new question", async () => {
@@ -1558,13 +1646,17 @@ describe("work nobody has looked at yet", () => {
     const record = await agent()
     const log = (name: string) => join(record.isolatedPath, `${name}.log`)
     for (const name of "abcdefghi") await writeFile(log(name), "seen\n")
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("9 files that git ignores")
+    const first = await removalQuestion(record.id)
+    expect(first).toContain("9 files that git ignores")
     await rm(log("i"))
     await writeFile(log("j"), "not seen\n")
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("9 files that git ignores")
+    const next = await removalQuestion(record.id, { question: first })
+    expect(next).toContain("9 files that git ignores")
     await writeFile(log("a"), "by hand\n")
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("9 files that git ignores")
-    expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
+    const question = await removalQuestion(record.id, { question: next })
+    expect(question).toContain("9 files that git ignores")
+    await removeParallelWorkspaceRecord(record.id, { question })
+    expect(getParallelWorkspace(record.id)).toBeUndefined()
   })
 
   test("a build folder inside an ignored folder, and a file git is told not to look at, are named too", async () => {
@@ -1750,8 +1842,7 @@ describe("a managed copy of a repository the person goes on working in", () => {
         expect((await mergeParallelWorkspaceSelection(record.id, { files: [part] }, true)).error).toContain(
           "docs is a link to another folder now",
         )
-      for (const name of [...odd, 'o"ld.txt'])
-        expect(await text(join(sourcePath, "moved", name))).toBe(`${name}\n`)
+      for (const name of [...odd, 'o"ld.txt']) expect(await text(join(sourcePath, "moved", name))).toBe(`${name}\n`)
       await rm(join(sourcePath, "docs"))
       await rename(join(sourcePath, "moved"), join(sourcePath, "docs"))
       const quoted = parts.find((part) => part.includes("uote"))!

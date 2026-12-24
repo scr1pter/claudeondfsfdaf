@@ -7,7 +7,7 @@ import { ComputerSession } from "@/computer/session"
 import { ComputerNativeActions } from "@/computer/native-actions"
 import { ComputerKeys } from "@vectordevai/core/computer/keys"
 import { SessionV1 } from "@vectordevai/core/v1/session"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Context, Scope, Schema, Semaphore } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Context, Option, Queue, Scope, Schema, Semaphore } from "effect"
 import * as Stream from "effect/Stream"
 import { asSchema, type Tool } from "ai"
 import { Agent } from "@/agent/agent"
@@ -48,11 +48,14 @@ import { isFreeModel } from "@vectordevai/schema/free-model"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Auth } from "@/auth"
 import { ModelSlots } from "@vectordevai/core/local-mode/model-slots"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalErrors } from "@vectordevai/core/local-mode/errors"
 import { Token } from "@vectordevai/core/util/token"
 import { POLLING_ACTIONS, TerminalTool } from "@/tool/terminal"
 
 const DOOM_LOOP_THRESHOLD = 3
+// A shorter wait for a model server is over before anyone could read about it.
+const WAIT_SHOWN = "1 second"
 // Tools that change files. Without a snapshot to diff, a successful call to one of these counts as a file change for
 // the spend guard's loop rules.
 const FILE_TOOLS = new Set(["edit", "write", "apply_patch"])
@@ -1278,9 +1281,27 @@ const layer = Layer.effect(
           yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error: ctx.assistantMessage.error })
           return "stop" as const
         }
+        const turns = yield* Queue.unbounded<boolean>()
         const model = line
-          ? Provider.withPriority(streamInput.model, parentID ? "subagent" : "user")
+          ? Provider.withPriority(streamInput.model, parentID ? "subagent" : "user", (waits) =>
+              Queue.offerUnsafe(turns, waits),
+            )
           : streamInput.model
+        // Says that the turn waits for the model server, once it has waited a moment, and that it no longer does.
+        const tellWaits = Effect.gen(function* () {
+          if (!(yield* Queue.take(turns))) return
+          if (Option.isSome(yield* Queue.take(turns).pipe(Effect.timeoutOption(WAIT_SHOWN)))) return
+          const host = line ? new URL(line.origin).hostname : ""
+          yield* status.set(ctx.sessionID, {
+            type: "busy",
+            waiting: {
+              model: streamInput.model.name,
+              ...(LocalPolicy.hostClass(host) === "this-computer" ? {} : { host }),
+            },
+          })
+          yield* Queue.take(turns)
+          yield* status.set(ctx.sessionID, { type: "busy" })
+        }).pipe(Effect.forever)
 
         return yield* Effect.gen(function* () {
           yield* Effect.uninterruptibleMask((restore) =>
@@ -1352,6 +1373,7 @@ const layer = Layer.effect(
                       Stream.tap((event) => handleEvent(event)),
                       Stream.takeUntil(() => ctx.needsCompaction),
                       Stream.runDrain,
+                      (drained) => (line ? Effect.raceFirst(drained, tellWaits) : drained),
                     ),
                 ),
               ).pipe(

@@ -63,6 +63,7 @@ import { useSessionKey } from "@/pages/session/session-layout"
 import { useSettings } from "@/context/settings"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { useSDK } from "@/context/sdk"
+import { modelWait } from "@/pages/session/model-wait"
 import { useSync } from "@/context/sync"
 import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
@@ -79,10 +80,12 @@ import { handsLive } from "@/signature/screens/commands/hands-live"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { supportsImageInput } from "@/utils/task-intelligence"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
+import { refusal } from "@vectordevai/session-ui/signature/refused"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
 import { EditedFileArtifact } from "@/signature/screens/artifacts/from-chat"
 import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
+import { deniedError, DeniedLine, DeniedTurn } from "@/signature/session/denied-turn"
 import { PlanMessage, PlanStopped } from "@/signature/screens/plan/plan-rows"
 import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
@@ -151,7 +154,7 @@ const markBoundaryGesture = (input: {
   }
 }
 
-function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean }) {
+function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean; waiting?: string }) {
   const language = useLanguage()
   const vxs = useSignatureAppearance()
 
@@ -160,8 +163,8 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
       when={vxs()}
       fallback={
         <div data-slot="session-turn-thinking">
-          <TextShimmer text={language.t("ui.sessionTurn.status.thinking")} />
-          <Show when={!props.showReasoningSummaries}>
+          <TextShimmer text={props.waiting ?? language.t("ui.sessionTurn.status.thinking")} />
+          <Show when={!props.showReasoningSummaries && !props.waiting}>
             <TextReveal
               text={props.reasoningHeading}
               class="session-turn-thinking-heading"
@@ -177,8 +180,8 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
         <span data-slot="vxs-tool-glyph" data-pending="">
           <Orbit />
         </span>
-        <span data-slot="vxs-thinking-verb">{language.t("ui.sessionTurn.status.thinking")}</span>
-        <Show when={!props.showReasoningSummaries && props.reasoningHeading}>
+        <span data-slot="vxs-thinking-verb">{props.waiting ?? language.t("ui.sessionTurn.status.thinking")}</span>
+        <Show when={!props.showReasoningSummaries && !props.waiting && props.reasoningHeading}>
           <span data-slot="vxs-thinking-topic">{props.reasoningHeading}</span>
         </Show>
       </div>
@@ -233,7 +236,17 @@ export function MessageTimeline(props: {
   // completed and errored calls alike; parts outside the model fall back.
   const taskChip = (part: PartType | undefined) => {
     if (!backgroundTasks || part?.type !== "tool" || part.tool !== "task") return
+    if (refusedLaunch(part)) return
     return backgroundTasks.locate(part.id)
+  }
+  // Signature: a launch that was refused says so in a row of its own, as every refused step does, unless its phase has
+  // agents that did start.
+  const refusedLaunch = (part: PartType | undefined) => {
+    if (!vxs() || part?.type !== "tool" || part.tool !== "task" || !refusal(part.state)) return false
+    const agents = backgroundTasks?.locate(part.id)?.phase.agents ?? []
+    return getMsgParts(part.messageID)
+      .filter((item) => agents.some((agent) => agent.partID === item.id))
+      .every((item) => item.type === "tool" && refusal(item.state))
   }
   const { params, sessionKey } = useSessionKey()
   const ownerSessionKey = sessionKey()
@@ -715,6 +728,10 @@ export function MessageTimeline(props: {
     return end - message.time.created
   }
 
+  /** Whether this row holds the last group of a turn that is over. */
+  const endsTurn = (row: TimelineRowMap["AssistantPart"]) =>
+    !workingTurn(row.userMessageID) && lastAssistantGroupKey().get(row.userMessageID) === row.group.key
+
   // The last text with a row of its own, or, when every text is a note inside Hands run cards, the last note, whose
   // card then carries the turn's footer (see copyPartID).
   const assistantCopyPartID = (userMessageID: string) => {
@@ -726,6 +743,16 @@ export function MessageTimeline(props: {
     )
   }
 
+  // Signature draws what the turn used from memory under its reply (screens/brain/in-session.tsx), so the turn's own row
+  // is for a turn with no finished reply to draw it under.
+  const memoryUnderReply = (userMessageID: string) => {
+    if (!vxs()) return false
+    const id = assistantCopyPartID(userMessageID)
+    const reply = (assistantMessagesByParent().get(userMessageID) ?? emptyAssistantMessages).find((message) =>
+      getMsgParts(message.id).some((part) => part.id === id),
+    )
+    return typeof reply?.time.completed === "number"
+  }
   const undoTurn = (userMessageID: string) => {
     if (!props.actions?.revert) return
     return () => {
@@ -919,7 +946,7 @@ export function MessageTimeline(props: {
       const row = input.row()
       if (row._tag !== "AssistantPart" || row.group.type !== "part") return false
       const location = backgroundTasks?.locate(row.group.ref.partID)
-      return !!location && !location.first
+      return !!location && !location.first && !refusedLaunch(getMsgPart(row.group.ref.messageID, row.group.ref.partID))
     }
     const tight = () => {
       if (!vxs()) return false
@@ -1046,6 +1073,7 @@ export function MessageTimeline(props: {
       }
       case "AssistantPart": {
         const assistantPartRow = row as Accessor<TimelineRowByTag<"AssistantPart">>
+        const lastReply = () => assistantMessagesByParent().get(assistantPartRow().userMessageID)?.at(-1)
         return (
           <TimelineRowFrame row={assistantPartRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
@@ -1053,6 +1081,13 @@ export function MessageTimeline(props: {
               <div data-slot="session-turn-assistant-content">
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
+              <Show when={vxs() && endsTurn(assistantPartRow())}>
+                <DeniedTurn
+                  message={lastReply()}
+                  parts={getMsgParts(lastReply()?.id ?? "")}
+                  next={getMsgParts(props.userMessages.find((item) => item.id > row().userMessageID)?.id ?? "")}
+                />
+              </Show>
             </div>
           </TimelineRowFrame>
         )
@@ -1073,6 +1108,7 @@ export function MessageTimeline(props: {
                 <TimelineThinkingRow
                   reasoningHeading={thinkingRow().reasoningHeading}
                   showReasoningSummaries={settings.general.showReasoningSummaries()}
+                  waiting={modelWait(sync().data.session_status[sessionID() ?? ""], language.t)}
                 />
               </Show>
             </div>
@@ -1120,7 +1156,9 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={memoryUsedRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <KnowledgeFooter parts={getMsgParts(memoryUsedRow().userMessageID)} />
+              <Show when={!memoryUnderReply(memoryUsedRow().userMessageID)}>
+                <KnowledgeFooter parts={getMsgParts(memoryUsedRow().userMessageID)} />
+              </Show>
             </div>
           </TimelineRowFrame>
         )
@@ -1143,7 +1181,12 @@ export function MessageTimeline(props: {
                           </Card>
                         }
                       >
-                        <TurnErrorCard text={errorRow().text} label="Error" />
+                        <Show
+                          when={deniedError(errorRow().text)}
+                          fallback={<TurnErrorCard text={errorRow().text} label="Error" />}
+                        >
+                          <DeniedLine text={language.t("vxs.composer.denied.step")} />
+                        </Show>
                       </Show>
                     }
                   >

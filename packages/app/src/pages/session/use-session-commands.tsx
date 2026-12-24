@@ -374,7 +374,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       prompt: promptSession,
       request: () => client.session.revert({ sessionID, messageID: message.id }),
       updatePrompt: (promptSession) => {
-        if (parts) promptSession.set(takenBack(parts, { directory }))
+        if (!parts) return
+        promptSession.set(takenBack(parts, { directory }))
+        // A message again, whatever the box held.
+        promptSession.setShell(false)
       },
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
     })

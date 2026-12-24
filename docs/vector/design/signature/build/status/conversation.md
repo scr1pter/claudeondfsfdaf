@@ -35,12 +35,15 @@ Boards and app side by side, narrow column: `conversation.jpg`.
 
 **Button check** (`signature-controls`, Chat, the transcript): 55 controls, none dead by mouse. By keyboard it found the copy buttons dropping the focus: fixed, with a test. Two of its findings are Vectorscope's (Close and Dismiss of its panel leave the focus on nothing) and not fixed here. What it could not judge: repeated tabs, scrolling areas and plain text.
 
-## Open conflict: the smoke test
+## The smoke test
 
-`smoke/session-timeline` was to pass unchanged in the new design. All its tests pass in today's look. In the new one, two do not, because the boards say otherwise, and I followed the boards:
+Decided: the boards win in the new design. `smoke/session-timeline` has exact values for each design: 64 px above the message box in the old one, 28 in the new; an open Shell row hides its command in the old one, keeps it in the new. All of it passes in both.
 
-- "preserves the timeline gap above the composer" expects 64 px; the board has 28.
-- "renders seeded timeline in order": the whole way through the history, every row in order, passes. Its last lines expect an open Shell row to hide its command; the board keeps it (U13). Its first steps use today's Home card and message box, so they were left out for this run.
+## How a tool call ended, in words (audit 7, 225 and 226)
+
+One rule in `session-ui/src/signature/copy.ts`. A command: "passed" only with exit code 0, "failed", "timed out", "stopped", or only its time when it is not known (older sessions). A command in the background says "started in background": its row never hears how it ended, so "running" would stay there for ever. A failed call's row says "Failed" at its right; one that was refused never ran and says "Not allowed"; one cut off says "Stopped". The engine now keeps why a command has no exit code, and the exit code of a command typed with "!".
+
+The board draws a failed step without a word, so the copy check of all Chat gates now lists "Failed" as the app's own. Accepted by the coordinator's order. After it: 2.21%, 5.11%, 2.36%, 5.61%, in the order of the table.
 
 ## Tests
 
