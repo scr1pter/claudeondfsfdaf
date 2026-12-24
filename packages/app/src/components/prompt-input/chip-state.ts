@@ -6,6 +6,7 @@ import type { Message } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, on, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { modelVariantDescription, modelVariantLabel } from "@/context/model-variant"
+import type { ManualAsks } from "@/context/permission"
 import {
   MODES,
   browserStorage,
@@ -29,6 +30,7 @@ export const COMPOSER_MODES: readonly {
   readonly label: string
   readonly description: string
   readonly dot: string
+  readonly disabled?: boolean
 }[] = [
   {
     id: "manual",
@@ -44,6 +46,12 @@ export const COMPOSER_MODES: readonly {
     dot: "#e6a15c",
   },
 ]
+
+// What Manual says where it does not ask by itself.
+const MANUAL_ABOUT = {
+  rules: "Ask only where your permission settings say so",
+  nothing: "Your settings file allows everything without asking",
+}
 
 /** The mode is derived, never stored: plan mode wins over auto-accept. */
 export function composerModeOf(plan: boolean, accepting: boolean): ComposerMode {
@@ -62,16 +70,26 @@ export function createComposerMode(input: {
   accepting: Accessor<boolean>
   /** Flips auto-accept for the session, or for the directory before a session exists. */
   toggleAccepting: () => void
+  /** What Manual asks here; "mode" when left out. */
+  asks?: Accessor<ManualAsks>
 }) {
-  const value = createMemo(() => composerModeOf(input.plan(), input.accepting()))
+  const asks = () => input.asks?.() ?? "mode"
+  const value = createMemo(() => composerModeOf(input.plan(), input.accepting() || asks() === "nothing"))
+  const options = createMemo(() => {
+    const manual = asks()
+    if (manual === "mode") return COMPOSER_MODES
+    return COMPOSER_MODES.map((mode) =>
+      mode.id === "manual" ? { ...mode, description: MANUAL_ABOUT[manual], disabled: manual === "nothing" } : mode,
+    )
+  })
   const setFullAccess = (enabled: boolean) => {
     if (input.accepting() === enabled) return
     input.toggleAccepting()
   }
   return {
-    options: COMPOSER_MODES,
+    options,
     value,
-    meta: createMemo(() => COMPOSER_MODES.find((mode) => mode.id === value()) ?? COMPOSER_MODES[0]!),
+    meta: createMemo(() => options().find((mode) => mode.id === value()) ?? options()[0]!),
     set(mode: ComposerMode) {
       const target = composerModeTarget(mode)
       // Plan leaves full access first, and full access leaves plan first, so the two are never on together.

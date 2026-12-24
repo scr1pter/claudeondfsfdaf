@@ -1,0 +1,166 @@
+// What every tab of the Memory page shares: the engine client of the repository used last, the owner's memory
+// settings, one version number that reads everything again after a change, and the line that says what happened.
+import type { MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
+import { createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext } from "solid-js"
+import { errorMessage } from "@/components/settings-v2/memory"
+import { useGlobal } from "@/context/global"
+import { usePlatform, type Platform, type VaultPlatform } from "@/context/platform"
+import { useServer } from "@/context/server"
+import { useFrameContext } from "../../frame/frame-context"
+import { useSettingsRepository } from "../../settings/page-data"
+import { memoryChanged } from "./count"
+import { createRead, type Answer } from "./read"
+
+export type { ReadState } from "./read"
+export type Act = <T>(
+  run: (client: VectorClient) => Promise<{ error?: unknown; data?: T }>,
+  done: string | ((data: T | undefined) => string),
+) => Promise<boolean>
+export type BrainStatus = { tone: "ok" | "error"; text: string }
+
+declare global {
+  interface Window {
+    /** Development only: the backups bridge a test page brings, since the web app has none. */
+    __vectorBrainVault?: VaultPlatform
+    /** Development only: the account's plan a test page brings, for the same reason. */
+    __vectorBrainPlan?: NonNullable<Platform["vectorAccount"]>["codium"]
+  }
+}
+
+/** How long a row that was changed waits for the page to be read again before it takes the next press. */
+const SETTLE_MS = 3_000
+
+export function createBrain() {
+  const ctx = useFrameContext()
+  const global = useGlobal()
+  const server = useServer()
+  const platform = usePlatform()
+  const directory = useSettingsRepository()
+  const [version, setVersion] = createSignal(0)
+  const [status, setStatus] = createSignal<BrainStatus>()
+  const [answered, setAnswered] = createSignal<MemorySettings>()
+  const client = createMemo((): VectorClient | undefined => {
+    const conn = server.current
+    if (!conn) return undefined
+    const dir = directory()
+    return global.ensureServerCtx(conn).sdk.createClient(dir ? { directory: dir } : {})
+  })
+  const say = (text: string) => setStatus({ tone: "ok", text })
+  const fail = (text: string) => setStatus({ tone: "error", text })
+  const refresh = () => {
+    setVersion((value) => value + 1)
+    memoryChanged()
+  }
+
+  // What every read is about: another server or repository never shows the last one's answer.
+  const place = createMemo(() => JSON.stringify([server.key, directory() ?? ""]))
+  const reads = new Set<() => boolean>()
+  /**
+   * Resolves when no read of this page is on its way, so what is shown is what the engine last said. One slow answer
+   * holds nothing up for longer than SETTLE_MS.
+   */
+  const settled = () =>
+    new Promise<void>((resolve) =>
+      createRoot((dispose) => {
+        const done = () => {
+          clearTimeout(timer)
+          resolve()
+          dispose()
+        }
+        const timer = setTimeout(done, SETTLE_MS)
+        createEffect(() => {
+          if ([...reads].some((pending) => pending())) return
+          done()
+        })
+      }),
+    )
+  /** One read of this page. `question` names what else its answer depends on, `tick` asks again without a change. */
+  const readFrom = <T,>(
+    call: (client: VectorClient) => Promise<Answer<T>> | undefined,
+    options?: { question?: () => string; tick?: () => number },
+  ) => {
+    const read = createRead<T>(
+      () => [version(), options?.tick?.()],
+      () => {
+        const current = client()
+        return current ? call(current) : undefined
+      },
+      () => place() + (options?.question?.() ?? ""),
+    )
+    reads.add(read.pending)
+    onCleanup(() => reads.delete(read.pending))
+    return read
+  }
+
+  const settings = readFrom((current) => current.memory.settings.get({}, { throwOnError: false }))
+  // What the engine answered to the last change, until the settings are read again.
+  createEffect(() => {
+    setAnswered(settings.value ? { ...settings.value } : undefined)
+  })
+
+  // Every change goes through the engine, which checks the user's edits as it checks the agent's.
+  const act: Act = async (run, done) => {
+    const current = client()
+    if (!current) return false
+    const result = await run(current).catch((error: unknown) => ({ error, data: undefined }))
+    if (result.error) {
+      fail(errorMessage(result.error))
+      return false
+    }
+    say(typeof done === "string" ? done : done(result.data))
+    refresh()
+    return true
+  }
+
+  return {
+    t: ctx.t,
+    ctx,
+    server,
+    platform,
+    directory,
+    client,
+    version,
+    refresh,
+    status,
+    say,
+    fail,
+    clear: () => setStatus(undefined),
+    act,
+    settings: answered,
+    settingsState: settings.state,
+    /** Shows settings the engine just confirmed, until they are read again. */
+    settle: (next: MemorySettings) => setAnswered(next),
+    read: readFrom,
+    settled,
+    vault: () => platform.vault ?? (import.meta.env.DEV ? window.__vectorBrainVault : undefined),
+    /** The account's plan, when it can be read here. */
+    plan: () =>
+      (platform.vectorAccount?.codium ?? (import.meta.env.DEV ? window.__vectorBrainPlan : undefined))?.().catch(
+        () => undefined,
+      ),
+    /** Saves the owner's settings: what the engine kept shows at once, or what was there before when it refuses. */
+    configure: async (change: Parameters<VectorClient["memory"]["settings"]["update"]>[0], done: string) => {
+      const before = answered()
+      if (before) setAnswered({ ...before, ...change, facets: { ...before.facets, ...change?.facets } })
+      const saved = await act(
+        (current) =>
+          current.memory.settings.update(change).then((result) => {
+            if (result.data) setAnswered(result.data)
+            return result
+          }),
+        done,
+      )
+      if (!saved && before) setAnswered(before)
+      return saved
+    },
+  }
+}
+
+export type Brain = ReturnType<typeof createBrain>
+export const BrainContext = createContext<Brain>()
+
+export function useBrain() {
+  const brain = useContext(BrainContext)
+  if (!brain) throw new Error("The Memory page's parts need its BrainContext")
+  return brain
+}

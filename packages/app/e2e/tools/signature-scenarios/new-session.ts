@@ -19,6 +19,10 @@ export type NewSessionOptions = ScenarioOptions & {
   setup?: boolean
   /** Projects are known, but the draft is in the home folder, so none is chosen. */
   home?: boolean
+  /** A folder inside vector can be opened as well; the engine names the repository it is in. */
+  inside?: boolean
+  /** The repositories are on no branch, as after checking out a commit. */
+  detached?: boolean
   /** The engine answers nothing about its health. */
   offline?: boolean
   /** The engine has no research agent in vector-codium, so Deep research cannot run there. */
@@ -53,7 +57,7 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
     ? []
     : options.long
       ? [long, ...projects.map((item) => item.directory), `${HOME}/notes`]
-      : projects.map((item) => item.directory)
+      : [...(options.inside ? [`${HOME}/vector/packages/app`] : []), ...projects.map((item) => item.directory)]
   return {
     ...inner,
     directory,
@@ -92,7 +96,9 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
       await inner.setup?.(page, baseURL)
       const branch = (route: Route) => projects.find((item) => item.directory === folder(route))?.branch ?? "main"
       await page.route(/\/vcs(?:\?|$)/, (route) =>
-        data(route) ? json(route, { branch: branch(route), default_branch: "main" }) : route.fallback(),
+        data(route)
+          ? json(route, { ...(options.detached ? {} : { branch: branch(route) }), default_branch: "main" })
+          : route.fallback(),
       )
       await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
         data(route)
@@ -139,6 +145,19 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       }
       // The home folder is no repository: the engine keeps it in its "global" project, whose own folder is "/".
+      if (options.inside)
+        await page.route(/\/project\/current(?:\?|$)/, (route) => {
+          const top = projects.find((item) => folder(route)?.startsWith(`${item.directory}/`))
+          return data(route) && top
+            ? json(route, {
+                id: top.id,
+                worktree: top.directory,
+                vcs: "git",
+                time: { created: NOW, updated: NOW },
+                sandboxes: [],
+              })
+            : route.fallback()
+        })
       if (options.home) {
         const record = (item: { id: string; directory: string }) => ({
           id: item.id,

@@ -168,6 +168,89 @@ test("flag on: the Panels menu lists the panes with the boards' glyphs and works
   await expect(trigger).toHaveAttribute("aria-pressed", "false")
 })
 
+test("flag on: the context ring opens the small pop-up, and the usage pill the Context pane", async ({ page }) => {
+  await open(page)
+  const ring = page.getByRole("button", { name: "View context usage", exact: true })
+  const popup = page.getByRole("dialog", { name: "Context", exact: true })
+  const panel = page.locator("#review-panel")
+  await expect(ring).toHaveCount(1)
+  await expect(ring).toHaveAttribute("aria-haspopup", "dialog")
+  await expect(ring).toHaveAttribute("aria-expanded", "false")
+
+  await ring.click()
+  await expect(popup).toContainText("38% used")
+  await expect(ring).toHaveAttribute("aria-expanded", "true")
+  await expect(panel).toHaveAttribute("aria-hidden", "true")
+  // It hangs from the ring: 360 wide, 6 under it, their right ends in one line.
+  await expect
+    .poll(async () => {
+      const [from, to] = [await ring.boundingBox(), await popup.boundingBox()]
+      if (!from || !to) return undefined
+      return {
+        width: to.width,
+        gap: to.y - from.y - from.height,
+        right: Math.round(to.x + to.width - from.x - from.width),
+      }
+    })
+    .toEqual({ width: 360, gap: 6, right: 0 })
+  await page.keyboard.press("Escape")
+  await expect(popup).toHaveCount(0)
+  await expect(ring).toBeFocused()
+
+  // The ring closes it too, and what it shows in full is the pane the pill opens and closes.
+  await ring.click()
+  await expect(popup).toBeVisible()
+  await ring.click()
+  await expect(popup).toHaveCount(0)
+  await ring.click()
+  await popup.getByRole("button", { name: "Session details" }).click()
+  await expect(popup).toHaveCount(0)
+  await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
+  const pill = page.locator('[data-vxs-row2] [data-vxs-part="usage"]')
+  await pill.click()
+  await expect(page.locator('[data-vxs-header] [data-vxs-tool="panels"]')).toHaveAttribute("aria-pressed", "false")
+  await pill.click()
+  await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
+  await expect(popup).toHaveCount(0)
+})
+
+test("flag on: the pop-up of the context stays open over the ring's hover card, and one Escape closes it", async ({
+  page,
+}) => {
+  await open(page)
+  const ring = page.getByRole("button", { name: "View context usage", exact: true })
+  const popup = page.getByRole("dialog", { name: "Context", exact: true })
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+
+  // The mouse has been on the ring for a while, comes for a quick click, or it is opened by keyboard.
+  const ways = [
+    async () => {
+      await ring.hover()
+      await expect(card).toBeVisible()
+      await ring.click()
+    },
+    () => ring.click(),
+    async () => {
+      await ring.focus()
+      await page.keyboard.press("Enter")
+    },
+  ]
+  for (const way of ways) {
+    await page.mouse.move(400, 500)
+    await way()
+    await expect(popup).toBeVisible()
+    // Longer than the hover card takes to come and go.
+    await page.waitForTimeout(900)
+    await expect(popup).toBeVisible()
+    await expect(card).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(popup).toHaveCount(0)
+    await expect(ring).toBeFocused()
+    await ring.blur()
+    await expect(card).toHaveCount(0)
+  }
+})
+
 test("flag on: the session menu takes the keyboard and gives focus back", async ({ page }) => {
   await open(page)
   const trigger = page.getByRole("button", { name: "More options" })

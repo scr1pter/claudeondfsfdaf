@@ -10,6 +10,7 @@ import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
+import { giveFocusBack } from "../settings/pages/give-focus-back"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { HiddenNavOrder } from "../sidebar/tree/nav"
 import { SignatureFeeds } from "./feeds"
@@ -19,6 +20,7 @@ import { HiddenSidebarChrome } from "./hidden-chrome"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
+import { useWindowMaterialAttribute } from "./window-material"
 
 /** Registers every command file once, and lets `override` keybinds beat legacy ones (B12). */
 export function useSignatureCommands() {
@@ -57,7 +59,14 @@ export function useSignatureCommands() {
 }
 
 /** The message box, or the page of Settings, which has none. */
-const FALLBACK = '[data-component="prompt-input"], [data-vxs-settings="content"]'
+const SETTINGS = '[data-vxs-settings="content"]'
+const FALLBACK = `[data-component="prompt-input"], ${SETTINGS}`
+
+/**
+ * Nowhere the keyboard goes back to: today's dialogs, those of the new design, where a question is an alertdialog, and
+ * a menu, whose rows are gone with it.
+ */
+const PASSING = '[role="dialog"], [role="alertdialog"], [data-dialog-layer], [role="menu"]'
 
 /**
  * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
@@ -70,16 +79,26 @@ function useDialogFocus() {
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
   }
   makeEventListener(document, "focusin", (event) => {
-    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
-    focus.last = event.target
+    if (!(event.target instanceof HTMLElement)) return
+    // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
+    const menu = event.target.closest('[role="menu"]')
+    const place = menu
+      ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`)
+      : event.target
+    if (place && !place.closest(PASSING)) focus.last = place
   })
-  const free = () => document.activeElement === document.body
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
-  const restore = (looks: number, wait: number) => {
+  // What was said yes to can still be saved, which disables the control that asked, or takes it away in the end. The
+  // page of Settings has the keyboard meanwhile (`resting`) and hands it on, unless the person has gone elsewhere.
+  const restore = (last: HTMLElement | undefined, looks: number, wait: number, resting?: Element) => {
     focus.timer = setTimeout(() => {
-      if (free() && focus.last?.isConnected) focus.last.focus({ preventScroll: true })
-      if (free()) document.querySelector<HTMLElement>(FALLBACK)?.focus({ preventScroll: true })
-      if (looks > 1) restore(looks - 1, 50)
+      const free = () => document.activeElement === document.body || document.activeElement === resting
+      if (free() && last?.isConnected) last.focus({ preventScroll: true })
+      const fallback = document.activeElement === document.body && document.querySelector<HTMLElement>(FALLBACK)
+      if (fallback) fallback.focus({ preventScroll: true })
+      const rests = fallback && fallback.matches(SETTINGS) ? fallback : resting
+      if (looks > 1) return restore(last, looks - 1, 50, rests)
+      if (rests && last?.matches(":disabled")) giveFocusBack(last, rests)
     }, wait)
   }
   createEffect(
@@ -87,7 +106,7 @@ function useDialogFocus() {
       () => !!dialog.active,
       (open, before) => {
         clearTimeout(focus.timer)
-        if (!open && before) restore(10, 0)
+        if (!open && before) restore(focus.last, 10, 0)
       },
     ),
   )
@@ -119,6 +138,7 @@ function useSingleEscape() {
 
 export function SignatureFrame() {
   useSignatureCommands()
+  useWindowMaterialAttribute()
   useDialogFocus()
   useSingleEscape()
   const sidebar = useShellSidebar()

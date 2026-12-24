@@ -35,7 +35,7 @@ const triggers = (list: readonly SlashRow[]) => list.map((row) => row.trigger)
 describe("slashRows", () => {
   test("lists the board's rows in its groups and order", () => {
     const list = rows()
-    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["computeragent", "cloud", "browser"])
+    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["hands", "cloud", "browser"])
     expect(triggers(list.filter((row) => row.group === "plan"))).toEqual(["plan", "vectorscope", "review", "workflow"])
     expect(triggers(list.filter((row) => row.group === "yours"))).toEqual([])
     expect(triggers(list).slice(7)).toEqual([
@@ -110,7 +110,7 @@ describe("slashRows", () => {
   })
 
   test("a note stands on its row and can block it", () => {
-    const row = rows({ notes: { computeragent: { text: "Off — set it up", blocked: false } } })[0]
+    const row = rows({ notes: { hands: { text: "Off — set it up", blocked: false } } })[0]
     expect([row.note, row.blocked]).toEqual(["Off — set it up", false])
   })
 })
@@ -137,13 +137,13 @@ describe("rankSlash", () => {
 
   test("/co puts the names that start with it first, then the words that do, group by group", () => {
     const list = rankSlash(rows(), "co")
-    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["computeragent", "cloud", "browser"])
+    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["hands", "cloud", "browser"])
     expect(triggers(list.filter((row) => row.group === "session")).slice(0, 3)).toEqual([
       "compact",
       "context",
       "codespace",
     ])
-    expect(list[0].trigger).toBe("computeragent")
+    expect(list[0].trigger).toBe("compact")
   })
 
   test("the first row is what was typed in full, not a row whose words say it", () => {
@@ -159,7 +159,7 @@ describe("rankSlash", () => {
   })
 
   test("the computer row answers to the words people use for it", () => {
-    expect(triggers(rankSlash(rows(), "mouse"))).toEqual(["computeragent"])
+    expect(triggers(rankSlash(rows(), "mouse"))).toEqual(["hands"])
   })
 
   test("nothing matches", () => {
@@ -240,10 +240,10 @@ describe("slashSend", () => {
   test("a prompt command runs with the words after it, on one line or many", () => {
     expect(send("/computer open Xcode and run the tests")).toMatchObject({
       kind: "run",
-      row: { trigger: "computeragent" },
+      row: { trigger: "hands" },
       text: "open Xcode and run the tests",
     })
-    expect(send("/computeragent open Xcode")).toMatchObject({
+    expect(send("/hands open Xcode")).toMatchObject({
       kind: "run",
       row: { id: "vxs.computer" },
       text: "open Xcode",
@@ -268,20 +268,20 @@ describe("slashSend", () => {
 
   test("a command that is not in the menu now sends nothing", () => {
     const list = rows({ options: appOptions.filter((item) => item.id !== "vxs.computer") })
-    for (const text of ["/computeragent", "/computer open Notes"])
-      expect(send(text, "normal", list)).toEqual({ kind: "stays", trigger: "computeragent", why: "absent" })
+    for (const text of ["/hands", "/computer open Notes"])
+      expect(send(text, "normal", list)).toEqual({ kind: "stays", trigger: "hands", why: "absent" })
   })
 
-  test("a user's own /computeragent leaves Vector's row the name /computer", () => {
-    const list = rows({ engine: [...engine, { name: "computeragent", description: "Ours", source: "command" }] })
-    expect(send("/computeragent x", "normal", list)).toEqual({ kind: "pass" })
+  test("a user's own /hands leaves Vector's row the name /computer", () => {
+    const list = rows({ engine: [...engine, { name: "hands", description: "Ours", source: "command" }] })
+    expect(send("/hands x", "normal", list)).toEqual({ kind: "pass" })
     expect(send("/computer x", "normal", list)).toMatchObject({ kind: "run", row: { id: "vxs.computer" }, text: "x" })
   })
 
   test("a user's own /computer keeps its name", () => {
     const list = rows({ engine: [...engine, { name: "computer", description: "Ours", source: "command" }] })
     expect(send("/computer x", "normal", list)).toEqual({ kind: "pass" })
-    expect(send("/computeragent x", "normal", list)).toMatchObject({ kind: "run", row: { id: "vxs.computer" } })
+    expect(send("/hands x", "normal", list)).toMatchObject({ kind: "run", row: { id: "vxs.computer" } })
   })
 })
 

@@ -13,7 +13,7 @@ import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { computerAsk } from "@/features/computer/ask-model"
 import "./session-permission-dock.css"
 import { readWorkflowAsk, reasonLine } from "@/features/background-tasks/workflow-model"
-import { WorkflowPlanView } from "@/features/background-tasks/workflow-dialog"
+import { WorkflowPlanView } from "@/features/background-tasks/workflow-plan-view"
 import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
 
 type PermissionDockProps = {
@@ -36,6 +36,9 @@ function GenericPermissionDock(props: PermissionDockProps) {
   const language = useLanguage()
 
   const toolDescription = () => {
+    // The engine says in words what a browser action that asks every time would do; its pattern names only the element.
+    if (props.request.permission === "browser_sensitive" && typeof props.request.metadata.description === "string")
+      return props.request.metadata.description
     const key = `settings.permissions.tool.${props.request.permission}.description`
     const value = language.t(key as Parameters<typeof language.t>[0])
     if (value === key) return ""
@@ -55,6 +58,14 @@ function GenericPermissionDock(props: PermissionDockProps) {
   // A workflow ask carries its plan. Always allow shows only for a plan within the configured defaults ("run"); any
   // other pattern asks every time, and the reason line says why (G.3, I15).
   const workflow = () => readWorkflowAsk(props.request)
+  // What an edit would change: its diff, or the shell command that writes the file.
+  const change = () => {
+    const diff = props.request.permission === "edit" ? props.request.metadata?.diff : connectConsentDiff(props.request)
+    if (typeof diff === "string" && diff) return { title: "Changes to apply", text: diff }
+    const command = props.request.permission === "edit" ? props.request.metadata?.command : undefined
+    if (typeof command === "string" && command)
+      return { title: language.t("session.permission.unsandboxed.command"), text: command }
+  }
   const requiresConnectConfirmation = () => PermissionPolicy.requiresConnectConfirmation(props.request.permission)
   const canAlways = () => {
     if (requiresConnectConfirmation()) return false
@@ -123,14 +134,14 @@ function GenericPermissionDock(props: PermissionDockProps) {
         )}
       </Show>
 
-      <Show when={connectConsentDiff(props.request)}>
-        {(diff) => (
+      <Show when={change()}>
+        {(shown) => (
           <div data-slot="permission-row">
             <span data-slot="permission-spacer" aria-hidden="true" />
             <div data-component="connect-permission-patch">
-              <div data-slot="connect-permission-patch-title">Changes to apply</div>
-              <pre role="region" aria-label="Changes to apply" tabIndex={0}>
-                {diff()}
+              <div data-slot="connect-permission-patch-title">{shown().title}</div>
+              <pre role="region" aria-label={shown().title} tabIndex={0}>
+                {shown().text}
               </pre>
             </div>
           </div>

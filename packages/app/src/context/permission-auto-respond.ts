@@ -1,4 +1,5 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { canAutoAcceptPermission } from "./permission-policy"
 
 export function acceptKey(sessionID: string, directory?: string) {
@@ -40,9 +41,13 @@ export function sessionLineage(session: { id: string; parentID?: string }[], ses
   return ids
 }
 
+/**
+ * Whether auto-accept answers a request. The mode the engine holds for the conversation decides, where it holds one: in
+ * Manual no older setting of this window answers for the person.
+ */
 export function autoRespondsPermission(
   autoAccept: Record<string, boolean>,
-  session: { id: string; parentID?: string }[],
+  session: (PermissionMode.Node & { id: string; parentID?: string })[],
   permission: { sessionID: string; permission?: string; always?: string[]; patterns?: string[] },
   directory?: string,
   /** A session set to ask also asks for its subagents where the folder's setting would not (Signature). */
@@ -50,6 +55,8 @@ export function autoRespondsPermission(
 ) {
   if (!canAutoAcceptPermission(permission.permission, permission.always, permission.patterns)) return false
   const lineage = sessionLineage(session, permission.sessionID)
+  const mark = PermissionMode.of(lineage.flatMap((id) => session.find((item) => item.id === id) ?? []))
+  if (mark) return mark.mode === "full"
   const nearest = (values: (boolean | undefined)[]) => values.find((item): item is boolean => item !== undefined)
   // It only ever asks more: a session set to ask covers the agents under it.
   if (asksBelow && nearest(lineage.map((id) => autoAccept[acceptKey(id, directory)] ?? autoAccept[id])) === false)

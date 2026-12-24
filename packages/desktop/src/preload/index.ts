@@ -314,6 +314,14 @@ const api: ElectronAPI = {
     return () => ipcRenderer.removeListener("zoom-factor-changed", handler)
   },
   setTitlebar: (theme) => ipcRenderer.invoke("set-titlebar", theme),
+  windowMaterial: {
+    set: (design) => ipcRenderer.invoke("set-window-design", design),
+    onChange: (cb) => {
+      const handler = (_: unknown, material: Parameters<typeof cb>[0]) => cb(material)
+      ipcRenderer.on("window-material", handler)
+      return () => ipcRenderer.removeListener("window-material", handler)
+    },
+  },
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
   runBrowserAgent: (input) => ipcRenderer.invoke("browser-agent-command", input),
@@ -328,6 +336,12 @@ const api: ElectronAPI = {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
     ipcRenderer.on("browser-agent-activity", handler)
     return () => ipcRenderer.removeListener("browser-agent-activity", handler)
+  },
+  previewInspect: (input) => ipcRenderer.invoke("preview-inspect-command", input),
+  onPreviewInspect: (cb) => {
+    const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+    ipcRenderer.on("preview-inspect-event", handler)
+    return () => ipcRenderer.removeListener("preview-inspect-event", handler)
   },
   browserWindow: {
     open: (input) => ipcRenderer.invoke("browser-window-open", input),
@@ -368,7 +382,7 @@ const api: ElectronAPI = {
     mergeSelection: (id, selection, force, expected) =>
       ipcRenderer.invoke("parallel-workspaces-merge-selection", id, selection, force, expected),
     discard: (id) => ipcRenderer.invoke("parallel-workspaces-discard", id),
-    remove: (id) => ipcRenderer.invoke("parallel-workspaces-remove", id),
+    remove: (id, shown) => ipcRenderer.invoke("parallel-workspaces-remove", id, shown),
   },
   researchWatch: {
     list: () => ipcRenderer.invoke("research-watch-list"),
@@ -557,6 +571,18 @@ const api: ElectronAPI = {
   },
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
+  importSignins: {
+    supported: process.platform === "darwin",
+    imported: () => ipcRenderer.invoke("import-signins-imported"),
+    listProfiles: () => ipcRenderer.invoke("import-signins-profiles"),
+    listSites: (profile) => ipcRenderer.invoke("import-signins-sites", profile),
+    // Only shortly after a click or a key press, which Chromium records and a script cannot make up.
+    importSites: async (input) =>
+      navigator.userActivation.isActive
+        ? ipcRenderer.invoke("import-signins-import", input)
+        : { ok: false, reason: "failed" },
+    removeImported: () => ipcRenderer.invoke("import-signins-remove"),
+  },
   captureArtifact: (input) => ipcRenderer.invoke("artifact-capture", input),
 }
 

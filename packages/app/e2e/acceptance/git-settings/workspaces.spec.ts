@@ -3,7 +3,7 @@ import { readFile, realpath, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
-import { engineJSON, engineSend, git, openSessionID } from "./support"
+import { engineJSON, engineSend, git, openSessionID, toast } from "./support"
 
 // Feature 73: workspaces, git worktrees of a project. The new-session page's "Run session in" menu runs a session in
 // the project ("Local"), in a "New workspace" made for it, or in an existing one ("Workspace…"). The engine keeps them
@@ -12,8 +12,9 @@ import { engineJSON, engineSend, git, openSessionID } from "./support"
 
 type Worktree = { name: string; branch?: string; directory: string }
 
+// The menu's button carries the choice as its name. The sidebar has a "New workspace" button too, which opens no menu.
 function workspaceMenu(page: Page, label: string) {
-  return page.getByRole("button", { name: label, exact: true })
+  return page.getByRole("button", { name: label, exact: true }).and(page.locator("[aria-haspopup]"))
 }
 
 async function sessionDirectory(page: Page) {
@@ -93,24 +94,57 @@ test("the engine resets a workspace to the default branch and deletes it", async
 })
 
 test("a workspace can be reset or deleted from the app", async ({ page }) => {
-  // bug: the app has no control left that resets or deletes a workspace. The only callers of worktree.reset and
-  // worktree.remove are the Reset/Delete workspace dialogs of the legacy sidebar (pages/layout.tsx DialogResetWorkspace,
-  // DialogDeleteWorkspace, reached from sidebar-workspace.tsx), which renders only under /:dir routes; with the new
-  // layout always on (context/settings.tsx newLayoutDesigns = true) those routes redirect to a /new-session draft. The
-  // new-session page's "Run session in" menu lists workspaces but offers neither action, and nothing else does.
-  // Repro: make a workspace (New workspace, send a prompt), then look for "Reset workspace" or "Delete workspace".
-  test.fail(true, "bug: no control in the app resets or deletes a workspace; only the unreachable legacy sidebar had them")
   const project = await newProject("workspace-controls")
   const created = await engineSend<Worktree>("POST", "/experimental/worktree", { name: "controls" }, project)
   await expect.poll(() => existsSync(path.join(created.directory, "README.md"))).toBe(true)
+  await writeFile(path.join(created.directory, "scratch.txt"), "left over\n")
   await openProject(page, project)
   await newSession(page)
-  await workspaceMenu(page, "Local").click()
-  await page.getByRole("menuitem", { name: "Workspace…" }).hover()
-  const item = page.getByRole("menuitem", { name: path.basename(created.directory), exact: true })
-  await expect(item).toBeVisible()
-  await item.click({ button: "right" })
-  await expect(
-    page.getByRole("menuitem", { name: /^(Reset|Delete) workspace$/ }).or(page.getByRole("button", { name: /^(Reset|Delete) workspace$/ })),
-  ).toHaveCount(2)
+
+  // A right click on a workspace in the menu shows Reset and Delete under it.
+  const manage = async () => {
+    await workspaceMenu(page, "Local").click()
+    await page.getByRole("menuitem", { name: "Workspace…" }).hover()
+    const item = page.getByRole("menuitem", { name: path.basename(created.directory), exact: true })
+    await expect(item).toBeVisible()
+    await item.click({ button: "right" })
+    await expect(
+      page
+        .getByRole("menuitem", { name: /^(Reset|Delete) workspace$/ })
+        .or(page.getByRole("button", { name: /^(Reset|Delete) workspace$/ })),
+    ).toHaveCount(2)
+  }
+  const confirm = async (action: "Reset workspace" | "Delete workspace") => {
+    await page.getByRole("menuitem", { name: action, exact: true }).click()
+    const dialog = page.getByRole("dialog").filter({ hasText: `${action} "${path.basename(created.directory)}"?` })
+    await expect(dialog).toContainText("Unmerged changes detected in this workspace.")
+    return { dialog, button: dialog.getByRole("button", { name: action, exact: true }) }
+  }
+
+  // Cancel changes nothing; Reset puts the workspace back on the default branch.
+  await manage()
+  const cancelled = await confirm("Reset workspace")
+  await cancelled.dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(cancelled.dialog).toBeHidden()
+  expect(existsSync(path.join(created.directory, "scratch.txt"))).toBe(true)
+  await manage()
+  await (await confirm("Reset workspace")).button.click()
+  await expect(toast(page, "Workspace now matches the default branch.")).toBeVisible()
+  expect(existsSync(path.join(created.directory, "scratch.txt"))).toBe(false)
+  expect(git(created.directory, "status", "--porcelain")).toBe("")
+
+  // Delete removes the folder, git's entry and the menu's, also after a reload.
+  await writeFile(path.join(created.directory, "scratch.txt"), "left over again\n")
+  await manage()
+  await (await confirm("Delete workspace")).button.click()
+  await expect.poll(() => existsSync(created.directory)).toBe(false)
+  await expect.poll(() => git(project, "worktree", "list", "--porcelain")).not.toContain(created.directory)
+  const gone = async () => {
+    await workspaceMenu(page, "Local").click()
+    await expect(page.getByRole("menuitem", { name: "New workspace" })).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: "Workspace…" })).toHaveCount(0)
+  }
+  await gone()
+  await page.reload()
+  await gone()
 })

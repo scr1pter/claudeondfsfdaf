@@ -1,0 +1,126 @@
+export * as Manual from "./manual"
+
+import { createHash } from "node:crypto"
+import { Effect, Schema } from "effect"
+import type { Database } from "@vectordevai/core/database/database"
+import type { EventV2 } from "@vectordevai/core/event"
+import { SessionMode } from "@vectordevai/core/session/mode"
+import { SessionV1 } from "@vectordevai/core/v1/session"
+import type { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import type { Config } from "@/config/config"
+import { Permission } from "@/permission"
+import { ShellID } from "@/tool/shell/id"
+import type { Session } from "./session"
+import type { SessionID } from "./schema"
+
+/*
+ * Manual asks before every change to a file and every command.
+ *
+ * Where the mode is kept: one mark in the conversation's metadata (PermissionMode.KEY), so it is in the database, is
+ * there after a reload or a restart, and reaches every window with the session. A conversation without a mark never had
+ * a person at a message box (an automation, `vector run`, the SDK, an old conversation) and runs as it always did.
+ *
+ * When it is read: at every question (`rules`), from the database, so a change counts from the next edit or command,
+ * also in the middle of a turn. Planning steps do not come here: PlanGuard's rules stay the last word there.
+ *
+ * Helpers have no mark. They follow the nearest one above them (SessionMode.effective), so they also follow a change.
+ * A fork has nothing above it, so Session.fork copies the mark in force. Vector's own runs (`internal`: reviews,
+ * connected tools) have none.
+ *
+ * Who sets it: only `set`, behind the owner-only route POST /session/:id/mode, which the message box calls before it
+ * sends. The window shows a key it keeps to itself, and the mark holds that key's hash: Manual can be loosened only
+ * with the key that set it, so an agent, a phone, a guest or another program with the server's password cannot. Every
+ * other write of the metadata leaves the mark as it is (SessionMode.normalize).
+ *
+ * What may still go unasked in Manual: what the person's own global settings allow, and what they answered with
+ * "Always allow". An allow from anywhere else (Vector's defaults, a repository, the session's own rules) becomes a
+ * question, and a deny or an ask stays.
+ */
+
+/** The permissions every change to a file and every command is asked under, whichever tool makes it. */
+export const ACTS = ["edit", ShellID.ToolID]
+
+/** The mode in force for a session now. One that is not stored (a tool run outside any conversation) is read as given. */
+export const mode = Effect.fn("Manual.mode")(function* (
+  sessions: Pick<Session.Interface, "get">,
+  session: Pick<Session.Info, "id" | "parentID" | "metadata" | "internal">,
+) {
+  const mark = yield* SessionMode.effective(
+    (id) =>
+      sessions
+        .get(id as SessionID)
+        .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(id === session.id ? session : undefined))),
+    session.id,
+  )
+  return mark?.mode
+})
+
+/** The rules a change or a command is asked under: those it had and, in Manual, a question for each unasked allow. */
+export const rules = Effect.fn("Manual.rules")(function* (input: {
+  sessions: Pick<Session.Interface, "get">
+  config: Pick<Config.Interface, "getGlobal">
+  session: Pick<Session.Info, "id" | "parentID" | "metadata" | "internal">
+  agent: string
+  request: Pick<PermissionV1.Request, "permission" | "patterns">
+  ruleset: PermissionV1.Ruleset
+}) {
+  const permission = input.request.permission
+  const allowed = input.request.patterns.filter(
+    (pattern) => Permission.evaluate(permission, pattern, input.ruleset).action === "allow",
+  )
+  if (allowed.length === 0 || (yield* mode(input.sessions, input.session)) !== "manual") return input.ruleset
+  const global = yield* input.config.getGlobal()
+  const own = Permission.fromConfig({ ...global.permission })
+  const agent = Permission.fromConfig({ ...global.agent?.[input.agent]?.permission })
+  return [
+    ...input.ruleset,
+    ...allowed
+      .filter((pattern) => Permission.evaluate(permission, pattern, own, agent).action !== "allow")
+      .map((pattern) => ({
+        permission,
+        pattern: PermissionPolicy.commandPattern(permission, pattern),
+        action: "ask" as const,
+      })),
+  ]
+})
+
+export const REFUSED =
+  "This conversation was set to Manual in another window. Change the mode there, or start a new conversation."
+
+export class RefusedError extends Schema.TaggedErrorClass<RefusedError>()("Manual.RefusedError", {
+  message: Schema.String,
+}) {}
+
+/** Sets the mode, for the window whose `key` this is. In one transaction, so nothing changes the mark in between. */
+export const set = Effect.fn("Manual.set")(function* (
+  input: {
+    db: Database.Interface["db"]
+    events: Pick<EventV2.Interface, "publish">
+    sessions: Pick<Session.Interface, "get">
+  },
+  sessionID: SessionID,
+  next: { mode: PermissionMode.Mode; key: string },
+) {
+  const by = createHash("sha256").update(next.key).digest("hex")
+  return yield* input.db.transaction(
+    () =>
+      Effect.gen(function* () {
+        const session = yield* input.sessions.get(sessionID)
+        const current = yield* SessionMode.stored(input.db, sessionID)
+        if (current?.mode === "manual" && next.mode === "full" && current.by !== by)
+          return yield* new RefusedError({ message: REFUSED })
+        if (current?.mode === next.mode) return session
+        const info = {
+          ...session,
+          metadata: { ...session.metadata, [PermissionMode.KEY]: { mode: next.mode, by } },
+        }
+        yield* input.events
+          .publish(SessionV1.Event.Updated, { sessionID, info })
+          .pipe(Effect.provideService(SessionMode.Setting, true))
+        return info
+      }),
+    { behavior: "immediate" },
+  ).pipe(Effect.catchTag("SqlError", Effect.die))
+})
