@@ -55,6 +55,8 @@ export function createFindingActions(input: {
   const remembered = rememberedRules()
   // Finding id → the rule that was saved for it, where that is kept for longer than these actions live.
   const rules = input.held?.rules
+  // The last press for each finding: after Undo and a second press, the first one's answer is not the second one's.
+  const presses = new Map<string, symbol>()
 
   /** Returns the reason it ends with: a rule that could not be saved leaves the finding dismissed. */
   const dismiss = async (finding: ReviewFindingView, reason: string) => {
@@ -64,6 +66,10 @@ export function createFindingActions(input: {
     const api = rulesApi()
     if (!api || !directory) return reason
     rules?.[1]((current) => without(current, finding.id))
+    const press = Symbol()
+    presses.set(finding.id, press)
+    // Undo may have been pressed meanwhile: it takes the rule back, and the finding is not dismissed any more.
+    const stands = () => presses.get(finding.id) === press && dismissed()[finding.id] === REMEMBER
     // The rule lands in .vector/RULES.md, which every later review reads as the repository's instructions.
     return remembered
       .save(finding.id, api, {
@@ -73,18 +79,13 @@ export function createFindingActions(input: {
       })
       .then(
         (rule) => {
-          // Undo was pressed meanwhile: it takes the rule back, and the finding is not dismissed any more.
-          if (rule && dismissed()[finding.id] === REMEMBER)
-            rules?.[1]((current) => ({ ...current, [finding.id]: rule }))
-          setDismissed((current) =>
-            current[finding.id] === REMEMBER ? { ...current, [finding.id]: REMEMBERED } : current,
-          )
+          if (!stands()) return REMEMBERED
+          if (rule) rules?.[1]((current) => ({ ...current, [finding.id]: rule }))
+          setDismissed((current) => ({ ...current, [finding.id]: REMEMBERED }))
           return REMEMBERED
         },
         (cause: unknown) => {
-          setDismissed((current) =>
-            current[finding.id] === REMEMBER ? { ...current, [finding.id]: "Dismissed" } : current,
-          )
+          if (stands()) setDismissed((current) => ({ ...current, [finding.id]: "Dismissed" }))
           input.fail(`${REMEMBER_COPY.failed}: ${pullRequestErrorMessage(cause)}`)
           return "Dismissed"
         },

@@ -331,6 +331,17 @@ test("documents: open one, edit a record, keep the suggestions, go back", async 
   await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
   await record.getByRole("button", { name: "Save" }).click()
   await expect(record).toContainText("Brain helpers have their own share.")
+  // A typed path is kept too, also from the empty field after it.
+  await record.getByRole("button", { name: /^More/ }).click()
+  await page.getByRole("menuitem", { name: /^Link to file/ }).click()
+  const path = record.getByRole("form").getByRole("textbox").first()
+  await path.fill("src/auth/session.ts")
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Escape")
+  await expect(path).toHaveValue("src/auth/session.ts")
+  await path.fill("")
+  await page.keyboard.press("Escape")
+  await expect(path).toHaveCount(0)
   await expect(record).toContainText("Edited by you")
   await expect(record.getByRole("button", { name: "Edit" })).toBeFocused()
 

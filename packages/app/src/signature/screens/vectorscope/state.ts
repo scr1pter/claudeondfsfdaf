@@ -8,8 +8,10 @@ import { mergeReviewConfig, REVIEW_CONFIG_PATH } from "@vectordevai/core/review/
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useModels } from "@/context/models"
+import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
+import { useTabs } from "@/context/tabs"
 import { useLocalStatus } from "@/features/local/use-local"
 import {
   askAgentPrompt,
@@ -70,6 +72,7 @@ export function provideVectorscope(state: VectorscopeState) {
 
 export function createVectorscope(ctx: FrameContext) {
   const serverSDK = useServerSDK()
+  const tabs = useTabs()
   const serverSync = useServerSync()
   const providers = useProviders()
   const models = useModels()
@@ -380,8 +383,10 @@ export function createVectorscope(ctx: FrameContext) {
   type Asked = { draft: string; context: boolean }
   const [asks, setAsks] = createSignal<Record<string, Asked>>({})
   const [asking, setAsking] = createSignal<string>()
-  const draftKey = (finding: ReviewFindingView) =>
-    [repository(), subject(), finding.path, finding.title].map((part) => String(part ?? "")).join("\n")
+  // A finding's id is made from what it says, so the same one has it again.
+  const draftKey = (finding: ReviewFindingView) => [repository(), subject(), finding.id].join("\n")
+  // The page of the review goes while it runs: a box that came back by itself would take the keyboard.
+  createEffect(on(model.reviewing, (running) => running && setAsking(undefined)))
   type Sent = { id: string; title: string; path: string; text: string; before: readonly string[] }
   const [sent, setSent] = createSignal<Record<string, Sent>>({})
   const sentKey = (id: string) => `${shownId() ?? ""}:${id}`
@@ -448,22 +453,26 @@ export function createVectorscope(ctx: FrameContext) {
       const run = sentKey(now.finding.id)
       const task = openTask()
       const pr = model.panel.view === "changes" ? undefined : model.selected()
+      const fresh = { server: ServerConnection.key(serverSDK().server), directory: repository() }
       const text = [now.draft.trim(), ...(now.context ? [askAgentPrompt(pr, now.finding)] : [])].join("\n\n")
       setAsking(undefined)
       void handOver(() => {
         const before = task ? said(task.id) : []
         // Only for the task that the box named: the person may have opened another one meanwhile. Its message box takes
-        // the message, unless it holds unsent words or waits for an answer. A new task starts then.
+        // the message, unless it holds unsent words or waits for an answer. A new task starts then, and the box on
+        // screen, which may be another conversation's, is not asked.
         const taken =
           task !== undefined &&
           ctx.pathname().includes(`/session/${task.id}`) &&
           requestComposerPrompt({ text, send: true })
-        if (!taken) start(text)
-        if (task && !taken)
+        if (!task) start(text)
+        if (task && !taken && fresh.directory) {
+          tabs.newDraft({ server: fresh.server, directory: fresh.directory }, text, { send: true })
           showToast({
             title: ctx.t("vxs.vectorscope.ask.other"),
             description: ctx.t("vxs.vectorscope.ask.other.why", { title: task.title }),
           })
+        }
         batch(() => {
           setAsks((all) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== key)))
           if (taken) setSent((all) => ({ ...all, [run]: { ...task, text: text.split("\n")[0]!, before } }))
