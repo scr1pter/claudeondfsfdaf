@@ -1,5 +1,5 @@
 // Closing a place: back to where the person came from, and the focus back to what opened it.
-import { useIsRouting } from "@solidjs/router"
+import { useBeforeLeave, useIsRouting } from "@solidjs/router"
 import { createEffect, createSignal, onCleanup } from "solid-js"
 import type { FrameContext } from "../../registry/context"
 import { returnFocus } from "../../places/return-focus"
@@ -15,6 +15,11 @@ export function createClose(ctx: FrameContext, own: (path: string) => boolean = 
   const [arrived, setArrived] = createSignal(false)
   createEffect(() => !routing() && setArrived(true))
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
+  /** Where the person was last on their way to: the address says so only once that page can be drawn. */
+  const way: { to?: string } = {}
+  useBeforeLeave((event) => {
+    if (typeof event.to === "string") way.to = event.to
+  })
   onCleanup(() => {
     clearTimeout(stuck.timer)
     if (closing()) returnFocus(opener)
@@ -39,6 +44,8 @@ export function createClose(ctx: FrameContext, own: (path: string) => boolean = 
       if (closing()) return
       setClosing(true)
       setHidden(true)
+      // Another session was clicked before and is still on its way: that is the way out already.
+      if (routing() && way.to !== undefined && !own(way.to)) return arrive()
       if (!canBack()) return ctx.navigate("/")
       arrive()
       historyBack(ctx.trigger)

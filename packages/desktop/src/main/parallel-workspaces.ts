@@ -557,11 +557,10 @@ export async function interruptEngineSession(
   engine: ParallelWorkspaceEngine,
   sessionId: string,
   note: (message: string) => void,
+  route = `/api/session/${encodeURIComponent(sessionId)}/interrupt`,
 ) {
   interrupting.add(sessionId)
-  const answer = engineRequest(engine, `/api/session/${encodeURIComponent(sessionId)}/interrupt`, {
-    method: "POST",
-  }).then(
+  const answer = engineRequest(engine, route, { method: "POST" }).then(
     () => "",
     (error) =>
       `The engine did not confirm the interrupt, so the session may still be running: ${error instanceof Error ? error.message : String(error)}`,
@@ -583,19 +582,28 @@ export function useWorkspaceEngine(engine: () => Promise<ParallelWorkspaceEngine
   workspaceEngine = engine
 }
 
-// The sessions the engine is running for this workspace: its own, and any other in its folder, such as a subagent or a
-// second chat. A person can continue a finished agent in its own chat, which is no run of Vector's and leaves the
-// record as it was, so only the engine knows.
+// What the engine runs for this workspace: its own session, and any other in its folder, such as a subagent or a second
+// chat. A person can continue a finished agent in its own chat, or open another one in its folder, which is no run of
+// Vector's and leaves the record as it was, so only the engine knows.
 async function workingSessions(record: ParallelWorkspaceRecord) {
-  if (!workspaceEngine && !record.agentSessionId) return []
-  if (!workspaceEngine) throw new Error("Vector's engine has not started.")
-  const engine = await workspaceEngine()
+  return (await Promise.all([workingAgents(record), workingChats(record)])).flat()
+}
+
+async function engineFor(record: ParallelWorkspaceRecord) {
+  if (workspaceEngine) return workspaceEngine()
+  if (record.agentSessionId) throw new Error("Vector's engine has not started.")
+}
+
+async function workingAgents(record: ParallelWorkspaceRecord) {
+  const engine = await engineFor(record)
+  if (!engine) return []
   const signal = AbortSignal.timeout(5_000)
   const active = Object.keys(activeSessionMap(await engineRequest<unknown>(engine, "/api/session/active", { signal })))
   const folder = await realpath(record.isolatedPath).catch(() => record.isolatedPath)
   const sessions = await Promise.all(
     active.map(async (sessionId) => {
-      if (sessionId === record.agentSessionId) return [{ engine, sessionId }]
+      const found = [{ engine, sessionId, stop: `/api/session/${encodeURIComponent(sessionId)}/interrupt` }]
+      if (sessionId === record.agentSessionId) return found
       const session = await engineRequest<{ data?: { location?: { directory?: string } } }>(
         engine,
         `/api/session/${encodeURIComponent(sessionId)}`,
@@ -608,10 +616,29 @@ async function workingSessions(record: ParallelWorkspaceRecord) {
       const directory = session?.data?.location?.directory
       if (!directory) return []
       const inner = relative(folder, await realpath(directory).catch(() => directory))
-      return inner === ".." || inner.startsWith(`..${sep}`) || isAbsolute(inner) ? [] : [{ engine, sessionId }]
+      return inner === ".." || inner.startsWith(`..${sep}`) || isAbsolute(inner) ? [] : found
     }),
   )
   return sessions.flat()
+}
+
+// An ordinary chat, and a command the person runs in the agent's own chat, are no agent's run: the engine's list of
+// those leaves them out and their interrupt does nothing here. It lists them by folder, and refuses one that is gone.
+async function workingChats(record: ParallelWorkspaceRecord) {
+  const engine = await engineFor(record)
+  if (!engine || !(await stat(record.isolatedPath).catch(() => undefined))) return []
+  const statuses = await engineRequest<Record<string, { type?: string }> | undefined>(
+    engine,
+    `/session/status?directory=${encodeURIComponent(record.isolatedPath)}`,
+    { signal: AbortSignal.timeout(5_000) },
+  )
+  return (
+    Object.entries(statuses ?? {})
+      .filter(([, status]) => status.type === "busy" || status.type === "retry")
+      // In the repository itself the other chats are the person's own.
+      .filter(([sessionId]) => sessionId === record.agentSessionId || !inRepositoryItself(record))
+      .map(([sessionId]) => ({ engine, sessionId, stop: `/session/${encodeURIComponent(sessionId)}/abort` }))
+  )
 }
 
 // What is being done with the work in a folder right now. One thing at a time: a Discard during a merge takes away the
@@ -635,6 +662,12 @@ async function settle<T>(id: string, what: string, work: () => Promise<T>): Prom
     settling.delete(folder)
     result.resolve()
   })
+}
+
+/** What is being done with an agent's work right now, in the words of the question before quitting. */
+export function settlingWork() {
+  const now = settling.values().next().value
+  return now && `An agent's work is being ${now.what}`
 }
 
 /** Throws while the agent's work is being merged, published, discarded or removed. */
@@ -680,13 +713,18 @@ function sharing(record: ParallelWorkspaceRecord) {
 
 // Interrupts what the engine still runs for this workspace. In a folder others share, only the agent's own session.
 async function interruptWorkingSessions(record: ParallelWorkspaceRecord) {
-  const working = await workingSessions(record).catch(() => [])
+  // Where one list cannot be read, what the other one names is stopped all the same.
+  const working = (
+    await Promise.all([workingAgents(record).catch(() => []), workingChats(record).catch(() => [])])
+  ).flat()
   const shared = Boolean(record.teamId) || inUserFolder(record.isolatedPath)
   // An interrupt the engine has not answered yet is still on its way, so Stop and then Discard wait for it only once.
   const own = working.filter(
     (session) => (!shared || session.sessionId === record.agentSessionId) && !interrupting.has(session.sessionId),
   )
-  await Promise.all(own.map((session) => interruptEngineSession(session.engine, session.sessionId, logTo(record.id))))
+  await Promise.all(
+    own.map((session) => interruptEngineSession(session.engine, session.sessionId, logTo(record.id), session.stop)),
+  )
   return own.length
 }
 
@@ -1830,6 +1868,20 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
   const records = readRecords()
   let changed = false
   const next = records.map((record) => {
+    if (cutOffMerge(record)) {
+      changed = true
+      const half: ParallelWorkspaceRecord = {
+        ...record,
+        revision: (record.revision ?? 0) + 1,
+        lastAction: "Merge stopped part-way",
+        lastActivityAt: now(),
+        error:
+          "Vector closed during this merge, so your repository may hold only part of it. Merge again or discard it: both first put your files back as they were.",
+        logs: ["Vector detected an unfinished merge after restart.", ...record.logs].slice(0, 120),
+      }
+      syncBackgroundTask(half, "Unfinished merge detected after Vector restarted.")
+      return half
+    }
     const wasRunning =
       RUNNING_STATUSES.includes(record.status) ||
       (record.status === "queued" && Boolean(record.runOwnerID) && record.runOwnerID !== PROCESS_ID)
@@ -1873,6 +1925,18 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
       return true
     })
     .map((record) => withKeptFolder(workspaceBilling(record), next))
+}
+
+// A merge into the person's repository that an earlier Vector began and never finished or undid. One that could not be
+// undone says so itself, and a swarm's own merges go into its staging folder, where Resume settles them.
+function cutOffMerge(record: ParallelWorkspaceRecord) {
+  return (
+    Boolean(record.mergeStartedAt) &&
+    record.mergeState === "none" &&
+    record.swarmRole !== "worker" &&
+    !record.error &&
+    !settling.has(record.isolatedPath)
+  )
 }
 
 // Cloud actions an agent takes from its isolated workspace belong to the
@@ -3483,6 +3547,8 @@ async function recordMergeStarted(
     ...current,
     mergeStartedAt: now(),
     mergeCheckpointPath: checkpointPath,
+    // An earlier attempt's: left here, it would hide that this one was cut off (listParallelWorkspaces).
+    error: undefined,
     lastActivityAt: now(),
   }))
 }
@@ -3541,6 +3607,8 @@ async function undoUnfinishedMerge(id: string, careful = false) {
     ...current,
     mergeStartedAt: undefined,
     mergeCheckpointPath: undefined,
+    // It said that the merge was not finished or not undone.
+    error: manifest ? undefined : current.error,
     lastActivityAt: now(),
     logs: [detail, ...current.logs].slice(0, 120),
   }))

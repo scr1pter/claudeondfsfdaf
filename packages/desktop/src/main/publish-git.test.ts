@@ -187,6 +187,58 @@ describe.skipIf(process.platform === "win32").each(buttons)("%s", (_name, press)
     expect(git(remote, "rev-list", "--count", "main")).toBe("2\n")
   })
 
+  const refusals: [name: string, refuse: (root: string) => Promise<unknown>, error: string][] = [
+    [
+      "a commit check refuses",
+      (root) =>
+        writeFile(join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho 'lint: 1 error' >&2\nexit 1\n", {
+          mode: 0o755,
+        }),
+      "lint: 1 error",
+    ],
+    [
+      "the commit cannot be signed",
+      async (root) => {
+        git(root, "config", "commit.gpgsign", "true")
+        git(root, "config", "gpg.format", "openpgp")
+        git(root, "config", "gpg.program", "/bin/false")
+      },
+      "failed to write commit object",
+    ],
+    [
+      "another git holds the index",
+      (root) => writeFile(join(root, ".git", "index.lock"), ""),
+      "remove the file manually to continue",
+    ],
+  ]
+  test.each(refusals)("pushes nothing and says why when %s", async (_name, refuse, error) => {
+    await using tmp = await temporary()
+    const { root, remote } = await project(tmp.path)
+    await standInGithubCli(tmp.path)
+    await writeFile(join(root, "new"), "new\n")
+    await refuse(root)
+    for (const enabled of [false, true]) {
+      local(enabled)
+      const result = await press(root)
+      expect(result).toMatchObject({ ok: false, error: expect.stringContaining(error) })
+      expect(git(remote, "branch")).toBe("")
+      expect(git(root, "rev-list", "--count", "main")).toBe("1\n")
+    }
+  })
+
+  test("commits and pushes nothing while the repository is on no branch", async () => {
+    await using tmp = await temporary()
+    const { root, remote } = await project(tmp.path)
+    await standInGithubCli(tmp.path)
+    git(root, "switch", "-q", "--detach")
+    await writeFile(join(root, "new"), "new\n")
+    const result = await press(root)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("branch")
+    expect(git(remote, "branch")).toBe("")
+    expect(git(root, "rev-list", "--count", "HEAD")).toBe("1\n")
+  })
+
   test("says why when Vector Local does not let git start", async () => {
     await using tmp = await temporary()
     const { root, remote } = await project(tmp.path)

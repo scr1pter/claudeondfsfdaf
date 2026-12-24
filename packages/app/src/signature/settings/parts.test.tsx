@@ -100,3 +100,27 @@ test("a list keeps the focus on its row when its options are read again while it
   await settled(300)
   expect(chosen).toEqual(["bash"])
 })
+
+test("a key pressed the moment a list opens goes on from the checked row, and is not undone", async () => {
+  const host = document.createElement("div")
+  document.body.append(host)
+  cleanups.push(
+    web.render(
+      () =>
+        solid.createComponent(Select, {
+          "aria-label": "New sites",
+          value: "ask",
+          options: ["allow", "ask", "block"].map((value) => ({ value, label: value })),
+          onChange: () => {},
+        }),
+      host,
+    ),
+  )
+  host.querySelector("button")!.focus()
+  key("Enter")
+  // The menu's own first focus, a frame before the checked row's.
+  while (!document.activeElement?.closest('[role="menu"]')) await settled(0)
+  key("ArrowDown")
+  await settled()
+  expect(document.activeElement?.textContent).toBe("block")
+})
