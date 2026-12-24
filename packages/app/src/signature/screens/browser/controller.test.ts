@@ -34,6 +34,8 @@ const NOTES = "http://localhost:3000/notes"
 const desktop = {
   page: { id: "tab_1", url: NOTES, title: "Notes", active: true, loading: false, private: false },
   tell: undefined as undefined | ((event: object) => void),
+  act: undefined as undefined | ((event: object) => void),
+  commands: [] as string[],
   goes(url: string) {
     desktop.page.url = url
     desktop.tell?.({ contextId: "ses_a", tabId: "tab_1", url, title: "Notes", loading: false })
@@ -44,6 +46,7 @@ const loaded = { create: undefined as unknown as typeof import("./controller").c
 beforeAll(async () => {
   window.api = {
     runBrowserAgent: async (input: { command: string; shared?: boolean }) => {
+      desktop.commands.push(input.command)
       if (input.command === "setShared") {
         desktop.page.private = !input.shared
         // The page event comes before the answer, and does not say that the page is private.
@@ -56,6 +59,10 @@ beforeAll(async () => {
       desktop.tell = tell
       return nothing
     },
+    onBrowserAgentActivity: (act: (event: object) => void) => {
+      desktop.act = act
+      return nothing
+    },
   } as unknown as typeof window.api
   loaded.create = (await import("./controller")).createBrowserController
 })
@@ -63,9 +70,9 @@ const running: { end?: () => void } = {}
 afterEach(() => {
   running.end?.()
   localStorage.clear()
+  desktop.commands.length = 0
 })
-
-test("a page made Private leaves no address to open again as a shared page", async () => {
+const shows = async () => {
   const browser = solid.createRoot((dispose) => {
     running.end = dispose
     return loaded.create({
@@ -76,6 +83,11 @@ test("a page made Private leaves no address to open again as a shared page", asy
   })
   await Bun.sleep(20)
   desktop.goes(NOTES)
+  return browser
+}
+
+test("a page made Private leaves no address to open again as a shared page", async () => {
+  const browser = await shows()
   expect(saved()).toBe(NOTES)
   browser.share(false)
   await Bun.sleep(20)
@@ -87,4 +99,31 @@ test("a page made Private leaves no address to open again as a shared page", asy
   browser.share(true)
   await Bun.sleep(20)
   expect(saved()).toBe("http://localhost:3000/notes/2")
+})
+
+test("a page another window takes leaves a blank tab here, and choosing its tab takes it back", async () => {
+  const browser = await shows()
+  const act = (here: boolean) =>
+    desktop.act?.({
+      contextId: "ses_a",
+      url: NOTES,
+      title: "Notes",
+      tabs: 1,
+      busy: false,
+      shown: true,
+      closed: false,
+      here,
+    })
+  act(true)
+  expect(browser.blank()).toBe(false)
+  // Its view stands in the other window now: without a word there would be nothing here under the page's own tab.
+  act(false)
+  expect(browser.blank()).toBe(true)
+  expect(browser.tabs()).toHaveLength(1)
+  await Bun.sleep(20)
+  desktop.commands.length = 0
+  browser.pick(browser.tabs()[0]!)
+  await Bun.sleep(20)
+  expect(browser.blank()).toBe(false)
+  expect(desktop.commands).toContain("attach")
 })

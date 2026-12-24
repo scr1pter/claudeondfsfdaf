@@ -472,7 +472,8 @@ export type BrowserAgentPageEvent = {
 
 /**
  * What the agent's browser for one task is doing, sent to every main window whether or not a Preview shows it: its
- * active page, its tab count, whether a command runs, whether a Preview shows it, and `closed` once it is gone.
+ * active page, its tab count, whether a command runs, whether a Preview shows it, `here` when that is this window's, and
+ * `closed` once it is gone.
  */
 export type BrowserAgentActivity = {
   contextId: string
@@ -481,6 +482,7 @@ export type BrowserAgentActivity = {
   tabs: number
   busy: boolean
   shown: boolean
+  here: boolean
   closed: boolean
 }
 

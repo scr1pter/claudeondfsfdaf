@@ -658,7 +658,7 @@ export function setActivityTargets(targets: () => readonly BrowserWindow[]) {
 function emitActivity(context: BrowserContext, closed = false) {
   const tab = activeTab(context)
   const contents = tab && !tab.contents.isDestroyed() ? tab.contents : undefined
-  const payload: BrowserAgentActivity = {
+  const payload: Omit<BrowserAgentActivity, "here"> = {
     contextId: context.id,
     url: contents?.getURL() ?? "",
     title: contents?.getTitle() ?? "",
@@ -670,7 +670,8 @@ function emitActivity(context: BrowserContext, closed = false) {
   for (const window of activityTargets()) {
     if (window.isDestroyed()) continue
     try {
-      window.webContents.send("browser-agent-activity", payload)
+      const here = payload.shown && window === context.hostWindow
+      window.webContents.send("browser-agent-activity", { ...payload, here } satisfies BrowserAgentActivity)
     } catch {
       // A window closing as it is told: it has nothing left to show.
     }
@@ -1182,12 +1183,14 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
     }
     if (!watchedWindows.has(win) && !ownWindows.has(win)) {
       watchedWindows.add(win)
-      // The browser a Preview shows closes with its window.
-      win.once("closed", () =>
+      // The browser a Preview shows closes with the last main window; while another is open, which may have the same
+      // session, its pages move to the park window as they are.
+      win.once("closed", () => {
+        const others = activityTargets().some((item) => item !== win && !item.isDestroyed() && !ownWindows.has(item))
         Array.from(contexts.values())
           .filter((item) => item.hostWindow === win)
-          .forEach(destroyContext),
-      )
+          .forEach((item) => (others && !leaving.now() ? letGo(item) : destroyContext(item)))
+      })
     }
     context.hostWindow = win
     // A panel that starts anew says itself, once it knows, that the user has the page.

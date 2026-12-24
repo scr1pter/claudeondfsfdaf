@@ -610,6 +610,8 @@ export function createBrowserController(input: {
         // The desktop forgot this panel with the browser. Without a new attach the next page would open out of sight.
         return void attachPage()
       }
+      // Another window has the page now: a blank tab stands here, and choosing the page's tab takes it back.
+      if (event.shown && event.here === false && state.attached) setState("blank", true)
       if (event.tabs !== state.tabs.length) return void list()
       if (event.url && !state.attached)
         setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.busy }))

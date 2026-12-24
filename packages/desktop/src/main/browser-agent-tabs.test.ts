@@ -1411,6 +1411,36 @@ describe("tabs", () => {
     expect(await run({ ...id, command: "listTabs" })).toMatchObject({ tabs: [] })
   })
 
+  test("a main window that closes leaves its pages to the ones still open, and closes them when it is the last", async () => {
+    const first = panel()
+    const second = panel()
+    const id = { contextId: "ses_two_windows" }
+    agent.setActivityTargets(() => [first.window, second.window].filter((window) => !window.destroyed) as never[])
+    await run({ ...id, command: "attach", bounds: BOUNDS }, first.event)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/form" }, first.event)
+    const page = latest()
+    const here = (window: FakeWindow) =>
+      window.sent.filter((item) => item.channel === "browser-agent-activity").at(-1)?.payload
+    expect(here(first.window)).toMatchObject({ shown: true, here: true })
+    // The other window opens the same session: each hears whether the page is with it.
+    await run({ ...id, command: "attach", bounds: BOUNDS }, second.event)
+    expect(second.window.children.has(page)).toBe(true)
+    expect(here(first.window)).toMatchObject({ shown: true, here: false })
+    expect(here(second.window)).toMatchObject({ shown: true, here: true })
+    const close = (window: FakeWindow) => {
+      window.destroyed = true
+      window.emit("closed")
+    }
+    close(second.window)
+    expect(page.webContents.destroyed).toBe(false)
+    expect(park()!.children.has(page)).toBe(true)
+    await run({ ...id, command: "attach", bounds: BOUNDS }, first.event)
+    expect(first.window.children.has(page)).toBe(true)
+    close(first.window)
+    expect(page.page.isDestroyed()).toBe(true)
+    agent.setActivityTargets(() => [])
+  })
+
   test("closing the browser's own window hands its tabs back as they are", async () => {
     const own = panel()
     agent.ownWindow(own.window as unknown as Parameters<typeof agent.ownWindow>[0], () => true)
