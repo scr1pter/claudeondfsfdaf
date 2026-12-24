@@ -35,6 +35,7 @@ import { SessionHistory } from "../history"
 import { SessionMessage } from "../message"
 import { TaskSize } from "../../task-size"
 import { SessionInput } from "../input"
+import { PlanHold } from "../plan-hold"
 import { SessionSchema } from "../schema"
 import { SessionStore } from "../store"
 import { SessionMessageTable } from "../sql"
@@ -567,6 +568,8 @@ const layer = Layer.effect(
             // Every provider turn starts here, including the ones re-armed by pending steer or queued input, so a
             // stopped run (or a stopped root, for a subagent) never starts another.
             if (yield* guard.stopped(input.sessionID)) return
+            // A planning conversation only reads, which nothing here holds a turn to. What waits stays waiting.
+            if (yield* PlanHold.refusal(db, input.sessionID)) return
             const result = yield* runTurn(input.sessionID, promotion, step)
             needsContinuation = result.needsContinuation
             step = result.step + 1

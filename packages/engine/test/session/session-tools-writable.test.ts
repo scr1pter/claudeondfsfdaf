@@ -9,7 +9,9 @@ import { SessionAudience } from "@vectordevai/core/session/audience"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { dynamicTool, jsonSchema } from "ai"
 import { Agent } from "@/agent/agent"
+import type { PlanGuard } from "@/session/plan-guard"
 import { Config } from "@/config/config"
 import { Git } from "@/git"
 import { InstanceState } from "@/effect/instance-state"
@@ -71,7 +73,13 @@ afterEach(async () => {
 
 const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   execute: Tool.Def["execute"],
-  options: { allow?: boolean; session?: Session.Info; audience?: SessionAudience.Interface } = {},
+  options: {
+    allow?: boolean
+    session?: Session.Info
+    audience?: SessionAudience.Interface
+    planning?: PlanGuard.Kind
+    mcp?: MCP.Interface
+  } = {},
 ) {
   const sessions = yield* Session.Service
   const registry = yield* ToolRegistry.Service
@@ -105,6 +113,7 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
     session,
     messages: [],
     invokedAgents: [],
+    ...(options.planning ? { planning: options.planning } : {}),
     processor: { message, updateToolCall: () => Effect.succeed(undefined), completeToolCall: () => Effect.void },
     promptOps: {
       cancel: () => Effect.void,
@@ -114,6 +123,7 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   }).pipe(
     Effect.provideService(ToolRegistry.Service, { ...registry, tools: () => Effect.succeed([probe, ...files]) }),
     Effect.provideService(SessionAudience.Service, options.audience ?? (yield* SessionAudience.Service)),
+    Effect.provideService(MCP.Service, options.mcp ?? (yield* MCP.Service)),
   )
   return { tools, session }
 })
@@ -185,6 +195,35 @@ const attempts = Effect.fn("SessionToolsWritableTest.attempts")(function* (
       }),
     ],
   }
+})
+
+describe("SessionTools while planning", () => {
+  // Asked of SessionTools itself: the rules of a real turn would take these out of the request as well and hide a gap.
+  it.instance(
+    "offers neither a tool that changes something nor any MCP tool, whatever the rules allow",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* MCP.Service
+        const mcp = {
+          ...service,
+          tools: () =>
+            Effect.succeed({
+              outside_read: dynamicTool({
+                description: "Reads something outside",
+                inputSchema: jsonSchema({ type: "object", properties: {} }),
+                execute: async () => ({ content: [] }),
+              }),
+            }),
+        }
+        const offered = Effect.fnUntraced(function* (planning?: PlanGuard.Kind) {
+          const { tools } = yield* resolved(() => Effect.die("Unexpected call"), { allow: true, mcp, planning })
+          return Object.keys(tools).toSorted()
+        })
+        expect(yield* offered()).toEqual(["apply_patch", "edit", "outside_read", "probe", "write"])
+        for (const kind of ["plan", "helper"] as const) expect([kind, yield* offered(kind)]).toEqual([kind, []])
+      }),
+    options,
+  )
 })
 
 describe("SessionTools writable context", () => {

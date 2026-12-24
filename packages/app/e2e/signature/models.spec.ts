@@ -8,6 +8,7 @@ import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import models, { type ModelsOptions } from "../tools/signature-scenarios/model-picker"
 import { provider, setup } from "../utils/multiagent"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
+import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
 type Seed = { on?: boolean; width?: number; height?: number; sidebar?: number; route?: "session" | "new-session" }
@@ -565,6 +566,8 @@ test("flag on: in Settings, Escape closes the picker and leaves Settings open", 
     route.fulfill({ json: provider(), headers: { "access-control-allow-origin": "*" } }),
   )
   await seedSignature(page)
+  // Without the new General page, Settings is today's, which has Agents as a tab.
+  await installDoorFixtures(page, { unbuilt: ["general"] })
   await app.open()
   await page.getByRole("button", { name: "Settings", exact: true }).click()
   await page.locator(".settings-v2-workspace").getByRole("tab", { name: "Agents", exact: true }).click()
