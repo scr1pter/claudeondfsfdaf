@@ -3106,6 +3106,8 @@ export const make = Effect.gen(function* () {
       Effect.catch((cause) => Effect.succeed({ unverified: cause.message })),
     )
     if ("unverified" in checked) return yield* retain(`The fix checkout was kept: ${checked.unverified}`)
+    // Its terminals first: one left running in a removed checkout could not be listed or stopped.
+    yield* closeTerminalsIn([record.directory], () => true, locations)
     const store = yield* instances()
     yield* store.disposeDirectory(record.directory)
     const removed = yield* FileLock.forTree(checked.bound.gitCommonDirectory)(
