@@ -618,7 +618,9 @@ html[data-shell="signature"] [data-vxs-part="usage-tip"] {
   width: 230px;
 }
 html[data-shell="signature"] [data-vxs-part="ring-tip"] {
-  width: 120px;
+  width: max-content;
+  min-width: 120px;
+  max-width: 230px;
 }
 html[data-shell="signature"] [data-vxs-part="usage-tip"][data-expanded],
 html[data-shell="signature"] [data-vxs-part="ring-tip"][data-expanded] {

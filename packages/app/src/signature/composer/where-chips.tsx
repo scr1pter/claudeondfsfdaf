@@ -233,14 +233,12 @@ export function ProjectChip() {
   const serverSync = useServerSync()
   const row = useChipRow()
   // A folder that is no repository belongs to the "global" project, whose own folder is "/".
-  const root = createMemo(() => {
-    const project = sync().project
-    return project && project.id !== "global" ? project.worktree : sdk().directory
+  const project = createMemo(() => {
+    const current = sync().project
+    return current && current.id !== "global" ? current : { worktree: sdk().directory }
   })
-  const name = createMemo(() => {
-    const project = sync().project
-    return project ? displayName(project) : getFilename(root()) || root()
-  })
+  const root = createMemo(() => project().worktree)
+  const name = createMemo(() => displayName(project()))
   const path = createMemo(() => homePath(root(), serverSync().data.path.home))
   createEffect(() => row?.setWhere("project", name()))
   onCleanup(() => row?.setWhere("project", undefined))

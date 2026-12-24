@@ -2330,6 +2330,51 @@ describe("image attachments", () => {
     })
     expect(toasts).toEqual([])
   })
+
+  test("a command's own model decides about the picture of an element picked in Preview", async () => {
+    const picked = {
+      type: "image" as const,
+      id: "picked",
+      filename: "a.buy (page element)",
+      mime: "text/plain",
+      dataUrl: `data:text/plain;base64,${btoa("Element the user picked on a page in Preview.")}`,
+      shot: { mime: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
+    }
+    params = { id: "session-1" }
+    const vision = { id: "vision", provider: { id: "anthropic" }, capabilities: { input: { image: true } } }
+    const words = { id: "words", provider: { id: "anthropic" }, capabilities: { input: { image: false } } }
+    availableModels = [vision, words] as typeof availableModels
+    const files = async (chat: typeof vision, command: (typeof commands)[number]) => {
+      currentModel = chat
+      commands = [command]
+      promptValue = [{ type: "text", content: "/look here", start: 0, end: 10 }, picked]
+      await createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [picked],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => "normal",
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        onSubmit: () => undefined,
+      }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+      return (sentCommands.at(-1)!.parts as { mime: string }[]).map((part) => part.mime)
+    }
+
+    expect(await files(vision, { name: "look" })).toEqual(["text/plain", "image/png"])
+    expect(await files(words, { name: "look" })).toEqual(["text/plain"])
+    expect(await files(vision, { name: "look", model: "anthropic/words" })).toEqual(["text/plain"])
+    expect(await files(words, { name: "look", model: "anthropic/vision" })).toEqual(["text/plain", "image/png"])
+    // One the app does not know gets the words alone.
+    expect(await files(vision, { name: "look", model: "anthropic/gone" })).toEqual(["text/plain"])
+  })
 })
 
 describe("automatic model routing", () => {
