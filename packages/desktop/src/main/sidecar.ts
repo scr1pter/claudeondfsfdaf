@@ -130,6 +130,8 @@ function prepareSidecarEnv(command: StartCommand) {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: command.password,
     VECTOR_AGENT_CONFIG_DIR: configDir,
+    // The engine never watches it for changes (core/src/filesystem/protected.ts).
+    VECTOR_APP_PROFILE_DIR: command.userDataPath,
 
     VECTOR_APP_NAMESPACE: "vector",
     XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? dataHome,

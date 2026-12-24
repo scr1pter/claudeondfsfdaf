@@ -81,6 +81,7 @@ import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordeva
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
 import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
+import { PlanMessage, PlanStopped } from "@/signature/screens/plan/plan-rows"
 import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
@@ -999,12 +1000,17 @@ export function MessageTimeline(props: {
               {(message) => (
                 <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
                   <div data-slot="session-turn-message-content" aria-live="off">
-                    <Message
-                      message={message()}
+                    <PlanMessage
+                      sessionID={message().sessionID}
                       parts={getMsgParts(userMessageRow().userMessageID)}
-                      actions={props.actions}
-                      useV2Actions={settings.general.newLayoutDesigns()}
-                    />
+                    >
+                      <Message
+                        message={message()}
+                        parts={getMsgParts(userMessageRow().userMessageID)}
+                        actions={props.actions}
+                        useV2Actions={settings.general.newLayoutDesigns()}
+                      />
+                    </PlanMessage>
                   </div>
                 </div>
               )}
@@ -1018,11 +1024,16 @@ export function MessageTimeline(props: {
           <TimelineRowFrame row={turnDividerRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <div data-slot="session-turn-compaction">
-                <MessageDivider
-                  label={language.t(
-                    turnDividerRow().label === "compaction" ? "ui.messagePart.compaction" : "ui.message.interrupted",
-                  )}
-                />
+                <PlanStopped
+                  sessionID={turnDividerRow().label === "interrupted" ? sessionID() : undefined}
+                  messageID={turnDividerRow().userMessageID}
+                >
+                  <MessageDivider
+                    label={language.t(
+                      turnDividerRow().label === "compaction" ? "ui.messagePart.compaction" : "ui.message.interrupted",
+                    )}
+                  />
+                </PlanStopped>
               </div>
             </div>
           </TimelineRowFrame>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { catalogEntries, upsertCommandRegistration } from "./command"
+import { activeCommandRegistrations, catalogEntries, upsertCommandRegistration } from "./command"
 
 describe("upsertCommandRegistration", () => {
   test("replaces keyed registrations", () => {
@@ -21,6 +21,17 @@ describe("upsertCommandRegistration", () => {
     expect(next).toHaveLength(2)
     expect(next[0]?.options).toBe(two)
     expect(next[1]?.options).toBe(one)
+  })
+})
+
+describe("activeCommandRegistrations", () => {
+  test("the newest of a key counts, and the one under it is back when the newest goes", () => {
+    const lasting = { key: "tabs", options: () => [{ id: "tab.new", title: "Lasting" }] }
+    const brief = { key: "tabs", options: () => [{ id: "tab.new", title: "Brief" }] }
+    const other = { options: () => [{ id: "other", title: "Other" }] }
+
+    expect(activeCommandRegistrations([brief, other, lasting])).toEqual([brief, other])
+    expect(activeCommandRegistrations([other, lasting])).toEqual([other, lasting])
   })
 })
 

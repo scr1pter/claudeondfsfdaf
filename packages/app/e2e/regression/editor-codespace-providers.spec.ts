@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -6,7 +6,8 @@ import { expectSessionTitle } from "../utils/waits"
 const directory = "C:/Vector/EditorProviderRegression"
 const sessionID = "ses_editor_provider_regression"
 
-test("Editor opens a project file beside the active Vector Agent", async ({ page }) => {
+/** Opens the session and turns the sidebar's switch to the Editor. `files` is what the engine has on disk. */
+async function openEditor(page: Page) {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.stack ?? error.message))
 
@@ -84,23 +85,18 @@ test("Editor opens a project file beside the active Vector Agent", async ({ page
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, "Editor provider regression")
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "editor" }).click()
+  return { errors, files }
+}
 
-  const editor = page.locator("[data-vector-codespace]")
-  await expect(editor).toBeVisible()
-  await expect(editor.getByRole("button", { name: "Editor", exact: true })).toHaveAttribute("aria-pressed", "true")
-  const readme = editor.getByRole("button", { name: /README\.md/ }).first()
-  await expect(readme).toBeVisible()
-  await readme.click()
+/** Opens README.md from the files `editor` lists as `row`. */
+async function openReadme(editor: Locator, row: Locator) {
+  await expect(row).toBeVisible()
+  await row.click()
   await expect(editor.locator(".monaco-editor")).toBeVisible()
-  await expect(editor.getByText("Vector Agent", { exact: true })).toBeVisible()
-  const agentComposer = editor.locator(".vector-editor-agent-composer")
-  await expect(agentComposer).toBeVisible()
-  const inheritedControls = agentComposer.locator(
-    '[data-component="prompt-agent-control"], [data-component="prompt-model-control"], [data-action="prompt-mode"], [data-component="prompt-variant-control"], [data-action="prompt-execution-mode"]',
-  )
-  expect(await inheritedControls.count()).toBeGreaterThan(0)
-  for (const control of await inheritedControls.all()) await expect(control).toBeHidden()
+}
 
+/** Asks for an inline edit of the open file, and waits until it is saved. */
+async function editInline(page: Page, editor: Locator, files: Map<string, string>) {
   // Inline edits use a hidden text helper. It must not be able to edit files with apply_patch/bash or strand a
   // permission/question request in a conversation the user cannot open.
   const helper: { created?: Record<string, unknown>; prompted?: Record<string, unknown> } = {}
@@ -127,6 +123,59 @@ test("Editor opens a project file beside the active Vector Agent", async ({ page
   expect(helper.prompted?.tools).toEqual({ "*": false })
   await expect(editor.locator(".monaco-editor .view-lines")).toContainText("Updated Vector Editor")
   await expect.poll(() => files.get("README.md")).toBe("# Updated Vector Editor\n")
+}
 
-  expect(errors).toEqual([])
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("Editor opens a project file beside the active Vector Agent", async ({ page }) => {
+    const { errors, files } = await openEditor(page)
+    const editor = page.locator("[data-vector-codespace]")
+    await expect(editor).toBeVisible()
+    await expect(editor.getByRole("button", { name: "Editor", exact: true })).toHaveAttribute("aria-pressed", "true")
+    await openReadme(editor, editor.getByRole("button", { name: /README\.md/ }).first())
+    await expect(editor.getByText("Vector Agent", { exact: true })).toBeVisible()
+    const agentComposer = editor.locator(".vector-editor-agent-composer")
+    await expect(agentComposer).toBeVisible()
+    const inheritedControls = agentComposer.locator(
+      '[data-component="prompt-agent-control"], [data-component="prompt-model-control"], [data-action="prompt-mode"], [data-component="prompt-variant-control"], [data-action="prompt-execution-mode"]',
+    )
+    expect(await inheritedControls.count()).toBeGreaterThan(0)
+    for (const control of await inheritedControls.all()) await expect(control).toBeHidden()
+    await editInline(page, editor, files)
+    expect(errors).toEqual([])
+  })
+})
+
+// The new Editor has no second composer: the session's own conversation stays beside the file, message box and all.
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("Editor opens a repository file beside the session's own conversation", async ({ page }) => {
+    const { errors, files } = await openEditor(page)
+    const editor = page.locator("[data-vxs-code-editor]")
+    await expect(editor).toBeVisible()
+    await expect(
+      page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true")
+    await openReadme(editor, editor.getByRole("treeitem", { name: /README\.md/ }))
+    await expect(editor.getByRole("tab", { name: "README.md", exact: true })).toHaveAttribute("aria-selected", "true")
+
+    await expect(page.getByRole("button", { name: "Hide Vector Agent", exact: true })).toBeVisible()
+    const conversation = page.locator("[data-vector-session-conversation]")
+    await expect(conversation.getByRole("textbox", { name: "Message Vector", exact: true })).toBeVisible()
+    const code = (await editor.getByRole("region", { name: "Code editor", exact: true }).boundingBox())!
+    const beside = (await conversation.boundingBox())!
+    expect(beside.x).toBeGreaterThanOrEqual(code.x + code.width - 1)
+    expect(beside.width).toBeGreaterThan(0)
+    // One message box, and one of each of its chips, in the whole window.
+    for (const control of [
+      page.getByRole("textbox", { name: "Message Vector", exact: true }),
+      page.getByRole("button", { name: "Model: Editor Model", exact: true }),
+      page.getByRole("button", { name: "Mode: Manual", exact: true }),
+    ])
+      await expect(control).toHaveCount(1)
+    await editInline(page, editor, files)
+    expect(errors).toEqual([])
+  })
 })

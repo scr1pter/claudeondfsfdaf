@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream"
 import { Config } from "@/config/config"
 import { Agent } from "@/agent/agent"
 import { LLM } from "../../src/session/llm"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { SessionCompaction } from "../../src/session/compaction"
 import { Token } from "@/util/token"
 import { Plugin } from "../../src/plugin"
@@ -1448,6 +1449,44 @@ describe("session.compaction.process", () => {
       expect(
         last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
       ).toBe(true)
+    }),
+  )
+
+  it.instance(
+    "an overflow's replayed Build message stays with a plan asked for in the meantime",
+    Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const run = Effect.fnUntraced(function* (planning: boolean) {
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "root")
+        yield* createUserMessage(session.id, "make it")
+        const msg = yield* createUserMessage(session.id, "current")
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        if (planning) {
+          const asked = yield* createUserMessage(session.id, "plan it")
+          yield* ssn.updateMessage({ ...asked, agent: "plan" })
+          yield* ssn.updatePart({
+            id: PartID.ascending(),
+            messageID: asked.id,
+            sessionID: session.id,
+            type: "text",
+            text: "",
+            metadata: { [SessionPlan.KEY]: { op: "request" } },
+          })
+        }
+        yield* SessionCompaction.use.process({
+          parentID: msg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: true,
+          overflow: true,
+        })
+        const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+        expect(last?.parts.some((part) => part.type === "text" && part.text === "make it")).toBe(true)
+        return last?.info.agent
+      })
+      expect(yield* run(false)).toBe("build")
+      expect(yield* run(true)).toBe("plan")
     }),
   )
 

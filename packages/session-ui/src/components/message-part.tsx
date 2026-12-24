@@ -603,7 +603,8 @@ function taskSession(
     .sort((a, b) => (b.time.created ?? 0) - (a.time.created ?? 0))[0]?.id
 }
 
-const HIDDEN_TOOLS = new Set(["todowrite"])
+// A plan's progress shows in the Plan pane, as the todo list shows in its dock.
+const HIDDEN_TOOLS = new Set(["todowrite", "plan_step"])
 
 function list<T>(value: T[] | undefined | null, fallback: T[]) {
   if (Array.isArray(value)) return value
@@ -1582,7 +1583,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
   const i18n = useI18n()
   const vxs = useSignatureAppearance()
   const part = () => props.part as ToolPart
-  if (part().tool === "todowrite") return null
+  if (HIDDEN_TOOLS.has(part().tool)) return null
 
   const hideQuestion = createMemo(
     () => part().tool === "question" && (part().state.status === "pending" || part().state.status === "running"),
