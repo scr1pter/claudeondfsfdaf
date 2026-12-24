@@ -40,6 +40,12 @@ import "../../src/phone/phone.css"
 // remote-notify sealing with the alert key the phone received when it paired, and the phone opens it as its service
 // worker does. Every field the phone must never show (reports, steps, commands, output paths, prompts, usage figures)
 // holds PRIVATE or 98765.
+//
+// remote-phone-spec (v2, for remote-phone.spec.ts's connect cases): connected tools (CW-23c) stay off until a spec calls
+// remoteFixture.connect(), so the other specs on this fixture read the capabilities, messages and routes they always
+// did. Then the fake engine reports `connections: true`, answers the conversation's messages (an assistant `connect`
+// part pointing at a finished review), its runs, a run's cancel and a VectorScope review start, and streams each run it
+// changes as `connect.run.updated`. A finding's body and a tool's output hold PRIVATE.
 
 yieldLaunchScreen("app")
 
@@ -113,6 +119,97 @@ const requests = []
 const permissions = []
 let wake
 const queue = []
+
+// Connected tools, off until remoteFixture.connect(). Runs are Connect.Run values as the engine answers them
+// (packages/schema/src/connect.ts), newest first.
+let connections = false
+const runs = []
+const FINDING = {
+  id: "f1",
+  severity: "concern",
+  category: "bug",
+  path: "src/login.ts",
+  line: 42,
+  side: "RIGHT",
+  title: "The session check skips expired tokens",
+  body: "PRIVATE body",
+  source: "review",
+  bucket: "inline",
+  status: "open",
+}
+const runResult = (state) => ({
+  state,
+  ...(state === "completed" ? { verdict: "findings" } : {}),
+  summary: state === "cancelled" ? "The review was cancelled." : "VectorScope reviewed the changes.",
+  findings: state === "completed" ? [FINDING] : [],
+  sendsTo: "this-computer",
+  sessions: [],
+  notes: [],
+})
+/** A VectorScope review of the conversation's uncommitted changes; a done run carries the result `state` names. */
+const connectRun = (id, status, state) => ({
+  id,
+  request: {
+    id,
+    to: "vectorscope",
+    requester: { kind: "user", sessionID: ROOT.id },
+    requestID: `msg_${id.slice(3)}`,
+    directory: "/repo",
+    background: true,
+    action: "review",
+    target: { kind: "uncommitted" },
+  },
+  status,
+  ...(status === "running" ? { progress: { message: "Reading the changes", at: NOW } } : {}),
+  ...(status === "done" ? { result: runResult(state) } : {}),
+  time: {
+    created: NOW - 20_000,
+    ...(status === "queued" ? {} : { started: NOW - 19_000 }),
+    ...(status === "done" ? { ended: NOW } : {}),
+  },
+})
+// The review the conversation's `connect` part points at: done, with one open finding.
+const DONE_RUN = connectRun("cr_fixtureDone1", "done", "completed")
+/** Records a run as the engine's runs list answers it, and streams the change as the engine does. */
+const updateRun = (run) => {
+  const index = runs.findIndex((item) => item.id === run.id)
+  if (index >= 0) runs[index] = run
+  else runs.unshift(run)
+  queue.push({ directory: "/repo", payload: { type: "connect.run.updated", properties: { sessionID: ROOT.id, run } } })
+  wake?.()
+}
+// The conversation as `GET /session/:id/message` answers it while connected tools are on: a person's ask, then the
+// assistant's `connect` tool part, whose metadata keeps the run it started (the part only points at the run).
+const conversation = () => [
+  {
+    info: { id: "msg_user1", sessionID: ROOT.id, role: "user", time: { created: NOW - 30_000 } },
+    parts: [{ id: "prt_user1", sessionID: ROOT.id, messageID: "msg_user1", type: "text", text: "Review my changes" }],
+  },
+  {
+    info: { id: "msg_asst1", sessionID: ROOT.id, role: "assistant", time: { created: NOW - 29_000 } },
+    parts: [
+      {
+        id: "prt_connect1",
+        sessionID: ROOT.id,
+        messageID: "msg_asst1",
+        type: "tool",
+        tool: "connect",
+        callID: "call_connect1",
+        state: {
+          status: "completed",
+          title: "VectorScope review",
+          input: {},
+          output: "PRIVATE output",
+          metadata: { connect: DONE_RUN },
+          time: { start: NOW - 29_000, end: NOW - 1_000 },
+        },
+      },
+    ],
+  },
+]
+// A run's read or cancel, by its id.
+const RUN_PATH = /^\/experimental\/connect\/runs\/(cr_[A-Za-z0-9_-]+)(\/cancel)?$/
+
 const engine = {
   async request(request) {
     requests.push(request)
@@ -121,7 +218,31 @@ const engine = {
     if (request.method === "GET" && request.path === "/session") return { status: 200, body: [ROOT] }
     if (request.path === "/session/status") return { status: 200, body: { [ROOT.id]: { type: "busy" } } }
     if (request.path === "/experimental/capabilities")
-      return { status: 200, body: { backgroundSubagents: true, sessionStop: true } }
+      return {
+        status: 200,
+        body: { backgroundSubagents: true, sessionStop: true, ...(connections ? { connections: true } : {}) },
+      }
+    if (connections && request.method === "GET" && request.path === `/session/${ROOT.id}/message`)
+      return { status: 200, body: conversation() }
+    // The connect routes. The desktop offers them to a phone only after its own capabilities read said they are on.
+    if (connections && request.method === "GET" && request.path === "/experimental/connect/runs")
+      return { status: 200, body: runs.filter((run) => run.request.requester.sessionID === request.query.sessionID) }
+    const runPath = connections ? RUN_PATH.exec(request.path) : null
+    if (runPath) {
+      const run = runs.find((item) => item.id === runPath[1])
+      if (!run) return { status: 400, body: { code: "not_found", message: "That run is not in this conversation." } }
+      if (!runPath[2]) return { status: 200, body: run }
+      // A cancel: true when it stopped the run, false when the run had already ended.
+      if (run.status === "done") return { status: 200, body: false }
+      updateRun(connectRun(run.id, "done", "cancelled"))
+      return { status: 200, body: true }
+    }
+    if (connections && request.method === "POST" && request.path === `/experimental/session/${ROOT.id}/connect`) {
+      // A background start answers with its run once the review's questions are behind it, still running.
+      const run = connectRun("cr_fixtureReview1", "running")
+      updateRun(run)
+      return { status: 200, body: run }
+    }
     if (request.path === `/experimental/session/${ROOT.id}/tasks`) return { status: 200, body: board() }
     if (request.method === "POST" && request.path === `/experimental/session/${ROOT.id}/stop`) {
       stopped = true
@@ -308,6 +429,32 @@ window.remoteFixture = {
   phones: () => identity?.phones?.map((phone) => phone.name) ?? [],
   engine: () => requests.slice(),
   phone: (request) => remote.request(remote.view().computers[0].device, request),
+  // Connected tools (remote-phone-spec): turned on, with the conversation's finished review in its runs.
+  connect: () => {
+    connections = true
+    if (!runs.some((run) => run.id === DONE_RUN.id)) runs.push(DONE_RUN)
+  },
+  // A review still running in the conversation.
+  running: (id) => void updateRun(connectRun(id, "running")),
+  // A run's end with this result state, streamed as the engine does.
+  end: (id, state) => void updateRun(connectRun(id, "done", state)),
+  // The connect hub's `connect` question in the conversation, for the review run `runID`.
+  askConnect: (id, runID) => {
+    const metadata = { runID, description: "VectorScope reviews your uncommitted changes on this computer." }
+    const asked = { id, sessionID: ROOT.id, permission: "connect", patterns: ["vectorscope.review"], metadata, always: ["vectorscope.review"] }
+    permissions.push(asked)
+    queue.push({ directory: "/repo", payload: { type: "permission.asked", properties: asked } })
+    wake?.()
+  },
+  // Any engine event in /repo, as the engine streams it.
+  emit: (payload) => {
+    queue.push({ directory: "/repo", payload })
+    wake?.()
+  },
+  // What the app's auto-accept asks the desktop (permission-auto-respond.ts): whether these sessions are the phone's.
+  phoneTurn: (ids) => link.isPhoneTurn(ids),
+  // The paired phone's passkey sign count as this computer last saved it, after a passkey check it verified.
+  signCount: () => identity?.phones?.[0]?.credential?.signCount,
   // Stands in for notification.tsx reading the engine's own `session.updated` for the helper session.
   helper: (state) => void helperAlerts("/repo", { ...HELPER, metadata: { subagent: helperRecord(state) } }),
   asked: () => asked.slice(),

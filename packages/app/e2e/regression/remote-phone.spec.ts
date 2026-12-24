@@ -6,11 +6,20 @@ import { expect, test, type Page } from "@playwright/test"
 // the desktop's verifier checks both with the origin exactly this page's. WebAuthn needs a domain, not an IP address,
 // so the page is opened on localhost.
 
+type EngineCall = { method: string; path: string; query: Record<string, string>; body?: unknown; timeoutMs?: number }
 type Fixture = {
   link: () => string | undefined
   ask: (id: string, command: string) => void
   replies: () => { path: string; body: unknown }[]
   phones: () => string[]
+  engine: () => EngineCall[]
+  connect: () => void
+  running: (id: string) => void
+  end: (id: string, state: "completed" | "cancelled") => void
+  askConnect: (id: string, runID: string) => void
+  emit: (payload: { type: string; properties: Record<string, unknown> }) => void
+  phoneTurn: (ids: string[]) => boolean
+  signCount: () => number | undefined
 }
 
 async function authenticator(page: Page) {
