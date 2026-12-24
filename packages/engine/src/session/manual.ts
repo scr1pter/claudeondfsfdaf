@@ -25,7 +25,9 @@ import type { SessionID } from "./schema"
  * When it is read: at every question (`rules`), from the database, so a change counts from the next edit or command,
  * also in the middle of a turn. Planning steps do not come here: PlanGuard's rules stay the last word there.
  *
- * Helpers have no mark. They follow the nearest one above them (SessionMode.effective), so they also follow a change.
+ * Helpers have no mark. They follow the nearest one above them (SessionMode.effective), so they also follow a change;
+ * one chosen in a helper's own view is set on the conversation it works for (`conversation`), as a helper with a mark of
+ * its own would no longer hear of a change there.
  * A fork has nothing above it, so Session.fork copies the mark in force. Vector's own runs (`internal`: reviews,
  * connected tools) have none.
  *
@@ -93,6 +95,22 @@ export class RefusedError extends Schema.TaggedErrorClass<RefusedError>()("Manua
   message: Schema.String,
 }) {}
 
+/** The conversation a session works for: the topmost above it, or itself where one of Vector's own runs is above. */
+const conversation = (
+  sessions: Pick<Session.Interface, "get">,
+  sessionID: SessionID,
+  below: readonly SessionID[] = [],
+): ReturnType<Session.Interface["get"]> =>
+  Effect.gen(function* () {
+    const session = yield* sessions.get(sessionID)
+    const parentID = session.parentID
+    if (!parentID || session.internal !== undefined || below.includes(parentID)) return session
+    const above = yield* conversation(sessions, parentID, [...below, sessionID]).pipe(
+      Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)),
+    )
+    return above && above.internal === undefined ? above : session
+  })
+
 /** Sets the mode, for the window whose `key` this is. In one transaction, so nothing changes the mark in between. */
 export const set = Effect.fn("Manual.set")(function* (
   input: {
@@ -104,23 +122,25 @@ export const set = Effect.fn("Manual.set")(function* (
   next: { mode: PermissionMode.Mode; key: string },
 ) {
   const by = createHash("sha256").update(next.key).digest("hex")
-  return yield* input.db.transaction(
-    () =>
-      Effect.gen(function* () {
-        const session = yield* input.sessions.get(sessionID)
-        const current = yield* SessionMode.stored(input.db, sessionID)
-        if (current?.mode === "manual" && next.mode === "full" && current.by !== by)
-          return yield* new RefusedError({ message: REFUSED })
-        if (current?.mode === next.mode) return session
-        const info = {
-          ...session,
-          metadata: { ...session.metadata, [PermissionMode.KEY]: { mode: next.mode, by } },
-        }
-        yield* input.events
-          .publish(SessionV1.Event.Updated, { sessionID, info })
-          .pipe(Effect.provideService(SessionMode.Setting, true))
-        return info
-      }),
-    { behavior: "immediate" },
-  ).pipe(Effect.catchTag("SqlError", Effect.die))
+  return yield* input.db
+    .transaction(
+      () =>
+        Effect.gen(function* () {
+          const session = yield* conversation(input.sessions, sessionID)
+          const current = yield* SessionMode.stored(input.db, session.id)
+          if (current?.mode === "manual" && next.mode === "full" && current.by !== by)
+            return yield* new RefusedError({ message: REFUSED })
+          if (current?.mode === next.mode) return session
+          const info = {
+            ...session,
+            metadata: { ...session.metadata, [PermissionMode.KEY]: { mode: next.mode, by } },
+          }
+          yield* input.events
+            .publish(SessionV1.Event.Updated, { sessionID: session.id, info })
+            .pipe(Effect.provideService(SessionMode.Setting, true))
+          return info
+        }),
+      { behavior: "immediate" },
+    )
+    .pipe(Effect.catchTag("SqlError", Effect.die))
 })

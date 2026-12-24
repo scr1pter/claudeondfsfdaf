@@ -523,6 +523,63 @@ describe("the mode of a conversation", () => {
     60_000,
   )
 
+  it.instance(
+    "Full access chosen in a helper's view does not outlast Manual in its conversation",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const chat = yield* conversation("manual")
+        yield* llm.tool("task", { description: "Make", prompt: "make", subagent_type: "maker", background: false })
+        yield* llm.tool("bash", bash("touch a"))
+        yield* llm.tool("bash", bash("touch b"))
+        yield* llm.text("made")
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Make a thing", { size: "thorough" }), (question) =>
+          question.patterns.includes("touch a")
+            ? set(question.sessionID, "full").pipe(
+                Effect.andThen(set(chat.id, "manual")),
+                Effect.orDie,
+                Effect.as("once" as const),
+              )
+            : reject(),
+        )
+        expect(asks(questions)).toEqual([
+          ["bash", "touch a"],
+          ["bash", "touch b"],
+        ])
+        expect(yield* exists(directory, "b")).toBe(false)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "chosen in a helper's view is its conversation's, so the helper follows the next change too",
+    () =>
+      Effect.gen(function* () {
+        yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("full")
+        const child = yield* sessions.create({ parentID: chat.id, title: "Helper" })
+        const below = yield* sessions.create({ parentID: child.id, title: "Helper of the helper" })
+        const modes = Effect.forEach([chat.id, child.id, below.id], modeOf)
+        expect((yield* set(below.id, "manual")).id).toBe(chat.id)
+        expect(yield* modes).toEqual(["manual", "manual", "manual"])
+        expect((yield* set(child.id, "full")).id).toBe(chat.id)
+        expect(yield* modes).toEqual(["full", "full", "full"])
+        yield* set(chat.id, "manual")
+        expect(yield* modes).toEqual(["manual", "manual", "manual"])
+
+        // One of Vector's own runs follows no conversation, and nothing below it changes the one above.
+        const run = yield* sessions.create({ parentID: chat.id, internal: "vectorscope.reviewer" })
+        const inside = yield* sessions.create({ parentID: run.id })
+        expect((yield* set(inside.id, "full")).id).toBe(inside.id)
+        expect(yield* modeOf(chat.id)).toBe("manual")
+      }),
+    { git: true },
+    60_000,
+  )
+
   for (const [name, change] of [
     ["under another conversation", (other: SessionID) => ({ parentID: other })],
     ["among Vector's own runs", () => ({ internal: "swarm.planner" })],
