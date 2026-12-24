@@ -54,6 +54,20 @@ async function openPane(page: Page, input: Input = {}) {
   await expect(pane(page)).toBeVisible()
 }
 
+/** Reading back in the chat loads the older messages. */
+async function loadAll(page: Page) {
+  await page.mouse.move(620, 450)
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.wheel(0, -400)
+        return fact(page, "Messages").textContent()
+      },
+      { intervals: [100] },
+    )
+    .toBe("14")
+}
+
 /** Counts the requests Compact now sends, and answers each: with 200, once `answer` lets it. */
 async function countSummaries(page: Page, answer: () => Promise<number> = async () => 200) {
   const sent: unknown[] = []
@@ -135,6 +149,69 @@ test("after a compaction the engine's estimate of the new size is shown as one",
 test("messages that were undone do not count", async ({ page }) => {
   await openPane(page, { options: { undone: 0 } })
   await expect(pane(page)).toContainText("Nothing measured yet")
+  await expect(pane(page)).toContainText("After the first reply, this shows what fills the context.")
+})
+
+test("a compaction that was undone is not one any more", async ({ page }) => {
+  await openPane(page, { options: { compacted: 3, undone: 14, measured: {} } })
+  await expect(pane(page).getByText("50% of context used")).toBeVisible()
+  await expect(pane(page)).not.toContainText("Compacted")
+  await expect(compact(page)).not.toHaveAttribute("aria-disabled", "true")
+  await expect(compact(page)).toHaveAccessibleDescription("Summarises the conversation so far to free space.")
+})
+
+test("files read are only told apart from other tool output once every message is loaded", async ({ page }) => {
+  await openPane(page, { options: { paged: true, measured: {} } })
+  await expect(part(page, "Tool calls and results, 20%")).toBeVisible()
+  await expect(pane(page)).not.toContainText("Files read")
+  await expect(pane(page)).not.toContainText("Tool output")
+  await loadAll(page)
+  await expect(part(page, "Files read, 14%")).toBeVisible()
+  await expect(part(page, "Tool output, 6%")).toBeVisible()
+  await expect(pane(page)).not.toContainText("Tool calls and results")
+})
+
+test("nor are they after a compaction, of which the old messages say nothing", async ({ page }) => {
+  const groups = [
+    { key: "summary" as const, tokens: 8_000 },
+    { key: "results" as const, tokens: 12_000 },
+    { key: "files" as const, tokens: 4_000 },
+  ]
+  await openPane(page, {
+    options: { compacted: 3, measured: { state: "estimated", tokens: 24_000, free: 144_000, groups } },
+  })
+  await expect(pane(page).locator('[data-slot="part"]')).toHaveText([
+    "Conversation4%",
+    "Attached files2%",
+    "Tool calls and results6%",
+    "Kept free for auto-compact16%",
+    "Free72%",
+  ])
+})
+
+test("more in use than the window: the parts are shares of what is in use, and nothing is made up", async ({
+  page,
+}) => {
+  const groups = [
+    { key: "system" as const, tokens: 20_000 },
+    { key: "prompts" as const, tokens: 200_000 },
+  ]
+  await openPane(page, {
+    options: { measured: { tokens: 220_000, free: 0, compact: { auto: false, reserved: 0 }, groups } },
+  })
+  await expect(pane(page)).toContainText("110% of context used")
+  await expect(pane(page).locator('[data-slot="part"]')).toHaveText([
+    "System and tools9%",
+    "Conversation91%",
+    "Files read0%",
+    "Tool output0%",
+    "Free0%",
+  ])
+})
+
+test("a size the engine could only estimate says so without a compaction too", async ({ page }) => {
+  await openPane(page, { options: { measured: { state: "estimated" } } })
+  await expect(pane(page)).toContainText("nears the limit. This size is an estimate until the next reply.")
 })
 
 test("Compact now runs today's compact command, by mouse and from the keyboard", async ({ page }) => {
@@ -489,17 +566,7 @@ test("a long session names the messages that are not loaded, and settles once th
   await expect(fact(page, "User messages")).toHaveText("1+")
   await expect(fact(page, "Assistant messages")).toHaveText("1+")
   await details(page).click()
-  // Reading back in the chat loads them.
-  await page.mouse.move(620, 450)
-  await expect
-    .poll(
-      async () => {
-        await page.mouse.wheel(0, -400)
-        return fact(page, "Messages").textContent()
-      },
-      { intervals: [100] },
-    )
-    .toBe("14")
+  await loadAll(page)
   await expect(part(page, "Memory, 4%")).toBeVisible()
   await expect(part(page, "System and tools, 9%")).toBeVisible()
 })

@@ -958,34 +958,83 @@ test("an ask nobody can see, as with the editor's agent column closed, leaves th
   expect(app.answers()).toEqual([])
 })
 
-// Help lies over the right of the chat and is no dialog, so Tab goes on to the answers under it.
-for (const key of ["Enter", "Space"])
-  for (const [name, ask, response] of [
-    ["a command", commandAsk, "always"],
-    ["a tool", fetchAsk, "always"],
-  ] as const)
-    test(`${key} on an answer to ${name} that Help covers shows the button and answers nothing`, async ({ page }) => {
-      const app = await open(page, { ...busy, ask })
-      await armed(page, ask.patterns[0]!)
-      await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
-      await page.getByRole("menuitem", { name: "Docs", exact: true }).click()
-      const help = page.getByRole("complementary", { name: "Help", exact: true })
-      await expect(help.getByRole("textbox", { name: "Ask about Vector" })).toBeFocused()
-      const allow = page.getByRole("button", { name: "Allow always" })
-      await page.getByRole("button", { name: "Deny" }).focus()
-      await page.keyboard.press("Tab")
-      await expect(allow).toBeFocused()
-      await page.keyboard.press(key)
-      await expect(help).toHaveCount(0)
-      await expect(allow).toBeFocused()
-      // A second press right after it was for the same thing.
-      await page.keyboard.press(key)
-      await page.waitForTimeout(300)
-      expect(app.answers()).toEqual([])
-      await armed(page, ask.patterns[0]!)
-      await page.keyboard.press(key)
-      await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response }])
-    })
+/** The Help drawer, which lies over the right of the chat and is no dialog, so Tab goes on to what is under it. */
+async function openHelp(page: Page) {
+  await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Docs", exact: true }).click()
+  const help = page.getByRole("complementary", { name: "Help", exact: true })
+  await expect(help.getByRole("textbox", { name: "Ask about Vector" })).toBeFocused()
+  return help
+}
+
+for (const [name, key, ask, width] of [
+  ["a command", "Enter", commandAsk, 1520],
+  ["a command", "Space", commandAsk, 1520],
+  ["a tool", "Enter", fetchAsk, 1520],
+  ["a tool", "Space", fetchAsk, 1520],
+  // Here Help covers the end of the button and not its middle.
+  ["a command half", "Enter", commandAsk, 1600],
+] as const)
+  test(`${key} on an answer to ${name} that Help covers shows the button and answers nothing`, async ({ page }) => {
+    const app = await open(page, { ...busy, ask }, { width })
+    await armed(page, ask.patterns[0]!)
+    const help = await openHelp(page)
+    const allow = page.getByRole("button", { name: "Allow always" })
+    await page.getByRole("button", { name: "Deny" }).focus()
+    await page.keyboard.press("Tab")
+    await expect(allow).toBeFocused()
+    await page.keyboard.press(key)
+    await expect(help).toHaveCount(0)
+    await expect(allow).toBeFocused()
+    // A second press right after it was for the same thing.
+    await page.keyboard.press(key)
+    await page.waitForTimeout(300)
+    expect(app.answers()).toEqual([])
+    await armed(page, ask.patterns[0]!)
+    await page.keyboard.press(key)
+    await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "always" }])
+  })
+
+test("Space held on an answer that Help covers answers nothing when it is let go", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: commandAsk })
+  await armed(page, commandAsk.patterns[0]!)
+  const help = await openHelp(page)
+  await page.getByRole("button", { name: "Allow always" }).focus()
+  await page.keyboard.down("Space")
+  await expect(help).toHaveCount(0)
+  await armed(page, commandAsk.patterns[0]!)
+  await page.keyboard.up("Space")
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+})
+
+test("the shortcut on a Submit that Help covers sends no answer", async ({ page }) => {
+  const app = await open(page, busy, {
+    questions: [{ header: "Order", question: "Which first?", options: [{ label: "One", description: "" }] }],
+  })
+  await armed(page, "Which first?")
+  const help = await openHelp(page)
+  await page.getByRole("button", { name: "Submit" }).focus()
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(help).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+})
+
+test("Deny on an ask to use the computer that Help covers is shown first too", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: handsAsk }, { width: 1013, height: 600 })
+  await armed(page, "Notes")
+  const help = await openHelp(page)
+  const deny = page.locator("[data-vxs-ask]").getByRole("button", { name: "Deny" })
+  await deny.focus()
+  await page.keyboard.press("Enter")
+  await expect(help).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+  await armed(page, "Notes")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ reply: "reject" }])
+})
 
 for (const off of [
   { name: "mouse button let go beside it", type: "pointerup" },

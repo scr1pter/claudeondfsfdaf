@@ -79,10 +79,18 @@ test("every part the engine measures is in one of the board's rows, and none twi
   }
   const size = (...names: string[]) =>
     info.groups.reduce((sum, group) => sum + (names.includes(group.key) ? group.tokens : 0), 0)
-  expect(measuredFill(info, 0.25)).toEqual([
+  const rest = [
     { key: "system", tokens: size("system", "rules", "skills", "tools", "mcp", "unmeasured", "notes") },
     { key: "memory", tokens: size("memory") },
     { key: "conversation", tokens: size("summary", "prompts", "replies", "reply") },
+  ]
+  expect(measuredFill(info, undefined) as unknown[]).toEqual([
+    ...rest,
+    { key: "attached", tokens: size("files") },
+    { key: "results", tokens: size("results") },
+  ])
+  expect(measuredFill(info, 0.25) as unknown[]).toEqual([
+    ...rest,
     { key: "files", tokens: size("files") + size("results") / 4 },
     { key: "output", tokens: (size("results") * 3) / 4 },
   ])

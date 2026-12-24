@@ -148,6 +148,7 @@ test.describe("the plan", () => {
     await page.keyboard.press("Enter")
     await expect(plan(page).getByRole("button", { name: "Remove arxiv.org" })).toBeVisible()
     await plan(page).getByLabel("Time window").fill("Since 2026")
+    await expect(page.locator("[data-vxs-ask][data-armed]")).toHaveCount(1)
     await plan(page).getByRole("button", { name: "Start research" }).click()
     await expect.poll(() => sent.length).toBe(1)
     const text = (sent[0]!.body as { answers: string[][] }).answers[0]![0]!

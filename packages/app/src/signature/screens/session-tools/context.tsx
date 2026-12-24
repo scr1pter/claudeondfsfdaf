@@ -61,6 +61,15 @@ function createReading() {
 
   const info = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
   const messages = createMemo(() => (params.id && sync().data.message[params.id]) || none, none, { equals: same })
+  // The message an undo goes back to and what follows are still loaded, but no longer part of the conversation.
+  const current = createMemo(
+    () => {
+      const undone = info()?.revert?.messageID
+      return undone ? messages().filter((message) => message.id < undone) : messages()
+    },
+    none,
+    { equals: same },
+  )
   // The engine's own measurement, which the ring and its pop-up show too.
   const session = useSessionContext()
   const measured = createMemo(() => {
@@ -74,8 +83,8 @@ function createReading() {
       ? session.reading()
       : contextReading({
           info: undefined,
-          messages: messages().filter((message) => message.role !== "assistant" || !message.summary),
-          undone: info()?.revert?.messageID,
+          messages: current().filter((message) => message.role !== "assistant" || !message.summary),
+          undone: undefined,
           providers: [...providers.all().values()],
         }),
   )
@@ -101,6 +110,7 @@ function createReading() {
   return {
     info,
     messages,
+    current,
     measured,
     context,
     /** The model that answered last, when the app knows it. */
@@ -119,7 +129,7 @@ function createReading() {
     older: () => (params.id ? sync().session.history.more(params.id) : false),
     working: () => (params.id ? sync().data.session_working(params.id) : false),
     /** Replies came, and none says how large its request was. */
-    unsized: () => !context() && messages().some((message) => message.role === "assistant" && answered(message)),
+    unsized: () => !context() && current().some((message) => message.role === "assistant" && answered(message)),
   }
 }
 
@@ -150,20 +160,25 @@ export function ContextPane() {
     if (!last) return []
     const known = reading.measured()
     const sent = sentMessages({
-      messages: reading.messages(),
+      messages: reading.current(),
       parts: sync().data.part,
-      // The reply the engine measured is not among the newest messages when only tools ran since.
-      last: last.message?.id ?? reading.messages().at(-1)?.id ?? "",
+      last: last.message?.id ?? "",
       older: reading.older(),
     })
     const guess = contextFill({ messages: sent.messages, parts: sync().data.part, total: last.tokens })
     const size = (key: string) => guess.find((part) => part.key === key)?.tokens ?? 0
-    const fill = known ? measuredFill(known, size("files") / (size("files") + size("output") || 1)) : guess
+    // Only the messages tell files read from other tool output: all that were sent, and as they were sent. After a
+    // compaction the engine's parts are of a conversation that no request was made of yet.
+    const told = !!last.message && sent.whole && known?.state !== "estimated"
+    const fill = known
+      ? measuredFill(known, told ? size("files") / (size("files") + size("output") || 1) : undefined)
+      : guess
     const percents = wholePercents(
       fill.map((part) => part.tokens),
       // A model that lists no size has none or 0.
       known ? contextWhole(known) : last.usage === null ? last.tokens : (last.limit ?? 0),
-      last.usage ?? 100,
+      // The engine's whole is never less than what is in use, also when that is more than the window.
+      known ? Math.min(100, last.usage ?? 100) : (last.usage ?? 100),
     )
     const left = Math.max(0, 100 - (last.usage ?? 100))
     // The room auto-compact keeps for itself is not free: the pop-up lists the two apart as well.
@@ -174,14 +189,21 @@ export function ContextPane() {
       ...fill
         .map((part, index) => ({ ...part, percent: percents[index] ?? 0 }))
         // What the system prompt holds of memory cannot be told apart here, so memory is only listed when a message
-        // carried some, and the system only when the messages leave room for it: "0%" would not be true.
-        .filter((part) => (part.key !== "memory" && part.key !== "system") || part.tokens > 0)
+        // carried some, and the system only when the messages leave room for it: "0%" would not be true. The pop-up
+        // lists no part that holds nothing either.
+        .filter(
+          (part) => part.tokens > 0 || part.key === "conversation" || part.key === "files" || part.key === "output",
+        )
         .map((part) => ({
           key: part.key,
           label: language.t(
-            part.key === "system" && !known && !sent.whole
-              ? "vxs.context.fill.systemOlder"
-              : `vxs.context.fill.${part.key}`,
+            part.key === "attached"
+              ? "context.parts.files"
+              : part.key === "results"
+                ? "context.parts.results"
+                : part.key === "system" && !known && !sent.whole
+                  ? "vxs.context.fill.systemOlder"
+                  : `vxs.context.fill.${part.key}`,
           ),
           width: part.percent,
           // A small part does not read as nothing.
@@ -198,7 +220,7 @@ export function ContextPane() {
 
   // The last compaction, as long as no reply was measured after it: until then every size here is the old one.
   const compacted = createMemo(() => {
-    const summary = reading.messages().findLast(isSummary)
+    const summary = reading.current().findLast(isSummary)
     const measured = reading.measured()?.last?.messageID ?? context()?.message?.id
     return summary && (!measured || summary.id > measured) ? summary : undefined
   })
@@ -230,7 +252,10 @@ export function ContextPane() {
     if (usage() === null) return language.t("vxs.context.noLimitNote")
     if ((reading.measured()?.compact ?? sync().data.config.compaction)?.auto === false)
       return language.t("vxs.context.autoOff")
-    return language.t(early() ? "vxs.context.autoEarly" : "vxs.context.auto")
+    return [
+      language.t(early() ? "vxs.context.autoEarly" : "vxs.context.auto"),
+      ...(reading.measured()?.state === "estimated" ? [language.t("vxs.context.compactedEstimate")] : []),
+    ].join(" ")
   }
   // Many models are compacted long before the ring is full, so "nears the limit" is only said when that is so.
   const early = () => {
@@ -243,19 +268,19 @@ export function ContextPane() {
   const ask = () => asked()[reading.info()?.id ?? ""]
   const replies = (after: string) =>
     reading
-      .messages()
+      .current()
       .filter((message): message is AssistantMessage => message.role === "assistant" && message.id > after)
   const compacting = createMemo(() => {
     const open = ask()
     // Once its summary began the session itself says how it goes: the request ends only with the whole run.
     if (open && !open.failed && !replies(open.after).some((message) => message.summary)) return true
-    const last = reading.messages().findLast((message) => message.role === "assistant")
+    const last = reading.current().findLast((message) => message.role === "assistant")
     return reading.working() && last?.summary === true && last.time.completed === undefined
   })
   // Today's command: the ⌘K row and /compact run the same one.
   const compact = () => command.options.find((option) => option.id === "session.compact")
   const blocked = () =>
-    !compact() || compact()?.disabled || reading.working() || compacting() || isSummary(reading.messages().at(-1))
+    !compact() || compact()?.disabled || reading.working() || compacting() || isSummary(reading.current().at(-1))
   // A reply since then, a summary too, means that the engine did start. Why it failed is the engine's own notice.
   const failed = () => {
     const open = ask()
@@ -264,7 +289,7 @@ export function ContextPane() {
   const start = () => {
     const id = reading.info()?.id
     if (!id || blocked()) return
-    const after = reading.messages().at(-1)?.id ?? ""
+    const after = reading.current().at(-1)?.id ?? ""
     setAsked({ ...asked(), [id]: { after, failed: false } })
     // Run here and not through command.trigger, which drops the answer: a request that failed has to be said.
     void Promise.resolve(compact()?.onSelect?.()).then(
@@ -404,11 +429,11 @@ export function ContextPane() {
               {language.t(
                 reading.working() && !compacting()
                   ? "vxs.context.compactBusy"
-                  : reading.messages().length === 0
+                  : reading.current().length === 0
                     ? "vxs.context.compactEmpty"
                     : failed()
                       ? "vxs.context.compactFailed"
-                      : isSummary(reading.messages().at(-1))
+                      : isSummary(reading.current().at(-1))
                         ? "vxs.context.compactDone"
                         : "vxs.context.compactNote",
               )}

@@ -97,6 +97,10 @@ export function SignatureAsk(props: {
       .closest('[data-component="session-composer-region"]')
       ?.querySelector<HTMLElement>('[data-component="prompt-input"]')
   const answers = (event: Event) => event.target instanceof Element && !!event.target.closest(ANSWERS[props.kind])
+  // The button that Enter or Space on `target` presses. An ask to use the computer takes Enter on its text as "allow".
+  const pressedBy = (target: Element) =>
+    target.closest(props.kind === "question" ? ANSWERS.question : ANSWERS.permission) ??
+    (props.kind === "computer" ? root.querySelector('[data-slot="permission-footer-actions"] button:last-child') : null)
   const stop = (event: Event) => {
     event.preventDefault()
     event.stopPropagation()
@@ -110,16 +114,19 @@ export function SignatureAsk(props: {
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
+    // The Help drawer lies over the right of the chat and leaves it in use, so Tab reaches a button under it. The first
+    // press brings the button into sight, and the wait keeps a second one from following it unread.
+    const pressed = press && event.target instanceof Element ? pressedBy(event.target) : undefined
+    if (pressed && !seen(pressed)) {
+      // Not every browser takes a stopped Space for no click.
+      early = event.key === " "
+      closeSignatureOverlay("help-drawer")
+      pressed.scrollIntoView({ block: "nearest" })
+      wait()
+      return stop(event)
+    }
     // Space turns the page for someone who reads. On a button that got the focus by itself it was meant for that.
     if (press && answers(event)) early = !keys() || (event.key === " " && event.target === given)
-    // The Help drawer lies over the right of the chat and leaves it in use, so Tab reaches an answer under it. The first
-    // press brings the button into sight, and the wait keeps a second one from following it unread.
-    if (press && answers(event) && event.target instanceof Element && !seen(event.target)) {
-      early = true
-      closeSignatureOverlay("help-drawer")
-      event.target.scrollIntoView({ block: "nearest" })
-      wait()
-    }
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
       editor()?.focus({ preventScroll: true })
       return
@@ -217,11 +224,19 @@ export function SignatureAsk(props: {
   )
 }
 
-/** Whether the middle of a button is in sight. While the app starts, its splash screen lies over everything. */
+/** Whether a button is in sight from end to end. While the app starts, its splash screen lies over everything. */
 function seen(button: Element) {
   const rect = button.getBoundingClientRect()
-  const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-  return button.contains(top) || !!top?.closest("#vector-launch")
+  return [
+    [0.5, 0.5],
+    [0.1, 0.2],
+    [0.9, 0.2],
+    [0.1, 0.8],
+    [0.9, 0.8],
+  ].every(([across, down]) => {
+    const top = document.elementFromPoint(rect.x + rect.width * across!, rect.y + rect.height * down!)
+    return button.contains(top) || !!top?.closest("#vector-launch")
+  })
 }
 
 /**

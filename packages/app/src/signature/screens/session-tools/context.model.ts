@@ -5,7 +5,7 @@ import type { AssistantMessage, Message, Part, SessionContext, UserMessage } fro
 import { recallOf } from "@vectordevai/session-ui/knowledge-citations"
 import { estimateSessionContextBreakdown } from "@/components/session/session-context-breakdown"
 
-export type FillKey = "system" | "memory" | "conversation" | "files" | "output"
+export type FillKey = "system" | "memory" | "conversation" | "files" | "output" | "attached" | "results"
 export type FillPart = { key: FillKey; tokens: number }
 
 type Parts = Record<string, Part[] | undefined>
@@ -13,7 +13,7 @@ type Parts = Record<string, Part[] | undefined>
 export const isSummary = (message: Message | undefined): message is AssistantMessage =>
   message?.role === "assistant" && message.summary === true && message.time.completed !== undefined && !message.error
 
-/** The board's row for each part the engine measures. */
+/** The row for each part the engine measures. */
 const ROWS: Record<SessionContext["groups"][number]["key"], FillKey> = {
   system: "system",
   rules: "system",
@@ -27,24 +27,31 @@ const ROWS: Record<SessionContext["groups"][number]["key"], FillKey> = {
   prompts: "conversation",
   replies: "conversation",
   reply: "conversation",
-  files: "files",
-  results: "output",
+  files: "attached",
+  results: "results",
 }
 
 /**
- * The engine's parts in the board's rows. It measures every tool's calls and results as one, so `read`, from 0 to 1,
- * says how much of that is files the agent read.
+ * The engine's parts in the board's rows. It measures every tool's calls and results as one, and `read`, from 0 to 1,
+ * says how much of that is files the agent read. Where that is not known, the two parts keep the rows the pop-up has.
  */
-export function measuredFill(info: SessionContext, read: number): FillPart[] {
+export function measuredFill(info: SessionContext, read: number | undefined): FillPart[] {
   const sum = (key: FillKey) =>
     info.groups.reduce((tokens, group) => tokens + (ROWS[group.key] === key ? group.tokens : 0), 0)
-  const files = Math.round(sum("output") * read)
+  const files = Math.round(sum("results") * (read ?? 0))
   return [
     { key: "system", tokens: sum("system") },
     { key: "memory", tokens: sum("memory") },
     { key: "conversation", tokens: sum("conversation") },
-    { key: "files", tokens: sum("files") + files },
-    { key: "output", tokens: sum("output") - files },
+    ...(read === undefined
+      ? [
+          { key: "attached" as const, tokens: sum("attached") },
+          { key: "results" as const, tokens: sum("results") },
+        ]
+      : [
+          { key: "files" as const, tokens: sum("attached") + files },
+          { key: "output" as const, tokens: sum("results") - files },
+        ]),
   ]
 }
 
