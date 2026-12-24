@@ -818,6 +818,17 @@ describe("TaskLimits seed and status", () => {
         { name: "run_agent", children: [run(true, [codium, own])], spend: true },
         // Another request's agents spend under its own ceiling.
         { name: "other_request", children: [codium, { ...own, other: true }], spend: false },
+        // The next question launched nothing yet: it goes by the conversation so far.
+        { name: "next_codium", children: [{ ...codium, other: true }], spend: false },
+        {
+          name: "next_mixed",
+          children: [
+            { ...codium, other: true },
+            { ...own, other: true },
+          ],
+          spend: true,
+        },
+        { name: "next_run", children: [{ ...run(false, [{ ...codium, other: true }]), other: true }], spend: true },
         { name: "workspace", children: [codium, { workspace: true, under: [own] }], spend: true },
         // Paid in dollars already.
         { name: "paid", children: [codium], spend: true, cost: 0.2 },

@@ -760,11 +760,13 @@ const layer = Layer.effect(
           ),
         )
 
-    // Whether everything the request launched, at any depth, runs on Codium. A workflow run answers for the stages that
-    // have not started (`codium`, kept beside its progress). What says nothing, or cannot be read, may be on any account.
+    // Whether everything the request launched, at any depth, runs on Codium. A request that launched nothing yet goes by
+    // what the conversation launched before; else an earlier request's agents spend under that one's ceiling. A workflow
+    // run answers for the stages that have not started (`codium`, kept beside its progress). What says nothing, or cannot
+    // be read, may be on any account.
     const codiumAlone = (conversationID: string, requestID: string) =>
       db
-        .all<{ provider: string | null; role: string | null; codium: number | null }>(
+        .all<{ mine: number; agent: number; provider: string | null; role: string | null; codium: number | null }>(
           sql`WITH RECURSIVE roots(id) AS (
             SELECT id FROM session WHERE id = ${conversationID}
             UNION
@@ -782,20 +784,23 @@ const layer = Layer.effect(
             FROM session AS child JOIN tree ON child.parent_id = tree.id
           )
           SELECT DISTINCT
+            tree.mine AS mine,
+            json_type(metadata, '$.subagent') IS NOT NULL AS agent,
             json_extract(metadata, '$.subagent.model.providerID') AS provider,
             json_extract(metadata, '$.subagent.workflow.role') AS role,
             json_extract(metadata, '$.subagent.workflow.progress.codium') AS codium
-          FROM session WHERE id IN (SELECT id FROM tree WHERE mine)`,
+          FROM tree JOIN session ON session.id = tree.id`,
         )
         .pipe(
-          Effect.map((rows) =>
-            Billing.onlyCodium(
-              rows.map((row) => {
+          Effect.map((rows) => {
+            const launched = rows.filter((row) => row.mine)
+            return Billing.onlyCodium(
+              (launched.length > 0 ? launched : rows.filter((row) => row.agent)).map((row) => {
                 if (row.role === "run") return { model: row.codium ? Billing.CODIUM_PROVIDER_ID : undefined }
                 return { model: row.provider ?? undefined }
               }),
-            ),
-          ),
+            )
+          }),
           Effect.catchCause((cause) =>
             Effect.logWarning("TaskLimits.status: reading the request's models failed", { cause }).pipe(
               Effect.as(false),
