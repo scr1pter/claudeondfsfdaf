@@ -277,12 +277,19 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
     focusFirst: () => {
       if (unused() && focusFree(root?.querySelector('[data-slot="question-option"]'))) return true
       // Said once the line stands on the page: a screen reader does not read what a new line came with.
-      requestAnimationFrame(() => setHeard(dock.question()?.question ?? ""))
+      waiting = setTimeout(announce)
       return false
     },
   })
   // What a screen reader hears of a question that left the focus where it was.
   const [heard, setHeard] = createSignal("")
+  let waiting: ReturnType<typeof setTimeout> | undefined
+  // An open menu or dialog hides the page from a screen reader, so the question is said once that is over.
+  const announce = () => {
+    if (!root?.closest('[aria-hidden="true"]')) return setHeard(dock.question()?.question ?? "")
+    waiting = setTimeout(announce, 250)
+  }
+  onCleanup(() => clearTimeout(waiting))
   const store = dock.store
   const textID = createUniqueId()
   const role = () => (dock.multi() ? "checkbox" : "radio")
@@ -303,7 +310,7 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
         onKeyDown={dock.nav}
       >
         <span class="sr-only" role="status">
-          {heard()}
+          {heard() === dock.question()?.question ? heard() : ""}
         </span>
         <div data-slot="head">
           <DiamondGlyph />

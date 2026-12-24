@@ -313,6 +313,22 @@ describe("computer send gate: local readiness", () => {
     expect(await check({ enabled: true })).toMatchObject({ key, kind: "setup" })
   })
 
+  test("picking Hands opens only the part to do again, and asks for permissions only from someone set up", async () => {
+    const target = async (prefs: FakeComputerScript["prefs"], permissions: Computer.PermissionsView) => {
+      const computer = platform({ prefs, status: { available: false, reason: "permissions" }, permissions }).computer!
+      let probes = 0
+      const counted = { ...computer, permissions: () => (probes++, computer.permissions()) }
+      const known = await ComputerSendGate.readiness(counted)
+      expect(known.only).toBeUndefined()
+      return [await ComputerSendGate.setupTarget(counted, known), probes]
+    }
+    const taken: Computer.PermissionsView = { ...granted, stopShortcut: "taken" }
+    expect(await target({ enabled: true, consentedAt: 1 }, taken)).toEqual(["shortcut", 1])
+    expect(await target({ enabled: true, consentedAt: 1 }, granted)).toEqual(["setup", 1])
+    expect(await target({ enabled: false }, taken)).toEqual(["setup", 0])
+    expect(await target({ enabled: true }, taken)).toEqual(["setup", 0])
+  })
+
   test("a helper that is missing by status alone offers setup too, where it can be tried again", async () => {
     expect(
       await ComputerSendGate.check({

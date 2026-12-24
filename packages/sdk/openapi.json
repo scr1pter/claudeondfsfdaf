@@ -5601,6 +5601,16 @@
               "type": "string"
             },
             "required": true
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -21543,6 +21553,14 @@
               "enum": ["true", "false"]
             },
             "required": false
+          },
+          {
+            "name": "untilMessageID",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -25989,6 +26007,14 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"]
+            },
+            "required": false
+          },
+          {
+            "name": "untilMessageID",
+            "in": "query",
+            "schema": {
+              "type": "string"
             },
             "required": false
           }
@@ -59525,6 +59551,10 @@
           },
           "includeScreenshots": {
             "type": "boolean"
+          },
+          "untilMessageID": {
+            "type": "string",
+            "maxLength": 512
           }
         },
         "required": ["consent", "expiresAt"],

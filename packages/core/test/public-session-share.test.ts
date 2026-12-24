@@ -63,6 +63,8 @@ function remoteFixture() {
   const requests: { method: string; id: string; body?: unknown }[] = []
   const state = {
     loseCreate: false,
+    // A faulty service: it says a one-time copy follows the conversation.
+    claimUpdates: false,
     rejectCreate: false,
     rejectDelete: false,
     loseDelete: false,
@@ -102,7 +104,7 @@ function remoteFixture() {
           expiresAt: archive.expiresAt,
           updatedAt: Date.now(),
           revision: 0,
-          updates: archive.consent.updates,
+          updates: archive.consent.updates || state.claimUpdates,
           archive: archive.archive,
         }
         snapshots.set(id, saved)
@@ -1072,7 +1074,9 @@ it.effect("private conversations keep owner-local archives but cannot be publish
     yield* audience.fenceIsolation({ sessionID: session.sessionID, actor: "owner" })
     const local = yield* shares.export(session)
     expect(local.privacy).toBe("owner-only")
-    expect(() => SessionArchive.publicArchive(local)).toThrow("Private conversations cannot be published or publicly exported.")
+    expect(() => SessionArchive.publicArchive(local)).toThrow(
+      "Private conversations cannot be published or publicly exported.",
+    )
     for (const operation of [shares.preview(session), shares.review({ ...session, includeScreenshots: true })]) {
       const refusal = yield* operation.pipe(Effect.flip)
       expect(refusal.code).toBe("INVALID")
@@ -1675,6 +1679,203 @@ it.effect("snapshot-only lost acknowledgement never publishes later messages", (
     const info = yield* shares.flush(session.sessionID)
     expect(remote.snapshots.get(info.id)?.archive.messages).toHaveLength(2)
     expect(remote.requests.map((request) => request.method)).toEqual(["POST", "POST"])
+  }),
+)
+
+const AFTER = "AFTER_THE_CHOSEN_MESSAGE"
+// Everything a conversation can gain after a share: a prompt, an answer still being written, a compaction and a rename.
+const goOn = (sessionID: SessionSchema.ID) =>
+  Effect.gen(function* () {
+    const events = yield* EventV2.Service
+    const { db } = yield* Database.Service
+    yield* edit(sessionID, `${AFTER}_PROMPT`)
+    yield* events.publish(SessionEvent.MessageImported, {
+      sessionID,
+      timestamp: DateTime.makeUnsafe(4),
+      message: SessionMessage.Compaction.make({
+        id: SessionMessage.ID.create(),
+        type: "compaction",
+        reason: "manual",
+        summary: `${AFTER}_SUMMARY`,
+        recent: "",
+        time: { created: DateTime.makeUnsafe(4) },
+      }),
+    })
+    yield* db
+      .update(SessionTable)
+      .set({ title: `${AFTER}_TITLE` })
+      .where(eq(SessionTable.id, sessionID))
+      .run()
+      .pipe(Effect.orDie)
+  })
+const endingAt = (sessionID: SessionSchema.ID, preview: PublicSession.Archive, untilMessageID: string) => ({
+  ...publish(sessionID, false),
+  previewHash: reviewHash(preview),
+  untilMessageID,
+})
+
+restarted.effect("a share that ends at a message sends nothing after it, on retry, restart or shutdown", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const remote = yield* Remote
+    const archives = yield* SessionArchive.Service
+    const service = Effect.gen(function* () {
+      return Context.get(
+        yield* Layer.build(PublicSessionShare.layerWith({ fetch: remote.fetch })),
+        PublicSessionShare.Service,
+      )
+    })
+    const chosen = (yield* archives.preview(session)).messages[0]!.id
+    yield* goOn(session.sessionID)
+    yield* Effect.gen(function* () {
+      const shares = yield* service
+      const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+      expect(preview.messages.map((message) => message.id)).toEqual([chosen, PublicSession.END_ID])
+      expect(preview.title).toBe("Owner question")
+      remote.state.loseCreate = true
+      yield* shares.publish(endingAt(session.sessionID, preview, chosen)).pipe(Effect.flip)
+      yield* goOn(session.sessionID)
+      yield* adjust("5 seconds")
+    }).pipe(Effect.scoped)
+    yield* Effect.gen(function* () {
+      const shares = yield* service
+      yield* adjust("5 seconds")
+      const info = yield* shares.flush(session.sessionID)
+      expect(info.updates).toBe(false)
+      yield* goOn(session.sessionID)
+      yield* adjust("5 seconds")
+      yield* shares.flush(session.sessionID)
+    }).pipe(Effect.scoped)
+    yield* Effect.gen(function* () {
+      yield* service
+      yield* adjust("5 seconds")
+    }).pipe(Effect.scoped)
+    // The lost creation and its one retry; both carry the same reviewed copy.
+    expect(remote.requests.map((request) => request.method)).toEqual(["POST", "POST"])
+    expect(remote.requests[1]?.body).toEqual(remote.requests[0]?.body)
+    expect(JSON.stringify(remote.requests)).not.toContain(AFTER)
+    expect(JSON.stringify(remote.requests)).not.toContain("Owner follow-up")
+    expect(JSON.stringify(yield* shareRow(session.sessionID))).not.toContain(AFTER)
+  }),
+)
+
+it.effect("a share that ends at a message is refused with future updates, and once that message is gone", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const shares = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    const chosen = (yield* shares.preview(session)).messages[1]!.id
+    const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+    const updating = yield* shares
+      .publish({ ...endingAt(session.sessionID, preview, chosen), consent })
+      .pipe(Effect.flip)
+    expect(updating.code).toBe("INVALID")
+    // As a revert does between the review and the publication.
+    yield* db
+      .delete(SessionMessageTable)
+      .where(eq(SessionMessageTable.id, SessionMessage.ID.make(chosen)))
+      .run()
+      .pipe(Effect.orDie)
+    expect((yield* shares.publish(endingAt(session.sessionID, preview, chosen)).pipe(Effect.flip)).code).toBe(
+      "NOT_FOUND",
+    )
+    expect((yield* shares.review({ ...session, untilMessageID: chosen }).pipe(Effect.flip)).code).toBe("NOT_FOUND")
+    expect(remote.requests).toHaveLength(0)
+    expect(yield* shareRow(session.sessionID)).toBeUndefined()
+  }),
+)
+
+it.effect("a share that ends at a message never publishes the whole conversation instead", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const shares = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    const chosen = (yield* shares.preview(session)).messages[0]!.id
+    const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+    // The end left out of the request, as an app that lost it would send: the reviewed copy no longer matches.
+    const { untilMessageID: _, ...whole } = endingAt(session.sessionID, preview, chosen)
+    expect((yield* shares.publish(whole).pipe(Effect.flip)).code).toBe("CONFLICT")
+    expect(remote.requests).toHaveLength(0)
+    // A stored attempt that lost its reviewed copy is not filled in from the conversation.
+    remote.state.rejectCreate = true
+    yield* shares.publish(endingAt(session.sessionID, preview, chosen)).pipe(Effect.flip)
+    remote.state.rejectCreate = false
+    yield* db.update(PublicSessionShareTable).set({ initial_archive: null }).run().pipe(Effect.orDie)
+    const sent = remote.requests.length
+    expect((yield* shares.flush(session.sessionID).pipe(Effect.flip)).code).toBe("CONFLICT")
+    expect(remote.requests).toHaveLength(sent)
+    // With the whole session already public, a request that ends at a message is not answered with that link.
+    yield* shares.unshare(session.sessionID)
+    yield* shares.publish(publish(session.sessionID))
+    const { previewHash: __, ...unreviewed } = endingAt(session.sessionID, preview, chosen)
+    expect((yield* shares.publish(unreviewed).pipe(Effect.flip)).code).toBe("CONFLICT")
+  }),
+)
+
+for (const [what, text] of [
+  ["more text than a share can hold", "x".repeat(1_900_000)],
+  ["a private directory's name", undefined],
+] as const) {
+  it.effect(`a share that ends at a message is not held back by ${what} after it`, () =>
+    Effect.gen(function* () {
+      const session = yield* ownerSetup()
+      const shares = yield* PublicSessionShare.Service
+      const remote = yield* Remote
+      const chosen = (yield* shares.preview(session)).messages[0]!.id
+      const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+      if (text) yield* Effect.forEach([1, 2, 3], () => edit(session.sessionID, text), { discard: true })
+      const directory = path.join(path.parse(process.cwd()).root, "private-vector-task", "ses_other")
+      const database = yield* Database.Service
+      const audience = SessionAudience.make(database)
+      yield* audience.fenceIsolation({ sessionID: "ses_other", actor: "owner", directory })
+      if (!text) yield* edit(session.sessionID, directory)
+      // The whole session cannot be shared any more.
+      expect(Exit.isFailure(yield* shares.publish(publish(session.sessionID)).pipe(Effect.exit))).toBe(true)
+      expect(remote.requests).toHaveLength(0)
+      const info = yield* shares.publish(endingAt(session.sessionID, preview, chosen))
+      expect(remote.requests.map((request) => request.method)).toEqual(["POST"])
+      expect(remote.snapshots.get(info.id)?.archive).toEqual(preview)
+      expect((yield* shareRow(session.sessionID))?.state).toBe("active")
+    }),
+  )
+}
+
+it.effect("a one-time copy stays one whatever the service answers", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const shares = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const chosen = (yield* shares.preview(session)).messages[0]!.id
+    const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+    remote.state.claimUpdates = true
+    const info = yield* shares.publish(endingAt(session.sessionID, preview, chosen))
+    expect(info.updates).toBe(false)
+    yield* goOn(session.sessionID)
+    yield* adjust("5 seconds")
+    yield* shares.flush(session.sessionID)
+    expect(remote.requests.map((request) => request.method)).toEqual(["POST"])
+  }),
+)
+
+it.effect("importing a copy that ends at a message leaves its closing notice out", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const archives = yield* SessionArchive.Service
+    const chosen = (yield* archives.preview(session)).messages[1]!.id
+    const archive = yield* archives.preview({ ...session, untilMessageID: chosen })
+    expect(archive.messages).toHaveLength(3)
+    for (const targetEngine of ["v1", "v2"] as const) {
+      const imported = yield* archives.import({
+        archive,
+        targetEngine,
+        location: { directory: AbsolutePath.make("/tmp") },
+      })
+      const copy = yield* archives.preview(imported)
+      expect(copy.messages).toHaveLength(2)
+      expect(JSON.stringify(copy)).not.toContain("This shared session ends here")
+    }
   }),
 )
 

@@ -56,7 +56,8 @@ export function useMcpAdd() {
   }))
 }
 
-export function useMcpToggle() {
+/** `failed` takes over saying what went wrong, for a caller that knows whether anyone still waits for the answer. */
+export function useMcpToggle(failed?: (error: unknown) => void) {
   const sync = useSync()
   const language = useLanguage()
   const server = useServer()
@@ -65,6 +66,8 @@ export function useMcpToggle() {
 
   return useMutation(() => ({
     mutationFn: async (name: string) => {
+      // What asked. It has the focus again when the question closes, if nothing else had it.
+      const from = document.activeElement
       // A WSL engine runs on this computer too: it opens the sign-in page in this computer's browser, and the browser
       // comes back to it through localhost.
       if (
@@ -78,15 +81,17 @@ export function useMcpToggle() {
       const { askMcpSignIn } = await import("@/components/dialog-mcp-sign-in")
       return sync().mcp.signIn(name, {
         open: (url) => platform.openLink(url),
-        ask: (url, state) => askMcpSignIn(dialog, { name, url, state }),
+        ask: (url, state) => askMcpSignIn(dialog, { name, url, state }, from),
       })
     },
-    onError: (error) =>
+    onError: (error) => {
+      if (failed) return failed(error)
       showToast({
         variant: "error",
         title: language.t("common.requestFailed"),
         description: error instanceof Error ? error.message : String(error),
-      }),
+      })
+    },
   }))
 }
 

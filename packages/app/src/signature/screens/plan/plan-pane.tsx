@@ -3,7 +3,7 @@
 // plan-actions.ts. The agent's words are always drawn as text.
 import { Plan } from "@vectordevai/core/session/plan"
 import { getFilename } from "@vectordevai/core/util/path"
-import type { SessionPlan } from "@vectordevai/schema/session-plan"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import {
@@ -30,6 +30,7 @@ import {
   Switch,
   type Accessor,
 } from "solid-js"
+import { Option } from "effect"
 import { useLocal } from "@/context/local"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
@@ -40,12 +41,12 @@ import { PlanEdit } from "./plan-edit"
 import { PlanFooter } from "./plan-footer"
 import { DiamondGlyph, DoneGlyph, MoreGlyph, OpenFileGlyph, OrbitGlyph, StopGlyph } from "./plan-glyphs"
 import { usePlanLinks } from "./plan-links"
-import { alsoChanged, stepLook } from "./plan-model"
+import { alsoChanged, stepLook, writing } from "./plan-model"
 import { PlanSkeletonStep, PlanStep } from "./plan-step"
 import { usePlan, type PlanSession } from "./use-plan"
 import { usePlanDrafts, usePlanTidy } from "./use-plan-drafts"
 
-// The bars of the two unwritten steps, as wide as the board draws them.
+// The bars of the two steps after the last written one, as wide as the board draws them.
 const SKELETONS: readonly (readonly [string, string])[] = [
   ["62%", "84%"],
   ["48%", "70%"],
@@ -83,8 +84,29 @@ function SessionPlanPane(props: { id: string; directory: string }) {
     return index < 0 ? undefined : { number: index + 1, plan: earlier()[index]!.plan }
   })
   const drafting = () => view().state === "drafting" && !viewing() && !drafts.editing()
-  const shown = () => viewing()?.plan ?? view().plan
-  // While Vector writes, only what is known is drawn: the person's request, and steps with no words yet.
+  // What is finished of the plan Vector writes now. A line is read once, however many words come before the next; a call
+  // whose last line went missing, in a reload or while the finished call is saved, keeps what was already drawn.
+  const call = createMemo(
+    () => {
+      if (!drafting()) return undefined
+      return writing(
+        sync().data.message[props.id] ?? [],
+        (id) => sync().data.part[id] ?? [],
+        sync().data.part_text_accum_delta,
+      )
+    },
+    undefined,
+    { equals: (a, b) => a?.id === b?.id && a?.line === b?.line },
+  )
+  const written = createMemo<{ id: string; draft?: SessionPlan.Draft } | undefined>((last) => {
+    const now = call()
+    if (!now) return undefined
+    const draft = now.line ? Option.getOrUndefined(SessionPlan.decodeDraft(now.line)) : undefined
+    return { id: now.id, draft: draft ?? (last?.id === now.id ? last.draft : undefined) }
+  })
+  const draft = () => written()?.draft
+  const shown = () => (drafting() ? draft() : (viewing()?.plan ?? view().plan))
+  // Until the goal is written, the person's request stands in its place.
   const request = createMemo(() => {
     const id = view().request
     if (!drafting() || !id) return undefined
@@ -93,11 +115,12 @@ function SessionPlanPane(props: { id: string; directory: string }) {
       .at(0)
   })
   const title = () => {
-    if (drafting()) return view().plan?.title ?? sync().session.get(props.id)?.title ?? ctx.t("vxs.plan.title")
+    if (drafting())
+      return draft()?.title ?? view().plan?.title ?? sync().session.get(props.id)?.title ?? ctx.t("vxs.plan.title")
     if (!known()) return ctx.t("vxs.plan.title")
     return shown()?.title ?? ctx.t("vxs.plan.title")
   }
-  const goal = () => (drafting() ? request() : shown()?.goal)
+  const goal = () => shown()?.goal ?? (drafting() ? request() : undefined)
   /** There is a plan to show, or one being written. */
   const known = () => !plan.loading() && !plan.failed() && view().state !== "empty"
   const at = () => (view().plan?.steps.findIndex((step) => step.id === view().current) ?? -1) + 1
@@ -119,7 +142,7 @@ function SessionPlanPane(props: { id: string; directory: string }) {
     return local.model.list().find((item) => item.id === id.id && item.provider.id === id.provider)?.name ?? id.id
   })
   const meta = () => {
-    const held = drafting() ? undefined : shown()
+    const held = shown()?.steps.length ? shown() : undefined
     const files = held ? Plan.files(held).length : 0
     return [
       ...(held ? [count("vxs.plan.meta.steps", held.steps.length)] : []),
@@ -170,7 +193,7 @@ function SessionPlanPane(props: { id: string; directory: string }) {
   }
 
   const copy = () => {
-    const held = shown()
+    const held = viewing()?.plan ?? view().plan
     if (!held) return
     void navigator.clipboard
       .writeText(Plan.markdown(held))
@@ -231,18 +254,20 @@ function SessionPlanPane(props: { id: string; directory: string }) {
             </Switch>
           </span>
         </Show>
-        <Show when={known() && file()}>
-          {(path) => (
-            <VxsIconButton
-              label={ctx.t("vxs.plan.open.file")}
-              title={ctx.t("vxs.plan.open.fileAt", { file: path() })}
-              onClick={() => links.openFile(path())}
-            >
-              <OpenFileGlyph />
-            </VxsIconButton>
-          )}
+        <Show when={known() && (file() || drafting())}>
+          <VxsIconButton
+            label={ctx.t("vxs.plan.open.file")}
+            title={file() ? ctx.t("vxs.plan.open.fileAt", { file: file() ?? "" }) : ctx.t("vxs.plan.open.fileLater")}
+            aria-disabled={file() ? undefined : "true"}
+            onClick={() => {
+              const path = file()
+              if (path) links.openFile(path)
+            }}
+          >
+            <OpenFileGlyph />
+          </VxsIconButton>
         </Show>
-        <Show when={known() && view().plan}>
+        <Show when={known() && (view().plan || drafting())}>
           <VxsMenu placement="bottom-end" gutter={6}>
             <VxsMenuTrigger
               as={VxsIconButton}
@@ -253,8 +278,10 @@ function SessionPlanPane(props: { id: string; directory: string }) {
               <MoreGlyph />
             </VxsMenuTrigger>
             <VxsMenuContent width={220} label={ctx.t("vxs.plan.more")} data-vxs-plan-surface="">
-              <VxsMenuItem onSelect={copy}>{ctx.t("vxs.plan.more.copy")}</VxsMenuItem>
-              <Show when={file()}>
+              <VxsMenuItem disabled={drafting()} onSelect={copy}>
+                {ctx.t("vxs.plan.more.copy")}
+              </VxsMenuItem>
+              <Show when={file()} fallback={<VxsMenuItem disabled>{ctx.t("vxs.plan.more.editor")}</VxsMenuItem>}>
                 {(path) => (
                   <VxsMenuItem onSelect={() => links.openFile(path())}>{ctx.t("vxs.plan.more.editor")}</VxsMenuItem>
                 )}
@@ -359,47 +386,43 @@ function SessionPlanPane(props: { id: string; directory: string }) {
                   aria-labelledby="vxs-plan-steps"
                   aria-busy={drafting() ? true : undefined}
                 >
-                  <Show
-                    when={!drafting()}
-                    fallback={
-                      <For each={SKELETONS}>
-                        {(widths, index) => <PlanSkeletonStep number={index() + 1} widths={widths} />}
-                      </For>
-                    }
-                  >
-                    {/* Keyed by id: the plan is read again on every streamed word, and a row must not lose its focus. */}
-                    <For each={steps().map((step) => step.id)}>
-                      {(id) => {
-                        const step = createMemo<SessionPlan.Step>(
-                          (last) => steps().find((item) => item.id === id) ?? last,
-                          steps().find((item) => item.id === id)!,
-                        )
-                        const note = () => drafts.note()
-                        return (
-                          <PlanStep
-                            step={step()}
-                            number={steps().findIndex((item) => item.id === id) + 1}
-                            look={viewing() ? "pending" : stepLook(view(), id)}
-                            reached={view().reached[id]}
-                            editing={plan.editing()}
-                            comment={viewing() ? undefined : plan.comments()[id]}
-                            canComment={canComment()}
-                            draft={note()?.step === id ? note()?.text : undefined}
-                            onOpenFile={links.changes}
-                            onOpenNote={() => drafts.openNote(id)}
-                            onTypeNote={drafts.typeNote}
-                            onSaveNote={() => {
-                              actions.comment(step(), note()?.text ?? "")
-                              closeNote(id)
-                            }}
-                            onCancelNote={() => closeNote(id)}
-                            onDeleteNote={() => {
-                              actions.comment(step(), "")
-                              closeNote(id)
-                            }}
-                          />
-                        )
-                      }}
+                  {/* Keyed by id: the plan is read again on every streamed word, and a row must not lose its focus. */}
+                  <For each={steps().map((step) => step.id)}>
+                    {(id) => {
+                      const step = createMemo<SessionPlan.Step>(
+                        (last) => steps().find((item) => item.id === id) ?? last,
+                        steps().find((item) => item.id === id)!,
+                      )
+                      const note = () => drafts.note()
+                      return (
+                        <PlanStep
+                          step={step()}
+                          number={steps().findIndex((item) => item.id === id) + 1}
+                          look={viewing() ? "pending" : stepLook(view(), id)}
+                          reached={view().reached[id]}
+                          editing={plan.editing()}
+                          comment={viewing() ? undefined : plan.comments()[id]}
+                          canComment={canComment()}
+                          draft={note()?.step === id ? note()?.text : undefined}
+                          onOpenFile={links.changes}
+                          onOpenNote={() => drafts.openNote(id)}
+                          onTypeNote={drafts.typeNote}
+                          onSaveNote={() => {
+                            actions.comment(step(), note()?.text ?? "")
+                            closeNote(id)
+                          }}
+                          onCancelNote={() => closeNote(id)}
+                          onDeleteNote={() => {
+                            actions.comment(step(), "")
+                            closeNote(id)
+                          }}
+                        />
+                      )
+                    }}
+                  </For>
+                  <Show when={drafting()}>
+                    <For each={SKELETONS.slice(0, SessionPlan.LIMITS.steps - steps().length)}>
+                      {(widths, index) => <PlanSkeletonStep number={steps().length + index() + 1} widths={widths} />}
                     </For>
                   </Show>
                 </ol>

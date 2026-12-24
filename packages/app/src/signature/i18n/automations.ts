@@ -52,6 +52,15 @@ export const automations = {
   "vxs.automations.form.creating": "Creating…",
   "vxs.automations.form.createTip": "Creates the automation",
 
+  "vxs.automations.form.gone":
+    "The session picked in {{name}} is not available any more, so each run there starts a new one.",
+
+  "vxs.automations.zdr.on": "Zero data retention is on. Until it is off, every run is refused before it starts.",
+  "vxs.automations.zdr.unread":
+    "Vector could not read zero data retention. While it is on, every run is refused before it starts.",
+  "vxs.automations.zdr.next.on": "Zero data retention is on. Until it is off, runs are refused.",
+  "vxs.automations.zdr.next.unread": "Runs are refused while zero data retention is on, and Vector could not read it.",
+
   "vxs.automations.summary": "{{schedule}} · first run {{first}}",
   "vxs.automations.summaryOnce": "Once · {{first}}",
   "vxs.automations.gap.prompt": "Write the task first",
@@ -68,6 +77,9 @@ export const automations = {
   "vxs.automations.github.public": "This repository is public: its Actions logs are public.",
   "vxs.automations.github.open": "Open schedule update pull request",
   "vxs.automations.github.merge": "Merge it on the default branch to apply the schedule.",
+  "vxs.automations.github.unticked": "Run in GitHub Actions is not ticked now.",
+  "vxs.automations.github.unsure":
+    "The pull request for GitHub Actions may be open already: check on GitHub before you create another.",
   "vxs.automations.github.opened": "The pull request is open",
   "vxs.automations.github.noSchedule": "GitHub Actions cannot run this schedule",
 
@@ -107,9 +119,12 @@ export const automations = {
 
   "vxs.automations.pause": "Pause",
   "vxs.automations.resume": "Resume",
+  "vxs.automations.runNow": "Run now",
+  "vxs.automations.runNowTip": "Its time passed while it was paused",
   "vxs.automations.delete": "Delete",
   "vxs.automations.pauseLabel": "Pause {{title}}",
   "vxs.automations.resumeLabel": "Resume {{title}}",
+  "vxs.automations.runNowLabel": "Run {{title}} now",
   "vxs.automations.deleteLabel": "Delete {{title}}",
   "vxs.automations.confirm": "Confirm delete",
   "vxs.automations.confirmBody": "Delete this automation? Runs already done stay in their sessions.",

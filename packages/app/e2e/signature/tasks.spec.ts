@@ -180,10 +180,17 @@ for (const { from, takes, focus } of arrivals)
     const option = page.locator('[data-slot="question-option"]').first()
     await expect(option).toBeVisible()
     if (takes) return expect(option).toBeFocused()
+    if (from === "an open menu") {
+      // The menu hides the page from a screen reader, so the question waits until it closes.
+      await expect(page.getByRole("status").filter({ hasText: "Should the list include" })).toHaveCount(0)
+      await expect(place).toBeFocused()
+      await page.keyboard.press("Escape")
+    }
     // It is said once the card has looked at the focus, so nothing takes it later.
-    const heard = page.locator('[data-component="session-question-dock"] [role="status"].sr-only')
-    await expect(heard).toContainText("Should the list include")
-    await expect(place).toBeFocused()
+    await expect(page.locator('[data-component="session-question-dock"] [role="status"].sr-only')).toContainText(
+      "Should the list include",
+    )
+    await expect(from === "an open menu" ? page.getByRole("button", { name: "More options" }) : place).toBeFocused()
   })
 
 test("flag on: a plain question is answered on the card", async ({ page }) => {

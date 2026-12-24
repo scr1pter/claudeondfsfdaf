@@ -3,7 +3,13 @@
 // Run: bunx playwright test e2e/signature/plan.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
 import { installScenario, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
-import scenario, { planMessages, type PlanOptions } from "../tools/signature-scenarios/plan"
+import scenario, {
+  DRAFT_PART,
+  draftEvent,
+  PLAN,
+  planMessages,
+  type PlanOptions,
+} from "../tools/signature-scenarios/plan"
 import { seedSignature } from "./flag"
 
 const COMMENT = "Use the words ‘Evidence may be stale’."
@@ -368,6 +374,157 @@ test("drafting: the pane opens by itself on a wide window and stays closed once 
   await expect(pane(page)).toHaveCount(0)
 })
 
+test("drafting: the title, the goal and each step come one by one, and what is drawn stays", async ({ page }) => {
+  const events: unknown[] = []
+  const sent = await open(page, {
+    state: "drafting",
+    tune: (mock) => {
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  const steps = pane(page).locator('[data-component="plan-step"]:not([data-look="writing"])')
+  const unwritten = pane(page).getByRole("img", { name: "Vector is still writing this step" })
+  const title = pane(page).locator('[data-part="toolbar"] [data-slot="title"]')
+  // A model that sends no words early: two grey steps, and the request as the goal.
+  await expect(unwritten).toHaveCount(2)
+  await expect(steps).toHaveCount(0)
+  await expect(pane(page)).toContainText("Warn in the Vectorscope review panel")
+
+  events.push(draftEvent({ title: "Warn early", steps: [] }))
+  await expect(title).toHaveText("Warn early")
+  await expect(unwritten).toHaveCount(2)
+  events.push(draftEvent({ title: "Warn early", goal: "Say so in the panel", steps: [] }))
+  await expect(pane(page)).toContainText("Say so in the panel")
+
+  const draft = (count: number) =>
+    draftEvent({ title: "Warn early", goal: "Say so in the panel", steps: PLAN.steps.slice(0, count) })
+  events.push(draft(1))
+  await expect(steps).toHaveCount(1)
+  await expect(steps.first()).toContainText("Find where findings are built")
+  await expect(unwritten).toHaveCount(2)
+  await expect(pane(page).locator('[data-look="writing"] [data-slot="mark"]')).toHaveText(["2", "3"])
+
+  // The first step is not drawn again when the others come.
+  await steps.first().evaluate((node) => node.setAttribute("data-kept", ""))
+  events.push(draft(2), draft(3))
+  await expect(steps).toHaveCount(3)
+  await expect(steps.first()).toHaveAttribute("data-kept", "")
+  await expect(pane(page)).toContainText("3 steps · touches 3 files")
+  // Nothing of it can be approved, commented on or edited.
+  await expect(page.getByRole("button", { name: "Approve and run" })).toHaveCount(0)
+  await expect(pane(page).locator('[data-slot="add-comment"]')).toHaveCount(0)
+  await expect(footer(page)).toContainText("Vector is writing the plan. Nothing changes until you approve.")
+  expect(sent).toEqual([])
+})
+
+for (const end of ["stopped", "failed"] as const) {
+  test(`drafting: a draft that is ${end} leaves nothing of it in the pane`, async ({ page }) => {
+    const events: unknown[] = []
+    const directory = { value: "" }
+    await open(page, {
+      state: "drafting",
+      tune: (mock) => {
+        directory.value = mock.directory
+        mock.events = () => events.splice(0)
+        mock.eventRetry = 100
+      },
+    })
+    // Sent once the conversation is here: a piece that comes before it is only made up for by the next one.
+    await expect(pane(page).getByRole("img", { name: "Vector is still writing this step" })).toHaveCount(2)
+    events.push(draftEvent({ title: "Warn early", steps: PLAN.steps.slice(0, 2) }))
+    await expect(pane(page)).toContainText("Add an evidence state to each finding")
+    const push = (type: string, properties: Record<string, unknown>) =>
+      events.push({ directory: directory.value, payload: { type, properties: { sessionID: WARN_ID, ...properties } } })
+    push("message.part.updated", {
+      time: Date.now(),
+      part: {
+        id: DRAFT_PART,
+        sessionID: WARN_ID,
+        messageID: "msg_1001_assistant",
+        type: "tool",
+        tool: "plan_write",
+        callID: "call_draft",
+        state: { status: "error", input: {}, error: "Tool execution aborted", time: { start: 1, end: 2 } },
+      },
+    })
+    if (end === "stopped") {
+      push("session.status", { status: { type: "idle" } })
+      await expect(pane(page)).toContainText("No plan yet")
+    }
+    await expect(pane(page)).not.toContainText("Add an evidence state to each finding")
+    await expect(pane(page)).not.toContainText("Warn early")
+    // The agent goes on after a failed call, so the next draft is waited for.
+    await expect(pane(page).getByRole("img", { name: "Vector is still writing this step" })).toHaveCount(
+      end === "failed" ? 2 : 0,
+    )
+  })
+}
+
+test("drafting: another message meanwhile leaves the steps where they are", async ({ page }) => {
+  const events: unknown[] = []
+  const directory = { value: "" }
+  await open(page, {
+    state: "drafting",
+    tune: (mock) => {
+      directory.value = mock.directory
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  const steps = pane(page).locator('[data-component="plan-step"]:not([data-look="writing"])')
+  const draft = (count: number) => draftEvent({ title: "Warn early", steps: PLAN.steps.slice(0, count) })
+  events.push(draft(2))
+  await expect(steps).toHaveCount(2)
+  const id = "msg_1001_b"
+  const push = (type: string, properties: Record<string, unknown>) =>
+    events.push({ directory: directory.value, payload: { type, properties: { sessionID: WARN_ID, ...properties } } })
+  push("message.updated", {
+    info: {
+      id,
+      sessionID: WARN_ID,
+      role: "user",
+      agent: "plan",
+      model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+      time: { created: Date.now() },
+    },
+  })
+  push("message.part.updated", {
+    time: Date.now(),
+    part: {
+      id: "prt_msg_1001_b",
+      sessionID: WARN_ID,
+      messageID: id,
+      type: "text",
+      text: "Also cover the phone",
+      metadata: { [KEY]: { op: "request" } },
+    },
+  })
+  // The new request stands in for the goal, which is not written yet.
+  await expect(pane(page)).toContainText("Also cover the phone")
+  await expect(steps).toHaveCount(2)
+  events.push(draft(3))
+  await expect(steps).toHaveCount(3)
+})
+
+test("drafting: the file waits for the plan, and Discard stops the writing first", async ({ page }) => {
+  const calls: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && path.includes(`/session/${WARN_ID}/`)) calls.push(path.split("/").at(-1)!)
+  })
+  const sent = await open(page, { state: "drafting" })
+  const file = pane(page).getByRole("button", { name: "Open plan file", exact: true })
+  await expect(file).toHaveAttribute("aria-disabled", "true")
+  await expect(file).toHaveAttribute("title", "Open plan file · saved once the plan is written")
+  await pane(page).getByRole("button", { name: "Plan options", exact: true }).click()
+  for (const name of ["Copy as Markdown", "Open in editor", "Earlier versions"])
+    await expect(page.getByRole("menuitem", { name, exact: true })).toHaveAttribute("aria-disabled", "true")
+  await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
+  expect((await only(sent)).parts[0]?.metadata?.[KEY]).toEqual({ op: "discard" })
+  expect(calls.filter((call) => call === "abort" || call === "message")).toEqual(["abort", "message"])
+})
+
 test("drafting: the pane does not open by itself on a narrow window", async ({ page }) => {
   await open(page, { state: "drafting", width: 1000 })
   // The composer is in Plan mode once the app has worked out that a plan is being written.
@@ -395,6 +552,20 @@ test("running: the pane's tab counts the steps, and Live does not say the plan i
     .click()
   await expect(chip(page)).toContainText("2/5")
   await expect(page.getByText("Plan ready for you", { exact: true })).toHaveCount(0)
+})
+
+test("ready: Live still says so after a follow-up that brought no new plan", async ({ page }) => {
+  await open(page, {
+    tune: (mock) => {
+      const row = mock.sessions.find((session) => session.id === WARN_ID)
+      // What the engine leaves behind when the turn answered in words.
+      Object.assign(row ?? {}, {
+        metadata: { plan: { state: "drafting", version: "plan_1", steps: 0, files: 0, done: 0, messageID: "msg_1" } },
+      })
+    },
+  })
+  const live = page.getByRole("region", { name: "Live" })
+  await expect(live.getByText("Plan ready for you", { exact: true })).toBeVisible()
 })
 
 test("ready: the pane's tab has a dot, the Panels menu says Ready, Live says the plan is ready", async ({ page }) => {

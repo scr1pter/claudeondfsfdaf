@@ -65,6 +65,13 @@ function save(key: string, url: string) {
   }
 }
 
+const typingInApp = () => {
+  const active = document.activeElement
+  return (
+    active instanceof HTMLElement && active.matches("input, textarea, [contenteditable]:not([contenteditable=false])")
+  )
+}
+
 export function createBrowserController(input: {
   ctx: PanelContext
   contextId: string
@@ -96,6 +103,8 @@ export function createBrowserController(input: {
     closed: false,
     /** What stands over the page now: the pane's own menus, the screenshots, another menu of the app. */
     covers: {} as Record<string, boolean>,
+    /** How much of the page's lower edge a toast takes. The page ends above it, and keeps the keyboard. */
+    cut: 0,
     film: -1,
   })
   // Kept by id, so a tab the user has focused stays the same element when the list is read again.
@@ -132,9 +141,9 @@ export function createBrowserController(input: {
   const blank = () => state.blank || open().length === 0
   const front = createMemo(() => (blank() ? undefined : (open().find((tab) => tab.active) ?? open()[0])))
   /** The tab Vector acts on is always the desktop's front one. */
-  const agentTab = createMemo(() => open().find((tab) => tab.active) ?? open()[0])
+  const agentTab = createMemo(() => open().find((tab) => tab.active))
   /** The page on screen, which has no address yet while a new tab loads: what the Private switch is for. */
-  const shown = createMemo(() => state.tabs.find((tab) => tab.active) ?? agentTab())
+  const shown = createMemo(() => state.tabs.find((tab) => tab.active))
 
   const phase = createMemo(() => {
     const last = turn().tools.at(-1)
@@ -223,10 +232,14 @@ export function createBrowserController(input: {
   })
 
   // ---- The desktop ----
+  const opening = { count: 0 }
   const absorb = (report: BrowserAutomationRun | undefined) => {
     if (!report?.tabs) return
     // The list's addresses are redacted; the page event's is the one the page is really on.
     const known = state.tabs.find((tab) => tab.active)
+    // Only private pages are left, and the desktop puts none of them in front by itself: a blank tab is, till one is
+    // picked, or an address the user entered has its page.
+    if (!opening.count && report.tabs.length > 0 && !report.tabs.some((tab) => tab.active)) setState("blank", true)
     setTabs(
       report.tabs.map((tab) =>
         tab.active &&
@@ -269,7 +282,7 @@ export function createBrowserController(input: {
       ?.runBrowserAgent({
         contextId: input.contextId,
         command: "setBounds",
-        bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        bounds: { x: rect.x, y: rect.y, width: rect.width, height: Math.max(0, rect.height - state.cut) },
       })
       .catch(() => undefined)
   }
@@ -281,14 +294,19 @@ export function createBrowserController(input: {
       description: typeof error === "string" ? error : error ? formatServerError(error) : undefined,
     })
 
-  /** Opens an address in front: in place of the page there, or in a tab of its own (a blank tab always becomes one). */
-  const go = async (url: string, external: boolean, told: boolean, own = false) => {
+  /**
+   * Opens an address in front: in place of the page there, or in a tab of its own (a blank tab always becomes one).
+   * `told`: a failure is said. `keys`: the user asked for the page just now, so it gets the keyboard, unless they have
+   * gone on typing in the app since.
+   */
+  const go = async (url: string, external: boolean, told: boolean, how: { own?: boolean; keys?: boolean } = {}) => {
     // No page can be shown here without the desktop app, so a server's row opens it where it can be seen.
     if (!api) {
       globalThis.window?.open(url, "_blank", "noopener")
       return
     }
-    const beside = (own || state.blank) && open().length > 0
+    const beside = (how.own || state.blank) && open().length > 0
+    opening.count++
     batch(() => {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
       setState({ blank: false, loading: true })
@@ -297,7 +315,12 @@ export function createBrowserController(input: {
     // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
     syncBounds()
     requestAnimationFrame(syncBounds)
-    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external, focus: told })
+    return send({
+      command: beside ? "openTab" : "openUrl",
+      url,
+      allowExternal: external,
+      focus: !!how.keys && !typingInApp(),
+    })
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
         return report
@@ -306,7 +329,14 @@ export function createBrowserController(input: {
         if (told) failed("vxs.browser.openFailed", error)
         return undefined
       })
-      .finally(() => setState("loading", false))
+      .finally(() => {
+        opening.count--
+        // It got no page, and still none is in front.
+        batch(() => {
+          setState("loading", false)
+          if (!opening.count && state.attached && open().length > 0 && !shown()) setState("blank", true)
+        })
+      })
   }
 
   // ---- Control ----
@@ -333,37 +363,56 @@ export function createBrowserController(input: {
     if (!under) return false
     setTaking(true)
     setTakenOver(input.sessionKey, under)
+    const attempt = ++pending.attempt
     const stopped = await abort()
+    // Given up meanwhile (`mine`): what the panel shows is a later attempt's by now.
+    if (attempt !== pending.attempt) return stopped
     setTaking(false)
     if (!stopped) setTakenOver(input.sessionKey, undefined)
     return stopped
   }
   // Asked for again while the run is still being stopped, it is the same stop: until that has worked nothing is the
   // user's yet, whatever the panel shows already.
-  const pending: { stop?: Promise<boolean> } = {}
-  const takeOver = () =>
-    (pending.stop ??= stopFirst().finally(() => {
-      pending.stop = undefined
-    }))
+  const pending: { stop?: Promise<boolean>; attempt: number } = { attempt: 0 }
+  const takeOver = () => {
+    if (pending.stop) return pending.stop
+    const stop = stopFirst().finally(() => {
+      if (pending.stop === stop) pending.stop = undefined
+    })
+    pending.stop = stop
+    return stop
+  }
   // Vector acts on the desktop's front tab, so a tab or an address the user picks while it drives would pull it along.
-  const mine = async () => pending.stop ?? (phase() !== "driving" || (await takeOver()))
+  // An engine that does not answer must not swallow what the user asked for: it is said, and the next try asks again.
+  const mine = async (quietly = false) => {
+    if (!pending.stop && phase() !== "driving") return true
+    const stop = takeOver()
+    const free = await Promise.race([
+      stop,
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), LINK_WAITS)),
+    ])
+    if (free !== undefined) return free
+    if (pending.stop !== stop) return false
+    pending.stop = undefined
+    pending.attempt++
+    setTaking(false)
+    setTakenOver(input.sessionKey, undefined)
+    if (!quietly && !disposed) failed("vxs.browser.stop.failed")
+    return false
+  }
 
   // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
   // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.
   const follow = async (url: string) => {
-    // An engine that does not answer must not swallow the link, nor the ones behind it.
-    const free = await Promise.race([
-      mine(),
-      new Promise<false>((resolve) => setTimeout(() => resolve(false), LINK_WAITS)),
-    ])
-    if (!free || disposed) return platform.openLink(url)
+    // One that cannot open here opens in the default browser, so nothing is said of it.
+    if (!(await mine(true)) || disposed) return platform.openLink(url)
     batch(() => {
       setState("covers", "film", false)
       setState("film", -1)
     })
     const before = open().map((tab) => tab.id)
     // Not waited for: a site that hangs must not hold the next link.
-    void go(url, true, false, true).then((report) => {
+    void go(url, true, false, { own: true }).then((report) => {
       if (report?.ok) return
       // Its tab is there and in front, on a page that did not load: said here, not opened a second time.
       if (report?.tabs?.some((tab) => tab.url && !before.includes(tab.id)))
@@ -461,6 +510,8 @@ export function createBrowserController(input: {
     ),
   )
 
+  createEffect(on(() => state.cut, syncBounds, { defer: true }))
+
   // A page the Sources tab opened: the user asked for it, so it may be on any site.
   createEffect(() => {
     const request = previewRequest()
@@ -540,6 +591,7 @@ export function createBrowserController(input: {
             applyPage(state.tabs, { id: event.tabId, url: event.url, title: event.title, loading: event.loading }),
           )
       })
+      if (event.crashed && !input.watching) failed("vxs.browser.crashed", t("vxs.browser.crashed.detail"))
       if (event.url) save(storageKey, event.url)
       requestAnimationFrame(syncBounds)
     })
@@ -603,12 +655,28 @@ export function createBrowserController(input: {
   const history = async (command: "goBack" | "goForward" | "reload") => {
     if (await mine()) await quiet({ command })
   }
+  const pick = async (tab: BrowserAgentTab) => {
+    if (tab.active) return setState("blank", false)
+    if (!(await mine())) return
+    // With none in front the panel stays blank till the desktop has put this one there: it would find none again. The
+    // list says so at once, while the switch itself answers only when the page does.
+    const switched = quiet({ command: "switchTab", tabId: tab.id })
+    if (!shown()) await quiet({ command: "listTabs" })
+    setState("blank", false)
+    await switched
+  }
+  // The page behind the blank tab, or the first one when the desktop has none in front.
+  const leaveBlank = () => {
+    const first = open()[0]
+    if (first && !shown()) return void pick(first)
+    setState("blank", false)
+  }
   let opener: Element | null = null
 
   const servers = createDevServers({
     ctx: input.ctx,
     watch: () => !input.watching && (covered() || blank()),
-    open: (url) => void mine().then((ok) => (ok ? go(url, false, true) : undefined)),
+    open: (url, keys) => void mine().then((ok) => (ok ? go(url, false, true, { keys }) : undefined)),
     // A server that answers a minute later must not take the page from Vector: its row says so, and the user opens it.
     ready: () => !!api && blank() && phase() !== "driving",
   })
@@ -642,19 +710,17 @@ export function createBrowserController(input: {
     newTab: () => {
       if (open().length > 0) setState("blank", true)
     },
-    closeBlank: () => setState("blank", false),
-    pick: async (tab: BrowserAgentTab) => {
-      if (tab === agentTab()) return setState("blank", false)
-      if (!(await mine())) return
-      setState("blank", false)
-      await quiet({ command: "switchTab", tabId: tab.id })
-    },
+    closeBlank: leaveBlank,
+    pick,
     closeTab: (tab: BrowserAgentTab) => {
       if (phase() === "driving" && tab === agentTab()) return
       void quiet({ command: "closeTab", tabId: tab.id })
     },
+    /** False when the page could not be taken from Vector, so nothing was opened. */
     navigate: async (value: string) => {
-      if (await mine()) await go(resolveBrowserAddress(value), true, true)
+      if (!(await mine())) return false
+      await go(resolveBrowserAddress(value), true, true, { keys: true })
+      return true
     },
     goBack: () => void history("goBack"),
     goForward: () => void history("goForward"),
@@ -676,6 +742,8 @@ export function createBrowserController(input: {
     /** The page is changing hands, so it cannot be given back yet. */
     giving: () => giving() || taking(),
     showAgentTab: () => setState("blank", false),
+    /** Vector has a page behind the blank tab. With only private ones left it has none. */
+    vectorsPage: () => !!agentTab(),
     stop,
     // Steps
     steps,
@@ -698,6 +766,9 @@ export function createBrowserController(input: {
     attach,
     screenshot: () => void screenshot(),
     cover,
+    /** Ends the page this far above its place's lower edge, for a toast to stand there. */
+    cut: (by: number) => setState("cut", by),
+    cutBy: () => state.cut,
     /** A menu or the screenshots stand over the page. A toast does not count: Esc still stops the run under one. */
     menuOver: () => Object.entries(state.covers).some(([what, on]) => on && what !== "toast"),
     /** Something of the app stands over the page. */

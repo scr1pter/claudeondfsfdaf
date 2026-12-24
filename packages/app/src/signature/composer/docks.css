@@ -62,7 +62,7 @@ html[data-shell="signature"] [data-vxs-composer="work"] [data-slot="orbit"] {
   color: var(--vxs-running);
 }
 
-html[data-shell="signature"] [data-vxs-composer="work"] > [role="status"] {
+html[data-shell="signature"] [data-vxs-composer="work"] > :not([data-slot="orbit"]) {
   min-width: 0;
   padding: 0;
   font: inherit;

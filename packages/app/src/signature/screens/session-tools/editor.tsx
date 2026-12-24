@@ -103,6 +103,7 @@ export function SignatureCodeEditor(props: { view: CodeEditorView }) {
             <EditorHeader
               view={props.view}
               status={status()}
+              name={following().name}
               explorer={explorer()}
               toggleExplorer={() => setExplorer((open) => !open)}
               agent={agent()}
@@ -219,6 +220,7 @@ export function SignatureCodeEditor(props: { view: CodeEditorView }) {
 function EditorHeader(props: {
   view: CodeEditorView
   status: string
+  name: string
   explorer: boolean
   toggleExplorer: () => void
   agent: boolean
@@ -273,11 +275,39 @@ function EditorHeader(props: {
       </button>
       <div data-vxs-part="editor-toggles">
         <div role="status" data-vxs-part="editor-following">
-          <Show when={props.view.followAgent && props.view.running}>
-            <span title={language.t("vxs.editor.followingTip", { status: props.status })}>
-              <span data-slot="dot" aria-hidden="true" />
-              <span data-slot="text">{props.status}</span>
-            </span>
+          <Show
+            when={props.view.waiting}
+            fallback={
+              <Show when={props.view.followAgent && props.view.running}>
+                <span title={language.t("vxs.editor.followingTip", { status: props.status })}>
+                  <span data-slot="dot" aria-hidden="true" />
+                  <span data-slot="text">{props.status}</span>
+                </span>
+              </Show>
+            }
+          >
+            {(waiting) => (
+              <button
+                type="button"
+                data-component="vxs-editor-control"
+                title={language.t("vxs.editor.followingWaitTip")}
+                // The code keeps the focus while the button is pressed, or the editor would go there by itself first.
+                onMouseDown={(event) => event.preventDefault()}
+                aria-label={language.t("vxs.editor.followingGo", {
+                  name: props.name,
+                  file: baseName(waiting().path),
+                })}
+                onClick={() => {
+                  waiting().go()
+                  focusNext(codeField)
+                }}
+              >
+                <span data-slot="dot" aria-hidden="true" />
+                <span data-slot="text">
+                  {language.t("vxs.editor.followingGo", { name: props.name, file: baseName(waiting().path) })}
+                </span>
+              </button>
+            )}
           </Show>
         </div>
         <Toggle

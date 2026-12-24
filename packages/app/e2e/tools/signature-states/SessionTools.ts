@@ -7,6 +7,7 @@
 
 import { cloudHost, liveSample } from "./More"
 import { CHILD_ROUTE, goneRoute } from "../signature-scenarios/session-context"
+import { overlays } from "./session-overlays"
 import { SIDEBAR_KEY, type Action, type BoardStates, type StatePatch } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
@@ -135,7 +136,7 @@ const states: BoardStates = {
       notfound,
       child,
     },
-    overlay: { none: {} },
+    overlay: overlays,
   },
 }
 

@@ -8,16 +8,14 @@ import { Show } from "solid-js"
 import { PresenceBanner } from "@/components/presence-banner"
 import { ProjectTrustPrompt } from "@/components/project-trust-prompt"
 import { useSessionHeaderState } from "@/components/session/use-session-header-state"
-import { StatusPopover } from "@/components/status-popover"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
-import { useSettings } from "@/context/settings"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { BranchChip } from "./branch-popover"
-import { LiveOrbit } from "./live-popover"
 import { PanelsButton, useSidePanelState } from "./panels-button"
 import { changesActive } from "./panels-menu"
 import { TasksButton } from "./tasks-button"
+import { StatusChip } from "../screens/session-dialogs/status-chip"
 
 const tip = (label: string, keybind: string) => [label, keybind].filter(Boolean).join("  ")
 
@@ -42,7 +40,6 @@ export function SessionTitle(props: { title?: string; project?: string }) {
 export function SessionTools() {
   const language = useLanguage()
   const command = useCommand()
-  const settings = useSettings()
   const state = useSessionHeaderState()
   const layout = useSessionLayout()
   const panel = useSidePanelState()
@@ -65,27 +62,7 @@ export function SessionTools() {
       <Show when={state.hasBranch()} fallback={<span data-vxs-part="branch-static">{state.branch()}</span>}>
         <BranchChip branch={state.branch()} />
       </Show>
-      <span
-        data-vxs-part="header-status"
-        role="status"
-        aria-label={state.activity().label}
-        data-status={state.activity().status}
-      >
-        <Show
-          when={state.activity().status === "ready"}
-          fallback={
-            <span data-vxs-part="header-status-orbit" aria-hidden="true">
-              <LiveOrbit size={10} spin />
-            </span>
-          }
-        >
-          <span data-vxs-part="header-status-dot" aria-hidden="true" />
-        </Show>
-        <span>{state.activity().label}</span>
-      </span>
-      <Show when={settings.visibility.status()}>
-        <StatusPopover />
-      </Show>
+      <StatusChip />
       <TasksButton />
       <VxsChip
         kind="tool"

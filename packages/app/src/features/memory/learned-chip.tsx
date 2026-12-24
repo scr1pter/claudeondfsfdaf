@@ -7,6 +7,7 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { ERASE_SESSION, UNDONE, entryText } from "@/components/settings-v2/memory-model"
 import { useSignature } from "@/signature/flag"
+import { held } from "@/utils/resource"
 import { SKILL_ID, chipLabel, learnedFrom, watchLearned } from "./learned"
 import "./learned-chip.css"
 
@@ -148,10 +149,7 @@ export function createLearned(message: Accessor<AssistantMessage>) {
         }),
       ).then((found) => found.filter((entry): entry is MemoryEntry => entry !== undefined)),
   )
-  // Read only once resolved: reading a resource still loading for the first time suspends the whole timeline.
-  const items = createMemo(() =>
-    entries.state === "ready" || entries.state === "refreshing" ? (entries.latest ?? []) : [],
-  )
+  const items = createMemo(() => held(entries) ?? [])
   const label = createMemo(() =>
     chipLabel(
       items().map((entry) => ({

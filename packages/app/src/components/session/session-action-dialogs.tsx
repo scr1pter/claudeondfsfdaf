@@ -5,27 +5,46 @@ import { Button } from "@vectordevai/ui/button"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
-import { createMemo, createSignal, For, onMount } from "solid-js"
+import { createMemo, createSignal, For, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
+import { useSignature } from "@/signature/flag"
+import { DeleteDialog } from "@/signature/screens/session-dialogs/delete"
+import { RenameDialog } from "@/signature/screens/session-dialogs/rename"
 import { sessionTitle } from "@/utils/session-title"
 
 /** What deleting answers: done, failed, or the public links the user has to acknowledge first. */
 export type DeleteSessionResult = boolean | { links: readonly string[] }
 
-export function DialogDeleteSession(props: {
+type DeleteProps = {
   sessionID: string
   onDelete: (sessionID: string, acknowledgePublicShares: boolean) => Promise<DeleteSessionResult>
-}) {
+}
+
+/** Every opener of the delete dialog comes through here; the Signature shell draws its own. */
+export function DialogDeleteSession(props: DeleteProps) {
+  const signature = useSignature()
+  const name = useSessionName(props)
+  return (
+    <Show when={signature()} fallback={<DeleteSession {...props} />}>
+      <DeleteDialog {...props} name={name()} />
+    </Show>
+  )
+}
+
+function useSessionName(props: { sessionID: string }) {
+  const language = useLanguage()
+  const sync = useSync()
+  return createMemo(() => sessionTitle(sync().session.get(props.sessionID)?.title) ?? language.t("command.session.new"))
+}
+
+function DeleteSession(props: DeleteProps) {
   const dialog = useDialog()
   const language = useLanguage()
   const settings = useSettings()
-  const sync = useSync()
-  const name = createMemo(
-    () => sessionTitle(sync().session.get(props.sessionID)?.title) ?? language.t("command.session.new"),
-  )
+  const name = useSessionName(props)
   const [warning, setWarning] = createStore({ links: [] as string[] })
   const handleDelete = async () => {
     const result = await props.onDelete(props.sessionID, warning.links.length > 0)
@@ -84,16 +103,28 @@ export function DialogDeleteSession(props: {
   )
 }
 
-export function DialogRenameSession(props: {
+type RenameProps = {
   sessionID: string
   /** Rejects when the rename fails; the failure is already shown as a toast. */
   onRename: (sessionID: string, title: string) => Promise<unknown>
   pending: () => boolean
-}) {
+}
+
+/** Every opener of the rename dialog comes through here; the Signature shell draws its own. */
+export function DialogRenameSession(props: RenameProps) {
+  const signature = useSignature()
+  const name = useSessionName(props)
+  return (
+    <Show when={signature()} fallback={<RenameSession {...props} />}>
+      <RenameDialog {...props} name={name()} />
+    </Show>
+  )
+}
+
+function RenameSession(props: RenameProps) {
   const dialog = useDialog()
   const language = useLanguage()
-  const sync = useSync()
-  const current = sessionTitle(sync().session.get(props.sessionID)?.title) ?? language.t("command.session.new")
+  const current = useSessionName(props)()
   const [value, setValue] = createSignal(current)
   let input: HTMLInputElement | undefined
 

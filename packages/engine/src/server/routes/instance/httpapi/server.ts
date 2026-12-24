@@ -4,7 +4,7 @@ import { SessionAudience } from "@vectordevai/core/session/audience"
 import { AppProcess } from "@vectordevai/core/process"
 import { Config as EffectConfig, Context, Effect, Layer } from "effect"
 import { HttpApiBuilder, OpenApi } from "effect/unstable/httpapi"
-import { HttpClient, HttpMiddleware, HttpRouter, HttpServer, HttpServerResponse } from "effect/unstable/http"
+import { Headers, HttpClient, HttpMiddleware, HttpRouter, HttpServer, HttpServerResponse } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import * as Observability from "@vectordevai/core/observability"
@@ -118,7 +118,7 @@ import {
 } from "./middleware/authorization"
 import { EventApi } from "./groups/event"
 import { PtyConnectApi } from "./groups/pty"
-import { eventHandlers } from "./handlers/event"
+import { eventHandlers, PROFILE_HEADER } from "./handlers/event"
 import { artifactHandlers } from "./handlers/artifact"
 import { configHandlers } from "./handlers/config"
 import { computerHandlers } from "./handlers/computer"
@@ -165,6 +165,7 @@ import { corsVaryFix } from "./middleware/cors-vary"
 import { errorLayer } from "./middleware/error"
 import { fenceLayer } from "./middleware/fence"
 import { hostGuardLayer } from "./middleware/host"
+import { noStoreLayer } from "./middleware/no-store"
 import { schemaErrorLayer } from "./middleware/schema-error"
 import { requestGuardLayer } from "@vectordevai/server/middleware/request-guard"
 
@@ -391,6 +392,7 @@ export function createRoutes(
     uiRoute,
   ).pipe(
     Layer.provide([
+      noStoreLayer,
       errorLayer,
       compressionLayer,
       corsVaryFix,
@@ -404,6 +406,10 @@ export function createRoutes(
     Layer.provide(Layer.succeed(CorsConfig)(corsOptions)),
     Layer.provide(Layer.succeed(EverywherePreferences.StatePath)(everywherePreferencesPath)),
     Layer.provideMerge(Observability.layer),
+    // The request trace names every header; whoever knows a window's mark could pass for it.
+    Layer.provideMerge(
+      Layer.succeed(Headers.CurrentRedactedNames)([...Headers.CurrentRedactedNames.defaultValue(), PROFILE_HEADER]),
+    ),
 
     Layer.provide(sessionLocationLayer),
     Layer.provide(locationLayer),
