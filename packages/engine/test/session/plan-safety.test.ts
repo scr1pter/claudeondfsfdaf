@@ -1739,7 +1739,11 @@ describe("what a waiting plan holds back", () => {
         const before = yield* tree(directory)
         const step = (yield* view(id)).plan!.steps[0]!
         const gate = Promise.withResolvers<void>()
-        yield* llm.push(reply().wait(gate.promise).tool("read", { filePath: path.join(directory, "kept.txt") }))
+        yield* llm.push(
+          reply()
+            .wait(gate.promise)
+            .tool("read", { filePath: path.join(directory, "kept.txt") }),
+        )
         yield* llm.tool("plan_step", { step: step.id, status: "running" })
         yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
         yield* llm.text("done")
