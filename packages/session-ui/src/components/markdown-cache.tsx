@@ -11,8 +11,10 @@ export type MarkdownCacheEntry = {
   html: string
 }
 
-const max = 200
+// In characters: a long answer has many small blocks, and all of them are asked for at each step it grows by.
+const max = 8_000_000
 const cache = new Map<string, MarkdownCacheEntry>()
+const kept = { size: 0 }
 // Its words can be anyone's, so rendered HTML has no control to press and nothing the app knows its own parts by.
 const controls = ["button", "dialog", "form", "label", "optgroup", "option", "select", "textarea"]
 const config = {
@@ -104,14 +106,21 @@ export function getCachedMarkdown(key: string) {
 }
 
 export function touchCachedMarkdown(key: string, value: MarkdownCacheEntry) {
-  cache.delete(key)
+  forget(key)
   cache.set(key, value)
+  kept.size += value.raw.length + value.html.length
 
-  if (cache.size <= max) return
+  for (const first of cache.keys()) {
+    if (kept.size <= max || first === key) return
+    forget(first)
+  }
+}
 
-  const first = cache.keys().next().value
-  if (!first) return
-  cache.delete(first)
+function forget(key: string) {
+  const value = cache.get(key)
+  if (!value) return
+  cache.delete(key)
+  kept.size -= value.raw.length + value.html.length
 }
 
 export async function preloadMarkdown(
