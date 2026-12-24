@@ -17,7 +17,6 @@ import { useShellSidebar } from "../frame/stores"
 import { shortcut } from "../sidebar/keys"
 import { Keyed } from "../sidebar/tree/keyed"
 import { liveTip } from "./live-model"
-import { Keyed } from "../sidebar/tree/keyed"
 
 /** The needs-you diamond (FRAME 3.2). */
 export function LiveDiamond(props: { size: number }) {

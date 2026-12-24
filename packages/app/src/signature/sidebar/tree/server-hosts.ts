@@ -361,7 +361,7 @@ export function useServerHosts(input: {
           global
             .ensureServerCtx(conn)
             .projects.list()
-            .flatMap(checkouts)
+            .flatMap(projectFolders)
             .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions ?? [])
             .forEach((session) => marks.markViewed(session.id))
         }),
