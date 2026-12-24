@@ -769,7 +769,7 @@ describe("computer bridge protocol", () => {
     accepts(Computer.BridgeCommands.act.request, request)
     rejects(Computer.BridgeCommands.act.request, {
       ...request,
-      approvals: Array.from({ length: 161 }, (_, index) => ({ index: 0, requestID: `per_${index}` })),
+      approvals: Array.from({ length: 171 }, (_, index) => ({ index: 0, requestID: `per_${index}` })),
     })
   })
 

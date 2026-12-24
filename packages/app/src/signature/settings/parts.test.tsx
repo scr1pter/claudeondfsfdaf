@@ -25,7 +25,7 @@ beforeAll(async () => {
   Bun.plugin({
     name: "signature settings select Solid DOM fixture",
     setup(build) {
-      build.onLoad({ filter: /(?:settings\/parts|signature\/icon|recipes\/[a-z-]+)\.tsx$/ }, async (args) => ({
+      build.onLoad({ filter: /(?:settings[\\/]parts|signature[\\/]icon|recipes[\\/][a-z-]+)\.tsx$/ }, async (args) => ({
         contents:
           babel.transformSync(await Bun.file(args.path).text(), {
             filename: args.path,

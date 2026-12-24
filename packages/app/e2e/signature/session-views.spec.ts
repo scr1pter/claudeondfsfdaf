@@ -67,6 +67,16 @@ test("a subagent's session says who started it, first, and its notice leads to b
   await expect(ask).toBeVisible()
   const [first, second] = await Promise.all([note.boundingBox(), ask.boundingBox()])
   expect(first!.y + first!.height).toBeLessThan(second!.y)
+  // The branch and the status stand after the title, not beside the tools at the right.
+  const header = page.locator("[data-vxs-header]")
+  const chips = [
+    header.locator('[data-vxs-part="header-title-group"]'),
+    header.locator('[data-vxs-part="branch-chip"]'),
+    header.getByRole("button", { name: "Status: Working" }),
+  ]
+  const [title, branch, status] = await Promise.all(chips.map((part) => part.boundingBox()))
+  expect(Math.round(branch!.x - title!.x - title!.width)).toBe(4)
+  expect(Math.round(status!.x - branch!.x - branch!.width)).toBe(4)
   const notice = page.locator('[data-vxs-composer="child"]')
   await expect(notice).toContainText("This is a subagent. Talk to it from Background tasks.")
   await expect(page.locator('[data-component="prompt-input"]')).toHaveCount(0)
