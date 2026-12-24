@@ -1272,17 +1272,18 @@ export default function NewLayout(props: ParentProps) {
   const dashboardAlone = () =>
     onPlace() && !taskOpen() && !agentPlaceID() && parsePlacePath(location.pathname)?.id === "agent-dashboard"
   // The desktop looks only at folders of this computer; another server's are not here to look at.
-  const folderCheck = (key?: ServerConnection.Key) =>
-    signature() && server.scope(key) === ServerScope.local
+  const folderCheck = () =>
+    signature() && server.scope() === ServerScope.local
       ? (window as unknown as { api?: { pathExists?: (path: string) => Promise<boolean> } }).api?.pathExists
       : undefined
-  // A draft can be for another server than the one in use.
-  const draftServer = () => {
+  // A draft can be for another server than the one in use, whose engine is the one that Settings, Connected tools and
+  // Automations read and change: they get no folder then, rather than one of the other computer.
+  const draftElsewhere = () => {
     const draftID = activeDraftID()
-    return tabs.store.flatMap((tab) => (tab.type === "draft" && tab.draftID === draftID ? [tab.server] : []))[0]
+    return tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draftID && tab.server !== server.key)
   }
-  const presentRepository = createPresentFolder(taskRepository, () => folderCheck(draftServer()))
-  const presentLastRepository = createPresentFolder(server.projects.last, () => folderCheck())
+  const presentRepository = createPresentFolder(() => (draftElsewhere() ? undefined : taskRepository()), folderCheck)
+  const presentLastRepository = createPresentFolder(server.projects.last, folderCheck)
   /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
   const placeRepository = () => presentRepository() ?? (taskOpen() ? undefined : presentLastRepository())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
@@ -5061,7 +5062,7 @@ export default function NewLayout(props: ParentProps) {
     repository: presentRepository,
     taskOpen,
     lastRepository: presentLastRepository,
-    sessionDirectory: taskDirectory,
+    sessionDirectory: () => (draftElsewhere() ? undefined : taskDirectory()),
     sessionDirectoryState: taskDirectoryState,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {
