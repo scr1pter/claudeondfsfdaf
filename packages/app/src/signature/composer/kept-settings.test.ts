@@ -8,6 +8,7 @@ const shown: KeptSettings = {
   model: model("default"),
   picked: false,
   free: false,
+  hosted: false,
   variant: undefined,
   access: "default",
   speed: "standard",
@@ -24,6 +25,14 @@ describe("a message that waits", () => {
     const free = { ...shown, free: true }
     expect(sameChoice(free, { ...free, model: model("paid"), free: false })).toBe(false)
     expect(sameChoice(free, { ...free, model: model("other-free") })).toBe(true)
+  })
+
+  test("never leaves a server someone hosts by itself, not for a free model either", () => {
+    const hosted = { ...shown, hosted: true }
+    expect(sameChoice(hosted, { ...hosted, model: model("cloud"), hosted: false, free: true })).toBe(false)
+    expect(sameChoice(hosted, { ...hosted, model: model("cloud"), hosted: false })).toBe(false)
+    expect(sameChoice(hosted, { ...hosted, model: model("other-local") })).toBe(true)
+    expect(sameChoice({ ...shown, free: true }, { ...hosted, model: model("local") })).toBe(true)
   })
 
   test("stays when the person picks another model", () => {
@@ -74,6 +83,12 @@ describe("a message kept until a repository is chosen", () => {
     const next = composer("default")
     expect(await restoreSettings(next.chips, shown)).toBe(true)
     expect(next.set).toEqual(["default"])
+  })
+
+  test("keeps the model the new composer shows when it had none", async () => {
+    const next = composer("free")
+    expect(await restoreSettings(next.chips, { ...shown, model: undefined })).toBe(true)
+    expect(next.set).toEqual(["free"])
   })
 
   test("gets its model back when the new composer shows another", async () => {

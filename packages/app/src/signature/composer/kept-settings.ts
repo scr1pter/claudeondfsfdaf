@@ -29,8 +29,8 @@ export function keepSettings(chips: Chips) {
     shell: chips.shell(),
     agent: chips.controls().agents.current,
     model: model && { providerID: model.provider.id, modelID: model.id },
-    // A model on a server someone hosts costs nothing either, and the words stay there.
-    free: !!model && (isFreeModelSelection(model) || !!chips.controls().model.selection.hosted?.()),
+    free: !!model && isFreeModelSelection(model),
+    hosted: !!model && !!chips.controls().model.selection.hosted?.(),
     picked: chips.controls().model.selection.picked?.() ?? false,
     variant: model && chips.controls().model.selection.variant.current(),
     access: chips.access(),
@@ -42,7 +42,8 @@ export function keepSettings(chips: Chips) {
 
 /**
  * Whether the person left the chips as they were. What was not known yet (no agents read) may have come since, and a
- * model nobody picked may have become the one the repository's own config names, but never a paid one for a free or hosted one.
+ * model nobody picked may have become the one the repository's own config names, but never a paid one for a free one, and
+ * never one elsewhere for one on a server someone hosts, where the words would have stayed.
  */
 export function sameChoice(shown: KeptSettings, now: KeptSettings) {
   return (
@@ -50,7 +51,7 @@ export function sameChoice(shown: KeptSettings, now: KeptSettings) {
     shown.access === now.access &&
     (!shown.agent || shown.agent === now.agent) &&
     (!shown.model ||
-      (!shown.picked && !now.picked && !!now.model && (now.free || !shown.free)) ||
+      (!shown.picked && !now.picked && !!now.model && (now.hosted || (!shown.hosted && (now.free || !shown.free)))) ||
       (shown.model.providerID === now.model?.providerID && shown.model.modelID === now.model.modelID))
   )
 }
@@ -70,7 +71,8 @@ export async function restoreSettings(chips: Chips, kept: KeptSettings) {
   const current = selection.current()
   const same = current?.provider.id === kept.model?.providerID && current?.id === kept.model?.modelID
   // Set also when it is the current one: a config read later (after "Trust this repository") must not replace it.
-  if (kept.model && (!same || !selection.picked?.())) selection.set(kept.model)
+  const own = kept.model ?? (current && { providerID: current.provider.id, modelID: current.id })
+  if (own && ((kept.model && !same) || !selection.picked?.())) selection.set(own)
   await startTransition(() => {})
   if (kept.model && selection.variant.current() !== kept.variant) selection.variant.set(kept.variant)
   await startTransition(() => {})
