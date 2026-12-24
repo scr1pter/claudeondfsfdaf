@@ -253,8 +253,14 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
   )
     return ask("settings")
   if (activating) {
+    // A click or a space in a text field goes to the text, whatever the field is for.
+    const writes =
+      (step.kind === "click" || key?.key === "space") &&
+      !menuPath &&
+      !!inspect.element?.editable &&
+      TEXT_ROLE.test(inspect.element.role)
     const kinds = ["disruptive", "delete", "buy", "send", "submit", "account"] as const
-    const why = kinds.find(english) ?? kinds.find(says)
+    const why = writes ? undefined : (kinds.find(english) ?? kinds.find(says))
     if (why) return ask(why)
     if (
       inspect.category === "finance" &&
@@ -270,6 +276,13 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     )
       return ask("unclear")
   }
+  // A Tab leaves the field, and then a space or a line break presses what has the focus next, such as Send.
+  if (
+    (inspect.category === "browser" || inspect.category === "mail" || inspect.category === "messaging") &&
+    step.kind === "type" &&
+    /\t[^]*[^\S\t]/.test(step.text)
+  )
+    return ask("unclear")
   // A page's field can send on Enter whatever the page is: a web chat, a comment, a form.
   if (
     inspect.category === "browser" &&
@@ -332,7 +345,13 @@ function pressed(step: Step, inspect: Computer.InspectResult, ctx: Pick<Context,
       step.kind === "up" ||
       !!menu ||
       key?.key === "enter" ||
-      key?.key === "space",
+      key?.key === "space" ||
+      // Typed where a button has the focus, a space or a line break presses it.
+      (step.kind === "type" &&
+        /[^\S\t]/.test(step.text) &&
+        !!inspect.element &&
+        !textField(inspect.element) &&
+        /button|menuitem|link/i.test(inspect.element.role)),
   }
 }
 
@@ -384,8 +403,10 @@ function takesText(element: Computer.InspectResult["element"]) {
 }
 
 function textField(element: NonNullable<Computer.InspectResult["element"]>) {
-  return element.editable || /textfield|textarea|edit|input|combo|search/i.test(element.role)
+  return element.editable || TEXT_ROLE.test(element.role)
 }
+
+const TEXT_ROLE = /textfield|textarea|edit|input|combo|search/i
 
 function caution(ctx: Context, inspect: Computer.InspectResult): Result | undefined {
   if (ctx.providerCheck)

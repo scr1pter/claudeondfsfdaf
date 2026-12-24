@@ -398,6 +398,9 @@ describe("FileUndo against git", () => {
         expect((yield* Effect.flip(undo("linked.txt", block))).message).toBe(
           "This file has a second name (a hard link), so Vector does not change it.",
         )
+        expect((yield* Effect.flip(undo("link", link))).message).toBe(
+          "This is a link to another file, so Vector does not change it.",
+        )
         expect(yield* reason(undo("locked.txt", block))).toBe("read-only")
         expect(yield* reason(undo("case.up", { line: 1, before: "ONE\n", after: "TWO\n" }))).toBe("unsupported")
         expect(yield* reason(undo("../outside.txt", block))).toBe("unsupported")

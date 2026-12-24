@@ -1,5 +1,5 @@
-// The question before a restart into an update that would stop agents (More board, menu=update). The sidebar's Update
-// button asks it (sidebar/footer/index.tsx); with nothing running it restarts at once.
+// The question before a restart into an update that would stop agents (More board, menu=update). Update asks it
+// in every form of the sidebar (sidebar/footer/update.tsx); with nothing running it restarts at once.
 import { Dialog } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
