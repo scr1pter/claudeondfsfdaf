@@ -4,8 +4,10 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { useGlobal } from "@/context/global"
+import { ServerConnection } from "@/context/server"
 import { automationsApi } from "@/features/scheduled/automations-api"
 import {
   sortAutomations,
@@ -14,48 +16,77 @@ import {
   type Suggestion,
 } from "@/features/scheduled/schedule-model"
 import { useAutomationSources } from "@/features/scheduled/use-automation-sources"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { homeProjectFolders, useHomeServer } from "@/pages/home-data"
 import { displayName } from "@/pages/layout/helpers"
-import { legacySessionHref } from "@/utils/session-route"
+import { legacySessionHref, sessionHref } from "@/utils/session-route"
 import { sharedAutomations } from "../../data/automations"
 import { useFrameContext } from "../../frame/frame-context"
 import { Keyed } from "../../sidebar/tree/keyed"
 import { AutomationCard } from "./card"
 import { createClose } from "./close"
+import { keepDraft, takeDraft, type AutomationDraft } from "./draft"
 import { AutomationForm } from "./form"
 import { AutomationsHeadGlyph, CrossGlyph, DoneGlyph, PlusGlyph, WaitingGlyph } from "./glyphs"
 import { momentWords, standing, suggestionTask } from "./model"
 
 export function AutomationsScreen() {
   const ctx = useFrameContext()
+  const global = useGlobal()
   const hairline = createScrolledHairline()
   const close = createClose(ctx)
   const home = useHomeServer()
   const sources = useAutomationSources({ home, open: () => true })
   const supported = Boolean(automationsApi())
+  const draft = supported ? takeDraft() : undefined
   const [state, setState] = createStore<{
     form: boolean
     /** The form holds words of the person's own. */
     written: boolean
+    /** What the form opens with: what stood in it when the screen was left. */
+    draft?: AutomationDraft
     /** The suggestion picked last. A new object for every pick, so the same one fills the form again. */
     fill?: { suggestion: Suggestion }
     /** The card that asks before it deletes. */
     confirm?: string
     /** What the pill says about the automation just created, and the ones there were before: its card is the new one. */
     created?: { words: string; before: string[] }
-  }>({ form: false, written: false })
+  }>({ form: !!draft, written: draft?.written ?? false, draft })
 
   const list = () => sharedAutomations()
   const records = createMemo(() => sortAutomations(list()?.records() ?? []))
   const now = () => list()?.now() ?? new Date()
-  const paused = () => records().filter((record) => standing(record, now()).kind === "paused").length
   const subtitle = () => {
     if (!supported || !list()?.loaded()) return undefined
-    if (!records().length) return ctx.t("vxs.automations.none")
-    return ctx.t(paused() ? "vxs.automations.countPaused" : "vxs.automations.count", {
-      count: records().length,
-      paused: paused(),
-    })
+    // One that has run for the last time stays in the list until it is deleted, and is not scheduled any more.
+    const open = records()
+      .map((record) => standing(record, now()).kind)
+      .filter((kind) => kind !== "done")
+    if (!open.length) return ctx.t("vxs.automations.none")
+    const paused = open.filter((kind) => kind === "paused").length
+    return ctx.t(paused ? "vxs.automations.countPaused" : "vxs.automations.count", { count: open.length, paused })
+  }
+
+  // The scheduler runs on this computer's own engine, whichever server is open.
+  const thisComputer = createMemo(() => {
+    const servers = global.servers.list()
+    return servers.find(ServerConnection.builtin) ?? servers.find((server) => ServerConnection.local(server))
+  })
+  const zdr = useZdrStatus({ server: thisComputer })
+  const [slow, setSlow] = createSignal(false)
+  const slowly = setTimeout(() => setSlow(true), 2_000)
+  onCleanup(() => clearTimeout(slowly))
+  // Until it is known, zero data retention counts as on. The first moments of asking are not said; and while the
+  // engine is asked again, after a change of its settings, the last answer stands.
+  const retention = createMemo((before: "on" | "off" | "unread" | undefined) => {
+    const known = zdr.known()
+    if (known === "unread") return before ?? (slow() ? "unread" : undefined)
+    if (known === "failed") return "unread"
+    return zdr.status()?.enabled ? "on" : "off"
+  })
+  const refused = () => {
+    const state = retention()
+    return state === "off" ? undefined : state
   }
 
   let root: HTMLElement | undefined
@@ -67,6 +98,7 @@ export function AutomationsScreen() {
     setState({
       form: true,
       written: false,
+      draft: undefined,
       fill: suggestion && { suggestion },
       confirm: undefined,
       created: undefined,
@@ -78,6 +110,8 @@ export function AutomationsScreen() {
   const create = async (input: AutomationInput) => {
     const before = records().map((record) => record.id)
     if (!(await list()?.create(input))) return false
+    // The screen may have been left while the scheduler answered.
+    keepDraft(undefined)
     setState({
       form: false,
       fill: undefined,
@@ -111,6 +145,8 @@ export function AutomationsScreen() {
     const repository = home.projects().find((project) => homeProjectFolders(project).includes(directory))
     return repository ? displayName(repository) : getFilename(directory)
   }
+  /** One that has sent under zero data retention would refuse every run, so it is not offered. */
+  const sessions = createMemo(() => sources.sessions().filter((session) => !session.held))
   const startIn = () => {
     const open = ctx.bridge.repository() ?? ctx.bridge.lastRepository()
     return sources.repositories().find((repository) => repository.directory === open)?.directory
@@ -202,13 +238,18 @@ export function AutomationsScreen() {
                 <AutomationForm
                   ctx={ctx}
                   repositories={sources.repositories()}
-                  sessions={sources.sessions()}
+                  sessions={sessions()}
                   loading={sources.loading()}
+                  loaded={sources.loaded()}
                   focusedRepository={startIn()}
+                  draft={state.draft}
+                  refused={refused()}
                   fill={state.fill}
                   onWritten={(written) => setState("written", written)}
                   onCancel={closeForm}
                   onCreate={create}
+                  // Cancel and Create take the form away themselves; anything else that does leaves it to come back.
+                  onLeave={(draft) => state.form && keepDraft({ ...draft, written: state.written })}
                 />
               </Show>
 
@@ -230,6 +271,7 @@ export function AutomationsScreen() {
                       now={now()}
                       isNew={state.created?.before.includes(record().id) === false}
                       confirming={state.confirm === record().id}
+                      refused={refused()}
                       repositoryName={repositoryName}
                       sessionTitle={(id) => sources.sessions().find((session) => session.id === id)?.title}
                       onPause={(paused) => {
@@ -243,7 +285,14 @@ export function AutomationsScreen() {
                         list()?.remove(record().id)
                         focusNew()
                       }}
-                      onOpenRun={(directory, session) => ctx.navigate(legacySessionHref(directory, session))}
+                      onOpenRun={(directory, session) => {
+                        const server = thisComputer()
+                        ctx.navigate(
+                          server
+                            ? sessionHref(ServerConnection.key(server), session)
+                            : legacySessionHref(directory, session),
+                        )
+                      }}
                     />
                   )}
                 </Keyed>

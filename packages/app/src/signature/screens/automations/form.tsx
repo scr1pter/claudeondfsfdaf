@@ -42,6 +42,7 @@ import {
 import { localDateTimeValue, useAutomationForm } from "@/features/scheduled/use-automation-form"
 import type { FrameContext } from "../../registry/context"
 import { Keyed } from "../../sidebar/tree/keyed"
+import type { AutomationDraft } from "./draft"
 import { ChevronGlyph, TickGlyph } from "./glyphs"
 import { momentWords, readMoment, readTime, suggestionTask } from "./model"
 
@@ -58,18 +59,26 @@ export function AutomationForm(props: {
   sessions: AutomationSession[]
   /** The sessions are still being read. */
   loading: boolean
+  /** They have been read: one that is not among them is gone. */
+  loaded: boolean
   focusedRepository?: string
+  /** What stood here when the screen was left. */
+  draft?: AutomationDraft
+  /** The engine refuses every run: zero data retention is on, or could not be read. */
+  refused?: "on" | "unread"
   fill?: { suggestion: Suggestion }
   /** The person changed the task or the name: whether words of theirs stand there now. */
   onWritten: (written: boolean) => void
   onCancel: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
+  /** The form goes, and something was changed in it. */
+  onLeave: (draft: AutomationDraft) => void
 }) {
   // The form can stay open for hours: a time that has gone by since is not sent, nor named as the first run.
   const [now, setNow] = createSignal(new Date())
   const clock = setInterval(() => setNow(new Date()), 10_000)
   onCleanup(() => clearInterval(clock))
-  const form = useAutomationForm(mergeProps(props, { now }))
+  const form = useAutomationForm(mergeProps(props, { now, picked: props.draft?.picked }))
   const today = new Date()
   const tomorrow = (hours: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, hours)
   form.setWeekday(FRIDAY)
@@ -85,6 +94,44 @@ export function AutomationForm(props: {
     setMoment(text)
     form.setAt(readMoment(text, new Date()) ?? "")
   }
+
+  const draft = (): AutomationDraft => ({
+    title: form.title(),
+    prompt: form.prompt(),
+    picked: form.selection(),
+    kind: form.kind(),
+    weekday: form.weekday(),
+    time: time(),
+    moment: moment(),
+  })
+  const untouched = JSON.stringify(draft())
+  if (props.draft) {
+    form.setTitle(props.draft.title)
+    form.setPrompt(props.draft.prompt)
+    form.setKind(props.draft.kind)
+    form.setWeekday(props.draft.weekday)
+    typeTime(props.draft.time)
+    typeMoment(props.draft.moment)
+  }
+  onCleanup(() => {
+    // Once the pull request for GitHub Actions is open, the form has done its work.
+    if (form.github.url || (!props.draft && JSON.stringify(draft()) === untouched)) return
+    props.onLeave(draft())
+  })
+
+  // The sidebar beside the form can archive or delete a session that is picked here. Left as it is, every run would go
+  // into the hidden one, or fail.
+  const [gone, setGone] = createSignal<string>()
+  createEffect(() => {
+    if (!props.loaded) return
+    const lost = Object.entries(form.selection()).find(
+      ([, target]) => target.sessionId && !props.sessions.some((session) => session.id === target.sessionId),
+    )?.[0]
+    if (!lost) return
+    form.pickSession(lost, "")
+    setGone(lost)
+  })
+  const settle = (repository: string) => gone() === repository && setGone(undefined)
 
   const wrote = () => props.onWritten(Boolean(form.prompt().trim() || form.title().trim()))
 
@@ -119,6 +166,10 @@ export function AutomationForm(props: {
   // Create was pressed too early: from then on the line at the foot says what is missing, and is read out.
   const [asked, setAsked] = createSignal(false)
   const summary = () => {
+    const name = props.repositories.find((repository) => repository.directory === gone())?.name
+    return [name && props.ctx.t("vxs.automations.form.gone", { name }), plan()].filter(Boolean).join(" ")
+  }
+  const plan = () => {
     const missing = gap()
     if (asked() && missing) return gapWords(missing)
     const recurrence = buildRecurrence(form.draft())
@@ -206,8 +257,14 @@ export function AutomationForm(props: {
                   sessions={props.sessions.filter((session) => session.repository === repository().directory)}
                   loading={props.loading}
                   chosen={form.selection()[repository().directory]}
-                  onToggle={() => form.toggle(repository().directory)}
-                  onSession={(id) => form.pickSession(repository().directory, id)}
+                  onToggle={() => {
+                    settle(repository().directory)
+                    form.toggle(repository().directory)
+                  }}
+                  onSession={(id) => {
+                    settle(repository().directory)
+                    form.pickSession(repository().directory, id)
+                  }}
                 />
               )}
             </Keyed>
@@ -324,6 +381,14 @@ export function AutomationForm(props: {
               {props.ctx.t("vxs.automations.github.open")}
             </a>
             . {props.ctx.t("vxs.automations.github.merge")}
+          </p>
+        )}
+      </Show>
+
+      <Show when={!form.github.enabled && props.refused}>
+        {(refused) => (
+          <p data-vxs-auto="notice" data-refused="">
+            {props.ctx.t(`vxs.automations.zdr.${refused()}`)}
           </p>
         )}
       </Show>

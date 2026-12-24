@@ -52,6 +52,16 @@ export const automations = {
   "vxs.automations.form.creating": "Creating…",
   "vxs.automations.form.createTip": "Creates the automation",
 
+  "vxs.automations.form.gone":
+    "The session picked in {{name}} cannot be continued any more, so each run there starts a new one.",
+
+  "vxs.automations.zdr.on": "Zero data retention is on. Until it is off, every run is refused before it starts.",
+  "vxs.automations.zdr.unread":
+    "Vector could not read zero data retention. While it is on, every run is refused before it starts.",
+  "vxs.automations.zdr.next.on": "Zero data retention is on, so the next run will be refused.",
+  "vxs.automations.zdr.next.unread":
+    "The next run will be refused if zero data retention is on. Vector could not read it.",
+
   "vxs.automations.summary": "{{schedule}} · first run {{first}}",
   "vxs.automations.summaryOnce": "Once · {{first}}",
   "vxs.automations.gap.prompt": "Write the task first",
@@ -107,9 +117,12 @@ export const automations = {
 
   "vxs.automations.pause": "Pause",
   "vxs.automations.resume": "Resume",
+  "vxs.automations.runNow": "Run now",
+  "vxs.automations.runNowTip": "Its time passed while it was paused",
   "vxs.automations.delete": "Delete",
   "vxs.automations.pauseLabel": "Pause {{title}}",
   "vxs.automations.resumeLabel": "Resume {{title}}",
+  "vxs.automations.runNowLabel": "Run {{title}} now",
   "vxs.automations.deleteLabel": "Delete {{title}}",
   "vxs.automations.confirm": "Confirm delete",
   "vxs.automations.confirmBody": "Delete this automation? Runs already done stay in their sessions.",

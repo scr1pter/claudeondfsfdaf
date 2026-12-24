@@ -1,7 +1,7 @@
 import type { VectorClient, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createResource, createRoot, createSignal, onCleanup } from "solid-js"
 import { useGlobal } from "@/context/global"
-import { useServer } from "@/context/server"
+import { useServer, type ServerConnection } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { capabilitiesChanged } from "@/features/background-tasks/engine-capabilities"
 
@@ -10,18 +10,28 @@ import { capabilitiesChanged } from "@/features/background-tasks/engine-capabili
 // routes are the owner's, so an invited guest gets 401 or 403. The policy is the engine process's, so the server's own
 // client reads it; `directory` only says whose providers the models are read for.
 
-export function useZdrStatus(options: { directory?: () => string | undefined } = {}) {
+/** `server`: whose policy it is, when that is not the server the app has open. */
+export function useZdrStatus(
+  options: { directory?: () => string | undefined; server?: () => ServerConnection.Any | undefined } = {},
+) {
   const global = useGlobal()
   const server = useServer()
   const serverSync = useServerSync()
-  const sdk = createMemo(() => (server.current ? global.ensureServerCtx(server.current).sdk : undefined))
+  const other = () => {
+    const connection = options.server?.()
+    return connection && global.ensureServerCtx(connection)
+  }
+  const sdk = createMemo(
+    () => other()?.sdk ?? (server.current ? global.ensureServerCtx(server.current).sdk : undefined),
+  )
+  const sync = () => other()?.sync ?? serverSync()
   const [version, setVersion] = createSignal(0)
   const refresh = () => setVersion((value) => value + 1)
 
   const [read, { mutate }] = createResource(
     () => {
       const current = sdk()
-      if (!current || !serverSync().capabilities().zeroDataRetention) return false
+      if (!current || !sync().capabilities().zeroDataRetention) return false
       return { client: current.client, directory: options.directory?.(), version: version() }
     },
     (input) =>
@@ -49,9 +59,9 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
   const latest = () => (read.state === "ready" || read.state === "refreshing" ? read.latest : undefined)
   /** "read" also for an engine that has none. While it is anything else, zero data retention counts as on. */
   const known = () => {
-    const state = serverSync().capabilitiesState()
+    const state = sync().capabilitiesState()
     if (state !== "read") return state
-    if (!serverSync().capabilities().zeroDataRetention) return "read"
+    if (!sync().capabilities().zeroDataRetention) return "read"
     if (read.state !== "ready") return "unread"
     return latest()?.data ? "read" : "failed"
   }
@@ -63,7 +73,7 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     /** Waits up to `ms` for what the engine says, reading again what failed. False when it is still not known. */
     ensure: async (ms: number) => {
       const reread = async () => {
-        if (serverSync().capabilitiesState() !== "read") await serverSync().rereadCapabilities()
+        if (sync().capabilitiesState() !== "read") await sync().rereadCapabilities()
         refresh()
       }
       const settled = () =>
@@ -87,8 +97,7 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     status: () => latest()?.data,
     loading: () => read.loading,
     /** Whether the app knows what zero data retention says: read, refused or failed, or the engine has none. */
-    settled: () =>
-      serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || latest() !== undefined),
+    settled: () => sync().capabilitiesRead() && (!sync().capabilities().zeroDataRetention || latest() !== undefined),
     guest: () => latest()?.status === 401 || latest()?.status === 403,
     /** What went wrong reading it, when the engine answered something other than a status or a guest's refusal. */
     failure: () => {

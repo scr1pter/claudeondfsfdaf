@@ -115,7 +115,8 @@ test("each card says what it does, when it runs next and how its last run went",
   // A run can only be opened when it left a session.
   await expect(button(card(page, "nightly"), "Open run: Nightly branch review in vector")).toHaveCount(0)
   await button(card(page, "morning"), "Open run: Morning repo brief in vectordev.ai").click()
-  await expect(page).toHaveURL(/\/session\/ses_site_1$/)
+  // Runs happen on this computer's own server, whichever server is open.
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_site_1$/)
 })
 
 test("a run at work, one that is over and one that never ran are told apart", async ({ page }) => {
@@ -373,6 +374,244 @@ test("pause, resume, and delete after asking", async ({ page }) => {
   await expect(root(page)).toBeFocused()
 })
 
+test("a second click right after the first pauses nothing else", async ({ page }) => {
+  await open(page)
+  await button(page, "Pause Nightly branch review").dblclick()
+  await expect(card(page, "nightly")).toContainText("paused")
+  // Room for a second call to arrive.
+  await page.waitForTimeout(500)
+  expect(await calls(page)).toEqual([["setPaused", "nightly", true]])
+})
+
+test("a paused run whose moment has passed says that it runs now, and is never resumed by surprise", async ({
+  page,
+}) => {
+  const at = "2026-11-11T09:00:00.000Z"
+  const late: AutomationRecord = {
+    ...nightly,
+    id: "late",
+    title: "Move the data",
+    recurrence: { kind: "once", at },
+    runAt: at,
+    paused: true,
+    status: "canceled",
+  }
+  const later = { ...late, id: "later", title: "Later", runAt: "2026-11-12T09:00:00.000Z" }
+  await open(page, { records: [late, { ...later, recurrence: { kind: "once", at: later.runAt } }, weekly] })
+  await expect(button(page, "Resume Later")).toBeAttached()
+  await expect(button(page, "Resume Weekly review")).toBeAttached()
+  await expect(button(page, "Resume Move the data")).toHaveCount(0)
+  await expect(button(page, "Run Move the data now")).toHaveText("Run now")
+  await button(page, "Run Move the data now").focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => calls(page)).toEqual([["setPaused", "late", false]])
+})
+
+test("one that has run for the last time is not counted as scheduled", async ({ page }) => {
+  const at = "2026-11-10T09:00:00.000Z"
+  const done: AutomationRecord = {
+    ...morning,
+    id: "done",
+    recurrence: { kind: "once", at },
+    runAt: at,
+    status: "completed",
+  }
+  await open(page, { records: [done, morning, weekly] })
+  const header = root(page).locator("header")
+  await expect(header).toContainText("2 scheduled · 1 paused")
+  await set(page, [done])
+  await expect(card(page, "morning")).toHaveCount(0)
+  await expect(header).toContainText("Nothing scheduled")
+  await expect(card(page, "done")).toBeVisible()
+})
+
+test("a half-written automation is there again after a look elsewhere, until Create or Cancel", async ({ page }) => {
+  await open(page, { records: [] })
+  const elsewhere = async () => {
+    await page
+      .locator('[data-vxs-part="sidebar-verbs"]')
+      .getByRole("button", { name: /^New session/ })
+      .click()
+    await expect(root(page)).toHaveCount(0)
+    await row(page).click()
+    await expect(root(page)).toBeVisible()
+  }
+  // Nothing written, nothing kept.
+  await button(page, "New automation").click()
+  await elsewhere()
+  await expect(button(page, "New automation")).toBeVisible()
+  await expect(task(page)).toHaveCount(0)
+
+  await button(page, "New automation").click()
+  await task(page).fill("Check the site")
+  await page.getByLabel("Name (optional)").fill("Site check")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await page.getByRole("checkbox", { name: /^vectordev\.ai \d/ }).setChecked(true)
+  await button(page, "Each run in vector: Start a new session each run").click()
+  await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+  await button(repeat(page), "Weekly").click()
+  await button(page, "Day: Friday").click()
+  await page.getByRole("menuitemradio", { name: "Sunday" }).click()
+  await page.getByLabel("Time", { exact: true }).fill("half past")
+  const said = await summary(page).textContent()
+  await elsewhere()
+
+  await expect(task(page)).toHaveValue("Check the site")
+  await expect(task(page)).toBeFocused()
+  await expect(page.getByLabel("Name (optional)")).toHaveValue("Site check")
+  await expect(page.getByRole("checkbox", { name: /^vector \d/ })).toBeChecked()
+  await expect(page.getByRole("checkbox", { name: /^vectordev\.ai \d/ })).toBeChecked()
+  await expect(page.getByRole("button", { name: /^Each run in vector: Continue: Warn/ })).toBeVisible()
+  await expect(button(repeat(page), "Weekly")).toHaveAttribute("aria-pressed", "true")
+  await expect(button(page, "Day: Sunday")).toBeVisible()
+  await expect(page.getByLabel("Time", { exact: true })).toHaveValue("half past")
+  await expect(summary(page)).toHaveText(said!)
+  // They are still words of one's own.
+  await page.keyboard.press("Escape")
+  await expect(task(page)).toHaveValue("Check the site")
+
+  // Left without another change it is kept again, and Create ends it.
+  await elsewhere()
+  await page.getByLabel("Time", { exact: true }).fill("9 am")
+  await create(page).click()
+  await expect(page.locator('[data-vxs-auto="pill"]')).toContainText("first run Nov 15, 9:00 AM")
+  expect(await calls(page)).toEqual([
+    [
+      "create",
+      expect.objectContaining({
+        prompt: "Check the site",
+        title: "Site check",
+        targets: [expect.objectContaining({ directory: VECTOR, sessionId: "ses_warn" }), { directory: SITE }],
+      }),
+    ],
+  ])
+  await elsewhere()
+  await expect(button(page, "New automation")).toBeVisible()
+
+  await button(page, "New automation").click()
+  await task(page).fill("Not this")
+  await button(page.locator('[data-vxs-auto="form"]'), "Cancel").click()
+  await elsewhere()
+  await expect(button(page, "New automation")).toBeVisible()
+})
+
+const ANSWER = { contentType: "application/json", headers: { "access-control-allow-origin": "*" } }
+/** An engine with zero data retention, as `state` says it is now; undefined is an engine that fails to say. */
+async function retention(page: Page, state: { enabled?: boolean }) {
+  await page.route(/\/experimental\/capabilities(?:\?|$)/, (route) =>
+    route.fulfill({ status: 200, ...ANSWER, body: JSON.stringify({ zeroDataRetention: true }) }),
+  )
+  await page.route(/\/zdr(?:\?|$)/, (route) => {
+    if (state.enabled === undefined) return route.fulfill({ status: 500, ...ANSWER, body: "{}" })
+    const body = {
+      enabled: state.enabled,
+      ...{ web: false, forced: false, locked: false, review: { privacy: "standard", attested: [] } },
+      ...{ attested: [], held: [], problems: [], unreadable: [], legacy: [], models: [] },
+    }
+    return route.fulfill({ status: 200, ...ANSWER, body: JSON.stringify(body) })
+  })
+}
+
+test("while zero data retention refuses every run, the form and the waiting cards say so", async ({ page }) => {
+  const state: { enabled?: boolean } = { enabled: true }
+  const events: { send: (event: unknown) => Promise<unknown> }[] = []
+  await open(page, {
+    records: [morning, { ...nightly, status: "running" }, weekly],
+    before: async () => {
+      await retention(page, state)
+      events.push(
+        await installSseTransport<unknown>(page, {
+          server: "http://127.0.0.1:4096",
+          path: "/global/event",
+          connected: true,
+        }),
+      )
+    },
+  })
+  const next = "Zero data retention is on, so the next run will be refused."
+  await expect(card(page, "morning")).toContainText(next)
+  // The one at work has begun, and the paused one has no next run.
+  await expect(page.getByText(next)).toHaveCount(1)
+  await button(page, "New automation").click()
+  const notice = page.locator('[data-vxs-auto="notice"][data-refused]')
+  await expect(notice).toHaveText("Zero data retention is on. Until it is off, every run is refused before it starts.")
+  // It can be written for later.
+  await task(page).fill("Check the site")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await expect(create(page)).not.toHaveAttribute("aria-disabled")
+
+  // Turned off in Settings, which makes the engine read its settings again.
+  state.enabled = false
+  await events[0]!.send({ directory: "global", payload: { type: "global.disposed", properties: {} } })
+  await expect(notice).toHaveCount(0)
+  await expect(page.getByText(next)).toHaveCount(0)
+  await create(page).click()
+  await expect.poll(async () => (await calls(page)).length).toBe(1)
+})
+
+test("zero data retention that cannot be read counts as on", async ({ page }) => {
+  await open(page, { records: [morning], before: () => retention(page, {}) })
+  await expect(card(page, "morning")).toContainText(
+    "The next run will be refused if zero data retention is on. Vector could not read it.",
+  )
+  await button(page, "New automation").click()
+  await expect(page.locator('[data-vxs-auto="notice"][data-refused]')).toHaveText(
+    "Vector could not read zero data retention. While it is on, every run is refused before it starts.",
+  )
+})
+
+test("a picked session that is archived, or held to zero data retention, is let go and said", async ({ page }) => {
+  const events: { send: (event: unknown) => Promise<unknown> }[] = []
+  const setup = await open(page, {
+    records: [],
+    before: async () => {
+      events.push(
+        await installSseTransport<unknown>(page, {
+          server: "http://127.0.0.1:4096",
+          path: "/global/event",
+          connected: true,
+        }),
+      )
+    },
+  })
+  const session = setup.mock.sessions.find((item) => item.id === "ses_warn") as unknown as {
+    directory: string
+    time: { created: number; updated: number }
+  }
+  const send = (change: { archived?: number; metadata?: object }) =>
+    events[0]!.send({
+      directory: session.directory,
+      payload: {
+        type: "session.updated",
+        properties: {
+          info: { ...session, metadata: change.metadata, time: { ...session.time, archived: change.archived } },
+        },
+      },
+    })
+  const each = page.getByRole("button", { name: /^Each run in vector: / })
+  const gone = "The session picked in vector cannot be continued any more, so each run there starts a new one."
+  await button(page, "New automation").click()
+  await task(page).fill("Check the site")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  for (const change of [{ metadata: { "vector.zdr": { since: 1 } } }, { archived: Date.now() }]) {
+    await send({})
+    await each.click()
+    await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+    await expect(each).toHaveAccessibleName(/Continue: Warn/)
+    await expect(summary(page)).not.toContainText(gone)
+    await send(change)
+    await expect(each).toHaveAccessibleName(/Start a new session each run/)
+    await expect(summary(page)).toContainText(`${gone} Every day at 9:00 AM`)
+    await each.click()
+    await expect(page.getByRole("menuitemradio", { name: /^Continue: Warn/ })).toHaveCount(0)
+    await page.keyboard.press("Escape")
+  }
+  await create(page).click()
+  await expect
+    .poll(() => calls(page))
+    .toEqual([["create", expect.objectContaining({ targets: [{ directory: VECTOR }] })]])
+})
+
 test("what the scheduler refuses is said, and nothing is lost", async ({ page }) => {
   await open(page)
   await button(page, "New automation").click()
@@ -420,7 +659,8 @@ test("a run cannot be resumed once it is over, and deleting one at work says tha
   })
   await expect(card(page, "weekly")).toContainText("Once on Nov 11 at 4:00 PM · no further runs")
   await expect(button(page, "Resume Weekly review")).toHaveCount(0)
-  await expect(root(page).locator("header")).toContainText("2 scheduled")
+  // The one that is over is neither scheduled nor paused.
+  await expect(root(page).locator("header")).toContainText("1 scheduled")
   await expect(root(page).locator("header")).not.toContainText("paused")
   await button(page, "Delete Nightly branch review").click()
   await expect(card(page, "nightly").getByRole("group", { name: "Confirm delete" })).toContainText(
