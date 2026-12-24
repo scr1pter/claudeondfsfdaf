@@ -10244,6 +10244,7 @@ export class Session2 extends HeyApiClient {
       judge?: TaskJudgeMode
       secondOpinion?: boolean
       codeReview?: boolean
+      plan?: boolean
       parts?: Array<{
         id?: string
         type: "file"
@@ -10276,6 +10277,7 @@ export class Session2 extends HeyApiClient {
             { in: "body", key: "judge" },
             { in: "body", key: "secondOpinion" },
             { in: "body", key: "codeReview" },
+            { in: "body", key: "plan" },
             { in: "body", key: "parts" },
           ],
         },

@@ -349,6 +349,8 @@ const LOCAL_TOOLS = new Set([
   "lsp",
   "plan_enter",
   "plan_exit",
+  "plan_write",
+  "plan_step",
   "invalid",
   "StructuredOutput",
 ])
