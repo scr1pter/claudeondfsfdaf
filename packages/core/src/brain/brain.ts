@@ -1660,8 +1660,8 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
   const quoted = Effect.fnUntraced(function* (repository: string, quote: string) {
     const hash = normHash(quote)
     if ((yield* tombstoned(repository, hash)) || (yield* tombstoned(PERSONAL, hash))) return true
-    const terms = BrainLexical.terms(quote)
-    const turns = new Set(BrainLexical.polarity(quote).split(" ").filter(Boolean))
+    const terms = sealTerms(BrainLexical.terms(quote))
+    const turns = new Set(sealTurns(BrainLexical.polarity(quote)).split(" "))
     const forgotten = yield* db
       .select({ terms: BrainTombstoneTable.terms, polarity: BrainTombstoneTable.polarity })
       .from(BrainTombstoneTable)
@@ -1675,11 +1675,11 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .all()
       .pipe(Effect.orDie)
     return forgotten.some((row) => {
-      const own = decode(row.terms!)
+      const own = sealTerms(decode(row.terms!))
       return (
         own.size > 0 &&
         [...own].every(([term, count]) => (terms.get(term) ?? 0) >= count) &&
-        (row.polarity ?? "")
+        sealTurns(row.polarity ?? "")
           .split(" ")
           .filter(Boolean)
           .every((turn) => turns.has(turn))
@@ -2144,9 +2144,9 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     fresh: { readonly body: string; readonly terms: ReadonlyMap<string, number> },
   ) {
     const way = BrainLexical.polarity(fresh.body)
-    const again = (terms: ReadonlyMap<string, number>) =>
-      BrainLexical.similarity(terms, fresh.terms) >= SIMILAR ||
-      [...fresh.terms].every(([term, count]) => (terms.get(term) ?? 0) >= count)
+    const again = (terms: ReadonlyMap<string, number>, said = fresh.terms) =>
+      BrainLexical.similarity(terms, said) >= SIMILAR ||
+      [...said].every(([term, count]) => (terms.get(term) ?? 0) >= count)
     const forgotten = yield* db
       .select({ terms: BrainTombstoneTable.terms, polarity: BrainTombstoneTable.polarity })
       .from(BrainTombstoneTable)
@@ -2159,7 +2159,13 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       )
       .all()
       .pipe(Effect.orDie)
-    if (forgotten.some((row) => row.polarity === way && again(decode(row.terms!)))) return true
+    const sealed = { way: sealTurns(way), terms: sealTerms(fresh.terms) }
+    if (
+      forgotten.some(
+        (row) => sealTurns(row.polarity ?? "") === sealed.way && again(sealTerms(decode(row.terms!)), sealed.terms),
+      )
+    )
+      return true
     const away = peers.filter(
       (row) => row.status === "archived" && BrainLexical.polarity(row.body) === way && again(decode(row.terms)),
     )
@@ -2383,7 +2389,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
               .values({ ...tombstoneOf(row), until: now + 180 * DAY })
               .onConflictDoUpdate({
                 target: [BrainTombstoneTable.repository_id, BrainTombstoneTable.norm_hash],
-                set: { until: now + 180 * DAY, terms: row.terms, polarity: BrainLexical.polarity(row.body) },
+                set: { until: now + 180 * DAY, ...sealedWords(row) },
               })
               .run()
             if (replaced)
@@ -2455,7 +2461,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .values({ ...tombstoneOf(row), until: Date.now() + 180 * DAY })
       .onConflictDoUpdate({
         target: [BrainTombstoneTable.repository_id, BrainTombstoneTable.norm_hash],
-        set: { until: Date.now() + 180 * DAY, terms: row.terms, polarity: BrainLexical.polarity(row.body) },
+        set: { until: Date.now() + 180 * DAY, ...sealedWords(row) },
       })
       .run()
     yield* tx.delete(BrainUseTable).where(eq(BrainUseTable.entry_id, row.id)).run()
@@ -3017,6 +3023,30 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .run()
       .pipe(Effect.orDie)
     yield* db.delete(BrainTombstoneTable).where(lt(BrainTombstoneTable.until, now)).run().pipe(Effect.orDie)
+    // An earlier build, which may share this brain, kept the words of what was forgotten as they were.
+    const readable = (yield* db
+      .select()
+      .from(BrainTombstoneTable)
+      .where(and(isNotNull(BrainTombstoneTable.terms), sql`${BrainTombstoneTable.terms} NOT LIKE ${`{"${SEAL}%`}`))
+      .all()
+      .pipe(Effect.orDie)).filter((row) => decode(row.terms!).size > 0)
+    yield* Effect.forEach(
+      readable,
+      (row) =>
+        db
+          .update(BrainTombstoneTable)
+          .set({ terms: encode(sealTerms(decode(row.terms!))), polarity: sealTurns(row.polarity ?? "") })
+          .where(
+            and(
+              eq(BrainTombstoneTable.repository_id, row.repository_id),
+              eq(BrainTombstoneTable.norm_hash, row.norm_hash),
+            ),
+          )
+          .run()
+          .pipe(Effect.orDie),
+      { discard: true },
+    )
+    if (readable.length > 0) yield* BrainDatabase.scrub(db)
     yield* db
       .delete(BrainUseTable)
       .where(lt(BrainUseTable.at, now - 30 * DAY))
@@ -3435,9 +3465,34 @@ function tombstoneOf(row: Row) {
   return {
     repository_id: row.repository_id,
     norm_hash: row.norm_hash,
-    terms: row.terms,
-    polarity: BrainLexical.polarity(row.body),
+    ...sealedWords(row),
   }
+}
+
+// What a tombstone keeps of an entry's words: a short hash of each, and of each turn ("never" and what it applies to),
+// so a close rewording is still known. It keeps forgotten words from being read or searched for in brain.db, a backup
+// or a copy of it. It is no secret from someone set on finding them: the hashes have no key, which would lie beside
+// them, so whoever holds the file can try a word list and learn which of those words the entry had, never their order.
+//
+// An earlier build kept the words, which seal to the same hashes, so rows of either kind are compared alike. That build
+// reads these rows too: the same text stays refused there (norm_hash), and only a rewording can be learned again.
+const SEAL = "#"
+
+function seal(word: string) {
+  // No term or turn starts with the mark (BrainLexical drops it), so a word that does is sealed already.
+  return word.startsWith(SEAL) ? word : `${SEAL}${createHash("sha256").update(word).digest("hex").slice(0, 16)}`
+}
+
+function sealTerms(terms: ReadonlyMap<string, number>): ReadonlyMap<string, number> {
+  return new Map([...terms].map(([term, count]) => [seal(term), count]))
+}
+
+function sealTurns(polarity: string) {
+  return polarity.split(" ").filter(Boolean).map(seal).toSorted().join(" ")
+}
+
+function sealedWords(row: Pick<Row, "terms" | "body">) {
+  return { terms: encode(sealTerms(decode(row.terms))), polarity: sealTurns(BrainLexical.polarity(row.body)) }
 }
 
 /** An entry row as the brain hands it out. A learned skill's own fields are BrainSkill's to add. */
