@@ -396,6 +396,15 @@ test("plans render ceilings and sanitize remote terminal control text", () => {
   expect(output).not.toContain("\u202e")
 })
 
+test("a plan on Codium alone names no tokens or dollars", () => {
+  const stage = plan.stages[0]
+  if (stage.kind === "connect") throw new Error("The fixture must be an agent stage.")
+  const limits = (...models: string[]) =>
+    formatWorkflowPlan({ ...plan, stages: models.map((model) => ({ ...stage, model })) }).split("\n")[1]
+  expect(limits("vector-plan/one")).toBe("Limits: 4 agents · 2 concurrent · 20 steps · 5 steps/agent · 3 minutes")
+  expect(limits("vector-plan/one", "test/model")).toContain("3 minutes · $0.25 · 1000 tokens")
+})
+
 test("connected plan output names the action and its held state while preserving legacy agent text", () => {
   const output = formatWorkflowPlan({
     ...plan,

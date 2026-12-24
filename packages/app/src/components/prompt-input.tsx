@@ -50,6 +50,7 @@ import {
   createTextFragment,
   getCursorPosition,
   isNormalizedEditor,
+  leavePill,
   parsePromptFromDOM,
   setCursorPosition,
   setRangeEdge,
@@ -1074,11 +1075,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const handleFocus = () => {
     if (!restoreEndOnFocus) return
     restoreEndOnFocus = false
-    requestAnimationFrame(() => {
+    const restore = () => {
       if (document.activeElement !== editorRef) return
       setCursorPosition(editorRef, prompt.cursor() ?? promptLength(prompt.current()))
       queueScroll()
-    })
+    }
+    // Now, for a key pressed on the page: it moves the focus here and is written before the next frame. And in that
+    // frame, for a press with the pointer, which puts the caret where it landed after this.
+    restore()
+    requestAnimationFrame(restore)
   }
 
   const renderEditorWithCursor = (parts: Prompt) => {
@@ -2088,6 +2093,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         resetHistoryNavigation(true)
       },
       setMode: (mode) => setStore("mode", mode),
+      beforeClear: () => {
+        // A word being composed (IME) keeps the editor from being drawn again, and the sent message would stay in it.
+        if (!composing()) return
+        mirror.input = false
+        setComposing(false)
+      },
       setPopover: (popover) => setStore("popover", popover),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
@@ -2332,8 +2343,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       }
 
       if (working()) {
-        // An Escape held down since it closed a dialog, which gave the keyboard back to this box, does not stop the run.
-        if (!signature() || !event.repeat) void abort()
+        void abort()
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2706,6 +2716,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}
                     onBlur={handleBlur}
+                    onClick={() => leavePill(editorRef)}
                     onKeyDown={handleKeyDown}
                   />
                   {/* Drawn from the attribute, as a field's placeholder is: it is a hint, not text on the page. It goes

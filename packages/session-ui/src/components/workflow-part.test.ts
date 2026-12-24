@@ -25,6 +25,16 @@ const plan = {
 }
 
 describe("workflow part", () => {
+  test("a plan on Codium alone names no dollars", () => {
+    const limits = (...models: { model?: string; verify?: { model?: string } }[]) =>
+      mod.workflowPartPlan({ ...plan, stages: models.map((model) => ({ ...plan.stages[1], ...model })) })?.limits
+    const short = "up to 100 agents · 8 at once · 120 minutes"
+    expect(limits({ model: "vector-plan/one" }, { model: "vector-plan/two" })).toBe(short)
+    expect(limits({ model: "vector-plan/one" }, { model: "lab/one" })).toBe(`${short} · $5.00 for this run`)
+    expect(limits({ model: "vector-plan/one", verify: { model: "lab/one" } })).toBe(`${short} · $5.00 for this run`)
+    expect(limits({})).toBe(`${short} · $5.00 for this run`)
+  })
+
   test("a started run shows its title, plan and run link", () => {
     const view = mod.workflowPartView({
       input: { name: "review-changes" },
