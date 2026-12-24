@@ -84,7 +84,8 @@ function useDialogFocus() {
   }
   createEffect(
     on(
-      () => !!dialog.active,
+      // One that only holds (a modal of the redesign's own) gives the focus back by itself.
+      () => typeof dialog.active === "object",
       (open, before) => {
         clearTimeout(focus.timer)
         if (!open && before) restore(10, 0)

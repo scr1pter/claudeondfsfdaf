@@ -324,6 +324,8 @@ test("asked while a bug report is being written, it takes the report's place, an
   await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
   await page.getByRole("menuitem", { name: "Send feedback", exact: true }).click()
   const report = page.locator('[data-vxs-dialog="feedback"]')
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(report.getByRole("textbox")).toBeFocused()
   await page.keyboard.type("The panel jumps")
   await expect(report.getByRole("textbox")).toHaveValue("The panel jumps")
   engine.resolve()

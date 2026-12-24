@@ -29,31 +29,42 @@ export function returnFocus(surface: () => HTMLElement | undefined, place: Origi
   onCleanup(() => {
     document.removeEventListener("focusin", arrive, true)
     document.removeEventListener("focusout", leave, true)
+    const taken = () => {
+      const now = document.activeElement
+      return now && now !== document.body && now.isConnected
+    }
     // After the dialog's own clean-up, which runs in a task of its own.
     setTimeout(() => {
-      const now = document.activeElement
-      if (now && now !== document.body && now.isConnected) return
-      const target = place.back?.isConnected ? place.back : document.querySelector<HTMLElement>(PROMPT)
-      target?.focus({ preventScroll: true })
+      if (taken()) return
+      if (place.back?.isConnected) return place.back.focus({ preventScroll: true })
+      // Closed before the menu it was opened from had left, it never saw the button that menu gives the focus to.
+      afterMenus(() => {
+        if (!taken()) document.querySelector<HTMLElement>(PROMPT)?.focus({ preventScroll: true })
+      })
     })
   })
 }
 
 /** Gives the focus to a surface without a trap, once the menu that opened it has closed and handed it to its button. */
 export function takeFocus(target: () => HTMLElement | undefined) {
+  onCleanup(afterMenus(() => target()?.focus({ preventScroll: true })))
+}
+
+/** Runs once no menu is left and the last one has handed the focus to its button. Returns what calls it off. */
+function afterMenus(run: () => void) {
   const state = { frame: 0, timer: 0 }
   const check = () => {
     if (document.querySelector('[role="menu"]')) {
       state.frame = requestAnimationFrame(check)
       return
     }
-    state.timer = window.setTimeout(() => target()?.focus({ preventScroll: true }))
+    state.timer = window.setTimeout(run)
   }
   state.frame = requestAnimationFrame(check)
-  onCleanup(() => {
+  return () => {
     cancelAnimationFrame(state.frame)
     clearTimeout(state.timer)
-  })
+  }
 }
 
 /** A dialog owns the keyboard: ⌘K, ⌘N and the others wait until it is closed, as under today's dialogs. */
