@@ -1120,19 +1120,23 @@ const ask = Effect.fn("ShellTool.ask")(function* (
   }
 
   const afterScreen = yield* input.afterScreen
-  if (scan.patterns.size > 0 || afterScreen) {
-    const patterns = Array.from(scan.patterns)
+  // A command with no pattern of its own (a comment, `cd` alone) asks only in Manual, where every command does.
+  const bare = scan.patterns.size === 0 && input.command.trim() !== "" && ctx.manual ? yield* ctx.manual() : false
+  if (scan.patterns.size > 0 || afterScreen || bare) {
+    const patterns = bare ? [input.command.trim()] : Array.from(scan.patterns)
     const answer = yield* ctx.ask({
       permission: ShellID.ToolID,
       patterns: afterScreen ? afterScreenPatterns(patterns, input.command) : patterns,
-      always: afterScreen ? [] : Array.from(scan.always),
+      always: afterScreen ? [] : bare ? patterns : Array.from(scan.always),
       metadata: {
         command: input.command,
         ...(afterScreen ? { reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON } : {}),
       },
     })
     if (afterScreen && answer !== "once")
-      return yield* Effect.die(new Error("This shell command needs a fresh Allow once answer after computer use."))
+      return yield* Effect.die(
+        new Error(`This shell command needs a fresh Allow once answer after ${Hands.NAME} was used.`),
+      )
   }
 
   // With Vector Local on, a command that may reach the network asks first, with the command shown: one whose output is
@@ -1912,7 +1916,7 @@ export const ShellPermission = Effect.gen(function* () {
               })
               if (answer !== "once")
                 return yield* Effect.die(
-                  new Error("This shell command needs a fresh Allow once answer after computer use."),
+                  new Error(`This shell command needs a fresh Allow once answer after ${Hands.NAME} was used.`),
                 )
               confirmed = true
             }
@@ -2348,6 +2352,8 @@ export const ShellTool = Tool.define(
                     command: params.command,
                     cwd,
                     env,
+                    shell,
+                    folders: instanceCtx,
                   })
                 : { command: params.command, env }
               if (!guarded) return yield* Effect.die(new Error(PlanShell.UNPREPARED))

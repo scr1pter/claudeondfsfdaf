@@ -19,8 +19,10 @@ const fixture = Effect.gen(function* () {
         Pty.Service,
         Effect.acquireRelease(
           Effect.sync(() => {
-            state.built++
+            const built = ++state.built
             return Pty.Service.of({
+              failure: (_id: PtyID) =>
+                Effect.succeed({ id: built, command: "bun test", exitCode: 1, output: "", truncated: false }),
               attach: (_id: PtyID, input: Pty.AttachInput) =>
                 Effect.sync(() => {
                   ends.push(input.onEnd)
@@ -87,6 +89,21 @@ describe("PtyHold", () => {
       yield* Effect.yieldNow
       yield* TestClock.adjust("61 minutes")
       expect(state).toEqual({ built: 2, ended: 2 })
+    }),
+  )
+
+  it.effect("the failed command of a terminal from before a reload is asked of the services that run it", () =>
+    Effect.gen(function* () {
+      const { map, ref } = yield* fixture
+      const [before, after] = [PtyID.make("pty_failed_before"), PtyID.make("pty_failed_after")]
+      yield* PtyHold.whileRunning(map as never, ref, before).pipe(Effect.provide(map.get(ref)))
+      PtyHold.carry(ref)
+      yield* RcMap.invalidate(map.rcMap, ref)
+      yield* Effect.gen(function* () {
+        const terminals = PtyHold.over(map as never, ref, yield* Pty.Service)
+        expect((yield* terminals.failure(before)).id).toBe(1)
+        expect((yield* terminals.failure(after)).id).toBe(2)
+      }).pipe(Effect.provide(map.get(ref)))
     }),
   )
 })

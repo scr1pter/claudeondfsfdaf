@@ -316,10 +316,11 @@ export function createWorkspaceTerminalSession(
 
   const update = (client: DirectorySDK["client"], pty: Partial<LocalPTY> & { id: string }) => {
     const index = store.all.findIndex((x) => x.id === pty.id)
-    const previous = index >= 0 ? store.all[index] : undefined
-    if (index >= 0) {
-      setStore("all", index, (item) => ({ ...item, ...pty }))
-    }
+    // A terminal saves its screen when the panel lets go of it. After its tab closed or its process ended, the tab has
+    // left the list and the server has dropped the PTY: there is nothing to keep, and the server would answer 404.
+    if (index === -1) return
+    const previous = store.all[index]
+    setStore("all", index, (item) => ({ ...item, ...pty }))
     client.pty
       .update({
         ptyID: pty.id,
@@ -327,10 +328,8 @@ export function createWorkspaceTerminalSession(
         size: pty.cols && pty.rows ? { rows: pty.rows, cols: pty.cols } : undefined,
       })
       .catch((error: unknown) => {
-        if (previous) {
-          const currentIndex = store.all.findIndex((item) => item.id === pty.id)
-          if (currentIndex >= 0) setStore("all", currentIndex, previous)
-        }
+        const currentIndex = store.all.findIndex((item) => item.id === pty.id)
+        if (currentIndex >= 0) setStore("all", currentIndex, previous)
         console.error("Failed to update terminal", error)
       })
   }

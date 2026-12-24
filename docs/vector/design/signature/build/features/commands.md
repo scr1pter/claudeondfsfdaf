@@ -3,7 +3,7 @@
 Board `Commands.dc.html`; specs `4-places.md` 3 and 6.6, `2-blend.md` 4.5. Paths start at `packages/app/src/` unless they name another package. **SF** = `signature/`. Panes, permissions and file order: [shared.md](shared.md). A path that is not on `redesign` yet is NEW.
 
 - **Claim** U43A (the "/" menu), U43B (computer use).
-- **Changed by the owner on Dec 23; this wins over the text below:** the command is `/computeragent`, and `/computer` is its short form. All of U43B ships, U43B.3 and U43B.4 included. Once something is typed, matches from every other enabled command that ⌘K knows follow below the rows of the catalogue.
+- **Changed by the owner on Dec 24; this wins over the text below:** the command is `/hands`, and `/computer` still works when typed. All of U43B ships, U43B.3 and U43B.4 included. Once something is typed, matches from every other enabled command that ⌘K knows follow below the rows of the catalogue.
 - **By Dec 28:** U43A.1 to U43A.5, U43B.1 and U43B.2. **After, if late:** U43B.3 (today's overlay is complete and safe), U43B.4.
 - **Board lines:** "/" list 469, palette 595, first run 617, banner 641; chat rows 403 to 430; words 1040 to 1080.
 - **Check:** `bun e2e/tools/signature-run.ts Commands --state state=menu --region 383,87,1137,813 --url ... --out ...`.

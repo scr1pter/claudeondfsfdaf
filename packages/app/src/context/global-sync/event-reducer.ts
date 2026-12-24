@@ -137,6 +137,7 @@ export function applyDirectoryEvent(input: {
   directory: string
   loadLsp: () => void
   loadMcp?: () => void
+  loadCommands?: () => void
   loadReferences?: () => void
   vcsCache?: VcsCache
   setSessionTodo?: (sessionID: string, todos: Todo[] | undefined) => void
@@ -195,7 +196,8 @@ export function applyDirectoryEvent(input: {
         break
       }
       if (info.time.archived) {
-        if (input.store.session[result.index]?.time.archived === info.time.archived) break
+        // Off the list already when this app archived it: its own request can answer before the event comes.
+        if (result.found && input.store.session[result.index]!.time.archived === info.time.archived) break
         if (result.found) {
           input.setStore(
             "session",
@@ -471,10 +473,12 @@ export function applyDirectoryEvent(input: {
       input.loadLsp()
       break
     }
-    // A server's connection closed, it stopped answering, or its tools changed: the status shown and the switch's next
-    // action come from the MCP query, which nothing else reads again.
+    // A server was added, connected, disabled or removed, its connection closed, it stopped answering, or its tools
+    // changed: the status shown and the switch's next action come from the MCP query, and the server's prompts from the
+    // command list, which nothing else reads again.
     case "mcp.tools.changed": {
       input.loadMcp?.()
+      input.loadCommands?.()
       break
     }
     case "reference.updated": {

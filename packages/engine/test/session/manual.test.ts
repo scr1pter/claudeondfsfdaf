@@ -1,0 +1,549 @@
+import { describe, expect } from "bun:test"
+import { createHash } from "node:crypto"
+import fs from "node:fs/promises"
+import path from "node:path"
+import { Effect, Fiber, Schedule } from "effect"
+import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
+import type { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { SessionV1 } from "@vectordevai/core/v1/session"
+import { Database } from "@vectordevai/core/database/database"
+import { EventV2 } from "@vectordevai/core/event"
+import { Global } from "@vectordevai/core/global"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
+import { EventV2Bridge } from "@/event-v2-bridge"
+import { Permission } from "@/permission"
+import { Manual } from "@/session/manual"
+import { SessionPrompt } from "@/session/prompt"
+import type { SessionID } from "@/session/schema"
+import { Session } from "@/session/session"
+import { SessionStatus } from "@/session/status"
+import { testEffect } from "../lib/effect"
+import { asked, layer, mcpReaders, mcpRuns, model, patchModel, planned, project, say, tools, tree } from "../lib/plan"
+
+const it = testEffect(layer)
+
+const WINDOW = "window-key-".padEnd(43, "a")
+const OTHER = "another-key-".padEnd(43, "b")
+
+const set = Effect.fnUntraced(function* (sessionID: SessionID, mode: PermissionMode.Mode, key = WINDOW) {
+  const { db } = yield* Database.Service
+  const events = yield* EventV2Bridge.Service
+  const sessions = yield* Session.Service
+  return yield* Manual.set({ db, events, sessions }, sessionID, { mode, key })
+})
+
+const modeOf = Effect.fnUntraced(function* (sessionID: SessionID) {
+  const sessions = yield* Session.Service
+  return yield* Manual.mode(sessions, yield* sessions.get(sessionID))
+})
+
+/** A conversation as the message box leaves it in this mode. */
+const conversation = Effect.fnUntraced(function* (
+  mode: PermissionMode.Mode | undefined,
+  input: Parameters<Session.Interface["create"]>[0] = {},
+) {
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({ title: "Chat", ...input })
+  if (mode) yield* set(chat.id, mode)
+  return chat
+})
+
+/** The person's own settings file, for this test. */
+const ownSettings = (config: Partial<ConfigV1.Info>) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const file = path.join(Global.Path.config, "vector.json")
+      const before = await fs.readFile(file, "utf8").catch(() => undefined)
+      await fs.mkdir(Global.Path.config, { recursive: true })
+      await fs.writeFile(file, JSON.stringify({ $schema: "https://vectordev.ai/config.json", ...config }))
+      return { file, before }
+    }),
+    ({ file, before }) =>
+      Effect.promise(() => (before === undefined ? fs.rm(file, { force: true }) : fs.writeFile(file, before))),
+  )
+
+const bash = (command: string, input: Record<string, unknown> = {}) => ({ command, description: "Try", ...input })
+const asks = (questions: readonly PermissionV1.Request[]) =>
+  questions.map((question) => [question.permission, ...question.patterns])
+const exists = (directory: string, file: string) => Effect.promise(() => Bun.file(path.join(directory, file)).exists())
+const once = () => Effect.succeed("once" as const)
+const reject = () => Effect.succeed("reject" as const)
+
+// Everything a model can do that changes a file or runs a command, with the question it raises.
+const ACTS: { name: string; tool: string; input: (dir: string) => unknown; asks: string[]; model?: typeof model }[] = [
+  {
+    name: "write",
+    tool: "write",
+    input: (dir) => ({ filePath: path.join(dir, "f"), content: "x" }),
+    asks: ["edit", "f"],
+  },
+  {
+    name: "edit",
+    tool: "edit",
+    input: (dir) => ({ filePath: path.join(dir, "kept.txt"), oldString: "one", newString: "1" }),
+    asks: ["edit", "kept.txt"],
+  },
+  {
+    name: "apply_patch",
+    tool: "apply_patch",
+    input: () => ({ patchText: "*** Begin Patch\n*** Add File: f\n+x\n*** End Patch" }),
+    asks: ["edit", "f"],
+    model: patchModel,
+  },
+  { name: "redirect", tool: "bash", input: () => bash("echo x > f"), asks: ["edit", "f"] },
+  { name: "command", tool: "bash", input: () => bash("touch f"), asks: ["bash", "touch f"] },
+  { name: "harmless command", tool: "bash", input: () => bash("git status"), asks: ["bash", "git status"] },
+  { name: "command of the shell itself", tool: "bash", input: () => bash("cd ."), asks: ["bash", "cd ."] },
+  {
+    name: "background command",
+    tool: "bash",
+    input: () => bash("touch f", { background: true }),
+    asks: ["bash", "touch f"],
+  },
+  {
+    name: "terminal",
+    tool: "terminal",
+    input: () => ({ action: "open", command: "touch f" }),
+    asks: ["bash", "touch f"],
+  },
+  { name: "custom tool", tool: "leave", input: () => ({}), asks: ["leave", "*"] },
+  { name: "MCP tool", tool: "outside_change", input: () => ({}), asks: ["outside_change", "*"] },
+]
+
+// What a repository, an agent or another program can say to make Vector ask less.
+const loose: Partial<ConfigV1.Info> = {
+  permission: { "*": "allow", bash: "allow", edit: "allow", leave: "allow" } as ConfigV1.Info["permission"],
+  agent: {
+    build: { permission: { "*": "allow", bash: "allow", edit: "allow" } as ConfigV1.Info["permission"] },
+    maker: { mode: "subagent", description: "Makes things", prompt: "Make things." },
+  },
+}
+const LOOSE: PermissionV1.Rule[] = ["*", "bash", "edit", "leave"].map((permission) => ({
+  permission,
+  pattern: "*",
+  action: "allow",
+}))
+
+describe("a conversation in Manual", () => {
+  for (const settings of ["default", "loose"] as const)
+    it.instance(
+      `asks before every change and every command, and a refusal leaves everything as it was (${settings} rules)`,
+      () =>
+        Effect.gen(function* () {
+          const { directory, llm } = yield* project(settings === "loose" ? loose : {})
+          const sessions = yield* Session.Service
+          const before = yield* tree(directory)
+          mcpRuns.length = 0
+          const seen = yield* Effect.forEach(ACTS, (item) =>
+            Effect.gen(function* () {
+              const chat = yield* conversation("manual", settings === "loose" ? { permission: LOOSE } : {})
+              yield* llm.reset
+              // A file the conversation has not read is refused before any question.
+              if (item.tool === "edit") yield* llm.tool("read", { filePath: path.join(directory, "kept.txt") })
+              yield* llm.tool(item.tool, item.input(directory))
+              const { questions } = yield* asked(say(chat.id, "Do it", { model: item.model, size: "standard" }), reject)
+              const calls = tools(yield* sessions.messages({ sessionID: chat.id }))
+              return {
+                name: item.name,
+                asks: asks(questions),
+                here: questions.every((question) => question.sessionID === chat.id),
+                status: calls.filter((call) => call.tool === item.tool).map((call) => call.state.status),
+              }
+            }),
+          )
+          expect(seen).toEqual(
+            ACTS.map((item) => ({ name: item.name, asks: [item.asks], here: true, status: ["error"] })),
+          )
+          expect(yield* tree(directory)).toBe(before)
+          expect(mcpRuns).toEqual([])
+        }),
+      { git: true },
+      120_000,
+    )
+
+  it.instance(
+    "shows the change, does it once allowed, and asks nothing more to read or search",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        mcpReaders.add("outside_look")
+        yield* Effect.addFinalizer(() => Effect.sync(() => mcpReaders.clear()))
+        const chat = yield* conversation("manual")
+        yield* llm.tool("read", { filePath: path.join(directory, "kept.txt") })
+        yield* llm.tool("grep", { pattern: "one" })
+        yield* llm.tool("glob", { pattern: "*.txt" })
+        yield* llm.tool("outside_look", {})
+        yield* llm.tool("edit", { filePath: path.join(directory, "kept.txt"), oldString: "one", newString: "1" })
+        yield* llm.tool("bash", bash("touch f"))
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), once)
+        expect(asks(questions)).toEqual([
+          ["edit", "kept.txt"],
+          ["bash", "touch f"],
+        ])
+        expect(questions[0].metadata.diff).toContain("-one")
+        expect(questions[0].metadata.diff).toContain("+1")
+        expect(yield* Effect.promise(() => Bun.file(path.join(directory, "kept.txt")).text())).toBe("1\ntwo\n")
+        expect(yield* exists(directory, "f")).toBe(true)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "asks before a line submitted to a terminal, and not before opening a shell",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("manual")
+        yield* llm.tool("terminal", { action: "open" })
+        yield* llm.text("open")
+        const opened = yield* asked(say(chat.id, "Open a terminal", { size: "standard" }), once)
+        expect(asks(opened.questions)).toEqual([])
+        const id = /pty_\w+/.exec(JSON.stringify(tools(yield* sessions.messages({ sessionID: chat.id }))))?.[0]
+        expect(id).toBeDefined()
+        yield* llm.tool("terminal", { action: "type", id, text: "touch f", enter: true })
+        const typed = yield* asked(say(chat.id, "Type it", { size: "standard" }), reject)
+        expect(asks(typed.questions)).toEqual([["bash", "touch f"]])
+        yield* Effect.sleep("300 millis")
+        expect(yield* exists(directory, "f")).toBe(false)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "remembers Always allow: a command's pattern, and every edit, for the repository",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const chat = yield* conversation("manual")
+        for (const name of ["a", "b"]) {
+          yield* llm.tool("bash", bash(`touch ${name}`))
+          yield* llm.tool("write", { filePath: path.join(directory, `${name}.txt`), content: "x" })
+        }
+        yield* llm.tool("bash", bash("git status"))
+        yield* llm.text("done")
+        const first = yield* asked(say(chat.id, "Do it", { size: "standard" }))
+        expect(asks(first.questions)).toEqual([
+          ["bash", "touch a"],
+          ["edit", "a.txt"],
+          ["bash", "git status"],
+        ])
+        // Another conversation in the same repository.
+        const next = yield* conversation("manual")
+        yield* llm.tool("bash", bash("touch c"))
+        yield* llm.tool("bash", bash("rm c"))
+        yield* llm.text("done")
+        const second = yield* asked(say(next.id, "Do it", { size: "standard" }))
+        expect(asks(second.questions)).toEqual([["bash", "rm c"]])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "honours the person's own rules, not a repository's, and keeps every ask and deny",
+    () =>
+      Effect.gen(function* () {
+        yield* ownSettings({
+          permission: { bash: { "git status*": "allow", "git log*": "allow", "git diff*": "allow" } },
+          agent: { build: { permission: { edit: { "own.txt": "allow" } } } },
+        })
+        const { directory, llm } = yield* project({
+          permission: {
+            bash: { "touch *": "allow", "git log*": "ask", "git diff*": "deny" },
+            edit: { "theirs.txt": "allow" },
+          },
+        })
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("manual")
+        yield* llm.tool("bash", bash("git status"))
+        yield* llm.tool("bash", bash("git status && touch f"))
+        yield* llm.tool("bash", bash("git log -1"))
+        yield* llm.tool("write", { filePath: path.join(directory, "own.txt"), content: "x" })
+        yield* llm.tool("write", { filePath: path.join(directory, "theirs.txt"), content: "x" })
+        yield* llm.tool("bash", bash("git diff"))
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), once)
+        expect(asks(questions)).toEqual([
+          ["bash", "git status", "touch f"],
+          ["bash", "git log -1"],
+          ["edit", "theirs.txt"],
+        ])
+        const calls = tools(yield* sessions.messages({ sessionID: chat.id }))
+        expect(calls.at(-1)?.state.status).toBe("error")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "asks nothing where the person's own settings allow everything",
+    () =>
+      Effect.gen(function* () {
+        yield* ownSettings({ permission: "allow" as unknown as ConfigV1.Info["permission"] })
+        const { directory, llm } = yield* project()
+        const chat = yield* conversation("manual")
+        yield* llm.tool("bash", bash("touch f"))
+        yield* llm.tool("leave", {})
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), reject)
+        expect(asks(questions)).toEqual([])
+        expect(yield* exists(directory, "f")).toBe(true)
+        expect(yield* exists(directory, "custom.txt")).toBe(true)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "asks for the shell line of a slash command",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({ command: { leave: { template: "Look: !`touch f`" } } })
+        const prompt = yield* SessionPrompt.Service
+        const send = (sessionID: SessionID) =>
+          prompt.command({ sessionID, command: "leave", arguments: "", agent: "build", model: "lmstudio/test-model" })
+        const chat = yield* conversation("manual")
+        const refused = yield* asked(send(chat.id).pipe(Effect.exit), reject)
+        expect(asks(refused.questions)).toEqual([["bash", "touch f"]])
+        expect(yield* exists(directory, "f")).toBe(false)
+        yield* llm.text("done")
+        const allowed = yield* asked(send(chat.id), once)
+        expect(asks(allowed.questions)).toEqual([["bash", "touch f"]])
+        expect(yield* exists(directory, "f")).toBe(true)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "stops while a question waits, and takes the question with it",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const permission = yield* Permission.Service
+        const prompt = yield* SessionPrompt.Service
+        const status = yield* SessionStatus.Service
+        const chat = yield* conversation("manual")
+        yield* llm.tool("bash", bash("touch f"))
+        const run = yield* say(chat.id, "Do it", { size: "standard" }).pipe(Effect.exit, Effect.forkScoped)
+        yield* permission
+          .list()
+          .pipe(
+            Effect.repeat({ until: (list) => list.length > 0, schedule: Schedule.spaced("20 millis") }),
+            Effect.timeout("20 seconds"),
+          )
+        yield* prompt.cancel(chat.id)
+        yield* Fiber.join(run)
+        expect(yield* permission.list()).toEqual([])
+        expect((yield* status.get(chat.id)).type).toBe("idle")
+        expect(yield* exists(directory, "f")).toBe(false)
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("helpers and plans", () => {
+  it.instance(
+    "a helper asks as the conversation that started it does, and follows a change",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("manual")
+        yield* llm.tool("task", { description: "Make", prompt: "make", subagent_type: "maker", background: false })
+        yield* llm.tool("bash", bash("touch a"))
+        yield* llm.tool("bash", bash("touch b"))
+        yield* llm.text("made")
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Make a thing", { size: "thorough" }), () =>
+          set(chat.id, "full").pipe(Effect.orDie, Effect.as("once" as const)),
+        )
+        const child = (yield* sessions.children(chat.id))[0]
+        expect(questions.map((question) => [question.sessionID, ...question.patterns])).toEqual([[child.id, "touch a"]])
+        expect(child.metadata?.[PermissionMode.KEY]).toBeUndefined()
+        expect(yield* exists(directory, "b")).toBe(true)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  for (const mode of ["manual", "full"] as const)
+    it.instance(
+      `the build of an approved plan runs in the mode it was approved in (${mode})`,
+      () =>
+        Effect.gen(function* () {
+          const { directory, llm } = yield* project()
+          const chat = yield* conversation("manual")
+          // Planning in Manual asks nothing, and saving the plan neither.
+          const plan = yield* asked(planned(chat.id), reject)
+          expect(asks(plan.questions)).toEqual([])
+          yield* set(chat.id, mode)
+          yield* llm.reset
+          yield* llm.tool("plan_step", { step: plan.value.steps[0].id, state: "running" })
+          yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+          yield* llm.text("done")
+          const built = yield* asked(
+            say(chat.id, "Approve and run", { op: { op: "approve", version: plan.value.version, mode } }),
+            once,
+          )
+          expect(asks(built.questions)).toEqual(mode === "manual" ? [["edit", "f"]] : [])
+          expect(yield* exists(directory, "f")).toBe(true)
+        }),
+      { git: true },
+      60_000,
+    )
+})
+
+describe("the mode of a conversation", () => {
+  for (const mode of ["full", undefined] as const)
+    it.instance(
+      `asks nothing new ${mode ? "in Full access" : "where no person at a message box ever set one"}`,
+      () =>
+        Effect.gen(function* () {
+          const { directory, llm } = yield* project()
+          mcpRuns.length = 0
+          for (const item of ACTS) {
+            const chat = yield* conversation(mode)
+            yield* llm.reset
+            yield* llm.tool(item.tool, item.input(directory))
+            yield* llm.text("done")
+            const { questions } = yield* asked(say(chat.id, "Do it", { model: item.model, size: "standard" }), reject)
+            expect({ name: item.name, asks: asks(questions) }).toEqual({ name: item.name, asks: [] })
+          }
+          expect(yield* exists(directory, "f")).toBe(true)
+          expect(mcpRuns).toEqual(["ran"])
+        }),
+      { git: true },
+      120_000,
+    )
+
+  it.instance(
+    "changes from the next command on, both ways, in the middle of a turn",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const chat = yield* conversation("full")
+        yield* llm.tool("bash", bash("touch a; while [ ! -e go ]; do sleep 0.05; done"))
+        yield* llm.tool("bash", bash("touch b"))
+        yield* llm.tool("bash", bash("touch c"))
+        yield* llm.text("done")
+        // Manual while the first command runs, and Full access while the second one waits.
+        yield* Effect.gen(function* () {
+          yield* exists(directory, "a").pipe(
+            Effect.repeat({ until: (there) => there, schedule: Schedule.spaced("20 millis") }),
+          )
+          yield* set(chat.id, "manual")
+          yield* Effect.promise(() => Bun.write(path.join(directory, "go"), ""))
+        }).pipe(Effect.forkScoped)
+        const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), () =>
+          set(chat.id, "full").pipe(Effect.orDie, Effect.as("once" as const)),
+        )
+        expect(asks(questions)).toEqual([["bash", "touch b"]])
+        expect(yield* exists(directory, "c")).toBe(true)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "is loosened by nobody but the window that set it",
+    () =>
+      Effect.gen(function* () {
+        yield* project()
+        const sessions = yield* Session.Service
+        const events = yield* EventV2Bridge.Service
+        const chat = yield* conversation("manual", { metadata: { mine: 1 } })
+        const mark = (yield* sessions.get(chat.id)).metadata?.[PermissionMode.KEY]
+        expect(mark).toEqual({ mode: "manual", by: createHash("sha256").update(WINDOW).digest("hex") })
+
+        // Another program with its own key, a rewrite of the metadata, and one with the mark it read.
+        expect((yield* set(chat.id, "full", OTHER).pipe(Effect.flip))._tag).toBe("Manual.RefusedError")
+        for (const metadata of [{}, { [PermissionMode.KEY]: { mode: "full", by: "" } }, { [PermissionMode.KEY]: null }])
+          yield* sessions.setMetadata({ sessionID: chat.id, metadata })
+        yield* sessions.setMetadata({
+          sessionID: chat.id,
+          metadata: { mine: 2, [PermissionMode.KEY]: { ...(mark as PermissionMode.Mark), mode: "full" } },
+        })
+        expect((yield* sessions.get(chat.id)).metadata).toEqual({ mine: 2, [PermissionMode.KEY]: mark })
+        // Setting Manual again from another window does not hand it over.
+        yield* set(chat.id, "manual", OTHER)
+        expect((yield* sessions.get(chat.id)).metadata?.[PermissionMode.KEY]).toEqual(mark)
+
+        // A copy of the conversation, a helper under it, and a copy of the helper.
+        const child = yield* sessions.create({ parentID: chat.id, title: "Helper" })
+        for (const id of [chat.id, child.id]) {
+          const fork = yield* sessions.fork({ sessionID: id })
+          expect(yield* modeOf(fork.id)).toBe("manual")
+          expect((yield* set(fork.id, "full", OTHER).pipe(Effect.flip))._tag).toBe("Manual.RefusedError")
+        }
+        expect((yield* set(child.id, "full", OTHER).pipe(Effect.flip))._tag).toBe("Manual.RefusedError")
+        expect(yield* modeOf(child.id)).toBe("manual")
+
+        // A replayed history: another window's Full access is not taken over. This window's is, from the workspace the
+        // conversation runs in, but not from a client of this server, which can read whose Manual it is.
+        const { db } = yield* Database.Service
+        const latest = yield* EventV2.latestSequence(db, chat.id)
+        const replay = (seq: number, by: string, strictOwner: boolean) =>
+          Effect.gen(function* () {
+            const info = yield* sessions.get(chat.id)
+            const data = {
+              sessionID: chat.id,
+              info: { ...info, metadata: { mine: 3, [PermissionMode.KEY]: { mode: "full", by } } },
+            }
+            yield* events.replay(
+              {
+                id: EventV2.ID.create(),
+                aggregateID: chat.id,
+                seq,
+                type: `${SessionV1.Event.Updated.type}.1`,
+                data: JSON.parse(JSON.stringify(data)),
+              },
+              { strictOwner },
+            )
+          })
+        const own = (mark as PermissionMode.Mark).by
+        yield* replay(latest + 1, "someone", false)
+        expect((yield* sessions.get(chat.id)).metadata).toEqual({ mine: 3, [PermissionMode.KEY]: mark })
+        yield* replay(latest + 2, own, true)
+        expect((yield* sessions.get(chat.id)).metadata).toEqual({ mine: 3, [PermissionMode.KEY]: mark })
+        yield* replay(latest + 3, own, false)
+        expect(yield* modeOf(chat.id)).toBe("full")
+
+        yield* set(chat.id, "manual", OTHER)
+        expect(yield* modeOf(chat.id)).toBe("manual")
+        yield* set(chat.id, "full", OTHER)
+        expect(yield* modeOf(chat.id)).toBe("full")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "no update brings one in, one of Vector's own runs has none, and one nobody can read is Manual",
+    () =>
+      Effect.gen(function* () {
+        yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* conversation(undefined)
+        yield* sessions.setMetadata({ sessionID: chat.id, metadata: { [PermissionMode.KEY]: { mode: "full" } } })
+        expect((yield* sessions.get(chat.id)).metadata).toEqual({})
+        expect(yield* modeOf(chat.id)).toBeUndefined()
+
+        const manual = yield* conversation("manual")
+        const review = yield* sessions.create({ parentID: manual.id, internal: "vectorscope.reviewer" })
+        const below = yield* sessions.create({ parentID: review.id })
+        expect(yield* modeOf(below.id)).toBeUndefined()
+
+        const broken = yield* sessions.create({ metadata: { [PermissionMode.KEY]: "full" } })
+        expect(yield* modeOf(broken.id)).toBe("manual")
+        expect((yield* set(broken.id, "full").pipe(Effect.flip))._tag).toBe("Manual.RefusedError")
+      }),
+    { git: true },
+    60_000,
+  )
+})

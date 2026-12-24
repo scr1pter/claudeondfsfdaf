@@ -50,6 +50,7 @@ import { PANEL_WIDTH } from "@/signature/registry/panels"
 import { useOpeningWidth } from "@/signature/session/panel-width"
 import { TasksPane } from "@/signature/screens/tasks"
 import { GitOffer } from "@/signature/panels/git-offer"
+import { SessionContextPopup } from "@/components/session/session-context-popup"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -91,7 +92,7 @@ import {
   shouldShowFileTree,
   typingTerminal,
 } from "@/pages/session/helpers"
-import { checkCommitMessage, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
+import { checkCommitMessage, commitTarget, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
@@ -108,6 +109,7 @@ import { BackgroundTasksProvider } from "@/features/background-tasks/use-backgro
 import { SessionReviewEmptyChangesV2 } from "@vectordevai/session-ui/v2/session-review-empty-changes-v2"
 import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-review-empty-no-git-v2"
 import { ReviewPanelV2 } from "@/pages/session/v2/review-panel-v2"
+import { createReviewBlockActions } from "@/pages/session/v2/review-blocks"
 import { createReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useTerminalRequests } from "@/features/agents/terminal-requests"
@@ -118,7 +120,7 @@ import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
-import { extractPromptFromParts } from "@/utils/prompt"
+import { extractPromptFromParts, takenBack } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { isInternalSession } from "@/utils/internal-sessions"
@@ -377,7 +379,7 @@ function SessionRouteFrame(props: ParentProps<{ padded?: boolean }>) {
     <div
       data-vector-session-route
       data-vxs-session-route={signature() ? "" : undefined}
-      class="relative size-full overflow-hidden flex flex-col"
+      class="relative size-full overflow-clip flex flex-col"
     >
       {props.children}
     </div>
@@ -400,7 +402,9 @@ function SessionPanelFrame(props: ParentProps<{ newLayout: boolean; raised?: boo
   )
 }
 
-function CommitToMainDialog(props: {
+function CommitDialog(props: {
+  /** "Commit to <branch>", as on the button that opens it. */
+  label: string
   defaultMessage: string
   onConfirm: (message: string) => void
   check: (message: string) => Promise<CommitCheck>
@@ -430,7 +434,7 @@ function CommitToMainDialog(props: {
   }
 
   return (
-    <Dialog title="Commit to main">
+    <Dialog title={props.label}>
       <div class="flex flex-col gap-4 min-w-96">
         <TextField
           label="Commit message"
@@ -468,7 +472,7 @@ function CommitToMainDialog(props: {
             Cancel
           </Button>
           <Button disabled={!valid()} onClick={() => void submit()}>
-            {checking() ? "Checking…" : (warning()?.button ?? "Commit to main")}
+            {checking() ? "Checking…" : (warning()?.button ?? props.label)}
           </Button>
         </div>
       </div>
@@ -884,6 +888,8 @@ export default function Page() {
     return {
       queryKey: [...vcsKey(), mode] as const,
       enabled,
+      // A change put back from a notice while another page is open marks this out of date, to be read on return.
+      refetchOnMount: true,
       queryFn: mode
         ? () =>
             sdk()
@@ -910,7 +916,9 @@ export default function Page() {
     return true
   }
 
-  // "Commit to main": only for the git working-tree view, with actual changes.
+  // The commit goes to the branch that is checked out, which its button, dialog and notice name.
+  const target = () => commitTarget(sync().data.vcs?.branch)
+  // Only for the git working-tree view, with actual changes.
   const canCommit = () => reviewCount() > 0 && sync().project?.vcs === "git" && vcsMode() === "git"
 
   const commitDefaultMessage = () => {
@@ -939,7 +947,7 @@ export default function Page() {
       const sha = data.sha ? data.sha.slice(0, 7) : undefined
       showToast({
         variant: "success",
-        title: "Committed to main",
+        title: `Committed${target()}`,
         description: sha
           ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
           : "Changes committed to the current branch.",
@@ -957,7 +965,8 @@ export default function Page() {
   const openCommitDialog = () => {
     if (!canCommit() || commitMutation.isPending) return
     dialog.show(() => (
-      <CommitToMainDialog
+      <CommitDialog
+        label={`Commit${target()}`}
         defaultMessage={commitDefaultMessage()}
         onConfirm={(message) => commitMutation.mutate(message)}
         check={(message) => checkCommitMessage(message, (input) => sdk().client.memory.posting.check(input))}
@@ -975,7 +984,7 @@ export default function Page() {
         disabled={commitMutation.isPending}
         onClick={openCommitDialog}
       >
-        {commitMutation.isPending ? "Committing…" : "Commit to main"}
+        <span class="max-w-56 truncate">{commitMutation.isPending ? "Committing…" : `Commit${target()}`}</span>
       </Button>
     )
   }
@@ -1500,6 +1509,15 @@ export default function Page() {
     </Show>
   )
 
+  const reviewBlocks = createReviewBlockActions({
+    source: () => store.changes,
+    sessionID: () => params.id,
+    messageID: () => lastUserMessage()?.id,
+    composer: () => !isChildSession(),
+    focusComposer: focusInput,
+    refresh: () => queryClient.invalidateQueries({ queryKey: vcsKey() }),
+  })
+
   const reviewV2State = createReviewPanelV2State()
   // Session tabs share this route instance; the list's filter, expanded rows, scroll
   // and last-read file belong to the session they were set in.
@@ -1536,6 +1554,9 @@ export default function Page() {
     },
     onDiffStyleChange: layout.review.setDiffStyle,
     state: reviewV2State,
+    get blocks() {
+      return reviewBlocks()
+    },
     onLineComment: (comment: SessionReviewLineComment) => addCommentToContext({ ...comment, origin: "review" }),
     onLineCommentUpdate: updateCommentInContext,
     onLineCommentDelete: removeCommentFromContext,
@@ -1641,7 +1662,14 @@ export default function Page() {
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
     openReviewPanel()
     tabs().setActive("review")
-    if (path) return focusReviewDiff(path)
+    if (path) {
+      if (store.changes === "turn" || reviewDiffs().some((diff) => diff.file === path)) return focusReviewDiff(path)
+      // Edited a moment ago: the list is read again before it is asked for the file.
+      const key = sessionKey()
+      return void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+        if (sessionKey() === key && tabs().active() === "review") focusReviewDiff(path)
+      })
+    }
     setTree({ activeDiff: undefined, pendingDiff: undefined })
   }
   // The chat card has no side panel: the window it floats in opens the file.
@@ -1948,6 +1976,12 @@ export default function Page() {
       attachmentName: language.t("common.attachment"),
     })
 
+  const back = (id: string) =>
+    takenBack(sync().data.part[id] ?? [], {
+      directory: sdk().directory,
+      attachmentName: language.t("common.attachment"),
+    })
+
   const line = (id: string) => {
     const text = draft(id)
       .map((part) => (part.type === "image" ? `[image:${part.filename}]` : part.content))
@@ -2050,22 +2084,6 @@ export default function Page() {
     return true
   }
 
-  // For every message box of this session: the one under the chat, and in the Signature shell the code editor's.
-  const queueing = {
-    shouldQueue: shouldQueueFollowup,
-    queueWhileBlocked: () => !isChildSession() && composer.computerPending(),
-    // Nothing sends what waits for a helper, and its chat shows no queue: there the words stay in the box.
-    get onQueue() {
-      return isChildSession() ? undefined : queueFollowup
-    },
-    onAbort: () => {
-      const id = params.id
-      if (!id) return
-      // Stop pauses the session's queue until Resume or a message sent from it (I7).
-      void followups.pause(followupServer(), id, "aborted")
-    },
-  }
-
   const followupDock = createMemo(() => {
     const queue = followupQueue()
     return (queue?.items ?? []).map((item) => ({
@@ -2092,20 +2110,6 @@ export default function Page() {
     void followups.remove(followupServer(), sessionID, id)
   }
 
-  const followupView = () => {
-    const sessionID = params.id
-    if (!sessionID || isChildSession()) return undefined
-    const paused = followupQueue()?.paused
-    return {
-      items: followupDock(),
-      sending: followups.sending(followupServer(), sessionID),
-      paused: paused ? pausedText(paused.reason, language.t) : undefined,
-      onSend: sendFollowup,
-      onDelete: removeFollowup,
-      onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
-    }
-  }
-
   const halt = (sessionID: string) =>
     busy(sessionID)
       ? sdk()
@@ -2118,7 +2122,7 @@ export default function Page() {
       const client = sdk().client
       const target = sync()
       const last = target.session.get(input.sessionID)?.revert
-      const value = draft(input.messageID)
+      const value = back(input.messageID)
       await runPromptRollbackMutation({
         capturePrompt: prompt.capture,
         optimistic: (prompt) => {
@@ -2150,7 +2154,7 @@ export default function Page() {
         optimistic: (promptSession) => {
           roll(sessionID, next ? { messageID: next.id } : undefined, target)
           if (next) {
-            promptSession.set(draft(next.id))
+            promptSession.set(back(next.id))
             return
           }
           promptSession.reset()
@@ -2290,7 +2294,19 @@ export default function Page() {
         collapsed: () => view().todoCollapsed.get(),
         onToggle: () => view().todoCollapsed.set(!view().todoCollapsed.get()),
       },
-      followup: followupView,
+      followup: () => {
+        const sessionID = params.id
+        if (!sessionID || isChildSession()) return undefined
+        const paused = followupQueue()?.paused
+        return {
+          items: followupDock(),
+          sending: followups.sending(followupServer(), sessionID),
+          paused: paused ? pausedText(paused.reason, language.t) : undefined,
+          onSend: sendFollowup,
+          onDelete: removeFollowup,
+          onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
+        }
+      },
       revert: () =>
         rolled().length > 0
           ? {
@@ -2337,9 +2353,17 @@ export default function Page() {
               comments.clear()
               resumeScroll()
             }}
-            {...queueing}
+            shouldQueue={shouldQueueFollowup}
+            queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
+            onQueue={queueFollowup}
             autoSubmit={handoff()?.session === params.id ? handoff()?.text : undefined}
             onAutoSubmit={() => setHandoff(undefined)}
+            onAbort={() => {
+              const id = params.id
+              if (!id) return
+              // Stop pauses the session's queue until Resume or a message sent from it (I7).
+              void followups.pause(followupServer(), id, "aborted")
+            }}
           />
         }
       />
@@ -2557,6 +2581,7 @@ export default function Page() {
             <TasksPane />
           </Show>
           <BrowserStage />
+          <SessionContextPopup />
           <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
         </div>
 

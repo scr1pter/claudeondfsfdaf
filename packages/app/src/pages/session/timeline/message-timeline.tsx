@@ -1049,11 +1049,8 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={assistantPartRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <div
-                data-slot="session-turn-assistant-content"
-                // Signature: a reply stays readable while the turn works.
-                aria-hidden={!vxs() && workingTurn(assistantPartRow().userMessageID)}
-              >
+              {/* Never aria-hidden while the turn runs: its rows hold controls, such as a subagent's Move to background. */}
+              <div data-slot="session-turn-assistant-content">
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
             </div>
@@ -1499,6 +1496,9 @@ export function MessageTimeline(props: {
                                   <DropdownMenu.Item onSelect={() => actions.rename(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
+                                  <DropdownMenu.Item onSelect={() => void actions.archive(id)}>
+                                    <DropdownMenu.ItemLabel>{language.t("common.archive")}</DropdownMenu.ItemLabel>
+                                  </DropdownMenu.Item>
                                   <DropdownMenu.Item onSelect={() => actions.remove(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
@@ -1529,6 +1529,9 @@ export function MessageTimeline(props: {
                                 <MenuV2.Item onSelect={() => void actions.share(id)}>Share publicly…</MenuV2.Item>
                                 <MenuV2.Item onSelect={() => actions.rename(id)}>
                                   {language.t("common.rename")}
+                                </MenuV2.Item>
+                                <MenuV2.Item onSelect={() => void actions.archive(id)}>
+                                  {language.t("common.archive")}
                                 </MenuV2.Item>
                                 <MenuV2.Item onSelect={() => actions.remove(id)}>
                                   {language.t("common.delete")}...

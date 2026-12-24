@@ -41,6 +41,7 @@ import {
   setBackgroundColor,
   setDockIcon,
   restoreMainWindows,
+  watchSystemLook,
 } from "./windows"
 import { createWslServersController } from "./wsl/servers"
 import { registerWslIpcHandlers } from "./wsl/ipc"
@@ -62,12 +63,13 @@ import {
   watchFirstRun,
 } from "./local-mode"
 import type { WaitingAuthority } from "./local-certificates"
-import { readDesktopLocal } from "./local-policy"
+import { readDesktopLocal, readDesktopZdr } from "./local-policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
 import { setActivityTargets } from "./browser-agent"
 import { forgetSignIns, watchOrigins } from "./browser-data"
+import { SPLIT_CACHE } from "./cookie-import/own-pages"
 import { getBrowserWatchers } from "./browser-window"
 import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
 import { setupSecureRuntimeSecrets } from "./secure-runtime"
@@ -93,6 +95,7 @@ import { startVault, stopVault } from "./vault-runtime"
 import { getStore } from "./store"
 import { USAGE_STORE } from "./store-keys"
 import { createUsageCheckin, usageCheckinEndpoint } from "./usage-checkin"
+import { Hands } from "@vectordevai/schema/hands"
 import { UsageReport } from "@vectordevai/schema/usage-report"
 
 const APP_NAMES: Record<string, string> = {
@@ -285,8 +288,8 @@ const main = Effect.gen(function* () {
   if (!app.isPackaged) {
     app.commandLine.appendSwitch("password-store", "basic")
   }
-  const features = app.commandLine.getSwitchValue("enable-features")
-  app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)
+  const features = [jsCallStackFeature, SPLIT_CACHE, app.commandLine.getSwitchValue("enable-features")]
+  app.commandLine.appendSwitch("enable-features", features.filter(Boolean).join(","))
   if (!app.isPackaged) app.commandLine.appendSwitch("remote-debugging-port", "9222")
 
   if (!app.requestSingleInstanceLock()) {
@@ -478,6 +481,7 @@ const main = Effect.gen(function* () {
   app.setAsDefaultProtocolClient("vector")
   registerRendererProtocol()
   setDockIcon()
+  watchSystemLook()
   const updater = setupAutoUpdater({ stop: stopSidecars, relaunch })
   const usageSharing = () => getStore(USAGE_STORE).get("enabled") !== false
   registerIpcHandlers({
@@ -567,7 +571,7 @@ const main = Effect.gen(function* () {
           startComputer(electronComputerDeps({ warn: (message, ...fields) => logger.warn(message, ...fields) })),
         )
         .catch((error: unknown) => {
-          logger.error("Computer use could not start", error instanceof Error ? error.name : "Error")
+          logger.error(`${Hands.NAME} could not start`, error instanceof Error ? error.name : "Error")
           return undefined
         }),
     )
@@ -633,6 +637,7 @@ const main = Effect.gen(function* () {
     const local = connectDesktopLocal({
       engine: { url, password },
       own: () => readDesktopLocal(app.getPath("userData")),
+      zdr: () => readDesktopZdr(app.getPath("userData")),
       changed: () => {
         chromium.apply()
         void wslServers.applyLocalPolicy().catch((error) => logger.error("could not stop WSL for Vector Local", error))

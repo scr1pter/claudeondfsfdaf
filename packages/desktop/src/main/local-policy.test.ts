@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { createHash } from "node:crypto"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -22,6 +23,10 @@ Object.assign(process.env, {
 })
 const policy = resolveDesktopLocal(userData)
 const account = Egress.decide({ source: "vector-account", url: "https://vectordev.ai/api/account/profile" })
+if (process.env.PRINT_ZDR) {
+  console.log(JSON.stringify({ zdr: Egress.zdr(), rule: Egress.events().at(-1)?.zdr?.rule }))
+  process.exit(0)
+}
 console.log(JSON.stringify({ started, pending: policy.pending === true, enabled: policy.enabled, account: account.rule }))
 `
 
@@ -30,11 +35,11 @@ const write = (file: string, value: unknown) => {
   writeFileSync(file, JSON.stringify(value))
 }
 
-const start = async (home: string) => {
+const start = async (home: string, env: Record<string, string> = {}) => {
   const file = path.join(home, "main.ts")
   writeFileSync(file, script)
   const child = Bun.spawn([process.execPath, file], {
-    env: { PATH: process.env.PATH ?? "", HOME: home, USER_DATA: path.join(home, "user-data") },
+    env: { PATH: process.env.PATH ?? "", HOME: home, USER_DATA: path.join(home, "user-data"), ...env },
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -90,6 +95,32 @@ describe("desktop main's Vector Local policy", () => {
         local: { enabled: true },
       })
       expect(await start(home)).toEqual({ started: false, pending: false, enabled: true, account: "vector-service" })
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  test("lists its own requests while the desktop's settings turn zero data retention on, not the CLI's", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "vector-desktop-zdr-"))
+    try {
+      write(path.join(home, ".config", "vector", "vector.json"), { zdr: { enabled: true } })
+      expect(await start(home, { PRINT_ZDR: "1" })).toEqual({ zdr: { enabled: false, web: false } })
+      const file = path.join(home, "user-data", "config", "vector", "vector.json")
+      write(file, { zdr: { enabled: true } })
+      expect(await start(home, { PRINT_ZDR: "1" })).toEqual({
+        zdr: { enabled: true, web: false },
+        rule: "not-a-model-call",
+      })
+      // Turned off by hand, it stays on until the owner confirms, as the engine's confirmed copy says.
+      write(file, { zdr: { enabled: false } })
+      const key = createHash("sha256")
+        .update(JSON.stringify([path.join(home, "user-data", "xdg-config", "vector"), path.dirname(file)]))
+        .digest("hex")
+        .slice(0, 16)
+      write(path.join(home, "user-data", "xdg-state", "vector", `zdr-confirmed-${key}.json`), {
+        zdr: { enabled: true, web: false, attested: [] },
+      })
+      expect(await start(home, { PRINT_ZDR: "1" })).toMatchObject({ zdr: { enabled: true } })
     } finally {
       await rm(home, { recursive: true, force: true })
     }

@@ -3,7 +3,7 @@
 // something is dragged over the box. The state stays in components/prompt-input.tsx; these only draw. Their look is in
 // docks.css.
 
-import { For, Show } from "solid-js"
+import { type ComponentProps, createMemo, For, Show } from "solid-js"
 import { getFilename, getFilenameTruncated } from "@vectordevai/core/util/path"
 import type { Research } from "@vectordevai/schema/research"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -17,7 +17,11 @@ import {
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import type { ContextItem, ImageAttachmentPart } from "@/context/prompt"
 import { useLanguage } from "@/context/language"
+import { PreviewChips } from "@/features/preview-inspect/preview-chips"
+import { isPreviewAttachment } from "@/features/preview-inspect/preview-inspect-model"
 import { DEPTHS, SCOPES, scopeLabel, type Depth } from "@/features/research/research-model"
+import { TerminalFailureChips } from "@/features/terminal-failure/terminal-failure-chips"
+import { isFailureAttachment } from "@/features/terminal-failure/terminal-failure-model"
 import { PlanChip } from "../screens/plan/plan-chip"
 import { ChipMenuRadioItem } from "./chip-menu"
 
@@ -30,8 +34,25 @@ const size = (bytes: number) => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+/**
+ * What is attached to the message: a failed terminal command, a picked element or page errors as the chip that opens
+ * what will be sent (today's own), and every other file as a tile.
+ */
+export function SignatureAttachments(props: ComponentProps<typeof FileTiles>) {
+  const files = createMemo(() =>
+    props.attachments.filter((attachment) => !isFailureAttachment(attachment) && !isPreviewAttachment(attachment)),
+  )
+  return (
+    <>
+      <TerminalFailureChips attachments={props.attachments} onRemove={props.onRemove} />
+      <PreviewChips attachments={props.attachments} onRemove={props.onRemove} />
+      <FileTiles attachments={files()} onOpen={props.onOpen} onRemove={props.onRemove} />
+    </>
+  )
+}
+
 /** The attached files, one 48 px tile each: the picture (or a file mark), its name along the bottom, and Remove. */
-export function SignatureAttachments(props: {
+function FileTiles(props: {
   attachments: ImageAttachmentPart[]
   /** Open a picture at full size. */
   onOpen: (attachment: ImageAttachmentPart) => void

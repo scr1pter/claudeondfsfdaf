@@ -6,6 +6,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   sendPrompt,
   setSwitch,
@@ -56,6 +57,7 @@ test("signed out, Second opinion is not offered and the judge stays on the worke
       bodies.push(request.postDataJSON())
   })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Added the helper.")
   expect(bodies).toHaveLength(1)

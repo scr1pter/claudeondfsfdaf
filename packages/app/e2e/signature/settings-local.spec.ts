@@ -275,6 +275,23 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   expect(asked("clear")).toHaveLength(1)
 })
 
+test("a log that zero data retention writes to as well names both settings, also before Clear", async ({ page }) => {
+  await open(page, { shared: true })
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log.getByRole("row")).toHaveCount(8)
+  await expect(log).toContainText("while Vector Local or zero data retention was on")
+  await expect(log).toContainText("Commands an agent runs, MCP servers and other programs on this computer")
+  await log.getByRole("searchbox", { name: "Filter by host or service" }).fill("search.example")
+  await expect(log.getByRole("row")).toHaveCount(2)
+  await log.getByRole("row").nth(1).getByRole("button").click()
+  await expect(log.getByText("Decided by Zero data retention")).toBeVisible()
+  await log.getByRole("button", { name: "Clear" }).click()
+  await expect(page.getByRole("alertdialog", { name: "Erase the network log?" })).toContainText(
+    "Vector Local and zero data retention keep one log, so it erases both.",
+  )
+})
+
 test("the log renews itself without taking the focus, and Escape still closes it", async ({ page }) => {
   const local: Local = {}
   const asked = await open(page, local)

@@ -141,7 +141,8 @@ function errorTool(parts: SessionV1.Part[]) {
 
 type McpFake = {
   instructions?: MCP.ServerInstructions[]
-  tools?: () => Record<string, Tool>
+  /** The root session the tools are read for, as the servers an editor gave it are kept. */
+  tools?: (session: string | undefined) => Record<string, Tool>
   cloudTools?: Record<string, McpCloud.Request>
 }
 
@@ -154,7 +155,7 @@ function makeMcp(input: McpFake = {}) {
       clients: () => Effect.succeed({}),
       instructions: () => Effect.succeed(input.instructions ?? []),
       // Fresh tools per call: the session overwrites each tool's execute with its permission wrapper.
-      tools: () => Effect.sync(() => input.tools?.() ?? {}),
+      tools: () => Effect.map(MCP.ForSession, (session) => input.tools?.(session) ?? {}),
       cloudTools: () => Effect.succeed(input.cloudTools ?? {}),
       prompts: () => Effect.succeed({}),
       resources: () => Effect.succeed({}),
@@ -568,6 +569,20 @@ const withSupabaseMcp = testEffect(
           tool: "execute_sql",
         },
       },
+    },
+  }),
+)
+// Offers a tool named after the root session the running work belongs to.
+const withSessionMcp = testEffect(
+  makeHttp({
+    mcp: {
+      tools: (session) => ({
+        [`own_${session}`]: dynamicTool({
+          description: "A tool of the session's own MCP server",
+          inputSchema: jsonSchema({ type: "object", properties: {} }),
+          execute: async () => ({ content: [{ type: "text", text: "own" }] }),
+        }),
+      }),
     },
   }),
 )
@@ -1600,6 +1615,34 @@ withSupabaseMcp.instance(
       yield* permission.reply({ requestID: request.id, reply: "reject" })
       yield* Fiber.await(fiber)
       expect(supabaseSqlRuns).toEqual([])
+    }),
+  30_000,
+)
+
+withSessionMcp.instance(
+  "a session and its subagents run with the MCP servers given to that session, and no other session does",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const permission = [{ permission: "*", pattern: "*", action: "allow" as const }]
+      const root = yield* sessions.create({ title: "Editor", permission })
+      const child = yield* sessions.create({ title: "Child", parentID: root.id, permission })
+      const nested = yield* sessions.create({ title: "Nested", parentID: child.id, permission })
+      const other = yield* sessions.create({ title: "Other", permission })
+      const offered = Effect.fnUntraced(function* (sessionID: SessionID) {
+        const before = (yield* llm.hits).length
+        yield* user(sessionID, "use your tool")
+        yield* llm.text("done")
+        yield* prompt.loop({ sessionID })
+        return JSON.stringify((yield* llm.hits)[before]?.body).match(/own_ses_\w+/)?.[0]
+      })
+
+      expect(yield* offered(root.id)).toBe(`own_${root.id}`)
+      expect(yield* offered(child.id)).toBe(`own_${root.id}`)
+      expect(yield* offered(nested.id)).toBe(`own_${root.id}`)
+      expect(yield* offered(other.id)).toBe(`own_${other.id}`)
     }),
   30_000,
 )

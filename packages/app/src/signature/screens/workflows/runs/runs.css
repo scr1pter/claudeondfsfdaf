@@ -354,6 +354,15 @@ html[data-shell="signature"] .vxs-runs [data-part="reason"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+html[data-shell="signature"] .vxs-runs [data-part="outcome"] {
+  margin: 8px 0 0;
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 html[data-shell="signature"] .vxs-runs [data-part="objective"] {
   margin: 10px 0 0;
   max-width: 560px;
@@ -523,6 +532,9 @@ html[data-shell="signature"] .vxs-launcher [data-part="note"] {
   font-size: 12px;
   line-height: 16px;
   color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher [data-slot="host-footnote"] {
+  font-size: 11px;
 }
 html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) :is([data-part="warning"], [data-part="error"]) {
   margin: 10px 0 0;
