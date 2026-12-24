@@ -4,10 +4,14 @@
 import { expect, test } from "bun:test"
 import {
   createComponent,
+  createEffect,
   createMemo,
+  createRenderEffect,
   createResource,
   createRoot,
   createSignal,
+  onCleanup,
+  Show,
   startTransition,
   Suspense,
 } from "solid-js"
@@ -103,5 +107,146 @@ test.each([0, 1, 2, 3, 4, 5, 6, 8, 10])("an answer %d steps behind the end of a 
   expect(app.words()).toBe("Answer 2")
   // A memo that builds on its last value never starts from nothing.
   expect(app.times()).toBeGreaterThan(10)
+  app.dispose()
+})
+
+/** What one page shows of `text`, drawn and as an effect has it, with `extra` made in the same root. */
+function show<T>(extra: (app: { id: () => string; answer: (id: string) => string | undefined }) => T) {
+  const page = Promise.withResolvers<void>()
+  return createRoot((dispose) => {
+    const [id, setID] = createSignal("one")
+    const [answers, setAnswers] = createStore<Record<string, string | undefined>>({})
+    const [beat, setBeat] = createSignal(0)
+    const [resource] = createResource(id, (next) => (next === "one" ? "one" : page.promise.then(() => next)))
+    const stage = document.createElement("div")
+    insert(
+      stage,
+      createComponent(Suspense, {
+        get children() {
+          const text = document.createElement("i")
+          insert(text, () => resource())
+          return text
+        },
+      }),
+    )
+    // Read by both pages, so that the page that is left hears about itself again: a memo has one list of what it reads.
+    const answer = (key: string) => (beat(), answers[key])
+    return { setID, setAnswers, beat: () => setBeat((count) => count + 1), page, dispose, extra: extra({ id, answer }) }
+  })
+}
+
+test("what the page that is left shows during a move is not what the next page shows after it", async () => {
+  const app = show((data) => {
+    const words = createMemo(() => data.answer(data.id()) ?? "No answer yet")
+    const text = document.createElement("p")
+    insert(text, () => words())
+    const seen: string[] = []
+    createEffect(() => seen.push(words()))
+    return { text, seen }
+  })
+  await tick()
+  const moved = startTransition(() => app.setID("two"))
+  await tick()
+  app.beat()
+  await tick()
+  app.setAnswers("one", "Answer 1")
+  await tick()
+  expect(app.extra.text.textContent).toBe("Answer 1")
+  app.page.resolve()
+  await moved
+  await tick()
+  expect(app.extra.text.textContent).toBe("No answer yet")
+  expect(app.extra.seen).toEqual(["No answer yet", "Answer 1", "No answer yet"])
+  app.dispose()
+})
+
+test("a page made during a move shows its own value, also when something changed before it was there", async () => {
+  const app = show((data) => {
+    const words = createMemo(() => `${data.id()}: ${data.answer("both") === undefined ? "none" : data.id()}`)
+    const box = document.createElement("p")
+    insert(
+      box,
+      createComponent(Show, {
+        get when() {
+          return data.id()
+        },
+        keyed: true,
+        children: () => {
+          const text = document.createElement("b")
+          insert(text, () => words())
+          return text
+        },
+      }),
+    )
+    return box
+  })
+  await tick()
+  const moved = startTransition(() => app.setID("two"))
+  await tick()
+  app.setAnswers("both", "yes")
+  await tick()
+  expect(app.extra.textContent).toBe("one: one")
+  app.page.resolve()
+  await moved
+  await tick()
+  expect(app.extra.textContent).toBe("two: two")
+  app.dispose()
+})
+
+test("a memo first made while a move waits has the next page's value after it", async () => {
+  const app = show((data) => {
+    const [open, setOpen] = createSignal(false)
+    const made = { memo: undefined as (() => string) | undefined }
+    createRenderEffect(() => {
+      if (!open()) return
+      made.memo = createMemo(() => `page ${data.id()}`)
+    })
+    return { setOpen, made }
+  })
+  await tick()
+  const moved = startTransition(() => app.setID("two"))
+  await tick()
+  app.extra.setOpen(true)
+  await tick()
+  expect(app.extra.made.memo?.()).toBe("page one")
+  app.page.resolve()
+  await moved
+  await tick()
+  expect(app.extra.made.memo?.()).toBe("page two")
+  app.dispose()
+})
+
+test("what left during a move does not run after it, and what stayed runs once", async () => {
+  const app = show((data) => {
+    const [open, setOpen] = createSignal(true)
+    const runs = { left: [] as string[], stayed: [] as string[], cleaned: 0 }
+    const words = createMemo(() => data.answer(data.id()) ?? "none")
+    createRenderEffect(() => {
+      if (!open()) return
+      createEffect(() => {
+        runs.left.push(words())
+        onCleanup(() => runs.cleaned++)
+      })
+    })
+    createEffect(() => runs.stayed.push(words()))
+    return { setOpen, runs }
+  })
+  await tick()
+  const moved = startTransition(() => app.setID("two"))
+  await tick()
+  app.beat()
+  await tick()
+  app.setAnswers("one", "first")
+  await tick()
+  app.setAnswers("one", "second")
+  await tick()
+  app.extra.setOpen(false)
+  await tick()
+  app.page.resolve()
+  await moved
+  await tick()
+  expect(app.extra.runs.left).toEqual(["none", "first", "second"])
+  expect(app.extra.runs.cleaned).toBe(3)
+  expect(app.extra.runs.stayed).toEqual(["none", "first", "second", "none"])
   app.dispose()
 })
