@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import {
   answerPermission,
+  answers,
   composer,
   expect,
   lastUserText,
@@ -141,7 +142,9 @@ test.describe("Plan mode", () => {
       const ready = page.getByRole("region", { name: "Plan ready", exact: true })
       await expect(ready).toHaveCount(0)
       await sendPrompt(page, `Write the plan down ${plan}`)
-      await waitForReply(page, "Plan saved.")
+      // Not Ready: the plan waits for the person's answer.
+      await expect(answers(page).getByText("Plan saved.").first()).toBeVisible()
+      await expect(page.locator('[data-vxs-part="header-status"]')).toHaveAttribute("data-status", "waiting")
       // A later message in the same planning stretch points back to that reminder.
       const second = (await model.chats()).find((hit) => lastUserText(hit.body).includes(plan))!
       expect(lastUserText(second.body)).toContain("Plan mode is still active")
