@@ -144,7 +144,9 @@ import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
 import { useSignature } from "@/signature/flag"
+import { ESCAPE_FIRST } from "@/signature/frame/covers"
 import { AFTER_CLOSE, handFocus } from "@/signature/frame/hand-focus"
+import { registerEditorFiles } from "@/signature/screens/palette/session-files"
 import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
 import type { CodeEditorView } from "@/signature/screens/session-tools/view"
 import { panels } from "@/signature/registry/load.glob"
@@ -2113,6 +2115,9 @@ export function CodespaceWorkbench(props: {
     void file.load(path)
   }
 
+  // The search palette opens a picked file here instead of closing the editor for a file tab.
+  onCleanup(registerEditorFiles(openFile))
+
   // Live agent edits. The follow store (agent-follow.ts) reads the raw server
   // events: it opens the file an agent's running edit tool names, marks where
   // the change will land, and attributes the changed lines once file.edited
@@ -2143,13 +2148,28 @@ export function CodespaceWorkbench(props: {
     const id = editorSessionID()
     return id !== undefined && sessionLineage(sessionID, (child) => sync().session.get(child)?.parentID).includes(id)
   }
+  /** Where this chat's agents are, when the last edit anywhere was another chat's. */
+  const ownCursor = createMemo(() =>
+    follow
+      .cursors()
+      .filter((cursor) => !cursor.scope && isOwnAgent(cursor.agentId))
+      .toSorted((a, b) => b.token - a.token)
+      .at(0),
+  )
   const agentTarget = createMemo<FollowTarget | undefined>((last) => {
     const target = follow.target()
-    return !target || isOwnAgent(target.sessionID ?? target.agentId) ? target : last
+    if (!target || isOwnAgent(target.sessionID ?? target.agentId)) return target
+    if (last) return last
+    const cursor = ownCursor()
+    return (
+      cursor && { ...cursor, line: cursor.pending?.start ?? cursor.line, endLine: cursor.pending?.end ?? cursor.line }
+    )
   })
-  const followedAgent = createMemo<ReturnType<typeof follow.following>>((last) => {
+  const followedAgent = createMemo<ReturnType<typeof follow.following>>(() => {
     const agent = follow.following()
-    return !agent || isOwnAgent(agent.agentId) ? agent : last
+    if (!agent || isOwnAgent(agent.agentId)) return agent
+    const cursor = ownCursor()
+    return cursor && { ...cursor, name: cursor.agentName }
   })
   const followingAgent = createMemo(() => {
     const last = followedAgent()
@@ -2177,15 +2197,13 @@ export function CodespaceWorkbench(props: {
   // the agent's file.
   const [waitingPath, setWaitingPath] = createSignal<string>()
   let lastTouch = 0
-  let composing = false
-  for (const type of ["keydown", "mousedown", "focusin", "compositionstart", "compositionend"] as const)
+  for (const type of ["keydown", "mousedown", "focusin"] as const)
     makeEventListener(
       document,
       type,
       (event) => {
         if (!(event.target instanceof Element && event.target.closest(".monaco-editor"))) return
         lastTouch = Date.now()
-        if (type.startsWith("composition")) composing = type === "compositionstart"
       },
       { capture: true },
     )
@@ -2201,7 +2219,7 @@ export function CodespaceWorkbench(props: {
     if (!place?.closest(".monaco-editor")) return pause < 500 && (!place || place === document.body)
     const path = selectedPath()
     return (
-      composing ||
+      place.closest(".monaco-editor")?.hasAttribute("data-composing") ||
       pause < WRITING_PAUSE_MS ||
       (path !== undefined && drafts[path] !== undefined && drafts[path] !== draftBases[path])
     )
@@ -2447,7 +2465,9 @@ export function CodespaceWorkbench(props: {
     conflicted: (path, useDisk) =>
       showToast({
         title: "Workspace file changed",
-        actions: [{ label: "Use the version on disk", onClick: useDisk }],
+        // The way back to the other text, also after the next save: long enough to read and decide.
+        duration: 30_000,
+        actions: [{ label: "Use the other version", onClick: useDisk }],
         description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
       }),
     failed: (path, error) =>
@@ -4725,9 +4745,7 @@ export function SessionSidePanel(props: {
 
   const handleKeydown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !open() || event.defaultPrevented) return
-    const layers = document.querySelectorAll(
-      '[data-dialog-layer], [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]',
-    )
+    const layers = document.querySelectorAll(ESCAPE_FIRST)
     // Signature: the code keeps its own Esc (a selection, carets, its lists), and Monaco leaves a hidden list in it.
     const inCode = (node: EventTarget | null) => node instanceof Element && node.closest(".monaco-editor") !== null
     if (signature() && inCode(event.target)) return

@@ -575,7 +575,7 @@ test("the version on disk can be had back, and a file that cannot be saved says 
   await page.keyboard.press("End")
   await page.keyboard.type("!")
   await outside("agent")
-  await page.getByRole("button", { name: "Use the version on disk" }).first().click()
+  await page.getByRole("button", { name: "Use the other version" }).first().click()
   await expect(text).toHaveText("agent")
   await expect(files(page).getByRole("img", { name: "Unsaved changes" })).toHaveCount(0)
 
@@ -598,6 +598,20 @@ test("the version on disk can be had back, and a file that cannot be saved says 
     await page.waitForTimeout(600)
   }
   await expect(failed).toHaveCount(1)
+})
+
+test("a file picked in the search palette opens in the code editor", async ({ page }) => {
+  await openEditor(page, { busy: false })
+  await page.route(/\/find\/file\?/, (route) =>
+    route.fulfill({ json: ["README.md"], headers: { "access-control-allow-origin": "*" } }),
+  )
+  await page.keyboard.press("Meta+p")
+  const palette = page.locator("[data-vxs-palette]")
+  await palette.getByRole("combobox").fill("README")
+  await palette.getByRole("option", { name: /README\.md/ }).click()
+  await expect(palette).toHaveCount(0)
+  await expect(files(page).getByRole("tab", { name: "README.md" })).toHaveAttribute("aria-selected", "true")
+  await expect(editor(page)).toBeVisible()
 })
 
 test("Escape belongs to the code while the caret is in it, and closes the editor from the Explorer", async ({

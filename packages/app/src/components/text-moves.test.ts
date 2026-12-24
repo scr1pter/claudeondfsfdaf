@@ -63,6 +63,19 @@ describe("textMoves", () => {
     expect(textMoves("a\nb\nc", "a\nbb\nc").end({ line: 2, column: 2 })).toEqual({ line: 2, column: 2 })
   })
 
+  test("a selected line that is taken out does not leave the next one selected", () => {
+    const one = textMoves("a\nb\nc\nd", "a\nc\nd")
+    expect([one.place({ line: 2, column: 1 }), one.end({ line: 3, column: 1 })]).toEqual([
+      { line: 2, column: 1 },
+      { line: 2, column: 1 },
+    ])
+    const two = textMoves("a\nb\nc\nd", "a\nb\nd")
+    expect([two.place({ line: 2, column: 1 }), two.end({ line: 4, column: 1 })]).toEqual([
+      { line: 2, column: 1 },
+      { line: 3, column: 1 },
+    ])
+  })
+
   test("a file that is new nearly throughout is still quick, and what is left keeps the caret", () => {
     const old = Array.from({ length: 20_000 }, (_, index) => `row ${index}`)
     const now = old.map((line, index) => (index === 19_000 ? line : `${line} ${index * 7}`))

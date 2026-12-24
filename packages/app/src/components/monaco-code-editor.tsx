@@ -809,6 +809,9 @@ export function MonacoCodeEditor(props: {
       const left = look.memory.files.get(editor.getModel()?.uri.toString() ?? "")
       if (left?.view) editor.restoreViewState(left.view)
     }
+    // Text composed with an input method. The browser tells only the editor of it, not the page.
+    editor.onDidCompositionStart(() => editor?.getDomNode()?.toggleAttribute("data-composing", true))
+    editor.onDidCompositionEnd(() => editor?.getDomNode()?.toggleAttribute("data-composing", false))
     // The user took the editor: land the rest of a replay at once.
     editor.onDidFocusEditorText(() => animation?.finish())
     editor.onDidChangeModelContent(() => {

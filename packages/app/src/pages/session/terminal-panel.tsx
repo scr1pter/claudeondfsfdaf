@@ -49,7 +49,7 @@ export function TerminalPanel() {
   const before = document.getElementById("terminal-panel")
   const focused = document.activeElement
   let resting =
-    before && opened() && focused && focused !== document.body && !before.contains(focused)
+    signature() && before && opened() && focused && focused !== document.body && !before.contains(focused)
       ? terminal.active()
       : undefined
 

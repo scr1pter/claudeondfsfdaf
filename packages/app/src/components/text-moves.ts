@@ -41,6 +41,10 @@ export function textMoves(before: string, after: string) {
     end(at: TextPlace): TextPlace {
       if (at.column > 1 || at.line === 1) return place(at)
       const above = place({ line: at.line - 1, column: 1 })
+      // That line is gone, so this is already the line after it.
+      const index = Math.min(at.line - 1, old.length) - 1
+      if (blocks.some((block) => block.nextCount === 0 && index >= block.from && index < block.from + block.count))
+        return above
       if (above.line < now.length) return { line: above.line + 1, column: 1 }
       return { line: now.length, column: now.at(-1)!.length + 1 }
     },

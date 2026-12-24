@@ -41,8 +41,11 @@ type Entry = {
   typed: boolean
   /** The text found on disk that the draft was not made on. */
   conflict?: string
-  /** After a conflict was decided for the draft: the other text, and the base to come back to until the draft is saved. */
-  rival?: { text: string; base?: string }
+  /**
+   * After a conflict was decided for the draft: the other text, and every text the draft was made on since. Back at one
+   * of them, nothing of the user's is left to stand against the other text, also when the draft was saved over it.
+   */
+  rival?: { text: string; bases: string[] }
   /** The draft that could not be saved. It is not tried again by itself until it changes. */
   refused?: string
   /** The last error the user was told of. */
@@ -154,7 +157,6 @@ async function write(path: string, entry: Entry) {
   entry.base = text
   entry.refused = undefined
   entry.told = undefined
-  if (entry.rival) entry.rival = { text: entry.rival.text }
   report(path, entry)
   // Typed on meanwhile.
   if (dirty(entry) && entry.timer === undefined) void save(path, entry)
@@ -186,6 +188,7 @@ export function createFileSaver(input: Owner) {
     entry.disk = disk
     // Said again: this editor has not told the user yet.
     entry.conflict = undefined
+    entry.told = undefined
     entries.set(path, entry)
     report(path, entry)
     if (dirty(entry)) void save(path, entry)
@@ -232,21 +235,22 @@ export function createFileSaver(input: Owner) {
       const entry = entries.get(path)
       if (!entry) return
       if (entry.conflict !== undefined) {
-        entry.rival = { text: entry.conflict, base: entry.base }
+        entry.rival = { text: entry.conflict, bases: [...(entry.rival?.bases ?? []), entry.base] }
         entry.base = entry.conflict
         entry.conflict = undefined
       }
       entry.draft = text
       entry.typed = true
       report(path, entry)
-      if (entry.rival?.base !== text) return arm(path, entry)
-      // Back at the text the draft was made on: nothing of the user's is left to stand against the disk's. The editor
-      // is told of its own text first, and of the other one once it is done with the key.
+      // What could not be saved is taken back; another text that cannot be saved is news.
+      if (!dirty(entry)) entry.told = undefined
+      if (!entry.rival?.bases.includes(text)) return arm(path, entry)
+      // The editor is told of its own text first, and of the other one once it is done with the key.
       clearTimeout(entry.timer)
       entry.timer = undefined
       void enqueue(path, entry, async () => {
         if (entry.draft !== text) return
-        if (entry.rival?.base === text) return useDisk(path, entry)
+        if (entry.rival?.bases.includes(text)) return useDisk(path, entry)
         arm(path, entry)
       })
     },
@@ -307,6 +311,8 @@ export function createFileSaver(input: Owner) {
       await Promise.all(
         closing.map(([path, entry]) => {
           entry.closed = true
+          // The last chance to say that the text is not saved.
+          entry.told = undefined
           left.set(entry.disk.key, entry)
           return save(path, entry).then(() => forget(entry))
         }),
