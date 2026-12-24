@@ -57,6 +57,9 @@ function standard() {
   return Math.abs(width - 200) < 1
 }
 
+/** How many of the window's pixels one of the page's is, for what a scale does not change (`screenX`). */
+export const pageScale = () => current
+
 export function scalePage(scale: number) {
   if (scale === current) return
   restore.reverse().forEach((put) => put())
@@ -77,7 +80,11 @@ export function scalePage(scale: number) {
     getters(window, ["devicePixelRatio"], multiply)
     if (window.visualViewport)
       getters(VisualViewport.prototype, ["width", "height", "offsetLeft", "offsetTop", "pageLeft", "pageTop"], divide)
-    getters(MouseEvent.prototype, ["clientX", "clientY", "pageX", "pageY", "x", "y", "movementX", "movementY"], divide)
+    getters(
+      MouseEvent.prototype,
+      ["clientX", "clientY", "pageX", "pageY", "x", "y", "offsetX", "offsetY", "movementX", "movementY"],
+      divide,
+    )
     if ("Touch" in window) getters(Touch.prototype, ["clientX", "clientY", "pageX", "pageY"], divide)
     rects(Element.prototype, scale)
     rects(Range.prototype, scale)

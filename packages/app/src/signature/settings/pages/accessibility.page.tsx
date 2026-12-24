@@ -32,7 +32,8 @@ function AccessibilityPage() {
   const ctx = useFrameContext()
   const settings = useSettings()
   const platform = usePlatform()
-  const scale = () => settings.accessibility.uiScale()
+  // The desktop's windows share one zoom, which another window may have changed: the slider shows what is on the screen.
+  const scale = () => Math.round((platform.webviewZoom?.() ?? settings.accessibility.uiScale()) * 100) / 100
   // While the thumb is dragged only the slider follows: the page would grow away from under the pointer.
   const [dragged, setDragged] = createSignal<number>()
   const shown = () => dragged() ?? scale()
@@ -63,7 +64,9 @@ function AccessibilityPage() {
                   aria-valuetext={percent()}
                   onInput={(event) => setDragged(Number(event.currentTarget.value))}
                   onChange={(event) => {
-                    settings.accessibility.setUIScale(Number(event.currentTarget.value))
+                    const value = Number(event.currentTarget.value)
+                    settings.accessibility.setUIScale(value)
+                    platform.setWebviewZoom?.(value)
                     setDragged(undefined)
                   }}
                 />

@@ -6,7 +6,7 @@ beforeEach(() => jest.useFakeTimers())
 afterEach(() => jest.useRealTimers())
 
 /** The desktop's own zoom, which answers a moment later. */
-function open(start: { on: boolean; scale: number }) {
+function open(start: { on: boolean; scale: number; saves?: boolean }) {
   const [on, setOn] = createSignal(start.on)
   const [scale, setScale] = createSignal(start.scale)
   const [zoom, setZoom] = createSignal(1)
@@ -17,6 +17,7 @@ function open(start: { on: boolean; scale: number }) {
       scale,
       setScale,
       zoom,
+      saves: () => start.saves ?? true,
       setZoom(value) {
         asked.push(value)
         setTimeout(() => setZoom(value ?? 1), 5)
@@ -70,5 +71,15 @@ test("today's design keeps no zoom, and gets its own back when the new design is
   jest.advanceTimersByTime(1000)
   expect(app.asked).toEqual([1.25, undefined])
   expect([app.zoom(), app.scale()]).toEqual([1, 1.25])
+  app.dispose()
+})
+
+test("a window that only follows another one's zoom saves nothing and sends nothing back", () => {
+  const app = open({ on: true, scale: 1, saves: false })
+  jest.advanceTimersByTime(1000)
+  app.pinch(1.25)
+  jest.advanceTimersByTime(1000)
+  expect([app.zoom(), app.scale()]).toEqual([1.25, 1])
+  expect(app.asked).toEqual([1])
   app.dispose()
 })

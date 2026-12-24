@@ -109,3 +109,26 @@ for (const scale of [0.85, 1, 1.25]) {
     near((await box(panel)).right, WINDOW.width, 12 * scale)
   })
 }
+
+for (const scale of [1, 1.35])
+  test(`at ${scale * 100} % a script reads the pointer inside a control in the control's own pixels`, async ({
+    page,
+  }) => {
+    await open(page, scale)
+    // The terminal turns `offsetX` into a letter, the editor `clientX` against its rectangle.
+    const target = await box(editor(page))
+    await page.evaluate(() => {
+      const node = [...document.querySelectorAll<HTMLElement>('[data-vxs-composer="box"]')].find(
+        (item) => item.offsetWidth > 0,
+      )!
+      const cover = node.appendChild(document.createElement("i"))
+      cover.style.cssText = "position:absolute;inset:0;z-index:99"
+      cover.addEventListener("mousedown", (event) => {
+        cover.dataset.read = JSON.stringify([event.offsetX, event.clientX - cover.getBoundingClientRect().x])
+      })
+    })
+    await page.mouse.click(target.x + 100 * scale, target.y + 10 * scale)
+    const [inside, against] = JSON.parse((await page.locator("i[data-read]").getAttribute("data-read")) ?? "[]")
+    near(inside, 100)
+    near(against, 100)
+  })

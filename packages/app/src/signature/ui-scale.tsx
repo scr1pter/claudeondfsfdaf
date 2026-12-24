@@ -30,6 +30,9 @@ export function SignatureScale() {
     setScale: settings.accessibility.setUIScale,
     zoom,
     setZoom: platform.setWebviewZoom,
+    // All of Vector's windows have one zoom, and each has its own copy of the settings: only the window the person is in
+    // saves, or another would write its older copy over what was just changed here.
+    saves: () => document.hasFocus(),
   })
   // The Mac's window buttons do not grow with the zoom: what keeps clear of them (frame.css) must know it.
   createEffect(() => {
@@ -47,6 +50,7 @@ export function keepWindowScale(input: {
   setScale(value: number): void
   zoom: Accessor<number>
   setZoom(value: number | undefined): void
+  saves(): boolean
 }) {
   // The value that came from the window itself: sending it back would undo a pinch that has moved on.
   let own: number | undefined
@@ -70,7 +74,7 @@ export function keepWindowScale(input: {
       input.zoom,
       (value) => {
         clearTimeout(resting)
-        if (!input.on()) return
+        if (!input.on() || !input.saves()) return
         resting = setTimeout(() => {
           const next = Math.round(value * 100) / 100
           if (next === input.scale()) return

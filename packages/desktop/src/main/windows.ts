@@ -640,9 +640,11 @@ let uiScale: number | undefined
 
 /** The page asked for this zoom. `scale`: it is the person's UI scaling, not a zoom for now. */
 export function setPageZoom(win: BrowserWindow | null, contents: WebContents, factor: number, scale: boolean) {
-  const zoom = clampZoom(Number.isFinite(factor) ? factor : 1)
+  const zoom = clampZoom(Number.isFinite(factor) ? factor : 1, scale)
+  const shared = scale || uiScale !== undefined
   uiScale = scale ? zoom : undefined
   contents.setZoomFactor(zoom)
+  if (shared) return BrowserWindow.getAllWindows().forEach(updateTitlebar)
   if (win) updateTitlebar(win)
 }
 
@@ -652,7 +654,10 @@ function wireZoom(win: BrowserWindow) {
   win.webContents.on("zoom-changed", (event, zoomDirection) => {
     event.preventDefault()
     if (pinchZoomEnabled.get(win)) {
-      const zoom = clampZoom(win.webContents.getZoomFactor() + (zoomDirection === "in" ? 0.2 : -0.2))
+      const zoom = clampZoom(
+        win.webContents.getZoomFactor() + (zoomDirection === "in" ? 0.2 : -0.2),
+        uiScale !== undefined,
+      )
       if (uiScale !== undefined) uiScale = zoom
       win.webContents.setZoomFactor(zoom)
       updateZoom(win)
@@ -663,7 +668,9 @@ function wireZoom(win: BrowserWindow) {
   })
 }
 
-function clampZoom(value: number) {
+function clampZoom(value: number, scale: boolean) {
+  // As the page's own limits (renderer/webview-zoom.ts).
+  if (scale) return Math.min(Math.max(value, 0.5), 2)
   return Math.min(Math.max(value, minZoomLevel), maxZoomLevel)
 }
 
