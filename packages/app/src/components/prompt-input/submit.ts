@@ -858,8 +858,8 @@ type Sending = {
   prepared: boolean
   /** Its place among the messages of its session, once it has one. */
   slot: { key: string | undefined }
-  /** Puts what was taken from its draft back, as its words stay in their box. */
-  back: () => void
+  /** Puts what was taken from its draft back, as its words stay in their box. False: only the history has them. */
+  back: () => boolean
   /** Aborted once its session is stopped. */
   stop?: AbortSignal
 }
@@ -1108,7 +1108,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const notSent = (why: string | undefined) => {
     showToast({ title: language.t("prompt.zdr.unknown.title"), description: why, variant: "error" })
   }
-  const dropped = (own: Sending) => notSent(own.prepared ? undefined : language.t("prompt.zdr.dropped.description"))
+  const dropped = (own: Sending, boxed = true) =>
+    notSent(own.prepared ? undefined : language.t(boxed ? "prompt.zdr.dropped.description" : "vxs.unsent.history"))
   /** A message no longer waits to hear what zero data retention allows: it goes on, or it was given up. */
   const heard = (own: Sending) => {
     own.waiting = false
@@ -1134,8 +1135,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     heard(own)
     releaseSlot(own.slot)
     endModelWait(own.lane)
-    own.back()
-    dropped(own)
+    dropped(own, own.back())
   }
 
   // This composer can stay while the page goes from one box to another.
@@ -1536,7 +1536,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       waiting: false,
       prepared: !!options?.prepared,
       slot: { key: undefined },
-      back: () => undefined,
+      back: () => true,
     }
     const stop = () => giveUp(own)
     const watch = (sessionID: string) => {
@@ -2167,6 +2167,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     own.back = () => {
       restorePastes(target, "", marks)
       follow(mode === "shell")
+      return !first || mode !== "shell"
     }
     // Queued or sent, now or later: from here on the engine asks as the mode on the box says. A plan's button and a typed
     // message can both be here: the engine is told for one after the other, and they go out in that order.
@@ -2312,10 +2313,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
     const messageID = Identifier.ascending("message")
 
-    /** The words are back in the box, with their comments: nothing went out. */
+    /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
     const restoreMessage = () => {
-      restoreInput()
+      const boxed = restoreInput()
       restoreCommentItems(submission.target(), commentItems)
+      return boxed
     }
 
     for (const item of commentItems) submission.target().context.remove(item.key)
@@ -2367,8 +2369,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       stop,
     }).then(
       (sent) => {
-        if (!sent) restoreMessage()
-        if (!sent && stop.aborted) dropped(own)
+        const boxed = sent || restoreMessage()
+        if (!sent && stop.aborted) dropped(own, boxed)
         // A steer joins the run at its next step boundary, which a foreground subagent holds until it finishes its own
         // step (5.I.1).
         if (!sent || !hold) return sent

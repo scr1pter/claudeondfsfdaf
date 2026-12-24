@@ -3677,6 +3677,53 @@ describe("the first send of a draft", () => {
       expect(JSON.stringify(sentPrompts[0]?.input.parts?.[0])).toContain("vector.pasted")
     })
 
+    test("a message whose box holds a command by now is in the history, and the notice says so", async () => {
+      const map = Promise.withResolvers<undefined>()
+      window.api = { prepareAgentTask: () => map.promise } as never
+      try {
+        const box = written("rewrite the parser so that it keeps the comments")
+        const history: string[] = []
+        const submit = composer({
+          ...here,
+          prompt: box,
+          addToHistory: (words) => history.push(words.map((part) => ("content" in part ? part.content : "")).join("")),
+        })
+        await submit.handleSubmit(enter)
+        await until(() => optimistic.length === 1)
+        box.set(typed("/review"))
+        await submit.abort()
+        await until(() => toasts.length === 1)
+        expect(box.text()).toBe("/review")
+        expect(history).toEqual(["rewrite the parser so that it keeps the comments"])
+        expect(toasts).toEqual([{ ...kept, description: "vxs.unsent.history" }])
+      } finally {
+        delete window.api
+      }
+    })
+
+    test("a first command, which its new session's box would send as a message, is in the history too", async () => {
+      const { stopWaits } = await import("@/utils/stop-signal")
+      const gate = Promise.withResolvers<boolean>()
+      modeTaken = gate.promise
+      params = {}
+      const box = written("npm test")
+      const history: string[] = []
+      const submit = composer({
+        prompt: box,
+        mode: () => "shell",
+        addToHistory: (words, mode) => history.push(mode),
+      })
+      const sending = submit.handleSubmit(enter)
+      await until(() => settled.length === 1)
+      stopWaits(settled[0]!.sessionID)
+      gate.resolve(true)
+      await sending
+      expect(gone()).toBe(0)
+      expect(box.text()).toBe("")
+      expect(new Set(history)).toEqual(new Set(["shell"]))
+      expect(toasts).toEqual([{ ...kept, description: "vxs.unsent.history" }])
+    })
+
     test("a message whose words left the box already comes back into it at once, so an undo has nothing to do", async () => {
       const { stillWaits } = await import("./submit")
       const map = Promise.withResolvers<undefined>()
