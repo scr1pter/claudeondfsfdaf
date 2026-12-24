@@ -40,6 +40,11 @@ export function useAgentWords() {
       return `${action}\n${details.join(" · ")}`
     },
     /** What a search also finds an agent by. */
-    search: (agent: DashboardAgent) => [place(whereOf(agent)), kind(agent), runtime(agent)],
+    search: (agent: DashboardAgent, group: string | undefined) => [
+      place(whereOf(agent)),
+      kind(agent),
+      runtime(agent),
+      group && t("vxs.agents.group", { name: group }),
+    ],
   }
 }
