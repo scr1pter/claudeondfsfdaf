@@ -12,12 +12,12 @@ import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
-async function open(page: Page, setup: Scenario = header()) {
+async function open(page: Page, setup: Scenario = header(), route: "session" | "new-session" = "session") {
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, { storage: setup.storage })
-  await page.goto(setup.paths.session)
+  await page.goto(setup.paths[route])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
@@ -230,12 +230,15 @@ test("the plans that a notice's Change plan opened give the keyboard to the mess
       payload: { type: "session.error", properties: { sessionID: "ses_warn", error: refused } },
     },
   ]
-  await open(page, { ...inner, mock: { ...inner.mock, events: () => events.splice(0), eventRetry: 200 } })
+  const said = { now: false }
+  const news = () => (said.now ? events.splice(0) : [])
+  await open(page, { ...inner, mock: { ...inner.mock, events: news, eventRetry: 200 } })
   await page.evaluate(() => {
     // A desktop build bills in Vector; without it the button opens the website.
     const fake = window as unknown as { __hostedPlatform: { vectorAccount: Record<string, unknown> } }
     fake.__hostedPlatform.vectorAccount.billing = async () => ({ status: "closed" })
   })
+  said.now = true
   const change = page.locator('[data-vxs="toast"]').getByRole("button", { name: "Change plan" })
   await change.focus()
   await page.keyboard.press("Enter")
@@ -248,7 +251,7 @@ test("the plans that a notice's Change plan opened give the keyboard to the mess
 
 for (const name of ["Trust this repository", "Not now"])
   test(`${name}, answered by keyboard, gives the keyboard to the message box`, async ({ page }) => {
-    await open(page, onboarding({ codium: true, repository: "ask" }))
+    await open(page, onboarding({ codium: true, repository: "ask" }), "new-session")
     const question = page.getByRole("dialog", { name: "Trust this repository?" }).or(page.getByRole("alertdialog"))
     await question.getByRole("button", { name }).focus()
     await page.keyboard.press("Enter")
