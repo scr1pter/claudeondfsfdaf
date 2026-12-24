@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { checkCommitMessage, commitWarning, type PostingCheck } from "./commit-check"
+import { checkCommitMessage, commitWarning, leftOutText, SHOWN, type PostingCheck } from "./commit-check"
 
 // "Commit to main" checks the message the owner typed against what Vector knows about them (section 6.4a), as the
 // engine's posting check answers it: never changed, only asked about.
@@ -33,4 +33,10 @@ describe("checkCommitMessage", () => {
     expect([failed, refused]).toEqual([{ status: "unchecked" }, { status: "unchecked" }])
     expect(commitWarning({ status: "unchecked" })).toMatchObject({ button: "Commit anyway", sentences: [] })
   })
+})
+
+test("names what Git left out of a commit, and counts the rest", () => {
+  expect(leftOutText(["d/x", "d"])).toContain("Git left out d/x, d. ")
+  const many = Array.from({ length: SHOWN + 2 }, (_, index) => `f${index}`)
+  expect(leftOutText(many)).toContain(`f${SHOWN - 1} and 2 more. `)
 })

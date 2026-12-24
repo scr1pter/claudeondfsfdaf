@@ -519,6 +519,38 @@ describe("Vcs commit", () => {
 
   for (const local of [false, true])
     it.instance(
+      `commit() with Vector Local ${local ? "on" : "off"} names what Git left out of it`,
+      () =>
+        Effect.gen(function* () {
+          if (process.platform === "win32") return
+          const test = yield* TestInstance
+          const outside = yield* tmpdirScoped()
+          yield* write(path.join(test.directory, "d", "x"), "x\n")
+          yield* write(path.join(test.directory, "a"), "before\n")
+          yield* git(test.directory, ["add", "-A"])
+          yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "all"])
+          yield* Effect.promise(() => fs.rename(path.join(test.directory, "d"), path.join(outside, "d")))
+          yield* symlink(path.join(outside, "d"), path.join(test.directory, "d"))
+          yield* write(path.join(test.directory, "a"), "after\n")
+          // Changes the file again once it is committed, which leaves nothing out.
+          const hook = path.join(test.directory, ".git", "hooks", "post-commit")
+          yield* write(hook, "#!/bin/sh\necho again >> a\n")
+          yield* Effect.promise(() => fs.chmod(hook, 0o755))
+          Egress.configure(local ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
+          const vcs = yield* init()
+          const result = yield* vcs.commit({ message: "some" })
+          expect(yield* output(test.directory, ["show", "--format=%s", "--name-only", "HEAD"])).toBe("some\n\na")
+          expect(result.committed).toBe(true)
+          expect(result.leftOut?.toSorted()).toEqual(["d", "d/x"])
+          yield* Effect.promise(() => fs.rm(path.join(test.directory, "d")))
+          yield* Effect.promise(() => fs.rename(path.join(outside, "d"), path.join(test.directory, "d")))
+          expect(yield* vcs.commit({ message: "rest" })).toEqual({ committed: true, sha: expect.any(String) })
+        }),
+      { git: true },
+    )
+
+  for (const local of [false, true])
+    it.instance(
       `commit() with Vector Local ${local ? "on" : "off"} stops at a file Git does not store`,
       () =>
         Effect.gen(function* () {

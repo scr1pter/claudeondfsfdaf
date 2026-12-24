@@ -3,6 +3,7 @@ import { Effect, Layer, Context, Schema } from "effect"
 import { formatPatch, structuredPatch } from "diff"
 import { InstanceState } from "@/effect/instance-state"
 import { Watcher } from "@vectordevai/core/filesystem/watcher"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { GitStage } from "@vectordevai/core/git-stage"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Git } from "@/git"
@@ -288,6 +289,15 @@ const validBranchName = Effect.fnUntraced(function* (git: Git.Interface, cwd: st
   return result.exitCode === 0 && result.text().trim() === name
 })
 
+// Why no git starts in the folder with Vector Local on. Asked first, as each read answers it like no changes.
+const refusal = (cwd: string) =>
+  Egress.policy().enabled ? GitGuard.start(["status"], cwd, process.env).refused : undefined
+
+const readable = Effect.fnUntraced(function* (cwd: string) {
+  const refused = refusal(cwd)
+  if (refused !== undefined) return yield* new ReadError({ message: refused })
+})
+
 export const Mode = Schema.Literals(["git", "branch"])
 export type Mode = Schema.Schema.Type<typeof Mode>
 
@@ -337,6 +347,8 @@ export type CommitInput = Schema.Schema.Type<typeof CommitInput>
 export const CommitResult = Schema.Struct({
   committed: Schema.Boolean,
   sha: Schema.optional(Schema.String),
+  // The changed files Git left out of the commit, which still show as changes.
+  leftOut: Schema.optional(Schema.Array(Schema.String)),
 }).annotate({ identifier: "VcsCommitResult" })
 export type CommitResult = Schema.Schema.Type<typeof CommitResult>
 
@@ -378,9 +390,14 @@ export class SwitchError extends Schema.TaggedErrorClass<SwitchError>()("VcsSwit
   reason: SwitchReason,
 }) {}
 
+/** Why Vector's git may not read the folder, which would otherwise look like one without changes (core git-guard.ts). */
+export class ReadError extends Schema.TaggedErrorClass<ReadError>()("VcsReadError", {
+  message: Schema.String,
+}) {}
+
 export class PatchApplyError extends Schema.TaggedErrorClass<PatchApplyError>()("VcsPatchApplyError", {
   message: Schema.String,
-  reason: Schema.Literals(["non-git", "not-clean"]),
+  reason: Schema.Literals(["non-git", "not-clean", "refused"]),
 }) {}
 
 export class CommitError extends Schema.TaggedErrorClass<CommitError>()("VcsCommitError", {
@@ -392,9 +409,9 @@ export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly branch: () => Effect.Effect<string | undefined>
   readonly defaultBranch: () => Effect.Effect<string | undefined>
-  readonly status: () => Effect.Effect<FileStatus[]>
-  readonly diff: (mode: Mode, options?: DiffOptions) => Effect.Effect<FileDiff[]>
-  readonly diffRaw: () => Effect.Effect<string>
+  readonly status: () => Effect.Effect<FileStatus[], ReadError>
+  readonly diff: (mode: Mode, options?: DiffOptions) => Effect.Effect<FileDiff[], ReadError>
+  readonly diffRaw: () => Effect.Effect<string, ReadError>
   readonly apply: (input: ApplyInput) => Effect.Effect<ApplyResult, PatchApplyError>
   readonly commit: (input: CommitInput) => Effect.Effect<CommitResult, CommitError>
   readonly branches: () => Effect.Effect<BranchList>
@@ -460,6 +477,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
       status: Effect.fn("Vcs.status")(function* () {
         const ctx = yield* InstanceState.context
         if (ctx.project.vcs !== "git") return []
+        yield* readable(ctx.directory)
         const ref = (yield* git.hasHead(ctx.directory)) ? "HEAD" : undefined
         const [list, stats] = yield* Effect.all(
           [git.status(ctx.directory), ref ? git.stats(ctx.directory, ref) : Effect.succeed([])],
@@ -486,6 +504,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
         const value = yield* InstanceState.get(state)
         const ctx = yield* InstanceState.context
         if (ctx.project.vcs !== "git") return []
+        yield* readable(ctx.directory)
         if (mode === "git") {
           return yield* track(git, ctx.directory, (yield* git.hasHead(ctx.directory)) ? "HEAD" : undefined, options)
         }
@@ -499,6 +518,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
       diffRaw: Effect.fn("Vcs.diffRaw")(function* () {
         const ctx = yield* InstanceState.context
         if (ctx.project.vcs !== "git") return ""
+        yield* readable(ctx.directory)
         const [hasHead, status] = yield* Effect.all([git.hasHead(ctx.directory), git.status(ctx.directory)], {
           concurrency: 2,
         })
@@ -519,6 +539,8 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
             reason: "non-git",
           })
         }
+        const refused = refusal(ctx.directory)
+        if (refused !== undefined) return yield* new PatchApplyError({ message: refused, reason: "refused" })
         const applied = yield* git.applyPatch(ctx.directory, input.patch)
         if (applied.exitCode !== 0) {
           return yield* new PatchApplyError({
@@ -612,7 +634,17 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
 
         const head = yield* git.run(["rev-parse", "HEAD"], { cwd })
         const sha = head.exitCode === 0 ? head.text().trim() || undefined : undefined
-        return { committed: true, sha }
+        // Where something else changed too, git leaves such a folder out all the same and says that it committed.
+        const names = new Set(changed.map((item) => item.file))
+        const left = (yield* git.status(cwd)).filter((item) => names.has(item.file))
+        if (left.length === 0) return { committed: true, sha }
+        // A hook may have changed a file again after it was committed. That one was not left out.
+        const held = yield* git.run(["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "HEAD"], {
+          cwd,
+        })
+        const inside = new Set(held.text().split("\0"))
+        const leftOut = left.map((item) => item.file).filter((file) => !inside.has(file))
+        return { committed: true, sha, ...(leftOut.length > 0 ? { leftOut } : {}) }
       }),
       branches: Effect.fn("Vcs.branches")(function* () {
         const ctx = yield* InstanceState.context
@@ -649,6 +681,8 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           })
         }
         const cwd = ctx.directory
+        const refused = refusal(cwd)
+        if (refused !== undefined) return yield* new SwitchError({ message: refused, reason: "switch-failed" })
         const name = input.branch.trim()
         if (!(yield* validBranchName(git, cwd, name))) {
           return yield* new SwitchError({ message: `"${name}" is not a valid branch name`, reason: "invalid-name" })
