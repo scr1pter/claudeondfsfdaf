@@ -1539,6 +1539,7 @@ export const dict = {
     "Read, wait on, resize, rename or close a terminal the agent did not open, yours or another session's, or stop the program in it. Allow always covers all of these for that terminal",
   "settings.permissions.tool.terminal_input.description":
     "Type text or press keys in a terminal. A line this submits is also checked as the shell command it is",
+  "session.permission.answered": "That was already answered",
   "session.permission.terminal.name": "Terminal",
   "session.permission.terminal.action.read": "Read its output",
   "session.permission.terminal.action.wait": "Wait for its output",

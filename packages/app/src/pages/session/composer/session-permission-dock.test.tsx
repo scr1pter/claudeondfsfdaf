@@ -33,6 +33,7 @@ let Dock: typeof SessionPermissionDock
 let createController: typeof createSessionComposerController
 let contexts: ReturnType<typeof controllerContexts>
 const cleanups: (() => void)[] = []
+const toasts: { title?: string; description?: string }[] = []
 
 beforeAll(async () => {
   Bun.plugin({
@@ -60,7 +61,7 @@ beforeAll(async () => {
   mock.module("@/context/sync", () => ({ useSync: () => () => contexts.sync }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => contexts.server }))
   mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
-  mock.module("@/utils/toast", () => ({ showToast: () => undefined }))
+  mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => toasts.push(toast) }))
   // The dock takes a workflow's plan from today's dialog file, which also opens the new design's dialog.
   mock.module("@/signature/screens/workflows/dialogs/workflow", () => ({ WorkflowDialog: () => null }))
   Dock = (await import("./session-permission-dock")).SessionPermissionDock
@@ -587,6 +588,22 @@ describe("Hands permission controller", () => {
       permissionID: "second",
       response: "reject",
     })
+  })
+
+  test("a question someone answered elsewhere says so, without the engine's own words", async () => {
+    toasts.length = 0
+    const view = controller({ ...app("late"), permission: "bash" })
+    const failure = (status: number, message: string) => new Error(message, { cause: { status } })
+    view.legacy.mockImplementationOnce(() => Promise.reject(failure(404, "Permission request not found: per_late")))
+    view.state.decide("once", "late")
+    await settled()
+    view.legacy.mockImplementationOnce(() => Promise.reject(failure(500, "The engine is busy")))
+    view.state.decide("once", "late")
+    await settled()
+    expect(toasts).toEqual([
+      { title: "That was already answered" },
+      { title: "Request failed", description: "The engine is busy" },
+    ])
   })
 
   test("another tool's computer_ permission blocks the composer and answers like any ordinary ask", async () => {
