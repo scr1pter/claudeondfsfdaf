@@ -3,6 +3,8 @@ export const DEFAULT_SERVER_URL_KEY = "defaultServerUrl"
 export const WSL_SERVERS_KEY = "wslServers"
 export const PINCH_ZOOM_ENABLED_KEY = "pinchZoomEnabled"
 export const WINDOW_IDS_KEY = "windowIds"
+/** What a main window's page last said of its design (window-material.ts), so the next window opens with it. */
+export const WINDOW_DESIGN_KEY = "windowDesign"
 export const ALONGSIDE_KEY = "computerAlongside"
 export const GITHUB_CLONE_PARENT_KEY = "githubCloneParent"
 // The sites whose sign-ins were imported from Chrome: names only.

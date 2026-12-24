@@ -78,6 +78,7 @@ import {
   getWindowID,
   setPinchZoomEnabled,
   setTitlebar,
+  setWindowDesign,
   updateTitlebar,
 } from "./windows"
 import { assertTrustedRenderer } from "./ipc-security"
@@ -1251,6 +1252,7 @@ export function registerIpcHandlers(deps: Deps) {
     if (!win) return
     setTitlebar(win, theme)
   })
+  handle("set-window-design", (event: IpcMainInvokeEvent, design: unknown) => setWindowDesign(event.sender, design))
   handle("run-desktop-menu-action", (event: IpcMainInvokeEvent, action: DesktopMenuAction) => {
     runDesktopMenuAction(BrowserWindow.fromWebContents(event.sender), action, {
       checkForUpdates: () => void deps.showUpdater(),

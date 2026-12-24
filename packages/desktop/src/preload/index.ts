@@ -314,6 +314,14 @@ const api: ElectronAPI = {
     return () => ipcRenderer.removeListener("zoom-factor-changed", handler)
   },
   setTitlebar: (theme) => ipcRenderer.invoke("set-titlebar", theme),
+  windowMaterial: {
+    set: (design) => ipcRenderer.invoke("set-window-design", design),
+    onChange: (cb) => {
+      const handler = (_: unknown, material: Parameters<typeof cb>[0]) => cb(material)
+      ipcRenderer.on("window-material", handler)
+      return () => ipcRenderer.removeListener("window-material", handler)
+    },
+  },
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
   runBrowserAgent: (input) => ipcRenderer.invoke("browser-agent-command", input),

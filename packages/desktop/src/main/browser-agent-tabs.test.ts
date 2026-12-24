@@ -1,6 +1,7 @@
 import { describe, expect, jest, mock, spyOn, test } from "bun:test"
 import type { BrowserAgentInput } from "../preload/types"
 import { parseBrowserAgentInput } from "./browser-bridge-input"
+import { hasNativeView } from "./native-views"
 
 // The agent browser's hosting, tabs, request log, settling and navigation rules, against a stand-in for Electron's
 // windows, views, pages and sessions. What only a real Electron run shows (a page painting and being captured in the
@@ -372,6 +373,53 @@ describe("hosting the agent browser", () => {
     expect(window.children.has(latest())).toBe(true)
     expect(latest().visible).toBe(false)
     await run({ contextId: "ses_closed", command: "closeBrowser" })
+  })
+})
+
+// A window with vibrancy must have given it up before a page shows in it (window-material.ts).
+describe("the window is told that a page shows in it", () => {
+  const told = (window: FakeWindow) => hasNativeView(window as unknown as Parameters<typeof hasNativeView>[0])
+
+  test("from before the page is there until after it has left, and not while the panel hides it", async () => {
+    const { event, window } = panel()
+    const id = { contextId: "ses_told" }
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest()
+    expect(told(window)).toBe(false)
+    const seen: boolean[] = []
+    const { addChildView, removeChildView } = window.contentView
+    Object.assign(window.contentView, {
+      addChildView: (view: FakeView) => (seen.push(told(window)), addChildView(view)),
+      removeChildView: (view: FakeView) => (seen.push(told(window)), removeChildView(view)),
+    })
+    await run({ ...id, command: "attach", bounds: BOUNDS }, event)
+    expect(seen).toEqual([true])
+    expect(told(window)).toBe(true)
+    await run({ ...id, command: "setVisible", visible: false })
+    expect([page.visible, told(window)]).toEqual([false, false])
+    await run({ ...id, command: "setVisible", visible: true })
+    expect([page.visible, told(window)]).toEqual([true, true])
+    // A dialog or a menu hides the page for a moment. The sidebar does not change with it.
+    agent.setWindowVisible(window as unknown as Parameters<typeof agent.setWindowVisible>[0], false)
+    expect([page.visible, told(window)]).toEqual([false, true])
+    agent.setWindowVisible(window as unknown as Parameters<typeof agent.setWindowVisible>[0], true)
+    await run({ ...id, command: "detach" }, event)
+    expect(seen).toEqual([true, true])
+    expect(told(window)).toBe(false)
+    await run({ ...id, command: "closeBrowser" })
+  })
+
+  test("a page that closes, or a browser that stops, leaves nothing behind", async () => {
+    const { event, window } = panel()
+    const id = { contextId: "ses_told_closed" }
+    await run({ ...id, command: "attach", bounds: BOUNDS }, event)
+    expect(told(window)).toBe(true)
+    latest().webContents.close()
+    expect(told(window)).toBe(false)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/" })
+    expect(told(window)).toBe(true)
+    await run({ ...id, command: "closeBrowser" })
+    expect(told(window)).toBe(false)
   })
 })
 

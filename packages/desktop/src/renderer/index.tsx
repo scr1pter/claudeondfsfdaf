@@ -346,6 +346,8 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     parseMarkdown: (markdown: string) => window.api.parseMarkdownCommand(markdown),
 
     webviewZoom,
+    // A second copy of the app is no main window and never sees through. Older preloads do not expose this API.
+    windowMaterial: surface ? undefined : window.api.windowMaterial,
 
     getPinchZoomEnabled: () => window.api.getPinchZoomEnabled(),
 
