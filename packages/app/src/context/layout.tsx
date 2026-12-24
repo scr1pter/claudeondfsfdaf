@@ -155,6 +155,14 @@ const currentRoute = (pathname: string, search: string): LayoutRoute => {
   return { type: "dir-new-sesssion", dir, dirBase64 }
 }
 
+/**
+ * Both designs draw their own sidebar, so the old one stays closed. Only once the saved layout is read: on the desktop
+ * that takes a moment, and a write before it puts the defaults over every open panel and tab.
+ */
+export function closeOldSidebar(layout: { ready: () => boolean; sidebar: { close: () => void } }) {
+  if (layout.ready()) layout.sidebar.close()
+}
+
 export const { use: useLayout, provider: LayoutProvider } = createSimpleContext({
   name: "Layout",
   gate: false,

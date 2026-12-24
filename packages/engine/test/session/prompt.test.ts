@@ -3358,7 +3358,19 @@ unixNoLLMServer(
       expect(tool.state.output).toContain("err")
       expect(tool.state.metadata.output).toContain("out")
       expect(tool.state.metadata.output).toContain("err")
+      expect(tool.state.metadata.exit).toBe(0)
       yield* run.assertNotBusy(chat.id)
+    }),
+  { trusted: true, config: cfg },
+)
+
+unixNoLLMServer(
+  "shell keeps the exit code of a command that failed",
+  () =>
+    Effect.gen(function* () {
+      const { prompt, chat } = yield* boot()
+      const result = yield* prompt.shell({ sessionID: chat.id, agent: "build", command: "echo no; exit 3" })
+      expect(completedTool(result.parts)?.state.metadata.exit).toBe(3)
     }),
   { trusted: true, config: cfg },
 )
@@ -3759,6 +3771,8 @@ unixNoLLMServer(
           const tool = completedTool(exit.value.parts)
           if (tool) {
             expect(tool.state.output).toContain("User aborted the command")
+            expect(tool.state.metadata.stopped).toBe(true)
+            expect(tool.state.metadata.exit).toBeUndefined()
           }
         }
       }),

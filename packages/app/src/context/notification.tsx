@@ -411,6 +411,8 @@ function createServerNotificationState(input: {
     event: { properties: { sessionID?: string; error?: EventSessionError["properties"]["error"] } },
     time: number,
   ) => {
+    // The engine reports a stopped run this way too. That is no error: the person stopped it, and the chat says so.
+    if (event.properties.error?.name === "MessageAbortedError") return
     const sessionID = event.properties.sessionID
     void lookup(directory, sessionID).then((session) => {
       if (meta.disposed) return

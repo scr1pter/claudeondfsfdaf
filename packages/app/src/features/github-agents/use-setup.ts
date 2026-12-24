@@ -190,11 +190,12 @@ export function useAgentsSetup(props: {
       .bind({ cwd, expectedRepositoryId, authorityId, operationId: state.bindOperationId })
       .then((value) => {
         if (revision !== token) return
+        // Checking again clears the answer and its link, so for these two it is the person's own step.
+        if (value.state === "bound") return status.reload()
         if (value.state === "failed") setState("error", "Binding did not complete. Check the workflow and try again.")
         if (value.state === "pending")
           setState("error", "Binding is still pending. Check the Actions run, then check again.")
         if (value.runUrl || value.workflowUpdate) setState("opened", value.runUrl ?? value.workflowUpdate)
-        status.reload()
       })
       .catch(() => {
         if (revision === token)

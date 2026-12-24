@@ -217,7 +217,13 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     function isAutoAccepting(sessionID: string, directory?: string) {
       const mode = chosen[sessionID]
       if (mode) return mode === "full"
-      return autoRespondsPermission(store.autoAccept, known(sessionID, directory), { sessionID }, directory, signature())
+      return autoRespondsPermission(
+        store.autoAccept,
+        known(sessionID, directory),
+        { sessionID },
+        directory,
+        signature(),
+      )
     }
 
     function isAutoAcceptingDirectory(directory: string) {

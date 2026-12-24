@@ -36,8 +36,8 @@ export function SignatureNewSession(props: {
   projects: PromptProjectController
   /** Every project the app knows, in its own order. */
   known: readonly PromptProject[]
-  /** The home folder, which paths leave out. */
-  home?: string
+  /** The home folder of a server, which its paths leave out. */
+  home: (server?: string) => string | undefined
   /** The first run is not finished: its card stands over the composer, and the recent projects wait. */
   setup: boolean
   card: JSX.Element
@@ -204,7 +204,11 @@ function Offline(props: OfflineNotice) {
 }
 
 /** The projects used here, then the two ways to add one. A pill picks the project the session starts in. */
-function Recents(props: { projects: PromptProjectController; known: readonly PromptProject[]; home?: string }) {
+function Recents(props: {
+  projects: PromptProjectController
+  known: readonly PromptProject[]
+  home: (server?: string) => string | undefined
+}) {
   const language = useLanguage()
   const shown = () => recentProjects(props.known, props.projects.selected())
   return (
@@ -222,7 +226,9 @@ function Recents(props: { projects: PromptProjectController; known: readonly Pro
               data-component="vxs-new-pill"
               data-action="recent-project"
               aria-pressed={props.projects.selected() === project}
-              title={[homePath(project.worktree, props.home), project.server?.name].filter(Boolean).join(" · ")}
+              title={[homePath(project.worktree, props.home(project.server?.key)), project.server?.name]
+                .filter(Boolean)
+                .join(" · ")}
               onClick={() => props.projects.select(project)}
             >
               <span data-slot="name">{displayName(project)}</span>
