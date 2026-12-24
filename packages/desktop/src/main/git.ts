@@ -16,7 +16,7 @@ import { policyNow } from "./local-policy"
  * and never takes it for a git that found nothing.
  */
 
-export const GIT_MISSING = "Git was not found on this computer outside your project. Install Git, then try again."
+export const GIT_MISSING = "Git was not found on this computer outside your repository. Install Git, then try again."
 
 export type GitOptions = {
   cwd: string

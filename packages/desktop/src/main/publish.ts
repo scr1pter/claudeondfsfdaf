@@ -60,7 +60,7 @@ export type PublishTargetId = "vercel"
 export const VERCEL_CLI_VERSION = "59.26.0"
 
 const noNode = () =>
-  `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found outside your project. ${policyNow().enabled ? "While Vector Local is on, Vector does not use the npx in pnpm's folder, because commands can write the Node.js it starts there. " : ""}Install Node.js 18 or later from nodejs.org, then publish again.`
+  `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found outside your repository. ${policyNow().enabled ? "While Vector Local is on, Vector does not use the npx in pnpm's folder, because commands can write the Node.js it starts there. " : ""}Install Node.js 18 or later from nodejs.org, then publish again.`
 
 export type PublishTarget = {
   id: PublishTargetId
