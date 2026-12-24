@@ -365,16 +365,25 @@ test("older sessions are read when Show more is pressed, not before, and a faile
 })
 
 test("Add server and Pair a phone open where servers and phones are set up", async ({ page, box, second }) => {
-  await open(page, [box, second])
+  // The desktop app, on an account that may use Remote.
+  await open(page, [box, second], {
+    "vector.signature.sample.v1": JSON.stringify({ settings: { pages: { remote: true } } }),
+  })
+  const settings = page.locator('[data-vxs-settings="root"]')
   await hostsMenu(page).click()
   await page.getByRole("menuitem", { name: "Add server" }).click()
-  const place = page.locator('[data-vxs-settings="root"], [role="dialog"]')
-  await expect(place.getByText(box.name).first()).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(place).toHaveCount(0)
+  await expect(settings.getByRole("heading", { level: 1, name: "Servers", exact: true })).toBeVisible()
+  await expect(settings.getByText(box.name).first()).toBeVisible()
   await hostsMenu(page).focus()
   await page.keyboard.press("Enter")
   await page.getByRole("menuitem", { name: "Pair a phone" }).focus()
   await page.keyboard.press("Enter")
-  await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+  await expect(settings.getByRole("heading", { level: 1, name: "Remote", exact: true })).toBeVisible()
+})
+
+test("without the Remote page the Hosts menu has no Pair a phone", async ({ page, box, second }) => {
+  await open(page, [box, second])
+  await hostsMenu(page).click()
+  await expect(page.getByRole("menuitem", { name: "Add server" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Pair a phone" })).toHaveCount(0)
 })

@@ -13,6 +13,7 @@ import {
 import { For, Show, type JSX } from "solid-js"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
+import { settingsShown } from "../../settings/facts"
 import { CloudGlyph, DiamondGlyph } from "../glyphs"
 import { LaptopGlyph, RunningMark, ServerGlyph } from "../tree/glyphs"
 import type { Tree, TreeHost } from "../tree/use-tree"
@@ -100,13 +101,16 @@ export function HostsMenu(props: {
             {ctx.t("vxs.tree.hosts.all")}
           </VxsMenuRadioItem>
         </VxsMenuRadioGroup>
-        <VxsMenuItem
-          inset
-          aria-haspopup="dialog"
-          onSelect={() => openDoor("settings", { rest: "remote" }, ctx.bridge.open.settings)}
-        >
-          {ctx.t("vxs.tree.hosts.pair")}
-        </VxsMenuItem>
+        {/* Only where Settings has its Remote page: the desktop, on an account that may use it. */}
+        <Show when={settingsShown("remote")}>
+          <VxsMenuItem
+            inset
+            aria-haspopup="dialog"
+            onSelect={() => openDoor("settings", { rest: "remote" }, ctx.bridge.open.settings)}
+          >
+            {ctx.t("vxs.tree.hosts.pair")}
+          </VxsMenuItem>
+        </Show>
         <VxsMenuItem
           inset
           aria-haspopup="dialog"
