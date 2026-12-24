@@ -367,11 +367,13 @@ test("an edit saves by itself, and one made just before the editor closes is not
     await page.keyboard.type(`${word} `)
     await page.waitForTimeout(word.length % 2 ? 700 : 350)
   }
-  await expect.poll(() => sent.at(-1)?.content).toBe("hello\none two three four five six ")
+  // On Windows the editor gives a file without line ends those of the computer.
+  const content = () => sent.at(-1)?.content.replaceAll("\r\n", "\n")
+  await expect.poll(content).toBe("hello\none two three four five six ")
   await page.keyboard.type("again")
   await header(page).getByRole("button", { name: "Back to Vector Agent" }).click()
   await expect(editor(page)).toHaveCount(0)
-  await expect.poll(() => sent.at(-1)?.content).toBe("hello\none two three four five six again")
+  await expect.poll(content).toBe("hello\none two three four five six again")
   // ai-review.ts was open and not edited: it is not written. The editor's own save is not someone else's change.
   expect(sent.filter((item) => item.path !== "README.md")).toEqual([])
   await expect(page.getByText("Workspace file changed")).toHaveCount(0)

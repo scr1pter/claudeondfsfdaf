@@ -156,6 +156,8 @@ export const sessionDialogs = {
   "vxs.dialogs.watch.stopTitle": "Stop {{name}}",
 
   "vxs.dialogs.status.chip": "Status: {{status}}. Server configurations",
+  "vxs.dialogs.status.chipMcp": "Status: {{status}}. An MCP server failed. Server configurations",
+  "vxs.dialogs.status.mcpFailed": "An MCP server failed",
   "vxs.dialogs.status.connected": "Connected",
   "vxs.dialogs.status.needsAuth": "Needs sign-in",
   "vxs.dialogs.status.needsRegistration": "Needs client registration",
