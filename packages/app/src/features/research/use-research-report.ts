@@ -41,23 +41,23 @@ export function useResearchReport(props: ToolProps) {
   )
   const data = () => detail.latest?.data
   const guest = () => ownerOnly(detail.latest?.response?.status)
-  const act = async (run: () => Promise<unknown>, done: string) => {
+  const act = async <T>(run: () => Promise<T>, done: string | ((result: T) => string)) => {
     if (busy()) return
     setBusy(true)
     const ok = await run().then(
-      () => true,
+      (result) => ({ title: typeof done === "string" ? done : done(result) }),
       (error: unknown) => {
         showToast({
           title: "That did not work",
           description: error instanceof Error ? error.message : String(error),
           variant: "error",
         })
-        return false
+        return undefined
       },
     )
     setBusy(false)
     if (!ok) return
-    showToast({ title: done })
+    showToast(ok)
     setVersion((value) => value + 1)
   }
 
@@ -89,11 +89,27 @@ export function useResearchReport(props: ToolProps) {
   const save = () => {
     const run = data()?.run
     if (!run) return
-    const path = reportPath(run.question, run.created_at)
-    void act(async () => {
-      const content = await exported(run.id, "markdown")
-      await sdk().client.file.write({ directory: sdk().directory, path, content })
-    }, `Saved to ${path}`)
+    const client = sdk().client
+    const directory = sdk().directory
+    const wanted = reportPath(run.question, run.created_at)
+    // The same question on the same day has the same name, and the person can have edited what was saved: a file that
+    // holds something else is left alone. One that is not there reads as empty.
+    const free = async (content: string, turn = 1): Promise<string> => {
+      const path = turn === 1 ? wanted : wanted.replace(/\.md$/, `-${turn}.md`)
+      const there = (await client.file.read({ directory, path })).data
+      if (there?.type === "text" && (!there.content || there.content === content)) return path
+      if (turn === 50) throw new Error("There are too many reports with this name in .vector/research.")
+      return free(content, turn + 1)
+    }
+    void act(
+      async () => {
+        const content = await exported(run.id, "markdown")
+        const path = await free(content)
+        await client.file.write({ directory, path, content })
+        return `Saved to ${path}`
+      },
+      (path) => path,
+    )
   }
 
   const keepFormat = () =>

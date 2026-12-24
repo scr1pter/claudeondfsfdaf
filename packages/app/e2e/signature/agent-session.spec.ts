@@ -332,6 +332,33 @@ test("opens Changes from the card at a file and finishes the work with two click
   await expect(page).not.toHaveURL(/view=changes/)
 })
 
+test("a second press on other changes than the first one asked about does nothing and says so", async ({ page }) => {
+  await open(page)
+  await page.getByRole("button", { name: "Open diff for installer-copy.test.ts" }).click()
+  let line = 0
+  for (const [name, confirm, call] of [
+    ["Merge all", "Confirm merge", "merge"],
+    ["Discard", "Confirm discard", "discard"],
+    ["Open PR", "Confirm GitHub PR", "pullRequest"],
+  ] as const) {
+    const before = (await asked(page, call)).length
+    await pane(page).getByRole("button", { name, exact: true }).click()
+    await expect(pane(page).getByRole("button", { name: confirm })).toBeVisible()
+    const added = `line${++line}()`
+    await page.evaluate((text) => {
+      const record = (window as unknown as { agentSession: { record: Record<string, unknown> } }).agentSession.record
+      const diff = `diff --git a/extra.ts b/extra.ts\nnew file mode 100644\n--- /dev/null\n+++ b/extra.ts\n@@ -0,0 +1 @@\n+${text}\n`
+      Object.assign(record, { diff, changedFiles: ["extra.ts"], revision: Number(record.revision) + 1 })
+    }, added)
+    await expect(pane(page)).toContainText(added, { timeout: 3000 })
+    await page.waitForTimeout(300)
+    await pane(page).getByRole("button", { name: confirm }).click()
+    await expect(page.getByRole("alert")).toContainText("work changed after you pressed, so nothing was done")
+    await expect(pane(page).getByRole("button", { name, exact: true })).toBeVisible()
+    expect(await asked(page, call)).toHaveLength(before)
+  }
+})
+
 test("the header opens every pane, by button, menu and key", async ({ page }) => {
   await open(page)
   await tool(page, "changes").click()

@@ -3367,16 +3367,32 @@ export default function NewLayout(props: ParentProps) {
       for (const type of types) window.removeEventListener(type, hear, true)
     })
   })
-  const confirmTwice = (key: string, action: () => void) => {
+  let armedOn: string | undefined
+  /** What a press on this agent's work is about. One that still works changes it all the time, and is only stopped. */
+  const workShown = (record: ParallelWorkspaceRecord) =>
+    `${record.id}\n${isParallelWorkspaceRunning(record) ? "" : (record.diff ?? "")}`
+  // Today's page has no line that keeps such a sentence: its next reload empties the one it has.
+  const newChanges = (text: string) => void showToast({ title: "These changes are new", description: text })
+  const confirmTwice = (
+    key: string,
+    action: () => void,
+    shown?: string,
+    refuse: (text: string) => void = newChanges,
+  ) => {
     if (keyHeld) return
     if (armedAction() === key) {
       if (!armedActionReady) return
       if (armedActionTimer) clearTimeout(armedActionTimer)
       setArmedAction("")
+      if (armedOn !== shown)
+        return refuse(
+          "This agent's work changed after you pressed, so nothing was done. Look at it again, then confirm.",
+        )
       action()
       return
     }
     setArmedAction(key)
+    armedOn = shown
     armedActionReady = false
     clearTimeout(armedActionWait)
     armedActionWait = setTimeout(() => (armedActionReady = true), 400)
@@ -4825,7 +4841,13 @@ export default function NewLayout(props: ParentProps) {
                   type="button"
                   class="h-9 rounded-[9px] border border-[color:var(--vx-line)] px-3 text-[11.5px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
                   disabled={!record().changedFilesCount || finishBusy(record().id)}
-                  onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
+                  onClick={() =>
+                    confirmTwice(
+                      `pr-${record().id}`,
+                      () => void openWorkspacePullRequest(record()),
+                      workShown(record()),
+                    )
+                  }
                 >
                   {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
                 </button>
@@ -4834,7 +4856,13 @@ export default function NewLayout(props: ParentProps) {
                 type="button"
                 class="h-9 rounded-[9px] px-3 text-[11.5px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
                 disabled={stepping(record().id)}
-                onClick={() => confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))}
+                onClick={() =>
+                  confirmTwice(
+                    `discard-${record().id}`,
+                    () => void discardParallelWorkspace(record()),
+                    workShown(record()),
+                  )
+                }
               >
                 {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
               </button>
@@ -4843,7 +4871,9 @@ export default function NewLayout(props: ParentProps) {
                 type="button"
                 class="h-9 rounded-[9px] bg-emerald-300 px-4 text-[11.5px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
                 disabled={!record().changedFilesCount || finishBusy(record().id)}
-                onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
+                onClick={() =>
+                  confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()), workShown(record()))
+                }
               >
                 {agentSteps()[record().id] === "merge"
                   ? "Merging…"
@@ -4938,7 +4968,8 @@ export default function NewLayout(props: ParentProps) {
         }),
       merging: (id) => agentSteps()[id] === "merge",
     },
-    confirm: confirmTwice,
+    confirm: (key, run, record) =>
+      record ? confirmTwice(key, run, workShown(record), agentFailed(record.id)) : confirmTwice(key, run),
     armed: (key) => armedAction() === key,
   })
   // What the Pull Requests panel is given, and what Vectorscope reads from the bridge.
@@ -6555,7 +6586,13 @@ export default function NewLayout(props: ParentProps) {
                         type="button"
                         class="h-9 rounded-[10px] border border-[color:var(--vx-line)] px-3 text-[12px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
                         disabled={!record().changedFilesCount || finishBusy(record().id)}
-                        onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
+                        onClick={() =>
+                          confirmTwice(
+                            `pr-${record().id}`,
+                            () => void openWorkspacePullRequest(record()),
+                            workShown(record()),
+                          )
+                        }
                       >
                         {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
                       </button>
@@ -6565,7 +6602,11 @@ export default function NewLayout(props: ParentProps) {
                       class="h-9 rounded-[10px] px-3 text-[12px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
                       disabled={stepping(record().id)}
                       onClick={() =>
-                        confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))
+                        confirmTwice(
+                          `discard-${record().id}`,
+                          () => void discardParallelWorkspace(record()),
+                          workShown(record()),
+                        )
                       }
                     >
                       {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
@@ -6575,7 +6616,13 @@ export default function NewLayout(props: ParentProps) {
                       type="button"
                       class="h-9 rounded-[10px] bg-emerald-300 px-4 text-[12px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
                       disabled={!record().changedFilesCount || finishBusy(record().id)}
-                      onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
+                      onClick={() =>
+                        confirmTwice(
+                          `merge-${record().id}`,
+                          () => void mergeParallelWorkspace(record()),
+                          workShown(record()),
+                        )
+                      }
                     >
                       {agentSteps()[record().id] === "merge"
                         ? "Merging…"
@@ -7887,6 +7934,7 @@ export default function NewLayout(props: ParentProps) {
                                         void mergeParallelWorkspace(record(), true, {
                                           message: effectiveCommitMessage().trim(),
                                         }),
+                                      workShown(record()),
                                     )
                                   }
                                 >
@@ -8088,7 +8136,13 @@ export default function NewLayout(props: ParentProps) {
                               class="rounded-[10px] border border-rose-400/30 px-4 py-2 text-sm text-rose-200/85 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-rose-400/[0.1] disabled:opacity-40"
                               classList={{ "bg-rose-400/[0.14]": armedAction() === "discard" }}
                               disabled={stepping(record().id)}
-                              onClick={() => confirmTwice("discard", () => void discardParallelWorkspace(record()))}
+                              onClick={() =>
+                                confirmTwice(
+                                  "discard",
+                                  () => void discardParallelWorkspace(record()),
+                                  workShown(record()),
+                                )
+                              }
                             >
                               {armedAction() === "discard" ? "Discard — sure?" : "Discard"}
                             </button>
@@ -8099,7 +8153,13 @@ export default function NewLayout(props: ParentProps) {
                                 class="vx-pill bg-[color:var(--vx-purple)] px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:brightness-110 active:scale-[0.985]"
                                 classList={{ "!bg-[color:var(--vx-purple-bright)]": armedAction() === "merge" }}
                                 disabled={finishBusy(record().id)}
-                                onClick={() => confirmTwice("merge", () => void mergeParallelWorkspace(record()))}
+                                onClick={() =>
+                                  confirmTwice(
+                                    "merge",
+                                    () => void mergeParallelWorkspace(record()),
+                                    workShown(record()),
+                                  )
+                                }
                               >
                                 {agentSteps()[record().id] === "merge"
                                   ? "Merging…"

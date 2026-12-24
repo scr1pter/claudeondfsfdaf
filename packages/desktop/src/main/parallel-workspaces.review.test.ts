@@ -395,6 +395,21 @@ describe("an agent that works again in its own chat (191)", () => {
     expect(getParallelWorkspace(record.id)!.mergeState).toBe("none")
   })
 
+  test("is not taken off the list, with its folder, before it has changed anything", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const created = await agent()
+    patchRecord(created.id, { status: "complete", agentSessionId: "ses_agent", runOwnerID: undefined })
+    const sessions: Record<string, string> = { ses_agent: created.isolatedPath }
+    await withEngine(sessions, async () => {
+      await expect(removeParallelWorkspaceRecord(created.id)).rejects.toThrow("still working")
+      expect(await exists(created.isolatedPath)).toBe(true)
+      delete sessions.ses_agent
+      await removeParallelWorkspaceRecord(created.id)
+    })
+    expect(getParallelWorkspace(created.id)).toBeUndefined()
+    expect(await exists(created.isolatedPath)).toBe(false)
+  })
+
   test("sent on while a selected merge copies what git ignores, it keeps its folder", async () => {
     await repository({ ".gitignore": "notes/\n", "ok.ts": "export {}\n" })
     const created = await agent()

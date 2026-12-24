@@ -174,7 +174,9 @@ export function SignatureReportCard(
                 size={24}
                 kind="danger"
                 disabled={report.busy()}
-                onClick={() => {
+                onClick={(event: MouseEvent) => {
+                  // The second half of a double click on the button that asks.
+                  if (event.detail > 1) return
                   setAsking(false)
                   setLeaving(true)
                   void report.forget()
