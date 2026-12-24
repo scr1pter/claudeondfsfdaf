@@ -5,19 +5,22 @@ export const WAIT_MS = 700
 
 /**
  * Puts the focus on the message box. An Enter or Space right after it was the second press for the button that had the
- * focus, so it must not send what is half written there. The next other key, or the wait, ends that.
+ * focus, so it must not send what is half written there, nor may a third. The next other key, or the wait, ends that.
  */
 export function giveToBox(box: HTMLElement | null | undefined) {
   if (!box) return
   box.focus({ preventScroll: true })
+  const end = { at: performance.now() + WAIT_MS }
   const heard = (event: KeyboardEvent) => {
-    if (event.key !== "Enter" && event.key !== " ") return done()
+    // On its own it writes nothing: it may be the first half of the shortcut that sends.
+    if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) return
+    if ((event.key !== "Enter" && event.key !== " ") || performance.now() > end.at)
+      return box.removeEventListener("keydown", heard, { capture: true })
+    end.at = performance.now() + WAIT_MS
     event.preventDefault()
     event.stopImmediatePropagation()
   }
-  const done = () => box.removeEventListener("keydown", heard, { capture: true })
   box.addEventListener("keydown", heard, { capture: true })
-  setTimeout(done, WAIT_MS)
 }
 
 /**

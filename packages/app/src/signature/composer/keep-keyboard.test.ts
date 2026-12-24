@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { createRoot } from "solid-js"
-import { keepKeyboard } from "./keep-keyboard"
+import { giveToBox, keepKeyboard, WAIT_MS } from "./keep-keyboard"
 
 const box = () => document.querySelector<HTMLElement>('[data-component="prompt-input"]')!
 let end = () => {}
@@ -47,4 +47,23 @@ test("not when the person had gone on before the row went", async () => {
   button.closest("p")!.remove()
   await settled()
   expect(document.activeElement === document.body).toBe(true)
+})
+
+test("the box takes no Enter until the presses stop, and any other key ends that", async () => {
+  const taken = (key: string, rest: KeyboardEventInit = {}) =>
+    box().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...rest }))
+  giveToBox(box())
+  expect(taken("Enter")).toBe(false)
+  await Bun.sleep(WAIT_MS * 0.6)
+  expect(taken("Enter")).toBe(false)
+  await Bun.sleep(WAIT_MS * 0.6)
+  expect(taken("Enter")).toBe(false)
+  taken("Control", { ctrlKey: true })
+  expect(taken("Enter", { ctrlKey: true })).toBe(false)
+  await Bun.sleep(WAIT_MS + 50)
+  expect(taken("Enter")).toBe(true)
+
+  giveToBox(box())
+  expect(taken("a")).toBe(true)
+  expect(taken("Enter")).toBe(true)
 })
