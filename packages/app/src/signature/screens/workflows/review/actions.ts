@@ -101,8 +101,11 @@ export async function otherTarget(
   if (now.branch !== into.branch) return "vxs.review.branchChanged"
 }
 
-/** The branch that was named, for the desktop to hold the merge to; "" when none was checked out. */
-const expectedBranch = (into?: Target): Expected => (into && !into.unread ? { branch: into.branch ?? "" } : {})
+/**
+ * The branch that was named, for the desktop to hold the merge to. Without one it is left out: the engine keeps saying
+ * "not Git" after a `git init` in a terminal, and the desktop, which asks Git, would then refuse every time.
+ */
+const expectedBranch = (into?: Target): Expected => (into?.branch ? { branch: into.branch } : {})
 
 type Worked = (record: ParallelWorkspaceRecord) => boolean
 

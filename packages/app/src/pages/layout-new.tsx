@@ -2789,13 +2789,15 @@ export default function NewLayout(props: ParentProps) {
     const path = onPlace() ? fullscreenReturnPath() : location.pathname
     const routed = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1])
     const draftID = activeDraftID()
-    const key = routed ?? (draftID ? tabs.draft(draftID).server : server.key)
-    const connection = server.list.find((item) => ServerConnection.key(item) === key)
+    // Over a place the draft may be a session by now, or closed.
+    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+    const key = routed ?? (draft ? draft.server : undefined)
+    const connection = key ? server.list.find((item) => ServerConnection.key(item) === key) : server.current
     const local =
       connection &&
       (platform.platform === "desktop" ? ServerConnection.builtin(connection) : ServerConnection.local(connection))
     if (local) return
-    return `Separate agents run only on this computer; this session is on ${connection ? serverName(connection) : key}.`
+    return `Separate agents run only on this computer; this session is on ${connection ? serverName(connection) : (key ?? "another server")}.`
   }
   let launchingAgents = false
   /** The redesign's Launch: once at a time, never for another server's session, and a late failure is still said. */
