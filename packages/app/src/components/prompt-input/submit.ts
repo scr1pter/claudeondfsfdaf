@@ -1116,7 +1116,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     options: { alternate?: boolean; prepared?: PlanMessage } | undefined,
     first: ReturnType<typeof firstSend> | undefined,
     waited = false,
-  ): Promise<void> => {
+  ): Promise<boolean | undefined | { sending: Promise<boolean> }> => {
     // Read once, before anything is awaited: the chip can change while the message is on its way.
     const worktreeSelection = input.newSessionWorktree?.() || "main"
     const alternate = options?.alternate === true
