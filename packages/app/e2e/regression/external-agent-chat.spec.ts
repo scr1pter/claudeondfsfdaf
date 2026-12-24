@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
 
 const directory = "/tmp/vector-external-chat"

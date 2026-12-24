@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test"
+import { expect, test, type Page, type TestInfo } from "../utils/test"
 
 const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as { homeUpdateFixture: { calls: string[] } }).homeUpdateFixture.calls)

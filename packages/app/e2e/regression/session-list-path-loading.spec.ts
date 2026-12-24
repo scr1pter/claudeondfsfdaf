@@ -1,4 +1,4 @@
-import { test } from "@playwright/test"
+import { test } from "../utils/test"
 import { fixture, pageMessages } from "../smoke/session-timeline.fixture"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectAppVisible } from "../utils/waits"
