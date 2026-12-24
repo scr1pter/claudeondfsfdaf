@@ -134,6 +134,10 @@ type Scan = {
   git: GitMutation.Result[]
   /** Files a command reads that the read tool's rules apply to, relative to the worktree. */
   reads: Set<string>
+  /** One of the commands gets input from another part of the line, so no "always" answers or is saved for the line. */
+  fed?: boolean
+  /** A command that prints files may read past the folder, so the line is saved and answered only as written. */
+  exact?: boolean
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
   cloud: Map<string, CloudCli.Request & { command: string }>
   /** Every git invocation the scan recognizes, read-only ones included, for the guest Git guard. */
@@ -223,11 +227,50 @@ const ASSIGNMENTS = new Set(["variable_assignment", "variable_assignments"])
 // part of that statement's pattern.
 const OWNERS = new Set(["command", "declaration_command", "variable_assignments"])
 
+// What a command node may hold besides its arguments for the scan to know every word of it.
+const WORDS = new Set([...ARGUMENTS, "file_redirect", "variable_assignment"])
+
 // A statement the scan cannot fully read is approved only as written, behind a prefix no allow rule matches (see
 // shell/unread.ts), so the read-only agents refuse it and anyone else is asked.
 function unread(scan: Scan, text: string) {
   scan.patterns.add(UNREAD + text.trim())
-  scan.always.add(UNREAD + text.trim())
+  asWritten(scan, UNREAD + text.trim())
+}
+
+// "Always" for a statement that is approved only as written. In a rule `*` and `?` stand for any characters, so nothing
+// is saved for a statement that has one, and it asks each time.
+function asWritten(scan: Scan, text: string) {
+  if (!/[*?]/.test(text)) scan.always.add(text)
+}
+
+// Whether a command is only its own words. One with a variable set for it, a command inside it or a file it writes is
+// approved only as written. `2>&1` and /dev/null write no file.
+function plain(node: Node) {
+  const more = ["variable_assignment", "command_substitution", "process_substitution", "sub_expression", "redirection"]
+  if (node.descendantsOfType(more).some(Boolean)) return false
+  return redirectsOf(node).every((item) => /^\d*[<>]&\d+$|^(?:\d*|&)>{1,2}\s*\/dev\/null$/.test(item.text.trim()))
+}
+
+// The input that parts of a line get from each other or from a file. `joined`: there is some, so the parts belong
+// together and each is approved only as written. `fed`: this command may get it, being behind a pipe or in a `>(...)`,
+// or in a line with an input redirect, which counts for what follows it too (`exec < file`).
+function inputs(root: Node, ps: boolean) {
+  const pipe = ps ? "pipeline_chain" : "pipeline"
+  const redirected = root
+    .descendantsOfType(["heredoc_redirect", "herestring_redirect", "file_redirect"])
+    // `$(<file)` is the file's text, not a command's input.
+    .filter((node) => node?.type !== "file_redirect" || node.parent?.type !== "command_substitution")
+    .some((node) => node?.type !== "file_redirect" || /^(?:\d+|\{\w+\})?</.test(node.text))
+  const behind = (node: Node): boolean => {
+    const parent = node.parent
+    if (!parent) return false
+    if (parent.type === pipe && parent.firstNamedChild?.id !== node.id) return true
+    return (parent.type === "process_substitution" && parent.text.startsWith(">")) || behind(parent)
+  }
+  return {
+    joined: redirected || root.descendantsOfType(pipe).some((node) => node && node.namedChildCount > 1),
+    fed: (node: Node) => redirected || behind(node),
+  }
 }
 
 // Whether bash or zsh would run a command substitution the grammar keeps as plain text: a backtick or `$(` in an
@@ -1130,6 +1173,8 @@ const ask = Effect.fn("ShellTool.ask")(function* (
       always: afterScreen ? [] : bare ? patterns : Array.from(scan.always),
       metadata: {
         command: input.command,
+        ...(scan.fed ? { fed: true } : {}),
+        ...(scan.exact ? { exact: true } : {}),
         ...(afterScreen ? { reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON } : {}),
       },
     })
@@ -1167,7 +1212,8 @@ const ask = Effect.fn("ShellTool.ask")(function* (
     yield* ctx.ask({
       permission: "read",
       patterns: Array.from(scan.reads),
-      always: Array.from(scan.reads),
+      // A name with a wildcard (`*.env`) would allow every file it matches from then on, so it asks each time.
+      always: Array.from(scan.reads).filter((file) => !/[*?]/.test(file)),
       metadata: {
         command: input.command,
         files: Array.from(scan.reads),
@@ -1541,8 +1587,34 @@ export const ShellPermission = Effect.gen(function* () {
       const resolved = /[*?[]/.test(word) ? undefined : yield* wordPath(word, cwd, ps, shell)
       scan.reads.add(resolved ? path.relative(instance.worktree, resolved) : word)
     })
+    const input = inputs(root, ps)
     // A directory change anywhere in the command leaves unknown where git diff starts looking for its work tree.
     const moved = list.some((item) => item.cmd !== undefined && CWD.has(item.cmd))
+    // Whether all that a command prints is known to lie in the folder, links followed. A word the scan cannot place, an
+    // option that reads a whole tree or takes a file, and a changed directory count as not known.
+    const folder = {
+      ...instance,
+      directory: (yield* real(instance.directory)) ?? instance.directory,
+      worktree: (yield* real(instance.worktree)) ?? instance.worktree,
+    }
+    const inside = Effect.fnUntraced(function* (item: (typeof list)[number]) {
+      const name = BashArity.always(item.tokens, ps)?.slice(0, -2).toLowerCase()
+      if (!name || BashArity.NAMES_NO_FILE.has(name)) return true
+      const words = item.command.slice(1).map((arg) => shellWord(arg.text, cwd, ps, shell))
+      const flags = words.filter((word) => word.startsWith("-"))
+      const others = words.filter((word) => !word.startsWith("-"))
+      const whole = ps || item.node.namedChildren.every((child) => child && WORDS.has(child.type))
+      if (moved || !whole || flags.some((flag) => !(ps ? /^-\w+$/ : /^-[\w=:,+ -]*$/).test(flag))) return false
+      if (name === "grep" && flags.some((flag) => /^--(?:$|[defr])|^-(?!-).*[defrR]/.test(flag))) return false
+      // The first word is the text to look for.
+      const files = name === "grep" || (name === "select-string" && flags.length === 0) ? others.slice(1) : others
+      if (files.some((word) => /[*?[\](){}~$`,%!]|\.\.|^=/.test(word))) return false
+      const found = yield* Effect.forEach([".", ...files], (word) =>
+        wordPath(word, cwd, ps, shell).pipe(Effect.flatMap(real)),
+      )
+      return found.every((file) => file !== undefined && containsPath(file, folder))
+    })
+    scan.exact = (yield* Effect.forEach(list, inside)).includes(false)
 
     for (const item of list) {
       const tokens = item.tokens
@@ -1565,7 +1637,9 @@ export const ShellPermission = Effect.gen(function* () {
 
       if (tokens.length && (!cmd || !CWD.has(cmd))) {
         scan.patterns.add(source(item.node))
-        scan.always.add(BashArity.prefix(tokens).join(" ") + " *")
+        const always = plain(item.node) && !input.joined && !scan.exact ? BashArity.always(tokens, ps) : undefined
+        if (always) scan.always.add(always)
+        else asWritten(scan, source(item.node))
       }
       // Outside a git work tree, or once one of its paths lies outside the work tree, `git diff a b` is
       // `git diff --no-index a b` and prints both whole files, directories included, so it answers to the rules
@@ -1699,7 +1773,7 @@ export const ShellPermission = Effect.gen(function* () {
         if (!node || node.descendantsOfType("command").length > 0) continue
         if (node.descendantsOfType("file_redirect").length === 0) continue
         scan.patterns.add(node.text)
-        scan.always.add(node.text)
+        asWritten(scan, node.text)
       }
     }
 
@@ -1710,7 +1784,7 @@ export const ShellPermission = Effect.gen(function* () {
       for (const node of root.descendantsOfType("invokation_expression")) {
         if (!node || node.parent?.type === "invokation_expression") continue
         scan.patterns.add(node.text)
-        scan.always.add(node.text)
+        asWritten(scan, node.text)
         for (const text of node.descendantsOfType("string_literal")) if (text) yield* envRead(text.text)
       }
 
@@ -1735,7 +1809,7 @@ export const ShellPermission = Effect.gen(function* () {
         while (outer && !ids.has(outer.id)) outer = outer.parent
         if (outer) continue
         scan.patterns.add(node.text.trim())
-        scan.always.add(node.text.trim())
+        asWritten(scan, node.text.trim())
       }
 
       // A provider variable is a file read or write without a command (`$k = ${C:\Users\me\.ssh\id_rsa}`,
@@ -1785,7 +1859,7 @@ export const ShellPermission = Effect.gen(function* () {
       for (const node of statements(root)) {
         const text = source(node)
         scan.patterns.add(text)
-        scan.always.add(text)
+        asWritten(scan, text)
       }
     }
 
@@ -1810,7 +1884,12 @@ export const ShellPermission = Effect.gen(function* () {
       if (root.hasError) unread(scan, root.text)
     }
 
-    return scan
+    // What a command does with input that is not part of its text is known only for those that print whatever they get.
+    // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
+    const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
+    if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
+    scan.always.clear()
+    return { ...scan, fed: true }
   })
 
   // The command's conversation ancestry, read once per command: its root, whose history and computer the gate checks,

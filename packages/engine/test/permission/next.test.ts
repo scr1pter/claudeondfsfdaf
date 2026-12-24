@@ -995,6 +995,202 @@ it.instance(
 )
 
 it.instance(
+  "reply - always for a file a rule names covers that file alone",
+  () =>
+    Effect.gen(function* () {
+      const ruleset = Permission.fromConfig({ read: { "*": "ask", "*.env": "ask", "*.env.*": "ask" } })
+      const read = (...patterns: string[]) =>
+        ask({
+          sessionID: SessionID.make("session_named"),
+          permission: "read",
+          patterns,
+          metadata: {},
+          always: ["*"],
+          ruleset,
+        }).pipe(Effect.forkScoped)
+
+      const secret = yield* read(".env")
+      yield* waitForPending(1)
+      const other = yield* read(".env.production")
+      const plain = yield* read("README.md")
+      const brackets = yield* read("[a].env")
+      const wildcard = yield* read("*.env")
+      const both = yield* read("notes.txt", "b.env")
+      const pending = yield* waitForPending(6)
+      expect(pending.map((item) => item.always)).toEqual([
+        [".env"],
+        [".env.production"],
+        ["*"],
+        ["[a].env"],
+        // A name that is itself a wildcard would stand for other files, so nothing is saved for it.
+        [],
+        // Among other files, the one a rule names is not saved with them.
+        ["notes.txt"],
+      ])
+
+      yield* reply({ requestID: pending[0]!.id, reply: "always" })
+      expect(yield* Fiber.join(secret)).toBe("always")
+      yield* reply({ requestID: pending[3]!.id, reply: "always" })
+      yield* reply({ requestID: pending[4]!.id, reply: "always" })
+      expect(yield* Fiber.join(brackets)).toBe("always")
+      expect(yield* Fiber.join(wildcard)).toBe("once")
+      expect((yield* list()).map((item) => item.patterns)).toEqual([
+        [".env.production"],
+        ["README.md"],
+        ["notes.txt", "b.env"],
+      ])
+
+      expect(yield* Fiber.join(yield* read(".env"))).toBeUndefined()
+      const again = yield* read("*.env")
+      const sibling = yield* read("a.env")
+      yield* waitForPending(5)
+
+      // A no ends the session's other questions too.
+      yield* reply({ requestID: pending[1]!.id, reply: "reject" })
+      for (const fiber of [other, plain, both, again, sibling])
+        expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "ask - a search of many files is saved by name without its secrets file, and answered from there at once",
+  () =>
+    Effect.gen(function* () {
+      const ruleset = Permission.fromConfig({ read: { "*.env": "ask", "*": "ask" } })
+      const search = (patterns: string[]) =>
+        ask({
+          sessionID: SessionID.make("session_search"),
+          permission: "read",
+          patterns,
+          metadata: {},
+          always: ["*"],
+          ruleset,
+        })
+      const files = Array.from({ length: 5_000 }, (_, index) => `src/file-${index}.ts`)
+      const first = yield* search([...files, ".env"]).pipe(Effect.forkScoped)
+      const [question] = yield* waitForPending(1)
+      expect(question.patterns).toEqual([...files, ".env"])
+      expect(question.always).toEqual(files)
+      yield* reply({ requestID: question.id, reply: "always" })
+      yield* Fiber.join(first)
+
+      // Every name compared with every saved one would take many times as long.
+      const start = performance.now()
+      expect(yield* search(files)).toBeUndefined()
+      expect(performance.now() - start).toBeLessThan(5_000)
+      const again = yield* search([...files, ".env"]).pipe(Effect.forkScoped)
+      const [secret] = yield* waitForPending(1)
+      expect(secret.patterns).toEqual([".env"])
+      yield* reply({ requestID: secret.id, reply: "reject" })
+      yield* Fiber.await(again)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "ask - a command line that gives a program its input is not answered by an earlier always",
+  () =>
+    Effect.gen(function* () {
+      const command = (patterns: string[], fed: boolean) =>
+        ask({
+          sessionID: SessionID.make("session_fed"),
+          permission: "bash",
+          patterns,
+          metadata: { command: patterns.join(" | "), ...(fed ? { fed } : {}) },
+          always: fed ? [] : patterns,
+          ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+        })
+      const first = yield* command(["echo x", "sh"], false).pipe(Effect.forkScoped)
+      const [question] = yield* waitForPending(1)
+      const waiting = yield* command(["echo x", "sh"], true).pipe(Effect.forkScoped)
+      yield* waitForPending(2)
+      yield* reply({ requestID: question.id, reply: "always" })
+      yield* Fiber.join(first)
+      expect(yield* command(["sh"], false)).toBeUndefined()
+
+      // Neither the one that waited meanwhile nor a later one.
+      expect((yield* list()).map((item) => item.metadata.fed)).toEqual([true])
+      const later = yield* command(["echo x", "sh"], true).pipe(Effect.forkScoped)
+      const pending = yield* waitForPending(2)
+      yield* reply({ requestID: pending[0].id, reply: "reject" })
+      yield* Fiber.await(waiting)
+      yield* Fiber.await(later)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "ask - a command that may read past the folder is answered only by an always for its own text",
+  () =>
+    Effect.gen(function* () {
+      const command = (pattern: string, always: string[], exact = true) =>
+        ask({
+          sessionID: SessionID.make("session_exact"),
+          permission: "bash",
+          patterns: [pattern],
+          metadata: { command: pattern, ...(exact ? { exact } : {}) },
+          always,
+          ruleset: [{ permission: "bash", pattern: "*", action: "ask" }],
+        })
+      for (const [pattern, always, exact] of [
+        ["cat a.txt", ["cat *"], false],
+        ["cat ../a.txt", ["cat ../a.txt"], true],
+      ] as const) {
+        const asked = yield* command(pattern, [...always], exact).pipe(Effect.forkScoped)
+        const [question] = yield* waitForPending(1)
+        expect(question.patterns).toEqual([pattern])
+        yield* reply({ requestID: question.id, reply: "always" })
+        yield* Fiber.join(asked)
+      }
+      expect(yield* command("cat b.txt", ["cat *"], false)).toBeUndefined()
+      expect(yield* command("cat ../a.txt", ["cat ../a.txt"])).toBeUndefined()
+      for (const pattern of ["cat ../b.txt", "cat *"]) {
+        const asked = yield* command(pattern, []).pipe(Effect.forkScoped)
+        const [question] = yield* waitForPending(1)
+        expect(question.patterns).toEqual([pattern])
+        yield* reply({ requestID: question.id, reply: "reject" })
+        yield* Fiber.await(asked)
+      }
+    }),
+  { git: true },
+)
+
+it.instance(
+  "ask - a read of many files lists the ones that need an answer, a command all of its parts",
+  () =>
+    Effect.gen(function* () {
+      const asked = (permission: string, patterns: string[], ruleset: PermissionV1.Ruleset) =>
+        ask({
+          sessionID: SessionID.make("session_listed"),
+          permission,
+          patterns,
+          metadata: {},
+          always: ["*"],
+          ruleset,
+        }).pipe(Effect.forkScoped)
+
+      const read = yield* asked(
+        "read",
+        ["a.txt", "b.txt", ".env", "c.txt"],
+        Permission.fromConfig({ read: { "*": "allow", "*.env": "ask" } }),
+      )
+      yield* waitForPending(1)
+      const command = yield* asked(
+        "bash",
+        ["ls", "rm x"],
+        Permission.fromConfig({ bash: { "*": "ask", "ls *": "allow" } }),
+      )
+      const pending = yield* waitForPending(2)
+      expect(pending.map((item) => item.patterns)).toEqual([[".env"], ["ls", "rm x"]])
+
+      yield* reply({ requestID: pending[0]!.id, reply: "reject" })
+      for (const fiber of [read, command]) expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true)
+    }),
+  { git: true },
+)
+
+it.instance(
   "reply - reject cancels all pending for same session",
   () =>
     Effect.gen(function* () {
