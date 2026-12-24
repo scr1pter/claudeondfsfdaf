@@ -60,6 +60,7 @@ async function open(page: Page) {
     globalConfig: permission("deny"),
   })
   await answerMemory(page)
+  await answerMemory(page, "4197")
   await page.route(/\/config\/trust(?:\/revoke)?(?:\?|$)/, (route) =>
     route.fulfill({
       headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
@@ -97,7 +98,10 @@ async function ready(page: Page) {
 const settings = (page: Page) => page.locator('[data-vxs-place="settings"]')
 const use = (page: Page) => page.getByRole("switch", { name: "Vector can use the browser" })
 const pick = (page: Page, name: string) =>
-  settings(page).getByRole("navigation").getByRole("button", { name: new RegExp(`^${name}\\b`) }).click()
+  settings(page)
+    .getByRole("navigation")
+    .getByRole("button", { name: new RegExp(`^${name}\\b`) })
+    .click()
 
 const there = `/server/${base64Encode(remote)}/session/ses_there`
 
@@ -118,11 +122,28 @@ test("over a session on another server, every page reads and saves there", async
     .toEqual(["4197"])
   await expect(use(page)).toBeChecked()
 
-  for (const name of ["Permissions", "Memory", "Models", "Agents", "Playbooks", "GitHub", "Repository trust", "Vectorscope"]) {
+  for (const name of [
+    "General",
+    "Permissions",
+    "Memory",
+    "Vector Local",
+    "GitHub",
+    "Agents",
+    "Providers & keys",
+    "Default models",
+    "Repository trust",
+  ]) {
     await pick(page, name)
     await expect(settings(page).getByText(note), name).toBeVisible()
-    await page.waitForTimeout(400)
+    await page.waitForTimeout(250)
   }
+  // The last one is Repository trust: withdrawing it goes to the session's server as well.
+  await settings(page)
+    .getByRole("button", { name: /^Stop trusting/ })
+    .click()
+  await expect
+    .poll(() => calls.filter((call) => call.path === "/config/trust/revoke").map((c) => c.port))
+    .toEqual(["4197"])
   // The same path on the window's server is another folder: nothing was written there, and no page asked it about one.
   const pages = /^\/(?:memory|permission\/approved|config\/trust|agent|file)/
   expect(calls.filter((call) => call.port === windowPort && call.method !== "GET")).toEqual([])
@@ -144,7 +165,10 @@ test("the session's server is removed while Settings is open: its pages say so a
   await ready(page)
   await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
   await pick(page, "Environment & servers")
-  await settings(page).getByRole("button", { name: /build-box/ }).last().click()
+  await settings(page)
+    .getByRole("button", { name: /build-box/ })
+    .last()
+    .click()
   await page.getByRole("menuitem", { name: "Delete" }).click()
   const question = page.getByRole("alertdialog")
   if (await question.isVisible().catch(() => false)) await question.getByRole("button").last().click()
