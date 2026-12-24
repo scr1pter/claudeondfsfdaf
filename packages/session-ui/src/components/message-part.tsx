@@ -1402,7 +1402,8 @@ export function UserMessageDisplay(props: {
                 icon="reset"
                 label={i18n.t("ui.message.revertMessage")}
                 useV2={props.useV2Actions}
-                disabled={!!busy()}
+                // Off, it would lose the keyboard before the message box can take it. A second press does nothing anyway.
+                disabled={!!busy() && !vxs()}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => {
                   event.stopPropagation()
@@ -2063,6 +2064,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="bullet-list"
         trigger={{ title: i18n.t("ui.tool.list"), subtitle: getDirectory(props.input.path || "/") }}
       >
@@ -2089,6 +2091,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="magnifying-glass-menu"
         trigger={{
           title: i18n.t("ui.tool.glob"),
@@ -2122,6 +2125,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="magnifying-glass-menu"
         trigger={{
           title: i18n.t("ui.tool.grep"),
@@ -2205,6 +2209,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="window-cursor"
         trigger={{
           title: i18n.t("ui.tool.websearch"),
@@ -2278,6 +2283,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!plan().subquestions?.length}
         icon="checklist"
         trigger={{
           title: "Research plan",
@@ -2318,6 +2324,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={results().length === 0}
         icon="magnifying-glass"
         trigger={{
           title: `Search${RESEARCH_SEARCH[props.metadata.engine] ? ` · ${RESEARCH_SEARCH[props.metadata.engine]}` : ""}`,
@@ -2415,6 +2422,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="bullet-list"
         trigger={{
           title: "Research report",
@@ -3109,6 +3117,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={todos().length === 0}
         defaultOpen
         icon="checklist"
         trigger={{
@@ -3156,6 +3165,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+          still={!completed()}
         // The board shows one line; the answers are behind it.
         defaultOpen={completed() && !vxs()}
         answered={completed()}

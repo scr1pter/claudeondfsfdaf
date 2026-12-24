@@ -358,6 +358,20 @@ html[data-shell="signature"]
   background: var(--vxs-row-pressed);
 }
 
+/* Nothing to open: words, not a control. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"][data-vxs-still]:is(:hover, :active) {
+  background: transparent;
+}
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"][data-vxs-still] {
+  user-select: text;
+}
+
 html[data-shell="signature"]
   [data-vxs-transcript]
   :is([data-component="tool-trigger"], [data-component="context-tool-group-trigger"]) {
@@ -372,6 +386,13 @@ html[data-shell="signature"]
   letter-spacing: 0;
   color: var(--vxs-text-3);
   cursor: pointer;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-slot="collapsible-trigger"][data-vxs-still]
+  > [data-component="tool-trigger"] {
+  cursor: default;
 }
 
 /* The computer-use row (Commands state=running): one line, then the run's last two pictures. */
