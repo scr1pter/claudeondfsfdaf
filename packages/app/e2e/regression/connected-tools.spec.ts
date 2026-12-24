@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from "../utils/test"
-import { openSettings } from "../utils/app"
+import { openSettings, readPermission } from "../utils/app"
 import { reviewRun } from "../../src/features/connect/test-fixture"
 import { assistantMessage, child, directory, openTasks, rootID, setup, task, userMessage } from "../utils/multiagent"
 
@@ -66,6 +66,7 @@ test("connected write approval shows the full patch as text before an explicit o
     (request) =>
       request.method() === "POST" && new URL(request.url()).pathname === "/permission/per_connected_write/reply",
   )
+  await readPermission(page)
   await dock.getByRole("button", { name: "Allow once", exact: true }).click()
   expect((await approval).postDataJSON()).toEqual({ reply: "once", confirm: true })
 })

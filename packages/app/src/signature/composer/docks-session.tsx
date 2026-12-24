@@ -565,6 +565,7 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
       >
         <SessionPermissionDock
           request={props.request}
+          repository={props.repository}
           responding={props.responding}
           onDecide={props.onDecide}
           words={
