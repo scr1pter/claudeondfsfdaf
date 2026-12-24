@@ -56,7 +56,9 @@ export function SignatureChipRow(props: {
 }) {
   const [row, setRow] = createSignal<HTMLElement>()
   const [where, setWhere] = createStore<WhereLabels>({})
-  const ring = props.compact ? () => undefined : useRing()
+  const account = useRing()
+  // Read each time: the chat card over the Browser's full view turns compact and back while the row stays.
+  const ring = () => (props.compact ? undefined : account())
   const effort = () => !props.model.loading && props.effort.visible()
   const labels = createMemo<ChipLabels>(() => ({
     model: props.model.name,

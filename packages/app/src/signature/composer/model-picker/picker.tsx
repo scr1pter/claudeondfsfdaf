@@ -104,7 +104,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
         <VxsPopoverContent
           portal={false}
           data-vxs-picker="popover"
-          // Settings is a dialog, and a dialog takes Escape before anything in it: this leaves the key to the picker.
+          // A dialog of today's takes Escape before anything in it: this leaves the key to a picker opened from there.
           data-dialog-keys="capture"
           width={WIDTH}
           aria-label={language.t("vxs.models.title")}
