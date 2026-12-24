@@ -7905,6 +7905,7 @@ export type ModelCodium = {
   lab?: string
   role?: "floor" | "default" | "ceiling"
   manualOnly?: boolean
+  minPlan?: string
   locked?: {
     plan: string
     name: string

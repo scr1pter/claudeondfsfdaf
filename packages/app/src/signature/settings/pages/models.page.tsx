@@ -45,7 +45,6 @@ import {
   modelDisplayName,
   type PickerSection,
 } from "@/utils/provider-brand"
-import { signatureSample } from "../../data/sample"
 import { useCodiumRing } from "../../data/codium-ring"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
@@ -275,11 +274,11 @@ function CodiumSection(props: { lists: Lists; query: string; off: boolean }) {
       (item) => matchRank(item, props.query.toLowerCase(), props.lists.now) !== undefined,
     ),
   )
-  // The catalog names the cheapest plan only for a model the account does not have. For the others the page says
-  // nothing; only the boards' sample names their plans.
+  // The plan a model starts at, as the engine's list says it. An older one names it only for a model the account does
+  // not have, and then the page says nothing for the others.
   const tag = (item: Item) => {
     const locked = item.codium?.locked
-    const id = locked?.plan ?? signatureSample().codiumPlans?.[item.id]
+    const id = locked?.plan ?? item.codium?.minPlan
     if (!id) return
     const name = locked?.name ?? CodiumPlan.name(id)
     if (!name) return

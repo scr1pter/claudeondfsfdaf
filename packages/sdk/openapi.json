@@ -57724,6 +57724,9 @@
           "manualOnly": {
             "type": "boolean"
           },
+          "minPlan": {
+            "type": "string"
+          },
           "locked": {
             "type": "object",
             "properties": {
