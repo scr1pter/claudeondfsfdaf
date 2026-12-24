@@ -161,13 +161,33 @@ for (const on of [true, false]) {
     expect(await launched(page)).toEqual([])
   })
 
-  test(`${design}, an agent starts for this computer's session with another server selected`, async ({ page }) => {
+  test(`${design}, an agent starts and opens for this computer's session with another server selected`, async ({
+    page,
+  }) => {
     const made = await open(page, { selected: "box", at: "here", on, session: true })
     await launch(page)
     await expect.poll(() => launched(page)).toEqual(["ses_open"])
     expect(made).toEqual([])
+    // Its session is on this computer, where the stand-in made it.
+    await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(servers.here)}/session/ses_swarm2`))
   })
 }
+
+test("a terminal command in a draft is not a message in the session the Editor makes, and the history has it", async ({
+  page,
+}) => {
+  await open(page, { selected: "here", at: "here", on: true })
+  await box(page).click()
+  await page.keyboard.type("!")
+  await page.keyboard.type("rm -rf dist")
+  await mode(page).getByRole("button", { name: "Editor" }).click()
+  await expect(page).toHaveURL(/ses_made/)
+  await expect(box(page)).toHaveText("")
+  await box(page).click()
+  await page.keyboard.type("!")
+  await page.keyboard.press("ArrowUp")
+  await expect(box(page)).toHaveText("rm -rf dist")
+})
 
 test("a draft's model goes with it into the session the Editor makes", async ({ page }) => {
   // The repository's settings name a model, which a session without a choice of its own takes.

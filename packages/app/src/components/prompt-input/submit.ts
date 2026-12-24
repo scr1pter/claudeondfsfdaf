@@ -853,6 +853,11 @@ const terminalBox = (box: object) => !!shown.get(box)?.some((mode) => mode() ===
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()
 
+type Made = { id: string; directory: string }
+// The composer of each draft on screen, with what it gives the session that its draft becomes without being sent.
+const drafting = new Map<string, (session: Made) => void>()
+export const handDraft = (draftID: string, session: Made) => drafting.get(draftID)?.(session)
+
 /** `from` is the repository the draft was in when it was sent: it may be in another by now. */
 export type NewSessionWorktreeMade = (
   directory: string,
@@ -970,6 +975,22 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus()
       })
     })
+  })
+  createEffect(() => {
+    const draftID = search.draftId
+    if (!draftID || params.id) return
+    const hand = (session: Made) => {
+      if (input.autoAccept() && !planMode.enabled()) void permission.enableAutoAccept(session.id, session.directory)
+      if (input.askInSession?.()) void permission.disableAutoAccept(session.id, session.directory)
+      local.session.promote(session.directory, session.id)
+      const box = prompt.capture()
+      if (input.mode() !== "shell" || !box.dirty()) return
+      // The session's box starts as a message box, where a command would go to the model. It stays in the history.
+      input.addToHistory(box.current(), "shell")
+      box.reset()
+    }
+    drafting.set(draftID, hand)
+    onCleanup(() => drafting.get(draftID) === hand && drafting.delete(draftID))
   })
 
   const errorMessage = (err: unknown) => {
