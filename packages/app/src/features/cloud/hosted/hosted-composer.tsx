@@ -251,7 +251,6 @@ function useRetention(chat: () => Chat) {
     final: () => !connection() || (missing() !== undefined && missing() === chat().session) || zdr.guest(),
     /** The answer to act on: read again first what is not known. */
     ask: async () => {
-      if (!connection()) return verdict()
       const late = new Promise<void>((resolve) => setTimeout(resolve, RETENTION_WAIT_MS))
       await Promise.all([zdr.ensure(RETENTION_WAIT_MS), Promise.race([readChat(), late])])
       return verdict()
@@ -319,7 +318,9 @@ export function useHostedControls(
   runs: () => string[] = () => computer.live().map((session) => session.id),
 ) {
   const language = useLanguage()
-  const owner = getOwner()
+  // The bar's contexts without the bar: what still hangs from a component misses the updates of the page change that
+  // takes that component away.
+  const detached = { owned: null, cleanups: null, owner: null, context: getOwner()?.context ?? null }
   /** Closes the run's window, if it can type, once the person may only watch. */
   const closeOn = (run: string, held: () => string | undefined) =>
     createEffect(() => {
@@ -356,7 +357,7 @@ export function useHostedControls(
       const control = useHostedControl(() => computer.chat(run, from))
       closeOn(run, control.held)
       createEffect(() => control.held() && queueMicrotask(end))
-    }, owner)
+    }, detached)
   }
   return {
     /** Why the person can only watch: zero data retention is on, or cannot be read. */

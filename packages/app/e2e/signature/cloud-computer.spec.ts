@@ -933,8 +933,10 @@ test("after a reload of the page, a window that can type still closes under zero
 })
 
 test("a run without a known chat keeps to the one its window was opened from", async ({ page }) => {
+  const retention = { ...OFF }
+  const events: object[] = []
   const metadata = { [OTHER_CHAT]: { [ZDR_STICKY_METADATA]: true } }
-  await open(page, { linked: [], metadata }, { on: false, retention: () => OFF })
+  await open(page, { linked: [], metadata }, { on: false, events, retention: () => retention })
   const today = page.locator('[data-component="hosted-bar"]')
   await today.getByRole("button", { name: "Take over" }).click()
   await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "control" }])
@@ -946,4 +948,8 @@ test("a run without a known chat keeps to the one its window was opened from", a
   await expect(today).toContainText(ONLY_WATCH)
   await page.waitForTimeout(1_000)
   expect(await calls(page, "end-control")).toEqual([])
+  // From there its own chat still counts.
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
 })
