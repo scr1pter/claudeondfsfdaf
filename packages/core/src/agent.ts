@@ -19,11 +19,14 @@ export const Color = Agent.Color
 export const Info = Agent.Info
 export type Info = Agent.Info
 
+// A registry's and a cluster's logins, which the first engine asks for too and a review has no list for.
+const LOGIN_FILES = [".docker/config.json", ".kube/*"].flatMap((name) => [name, `*/${name}`])
+
 /** The read rules every built-in agent starts from: what a review holds back asks first, the example file does not. */
 export const readDefaults: Permission.Ruleset = [
   { action: "read", resource: "*", effect: "allow" },
-  ...HELD_FILES.flatMap((held) =>
-    held.patterns.map((resource): Permission.Rule => ({ action: "read", resource, effect: "ask" })),
+  ...[...HELD_FILES.flatMap((held) => held.patterns), ...LOGIN_FILES].map(
+    (resource): Permission.Rule => ({ action: "read", resource, effect: "ask" }),
   ),
   { action: "read", resource: "*.env.example", effect: "allow" },
 ]

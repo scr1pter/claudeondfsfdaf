@@ -147,6 +147,8 @@ describe("AgentV2", () => {
         .flatMap((file) => [file, file.toUpperCase()])
         .concat(".env", "config/server.pem", "deploy/tls.key", "/home/you/.ssh/config", "/home/you/.aws/credentials")
       expect(held.filter((file) => !heldReason(file))).toEqual([])
+      // The first engine asks for these too, which hold a registry's and a cluster's logins.
+      held.push(".docker/config.json", "/srv/you/.docker/config.json", ".kube/config", "/srv/you/.kube/config")
       const plain = ["src/key.ts", "docs/env.md", ".env.example", "keys/README.md", "src/credentials.ts", ".gitignore"]
       const effects = (id: string, files: string[]) =>
         agent
