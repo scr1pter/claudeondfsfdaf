@@ -86,6 +86,8 @@ export type BrowserTab = {
   private?: boolean
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
   gestureAt?: number
+  /** The page it is loading, or loaded last, was opened by a command of Vector's or in answer to one. */
+  vectorsLoad?: boolean
 }
 
 export type BrowserContext = {
@@ -115,6 +117,8 @@ export type BrowserContext = {
   intent: NavigationIntent
   /** Ends the agent's command that runs here: it stops at its next step, and the user's own clicks count again. */
   endTurn?: () => void
+  /** The page had the keyboard when a dialog, a menu or a toast hid it. */
+  refocus?: boolean
   /** The user has the page this context's panel shows: they took it over, or Vector handed it to them. */
   held?: boolean
   /** The user entered an address before its page had a place in the panel, at this time: it gets the keyboard there. */
@@ -215,6 +219,8 @@ const COVERS_PRIVATE = new Set(["openTab", "switchTab", "detach", "setVisible"])
 // The commands that press keys, for which the page takes the keyboard.
 const KEY_COMMANDS = new Set(["type", "typeRef", "press"])
 const TURN_OVER = "This command was ended before it was done, so Vector stopped where it was."
+// How long the last key or click of an ended command may take to reach the page, where it would pass for the user's.
+const KEY_SETTLE_MS = 100
 // How long an address the user entered waits for its page to get a place in the panel.
 const FOCUS_WAIT_MS = 1_000
 // Commands that start no browser for a context that has none.
@@ -351,12 +357,16 @@ export function setWindowVisible(
     const tab = activeTab(context)
     if (context.hostWindow !== window || !tab || tab.window !== window || tab.view.webContents.isDestroyed()) continue
     if (!visible && tab.view.getVisible()) {
+      context.refocus = tab.view.webContents.isFocused()
       tab.view.setVisible(false)
       context.covered = true
     }
     if (visible && context.covered) {
       tab.view.setVisible(true)
       context.covered = false
+      // Hiding a view takes the keyboard from it. The user who was typing in the page goes on there.
+      if (context.refocus && window.isFocused()) tab.view.webContents.focus()
+      context.refocus = false
     }
   }
 }
@@ -584,7 +594,7 @@ function watchIdle() {
   idleTimer.unref?.()
 }
 
-function emitPageEvent(context: BrowserContext, tab = activeTab(context)) {
+function emitPageEvent(context: BrowserContext, tab = activeTab(context), crashed = false) {
   if (!tab || tab.id !== context.active) return
   emitActivity(context)
   const contents = tab.view.webContents
@@ -597,6 +607,7 @@ function emitPageEvent(context: BrowserContext, tab = activeTab(context)) {
     canGoBack: contents.navigationHistory.canGoBack(),
     canGoForward: contents.navigationHistory.canGoForward(),
     loading: contents.isLoading(),
+    ...(crashed ? { crashed } : {}),
   }
   context.hostWindow.webContents.send("browser-agent-page-event", payload)
 }
@@ -628,6 +639,11 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     const before = context.intent.userInputAt
     recordPageInput(context.intent, input.type, Date.now())
     if (context.intent.userInputAt !== before) tab.gestureAt = context.intent.userInputAt
+  })
+  contents.on("did-start-navigation", (details) => {
+    if (details?.isSameDocument || details?.isMainFrame === false) return
+    const vectors = context.intent.driving > 0 || Date.now() < context.intent.drivenUntil
+    tab.vectorsLoad = vectors && tab.gestureAt === undefined
   })
   // A popup or a link to a new tab the agent opens comes up in a tab of its own, which is then the one shown and
   // driven; with every tab open, it loads in place. One the user opens with their own click in Preview, which has no
@@ -704,6 +720,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   })
   contents.on("render-process-gone", (_event, details) => {
     tab.pageErrors = [...tab.pageErrors, `Renderer stopped: ${details.reason}`].slice(-40)
+    if (details.reason !== "clean-exit") emitPageEvent(context, tab, true)
   })
   contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
     if (errorCode === -3) return
@@ -850,7 +867,7 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
     // A panel that starts anew does not know yet that the page is in the browser's own window: it does not take it.
     const host = context.hostWindow
     if (host && host !== win && !host.isDestroyed() && ownWindows.has(host)) return
-    ensureBrowserView()
+    if (context.tabs.length === 0 || activeTab(context)) ensureBrowserView()
     // A window's Preview shows one browser: the one it showed before goes back to the park window.
     for (const item of contexts.values()) {
       if (item === context || item.hostWindow !== win) continue
@@ -974,7 +991,7 @@ function activate(context: BrowserContext, tab: BrowserTab) {
   emitPageEvent(context)
 }
 
-// Takes a tab out of its context and closes its page. When it was the active one, the tab before it is shown.
+// Takes a tab out of its context and closes its page.
 function removeTab(context: BrowserContext, tab: BrowserTab) {
   const index = context.tabs.indexOf(tab)
   if (index === -1) return
@@ -982,10 +999,25 @@ function removeTab(context: BrowserContext, tab: BrowserTab) {
   dropTab(tab)
   if (context.active === tab.id) {
     countUserTab(context)
-    context.active = context.tabs[Math.max(0, index - 1)]?.id
+    context.active = nextTab(context, tab, index)?.id
   }
   place(context)
   emitPageEvent(context)
+}
+
+/**
+ * The tab shown once the active one is gone: the one before it. When neither the user closed it nor it was theirs, a
+ * page they keep private does not come up in its place, where it would lock Vector and every other task out: the nearest
+ * other one does, or none, and the panel is blank until the user picks one.
+ */
+function nextTab(context: BrowserContext, gone: BrowserTab, index: number) {
+  const before = context.tabs[Math.max(0, index - 1)]
+  if (gone.private || contextStorage.getStore()?.user) return before
+  const near = (tab: BrowserTab) => {
+    const at = context.tabs.indexOf(tab)
+    return at < index ? index - 1 - at : at - index + 0.5
+  }
+  return context.tabs.filter((tab) => !tab.private).sort((a, b) => near(a) - near(b))[0]
 }
 
 function countUserTab(context: BrowserContext) {
@@ -998,7 +1030,11 @@ function countUserTab(context: BrowserContext) {
  */
 function tabTaken() {
   const turn = contextStorage.getStore()
-  return !!turn && !turn.user && turn.userTabs !== turn.context.userTabs
+  return !!turn && tabTakenFrom(turn)
+}
+
+function tabTakenFrom(turn: Turn) {
+  return !turn.user && turn.userTabs !== turn.context.userTabs
 }
 
 function dropTab(tab: BrowserTab) {
@@ -1042,6 +1078,7 @@ function detachView(event: IpcMainInvokeEvent | undefined) {
 function letGo(context: BrowserContext) {
   context.hostWindow = undefined
   context.held = false
+  context.refocus = false
   context.focusAt = undefined
   context.covered = false
   place(context)
@@ -1133,8 +1170,16 @@ function setShared(tabId: string | undefined, shared: boolean) {
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.navigationHistory.clear()
   }
   tab.private = !shared
+  if (!shared) stopVectorsLoad(tab)
   if (!shared && tab.id === context.active) context.endTurn?.()
   emitPageEvent(context)
+}
+
+// A page Vector asked for that is still on its way would replace the one the user has just taken for themselves.
+function stopVectorsLoad(tab: BrowserTab | undefined) {
+  const contents = tab?.view.webContents
+  if (!tab?.vectorsLoad || !contents || contents.isDestroyed() || !contents.isLoading()) return
+  contents.stop()
 }
 
 function ensureView() {
@@ -1151,22 +1196,31 @@ function takeKeyboard() {
   contents.focus()
 }
 
+// Nobody types in a page that crashed, or in a window that is minimized or not shown.
+function inUse(context: BrowserContext) {
+  const window = context.hostWindow
+  const contents = activeTab(context)?.view.webContents
+  if (!window || window.isDestroyed() || !contents || contents.isDestroyed()) return false
+  return window.isVisible() && !window.isMinimized() && !contents.isCrashed()
+}
+
 function refuseKeyboard() {
   const turn = contextStorage.getStore()
   if (!turn?.agent) return
   // A page of its own that the user had is Vector's again the moment its command comes: they gave it back.
   const theirs = Array.from(contexts.values()).some(
-    (context) => privateShown(context) || (context !== turn.context && !!context.held && !!context.hostWindow),
+    (context) => inUse(context) && (privateShown(context) || (context !== turn.context && !!context.held)),
   )
   if (theirs) throw new Error(KEYBOARD_BUSY)
 }
 
 /**
  * The page keys are going to, asked again before each: it can go private between two, or open or close a tab in answer
- * to one, and the rest of them would land on the page that came in front.
+ * to one, and the rest of them would land on the page that came in front. The user can also take a page of another task.
  */
 function samePage(contents: Electron.WebContents) {
   if (ensureView() !== contents) throw new Error(PAGE_CHANGED)
+  refuseKeyboard()
   return contents
 }
 
@@ -1202,6 +1256,7 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
       throw new Error(friendly, { cause: error })
     }
   }
+  if (contextStorage.getStore()?.over) throw new Error(TURN_OVER)
   tab.title = contents.getTitle()
   pushAction(`Opened ${target}`)
 }
@@ -1350,6 +1405,8 @@ export async function type(selector: string, text: string) {
     samePage(contents)
     // Let the queued input events flush and the framework re-render.
     await new Promise((resolve) => setTimeout(resolve, 80))
+    // The last key can open a page of its own, and the text must not be written there.
+    samePage(contents)
   }
 
   // Phase 3: verify what actually landed, a field's value or the text an editable element shows. If trusted typing
@@ -1391,6 +1448,7 @@ export async function typeRef(ref: string, text: string) {
     if (moved) throw new Error(`Focus left ${ref} while Vector typed, so it stopped. Observe the page again.`)
     samePage(contents)
     await new Promise((resolve) => setTimeout(resolve, 80))
+    samePage(contents)
   }
   const shown = await runPageScript<string | undefined>(fieldValue, ref)
   if (shown !== undefined && sameText(shown, text)) {
@@ -1999,23 +2057,30 @@ export async function runBrowserAgent(
       begin: () => {
         if (user || turn.over || !DRIVING_COMMANDS.has(command)) return
         automation.begin()
-        context.tabs.forEach((tab) => (tab.gestureAt = undefined))
+        // Vector does nothing on a private page, so what the user did there stays theirs.
+        context.tabs.filter((tab) => !tab.private).forEach((tab) => (tab.gestureAt = undefined))
       },
     }
-    const end = () => {
+    const end = (settle?: number) => {
       turn.over = true
-      automation.end(Date.now())
+      automation.end(Date.now(), settle)
+    }
+    // The user took the page: their own clicks count at once, and nothing of Vector's is still to come up in it.
+    const taken = () => {
+      if (turn.over) return
+      if (!tabTakenFrom(turn)) stopVectorsLoad(activeTab(context))
+      end(KEY_SETTLE_MS)
     }
     ended.end = end
     // Only the command that has its turn on the page: a close or a hide beside it must not take its place.
-    if (agent && !immediate) context.endTurn = end
-    gone?.addEventListener("abort", end, { once: true })
+    if (agent && !immediate) context.endTurn = taken
+    gone?.addEventListener("abort", taken, { once: true })
     try {
       return await contextStorage.run(turn, () => runBrowserAgentInContext(event, input))
     } finally {
       automation.end(Date.now())
-      gone?.removeEventListener("abort", end)
-      if (context.endTurn === end) context.endTurn = undefined
+      gone?.removeEventListener("abort", taken)
+      if (context.endTurn === taken) context.endTurn = undefined
     }
   }
   // The app's indicator shows a command running on the agent's browser; the Preview's own resizing says nothing.
@@ -2112,7 +2177,9 @@ async function runBrowserAgentInContext(
       const context = currentContext()
       return { ...stoppedReport(), browserStatus: "running", tabs: tabList(context), activeTab: context.active }
     }
-    if (!NO_PAGE_COMMANDS.has(command)) ensureBrowserView()
+    // With only private pages left and none in front, the panel opens no page of its own: the user picks one.
+    const between = !!event && currentContext().tabs.length > 0 && !activeTab(currentContext())
+    if (!NO_PAGE_COMMANDS.has(command) && !between) ensureBrowserView()
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
     if (CHOOSER_COMMANDS.has(command) && activeTab(currentContext())?.chooser !== true) throw new Error(CHOOSER_UNHELD)

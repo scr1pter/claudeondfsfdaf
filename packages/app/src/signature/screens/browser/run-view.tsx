@@ -19,6 +19,9 @@ const box = (element: Element): Box => {
 /** A paused page is the user's to click, so over the desktop's own page the pill that says so leaves again. */
 const PAUSED_FOR = 4_000
 
+/** Gives the chat card the keyboard, while there is one over the page. */
+export const cardKeys: { take?: () => void } = {}
+
 export function BrowserRunView(props: { browser: BrowserController }) {
   const location = useLocation()
   const key = props.browser.sessionKey
@@ -92,6 +95,16 @@ export function BrowserRunView(props: { browser: BrowserController }) {
     if (!native || !at || at.width === 0) return
     void place?.({ route: location.pathname, bounds: at }).catch(() => undefined)
   })
+  if (native) {
+    const take = () => {
+      const at = bounds()
+      if (at?.width) void place?.({ route: location.pathname, bounds: at, focus: true }).catch(() => undefined)
+    }
+    cardKeys.take = take
+    onCleanup(() => {
+      if (cardKeys.take === take) cardKeys.take = undefined
+    })
+  }
   onCleanup(() => {
     if (native) void place?.({ route: location.pathname }).catch(() => undefined)
   })
@@ -131,7 +144,12 @@ export function BrowserRunView(props: { browser: BrowserController }) {
       <Show when={pill()} keyed>
         {(shown) => (
           <div data-vxs-part="step-pill">
-            <div role="status" aria-live={shown.tone === "driving" ? "off" : undefined} ref={setDrawn} data-tone={shown.tone}>
+            <div
+              role="status"
+              aria-live={shown.tone === "driving" ? "off" : undefined}
+              ref={setDrawn}
+              data-tone={shown.tone}
+            >
               <span data-slot="glyph">
                 <Show when={shown.tone !== "waiting"} fallback={<NeedsGlyph />}>
                   <Show when={shown.tone === "driving"} fallback={<PausedGlyph />}>

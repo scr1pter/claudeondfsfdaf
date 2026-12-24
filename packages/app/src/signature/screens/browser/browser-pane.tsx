@@ -44,7 +44,7 @@ import {
   WindowGlyph,
 } from "./glyphs"
 import { INSPECT_VIEW_AVAILABLE } from "./inspect-view"
-import { BrowserRunView } from "./run-view"
+import { BrowserRunView, cardKeys } from "./run-view"
 import { SiteData } from "./site-data"
 import { StepsDrawer } from "./steps-drawer"
 
@@ -178,7 +178,17 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
         .map((node) => node.getBoundingClientRect())
         .some((box) => lies(box, page))
       browser.cover("other", over)
-      browser.cover("toast", [...document.querySelectorAll(TOASTS)].some((node) => lies(node.getBoundingClientRect(), page)))
+      // The page ends above a toast. Hiding it would take the keyboard from it, and the chat card with it; only a page
+      // with no room left above the toast is hidden.
+      const top = Math.min(
+        ...[...document.querySelectorAll(TOASTS)]
+          .map((node) => node.getBoundingClientRect())
+          .filter((box) => lies(box, page))
+          .map((box) => box.top - TOAST_GAP),
+      )
+      const room = top - page.top >= PAGE_LEAST
+      browser.cut(Number.isFinite(top) && room ? page.bottom - top : 0)
+      browser.cover("toast", Number.isFinite(top) && !room)
     }
     // Toasts come and go inside a region that stays. It may be drawn after this panel, so it is looked for each time.
     const regions = () =>
@@ -612,7 +622,11 @@ function Address(props: { browser: BrowserController }) {
         const typed = value().trim()
         if (!typed) return
         field?.blur()
-        void props.browser.navigate(typed)
+        void props.browser.navigate(typed).then((taken) => {
+          if (taken || draft() !== undefined) return
+          setDraft(typed)
+          ready()
+        })
       }}
     >
       <Show when={parts().secure}>
@@ -671,6 +685,9 @@ function Address(props: { browser: BrowserController }) {
 
 const TOAST_REGIONS = '[data-vxs="toast-region"], [data-component="toast-v2-region"], [data-component="toast-region"]'
 const TOASTS = '[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]'
+/** Between the page's end and a toast, and the least height of a page worth showing above one. */
+const TOAST_GAP = 8
+const PAGE_LEAST = 160
 const lies = (box: DOMRect, page: DOMRect) =>
   box.width > 0 && box.right > page.left && box.left < page.right && box.bottom > page.top && box.top < page.bottom
 
@@ -684,6 +701,8 @@ function review(browser: BrowserController) {
   if (!browserRuns(browser.sessionKey)) return focusAsk()
   setRunCard(browser.sessionKey, { minimized: false, tab: "chat" })
   if (!api?.chatCard) return void requestAnimationFrame(focusAsk)
+  // The button is pressed in this page; the question is in the card's, which needs the keyboard to be answered.
+  cardKeys.take?.()
   askCopies(browser.sessionKey, { do: "review" })
 }
 
