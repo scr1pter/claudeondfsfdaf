@@ -438,6 +438,8 @@ test("the view hides under every dialog, drawer and full screen of the app's own
     const shown = page
       .getByRole("dialog", { name: surface.says })
       .or(page.getByRole("complementary", { name: surface.says }))
+      // Vectorscope is a page of its own, where the chat was.
+      .or(page.locator("[data-vxs-place]").getByRole("region", { name: surface.says, exact: true }))
     await expect(shown).toBeVisible()
     // What a press in the middle of the screen would reach is the surface's, or the shade's behind a dialog.
     await expect

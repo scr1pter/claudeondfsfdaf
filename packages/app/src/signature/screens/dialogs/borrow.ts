@@ -3,6 +3,7 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { createEffect, onCleanup } from "solid-js"
 import { useCommand } from "@/context/command"
+import { lastPlace } from "../../frame/last-place"
 
 const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
 
@@ -13,11 +14,13 @@ const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
  * a new message) keeps it.
  */
 export function returnFocus(surface: () => HTMLElement | undefined) {
-  const place = { back: undefined as HTMLElement | undefined }
+  // The menu that opened the surface may have let go of the focus already, and not handed it to its button yet.
+  const place = { back: lastPlace() }
   const note = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement) || target === document.body || surface()?.contains(target)) return
-    if (target.closest('[role="menu"], [data-focus-trap]')) return
-    place.back = target
+    if (target.closest("[data-focus-trap]")) return
+    // The surface can leave before its menu is gone and has handed over: a row stands for the menu's button.
+    place.back = target.closest('[role="menu"]') ? lastPlace() : target
   }
   const arrive = (event: FocusEvent) => note(event.target)
   const leave = (event: FocusEvent) => note(event.relatedTarget)

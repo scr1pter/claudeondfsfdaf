@@ -11,6 +11,7 @@ import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { giveFocusBack } from "../settings/pages/give-focus-back"
+import { lastPlace, trackLastPlace } from "./last-place"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
@@ -62,30 +63,13 @@ const SETTINGS = '[data-vxs-settings="content"]'
 const FALLBACK = `[data-component="prompt-input"], ${SETTINGS}`
 
 /**
- * Nowhere the keyboard goes back to: today's dialogs, those of the new design, where a question is an alertdialog, and
- * a menu, whose rows are gone with it.
- */
-const PASSING = '[role="dialog"], [role="alertdialog"], [data-dialog-layer], [role="menu"]'
-
-/**
  * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
  * opened with `dialog.show` have no trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
  */
 function useDialogFocus() {
   const dialog = useDialog()
-  const focus = {
-    last: undefined as HTMLElement | undefined,
-    timer: undefined as ReturnType<typeof setTimeout> | undefined,
-  }
-  makeEventListener(document, "focusin", (event) => {
-    if (!(event.target instanceof HTMLElement)) return
-    // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
-    const menu = event.target.closest('[role="menu"]')
-    const place = menu
-      ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`)
-      : event.target
-    if (place && !place.closest(PASSING)) focus.last = place
-  })
+  const focus = { timer: undefined as ReturnType<typeof setTimeout> | undefined }
+  trackLastPlace()
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
   // What was said yes to can still be saved, which disables the control that asked, or takes it away in the end. The
   // page of Settings has the keyboard meanwhile (`resting`) and hands it on, unless the person has gone elsewhere.
@@ -105,7 +89,7 @@ function useDialogFocus() {
       () => !!dialog.active,
       (open, before) => {
         clearTimeout(focus.timer)
-        if (!open && before) restore(focus.last, 10, 0)
+        if (!open && before) restore(lastPlace(), 10, 0)
       },
     ),
   )
