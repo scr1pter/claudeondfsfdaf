@@ -4339,6 +4339,7 @@ describe("the plan", () => {
     const op = { op: "approve" as const, version: "part-1", mode: "manual" as const }
     const plan = { step: "s3", number: 3, title: "Show a note" }
     const sent = await planComposer("session-1")?.send({
+      sessionID: "session-1",
       text: "Approved the plan. Run it in Manual.",
       op,
       context: [{ key: "k", type: "file", path: "Plan · Step 3", comment: "Say ‘stale’", plan }],
@@ -4362,10 +4363,28 @@ describe("the plan", () => {
     await submit.handleSubmit(event)
     expect(queued).toHaveLength(1)
     const op = { op: "approve" as const, version: "part-1", mode: "manual" as const }
-    expect(await planComposer("session-1")?.send({ text: "Approved the plan.", op, context: [] })).toBe(true)
+    const message = { sessionID: "session-1", text: "Approved the plan.", op, context: [] }
+    expect(await planComposer("session-1")?.send(message)).toBe(true)
     expect(queued).toHaveLength(1)
     expect(sentPrompts).toHaveLength(1)
     expect(first()?.metadata).toEqual({ [KEY]: op })
+  })
+
+  test("a plan message never goes to the session opened before it is sent", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    composer({ signature: true })
+    // "Approve and run" sets the mode first, and holds the composer meanwhile.
+    const held = planComposer("session-1")
+    const op = { op: "approve" as const, version: "part-1", mode: "full" as const }
+    const message = { sessionID: "session-1", text: "Approved the plan.", op, context: [] }
+    params.id = "session-2"
+    expect(await held?.send(message)).toBe(false)
+    expect(sentPrompts).toEqual([])
+    expect(toasts.map((item) => item.title)).toEqual(["prompt.toast.promptSendFailed.title"])
+    params.id = "session-1"
+    expect(await held?.send(message)).toBe(true)
+    expect(sentPrompts.map((item) => item.input)).toMatchObject([{ sessionID: "session-1" }])
   })
 
   test("a plan message that could not be sent says so to its caller", async () => {
@@ -4375,6 +4394,7 @@ describe("the plan", () => {
     promptError = new Error("offline")
     expect(
       await planComposer("session-1")?.send({
+        sessionID: "session-1",
         text: "Continue the plan from step 3",
         op: { op: "continue", step: "s3" },
         context: [],

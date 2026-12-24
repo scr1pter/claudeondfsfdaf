@@ -1370,7 +1370,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // The session route keeps this composer when only the session changes, so a send that outlasts a switch would
     // otherwise go to the session now open. A draft tab has no session id: its draft id names it instead, and the tab
     // the send started on is the one promoted to the new session.
-    const sessionID = params.id
+    const sessionID = prepared?.sessionID ?? params.id
     const draftID = search.draftId
     const from = {
       ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),

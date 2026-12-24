@@ -96,6 +96,7 @@ export function usePlanActions(plan: UsePlan) {
         const sent =
           (await access(session, value)) &&
           (await target.send({
+            sessionID: session.id,
             text: language.t(value === "full" ? "vxs.plan.approve.full" : "vxs.plan.approve.manual"),
             op: { op: "approve", version: held.version, mode: value },
             context: notes,
@@ -154,6 +155,7 @@ export function usePlanActions(plan: UsePlan) {
         const number = view.plan.steps.findIndex((step) => step.id === view.current) + 1
         planMode.setEnabled(false)
         const sent = await target.send({
+          sessionID: session.id,
           text: language.t("vxs.plan.continue.message", { step: number }),
           op: { op: "continue", step: view.current },
           context: [],

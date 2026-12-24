@@ -8,6 +8,8 @@ import type { buildRequestParts } from "./build-request-parts"
 type PromptTarget = ReturnType<ReturnType<typeof usePrompt>["capture"]>
 
 export type PlanMessage = {
+  /** The session of the plan. Another can be open by the time this is sent, and then it is not. */
+  sessionID: string
   text: string
   op: SessionPlan.Op
   /** Comments that go with it. */
