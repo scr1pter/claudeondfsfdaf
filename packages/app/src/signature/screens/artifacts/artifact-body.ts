@@ -221,9 +221,11 @@ export function createBodyLoader(source: BodySource) {
       )
       return entry.promise
     },
-    /** A file's bytes for a download, whatever its size. */
+    /** A file's bytes for a download, whatever its size; nothing when the file is gone. */
     async file(path: string) {
       const content = (await source.client().file.read({ path }, { throwOnError: true })).data
+      // The engine answers a missing file with empty text; the folder says whether it is only empty.
+      if (!content.content && !(await exists(path, new AbortController().signal))) return undefined
       const bytes =
         content.encoding === "base64"
           ? Uint8Array.from(atob(content.content), (char) => char.charCodeAt(0))

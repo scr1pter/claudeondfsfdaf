@@ -1134,7 +1134,9 @@ const ask = Effect.fn("ShellTool.ask")(function* (
       },
     })
     if (afterScreen && answer !== "once")
-      return yield* Effect.die(new Error("This shell command needs a fresh Allow once answer after computer use."))
+      return yield* Effect.die(
+        new Error(`This shell command needs a fresh Allow once answer after ${Hands.NAME} was used.`),
+      )
   }
 
   // With Vector Local on, a command that may reach the network asks first, with the command shown: one whose output is
@@ -1914,7 +1916,7 @@ export const ShellPermission = Effect.gen(function* () {
               })
               if (answer !== "once")
                 return yield* Effect.die(
-                  new Error("This shell command needs a fresh Allow once answer after computer use."),
+                  new Error(`This shell command needs a fresh Allow once answer after ${Hands.NAME} was used.`),
                 )
               confirmed = true
             }
@@ -2347,6 +2349,8 @@ export const ShellTool = Tool.define(
                     command: params.command,
                     cwd,
                     env,
+                    shell,
+                    folders: instanceCtx,
                   })
                 : { command: params.command, env }
               if (!guarded) return yield* Effect.die(new Error(PlanShell.UNPREPARED))

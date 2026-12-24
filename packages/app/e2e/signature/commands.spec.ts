@@ -152,11 +152,11 @@ function watchSends(page: Page) {
 }
 const words = (body: { parts?: { text?: string }[] } | undefined) => body?.parts?.[0]?.text
 
-test("/computer: off, the pill and the words stay, setup opens and nothing is sent", async ({ page }) => {
+test("/hands: off, the pill and the words stay, setup opens and nothing is sent", async ({ page }) => {
   await open(page, { hands: {}, engineHands: ENGINE_READY })
   const sends = watchSends(page)
-  await type(page, "/comp")
-  await expect(row(page, "computeragent")).toContainText("Off — set it up")
+  await type(page, "/han")
+  await expect(row(page, "hands")).toContainText("Off — set it up")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(1)
   const dialog = page.getByRole("dialog")
@@ -167,7 +167,7 @@ test("/computer: off, the pill and the words stay, setup opens and nothing is se
 
   await editor(page).press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
-  await type(page, "/computer open Notes and add a line")
+  await type(page, "/hands open Notes and add a line")
   await page.keyboard.press("Enter")
   await expect(dialog).toBeVisible()
   await dialog.getByRole("button", { name: "Not now" }).click()
@@ -208,8 +208,8 @@ const noFiles = (page: Page) =>
   )
 /** The three ways to Hands from the box: the row or its words behind "/", and the "@" row. */
 const WAYS = [
-  { name: "the / row", text: "/computeragent", words: "", row: '[role="option"]:has-text("/computeragent")' },
-  { name: "/computeragent with words", text: "/computeragent open Notes", words: " open Notes", row: "" },
+  { name: "the / row", text: "/hands", words: "", row: '[role="option"]:has-text("/hands")' },
+  { name: "/hands with words", text: "/hands open Notes", words: " open Notes", row: "" },
   { name: "the @ row", text: `@${Hands.MENTION}`, words: "", row: '[data-computer-row="feature"]' },
 ]
 
@@ -266,7 +266,7 @@ async function holdPermissions(page: Page) {
   }
 }
 
-for (const typed of ["/computeragent", "/computeragent open Notes"])
+for (const typed of ["/hands", "/hands open Notes"])
   test(`${typed}: someone new gets the whole setup at once, before any permission check`, async ({ page }) => {
     await open(page, { hands: {}, engineHands: ENGINE_READY })
     const sends = watchSends(page)
@@ -355,8 +355,8 @@ test("a passed mouse and keyboard check says to send again only after a send", a
     await pushInputSetup(page, { state: "ready", mouse: true, keyboard: true })
     await expect(done).toBeVisible()
   }
-  await type(page, "/computeragent")
-  await expect(row(page, "computeragent")).toBeVisible()
+  await type(page, "/hands")
+  await expect(row(page, "hands")).toBeVisible()
   await page.keyboard.press("Enter")
   await pass()
   await expect(done).not.toContainText("Send your message again.")
@@ -366,7 +366,7 @@ test("a passed mouse and keyboard check says to send again only after a send", a
   await pushInputSetup(page, { state: "needs-calibration", mouse: false, keyboard: false })
   await editor(page).press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
-  await type(page, "/computeragent open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await pass()
   await expect(done).toContainText("Send your message again.")
@@ -381,13 +381,13 @@ test("with the switch off, the @ row opens today's whole setup, whatever is miss
   await expect(page.locator('[data-component="computer-input-check"]')).toHaveCount(0)
 })
 
-test("/computer with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
+test("/hands with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
   page,
 }) => {
   await open(page, { hands: READY, engineHands: ENGINE_READY })
   const sends = watchSends(page)
-  await type(page, "/computer")
-  await expect(row(page, "computeragent")).not.toContainText("Off")
+  await type(page, "/hands")
+  await expect(row(page, "hands")).not.toContainText("Off")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(1)
   await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -398,7 +398,7 @@ test("/computer with words sends them behind one pill once Hands is ready; alone
 
   await editor(page).press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
-  await type(page, "/computeragent open Xcode")
+  await type(page, "/hands open Xcode")
   await page.keyboard.press("Enter")
   await expect.poll(() => sends.length).toBe(1)
   expect(words(sends[0])).toBe(`@${Hands.MENTION} open Xcode`)
@@ -421,7 +421,7 @@ test("opening another session during the Hands check sends nothing and opens no 
       return answer(...input)
     }
   })
-  await type(page, "/computeragent open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await page.waitForFunction(() => (window as Window & { __handsAsked?: boolean }).__handsAsked)
   const before = page.url()
@@ -446,7 +446,7 @@ test("in Quick mode the message with the pill goes out in Normal and says so; th
   await speed.click()
   await page.getByRole("menuitemradio", { name: /^Quick/ }).click()
   await expect(speed).toHaveAttribute("data-mode", "quick")
-  await type(page, "/computeragent open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await expect(page.getByText(`${Hands.NAME} doesn’t work in Quick mode, so this message uses Normal.`)).toBeVisible()
   await expect.poll(() => sends.length).toBe(1)
@@ -465,7 +465,7 @@ test("in Plan mode the message goes and says that Vector can only look", async (
   const sends = watchSends(page)
   await type(page, "/plan")
   await page.keyboard.press("Enter")
-  await type(page, "/computer open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await expect(
     page.getByText("In Plan mode Vector can look at your apps, but not change anything in them."),
@@ -476,12 +476,12 @@ test("in Plan mode the message goes and says that Vector can only look", async (
 
 test("an engine that has no Hands says so at the right, and picking the row adds nothing", async ({ page }) => {
   await open(page, { hands: READY, engineHands: { available: false, reason: "policy" } })
-  await type(page, "/computer")
-  await expect(row(page, "computeragent")).toContainText(`Your company turned off ${Hands.NAME}.`)
-  await expect(row(page, "computeragent")).toHaveAttribute("aria-disabled", "true")
+  await type(page, "/hands")
+  await expect(row(page, "hands")).toContainText(`Your company turned off ${Hands.NAME}.`)
+  await expect(row(page, "hands")).toHaveAttribute("aria-disabled", "true")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(0)
-  await expect(editor(page)).toHaveText("/computer")
+  await expect(editor(page)).toHaveText("/hands")
 })
 
 test("a state that arrives late leaves the row the user moved to selected, and reopening starts at the top", async ({
@@ -495,18 +495,18 @@ test("a state that arrives late leaves the row the user moved to selected, and r
   })
   await type(page, "/")
   const selected = menu(page).locator('[role="option"][aria-selected="true"]')
-  await expect(selected).toContainText("/computeragent")
+  await expect(selected).toContainText("/hands")
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("ArrowDown")
   await expect(selected).toContainText("/plan")
   gate.resolve()
-  await expect(row(page, "computeragent")).toContainText("Your company turned off")
+  await expect(row(page, "hands")).toContainText("Your company turned off")
   await expect(selected).toContainText("/plan")
 
   await page.keyboard.press("Escape")
   await page.keyboard.press("Backspace")
   await page.keyboard.type("/")
-  await expect(selected).toContainText("/computeragent")
+  await expect(selected).toContainText("/hands")
 })
 
 test("a revoked permission opens setup when the words are sent, and keeps them", async ({ page }) => {
@@ -527,7 +527,7 @@ test("a revoked permission opens setup when the words are sent, and keeps them",
     engineHands: ENGINE_READY,
   })
   const sends = watchSends(page)
-  await type(page, "/computer open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await expect(page.getByRole("dialog")).toBeVisible()
   await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
@@ -562,7 +562,7 @@ test("a row clicked with only the slash typed does its work and leaves no slash 
   await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
   await expect(editor(page)).toHaveText("")
   await type(page, "/")
-  await row(page, "computeragent").click()
+  await row(page, "hands").click()
   await expect(pill(page)).toHaveCount(1)
   await expect(editor(page)).toHaveText(`@${Hands.MENTION}`)
 })
@@ -582,7 +582,7 @@ test("a command that takes no words, or is not here, sends nothing and keeps the
   const sends = watchSends(page)
   for (const [typed, says] of [
     ["/compact now", "/compact doesn’t take extra words."],
-    ["/computer run it", `${Hands.NAME} works in the Vector desktop app on macOS and Windows`],
+    ["/hands run it", `${Hands.NAME} works in the Vector desktop app on macOS and Windows`],
     ["/cloud run it", "/cloud isn’t available here."],
   ]) {
     await type(page, typed)

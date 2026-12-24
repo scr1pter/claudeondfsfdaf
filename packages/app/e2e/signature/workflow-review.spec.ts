@@ -200,6 +200,7 @@ test("a run's selective review names the branch too, and stops at another one", 
   expect(await calls(page)).toEqual([])
   await merge.click()
   await expect.poll(async () => (await calls(page)).length).toBe(1)
+  expect(await page.evaluate(() => window.reviewDesk.expected["run.mergeSelection"])).toEqual({ branch: "main" })
 })
 
 test("Merge all, Merge approved and Open PR hold the desktop to what was on screen", async ({ page }) => {
@@ -222,6 +223,69 @@ test("Merge all, Merge approved and Open PR hold the desktop to what was on scre
   await page.waitForTimeout(500)
   await button(sheet, "Confirm merge").click()
   await expect.poll(() => expected("merge")).toEqual({ diff: left, branch: "main" })
+})
+
+test("when the changes cannot be read again nothing merges, and Try again reads them", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined } })
+  await page.evaluate(() => void (window.reviewDesk.fail.refresh = "The folder is busy."))
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  const line = sheet.getByRole("alert")
+  await expect(line).toContainText("The folder is busy.")
+  expect(await calls(page)).toEqual([])
+  await page.evaluate(() => void (window.reviewDesk.fail.refresh = "Still busy."))
+  await line.getByRole("button", { name: "Try again" }).click()
+  await expect(line).toContainText("Still busy.")
+  await line.getByRole("button", { name: "Try again" }).click()
+  await expect(line).toHaveCount(0)
+  await expect(sheet).toBeVisible()
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-review]"))).toBe(true)
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect.poll(() => calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
+test("Open PR says when the repository's own check before a commit is skipped", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined, skipsCommitCheck: true } })
+  const line = sheet.getByText("Your repository's own check before a commit does not run on this pull request.")
+  await button(sheet, "Merge all").click()
+  await expect(button(sheet, "Confirm merge")).toBeVisible()
+  await expect(line).toHaveCount(0)
+  await button(sheet, "Open PR").click()
+  await expect(button(sheet, "Confirm GitHub PR")).toBeVisible()
+  await expect(line).toBeVisible()
+})
+
+test("a merged agent is removed only on a second press, with what it deletes on screen", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined, swarmRunId: undefined } })
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  const removals = async () => (await calls(page)).filter((call) => call.startsWith("remove"))
+  const line = sheet.getByText("it is deleted with every file in it that was not merged")
+  await button(sheet, "Remove from list").dblclick()
+  await expect(line).toBeVisible()
+  expect(await removals()).toEqual([])
+  // The desktop's own question comes back, and stays on screen while the next press asks.
+  await page.evaluate(
+    () =>
+      void (window.reviewDesk.fail.remove = "1 file that git ignores is deleted too: data/big.db. Remove it again."),
+  )
+  await page.waitForTimeout(500)
+  await button(sheet, "Confirm removal").dblclick()
+  await expect(sheet.getByRole("alert")).toContainText("data/big.db")
+  expect(await removals()).toHaveLength(1)
+  await expect(line).toHaveCount(0, { timeout: 5000 })
+  await button(sheet, "Remove from list").click()
+  await expect(line).toBeVisible()
+  await expect(sheet.getByRole("alert")).toContainText("data/big.db")
+  await page.waitForTimeout(500)
+  await button(sheet, "Confirm removal").click()
+  await expect(sheet).toHaveCount(0)
+  expect(await removals()).toHaveLength(2)
+})
+
+test("a discarded agent has no Remove: its group may still use the folder", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined, swarmRunId: undefined } })
+  await confirm(page, sheet, "Discard", "Confirm discard")
+  await expect(button(sheet, "Merge all")).toHaveCount(0)
+  await expect(button(sheet, "Remove from list")).toHaveCount(0)
 })
 
 test("an agent that worked in the repository itself is only marked done", async ({ page }) => {
@@ -533,6 +597,7 @@ test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a mai
     window.reviewDesk.main = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+mine"
   })
   await button(sheet, "Refresh main").click()
+  await expect(button(sheet, "Refreshed")).toBeVisible()
   await expect(sheet.getByRole("group", { name: "Main working tree" })).toContainText("mine")
   await page.evaluate(() => void (window.reviewDesk.fail.mainDiff = "gone"))
   await button(sheet, "Refresh main").click()
@@ -740,6 +805,19 @@ test("the selective review merges what is ticked in one agent and closes", async
     `mergeSelection ${SWARM_AGENT}`,
     `mergeSelection ${SWARM_AGENT}`,
   ])
+})
+
+test("Try again in the selective review keeps the keyboard in the dialog", async ({ page }) => {
+  const dialog = await openDialog(page, { workspace: SWARM_AGENT })
+  await dialog.getByRole("checkbox").click()
+  await page.evaluate(() => void (window.reviewDesk.fail.refresh = "The folder is busy."))
+  await button(dialog, "Merge approved").click()
+  const line = dialog.getByRole("alert")
+  await expect(line).toContainText("The folder is busy.")
+  await line.getByRole("button", { name: "Try again" }).press("Enter")
+  await expect(line).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-review]"))).toBe(true)
+  expect(await calls(page)).toEqual([])
 })
 
 test("the selective review of a run goes back to the run", async ({ page }) => {

@@ -1249,7 +1249,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       local?.policy.enabled === true
         ? offInLocal(local).find((item) => item.source.id === "cloud-computer" && ["off", "never"].includes(item.state))
         : undefined
-    return { computeragent: hands(), cloud: cloud && { text: OFF_STATE[cloud.state], blocked: true } }
+    return { hands: hands(), cloud: cloud && { text: OFF_STATE[cloud.state], blocked: true } }
   })
   const appList = createMemo((): AtOption[] => (computer ? computerRows.apps : []))
   const setupComputer = computer
@@ -1540,7 +1540,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
   const insertHands = (draft: Prompt, send?: () => void) => {
-    const note = slashNotes().computeragent
+    const note = slashNotes().hands
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
     setDraft(draft)
     restoreFocus()
@@ -1616,7 +1616,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (held) return void showZdrRefusal(held, zdrSend())
     if (sent.kind === "run")
       return runSlash(sent.row, sent.text, sent.text ? () => void sendDraft(event, options) : undefined)
-    if (sent.why === "absent" && sent.trigger === "computeragent")
+    if (sent.why === "absent" && sent.trigger === "hands")
       return void showToast({ title: language.t("computer.availability.desktop", { name: Hands.NAME }) })
     showToast({
       title: language.t(sent.why === "text" ? "vxs.commands.stays.text" : "vxs.commands.stays.absent", {

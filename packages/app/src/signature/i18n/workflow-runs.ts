@@ -196,7 +196,7 @@ export const workflowRuns = {
   "vxs.launcher.hosts.uncheckedTerminal": "Installed · opens in Vector’s terminal",
   "vxs.launcher.hosts.unknown": "Unknown",
   "vxs.launcher.cores":
-    "This puts {{count}} agents on a {{cores}}-core computer. Vector will start them all; builds and tests will wait their turn for CPU, and every agent spends on your own provider keys.",
+    "This puts {{count}} agents on a {{cores}}-core computer. Vector will start them all; builds and tests will wait their turn for CPU, and every agent uses up the plan, key or account it runs on.",
   "vxs.launcher.cancel": "Cancel",
   "vxs.launcher.launch": "Launch agent",
   "vxs.launcher.launch.compare": "Launch {{count}} comparisons",

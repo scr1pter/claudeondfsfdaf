@@ -24,11 +24,9 @@ const OWNER_ONLY = {
   discard: "discard",
 } as const
 
-/** The agent a marked message runs on, whichever its sender named: planning never runs on an agent that can edit. */
-export function agentOf(op: SessionPlan.Op | undefined) {
-  if (op?.op === "request" || op?.op === "edit" || op?.op === "discard") return "plan"
-  if (op?.op === "approve" || op?.op === "continue" || op?.op === "typed") return "build"
-  return undefined
+/** Whether a marked message runs on the plan agent, whichever its sender named, and not on one that carries plans out. */
+export function plans(op: SessionPlan.Op) {
+  return op.op === "request" || op.op === "edit" || op.op === "discard"
 }
 
 /** Whether any part carries a plan marker, readable or not. */
@@ -68,6 +66,8 @@ export function refusal(input: {
   owner: boolean
   view: Plan.View
   instance: InstanceContext
+  /** The agent works, so a plan that is asked for is being written. */
+  working: boolean
 }): string | undefined {
   const { op, view } = input
   if (op.op === "request" || op.op === "typed") return undefined
@@ -82,6 +82,8 @@ export function refusal(input: {
       : "The plan has changed and no longer has that step. Look at it again. Nothing was sent."
   }
   if (view.approved) return "This plan is already approved. Nothing was sent."
+  if (input.working && view.state === "drafting")
+    return "Vector is changing this plan. Wait for the new version. Nothing was sent."
   if (view.plan.version !== (op.op === "edit" ? op.base : op.version))
     return "The plan has changed since you opened it. Look at the new version first. Nothing was sent."
   if (op.op === "approve") return undefined

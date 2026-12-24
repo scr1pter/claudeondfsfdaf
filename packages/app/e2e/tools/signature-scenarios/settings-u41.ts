@@ -1,5 +1,6 @@
 // The data the boards draw on the pages of U41, on top of the Settings scenario: the commands a web build does not
 // register (a desktop pane's), Vector Local's answer for Updates, and the key a recording state presses.
+import { panelKey } from "../../../src/signature/registry/panel-key"
 import { openSettings, settingsSample } from "./settings"
 import settingsScenario from "./settings"
 import type { Scenario } from "./base"
@@ -23,8 +24,8 @@ export const desktopCommands = {
   "vector.global.dat:command.catalog.v1": JSON.stringify(
     Object.fromEntries(
       [
-        ["panels.open.plan", "Plan", "mod+alt+3"],
-        ["panels.open.artifacts", "Artifacts", "mod+alt+4"],
+        ["panels.open.plan", "Plan", panelKey(3)],
+        ["panels.open.artifacts", "Artifacts", panelKey(4)],
         ["panels.open.simulator", "iOS Simulator", "mod+alt+5"],
         ["panels.open.files", "Files", "mod+p"],
       ].map(([id, title, keybind]) => [id, { title, keybind }]),
