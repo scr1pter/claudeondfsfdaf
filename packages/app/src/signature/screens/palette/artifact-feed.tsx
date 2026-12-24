@@ -3,8 +3,8 @@
 import { createMemo, For } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { SDKProvider } from "@/context/sdk"
-import { legacySessionHref } from "@/utils/session-route"
 import { provideArtifacts } from "../../data/artifacts"
+import { useSessionHref } from "../../data/session-href"
 import { useFrameContext } from "../../frame/frame-context"
 import { openInSession } from "../artifacts/open"
 import { useArtifacts } from "../artifacts/use-artifacts"
@@ -19,15 +19,16 @@ export function ArtifactFeed() {
     <For each={directories()}>
       {(directory) => (
         <SDKProvider directory={directory}>
-          <Feed directory={directory} />
+          <Feed />
         </SDKProvider>
       )}
     </For>
   )
 }
 
-function Feed(props: { directory: string }) {
+function Feed() {
   const ctx = useFrameContext()
+  const sessionHref = useSessionHref()
   // No session: the whole repository's list.
   const source = useArtifacts(ctx)
   const read = () =>
@@ -39,7 +40,7 @@ function Feed(props: { directory: string }) {
       updated: item.updated,
       open: () =>
         openInSession(ctx, {
-          href: legacySessionHref(props.directory, item.sessionID),
+          href: sessionHref(item.sessionID),
           sessionID: item.sessionID,
           id: item.id,
         }),

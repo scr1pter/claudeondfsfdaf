@@ -17,7 +17,7 @@ import "./review.css"
 
 export default function ReviewPage() {
   const ctx = useFrameContext()
-  const work = useRunningWork()
+  const work = useRunningWork({ settled: true })
   const scope = useVectorScopeAccess(work)
   const serverSync = useServerSync()
   const missing = () => {
