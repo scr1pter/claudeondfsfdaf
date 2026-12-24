@@ -243,6 +243,15 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await page.keyboard.press("Escape")
   await expect(menu).toHaveCount(0)
   await expect(more).toBeFocused()
+  // The dialog a row opens gives the focus back to that row.
+  await page.keyboard.press("Enter")
+  await expect(menu.getByRole("menuitem", { name: "Open in new window" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-vxs-session-dialog="rename"]').getByRole("textbox")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-session-dialog="rename"]')).toHaveCount(0)
+  await expect(more).toBeFocused()
 
   const project = page.locator('[data-vxs-part="tree-project"]').first()
   await project.locator('[data-component="vxs-tree-project"]').focus()

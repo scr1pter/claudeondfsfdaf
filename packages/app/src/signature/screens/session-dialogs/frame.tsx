@@ -97,6 +97,10 @@ export function SessionDialog(
   // The menu this dialog was picked from is still closing. It takes the focus back twice, when the pointer leaves its
   // row and when it goes away, so typing would land nowhere.
   const menus = [...document.querySelectorAll('[role="menu"]')]
+  // The button of that menu. Kobalte names them dropdownmenu-1-trigger and dropdownmenu-1-content-2, and a menu with a
+  // name of its own has no other tie to its button.
+  const button = () =>
+    menus.map((menu) => document.getElementById(menu.id.replace(/content-.*$/, "trigger"))).find((item) => !!item)
   let focused: HTMLElement | undefined
   makeEventListener(document, "focusin", (event) => {
     const target = event.target
@@ -117,7 +121,7 @@ export function SessionDialog(
         before.isConnected &&
         !before.closest('[role="menu"]')
           ? before
-          : document.querySelector<HTMLElement>(OPENER)
+          : (button() ?? document.querySelector<HTMLElement>(OPENER))
       target?.focus({ preventScroll: true })
     }),
   )
