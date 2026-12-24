@@ -195,7 +195,7 @@ test.describe("Environment & servers", () => {
     await button(page, "Options for build-box").press("Enter")
     await page.getByRole("menuitem", { name: "Delete", exact: true }).press("Enter")
     await expect(row(page, "build-box")).toHaveCount(0)
-    expect((await stored(page)).map((item) => item.http.url)).toEqual([THIS_COMPUTER])
+    await expect.poll(async () => (await stored(page)).map((item) => item.http.url)).toEqual([THIS_COMPUTER])
     await expect.poll(() => root(page).evaluate((node) => node.contains(document.activeElement))).toBe(true)
     await reopen(page)
     await expect(row(page, "This Mac")).toBeVisible()

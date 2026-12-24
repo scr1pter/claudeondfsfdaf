@@ -15,6 +15,7 @@
 // the request, delegating to tool.ts for tool-specific formatting.
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { PermissionV2 } from "@vectordevai/core/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { canApproveOnce, connectedWriteDetails, oneTimePermissionReply } from "@vectordevai/tui/connect-presentation"
 import type { PermissionReply } from "./types"
 import { toolPath, toolPermissionInfo } from "./tool"
@@ -114,7 +115,8 @@ export function permissionInfo(request: PermissionRequest): PermissionInfo {
   const input = data(request)
   const info = toolPermissionInfo(request.permission, input, dict(request.metadata), pats)
   if (info) {
-    return info
+    const link = PermissionPolicy.readLink(request)
+    return link ? { ...info, lines: [...info.lines, `${link.name} is a link to ${link.target}`] } : info
   }
 
   if (request.permission === "external_directory") {

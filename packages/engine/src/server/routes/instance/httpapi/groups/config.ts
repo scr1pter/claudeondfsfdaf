@@ -25,6 +25,9 @@ export const TrustStatus = Schema.Struct({
   // Whether the folder still runs the settings it loaded trusted, though their approval was withdrawn. It ignores them
   // once it reloads, after the work running in it ends. Optional because older servers do not send it.
   revoked: Schema.optional(Schema.Boolean),
+  // Whether the settings are not trusted because they changed after an approval that still stands for the old ones.
+  // False when they were never approved or the approval was withdrawn. Older servers do not send it.
+  changed: Schema.optional(Schema.Boolean),
 }).annotate({ identifier: "ProjectTrustStatus" })
 
 /** A held prompt file and its fingerprint now, none for a file that is gone. An approval names these back. */

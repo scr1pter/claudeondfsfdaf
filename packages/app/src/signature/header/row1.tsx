@@ -1,6 +1,7 @@
 // Header row 1 for a session (FRAME 4; BLEND 4.1): the session glyph, title and project on the left; on the right the
 // branch chip, the status chip, Tasks, Changes, Terminal and the Panels button. Same set and order as today's header
-// (components/session/session-header.tsx), whose data it shares through useSessionHeaderState().
+// (components/session/session-header.tsx), whose data it shares through useSessionHeaderState(). A subagent's session
+// has its two chips beside the title (SessionTools board, view=child).
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsBadge } from "@vectordevai/ui/signature/recipes/badge"
 import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
@@ -37,6 +38,20 @@ export function SessionTitle(props: { title?: string; project?: string }) {
   )
 }
 
+/** The branch and the status: at the right in a session, and after the title in a subagent's. */
+export function SessionChips(props: { child: boolean }) {
+  const state = useSessionHeaderState()
+  return (
+    <Show when={Boolean(state.session()?.parentID) === props.child}>
+      {/* A checkout that reports no branch has nothing to switch: the name alone, not a control. */}
+      <Show when={state.hasBranch()} fallback={<span data-vxs-part="branch-static">{state.branch()}</span>}>
+        <BranchChip branch={state.branch()} />
+      </Show>
+      <StatusChip />
+    </Show>
+  )
+}
+
 export function SessionTools() {
   const language = useLanguage()
   const command = useCommand()
@@ -58,11 +73,7 @@ export function SessionTools() {
     <>
       <ProjectTrustPrompt />
       <PresenceBanner />
-      {/* A checkout that reports no branch has nothing to switch: the name alone, not a control. */}
-      <Show when={state.hasBranch()} fallback={<span data-vxs-part="branch-static">{state.branch()}</span>}>
-        <BranchChip branch={state.branch()} />
-      </Show>
-      <StatusChip />
+      <SessionChips child={false} />
       <TasksButton />
       <VxsChip
         kind="tool"

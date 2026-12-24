@@ -21,6 +21,7 @@ export function projectTrustStatus(value: unknown): ProjectTrustStatus | undefin
   if (typeof status.settings !== "boolean") return
   if (status.approvable !== undefined && typeof status.approvable !== "boolean") return
   if (status.revoked !== undefined && typeof status.revoked !== "boolean") return
+  if (status.changed !== undefined && typeof status.changed !== "boolean") return
   return {
     workspace: status.workspace,
     trusted: status.trusted,
@@ -29,6 +30,8 @@ export function projectTrustStatus(value: unknown): ProjectTrustStatus | undefin
     approvable: status.approvable ?? true,
     // Older engines do not send it, and they cannot revoke.
     revoked: status.revoked,
+    // Nor this, see projectTrustQuestion.
+    changed: status.changed,
   }
 }
 
@@ -46,13 +49,26 @@ export function projectTrustAnswer(value: unknown): ProjectTrustAnswer | undefin
  * asked either.
  */
 export function projectTrustPrompt(
-  status: (Pick<ProjectTrustStatus, "ignored" | "settings"> & { approvable?: boolean; trusted?: boolean }) | undefined,
+  status:
+    | (Pick<ProjectTrustStatus, "ignored" | "settings" | "changed"> & { approvable?: boolean; trusted?: boolean })
+    | undefined,
   answer: ProjectTrustAnswer | undefined,
 ): ProjectTrustPrompt | undefined {
   if (status?.trusted || !status?.ignored || !status.settings || status.approvable === false) return
   if (answer === "dismissed") return
-  if (answer === "trusted") return "changed"
-  return "ask"
+  return projectTrustQuestion(status, answer)
+}
+
+/**
+ * Which question to ask about an untrusted repository: about its new settings only when the user trusted the old ones
+ * and the settings changed since. Trust withdrawn in another window or a terminal leaves this window's answer as it
+ * was, and nothing changed, so that asks as the first time. An older engine does not say which of the two it is.
+ */
+export function projectTrustQuestion(
+  status: Pick<ProjectTrustStatus, "changed">,
+  answer: ProjectTrustAnswer | undefined,
+): ProjectTrustPrompt {
+  return answer === "trusted" && status.changed !== false ? "changed" : "ask"
 }
 
 /**

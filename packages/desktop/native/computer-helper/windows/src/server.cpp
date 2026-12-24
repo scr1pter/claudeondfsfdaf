@@ -441,7 +441,7 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     if (outputs.empty()) output_scheduled = false;
     else options.output_execute([weak = weak_from_this()] { if (const auto self = weak.lock()) self->drain_output(); });
   }
-  static constexpr std::wstring_view spent_message = L"An earlier action has an unknown result. Computer use must start again before it can act.";
+  static constexpr std::wstring_view spent_message = L"An earlier action has an unknown result. Vector Hands must start again before it can act.";
   static constexpr std::wstring_view maybe_done = L" Part of it may have happened: look at the screen before trying again.";
   // `known` is the reason that the operation itself gave, when its answer arrived too late to be used.
   void cancel_active(std::wstring_view code, std::wstring_view because, std::wstring_view known = {}) {

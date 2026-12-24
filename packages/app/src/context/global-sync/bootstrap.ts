@@ -263,10 +263,11 @@ export const loadReferencesQuery = (scope: ServerScope, directory: string, sdk: 
 /**
  * Whether the app's own first load, still running or just done, already answers the first event stream. A busy engine
  * opens that stream only while the load still runs. Projects are read again all the same: a session may have finished
- * or asked something between their read and the stream.
+ * or asked something between their read and the stream. A stream that comes back (`connected`) is never covered: no load
+ * before it knows what happened while it was down.
  */
 export function coveredByBootstrap(input: { connected: boolean; booting: boolean; bootedAt: number; now: number }) {
-  return (!input.connected && input.booting) || input.now - input.bootedAt < 1500
+  return !input.connected && (input.booting || input.now - input.bootedAt < 1500)
 }
 
 export async function bootstrapDirectory(input: {

@@ -1634,6 +1634,8 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
           .filter(Boolean)
           .join(", ") ||
         info.subtitle ||
+        // The root folder has no name of its own.
+        input().filePath ||
         info.title,
     }
   }

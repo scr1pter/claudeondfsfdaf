@@ -865,6 +865,7 @@ export const dict = {
     "Kør en shell-kommando uden for shell-sandkassen. Tillad altid lader hver senere kommando, der ikke kan køre i sandkassen, køre uden for den uden at spørge",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Åbn en terminal uden for shell-sandkassen. Der spørges hver gang",
+  "session.permission.read.link": "{{name}} er et link til {{target}}",
   "session.permission.unsandboxed.command": "Kommando",
 
   "session.delete.failed.title": "Kunne ikke slette session",

@@ -13,7 +13,7 @@ function reply(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(body) })
 }
 
-/** Connected tools in Settings: on the old design's Agents tab, under a row of the new design's Agents page. */
+/** Connected tools: on the old design's Agents tab of Settings, or the place a row of the new design's Agents page opens. */
 async function connectedTools(page: Page) {
   const settings = await openSettings(page, "Agents")
   const tools = settings.locator('[data-component="connected-tools"]')

@@ -20,11 +20,15 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] * {
 }
 
 /* The pages beside the overview draw today's views (features/pull-requests), which bring their own spacing. */
-html[data-shell="signature"] [data-vxs-vectorscope] :is(h1, h2, p, ul, dl, dd, pre):not(:where([data-vxs-part="vs-pane"]:not([data-page="overview"]) *)) {
+html[data-shell="signature"]
+  [data-vxs-vectorscope]
+  :is(h1, h2, p, ul, dl, dd, pre):not(:where([data-vxs-part="vs-pane"]:not([data-page="overview"]) *)) {
   margin: 0;
   padding: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope] ul:not(:where([data-vxs-part="vs-pane"]:not([data-page="overview"]) *)) {
+html[data-shell="signature"]
+  [data-vxs-vectorscope]
+  ul:not(:where([data-vxs-part="vs-pane"]:not([data-page="overview"]) *)) {
   list-style: none;
 }
 
@@ -180,7 +184,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-s
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-model"] {
   color: var(--vxs-text-3);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-row"] [data-vxs-part="vs-quiet"][data-strip-change]:first-of-type {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-strip-row"]
+  [data-vxs-part="vs-quiet"][data-strip-change]:first-of-type {
   margin: 0 -4px 0 0;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-strong"],
@@ -193,7 +200,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-s
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-strong"] {
   color: var(--vxs-text);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-row"] [data-vxs-part="vs-quiet"]:first-of-type {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-strip-row"]
+  [data-vxs-part="vs-quiet"]:first-of-type {
   margin-left: 2px;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-why"] {
@@ -327,13 +337,22 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-v
   place-items: center;
   color: var(--vxs-text-3);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-verdict"][data-verdict="clean"] [data-vxs-part="vs-verdict-glyph"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-verdict"][data-verdict="clean"]
+  [data-vxs-part="vs-verdict-glyph"] {
   color: var(--vxs-ready);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-verdict"][data-verdict="findings"] [data-vxs-part="vs-verdict-glyph"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-verdict"][data-verdict="findings"]
+  [data-vxs-part="vs-verdict-glyph"] {
   color: var(--vxs-needs);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-verdict"][data-verdict="blocking"] [data-vxs-part="vs-verdict-glyph"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-verdict"][data-verdict="blocking"]
+  [data-vxs-part="vs-verdict-glyph"] {
   color: var(--vxs-failed);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-sends"] {
@@ -387,10 +406,16 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-d
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-decision"] [data-vxs-part="vs-dot"] {
   background: var(--vxs-needs);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-decision"][data-decision="APPROVED"] [data-vxs-part="vs-dot"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-decision"][data-decision="APPROVED"]
+  [data-vxs-part="vs-dot"] {
   background: var(--vxs-ready);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-decision"][data-decision="CHANGES_REQUESTED"] [data-vxs-part="vs-dot"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-decision"][data-decision="CHANGES_REQUESTED"]
+  [data-vxs-part="vs-dot"] {
   background: var(--vxs-failed);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-draft"] {
@@ -436,7 +461,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-f
 }
 
 /* Keyboard focus: a ring around a control. Rows draw theirs inside (data-focus-ring, base-overrides.css). */
-html[data-shell="signature"] [data-vxs-vectorscope-surface] :is(button, a):is([data-vxs-part], [data-vxs-part="vs-account"] *, [data-vxs-part="vs-branches"] *):focus-visible {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is(button, a):is([data-vxs-part], [data-vxs-part="vs-account"] *, [data-vxs-part="vs-branches"] *):focus-visible {
   outline: 2px solid var(--vxs-focus);
   outline-offset: 2px;
 }
@@ -490,7 +517,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-f
   color: var(--vxs-text-3);
   pointer-events: none;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-filter"] > input[data-vxs-part="vs-field"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-filter"]
+  > input[data-vxs-part="vs-field"] {
   padding: 0 8px 0 28px;
   font-size: 12px;
 }
@@ -505,7 +535,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-a
   border-radius: 7px;
   background: transparent;
   text-align: left;
-  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit), opacity 160ms;
+  transition:
+    background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    opacity 160ms;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-overview-row"]:hover,
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-changes-row"]:hover:enabled,
@@ -548,7 +580,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-r
   place-items: center;
   color: var(--vxs-icon);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-overview-row"][aria-current] [data-vxs-part="vs-row-glyph"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-overview-row"][aria-current]
+  [data-vxs-part="vs-row-glyph"] {
   color: var(--vxs-text);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-changes-row"],
@@ -562,7 +597,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-a
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-automatic-row"] {
   margin-top: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-changes-row"] [data-vxs-part="vs-row-glyph"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-changes-row"]
+  [data-vxs-part="vs-row-glyph"] {
   align-self: flex-start;
   margin-top: 1px;
   color: var(--vxs-accent-text);
@@ -637,7 +675,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
   display: flex;
   flex-direction: column;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-row"] [data-vxs-part="vs-pull-lines"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-pull-row"]
+  [data-vxs-part="vs-pull-lines"] {
   gap: 2px;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-title"] {
@@ -758,7 +799,11 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-c
   place-items: center;
   color: var(--vxs-failed);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-check-log"] pre + [data-vxs-part="vs-check-step"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-check-log"]
+  pre
+  + [data-vxs-part="vs-check-step"] {
   margin-top: 8px;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-check-log"] pre {
@@ -800,28 +845,50 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-s
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] {
   flex-direction: column;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-label"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list"][data-beside]
+  [data-vxs-part="vs-label"] {
   height: auto;
   align-items: center;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-changes-row"] [data-vxs-part="vs-row-glyph"],
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-automatic-glyph"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list"][data-beside]
+  [data-vxs-part="vs-changes-row"]
+  [data-vxs-part="vs-row-glyph"],
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list"][data-beside]
+  [data-vxs-part="vs-automatic-glyph"] {
   align-self: center;
   margin-top: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-pull-meta"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list"][data-beside]
+  [data-vxs-part="vs-pull-meta"] {
   font-variant-numeric: tabular-nums;
   gap: 4px 6px;
   letter-spacing: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-draft"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list"][data-beside]
+  [data-vxs-part="vs-draft"] {
   padding: 0 6px;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-pull-right"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list"][data-beside]
+  [data-vxs-part="vs-pull-right"] {
   gap: 2px;
   padding-top: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-counts"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list"][data-beside]
+  [data-vxs-part="vs-counts"] {
   display: inline;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] {
@@ -831,22 +898,42 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-l
   padding: 0 9px 10px 8px;
   overflow-y: auto;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] > [data-vxs-part="vs-separator"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list-foot"]
+  > [data-vxs-part="vs-separator"] {
   margin: 0 2px 6px;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check"] > [data-vxs-part="vs-dot"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list-foot"]
+  [data-vxs-part="vs-check"]
+  > [data-vxs-part="vs-dot"] {
   margin: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check"][data-failed] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list-foot"]
+  [data-vxs-part="vs-check"][data-failed] {
   padding-right: 4px;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check-log"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list-foot"]
+  [data-vxs-part="vs-check-log"] {
   padding: 2px 4px 4px 10px;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check-step"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list-foot"]
+  [data-vxs-part="vs-check-step"] {
   min-height: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check-log"] pre {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-list-foot"]
+  [data-vxs-part="vs-check-log"]
+  pre {
   box-sizing: border-box;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -865,11 +952,11 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
   outline: none;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"][data-page="overview"] {
-  padding: 24px clamp(16px, 2.6vw, 32px) 48px;
+  padding: 24px clamp(16px, calc(2.6vw / var(--vxs-zoom, 1)), 32px) 48px;
 }
 /* What the shell says while it loads the local reviews or fixes (pages/layout-new.tsx), in this screen's type. */
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"] p[role="status"]:is(.p-6, .p-4) {
-  padding: 24px clamp(16px, 2.6vw, 32px);
+  padding: 24px clamp(16px, calc(2.6vw / var(--vxs-zoom, 1)), 32px);
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-3);
 }
@@ -911,12 +998,19 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-c
   place-items: center;
   color: var(--vxs-ready);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] :is([data-vxs-part="vs-create-head"], [data-vxs-part="vs-card-head"]) h2 {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is([data-vxs-part="vs-create-head"], [data-vxs-part="vs-card-head"])
+  h2 {
   font: 500 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-create"] > label,
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-create-fields"] > div > :is(label, span) {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-create-fields"]
+  > div
+  > :is(label, span) {
   display: block;
   margin-bottom: 4px;
   font: 400 11px/14px var(--vxs-font-ui);
@@ -992,7 +1086,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-b
   font: 400 12px/16px var(--vxs-font-mono);
   color: var(--vxs-text-row);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-branches"] > button:is(:hover, [data-active]) {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-branches"]
+  > button:is(:hover, [data-active]) {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
 }
@@ -1024,11 +1121,19 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-c
   margin: 0;
   accent-color: var(--vxs-accent-strong);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] :is([data-vxs-part="vs-submit"], [data-vxs-part="vs-review"], [data-vxs-part="vs-pull-review"])[data-component][aria-disabled] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is(
+    [data-vxs-part="vs-submit"],
+    [data-vxs-part="vs-review"],
+    [data-vxs-part="vs-pull-review"]
+  )[data-component][aria-disabled] {
   background: var(--vxs-row-pressed);
   color: var(--vxs-text-disabled);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-open"][data-component][aria-disabled] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-pull-open"][data-component][aria-disabled] {
   opacity: 0.4;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-created"] {
@@ -1233,7 +1338,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-e
   flex: 1 1 260px;
   min-width: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] :is([data-vxs-part="vs-start"], [data-vxs-part="vs-cancel"])[data-component] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is([data-vxs-part="vs-start"], [data-vxs-part="vs-cancel"])[data-component] {
   font-size: 12px;
   line-height: 16px;
 }
@@ -1272,7 +1379,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-m
   font: 500 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] :is([data-vxs-part="vs-change"], [data-vxs-part="vs-link"])[data-component] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is([data-vxs-part="vs-change"], [data-vxs-part="vs-link"])[data-component] {
   padding: 0 8px;
   border-radius: 7px;
 }
@@ -1364,7 +1473,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-s
   place-items: center;
   border-radius: 10px;
   background: var(--vxs-gradient-brand);
-  box-shadow: 0 6px 18px rgba(124, 77, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  box-shadow:
+    0 6px 18px rgba(124, 77, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
   color: #0f0d19;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-signin"] h2 {
@@ -1454,7 +1565,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-r
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] + [data-vxs-part="vs-pull"] {
   border-top-color: var(--vxs-hairline);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] :is(button[data-vxs-part="vs-run"], [data-vxs-part="vs-pull"]):not([aria-disabled]):hover {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  :is(button[data-vxs-part="vs-run"], [data-vxs-part="vs-pull"]):not([aria-disabled]):hover {
   background: var(--vxs-row-hover);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] button[data-vxs-part="vs-run"]:not([aria-disabled]):active {
@@ -1546,7 +1659,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
   border-top: 1px solid transparent;
   transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] > [data-vxs-part="vs-pull-glyph"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-pull"]
+  > [data-vxs-part="vs-pull-glyph"] {
   height: 16px;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] > span:not([data-vxs-part]) {
@@ -1665,7 +1781,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
     padding-block: 5px;
     white-space: normal;
   }
-  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-row"] > [data-vxs-part="vs-gap"] {
+  html[data-shell="signature"]
+    [data-vxs-vectorscope-surface]
+    [data-vxs-part="vs-strip-row"]
+    > [data-vxs-part="vs-gap"] {
     display: none;
   }
 }
@@ -1678,7 +1797,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
     grid-column: 2;
     justify-self: start;
   }
-  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] > [data-vxs-part="vs-pull-action"] {
+  html[data-shell="signature"]
+    [data-vxs-vectorscope-surface]
+    [data-vxs-part="vs-pull"]
+    > [data-vxs-part="vs-pull-action"] {
     grid-column: 3;
     grid-row: 1;
   }
