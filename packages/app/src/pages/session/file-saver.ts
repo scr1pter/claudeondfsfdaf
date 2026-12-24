@@ -42,10 +42,11 @@ type Entry = {
   /** The text found on disk that the draft was not made on. */
   conflict?: string
   /**
-   * After a conflict was decided for the draft: the other text, and every text the draft was made on since. Back at one
-   * of them, nothing of the user's is left to stand against the other text, also when the draft was saved over it.
+   * After a conflict was decided for the draft: the other text, and the texts the draft was made on. Back at one of
+   * `bases`, nothing of the user's is left to stand against the other text, so that is shown. Once a draft has been
+   * saved over it they are `saved`: there the user may only be looking back, so they are asked, and redo still works.
    */
-  rival?: { text: string; bases: string[] }
+  rival?: { text: string; bases: string[]; saved: string[] }
   /** The draft that could not be saved. It is not tried again by itself until it changes. */
   refused?: string
   /** The last error the user was told of. */
@@ -157,6 +158,8 @@ async function write(path: string, entry: Entry) {
   entry.base = text
   entry.refused = undefined
   entry.told = undefined
+  if (entry.rival)
+    entry.rival = { text: entry.rival.text, bases: [], saved: [...entry.rival.saved, ...entry.rival.bases] }
   report(path, entry)
   // Typed on meanwhile.
   if (dirty(entry) && entry.timer === undefined) void save(path, entry)
@@ -235,7 +238,11 @@ export function createFileSaver(input: Owner) {
       const entry = entries.get(path)
       if (!entry) return
       if (entry.conflict !== undefined) {
-        entry.rival = { text: entry.conflict, bases: [...(entry.rival?.bases ?? []), entry.base] }
+        entry.rival = {
+          text: entry.conflict,
+          bases: [...(entry.rival?.bases ?? []), entry.base],
+          saved: entry.rival?.saved ?? [],
+        }
         entry.base = entry.conflict
         entry.conflict = undefined
       }
@@ -244,7 +251,8 @@ export function createFileSaver(input: Owner) {
       report(path, entry)
       // What could not be saved is taken back; another text that cannot be saved is news.
       if (!dirty(entry)) entry.told = undefined
-      if (!entry.rival?.bases.includes(text)) return arm(path, entry)
+      if (entry.rival?.saved.includes(text)) entry.owner.conflicted(path, () => useDisk(path, entry))
+      if (!entry.rival?.bases.includes(text) || entry.rival.saved.includes(text)) return arm(path, entry)
       // The editor is told of its own text first, and of the other one once it is done with the key.
       clearTimeout(entry.timer)
       entry.timer = undefined
