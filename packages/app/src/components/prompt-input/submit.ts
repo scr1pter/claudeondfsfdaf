@@ -815,8 +815,6 @@ const PLAN_CLOSE_MS = 3_000
 // First sends of a new session that are under way, by draft. Kept outside the composer: a draft that is left and opened
 // again while its worktree or its session is being made gets a new composer, and must not send a second time.
 const [firstSends, setFirstSends] = createSignal<ReadonlySet<string>>(new Set())
-/** The conversations whose engine is being told the mode before a message goes out. */
-const settling = new Set<string>()
 
 /** How many sends of each draft have ended. One that began before the last of them ended is the same send again. */
 const endedSends = new Map<string, number>()
@@ -1819,17 +1817,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
-    // Queued or sent, now or later: from here on the engine asks as the mode on the box says. The words are still in the
-    // box meanwhile, so a second Enter is the same message again.
-    if (settling.has(session.id)) {
-      restorePastes(target, "", marks)
-      return
-    }
-    const conversation = session.id
-    settling.add(conversation)
-    const taken = await permission
-      .settle(conversation, sessionDirectory, client)
-      .finally(() => settling.delete(conversation))
+    // Queued or sent, now or later: from here on the engine asks as the mode on the box says. A plan's button and a typed
+    // message can both be here: the engine is told for one after the other, and they go out in that order.
+    const taken = await permission.settle(session.id, sessionDirectory, client)
     // What follows asks the page for its queue, its plan and its comments, and they are those of the session open now: a
     // message whose page is gone stays in its box. A first message left its page itself, and goes to its own session.
     const astray = () => !isNewSession && strayed(true)

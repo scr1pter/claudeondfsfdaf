@@ -2622,6 +2622,21 @@ describe("the first send of a draft", () => {
       expect(sentPrompts.length + sentShell.length).toBe(2)
     })
 
+  test("two Enters while the engine is told the mode send once, from one message box or two", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<boolean>()
+    modeTaken = gate.promise
+    const box = composer({ info: () => ({ id: "session-1" }) })
+    const first = box.handleSubmit(enter)
+    await until(() => settled.length === 1)
+    const others = [box, composer({ info: () => ({ id: "session-1" }) })].map((item) => item.handleSubmit(enter))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    gate.resolve(true)
+    await Promise.all([first, ...others])
+    await until(() => sentPrompts.length > 0)
+    expect(sentPrompts).toHaveLength(1)
+  })
+
   // A box that keeps what is written in it, unlike the still one the other tests send from.
   const written = (content: string, comments: ContextItem[] = []) => {
     let words = typed(content)
@@ -4409,6 +4424,33 @@ describe("the plan", () => {
     expect(await held?.send(message)).toBe(true)
     expect(sentPrompts.map((item) => item.input)).toMatchObject([{ sessionID: "session-1" }])
   })
+
+  for (const first of ["a typed message", "a plan's button"])
+    test(`a typed message and a plan's button in one moment both go out, ${first} first`, async () => {
+      const { planComposer } = await import("./plan-send")
+      params = { id: "session-1" }
+      const gate = Promise.withResolvers<boolean>()
+      modeTaken = gate.promise
+      promptValue = typed("a typed message")
+      const submit = composer({ signature: true })
+      const op = { op: "continue" as const, step: "s3" }
+      const sends = {
+        "a typed message": () => submit.handleSubmit(event),
+        "a plan's button": () =>
+          planComposer("session-1")?.send({ sessionID: "session-1", text: "a plan's button", op, context: [] }),
+      }
+      const order = Object.entries(sends).toSorted(([a], [b]) => Number(b === first) - Number(a === first))
+      const under = []
+      for (const [, send] of order) {
+        under.push(send())
+        // Each is as far as the engine's answer about the mode.
+        await settle()
+      }
+      gate.resolve(true)
+      await Promise.all(under)
+      await settle()
+      expect(sentPrompts.map((item) => item.input.parts?.[0]?.text)).toEqual(order.map(([text]) => text))
+    })
 
   test("a plan message that could not be sent says so to its caller", async () => {
     const { planComposer } = await import("./plan-send")
