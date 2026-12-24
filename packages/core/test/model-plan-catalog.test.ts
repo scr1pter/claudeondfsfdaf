@@ -71,7 +71,7 @@ const plans = ModelPlans.Service.of({
       ...codiumCatalogV2,
       models: [
         ...codiumCatalogV2.models,
-        { ...codiumModel, id: "vendor/locked", locked: { plan: "vector-100", name: "Max" } },
+        { ...codiumModel, id: "vendor/locked", minPlan: "vector-100", locked: { plan: "vector-100", name: "Max" } },
         { ...codiumModel, id: "vendor/long", manualOnly: true as const },
       ],
     }),
@@ -120,7 +120,7 @@ for (const shared of [true, false])
           lab: "deepseek",
           auto: { floor: codiumModel.id, default: codiumModel.id, ceiling: codiumModel.id },
         },
-        "vendor/locked": { locked: { plan: "vector-100", name: "Max" } },
+        "vendor/locked": { minPlan: "vector-100", locked: { plan: "vector-100", name: "Max" } },
         "vendor/long": { manualOnly: true },
       })
       const resolved = yield* Effect.gen(function* () {

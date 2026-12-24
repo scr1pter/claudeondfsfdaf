@@ -1,7 +1,6 @@
 // Settings-Models board states. U17 made this file with the default state (the frame and the navigation); U38A added
 // menu=review-model and local=true. `shell` is always `takeover`. The models are stand-ins (signature-scenarios/models.ts).
 
-import { modelsSample } from "../signature-scenarios/models"
 import { SETTINGS_NAV_MASKS, openSettings, settingsSample } from "../signature-scenarios/settings"
 import { SIDEBAR_KEY, type BoardStates } from "./types"
 
@@ -26,7 +25,7 @@ const states: BoardStates = {
     scenario: "models",
     scenarioOptions: { ...open.scenarioOptions, ...sample.scenarioOptions, bars: true },
     storage: {
-      ...modelsSample(sample.storage ?? {}),
+      ...sample.storage,
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }),
     },
     actions: [...(open.actions ?? []), { do: "wait", selector: `${page} [data-origin] [data-state="ready"]` }],

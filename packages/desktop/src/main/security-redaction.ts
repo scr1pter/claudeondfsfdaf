@@ -1,5 +1,12 @@
 import { homedir } from "node:os"
-import { redactLogText, redactLogWhole, withoutCutEnd, withoutTerminalCodes } from "@vectordevai/core/review/redact-log"
+import {
+  maskShapes,
+  namesRecovery,
+  redactLogText,
+  redactLogWhole,
+  withoutCutEnd,
+  withoutTerminalCodes,
+} from "@vectordevai/core/review/redact-log"
 
 // One alternation feeds both the object-key check and the inline `key: value`
 // match. They used to be written out twice and had already drifted: an object
@@ -10,36 +17,34 @@ const SECRET_KEY = new RegExp(`(?:${SECRET_KEY_SOURCE})`, "i")
 // The optional quote before the separator is what makes JSON work: `"token":"x"`
 // puts a closing quote between the key and the colon, which defeated the older
 // pattern — and JSON is the shape every provider API and `--json` CLI emits.
-const SECRET_ASSIGNMENT = new RegExp(
-  `((?:${SECRET_KEY_SOURCE})["']?\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;}]+)`,
-  "gi",
-)
+const SECRET_ASSIGNMENT = new RegExp(`((?:${SECRET_KEY_SOURCE})["']?\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;}]+)`, "gi")
 // A signed link names its parts with a prefix ("X-Amz-Signature", "x-goog-credential"), and `vt` is a live view's token.
 const SENSITIVE_QUERY_KEY =
   /^(?:code|vt)$|(?:^|[-_.])(?:api[-_]?key|assertion|auth|authorization|credential|jwt|key|passphrase|passwd|password|secret|signature|sig|ticket|token)$/i
 
+// A phrase of several words, or a list of codes, so all that follows the name goes, to the end of what it stands in.
+const RECOVERY_ASSIGNMENT =
+  /((?:mnemonic|(?:seed|recovery|backup)[ _-]?(?:phrase|words|codes?))["'\\]{0,4}\s*[:=]\s*)("[^"\n]*"?|'[^'\n]*'?|\[[^\]\n]*\]?|[^\n,;}]+)/gi
+
 export function redactText(input: string) {
-  return input
-    .replaceAll(homedir(), "~")
-    // Every kind of address, not only a page's: a socket's or a database's carries a password as well.
-    .replace(/\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi, redactUrl)
-    // The word before it says which kind it is ("token", "Bearer", "Basic"), and the secret is what follows.
-    .replace(/\b(authorization["']?\s*[:=]\s*["']?)(?:[a-z][\w-]*[ \t]+)?[^\s"',;]+/gi, "$1[REDACTED]")
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9+/=_\-.:]+/gi, "$1 [REDACTED]")
-    .replace(SECRET_ASSIGNMENT, (_match, prefix: string, value: string) =>
-      // Keep a quoted value quoted so a redacted JSON log still parses.
-      /^["']/.test(value) ? `${prefix}${value[0]}[REDACTED]${value[0]}` : `${prefix}[REDACTED]`,
-    )
-    // "token 3f9c…" in a sentence: long, with letters and digits, so not a word.
-    .replace(/\b(token|password|secret)[ \t]+(?=[\w.-]*\d)(?=[\w.-]*[a-z])[\w.-]{16,}/gi, "$1 [REDACTED]")
-    .replace(/\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, "[REDACTED]")
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[REDACTED]")
-    .replace(/\b(?:glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,})\b/g, "[REDACTED]")
-    .replace(/\bAKIA[A-Z0-9]{16}\b/g, "[REDACTED]")
-    .replace(/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[REDACTED]")
-    .replace(/\b(?:nfp_[A-Za-z0-9]{20,}|sbp_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,})\b/g, "[REDACTED]")
-    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]")
+  return (
+    maskShapes(input)
+      .replaceAll(homedir(), "~")
+      // Every kind of address, not only a page's: a socket's or a database's carries a password as well.
+      .replace(/\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi, redactUrl)
+      // The word before it says which kind it is ("token", "Bearer", "Basic"), and the secret is what follows.
+      .replace(/\b(authorization["']?\s*[:=]\s*["']?)(?:[a-z][\w-]*[ \t]+)?[^\s"',;]+/gi, "$1[REDACTED]")
+      .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9+/=_\-.:]+/gi, "$1 [REDACTED]")
+      .replace(RECOVERY_ASSIGNMENT, withoutValue)
+      .replace(SECRET_ASSIGNMENT, withoutValue)
+      // "token 3f9c…" in a sentence: long, with letters and digits, so not a word.
+      .replace(/\b(token|password|secret)[ \t]+(?=[\w.-]*\d)(?=[\w.-]*[a-z])[\w.-]{16,}/gi, "$1 [REDACTED]")
+  )
 }
+
+/** Keeps a quoted value quoted, so a redacted JSON log still parses. */
+const withoutValue = (_match: string, prefix: string, value: string) =>
+  /^["']/.test(value) ? `${prefix}${value[0]}[REDACTED]${value[0]}` : `${prefix}[REDACTED]`
 
 /** Text of a page's console, requests and addresses, for a person to read and send on: by the server log's own rules. */
 export const redactPageLog = (input: string) => redactLogText(input).replaceAll(homedir(), "~")
@@ -86,7 +91,9 @@ export function redactValue(value: unknown, seen = new WeakSet<object>()): unkno
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
-      SECRET_KEY.test(key) && typeof item === "string" ? "[REDACTED]" : redactValue(item, seen),
+      (SECRET_KEY.test(key) && typeof item === "string") || (item && namesRecovery(key))
+        ? "[REDACTED]"
+        : redactValue(item, seen),
     ]),
   )
 }

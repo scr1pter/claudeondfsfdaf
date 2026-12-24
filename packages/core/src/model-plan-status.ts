@@ -644,6 +644,7 @@ export type Listing = {
   lab?: string
   role?: string
   manualOnly?: boolean
+  minPlan?: string
   locked?: { plan: string; name: string; previewUntil?: number }
   preview?: { until: number }
   auto?: unknown

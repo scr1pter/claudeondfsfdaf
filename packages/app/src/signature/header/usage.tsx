@@ -30,6 +30,7 @@ import { useProviders } from "@/hooks/use-providers"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { compactTokens, formatSessionCost, sessionSpend, sessionTokens } from "@/utils/session-cost"
+import { AFTER_CLOSE, handFocus } from "../frame/hand-focus"
 
 type CardRow = { label: string; value?: string; head?: boolean; indent?: number }
 
@@ -270,7 +271,8 @@ export function SessionUsage() {
           rows={usageRows()}
           notes={usageNotes()}
           onShown={(shown) => setState("shown", shown)}
-          onClick={toggleContext}
+          // On the chat card of the browser's full view this leaves the full view, and the card with it.
+          onClick={() => handFocus(toggleContext, AFTER_CLOSE)}
         >
           <span data-vxs-part="usage-pill">
             <span data-vxs-part="usage-label">{label()}</span>
