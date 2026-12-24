@@ -1653,12 +1653,10 @@ const PATCH = [
 
 // Every path that differs from `base`, both sides of a rename included, read NUL-separated so that git quotes no name.
 // The review, the secret scan, the merge and the pull request all start from this one list.
-async function changedPaths(cwd: string, base: string, allowFailure = false) {
+async function changedPaths(cwd: string, base: string) {
   const [tracked, untracked] = await Promise.all([
-    runGit(["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base, "--"], cwd, {
-      allowFailure,
-    }),
-    runGit(["ls-files", "--others", "--exclude-standard", "-z"], cwd, { allowFailure }),
+    runGit(["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base, "--"], cwd),
+    runGit(["ls-files", "--others", "--exclude-standard", "-z"], cwd),
   ])
   const names = (output: string) => output.split("\0").filter((file) => file !== "" && !isInternalWorkspaceFile(file))
   return { tracked: names(tracked.stdout), untracked: names(untracked.stdout) }
@@ -1677,23 +1675,26 @@ async function newFileBlocks(root: string, files: string[]) {
 }
 
 // `named` leaves out new files other than these.
-async function gitDiff(record: ParallelWorkspaceRecord, named?: Set<string>) {
-  const base = record.baseCommit ?? "HEAD"
+function gitDiff(record: ParallelWorkspaceRecord, named?: Set<string>) {
+  return treeDiff(record.isolatedPath, record.baseCommit ?? "HEAD", named)
+}
+
+async function treeDiff(folder: string, base: string, named?: Set<string>) {
   // A failure here must never read as "nothing changed": Remove would then delete the work.
-  const paths = await changedPaths(record.isolatedPath, base)
+  const paths = await changedPaths(folder, base)
   const untracked = paths.untracked.filter((file) => !named || named.has(file))
-  const diff = await runGit([...PATCH, base, ...WORK], record.isolatedPath, { allowFailure: true })
+  const diff = await runGit([...PATCH, base, ...WORK], folder, { allowFailure: true })
   // A diff too large to read is cut off somewhere, so then every file is named by itself instead.
   const tracked = diff.failed
     ? await Promise.all(
         paths.tracked.map((file) =>
-          fileBlock({ file, kind: "git", after: join(record.isolatedPath, file), budget: { left: 0 }, git: runGit }),
+          fileBlock({ file, kind: "git", after: join(folder, file), budget: { left: 0 }, git: runGit }),
         ),
       )
     : [diff.stdout.replace(/\n$/, "")]
   return {
     changedFiles: [...paths.tracked, ...untracked],
-    diff: [...tracked, ...(await newFileBlocks(record.isolatedPath, untracked))].filter(Boolean).join("\n"),
+    diff: [...tracked, ...(await newFileBlocks(folder, untracked))].filter(Boolean).join("\n"),
   }
 }
 
@@ -1701,15 +1702,30 @@ async function gitDiff(record: ParallelWorkspaceRecord, named?: Set<string>) {
 // same header format ParallelDiffReview/parseUnifiedDiff already parse. Mirrors
 // gitDiff() but runs against sourcePath with base HEAD so the review UI can show
 // "Main" and "Side-by-side" columns. Returns "" when sourcePath is not a git
-// repository (read-only; never mutates the tree).
+// repository, and throws when git cannot read one: that is not a clean tree
+// (read-only; never mutates the tree).
 export async function mainWorkingTreeDiff(sourcePath: string): Promise<string> {
   const root = await gitRoot(sourcePath)
-  if (!root) return ""
-  const [paths, diff] = await Promise.all([
-    changedPaths(root, "HEAD", true),
-    runGit([...PATCH, "HEAD", "--"], root, { allowFailure: true }),
-  ])
-  return [diff.stdout.replace(/\n$/, ""), ...(await newFileBlocks(root, paths.untracked))].filter(Boolean).join("\n")
+  if (!root) {
+    if (await inRepository(sourcePath)) throw new Error("Git could not read this repository.")
+    return ""
+  }
+  return (await treeDiff(root, await mainBase(root))).diff
+}
+
+// A repository git cannot open, or a folder that is away, looks to git itself like no repository at all.
+async function inRepository(folder: string): Promise<boolean> {
+  if (!(await stat(folder).catch(() => undefined))) return true
+  if (await lstat(join(folder, ".git")).catch(() => undefined)) return true
+  return dirname(folder) !== folder && inRepository(dirname(folder))
+}
+
+// Before the first commit there is no HEAD to compare with, only an empty tree.
+async function mainBase(root: string) {
+  const head = await runGit(["rev-parse", "--verify", "--quiet", "HEAD"], root, { allowFailure: true })
+  if (!head.failed) return "HEAD"
+  if ((await runGit(["rev-list", "--all", "-n", "1"], root)).stdout.trim()) return "HEAD"
+  return (await runGit(["hash-object", "-t", "tree", "--stdin"], root, { input: "" })).stdout.trim()
 }
 
 export async function refreshParallelWorkspace(id: string) {
@@ -3053,6 +3069,8 @@ async function admitExternalFollowUp(
   }
 
   const controller = new AbortController()
+  // Asked again: a merge can have started while the questions above were answered.
+  requireUnsettled(id)
   // Registered BEFORE any status write: listParallelWorkspaces rewrites a
   // running record it cannot find in these maps to "failed", and the renderer
   // polls that list every 1.5s.
@@ -3783,7 +3801,9 @@ const GENERATED = new Set([
 ])
 
 // Inside a folder that git ignores, "build" can be a person's own word.
-const PROGRAMS_ONLY = new Set([...GENERATED].filter((name) => !/^(dist|build|out|target|coverage|vendor|obj)$/.test(name)))
+const PROGRAMS_ONLY = new Set(
+  [...GENERATED].filter((name) => !/^(dist|build|out|target|coverage|vendor|obj)$/.test(name)),
+)
 
 const LEFT_BEHIND_BYTES = 20 * 1024 * 1024
 
@@ -3884,10 +3904,7 @@ async function ignoredBySubmodules(folder: string): Promise<string[]> {
     const path = join(folder, module)
     // One that was never fetched is an empty folder, where git would answer for the repository around it.
     if (!(await lstat(join(path, ".git")).catch(() => undefined))) continue
-    const ignored = await runGit(
-      ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
-      path,
-    )
+    const ignored = await runGit(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], path)
     const inner = [...ignored.stdout.split("\0").filter(Boolean), ...(await ignoredBySubmodules(path))]
     found.push(...inner.map((file) => `${module}/${file}`))
   }
@@ -4031,12 +4048,7 @@ export function mergeParallelWorkspace(...args: Parameters<typeof mergeWork>) {
   return settle(args[0], "merged", () => mergeWork(...args))
 }
 
-async function mergeWork(
-  id: string,
-  force = false,
-  commit?: { message: string },
-  expected?: ExpectedMerge,
-) {
+async function mergeWork(id: string, force = false, commit?: { message: string }, expected?: ExpectedMerge) {
   const refreshed = await refreshParallelWorkspace(id)
   if (refreshed.mergeState === "merged") return refreshed
   if (refreshed.mergeState === "discarded") throw new Error("Discarded workspaces cannot be merged.")
@@ -4179,9 +4191,7 @@ const finishingMerges = new Set<string>()
 // closed, and committing everything in it would sweep those changes in.
 async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
   finishingMerges.add(record.id)
-  const kept = record.checkpointPath
-    ? await keepLeftBehind(record, record.checkpointPath)
-    : { note: "", cleared: true }
+  const kept = record.checkpointPath ? await keepLeftBehind(record, record.checkpointPath) : { note: "", cleared: true }
   const leftBehind = kept.note
   if (kept.cleared) await cleanupIsolation(record)
   const skipped = record.pendingCommit
