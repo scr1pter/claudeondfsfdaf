@@ -18,6 +18,8 @@ const seconds = (count: number) => NOW - count * 1000
 export type TasksOptions = ScenarioOptions & {
   hands?: "working" | "needs" | "paused" | "off"
   empty?: boolean
+  /** The stopped helper's own session is there, so its row opens it. */
+  opens?: boolean
   /** Engine flags, e.g. `{ workflows: true }`. */
   capabilities?: Record<string, unknown>
 }
@@ -62,7 +64,12 @@ export const tasks = () => [
     completedAt: seconds(10),
     ...ended,
   }),
-  task("ses_scope_97", { batchID: "scope", agent: "review", title: "Verify review.render.ts:97", startedAt: seconds(9) }),
+  task("ses_scope_97", {
+    batchID: "scope",
+    agent: "review",
+    title: "Verify review.render.ts:97",
+    startedAt: seconds(9),
+  }),
   task("wfr_release", {
     title: "Release checklist",
     startedAt: seconds(150),
@@ -72,9 +79,39 @@ export const tasks = () => [
       title: "Release checklist",
       agents: { launched: 3, max: 7, running: 1 },
       stages: [
-        { id: "bump", title: "Bump versions", phase: "Bump", total: 1, done: 1, failed: 0, skipped: 0, running: 0, waiting: 0 },
-        { id: "dry", title: "Packaging dry run", phase: "Dry run", total: 4, done: 2, failed: 0, skipped: 0, running: 1, waiting: 0 },
-        { id: "notes", title: "Draft the notes", phase: "Notes", total: 2, done: 0, failed: 0, skipped: 0, running: 0, waiting: 0 },
+        {
+          id: "bump",
+          title: "Bump versions",
+          phase: "Bump",
+          total: 1,
+          done: 1,
+          failed: 0,
+          skipped: 0,
+          running: 0,
+          waiting: 0,
+        },
+        {
+          id: "dry",
+          title: "Packaging dry run",
+          phase: "Dry run",
+          total: 4,
+          done: 2,
+          failed: 0,
+          skipped: 0,
+          running: 1,
+          waiting: 0,
+        },
+        {
+          id: "notes",
+          title: "Draft the notes",
+          phase: "Notes",
+          total: 2,
+          done: 0,
+          failed: 0,
+          skipped: 0,
+          running: 0,
+          waiting: 0,
+        },
       ],
     },
   }),
@@ -158,9 +195,12 @@ export const SHOT = `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="158" height="98" viewBox="0 0 158 98"><foreignObject width="158" height="98"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;width:158px;height:98px;background:#1A191E">` +
     `<div style="flex:none;width:40px;padding:7px 5px;box-sizing:border-box;display:flex;flex-direction:column;gap:5px;background:#222127;box-shadow:inset -1px 0 0 rgba(255,255,255,0.06)">` +
     `<div style="display:flex;gap:2px;margin-bottom:3px">${light("#FF5F57")}${light("#FEBC2E")}${light("#28C840")}</div>` +
-    line("78%", dim) + line("62%", dim) + line("70%", dim) +
+    line("78%", dim) +
+    line("62%", dim) +
+    line("70%", dim) +
     `<div style="height:7px;margin:0 -2px;border-radius:2px;background:rgba(255,255,255,0.10);display:flex;align-items:center;padding:0 2px">${line("70%", "rgba(236,235,239,0.5)")}</div>` +
-    line("66%", dim) + line("54%", dim) +
+    line("66%", dim) +
+    line("54%", dim) +
     `</div><div style="flex:1;min-width:0;padding:9px;display:flex;flex-direction:column;gap:5px">` +
     `<div style="height:5px;width:50%;border-radius:2px;background:rgba(236,235,239,0.55)"></div>` +
     line("78%", "rgba(255,255,255,0.10)") +
@@ -171,8 +211,23 @@ export const SHOT = `data:image/svg+xml,${encodeURIComponent(
 const holderMessages = () => ({
   items: [
     {
-      info: { id: "msg_h1_user", sessionID: RECHECK_ID, role: "user", time: { created: minutes(2) }, agent: "build", model: { providerID: "vector-plan", modelID: "vector/codium-auto" } },
-      parts: [{ id: "prt_h_user", sessionID: RECHECK_ID, messageID: "msg_h1_user", type: "text", text: "Recheck keyboard focus." }],
+      info: {
+        id: "msg_h1_user",
+        sessionID: RECHECK_ID,
+        role: "user",
+        time: { created: minutes(2) },
+        agent: "build",
+        model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+      },
+      parts: [
+        {
+          id: "prt_h_user",
+          sessionID: RECHECK_ID,
+          messageID: "msg_h1_user",
+          type: "text",
+          text: "Recheck keyboard focus.",
+        },
+      ],
     },
     {
       info: {
@@ -205,7 +260,14 @@ const holderMessages = () => ({
             metadata: { action: "screenshot" },
             time: { start: minutes(1), end: minutes(1) + 500 },
             attachments: [
-              { id: "prt_h_image", sessionID: RECHECK_ID, messageID: "msg_h2_assistant", type: "file", mime: "image/svg+xml", url: SHOT },
+              {
+                id: "prt_h_image",
+                sessionID: RECHECK_ID,
+                messageID: "msg_h2_assistant",
+                type: "file",
+                mime: "image/svg+xml",
+                url: SHOT,
+              },
             ],
           },
         },
@@ -353,7 +415,13 @@ export default function scenario(options: TasksOptions = {}): Scenario {
     ...base,
     mock: {
       ...base.mock,
-      sessions: options.empty ? base.mock.sessions : [...base.mock.sessions, child],
+      sessions: options.empty
+        ? base.mock.sessions
+        : [
+            ...base.mock.sessions,
+            child,
+            ...(options.opens ? [{ ...child, id: "ses_worker3", slug: "worker3", title: "Swarm worker 3" }] : []),
+          ],
       capabilities: { backgroundShells: true, taskResume: true, subagentLimits: true, ...options.capabilities },
       permissions: hands === "needs" ? [...permissions, appAsk] : permissions,
       questions: options.empty ? [] : [question],

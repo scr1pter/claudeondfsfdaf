@@ -62,6 +62,9 @@ function CloudReader(props: { sessionID: () => string | undefined; onReady: (com
 const FLOAT_TOP = 8
 const FLOAT_GAP = 12
 
+/** The pane had the focus when the page went over to another session, which draws the pane anew. */
+let carried = false
+
 function Pane(props: { tasks: BackgroundTasks }) {
   const tasks = props.tasks
   const pane = backgroundTasksPane
@@ -212,6 +215,20 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const rows = [...(aside?.querySelectorAll<HTMLElement>('[tabindex="-1"]') ?? [])]
     held = { element, around: rows.filter((row) => row !== element && row.contains(element)).toReversed() }
   }
+  // A subagent's session has no message box that could take the focus of the row that opened it, so the pane keeps it.
+  const carry = carried
+  carried = false
+  const [due, setDue] = createSignal(carry)
+  createEffect(() => {
+    if (!due() || !params.id || params.id === tasks.rootID()) return
+    setDue(false)
+    requestAnimationFrame(() => {
+      const current = document.activeElement
+      if (!current || current === document.body)
+        document.getElementById("vector-bg-tasks-title")?.focus({ preventScroll: true })
+    })
+  })
+  onCleanup(() => (carried = !!held && pane.opened()))
   // Left by the person: nothing to bring back. A control that goes away also says it lost the focus, just before it goes.
   const onFocusOut = () => {
     const left = held
