@@ -478,6 +478,12 @@ for (const width of [228, 383, 460])
     const at = async (step: number, place: string) => {
       await expect(card(page, step)).toBeVisible()
       await expect(page.locator("[data-vxs-tour-layer]")).not.toHaveAttribute("data-moving")
+      // The mark goes by the clock; the movement starts with the next frame, which can be late.
+      await expect
+        .poll(() =>
+          page.locator("[data-vxs-tour-layer]").evaluate((node) => node.getAnimations({ subtree: true }).length),
+        )
+        .toBe(0)
       return measured(page, place)
     }
     const message = await at(1, '[data-vxs-prompt] [data-vxs-composer="box"]')
