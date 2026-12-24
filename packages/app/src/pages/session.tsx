@@ -1523,7 +1523,8 @@ export default function Page() {
       return reviewFooterV2()
     },
     diffs: reviewDiffs,
-    diffsReady: reviewReady,
+    // A list still being read again may not have the file that "Open diff" was pressed on.
+    diffsReady: () => reviewReady() && !(signature() && vcsQuery.isFetching),
     get activeFile() {
       return tree.activeDiff
     },

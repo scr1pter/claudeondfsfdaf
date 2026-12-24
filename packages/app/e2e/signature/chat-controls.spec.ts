@@ -2,19 +2,42 @@
 // Edited card at the end of a turn, in a chat with the window to itself and in one beside the panel.
 // Run: bunx playwright test e2e/signature/chat-controls.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
+import scenario, { AI_REVIEW, CHANGED } from "../tools/signature-scenarios/changes"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
+
+type Turn = { info: { summary?: { diffs?: unknown[] } } }
 
 const card = (page: Page) => page.locator('[data-component="vxs-edited-card"]')
 const chip = (page: Page, file: string) =>
   page.locator("#review-panel").getByRole("tab", { name: file.split("/").at(-1)! })
 
-async function open(page: Page) {
-  const setup = scenario({})
+async function open(page: Page, before?: () => Promise<unknown>) {
+  const base = scenario({})
+  const messages = base.mock.pageMessages
+  // Two files in the turn: the card of one file is its row alone, without Review and Rewind.
+  const also = CHANGED.find((item) => item.file !== AI_REVIEW)!
+  const setup = {
+    ...base,
+    mock: {
+      ...base.mock,
+      pageMessages: (...input: Parameters<typeof messages>) => {
+        const result = messages(...input)
+        return {
+          ...result,
+          items: (result.items as Turn[]).map((item) =>
+            item.info.summary?.diffs?.length
+              ? { ...item, info: { ...item.info, summary: { diffs: [...item.info.summary.diffs, also] } } }
+              : item,
+          ),
+        }
+      },
+    },
+  }
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, { on: true, storage: { ...setup.storage } })
+  await before?.()
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await card(page).scrollIntoViewIfNeeded()
@@ -36,6 +59,30 @@ for (const from of ["with the panel closed", "beside another pane", "beside the 
     await expect(chip(page, AI_REVIEW)).toBeVisible()
     await expect(page.locator("[data-line]", { hasText: "const verified = ctx.verify.get(raw.id)" })).toBeVisible()
   })
+
+test("Open diff opens a file edited after Changes was last on screen", async ({ page }) => {
+  const now = { edited: false }
+  await open(page, async () => {
+    await page.route(/\/vcs\/diff(?:\?|$)/, async (route) => {
+      if (now.edited) await new Promise((resolve) => setTimeout(resolve, 400))
+      const files = CHANGED.filter((item) => now.edited || item.file !== AI_REVIEW)
+      return route.fulfill({
+        status: 200,
+        headers: { "access-control-allow-origin": "*" },
+        contentType: "application/json",
+        body: JSON.stringify(files),
+      })
+    })
+  })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(page.locator('[data-slot="session-review-v2-file-row"]').first()).toBeVisible()
+  await pane(page, "Context")
+  now.edited = true
+  await card(page)
+    .getByRole("button", { name: `Open diff for ${AI_REVIEW}` })
+    .click()
+  await expect(chip(page, AI_REVIEW)).toBeVisible()
+})
 
 test("Review opens the list of changes, from another pane and from a file", async ({ page }) => {
   await open(page)

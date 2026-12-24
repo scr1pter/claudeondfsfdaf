@@ -17,8 +17,13 @@ marked.use(katexExtension, { async: true, walkTokens: (token) => state.tally.see
 async function read(request: TrialRequest) {
   state.tally = createTally()
   const started = performance.now()
-  if (request.live) project(undefined, request.text, true)
-  const html = await marked.parse(request.text)
+  // While it is written its open ends are closed first, a formula's too, and each block is read by itself.
+  const sources = request.live
+    ? project(undefined, request.text, true).blocks.flatMap((block) => (block.mode === "code" ? [] : [block.src]))
+    : [request.text]
+  const parts: string[] = []
+  for (const source of sources) parts.push(await marked.parse(source))
+  const html = parts.join("\n")
   neutralizeNetworkMarkup(html)
   for (const code of html.matchAll(/<code>([^<]*)<\/code>/g)) inlineCodeKind(code[1] ?? "")
   const fits = state.tally.fits()

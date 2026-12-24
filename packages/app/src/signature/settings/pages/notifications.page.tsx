@@ -211,8 +211,40 @@ export default defineSettingsPage({
   ...settingsEntry("notifications"),
   component: NotificationsPage,
   search: [
-    { section: "vxs.settings.notifications.here", keywords: ["sound", "desktop", "errors"] },
-    { section: "vxs.settings.notifications.phone", keywords: ["phone", "push", "quiet hours", "alerts"] },
+    { section: "vxs.settings.notifications.here", keywords: ["desktop"] },
+    {
+      section: "vxs.settings.notifications.here",
+      row: "vxs.settings.notifications.agent",
+      keywords: ["turn on", "alerts"],
+    },
+    { section: "vxs.settings.notifications.here", row: "vxs.settings.notifications.errors", keywords: ["failed"] },
+    {
+      section: "vxs.settings.notifications.here",
+      row: "vxs.settings.notifications.sound",
+      keywords: ["mute", "sounds"],
+    },
+    { section: "vxs.settings.notifications.phone", keywords: ["push"] },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.event.finished",
+      keywords: ["done"],
+    },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.event.needsYou",
+      keywords: ["permission", "question", "waiting"],
+    },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.event.runGuard",
+      keywords: ["limit"],
+    },
+    { section: "vxs.settings.notifications.phone", row: "vxs.settings.notifications.event.usage", keywords: ["80%"] },
+    {
+      section: "vxs.settings.notifications.phone",
+      row: "vxs.settings.notifications.quiet",
+      keywords: ["do not disturb", "from", "until", "night"],
+    },
     {
       section: "vxs.settings.notifications.advanced",
       keywords: ["permission notifications", "agent sound", "permission sound", "error sound"],

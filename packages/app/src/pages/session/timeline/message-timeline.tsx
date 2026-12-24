@@ -81,6 +81,7 @@ import { supportsImageInput } from "@/utils/task-intelligence"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
+import { EditedFileArtifact } from "@/signature/screens/artifacts/from-chat"
 import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
 import { PlanMessage, PlanStopped } from "@/signature/screens/plan/plan-rows"
 import { useSessionActions } from "@/components/session/session-actions"
@@ -838,6 +839,7 @@ export function MessageTimeline(props: {
         <EditedFilesCard
           files={files()}
           partIDs={parts().map((part) => part.id)}
+          extra={(file) => <EditedFileArtifact parts={parts()} file={file} path={pathOf} />}
           onUndo={undoTurn(row().userMessageID)}
           working={workingTurn(row().userMessageID)}
           onReview={props.onReviewChanges}

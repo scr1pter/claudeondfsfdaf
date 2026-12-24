@@ -1,3 +1,4 @@
+import { useLocation } from "@solidjs/router"
 import { OPEN_PREVIEW, previewAddress } from "@/features/browser-agent/activity"
 import {
   For,
@@ -149,6 +150,8 @@ import { registerEditorFiles } from "@/signature/screens/palette/session-files"
 import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
 import type { CodeEditorView } from "@/signature/screens/session-tools/view"
 import { panels } from "@/signature/registry/load.glob"
+import { openInBrowser } from "@/signature/screens/browser/open-link"
+import { usePlatform } from "@/context/platform"
 import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
@@ -4136,6 +4139,8 @@ export function SessionSidePanel(props: {
   })
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
+  const platform = usePlatform()
+  const location = useLocation()
   const shown = settings.visibility.fileTree
 
   const reviewOpen = createMemo(() => isDesktop() && view().reviewPanel.opened())
@@ -4697,7 +4702,7 @@ export function SessionSidePanel(props: {
   // One that names a page opens it there.
   const onOpenPreview = (event: Event) => {
     const url = previewAddress(event)
-    if (url) return openInBrowser(url)
+    if (url) return openAddress(url)
     openPreviewTab()
   }
   globalThis.window?.addEventListener(OPEN_PREVIEW, onOpenPreview)
@@ -4729,13 +4734,21 @@ export function SessionSidePanel(props: {
   globalThis.window?.addEventListener(OPEN_SOURCES, onOpenSources)
   onCleanup(() => globalThis.window?.removeEventListener(OPEN_SOURCES, onOpenSources))
   // "Open in browser" from a source: Preview on the desktop, the system browser elsewhere.
-  const openInBrowser = (url: string) => {
+  const openAddress = (url: string) => {
     if (!globalThis.window?.api?.runBrowserAgent) {
       const openLink = globalThis.window?.api?.openLink
       if (openLink) openLink(url)
       else globalThis.window?.open(url, "_blank", "noopener,noreferrer")
       return
     }
+    // As a link in the chat: Vector's own page is not replaced, and the browser may stand in a window of its own.
+    if (signature())
+      return openInBrowser(
+        { openPanel: () => isDesktop() && (openPreviewTab(), true), pathname: () => location.pathname },
+        params.id ?? sessionKey(),
+        url,
+        () => platform.openLink(url),
+      )
     setPreviewRequest({ contextId: params.id ?? sessionKey(), url })
     openPreviewTab()
   }
@@ -4896,7 +4909,7 @@ export function SessionSidePanel(props: {
               </div>
             }
           >
-            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openInBrowser} />
+            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openAddress} />
           </Suspense>
         )}
       </Show>

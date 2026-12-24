@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import type { Prompt } from "@/context/prompt"
+import type { ContextItem, Prompt } from "@/context/prompt"
 import { createFakeComputer } from "@/features/computer/fake-platform"
 
 let createPromptSubmit: typeof import("./submit").createPromptSubmit
@@ -87,6 +87,7 @@ let sessionError: Error | undefined
 // The server of the draft's tab; undefined once the tab is gone.
 let draftServer: string | undefined = "project-server"
 let draftDirectory = "/repo/main"
+let draftClosed = false
 let serverScope = "local"
 const granted: Computer.PermissionsView = {
   rows: [
@@ -263,6 +264,7 @@ beforeAll(async () => {
   mock.module("@/context/tabs", () => ({
     useTabs: () => ({
       get store() {
+        if (draftClosed) return []
         return [{ type: "draft", draftID: search.draftId, server: draftServer, directory: draftDirectory }]
       },
       draft: () => {
@@ -436,6 +438,7 @@ beforeEach(() => {
   sessionError = undefined
   draftServer = "project-server"
   draftDirectory = "/repo/main"
+  draftClosed = false
   serverScope = "local"
   promptValue = defaultPrompt
   statusSets.length = 0
@@ -2283,6 +2286,288 @@ describe("the first send of a draft", () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(sentPrompts.length + queue.length).toBe(1)
     })
+
+  for (const mode of ["normal", "shell"] as const)
+    test(`a second Enter in a session while a slow engine answers sends nothing twice, ${mode}`, async () => {
+      params = { id: "session-1" }
+      const gate = Promise.withResolvers<void>()
+      listing = gate.promise
+      const box = composer({ info: () => ({ id: "session-1" }), mode: () => mode })
+      const first = box.handleSubmit(enter)
+      await until(() => box.sending())
+      // The second one can come from another message box of the same session.
+      const second = composer({ info: () => ({ id: "session-1" }), mode: () => mode }).handleSubmit(enter)
+      params = { id: "session-2" }
+      expect(box.sending()).toBe(false)
+      params = { id: "session-1" }
+      gate.resolve()
+      await Promise.all([first, second])
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sentPrompts.length + sentShell.length).toBe(1)
+      expect(box.sending()).toBe(false)
+      // The next message goes out as usual.
+      await box.handleSubmit(enter)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sentPrompts.length + sentShell.length).toBe(2)
+    })
+
+  // A box that keeps what is written in it, unlike the still one the other tests send from.
+  const written = (content: string, comments: ContextItem[] = []) => {
+    let words = typed(content)
+    let items = comments.map((item, index) => ({ ...item, key: `comment-${index}` }))
+    const box = {
+      ...prompt,
+      current: () => words,
+      cursor: () => undefined,
+      set: (next: Prompt) => void (words = next),
+      reset: () => void (words = typed("")),
+      context: {
+        ...prompt.context,
+        items: () => items,
+        add: (item: ContextItem) => void (items = [...items, { ...item, key: `comment-${items.length}` }]),
+        remove: (key: string) => void (items = items.filter((item) => item.key !== key)),
+      },
+      capture: () => box,
+      text: () => words.map((part) => ("content" in part ? part.content : "")).join(""),
+    }
+    return box as unknown as Omit<typeof prompt, "set" | "context"> & {
+      set: (next: Prompt) => void
+      text: () => string
+      context: Omit<typeof prompt.context, "items"> & { items: () => (ContextItem & { key: string })[] }
+    }
+  }
+  const comment: ContextItem = { type: "file", path: "src/a.ts", comment: "Rename this", commentID: "c1" }
+
+  for (const words of ["fix this", ""])
+    test(`a refused message comes back with its comment, in front of what was written since: "${words}"`, async () => {
+      params = { id: "session-1" }
+      promptError = new Error("The engine refused the message")
+      const gate = Promise.withResolvers<void>()
+      listing = gate.promise
+      const box = written(words, [comment])
+      const sending = composer({
+        prompt: box,
+        info: () => ({ id: "session-1" }),
+        commentCount: () => box.context.items().length,
+      }).handleSubmit(enter)
+      box.set(typed(`${words}, please`))
+      gate.resolve()
+      await sending
+      await until(() => box.text() === `${words}, please`)
+      await until(() => box.context.items().length === 1)
+      expect(box.context.items()[0]).toMatchObject({ comment: "Rename this", commentID: "c1" })
+    })
+
+  test("what is written while a command is on its way stays in the box", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<void>()
+    listing = gate.promise
+    const box = written("rm -r build")
+    const sending = composer({
+      prompt: box,
+      info: () => ({ id: "session-1" }),
+      mode: () => "shell",
+    }).handleSubmit(enter)
+    box.set(typed("ls"))
+    gate.resolve()
+    await sending
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sentShell).toHaveLength(1)
+    expect(box.text()).toBe("ls")
+  })
+
+  test("a refused message never joins a command written since", async () => {
+    commands = [{ name: "review" }] as typeof commands
+    params = { id: "session-1" }
+    promptError = new Error("The engine refused the message")
+    const gate = Promise.withResolvers<void>()
+    listing = gate.promise
+    const box = written("fix this")
+    const sending = composer({ prompt: box, info: () => ({ id: "session-1" }) }).handleSubmit(enter)
+    box.set(typed("/review"))
+    gate.resolve()
+    await sending
+    await until(() => toasts.length > 0)
+    expect(box.text()).toBe("/review")
+  })
+
+  test("a command that waited for the models never goes out as a message", async () => {
+    providerReady = false
+    const loaded = Promise.withResolvers<void>()
+    const asked = { models: false }
+    providersSettled = () => {
+      asked.models = true
+      return loaded.promise
+    }
+    params = { id: "session-1" }
+    const box = { mode: "shell" as "shell" | "normal" }
+    const submit = composer({ info: () => ({ id: "session-1" }), mode: () => box.mode })
+    const sending = submit.handleSubmit(enter)
+    await until(() => asked.models)
+    expect(submit.sending()).toBe(true)
+    box.mode = "normal"
+    providerReady = true
+    loaded.resolve()
+    await sending
+    expect(sentPrompts.length + sentShell.length).toBe(0)
+    expect(submit.sending()).toBe(false)
+  })
+
+  test("a message that waited for its models goes out once, and Send is free again", async () => {
+    providerReady = false
+    const loaded = Promise.withResolvers<void>()
+    const asked = { models: false }
+    providersSettled = () => {
+      asked.models = true
+      return loaded.promise
+    }
+    params = { id: "session-1" }
+    const submit = composer({ info: () => ({ id: "session-1" }) })
+    const first = submit.handleSubmit(enter)
+    await until(() => asked.models)
+    expect(submit.sending()).toBe(true)
+    const second = submit.handleSubmit(enter)
+    providerReady = true
+    loaded.resolve()
+    await Promise.all([first, second])
+    await until(() => sentPrompts.length === 1)
+    expect(submit.sending()).toBe(false)
+  })
+
+  for (const waits of [false, true])
+    test(`two Enters while the engine is asked about Vector Local send once${waits ? ", after the wait for the models" : ""}`, async () => {
+      params = { id: "session-1" }
+      const loaded = Promise.withResolvers<void>()
+      providersSettled = () => loaded.promise
+      const off = { enabled: false, held: false, sources: {} }
+      const checks: PromiseWithResolvers<typeof off>[] = []
+      const state = { held: !waits }
+      window.api = {
+        vectorLocal: {
+          status: () => {
+            if (!state.held) return Promise.resolve(off)
+            const check = Promise.withResolvers<typeof off>()
+            checks.push(check)
+            return check.promise
+          },
+        },
+      }
+      try {
+        const box = written("fix this")
+        const submit = composer({ prompt: box, info: () => ({ id: "session-1" }) })
+        if (waits) providerReady = false
+        const first = submit.handleSubmit(enter)
+        if (waits) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          state.held = true
+          providerReady = true
+          loaded.resolve()
+        }
+        await until(() => checks.length === 1)
+        const second = submit.handleSubmit(enter)
+        // The first is through, and the box empty, before a second question is answered.
+        state.held = false
+        checks[0]!.resolve(off)
+        await first
+        await until(() => sentPrompts.length === 1)
+        expect(box.text()).toBe("")
+        checks.forEach((check) => check.resolve(off))
+        await second
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(sentPrompts).toHaveLength(1)
+        expect(submit.sending()).toBe(false)
+      } finally {
+        delete window.api
+      }
+    })
+
+  for (const signature of [true, false])
+    test(`leaving while the engine is asked keeps the message in its box${signature ? " and says so" : ", as today without a word"}`, async () => {
+      params = { id: "session-1" }
+      const box = written("fix this")
+      const sending = composer({
+        prompt: box,
+        info: () => ({ id: "session-1" }),
+        signature: () => signature,
+      }).handleSubmit(enter)
+      params.id = "session-2"
+      await sending
+      expect(sentPrompts).toEqual([])
+      expect(box.text()).toBe("fix this")
+      expect(toasts.map((item) => item.description)).toEqual(
+        signature ? ["You went to another page before it was sent. It is still in its message box."] : [],
+      )
+    })
+
+  test("a draft closed while the engine is asked sends nothing and points to no box", async () => {
+    search = { draftId: "draft-closed" }
+    const sending = composer({ signature: () => true }).handleSubmit(enter)
+    draftClosed = true
+    await sending
+    expect(createdSessions).toEqual([])
+    expect(toasts).toEqual([])
+  })
+
+  test("two Enters while a free model's question is open send once", async () => {
+    params = { id: "session-1" }
+    const answer = Promise.withResolvers<boolean>()
+    const asked: string[] = []
+    currentModel = {
+      id: "poolside/laguna-s-2.1:free",
+      provider: { id: "vector" },
+      freeModel: { source: "shared", dataPolicy: "may-train" },
+    } as typeof currentModel
+    availableModels = [currentModel!]
+    const submit = composer({
+      prompt: written("fix this"),
+      info: () => ({ id: "session-1" }),
+      confirmFreeModelTraining: (model) => (asked.push(model.id), answer.promise),
+    })
+    const first = submit.handleSubmit(enter)
+    await until(() => asked.length === 1)
+    await submit.handleSubmit(enter)
+    answer.resolve(true)
+    await first
+    await until(() => sentPrompts.length === 1)
+    expect(asked).toEqual(["poolside/laguna-s-2.1:free"])
+  })
+
+  test("a second Enter with more words, while the folder is checked, does not send the first words again", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<void>()
+    listing = gate.promise
+    const box = written("first")
+    const submit = composer({ prompt: box, info: () => ({ id: "session-1" }) })
+    const first = submit.handleSubmit(enter)
+    await until(() => submit.sending())
+    box.set(typed("first second"))
+    const second = submit.handleSubmit(enter)
+    gate.resolve()
+    await Promise.all([first, second])
+    await until(() => sentPrompts.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sentPrompts).toHaveLength(1)
+    expect(box.text()).toBe(" second")
+  })
+
+  test("text pasted while a message is on its way is still marked in the next one", async () => {
+    const { rememberPaste } = await import("./submit")
+    const email = "Hi team, please always send the signed invoice to accounts before Friday."
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<void>()
+    listing = gate.promise
+    const box = written("Look at the invoices.")
+    const submit = composer({ prompt: box, info: () => ({ id: "session-1" }) })
+    const sending = submit.handleSubmit(enter)
+    box.set(typed(`Look at the invoices.\n${email}`))
+    rememberPaste(box, email)
+    gate.resolve()
+    await sending
+    await submit.handleSubmit(enter)
+    await until(() => sentPrompts.length === 2)
+    expect(sentPrompts[0]?.input.parts?.[0]).not.toHaveProperty("metadata")
+    expect(JSON.stringify(sentPrompts[1]?.input.parts?.[0])).toContain("vector.pasted")
+  })
 
   test("a draft moved to another repository before its message left is not sent to the one it left", async () => {
     search = { draftId: "draft-moved" }

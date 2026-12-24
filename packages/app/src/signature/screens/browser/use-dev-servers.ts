@@ -5,16 +5,19 @@ import { createStore } from "solid-js/store"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { useServerSDK } from "@/context/server-sdk"
 import { useTerminal } from "@/context/terminal"
 import { probePreviewUrl } from "@/pages/session/preview-panel"
 import { held } from "@/utils/resource"
 import { showToast } from "@/utils/toast"
 import type { PanelContext } from "../../registry/context"
 import { beginningServer, setBeginningServer, setStartedServer, startedServer } from "./control-store"
-import { devServers, packageManager, type DevServer } from "./dev-servers"
+import { devServers, elsewhereOf, packageManager, type DevServer } from "./dev-servers"
 
 const POLL_MS = 1_000
 const SLOW_MS = 60_000
+/** A server elsewhere that ends sooner than this did not start. */
+const SETTLE_MS = 3_000
 
 export function createDevServers(input: {
   ctx: PanelContext
@@ -26,6 +29,7 @@ export function createDevServers(input: {
   ready(): boolean
 }) {
   const sdk = useSDK()
+  const serverSDK = useServerSDK()
   const terminal = useTerminal()
   const language = useLanguage()
   const [state, setState] = createStore({
@@ -51,11 +55,26 @@ export function createDevServers(input: {
       return { servers: devServers(text), manager: packageManager(text, names) }
     },
   )
+  const place = createMemo(() => elsewhereOf(serverSDK().server))
+  const elsewhere = () => place()?.name
   const list = createMemo(() => held(project)?.servers ?? [])
-  const key = (server: DevServer) => `${sdk().directory}\n${server.script}`
+  const key = (server: DevServer) => `${place()?.key ?? ""}${sdk().directory}\n${server.script}`
   const address = (server: DevServer) => `localhost:${server.port}`
 
-  const check = () =>
+  // Nothing here can reach a server elsewhere, so its terminal is asked for: one that ended while nobody looked is gone.
+  const checkThere = () =>
+    list().forEach((server) => {
+      const id = key(server)
+      const tab = startedServer(id)
+      if (!tab) return
+      void sdk()
+        .client.pty.get({ ptyID: tab }, { throwOnError: false })
+        .then((result) => {
+          if (result.response?.status === 404 && startedServer(id) === tab) setStartedServer(id, undefined)
+        })
+        .catch(() => undefined)
+    })
+  const checkHere = () =>
     list().forEach((server) => {
       void probePreviewUrl(`http://${address(server)}`).then((up) => {
         const id = key(server)
@@ -75,6 +94,7 @@ export function createDevServers(input: {
         })
       })
     })
+  const check = () => (elsewhere() ? checkThere() : checkHere())
   createEffect(() => {
     if (list().length === 0) return
     if (!input.watch() && !list().some((server) => beginningServer(key(server)))) return
@@ -105,7 +125,15 @@ export function createDevServers(input: {
         if (failed) notStarted(server)
       },
     )
-    if (tab) return setStartedServer(id, tab)
+    if (tab) {
+      setStartedServer(id, tab)
+      if (!elsewhere()) return
+      const begun = beginningServer(id)
+      setTimeout(() => {
+        if (begun && beginningServer(id) === begun) setBeginningServer(id, undefined)
+      }, SETTLE_MS)
+      return
+    }
     setBeginningServer(id, undefined)
     notStarted(server)
   }
@@ -118,7 +146,11 @@ export function createDevServers(input: {
           name: server.name,
           port: `:${server.port}`,
           address: address(server),
-          status: () => (beginningServer(id) ? "starting" : state.up[id] ? "running" : "stopped"),
+          elsewhere,
+          status: () => {
+            if (beginningServer(id)) return "starting"
+            return (elsewhere() ? startedServer(id) : state.up[id]) ? "running" : "stopped"
+          },
           /** Started from here, so it can be stopped from here. */
           ours: () => !!startedServer(id),
           start: (open: boolean) => void start(server, open),
@@ -150,6 +182,7 @@ export function createDevServers(input: {
         }
       }),
     ),
+    elsewhere,
     loading: () => project.loading,
   }
 }

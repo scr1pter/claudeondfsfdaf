@@ -2,6 +2,7 @@
 // a workspace, and what today's dashboard also does. The desktop bridge, the engine and the reviews are stand-ins.
 // Run: bunx playwright test e2e/signature/agent-dashboard.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { NOW } from "../tools/signature-scenarios/base"
 import scenario, { ASK, json, RUN, type AgentDashboardOptions } from "../tools/signature-scenarios/agent-dashboard"
 import { installScenario } from "../tools/signature-scenarios/base"
@@ -9,7 +10,7 @@ import states from "../tools/signature-states/AgentDashboard"
 import { SIDEBAR_KEY, stateFor } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
-type Setup = { width?: number; sidebar?: number; route?: (page: Page) => Promise<unknown> }
+type Setup = { storage?: object; width?: number; sidebar?: number; route?: (page: Page) => Promise<unknown> }
 
 async function open(page: Page, options: AgentDashboardOptions = {}, setup: Setup = {}) {
   const data = scenario(options)
@@ -23,6 +24,14 @@ async function open(page: Page, options: AgentDashboardOptions = {}, setup: Setu
     storage: {
       ...data.storage,
       ...state.storage,
+      ...(setup.storage
+        ? {
+            "vector.global.dat:server": JSON.stringify({
+              ...(JSON.parse(data.storage!["vector.global.dat:server"]!) as object),
+              ...setup.storage,
+            }),
+          }
+        : {}),
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: setup.sidebar ?? 383 }),
     },
   })
@@ -533,6 +542,65 @@ test.describe("opening and closing", () => {
     await expect.poll(async () => (await shown(page)).sort()).toEqual(all)
   })
 
+  test("with another server open, an agent opens on this computer's own", async ({ page }) => {
+    // https: the app's security policy allows plain http to this computer only.
+    const box = "https://build-box.test"
+    const asked: string[] = []
+    await open(
+      page,
+      {},
+      {
+        storage: { list: [box] },
+        route: async (page) => {
+          await page.route(`${box}/**`, (route) => {
+            const url = new URL(route.request().url())
+            asked.push(url.pathname)
+            const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+            if (url.pathname.endsWith("/event"))
+              return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+            const session = {
+              id: "ses_box",
+              slug: "ses_box",
+              projectID: "p",
+              directory: "/srv/vector",
+              title: "Box",
+              version: "dev",
+              time: { created: 1, updated: 1 },
+            }
+            const answers: Record<string, unknown> = {
+              "/global/health": { healthy: true, version: "2.0.0" },
+              "/session": [session],
+              "/session/ses_box": session,
+              "/global/config": {},
+              "/config": {},
+              "/session/status": {},
+              "/provider/auth": {},
+              "/mcp": {},
+              "/provider": { all: [], connected: [], default: {} },
+            }
+            if (url.pathname.startsWith("/session/ses_warn")) return route.fulfill({ status: 404, json: {}, headers })
+            return route.fulfill({ json: answers[url.pathname] ?? [], headers })
+          })
+          await page.addInitScript(() => {
+            const fake = (window as unknown as { agentDashboard: { records: Record<string, unknown>[] } })
+              .agentDashboard
+            fake.records = fake.records.map((item) =>
+              item.id === "pw_hands_review" ? { ...item, agentSessionId: "ses_warn" } : item,
+            )
+          })
+        },
+      },
+    )
+    // The server the app opens with.
+    await page.evaluate((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
+    await page.goto("/place/agent-dashboard")
+    await expect(card(page, "pw_hands_review")).toBeVisible({ timeout: 30_000 })
+    await card(page, "pw_hands_review").click()
+    await expect(page).toHaveURL(/\/session\/ses_warn/)
+    await expect(page).not.toHaveURL(new RegExp(base64Encode(box)))
+    expect(asked.filter((path) => path.startsWith("/session/ses_warn"))).toEqual([])
+  })
+
   test("a merged agent's card opens it to be read", async ({ page }) => {
     await open(page)
     await page.evaluate(() => {
@@ -639,6 +707,9 @@ test.describe("the review of a workspace", () => {
       await group.getByRole("button", { name: button, exact: true }).click()
       await expect(group).toHaveCount(0)
       await expect(review(page).getByRole("status")).toHaveText("Queued for Vectorscope")
+      // The question leaves the screen at once, its answer a moment later. A second answer would follow within that time.
+      await expect.poll(() => sent.length).toBeGreaterThan(0)
+      await page.waitForTimeout(500)
       expect(sent).toEqual([[`/permission/${ASK.id}/reply`, answer]])
     })
 
@@ -768,7 +839,15 @@ test.describe("a cloud session that needs the person", () => {
           },
         }
         const plan = { signedIn: true, listed: ["computer"], entitlements: { hosted: {} } }
-        Object.defineProperty(Object.prototype, "hosted", { value: hosted, writable: true })
+        // Only the platform has it: other code asks its own plain objects for a `hosted` too.
+        Object.defineProperty(Object.prototype, "hosted", {
+          get() {
+            return "openLink" in this ? hosted : undefined
+          },
+          set(value) {
+            Object.defineProperty(this, "hosted", { value, writable: true, configurable: true, enumerable: true })
+          },
+        })
         Object.defineProperty(Object.prototype, "vectorAccount", {
           value: { status: async () => ({ authenticated: false }), onChange: () => () => {}, codium: async () => plan },
           writable: true,
