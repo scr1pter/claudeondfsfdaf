@@ -482,6 +482,34 @@ describe("live desktop step gate", () => {
     expect(fake.grants.consumeApp("per_gate_app", SCOPE, APP, false)).toBe(false)
   })
 
+  test("the desktop asks in the app's own language, and for a verb inside a button's name", async () => {
+    for (const [name, why] of [
+      ["Senden", "send"],
+      ["送信", "send"],
+      ["Papierkorb entleeren", "delete"],
+      ["Place your order", "buy"],
+      ["Confirm and pay", "buy"],
+    ] as const) {
+      const fake = await fixture()
+      fake.state.hit = { ...fake.state.hit, name }
+      expect(await checkStep(CLICK, fake.ctx)).toMatchObject({ verdict: "pending", kind: "sensitive", why })
+      expect(fake.state.inputs).toEqual([])
+    }
+  })
+
+  test("a translated Paste button has its clipboard read and checked like Paste", async () => {
+    const fake = await fixture()
+    fake.state.hit = { ...fake.state.hit, name: "Einfügen" }
+    expect(await checkStep(CLICK, fake.ctx)).toMatchObject({
+      verdict: "pending",
+      kind: "sensitive",
+      why: "paste",
+      inspect: { clipboard: { text: "A harmless sentence", agentOwned: false } },
+    })
+    fake.state.clipboard.text = "4111 1111 1111 1111"
+    expect(await checkStep(CLICK, fake.ctx)).toEqual({ verdict: "refuse", code: "secure_field" })
+  })
+
   test("a later unknown proof cannot burn an earlier valid proof", async () => {
     const fake = await fixture()
     await fake.sensitive("per_valid", CLICK, "provider_check")

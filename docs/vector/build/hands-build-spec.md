@@ -1951,8 +1951,11 @@ answered by a person every time, with the section 1.5 C reason lines:
   project code;
 - `provider_check`: an OpenAI pending safety check or another provider safety flag (E9);
 - `flagged`: on-screen text that `flagged()` marks as instructions to an AI.
-- The verb list is narrow (pay, buy, purchase, order, send, post, publish, submit, delete, erase,
-  transfer, sign, uninstall) plus category context, so ordinary dialogs (Save, OK, Add) do not ask.
+- The verbs (pay, buy, purchase, order, send, post, publish, submit, delete, erase, transfer, sign,
+  uninstall and the like) count in every language Vector is translated into, and also inside the short
+  name of a button or a menu item ("Place your order", "Empty Trash"). They live in one list,
+  `packages/core/src/computer/sensitive-words.ts`; no second list may exist. Category context keeps
+  ordinary dialogs (Save, OK, Add), tabs, menus that only open, and names of files and chats quiet.
 
 `entities.ts`: `unvouched(text, history)` returns the entities that appear in no user message's
 `SessionMemory.said()`; it runs whenever `SessionMemory.taint(history)` is set (always, once Hands

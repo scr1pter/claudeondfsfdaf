@@ -7,6 +7,7 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { WebFence } from "../research/fence"
 import { ComputerCredential } from "./credential"
 import { ComputerKeys } from "./keys"
+import { ComputerWords } from "./sensitive-words"
 
 /** App launches use the same classifier even though they are separate bridge commands, not input steps. */
 export type Step = Computer.Step | { readonly kind: "open"; readonly path: string }
@@ -96,31 +97,11 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
   const key = step.kind === "key" ? ComputerKeys.resolve(step.combo, ctx.layout) : undefined
   const menuKey = menuShortcut ? ComputerKeys.resolve(menuShortcut, menuLayout) : undefined
   const menuEdits = menuShortcut !== undefined && ComputerKeys.menuTypesText(menuShortcut, menuLayout)
-  const menu =
-    key &&
-    ctx.focusedMenuShortcuts?.find((item) => {
-      const candidate = ComputerKeys.resolve(item.combo, ctx.layout)
-      return (
-        candidate &&
-        candidate.key === key.key &&
-        candidate.modifiers.length === key.modifiers.length &&
-        candidate.modifiers.every((m) => key.modifiers.includes(m))
-      )
-    })
-  const label = WebFence.clean(menu?.label ?? menuPath?.at(-1) ?? inspect.element?.label ?? "")
-    .normalize("NFKC")
-    .trim()
-  const activating =
-    step.kind === "click" ||
-    step.kind === "down" ||
-    step.kind === "up" ||
-    !!menu ||
-    key?.key === "enter" ||
-    key?.key === "space"
-  const paste =
-    (activating && /^paste\b/i.test(label)) ||
-    (activating && menuShortcut !== undefined && ComputerKeys.pasteCombo(menuShortcut, menuLayout)) ||
-    (step.kind === "key" && ComputerKeys.pasteCombo(step.combo, ctx.layout))
+  const { menu, label, room, activating } = pressed(step, inspect, ctx)
+  const says = (kind: ComputerWords.Kind) => ComputerWords.says(kind, label, room)
+  // For the rules that let a developer app go on: a translated word may add a question there, never lift a refusal.
+  const english = (kind: ComputerWords.Kind) => ComputerWords.says(kind, label, -1)
+  const paste = pastes(step, inspect, ctx)
   if (paste && ctx.clipboardText && ComputerCredential.secret(ctx.clipboardText))
     return refuse("secure_field", "Use handoff so the user can enter credentials or payment details.")
   const edits =
@@ -131,15 +112,17 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
       (["x", "z", "y"].includes(key.key) && (key.modifiers.includes("control") || key.modifiers.includes("meta"))))
   if (menuPath && step.kind === "key" && (paste || (edits && key?.key !== "enter" && key?.key !== "space")))
     return refuse("blocked", "Menu items cannot receive text editing keys.")
-  const ideRun =
+  const ideControl =
     inspect.category === "developer" &&
     activating &&
     !menuEdits &&
     (menu ||
       (inspect.element &&
         !inspect.element.editable &&
-        !/textfield|textarea|edit|input|combo/i.test(inspect.element.role))) &&
-    (/^(?:run|build|debug|start debugging)\b/i.test(label) ||
+        !/textfield|textarea|edit|input|combo/i.test(inspect.element.role)))
+  const ideRun =
+    ideControl &&
+    (english("run") ||
       (menuPath &&
         !inspect.element?.editable &&
         menuKey &&
@@ -158,7 +141,7 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     ((menuKey &&
       ((menuKey.key === "q" && menuKey.modifiers.includes("meta")) ||
         (menuKey.key === "f4" && menuKey.modifiers.includes("alt")))) ||
-      /^(?:quit|exit|log out|log off|sign out|shut down|restart)\b/i.test(label))
+      english("disruptive"))
   const title = inspect.scope === "app-menu" ? undefined : inspect.window.title
   if (
     inspect.category === "developer" &&
@@ -167,7 +150,7 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
       (activating && menuEdits) ||
       (activating && inspect.menu && !knownNontextMenu && !ideRun && !disruptiveMenu) ||
       (edits && !ideRun) ||
-      (activating && /^(?:cut|delete|undo|redo|replace|insert|format|refactor)\b/i.test(label)))
+      (activating && says("edit")))
   )
     return refuse("blocked", "Developer apps are click-only for text changes. Use Vector's edit tools to change code.")
   const entered = step.kind === "type" ? step.text : paste ? ctx.clipboardText : undefined
@@ -183,7 +166,7 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     ((inspect.category === "files" || launcher(inspect, ctx)) &&
       ((step.kind === "click" && step.count >= 2) ||
         key?.key === "enter" ||
-        (activating && /^(?:open|run|launch|install)\b/i.test(label))))
+        (activating && (says("open") || says("launch")))))
   const program = launch ? (step.kind === "open" ? step.path : ctx.programPath) : undefined
   if (
     (program && !path.posix.isAbsolute(program) && !path.win32.isAbsolute(program)) ||
@@ -192,7 +175,9 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
       (/\.(?:app|exe|com|bat|cmd|ps1|vbs|js|wsf|scr|msi|msp|sh|bash|zsh|command|py|rb|pl|scpt|applescript|workflow|jar|pkg|dmg|lnk)$/i.test(
         label,
       ) ||
-        /^(?:run|launch|install)\b/i.test(label)))
+        english("launch") ||
+        // "Uruchom ponownie" opens with the word for running a program, and restarts the computer.
+        (says("launch") && !says("disruptive") && !says("account"))))
   )
     return refuse("blocked", "The full program path must be resolved before asking to run it.")
   const flagged = caution(ctx, inspect)
@@ -227,7 +212,20 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     inspect.category === "files" &&
     (key?.key === "delete" ||
       (key?.key === "backspace" && key.modifiers.includes("meta")) ||
-      ((step.kind === "drag" || step.kind === "up") && /\b(?:trash|recycle bin)\b/i.test(label)))
+      // On a button or a menu item: a file may well be called "Format".
+      (activating && room > 0 && says("wipe")))
+  )
+    return ask("delete")
+  if (
+    (inspect.category === "files" || inspect.category === "mail") &&
+    (step.kind === "drag" || step.kind === "up") &&
+    ComputerWords.says("trash", label, Infinity)
+  )
+    return ask("delete")
+  if (
+    inspect.category === "mail" &&
+    (key?.key === "delete" || key?.key === "backspace") &&
+    !(inspect.element && textField(inspect.element))
   )
     return ask("delete")
   if (
@@ -236,7 +234,7 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     (activating && disruptiveMenu)
   )
     return ask("disruptive")
-  if (ideRun)
+  if (ideRun || (ideControl && says("run")))
     return {
       kind: "ask",
       why: "ide_run",
@@ -244,27 +242,18 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
         ? `This runs code in ${Computer.clean(ctx.repository, 4096)}.`
         : "This runs code in this project.",
     }
+  const places = [title ?? "", ...(menuPath ?? [])]
+  const settings = ctx.settings || places.some((name) => /settings|preferences|configuration|options/i.test(name))
   if (
-    (ctx.settings ||
-      /settings|preferences|configuration|options/i.test(title ?? "") ||
-      menuPath?.some((item) => /settings|preferences|configuration|options/i.test(item))) &&
-    !/^(?:cancel|close|back|help|search)\b/i.test(label) &&
+    (settings || places.some((name) => ComputerWords.says("settings", name, TITLE_WORDS))) &&
+    !(settings ? english("cancel") : says("cancel")) &&
     (step.kind === "type" || paste || edits || activating)
   )
     return ask("settings")
   if (activating) {
-    if (/^(?:quit|exit|log out|log off|sign out|shut down|restart)\b/i.test(label)) return ask("disruptive")
-    if (/^(?:delete|erase|uninstall|remove permanently|move to (?:trash|recycle bin))\b/i.test(label))
-      return ask("delete")
-    if (/^(?:pay|buy|purchase|order|transfer|donate|withdraw)\b/i.test(label)) return ask("buy")
-    if (/^(?:send|post|publish)\b/i.test(label)) return ask("send")
-    if (/^submit\b/i.test(label)) return ask("submit")
-    if (
-      /^(?:sign(?:\s|$)|accept(?:\s|$)|agree(?:\s|$)|create account|close account|change (?:password|email|account)|revoke consent)/i.test(
-        label,
-      )
-    )
-      return ask("account")
+    const named = ["disruptive", "delete", "buy", "send", "submit", "account"] as const
+    const why = named.find(english) ?? named.find(says)
+    if (why) return ask(why)
     if (
       inspect.category === "finance" &&
       !/^(?:cancel|close|back|home|help|search|view|history|statements?)\b/i.test(label)
@@ -273,6 +262,82 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     if (inspect.menu && !knownNontextMenu) return ask("flagged")
   }
   return undefined
+}
+
+/**
+ * Whether a step pastes, by its keys, by the shortcut the menu item shows, or by the name of what it presses. The
+ * desktop asks this too, to read the clipboard before it asks about the step.
+ */
+export function pastes(
+  step: Step,
+  inspect: Computer.InspectResult,
+  ctx: Pick<Context, "layout" | "focusedMenuShortcuts">,
+) {
+  if (step.kind === "key" && ComputerKeys.pasteCombo(step.combo, ctx.layout)) return true
+  const { activating, label, room } = pressed(step, inspect, ctx)
+  const shortcut = inspect.scope === "app-menu" ? inspect.menuShortcut : inspect.menu?.shortcut
+  return (
+    activating &&
+    // Only where the name opens with it: "Tabelle einfügen" inserts a table.
+    (ComputerWords.says("paste", label, Math.min(room, 0)) ||
+      (shortcut !== undefined &&
+        ComputerKeys.pasteCombo(shortcut, { platform: inspect.app.platform === "windows" ? "windows" : "macos" })))
+  )
+}
+
+// How long a name may be and still count as what the control does; see ComputerWords.says.
+const BUTTON_WORDS = 8
+const OTHER_WORDS = 4
+const TITLE_WORDS = 6
+
+function pressed(step: Step, inspect: Computer.InspectResult, ctx: Pick<Context, "layout" | "focusedMenuShortcuts">) {
+  const key = step.kind === "key" ? ComputerKeys.resolve(step.combo, ctx.layout) : undefined
+  const menu =
+    key &&
+    ctx.focusedMenuShortcuts?.find((item) => {
+      const candidate = ComputerKeys.resolve(item.combo, ctx.layout)
+      return (
+        candidate &&
+        candidate.key === key.key &&
+        candidate.modifiers.length === key.modifiers.length &&
+        candidate.modifiers.every((m) => key.modifiers.includes(m))
+      )
+    })
+  const menuPath = inspect.scope === "app-menu" ? inspect.menuPath : inspect.menu?.path
+  return {
+    menu,
+    label: WebFence.clean(menu?.label ?? menuPath?.at(-1) ?? inspect.element?.label ?? "")
+      .normalize("NFKC")
+      .trim(),
+    room: menu ? BUTTON_WORDS : nameRoom(inspect, menuPath),
+    activating:
+      step.kind === "click" ||
+      step.kind === "down" ||
+      step.kind === "up" ||
+      !!menu ||
+      key?.key === "enter" ||
+      key?.key === "space",
+  }
+}
+
+function nameRoom(inspect: Computer.InspectResult, menuPath?: readonly string[]) {
+  const role = (inspect.element?.role ?? "").replace(/^AX/, "")
+  // A tab and the title of a menu only open something, and a field is named after what goes into it.
+  if (menuPath?.length === 1 || /^(?:tab|tabitem|menubaritem)$/i.test(role)) return -1
+  if (inspect.element && textField(inspect.element)) return -1
+  if (/button|menuitem/i.test(role)) return BUTTON_WORDS
+  // These are the names of files and pieces of code.
+  if (inspect.category === "files" || inspect.category === "developer") return -1
+  if (/^(?:statictext|text)$/i.test(role)) return inspect.category === "browser" ? OTHER_WORDS : 0
+  return CONTENT.test(role) ? 0 : OTHER_WORDS
+}
+
+// Named after what they hold, not after what a click does.
+const CONTENT =
+  /^(?:row|cell|list|listitem|dataitem|treeitem|table|outline|tree|datagrid|browser|column|header|headeritem|heading|document|webarea|window|pane|scrollarea)$/i
+
+function textField(element: NonNullable<Computer.InspectResult["element"]>) {
+  return element.editable || /textfield|textarea|edit|input|combo|search/i.test(element.role)
 }
 
 function caution(ctx: Context, inspect: Computer.InspectResult): Result | undefined {
@@ -322,8 +387,9 @@ function launcher(inspect: Computer.InspectResult, ctx: Context) {
   return (
     ctx.launcher ||
     (inspect.element &&
-      (inspect.element.editable || /textfield|textarea|edit|input|combo|search/i.test(inspect.element.role)) &&
-      /\b(?:address|location|url|run|launcher|command)\b/i.test(inspect.element.label ?? ""))
+      textField(inspect.element) &&
+      (/\b(?:address|location|url|run|launcher|command)\b/i.test(inspect.element.label ?? "") ||
+        ComputerWords.says("address", inspect.element.label ?? "", BUTTON_WORDS)))
   )
 }
 
