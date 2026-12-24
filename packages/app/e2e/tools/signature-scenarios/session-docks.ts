@@ -27,8 +27,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   revert?: boolean
   /** A subagent that stopped when Vector restarted. */
   interrupted?: boolean
-  /** The run before stopped at its step limit. */
-  budget?: boolean
+  /** The run before stopped at its step limit; `continued`, and the person had it go on. */
+  budget?: boolean | "continued"
   /** The agent's todo list, the first `done` of its five finished. */
   todos?: { done: number }
   /** Three finished bug fixes with one model: what the model suggestion over the box rests on. */
@@ -121,6 +121,9 @@ function later(reply: Message, options: Options): Message[] {
             },
             parts: [text("msg_1011_assistant", "Three app tests fail. I’ll take them one at a time.")],
           },
+          ...(options.budget === "continued"
+            ? [prompt("msg_1012_user", minutes(8), "Continue from where you stopped.")]
+            : []),
         ]
       : []),
     ...(options.revert ? ROLLED.map((value, index) => prompt(`msg_102${index}_user`, minutes(10 - index), value)) : []),

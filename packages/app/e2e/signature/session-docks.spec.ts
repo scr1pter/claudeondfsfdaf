@@ -1596,6 +1596,24 @@ test("the run that stopped at its step limit goes on with a new one", async ({ p
   await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/prompt_async")).length).toBe(1)
 })
 
+for (const on of [true, false])
+  test(`a stop the conversation went on from offers no Continue when it is opened again, ${on ? "in the new design" : "with the switch off"}`, async ({
+    page,
+  }) => {
+    const options: Options = { header: true, budget: true }
+    await open(page, options, { on })
+    const card = page.locator("[data-budget-stop]")
+    const go = card.getByRole("button", { name: "Continue with a new step limit" })
+    await go.click()
+    await expect(go).toHaveCount(0)
+    options.budget = "continued"
+    await page.reload()
+    await expect(page.getByText("Continue from where you stopped.").first()).toBeVisible()
+    await expect(card).toContainText("Step limit reached: 60 of 60 steps used for this run.")
+    await expect(go).toHaveCount(0)
+    await expect(card).not.toContainText("Continuing starts a new run")
+  })
+
 for (const size of [
   { width: 1520, sidebar: 228 },
   { width: 1520, sidebar: 383 },

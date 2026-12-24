@@ -1248,6 +1248,7 @@ export function MessageTimeline(props: {
                   <BudgetStop
                     sessionID={sessionID()!}
                     stop={errorRow().budgetStop!}
+                    followed={row().userMessageID !== props.userMessages.at(-1)?.id}
                     openParent={parentID() ? navigateParent : undefined}
                   />
                 </Match>
