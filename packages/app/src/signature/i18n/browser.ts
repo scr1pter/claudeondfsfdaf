@@ -44,6 +44,9 @@ export const browser = {
   "vxs.browser.who.typing": "Typing “{{text}}” into {{name}}",
   "vxs.browser.ask.open": "Open {{host}}?",
   "vxs.browser.ask.use": "Use {{host}}?",
+  "vxs.browser.ask.site": "Open {{host}} in Vector’s browser",
+  "vxs.browser.ask.site.always":
+    "Allow always holds in this repository until Vector restarts. Local servers never ask.",
   "vxs.browser.takeOver": "Take over",
   "vxs.browser.takeOver.title": "Take over the page",
   "vxs.browser.show": "Show Vector’s tab",
@@ -69,6 +72,9 @@ export const browser = {
   "vxs.browser.servers.startOpen": "Start {{name}} and open it here",
   "vxs.browser.servers.startingNamed": "Starting {{name}}",
   "vxs.browser.servers.stop": "Stop {{name}}",
+  "vxs.browser.servers.restart": "Restart {{name}}",
+  "vxs.browser.servers.restart.off": "Vector can restart only a server it started here.",
+  "vxs.browser.servers.never": "Local servers never ask for permission.",
   "vxs.browser.servers.open": "Open {{name}} in this tab",
   "vxs.browser.servers.openTitle": "Open {{address}} in this tab",
   "vxs.browser.servers.startFailed": "Couldn’t start {{name}}",
@@ -93,8 +99,10 @@ export const browser = {
   "vxs.browser.data.remember.detail": "Saves cookies in Vector’s browser profile.",
   "vxs.browser.data.clear": "Clear browsing data…",
   "vxs.browser.data.confirm": "Clear",
-  "vxs.browser.data.confirm.site": "Clear what {{site}} saved in Vector’s browser? You will be signed out there, and its open pages load again.",
-  "vxs.browser.data.confirm.all": "Clear what every site saved in Vector’s browser? You will be signed out everywhere in it, and open pages load again.",
+  "vxs.browser.data.confirm.site":
+    "Clear what {{site}} saved in Vector’s browser? You will be signed out there, and its open pages load again.",
+  "vxs.browser.data.confirm.all":
+    "Clear what every site saved in Vector’s browser? You will be signed out everywhere in it, and open pages load again.",
   "vxs.browser.data.cancel": "Cancel",
   "vxs.browser.data.failed": "Couldn’t change the browsing data",
   "vxs.browser.run.driving": "Vector is driving",

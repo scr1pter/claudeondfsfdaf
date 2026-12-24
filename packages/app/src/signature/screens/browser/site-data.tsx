@@ -8,7 +8,7 @@ import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import type { BrowserController } from "./controller"
 import { browserDataApi, type BrowserSites } from "./desktop-window"
-import { CrossGlyph } from "./glyphs"
+import { CrossGlyph, GlobeGlyph } from "./glyphs"
 
 type Asked = { site?: string }
 
@@ -90,6 +90,9 @@ export function SiteData(props: {
                 >
                   {(site) => (
                     <li>
+                      <span aria-hidden="true" data-slot="globe">
+                        <GlobeGlyph />
+                      </span>
                       <span data-slot="site" title={site}>
                         {site}
                       </span>

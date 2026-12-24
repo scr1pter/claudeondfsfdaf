@@ -18,6 +18,9 @@ const POLL_MS = 1_000
 const SLOW_MS = 60_000
 /** A server elsewhere that ends sooner than this did not start. */
 const SETTLE_MS = 3_000
+/** How often, and how many times, a restart looks whether the old server has let go of its port. */
+const RELEASE_MS = 200
+const RELEASE_TRIES = 15
 
 /** Whether a terminal on the session's server is gone. One that could not be asked for is not. */
 export const endedThere = (client: ReturnType<ReturnType<typeof useSDK>>["client"], terminal: string) =>
@@ -41,6 +44,8 @@ export function createDevServers(input: {
   const language = useLanguage()
   const [state, setState] = createStore({
     up: {} as Record<string, boolean>,
+    /** Stopped to be started again: "Starting…" from the press on. */
+    restarting: {} as Record<string, boolean>,
   })
   const [project] = createResource(
     () => sdk().directory,
@@ -123,6 +128,7 @@ export function createDevServers(input: {
     const id = key(server)
     if (beginningServer(id) || startedServer(id)) return
     setBeginningServer(id, { at: Date.now(), open })
+    const ended: { tab?: string } = {}
     const tab = await terminal.run(
       {
         title: server.name,
@@ -131,6 +137,8 @@ export function createDevServers(input: {
         cwd: sdk().directory,
       },
       () => {
+        // The end of one that was restarted can be told after the next one began.
+        if (ended.tab && startedServer(id) !== ended.tab) return
         // It ended before it ever answered, and nobody stopped it.
         const failed = !!beginningServer(id)
         setStartedServer(id, undefined)
@@ -139,11 +147,53 @@ export function createDevServers(input: {
       },
     )
     if (tab) {
+      ended.tab = tab
       setStartedServer(id, tab)
       return
     }
     setBeginningServer(id, undefined)
     notStarted(server)
+  }
+
+  /** Whether it is stopped now. */
+  const stop = async (server: DevServer) => {
+    const id = key(server)
+    const tab = startedServer(id)
+    if (!tab) return false
+    const result = await sdk()
+      .client.pty.remove({ ptyID: tab }, { throwOnError: false })
+      .catch(() => undefined)
+    // Forgotten only once it is closed: a Stop that failed keeps its button. Gone already (the engine restarted, say)
+    // is as good as closed.
+    if (result?.response?.ok || result?.response?.status === 404) {
+      setStartedServer(id, undefined)
+      setBeginningServer(id, undefined)
+      void terminal.close(tab).then(check)
+      return true
+    }
+    showVxsToast({
+      title: language.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
+      variant: "pill",
+      duration: 4000,
+    })
+    return false
+  }
+
+  /** Stops it, waits until its port is free (it would take the next one), and starts it where it was. */
+  const restart = async (server: DevServer) => {
+    const id = key(server)
+    if (state.restarting[id] || !startedServer(id)) return
+    setState("restarting", id, true)
+    if (await stop(server)) {
+      await freed(server, RELEASE_TRIES)
+      await start(server, false)
+    }
+    setState("restarting", id, false)
+  }
+  const freed = async (server: DevServer, tries: number): Promise<void> => {
+    if (elsewhere() || tries === 0 || !(await probePreviewUrl(`http://${address(server)}`))) return
+    await new Promise((resolve) => setTimeout(resolve, RELEASE_MS))
+    return freed(server, tries - 1)
   }
 
   return {
@@ -156,7 +206,7 @@ export function createDevServers(input: {
           address: address(server),
           elsewhere,
           status: () => {
-            if (beginningServer(id)) return "starting"
+            if (beginningServer(id) || state.restarting[id]) return "starting"
             return (elsewhere() ? startedServer(id) : state.up[id]) ? "running" : "stopped"
           },
           /** Started from here, so it can be stopped from here. */
@@ -164,30 +214,8 @@ export function createDevServers(input: {
           /** The terminal it runs in, when it was started from here. */
           terminal: () => startedServer(id),
           start: (open: boolean) => void start(server, open),
-          stop: () => {
-            const tab = startedServer(id)
-            if (!tab) return
-            const forget = () => {
-              setStartedServer(id, undefined)
-              setBeginningServer(id, undefined)
-              void terminal.close(tab).then(check)
-            }
-            const failed = () =>
-              showVxsToast({
-                title: language.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
-                variant: "pill",
-                duration: 4000,
-              })
-            // Forgotten only once it is closed: a Stop that failed keeps its button.
-            void sdk()
-              .client.pty.remove({ ptyID: tab }, { throwOnError: false })
-              .then((result) => {
-                // Gone already (the engine restarted, say) is as good as closed.
-                if (result.response?.ok || result.response?.status === 404) return forget()
-                failed()
-              })
-              .catch(() => failed())
-          },
+          stop: () => void stop(server),
+          restart: () => void restart(server),
           open: () => input.open(`http://${address(server)}`, true),
         }
       }),
