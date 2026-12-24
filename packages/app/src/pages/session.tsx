@@ -120,7 +120,7 @@ import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
-import { extractPromptFromParts } from "@/utils/prompt"
+import { extractPromptFromParts, takenBack } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { isInternalSession } from "@/utils/internal-sessions"
@@ -379,7 +379,7 @@ function SessionRouteFrame(props: ParentProps<{ padded?: boolean }>) {
     <div
       data-vector-session-route
       data-vxs-session-route={signature() ? "" : undefined}
-      class="relative size-full overflow-hidden flex flex-col"
+      class="relative size-full overflow-clip flex flex-col"
     >
       {props.children}
     </div>
@@ -1662,7 +1662,14 @@ export default function Page() {
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
     openReviewPanel()
     tabs().setActive("review")
-    if (path) return focusReviewDiff(path)
+    if (path) {
+      if (store.changes === "turn" || reviewDiffs().some((diff) => diff.file === path)) return focusReviewDiff(path)
+      // Edited a moment ago: the list is read again before it is asked for the file.
+      const key = sessionKey()
+      return void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+        if (sessionKey() === key && tabs().active() === "review") focusReviewDiff(path)
+      })
+    }
     setTree({ activeDiff: undefined, pendingDiff: undefined })
   }
   // The chat card has no side panel: the window it floats in opens the file.
@@ -1969,6 +1976,12 @@ export default function Page() {
       attachmentName: language.t("common.attachment"),
     })
 
+  const back = (id: string) =>
+    takenBack(sync().data.part[id] ?? [], {
+      directory: sdk().directory,
+      attachmentName: language.t("common.attachment"),
+    })
+
   const line = (id: string) => {
     const text = draft(id)
       .map((part) => (part.type === "image" ? `[image:${part.filename}]` : part.content))
@@ -2109,7 +2122,7 @@ export default function Page() {
       const client = sdk().client
       const target = sync()
       const last = target.session.get(input.sessionID)?.revert
-      const value = draft(input.messageID)
+      const value = back(input.messageID)
       await runPromptRollbackMutation({
         capturePrompt: prompt.capture,
         optimistic: (prompt) => {
@@ -2141,7 +2154,7 @@ export default function Page() {
         optimistic: (promptSession) => {
           roll(sessionID, next ? { messageID: next.id } : undefined, target)
           if (next) {
-            promptSession.set(draft(next.id))
+            promptSession.set(back(next.id))
             return
           }
           promptSession.reset()

@@ -51,8 +51,8 @@ const states: BoardStates = {
         // The drawn words promise a move that does not exist yet (build/features/commands.md 2 and 9).
         masks: [
           { x: 677, y: 537, width: 560, height: 18, note: "the /cloud row's words wait for U43C" },
-          // The owner named the command /computeragent, a longer word than the drawn /computer, which moves its words.
-          { x: 621, y: 509, width: 400, height: 18, note: "/computeragent stands where the board draws /computer" },
+          // The owner named the command /hands, a shorter word than the drawn /computer, which moves its words.
+          { x: 621, y: 509, width: 400, height: 18, note: "/hands stands where the board draws /computer" },
         ],
       },
       // U23, U43A.4. The same rows in ⌘K: --region 631,96,642,264.

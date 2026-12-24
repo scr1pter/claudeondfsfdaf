@@ -280,7 +280,7 @@ export default function NewSessionPage() {
   )
 
   return (
-    <div class="relative size-full overflow-hidden flex flex-col">
+    <div class="relative size-full overflow-clip flex flex-col">
       {/* A new session is usually where a project is first opened, so the trust question comes before its first run. */}
       <Show when={projectController.selected()}>
         <ProjectTrustPrompt />
