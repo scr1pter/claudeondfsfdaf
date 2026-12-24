@@ -133,8 +133,11 @@ export function useArtifactActions(input: {
       const name = fileName(item, input.title(item))
       const blob = item.source.type === "file" ? input.loader.file(item.source.path) : picture(item).then(imageBlob)
       void attempt(
-        blob.then((value) => saveBlob(value, name)),
-        t("vxs.artifacts.saved", { file: name }),
+        blob.then((value) => {
+          if (!value) return input.notify(t("vxs.artifacts.body.missing"), true)
+          saveBlob(value, name)
+          input.notify(t("vxs.artifacts.saved", { file: name }))
+        }),
       )
     },
     downloadReport: report,
@@ -195,6 +198,7 @@ export function useArtifactActions(input: {
     },
     /** The transcript scrolls to a person's message, so this goes to the one that led to the artifact. */
     async showInSession(item: Artifact.Info) {
+      const from = input.ctx.pathname()
       const loaded = data.message(item.sessionID)?.find((message) => message.id === item.messageID)
       const message =
         loaded ??
@@ -208,6 +212,8 @@ export function useArtifactActions(input: {
         .message(item.sessionID)
         ?.findLast((entry) => entry.role === "user" && entry.time.created <= item.created)
       const id = message?.role === "assistant" ? message.parentID : (message ?? before)?.id
+      // The person went somewhere else while the message was read.
+      if (input.ctx.pathname() !== from) return
       input.ctx.navigate(`${session.href(item.sessionID)}${id ? `#message-${id}` : ""}`)
     },
     sources(item: Artifact.Info, cited?: Cited) {

@@ -5844,7 +5844,8 @@ export default function NewLayout(props: ParentProps) {
               <Show when={pastMachineCores()}>
                 <p class="rounded-[10px] border border-[color:var(--vx-amber)]/25 bg-[color:var(--vx-amber)]/[0.06] px-3 py-2 text-[11px] leading-5 text-[color:var(--vx-amber)]">
                   This puts {launchTotal()} agents on a {machineCores()}-core computer. Vector will start them all;
-                  builds and tests will wait their turn for CPU, and every agent spends on your own provider keys.
+                  builds and tests will wait their turn for CPU, and every agent uses up the
+                  plan, key or account it runs on.
                 </p>
               </Show>
 

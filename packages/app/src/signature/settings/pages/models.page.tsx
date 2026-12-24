@@ -955,19 +955,30 @@ function JobsSection(props: { lists: Lists; reader: LocalStatusReader }) {
     const refused = refusal(cause)
     return refused.type === "confirm" ? ctx.t("vxs.settings.models.jobs.loosen") : refused.message
   }
+  /** What was picked last for each job while its save is under way: `roles` still holds the model before it. */
+  const picked = new Map<Role, string>()
+  const saves = { last: Promise.resolve() as Promise<unknown> }
   const save = async (role: Role, model: string) => {
     setOpen(undefined)
     const client = props.reader.client()
-    if (!client || (known() && model === (roles()[role] ?? ""))) return
+    if (!client || model === (picked.get(role) ?? (known() ? (roles()[role] ?? "") : undefined))) return
     setError("")
-    const saved = await client.global.config
-      .update({ config: rolesPatch({ [role]: model || null }) }, { throwOnError: false })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
+    picked.set(role, model)
+    // One after the other, so the engine ends with the one picked last.
+    const saving = saves.last.then(() =>
+      client.global.config
+        .update({ config: rolesPatch({ [role]: model || null }) }, { throwOnError: false })
+        .catch((cause: unknown) => ({ error: cause, data: undefined })),
+    )
+    saves.last = saving
+    const saved = await saving
+    if (saved.error && picked.get(role) === model) picked.delete(role)
     if (saved.error) return setError(ctx.t("vxs.settings.models.jobs.error", { error: message(saved.error) }))
     // What a check found was about the model before.
     begin(role)
     setChecks(role, undefined)
-    void refetch()
+    await refetch()
+    if (picked.get(role) === model) picked.delete(role)
   }
   const check = async (role: (typeof ROLES)[number], confirmed = false) => {
     const client = props.reader.client()

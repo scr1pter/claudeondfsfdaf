@@ -559,7 +559,13 @@ export function ArtifactsView(props: {
                 later(() => part("more"))
                 return
               }
+              const asked = viewID()
               const gone = () => {
+                // Forgetting takes a moment. Whoever looks at something else by then keeps what they look at.
+                if (viewID() !== asked || current()?.id !== item.id) {
+                  source.artifacts.hide(item.id)
+                  return
+                }
                 const place = walk().findIndex((entry) => entry.id === item.id)
                 const next = walk()[place + 1] ?? walk()[place - 1]
                 source.artifacts.hide(item.id)

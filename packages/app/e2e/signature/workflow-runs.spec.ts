@@ -703,6 +703,8 @@ test("an agent that cannot start opens today's setup above the launcher", async 
 test("more agents than cores is said, and not refused", async ({ page }) => {
   const launcher = await openLauncher(page, { cores: 2 })
   await expect(launcher.getByText("on a 2-core computer")).toBeVisible()
+  // Codium and installed agents do not run on the person's own keys.
+  await expect(launcher.getByText("every agent uses up the plan, key or account it runs on")).toBeVisible()
   await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Fix the focus order.")
   await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeEnabled()
 })

@@ -416,3 +416,24 @@ test("the page draws at once however slow the engine is to answer", async ({ pag
   await page.keyboard.press("F9")
   await expect(page.locator('[data-vxs-settings="content"] h1')).toBeVisible()
 })
+
+test("a job's model changed and changed back quickly ends on the one picked last", async ({ page }) => {
+  const sent = patches(page)
+  await open(page)
+  const held = Promise.withResolvers<void>()
+  await page.route(/\/global\/config(?:\?|$)/, async (route) => {
+    if (route.request().method() === "PATCH") await held.promise
+    return route.fallback()
+  })
+  await chip(page, "Main agent").click()
+  await menu(page)
+    .getByRole("button", { name: /coder-large/ })
+    .click()
+  await expect(menu(page)).toHaveCount(0)
+  await chip(page, "Main agent").click()
+  await menu(page).getByRole("button", { name: "Same as the session's model" }).click()
+  await expect(menu(page)).toHaveCount(0)
+  held.resolve()
+  await expect.poll(() => sent).toEqual([{ model: "gpu-box/coder-large" }, { model: "" }])
+  await expect(chip(page, "Main agent")).toHaveAccessibleName("Main agent model: Same as the session's model")
+})
