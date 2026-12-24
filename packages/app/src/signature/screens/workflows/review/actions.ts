@@ -6,11 +6,11 @@
 // press, never starts another.
 import { createSignal } from "solid-js"
 import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
-import type { MergeSelection, RunActions, ShellBridge } from "@/signature/frame/shell-bridge"
+import type { Expected, MergeSelection, RunActions, ShellBridge } from "@/signature/frame/shell-bridge"
 import type { VxsKey } from "@/signature/i18n"
-import { isClosed, isWorking, sameChanges, selectionGone, selectionHolds, type Changes } from "./model"
+import { isClosed, isInPlace, isWorking, sameChanges, selectionGone, selectionHolds, type Changes } from "./model"
 
-export type ReviewStep = "merge" | "selection" | "pullRequest" | "discard"
+export type ReviewStep = "merge" | "selection" | "pullRequest" | "discard" | "remove"
 /** What the person is told: one of ours, or the desktop's own words. */
 export type ReviewNote = { key: VxsKey; tone: "warning" | "failed" } | { text: string; tone: "failed" }
 
@@ -73,6 +73,7 @@ async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (chang
   if (!record) return warning("vxs.review.missing")
   if (isClosed(record)) return warning("vxs.review.alreadyClosed")
   if (isWorking(record)) return warning("vxs.review.stillWorking")
+  if (isInPlace(record)) return warning("vxs.review.inPlace")
   if (!holds(record)) return warning(step === "discard" ? "vxs.review.changedDiscard" : "vxs.review.changed")
 }
 
@@ -99,6 +100,9 @@ export async function otherTarget(
   if (now.unread) return "vxs.review.branchUnread"
   if (now.branch !== into.branch) return "vxs.review.branchChanged"
 }
+
+/** The branch that was named, for the desktop to hold the merge to; "" when none was checked out. */
+const expectedBranch = (into?: Target): Expected => (into && !into.unread ? { branch: into.branch ?? "" } : {})
 
 type Worked = (record: ParallelWorkspaceRecord) => boolean
 
@@ -144,7 +148,7 @@ export const mergeAll = (bridge: Bridge, id: string, shown: Changes, into?: Targ
     id,
     "merge",
     (current) => sameChanges(current, shown),
-    () => bridge.workspaces.merge(id),
+    () => bridge.workspaces.merge(id, undefined, { diff: shown.diff, ...expectedBranch(into) }),
     (record) => record.mergeState === "merged",
     into,
   )
@@ -155,7 +159,7 @@ export const openPullRequest = (bridge: Bridge, id: string, shown: Changes) =>
     id,
     "pullRequest",
     (current) => sameChanges(current, shown),
-    () => bridge.workspaces.pullRequest(id),
+    () => bridge.workspaces.pullRequest(id, { diff: shown.diff }),
     (record) => !!record.pullRequestUrl,
   )
 
@@ -176,7 +180,7 @@ export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelect
     id,
     "selection",
     (changes) => selectionHolds(changes, keys),
-    () => bridge.workspaces.mergeSelection(id, selection),
+    () => bridge.workspaces.mergeSelection(id, selection, expectedBranch(into)),
     // A blocked one comes back as a record with its reason; one that threw leaves the record, and the parts, as is.
     (record) => isClosed(record) || (!record.error && selectionGone(record, keys)),
     into,
@@ -207,6 +211,16 @@ export const mergeRunApproved = (
     const after = await listed(() => bridge.swarmRuns().find((item) => item.id === id))
     if (after && (after.status === "merged" || (!after.error && selectionGone(after, keys)))) return
     return failure(error || after?.error || "", "vxs.review.failed")
+  })
+
+/** Takes an agent that worked in the repository itself off the list. Its changes stay where they are. */
+export const finish = (bridge: Bridge, id: string) =>
+  exclusively(id, "remove", async () => {
+    bridge.workspaces.clearError()
+    await bridge.workspaces.remove(id)
+    const error = bridge.workspaces.error()
+    bridge.workspaces.clearError()
+    if (error) return failure(error, "vxs.review.failed")
   })
 
 /** Stop and Send report through the same line. */

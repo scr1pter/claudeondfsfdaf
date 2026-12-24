@@ -18,7 +18,7 @@ import {
   type Target,
 } from "./actions"
 import { Nothing, SelectiveDiff } from "./diff"
-import { changesOf, isClosed, isWorking, sameChanges, type Changes } from "./model"
+import { changesOf, isClosed, isInPlace, isWorking, sameChanges, type Changes } from "./model"
 import { ActionButton, ReviewClose, ReviewModal, ReviewNoteLine } from "./parts"
 import { createApprovals } from "./selection"
 import { approvedLabel, intoLabel } from "./labels"
@@ -38,7 +38,11 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
     }
     const found = reviewRecord(ctx.bridge, id)
     return found
-      ? { name: found.name, changes: changesOf(found), open: !isClosed(found) && !isWorking(found) }
+      ? {
+          name: found.name,
+          changes: changesOf(found),
+          open: !isClosed(found) && !isWorking(found) && !isInPlace(found),
+        }
       : last && { ...last, open: false }
   })
   const changes = createMemo(() => subject()?.changes ?? changesOf(), undefined, { equals: sameChanges })

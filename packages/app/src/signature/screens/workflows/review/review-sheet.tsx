@@ -22,6 +22,7 @@ import { useFrameContext } from "@/signature/frame/frame-context"
 import type { OverlayProps } from "@/signature/registry/overlays"
 import {
   discardAll,
+  finish,
   mergeAll,
   mergeApproved,
   openPullRequest,
@@ -46,6 +47,7 @@ import {
   diffStats,
   elapsedSeconds,
   isClosed,
+  isInPlace,
   isWorking,
   sameChanges,
   webLink,
@@ -56,7 +58,7 @@ import { createApprovals } from "./selection"
 
 type Agent = ParallelWorkspaceRecord
 type Mode = "agent" | "main" | "split"
-type Confirmed = Exclude<ReviewStep, "selection">
+type Confirmed = Exclude<ReviewStep, "selection" | "remove">
 const MODES: Mode[] = ["agent", "main", "split"]
 
 /** Today's time to answer "Confirm …", and the shortest time that counts as a second press, not a double click. */
@@ -94,6 +96,7 @@ export function ReviewSheet(props: OverlayProps) {
             record={shown()}
             missing={!live()}
             panel={() => panel}
+            close={props.close}
             pick={(next) => {
               setID(next)
               ctx.bridge.workspaces.select(next)
@@ -110,6 +113,7 @@ function Review(props: {
   record: Agent
   missing: boolean
   panel: () => HTMLElement | undefined
+  close: () => void
   pick: (id: string) => void
 }) {
   const ctx = useFrameContext()
@@ -127,6 +131,7 @@ function Review(props: {
   const validation = () => checksOf(props.record)
   const working = createMemo(() => isWorking(props.record))
   const closed = createMemo(() => isClosed(props.record))
+  const inPlace = createMemo(() => isInPlace(props.record))
   const external = createMemo(() => props.record.runtime !== "vector")
   const copy = createMemo(() =>
     agentReviewCopy(props.record.runtime, { running: working(), resumable: !!props.record.externalSessionId }),
@@ -427,7 +432,7 @@ function Review(props: {
                 size={24}
                 class="vxs-rv-merge-approved"
                 title={named() && goesTo()}
-                off={locked() || !named() || !approvals.count().approved}
+                off={locked() || inPlace() || !named() || !approvals.count().approved}
                 press={() => void mergeSelected()}
               >
                 {t(step() === "selection" ? "vxs.review.merging" : "vxs.review.mergeApproved")}
@@ -470,6 +475,18 @@ function Review(props: {
           </Show>
         }
       />
+
+      <Show when={inPlace() && !closed() && !reviewNote(id())}>
+        <div class="vxs-rv-note" role="status">
+          {t("vxs.review.inPlace")}
+        </div>
+      </Show>
+      {/* A group shares one folder: discarding one member leaves its edits there, and the desktop says so. */}
+      <Show when={props.record.mergeState === "discarded" && props.record.teamId && props.record.lastAction}>
+        <div class="vxs-rv-note" role="status">
+          {props.record.lastAction}
+        </div>
+      </Show>
 
       <Show when={(armed()?.step === "merge" || otherBranch()) && named()}>
         <div class="vxs-rv-note" role="status">
@@ -522,7 +539,17 @@ function Review(props: {
           )}
         </Show>
         <span class="vxs-rv-space" />
-        <Show when={!closed() && !working()}>
+        <Show when={inPlace() && !closed() && !working()}>
+          <ActionButton
+            kind="primary"
+            title={t("vxs.review.doneTip")}
+            off={props.missing || !!step()}
+            press={() => void finish(ctx.bridge, id()).then((done) => done && props.close())}
+          >
+            {t("vxs.review.done")}
+          </ActionButton>
+        </Show>
+        <Show when={!inPlace() && !closed() && !working()}>
           <Show when={props.record.isolation === "git-worktree" && !props.record.pullRequestUrl}>
             <ActionButton
               off={locked() || !props.record.changedFilesCount || ctx.bridge.workspaces.busy()}
