@@ -629,3 +629,57 @@ for (const state of ["ready", "drafting"] as const) {
     await expect(page.getByRole("button", { name: "Approve and run" })).toHaveCount(0)
   })
 }
+
+test("beside the open pane in a small window, Approve and run stays inside the narrow column", async ({ page }) => {
+  await open(page, { width: 1280 })
+  await openPane(page)
+  const approve = readyDock(page).getByRole("button", { name: "Approve and run", exact: true })
+  await expect(approve).toBeVisible()
+  const column = (await readyDock(page).boundingBox())!
+  const button = (await approve.boundingBox())!
+  expect(button.x).toBeGreaterThanOrEqual(column.x)
+  expect(button.x + button.width).toBeLessThanOrEqual(column.x + column.width)
+  // Beside another pane the way to the plan stays too.
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(pane(page)).toHaveCount(0)
+  const way = (await readyDock(page).getByRole("button", { name: "Open plan", exact: true }).boundingBox())!
+  const beside = (await approve.boundingBox())!
+  expect(way.x).toBeGreaterThanOrEqual(column.x)
+  expect(beside.x).toBeGreaterThanOrEqual(way.x + way.width)
+  expect(beside.x + beside.width).toBeLessThanOrEqual(column.x + column.width)
+  await page.screenshot({ path: test.info().outputPath("dock.png") })
+})
+
+test("a stopped run is no session error, and any other error is", async ({ page }) => {
+  const events: unknown[] = []
+  await open(page, {
+    tune: (mock) => {
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  await expect(readyDock(page)).toBeVisible()
+  const failed = (name: string, message: string) =>
+    events.push({
+      directory: draftEvent({ steps: [] }).directory,
+      payload: { type: "session.error", properties: { sessionID: WARN_ID, error: { name, data: { message } } } },
+    })
+  const notice = page.getByText("Session error", { exact: true })
+  failed("MessageAbortedError", "Aborted")
+  await expect.poll(() => events.length).toBe(0)
+  await page.waitForTimeout(1500)
+  // Looked at once: a check that waits would pass when the notice fades.
+  expect(await notice.count()).toBe(0)
+  failed("UnknownError", "The model went away")
+  await expect(notice).toBeVisible()
+})
+
+test("nothing can move the session page behind its closed terminal", async ({ page }) => {
+  await open(page)
+  const terminal = page.locator('[id="terminal-panel"]')
+  await expect(terminal).toHaveAttribute("aria-hidden", "true")
+  const header = page.locator('[data-vxs-tool="changes"]')
+  const before = await header.boundingBox()
+  await terminal.evaluate((node) => node.querySelector('[data-vxs-part="terminal"]')?.scrollIntoView({ block: "end" }))
+  expect(await header.boundingBox()).toEqual(before)
+})

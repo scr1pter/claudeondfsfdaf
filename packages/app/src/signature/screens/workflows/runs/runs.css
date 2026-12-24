@@ -524,6 +524,9 @@ html[data-shell="signature"] .vxs-launcher [data-part="note"] {
   line-height: 16px;
   color: var(--vxs-text-3);
 }
+html[data-shell="signature"] .vxs-launcher [data-slot="host-footnote"] {
+  font-size: 11px;
+}
 html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) :is([data-part="warning"], [data-part="error"]) {
   margin: 10px 0 0;
   padding: 8px 10px;
