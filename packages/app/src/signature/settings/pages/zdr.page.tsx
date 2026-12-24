@@ -468,5 +468,6 @@ export default defineSettingsPage({
       section: "vxs.settings.zdr.providers",
       keywords: ["zdr", "agreement", "addendum", "attestation", "ready", "retention", "web"],
     },
+    { section: "vxs.settings.local.log", keywords: ["requests", "what vector sent"] },
   ],
 })

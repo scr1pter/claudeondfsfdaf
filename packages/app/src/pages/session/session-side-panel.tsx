@@ -2541,7 +2541,7 @@ export function CodespaceWorkbench(props: {
   const aiComplete = (input: InlineCompleteInput, signal?: AbortSignal) => {
     const context = boundInlineCompletionContext({ ...input, path: selectedPath() ?? input.path })
     return completionQueue.run(signal, async (active) => {
-      if (props.externalAgent || !settings.editor.aiAutocomplete()) return
+      if (!context || props.externalAgent || !settings.editor.aiAutocomplete()) return
       const model = selectedModelPayload()
       if (!model) return
       const server = sdk()
@@ -4813,10 +4813,8 @@ export function SessionSidePanel(props: {
     setPanelFacts({
       review: props.canReview(),
       research: hasResearch(),
-      changes: props.hasReview() ? props.reviewCount() : undefined,
     }),
   )
-  onCleanup(() => setPanelFacts("changes", undefined))
 
   // The content of today's panes, drawn once here and handed out two ways: inside today's tab contents, and as the
   // slots the pane files in signature/panels render under the flag.

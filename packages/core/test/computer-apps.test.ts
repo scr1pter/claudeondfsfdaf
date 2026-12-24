@@ -373,6 +373,36 @@ describe("computer apps never-list", () => {
     expect(ComputerApps.category(nameless("C:\\Windows\\notepad.exe", { system: true }))).toBe("security")
   })
 
+  test("every program on the never list is stopped by either of its names alone, whatever the other one says", () => {
+    const signed = { publisher: "Example Ltd", verified: true }
+    const unread = `unverified-${"a".repeat(64)}`
+    const programs = neverEntries.flatMap((entry) =>
+      (entry.windows?.binary ?? []).map((id) => ({ key: entry.key, file: concrete(id) })),
+    )
+    expect(programs.length).toBeGreaterThan(50)
+    const missed = programs.flatMap((program) => {
+      const bare = program.file.replace(/\.exe$/i, "")
+      const file = /\.[a-z]+$/i.test(program.file) ? program.file : `${program.file}.exe`
+      const onDisk = `D:\\Tools\\${file}`
+      return Object.entries({
+        "signed name, another file": exe(program.file, { ...signed, exe: "D:\\Tools\\notes.exe" }),
+        "signed name without .exe": exe(bare, { ...signed, exe: "D:\\Tools\\notes.exe" }),
+        "signed name with .mui": exe(`${file}.mui`, { ...signed, exe: "D:\\Tools\\notes.exe" }),
+        "signed name in capitals": exe(program.file.toUpperCase(), { ...signed, exe: "D:\\Tools\\notes.exe" }),
+        "file name, another signed name": exe("Setup.exe", { ...signed, exe: onDisk }),
+        "file name in capitals": exe("Setup.exe", { ...signed, exe: onDisk.toUpperCase() }),
+        "file name, unread signed name": exe(unread, { product: "", exe: onDisk }),
+        "file name in a store app": aumid("Someone.Tool_abc!App", { exe: onDisk }),
+      }).flatMap(([how, app]) =>
+        ComputerApps.builtinVerdict(app, { unblocked: ComputerApps.TABLE.map((entry) => entry.key) })?.verdict ===
+        "never"
+          ? []
+          : [`${program.key} ${program.file}: ${how}`],
+      )
+    })
+    expect(missed).toEqual([])
+  })
+
   test("a Windows app with no name to read at all is refused, and the reason says so", () => {
     for (const file of ["C:\\", "\\\\?\\Volume\\"])
       expect(

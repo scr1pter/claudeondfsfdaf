@@ -44,12 +44,15 @@ export async function modeKey(scope: ServerScope, platform: Pick<Platform, "plat
   return (await storage.getItem(target.key)) ?? key.join("")
 }
 
+/** How long the engine may take to answer. Every later choice and message of the conversation waits for this one. */
+const ANSWER_WITHIN_MS = 15_000
+
 /** Sets the mode of a conversation. `refused`: it is in Manual, and another window's to loosen. */
 export function setMode(
   client: { session: Pick<VectorClient["session"], "mode"> },
   input: { sessionID: string; directory: string; mode: PermissionMode.Mode; key: string },
 ): Promise<{ session: Session } | { refused: boolean; error: unknown }> {
-  return client.session.mode(input, { throwOnError: false }).then(
+  return client.session.mode(input, { throwOnError: false, signal: AbortSignal.timeout(ANSWER_WITHIN_MS) }).then(
     (result) =>
       result.data ? { session: result.data } : { refused: result.response?.status === 403, error: result.error },
     (error: unknown) => ({ refused: false, error }),

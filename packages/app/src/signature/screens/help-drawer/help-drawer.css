@@ -15,7 +15,7 @@ html[data-shell="signature"] [data-vxs-help] {
   right: 0;
   bottom: 0;
   width: 400px;
-  max-width: 92vw;
+  max-width: calc(92vw / var(--vxs-zoom, 1));
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

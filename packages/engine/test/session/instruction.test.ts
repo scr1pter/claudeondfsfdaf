@@ -412,6 +412,39 @@ describe("Instruction project links", () => {
   }
 })
 
+// A link that stays inside the project may still lead to a file an agent reads only after asking.
+describe("Instruction links to guarded files", () => {
+  it.live("never reads a guarded file of the project through an instruction file's name", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem
+          yield* writeFiles(dir, {
+            ".env": "GUARDED=env",
+            "certs/server.key": "GUARDED key",
+            "docs/rules.md": "# Shared rules",
+            "src/nested/file.ts": "const x = 1",
+          })
+          yield* fs.makeDirectory(path.join(dir, ".vector"), { recursive: true })
+          yield* fs.symlink(".env", path.join(dir, "AGENTS.md"))
+          yield* fs.symlink(path.join("docs", "rules.md"), path.join(dir, "CLAUDE.md"))
+          yield* fs.symlink(path.join("..", ".env"), path.join(dir, ".vector", "BRAIN.md"))
+          yield* fs.symlink(path.join("..", "certs", "server.key"), path.join(dir, "src", "AGENTS.md"))
+
+          const svc = yield* Instruction.Service
+          const rules = (yield* svc.system()).join("\n")
+          expect(rules).not.toContain("GUARDED")
+          expect(rules).toContain("# Shared rules")
+          expect((yield* svc.place()).sources).toEqual([])
+          expect(
+            yield* svc.resolve([], path.join(dir, "src", "nested", "file.ts"), MessageID.make("msg_message-link-2")),
+          ).toEqual([])
+        }).pipe(provideInstruction({ home: "/nowhere", config: "/nowhere/.config/vector" })),
+      { git: true },
+    ),
+  )
+})
+
 describe("Instruction.systemPaths global config", () => {
   it.live("uses Global.Service config AGENTS.md", () =>
     Effect.gen(function* () {

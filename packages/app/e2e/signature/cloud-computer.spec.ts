@@ -438,6 +438,7 @@ test("the view hides under every dialog, drawer and full screen of the app's own
     const shown = page
       .getByRole("dialog", { name: surface.says })
       .or(page.getByRole("complementary", { name: surface.says }))
+      .or(page.getByRole("region", { name: surface.says, exact: true }))
     await expect(shown).toBeVisible()
     // What a press in the middle of the screen would reach is the surface's, or the shade's behind a dialog.
     await expect
@@ -612,6 +613,21 @@ test("a message for the cloud computer waits until the plan is read, and never r
   await release()
   await expect(page).toHaveURL(/\/session\/ses_new$/)
   await expect(form.getByRole("textbox").first()).toHaveValue("Run the packaging dry run")
+  expect(sent).toEqual([])
+})
+
+test("the Editor says that a draft for the cloud computer became a session here, and keeps its words", async ({
+  page,
+}) => {
+  const { sent, host } = await draft(page)
+  await host.click()
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  await messageBox(page).click()
+  await page.keyboard.type("Run the packaging dry run")
+  await page.locator('[data-vxs-part="mode-switch"]').getByRole("button", { name: "Editor" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_new/)
+  await expect(toast(page)).toContainText("This session is not on the cloud computer")
+  await expect(messageBox(page).first()).toHaveText("Run the packaging dry run")
   expect(sent).toEqual([])
 })
 
