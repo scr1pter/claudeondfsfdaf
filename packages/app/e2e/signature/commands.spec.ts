@@ -360,7 +360,7 @@ test("a passed mouse and keyboard check says to send again only after a send", a
   await page.keyboard.press("Enter")
   await pass()
   await expect(done).not.toContainText("Send your message again.")
-  await done.getByRole("button", { name: "Close" }).click()
+  await done.getByRole("button", { name: "Dismiss" }).click()
   await expect(done).toHaveCount(0)
 
   await pushInputSetup(page, { state: "needs-calibration", mouse: false, keyboard: false })
