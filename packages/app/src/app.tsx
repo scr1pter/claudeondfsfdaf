@@ -78,7 +78,7 @@ import { SessionPage, TargetSessionRouteContent } from "@/pages/session"
 import { NewHome } from "@/pages/home"
 import { CloudHome } from "@/features/cloud/cloud-home"
 import { FollowupQueueProvider } from "@/features/followup/followup-queue"
-import { SignatureRootAttribute, useSignature } from "@/signature/flag"
+import { readSignatureMirror, SignatureRootAttribute, useSignature } from "@/signature/flag"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureStores } from "@/signature/frame/stores"
 import { SignatureWindowMaterial } from "@/signature/frame/window-material"
@@ -764,6 +764,8 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean }>) {
             const res = yield* Effect.promise(() => checkServerHealth(http))
             if (res.healthy) return true
             if (checkMode() === "background" || type === "http") return false
+            // The last answer is kept for a moment and comes back at once: without a pause this would spin until then.
+            yield* Effect.sleep("250 millis")
           }
         }).pipe(
           Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }),
@@ -970,7 +972,9 @@ export function AppInterface(props: {
 
 function Routes() {
   const settings = useSettings()
-  const inShell = { dir: useSignature() }
+  const signature = useSignature()
+  // The first address is matched before the settings have loaded: until then the first paint's copy of the switch counts.
+  const inShell = { dir: () => (settings.ready() ? signature() : readSignatureMirror()) }
 
   return (
     <>

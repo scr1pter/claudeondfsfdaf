@@ -107,7 +107,7 @@ function LegacySources(props: ResearchSourcesProps) {
   }
 
   // Until the first answers are here the pane says so, and has nothing else. Later reads leave it as it is.
-  const opened = createMemo((before: boolean) => before || (!research.listing() && !research.loading()), false)
+  const opened = createMemo((before: boolean) => before || (!research.listing() && research.answered()), false)
 
   return (
     <Show

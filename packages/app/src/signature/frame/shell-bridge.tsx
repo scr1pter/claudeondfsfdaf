@@ -48,8 +48,11 @@ export type WorkspaceActions = {
   /** The review sheet that `open.review` shows is on screen. Closing it leaves the page under it as it is. */
   reviewing: Accessor<boolean>
   closeReview(): void
-  /** Takes a finished workspace off the list and deletes its copy. */
-  remove(id: string): Promise<void>
+  /**
+   * Takes a finished workspace off the list and deletes its copy. `question`: what the desktop asked about files that
+   * would go, as it is on screen at this press.
+   */
+  remove(id: string, question?: string): Promise<void>
   pullRequest(id: string, expected?: Pick<Expected, "diff">): Promise<void>
   /** The branch checked out now where a merge goes; undefined without Git. Rejects when it cannot be read. */
   branch(id: string): Promise<string | undefined>
@@ -158,11 +161,14 @@ export type ShellBridge = {
   conversations: { list: Accessor<TeamConversation[]>; refresh(): Promise<void> }
   /** What today's Pull Requests panel is given: running a review, reading changes, applying a fix, asking the agent. */
   review: Omit<ComponentProps<typeof PullRequests>, "open" | "onClose" | "projectPath">
-  /** The repository the open session or draft belongs to; undefined when none is open, or while it is not known. */
+  /**
+   * The repository the open session or draft belongs to; undefined when none is open, while it is not known, and once
+   * its folder is gone from this computer.
+   */
   repository: Accessor<string | undefined>
   /** Whether a session, a draft or an agent workspace is open, or covered by the place on screen. */
   taskOpen: Accessor<boolean>
-  /** The repository the person worked in last, whatever is open now. */
+  /** The repository the person worked in last, whatever is open now; undefined once its folder is gone. */
   lastRepository: Accessor<string | undefined>
   /** The folder that session runs in, when it may be an agent workspace apart from the repository. */
   sessionDirectory: Accessor<string | undefined>
