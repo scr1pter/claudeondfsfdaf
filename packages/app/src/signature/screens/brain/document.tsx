@@ -42,6 +42,7 @@ import {
   warningLabel,
   type RecordKind,
 } from "@/components/settings-v2/memory-documents-model"
+import { askEngine } from "@/features/zdr/ask"
 import { useBrain } from "./brain"
 import { tabStep, typographic } from "./format"
 import { Action, Diamond, Gate, Glyph, Tag } from "./parts"
@@ -68,6 +69,10 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
     { question: () => props.documentID },
   )
   const buttons: HTMLButtonElement[] = []
+  // Its line is for what is done here, not for what was done on the page before.
+  if (brain.status()?.tone === "ok") brain.clear()
+  brain.setPlaced(true)
+  onCleanup(() => brain.setPlaced(false))
   const once = createOnce(brain.settled)
   const decide = async (action: "approve" | "reject", done: string) => {
     const kept = await once(() =>
@@ -81,7 +86,10 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
         kind="ghost"
         data-back=""
         ref={(element: HTMLButtonElement) => queueMicrotask(() => element.focus({ preventScroll: true }))}
-        onClick={props.onBack}
+        onClick={() => {
+          if (brain.status()?.tone === "ok") brain.clear()
+          props.onBack()
+        }}
       >
         <VxsIcon name="chevron-left" size={14} stroke-width="1.75" />
         {t("vxs.brain.document.back")}
@@ -173,6 +181,11 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
                   )}
                 </For>
               </div>
+              <div data-brain="said" role="status">
+                <Show when={brain.status()?.tone === "ok"}>
+                  <p>{brain.status()?.text}</p>
+                </Show>
+              </div>
               <div role="tabpanel" id="vxs-brain-view" aria-labelledby={`vxs-brain-view-${view()}`}>
                 <Switch>
                   <Match when={view() === "learned"}>
@@ -213,6 +226,8 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
   const t = brain.t
   const [kind, setKind] = createSignal<RecordKind>()
   const [reviewing, setReviewing] = createSignal(props.review)
+  // What was set aside here stays in its place in "All", with Restore, although the engine leaves it out of that list.
+  const [aside, setAside] = createSignal<{ record: MemoryRecord; before?: string }[]>([])
   const once = createOnce(brain.settled)
   let kinds: HTMLDivElement | undefined
   const [extra, setExtra] = createSignal<{ records: MemoryRecord[]; cursor?: string }>({ records: [] })
@@ -249,11 +264,23 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
     ),
   )
   // What a model suggested waits in its own box above, so it is not listed twice.
-  const records = createMemo(() =>
-    [...(first()?.records ?? []), ...extra().records].filter(
+  const records = createMemo(() => {
+    const read = [...(first()?.records ?? []), ...extra().records].filter(
       (record) => !suggestion(record) && (!kind() || record.kind === kind()),
-    ),
-  )
+    )
+    if (kind()) return read
+    return aside().reduce((list, item) => {
+      if (list.some((record) => record.id === item.record.id)) return list
+      return list.toSpliced(list.findIndex((record) => record.id === item.before) + 1, 0, item.record)
+    }, read)
+  })
+  const putAside = (record: MemoryRecord) => {
+    const at = records().findIndex((item) => item.id === record.id)
+    setAside((list) => [
+      ...list.filter((item) => item.record.id !== record.id),
+      { record: { ...record, status: "archived" }, before: records()[at - 1]?.id },
+    ])
+  }
   const cursor = () => (extra().records.length > 0 ? extra().cursor : first()?.cursor)
   const anchors = (id: string) => props.detail.anchors.filter((anchor) => anchor.owner === id)
   const more = async () => {
@@ -357,7 +384,9 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
           }
         >
           <div data-brain="list" data-records="">
-            <For each={records()}>{(record) => <RecordCard record={record} anchors={anchors(record.id)} />}</For>
+            <For each={records()}>
+              {(record) => <RecordCard record={record} anchors={anchors(record.id)} onAside={() => putAside(record)} />}
+            </For>
             <Show when={cursor()}>
               <button type="button" data-brain="show-more" onClick={() => void more()}>
                 {t("vxs.brain.record.more.show")}
@@ -395,9 +424,9 @@ function FindMore(props: { documentID: string; counts: string; offered: boolean;
     if (!client || busy()) return
     const back = holdFocus()
     setBusy(true)
-    const result = await client.memory.distill
-      .run({ documentID: props.documentID }, { throwOnError: false })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
+    const result = await askEngine(client, () =>
+      client.memory.distill.run({ documentID: props.documentID }, { throwOnError: false }),
+    ).catch((cause: unknown) => ({ error: cause, data: undefined }))
     setBusy(false)
     back()
     setEstimate(undefined)

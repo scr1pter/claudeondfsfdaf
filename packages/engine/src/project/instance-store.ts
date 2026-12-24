@@ -7,6 +7,7 @@ import { InstanceRef } from "@/effect/instance-ref"
 import { disposeInstance as runDisposers } from "@/effect/instance-registry"
 import { disposeInstanceConfirmed } from "@/effect/instance-registry"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { OpenFolders } from "@vectordevai/core/open-folders"
 import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Scope } from "effect"
 import { type InstanceContext } from "./instance-context"
 import { InstanceBootstrap } from "./bootstrap-service"
@@ -103,6 +104,7 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
                     project: result.project,
                   })),
                 )
+          OpenFolders.add(ctx.directory)
           if (owner) {
             owner.context = ctx
             owned.add(ctx)

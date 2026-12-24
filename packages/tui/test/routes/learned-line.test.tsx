@@ -173,35 +173,57 @@ test("nothing shows while the turn runs", async () => {
   await view.frame('Learned from what you typed: "Use tabs for indentation"')
 })
 
+const skill = (id: string, status: MemoryEntry["status"], version: number): MemoryEntry => ({
+  ...entry(id, "", status),
+  kind: "skill",
+  skill: {
+    key: "green-check",
+    name: "learned-green-check",
+    description: "Turn a failing check green",
+    procedure: "",
+    checks: [],
+    commands: [],
+    version,
+    drafter: "rules",
+    helpful: 0,
+    harmful: 0,
+    proven: 0,
+    uses: { loads: 0, passes: 0, fails: 0, ignored: 0, reverts: 0 },
+    instructionLikeFailure: false,
+    fading: false,
+  },
+})
+
+for (const [status, action, says] of [
+  ["proposed", "reject", "Drafted a skill for your review: learned-green-check"],
+  ["active", "undo", "Learned a skill: learned-green-check"],
+] as const)
+  test(`undoing a skill's new version (${status}) does not say Vector will never learn it again`, async () => {
+    await using view = await mount({
+      entries: { sabc123: skill("sabc123", status, 2) },
+      learned: { msg_1: ["sabc123"] },
+      messages: [user("msg_1")],
+    })
+    await view.frame(says)
+    view.undo()
+    await view.frame("Undone. The version it replaced is back, or Vector will not draft it.")
+    expect(view.app.captureCharFrame()).not.toContain("will not learn it again")
+    expect(view.changes).toEqual([{ route: "/memory/skills/sabc123", body: { action } }])
+  })
+
 test("a plan card's learning and a drafted skill count with the request's, and Undo rejects what waits for review", async () => {
-  const skill = {
-    ...entry("sabc123", "", "proposed"),
-    kind: "skill" as const,
-    skill: {
-      key: "green-check",
-      name: "learned-green-check",
-      description: "Turn a failing check green",
-      procedure: "",
-      checks: [],
-      commands: [],
-      version: 1,
-      drafter: "rules" as const,
-      helpful: 0,
-      harmful: 0,
-      proven: 0,
-      uses: { loads: 0, passes: 0, fails: 0, ignored: 0, reverts: 0 },
-      instructionLikeFailure: false,
-      fading: false,
-    },
-  }
   await using view = await mount({
-    entries: { m1: entry("m1", "Use tabs"), m2: entry("m2", "Prefer short answers", "proposed"), sabc123: skill },
+    entries: {
+      m1: entry("m1", "Use tabs"),
+      m2: entry("m2", "Prefer short answers", "proposed"),
+      sabc123: skill("sabc123", "proposed", 1),
+    },
     learned: { msg_1: ["m1", "sabc123"], msg_2: ["m2"] },
     messages: [user("msg_1"), reply("msg_2", "msg_1")],
   })
   await view.frame("Learned 3 things, 2 waiting for your review")
   view.undo()
-  await view.frame("Undone. Vector will not learn it again.")
+  await view.frame("Undone. Any skill version it replaced is back, and Vector will not learn the rest again.")
   expect(view.changes.toSorted((a, b) => a.route.localeCompare(b.route))).toEqual([
     { route: "/memory/m1", body: { action: "undo" } },
     { route: "/memory/m2", body: { action: "reject" } },

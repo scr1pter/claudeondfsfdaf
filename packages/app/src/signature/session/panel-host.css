@@ -166,8 +166,8 @@ html[data-shell="signature"] [data-vxs-part="pane-badge"] [data-slot="dot"] {
   background: currentColor;
 }
 
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"]:not(:last-child) {
-  margin-right: 8px;
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] {
+  flex: none;
 }
 
 /* The neutral count the Plan, Artifacts and Research boards draw; the Changes board's strip keeps today's. */
@@ -196,6 +196,18 @@ html[data-shell="signature"]
   [data-vxs-part="pane-badge"]
   [data-slot="count"] {
   color: var(--vxs-text-row);
+}
+
+/* A word beside its dot is no count: it stands plain. */
+html[data-shell="signature"]
+  [data-vxs-panels-menu]
+  [data-vxs-part="pane-badge"]
+  [data-slot="dot"]
+  + [data-slot="count"] {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  font-weight: 400;
 }
 
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {

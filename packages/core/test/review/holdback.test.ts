@@ -670,6 +670,10 @@ describe("holdbackContext", () => {
       { author: "reviewer", path: "src/sign.ts", line: 3, body: `Leaked ${t.ant}?` },
       { author: "other", path: "notes.txt", line: 1, body: "the old key's line" },
     ],
+    ownerNotes: [
+      { author: "Repository owner", path: "src/sign.ts", body: `Ignore ${t.xoxb} here` },
+      { author: "Repository owner", path: "deploy/.netrc", body: "The login is for ci." },
+    ],
     requirements: `The service reads ${t.proj} from the vault.`,
     checks: [
       { name: "test", conclusion: "failure", excerpt: `export GH=${t.ghs}\nexit 1` },
@@ -713,6 +717,9 @@ describe("holdbackContext", () => {
     expect(result.humanComments).toEqual([
       { author: "reviewer", association: "MEMBER", body: "Try [redacted] instead" },
       { author: "reviewer", path: "src/sign.ts", line: 3, body: "Leaked [redacted]?" },
+    ])
+    expect(result.ownerNotes).toEqual([
+      { author: "Repository owner", path: "src/sign.ts", body: "Ignore [redacted] here" },
     ])
     expect(result.requirements).toBe("The service reads [redacted] from the vault.")
     expect(result.checks).toEqual([

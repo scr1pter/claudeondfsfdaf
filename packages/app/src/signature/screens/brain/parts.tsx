@@ -202,7 +202,10 @@ export function Choice<T extends string>(props: {
 }) {
   const shown = () => props.options.find((option) => option.value === props.value)?.label ?? props.value
   return (
-    <VxsMenu placement={props.look === "field" ? "bottom-start" : "bottom-end"}>
+    <VxsMenu
+      placement={props.look === "field" ? "bottom-start" : "bottom-end"}
+      gutter={props.look === "field" ? 4 : undefined}
+    >
       <VxsMenuTrigger
         type="button"
         data-brain="choice"
@@ -400,18 +403,21 @@ export function OwnerRow(props: Parameters<typeof SettingsRow>[0] & { known?: bo
   )
 }
 
-/** What the last change did. It leaves after a moment; what went wrong stays until it is closed. */
+/**
+ * What the last change did. It leaves after a moment, and what the page shows by itself is only read out; what went
+ * wrong stays until it is closed.
+ */
 export function StatusLine() {
   const brain = useBrain()
   createEffect(() => {
-    if (brain.status()?.tone !== "ok") return
+    if (brain.status()?.tone !== "ok" || brain.placed()) return
     const timer = setTimeout(brain.clear, 5_000)
     onCleanup(() => clearTimeout(timer))
   })
   return (
     <div data-brain="status">
-      <div role="status">
-        <Show when={brain.status()?.tone === "ok"}>
+      <div role="status" data-quiet={brain.status()?.quiet ? "" : undefined}>
+        <Show when={brain.status()?.tone === "ok" && !brain.placed()}>
           <p>{brain.status()?.text}</p>
         </Show>
       </div>
@@ -432,7 +438,7 @@ export function Meter(props: {
   label: string
   value: number
   width: number
-  tone?: "accent" | "needs"
+  tone?: "accent" | "needs" | "rest"
   live?: boolean
 }) {
   return (

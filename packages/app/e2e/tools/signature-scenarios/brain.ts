@@ -296,7 +296,7 @@ const insights = (settings: MemorySettings): MemoryWorkflowInsights => {
       { tier: "standard", arms: [], excluded: 0 },
       {
         tier: "thorough",
-        arms: settings.workflow === "off" ? [] : [instead, chosen],
+        arms: [instead, chosen],
         ...(settings.workflow === "apply" ? { advice } : {}),
         ...(settings.workflow === "observe" ? { wouldAdvise: advice } : {}),
         excluded: 0,
@@ -759,6 +759,7 @@ function engine(options: Options) {
       ...(typeof body.facet === "string" ? { facet: body.facet } : {}),
       ...(status ? { status, hold: undefined, updatedAt: NOW } : {}),
     })
+    if (item.skill && body.action === "approve") Object.assign(item.skill, { approvedBy: "user" })
   }
 
   const skillRoute = (request: Request): Reply => {
@@ -996,13 +997,12 @@ function engine(options: Options) {
       }
     const action = request.body.action
     if (typeof request.body.unlink === "number") unlinked.add(request.body.unlink)
-    if (action === "forget") state.records = state.records.filter((item) => item !== found)
     Object.assign(found, {
       ...(typeof request.body.text === "string"
         ? { quote: request.body.text, card: request.body.text, userEdited: true }
         : {}),
       ...(typeof request.body.pinned === "boolean" ? { pinned: request.body.pinned } : {}),
-      ...(action === "not-applicable" ? { status: "archived" } : {}),
+      ...(action === "not-applicable" || action === "forget" ? { status: "archived" } : {}),
       ...(action === "restore" ? { status: "active" } : {}),
     })
     return { body: { record: found } }

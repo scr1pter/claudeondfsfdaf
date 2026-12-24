@@ -43,12 +43,12 @@ export function Guard() {
     makeEventListener(document, "visibilitychange", () => {
       if (document.visibilityState === "visible") refresh()
     })
-    // The Settings frame has no place for a banner over its columns, so this page brings one.
+    // The Settings frame has no place for a banner over the page, so this page brings one.
     const body = marker?.closest('[data-vxs-settings="body"]')
-    if (!body?.parentElement) return
+    if (!body) return
     const element = document.createElement("div")
     element.dataset.brain = "guard"
-    body.parentElement.insertBefore(element, body)
+    body.prepend(element)
     setHost(element)
     onCleanup(() => element.remove())
   })
@@ -61,7 +61,7 @@ export function Guard() {
       .then((answer) => outcome(answer.response?.status ?? 0))
       .catch(() => "failed" as const)
     setPending(false)
-    if (result === "approved") brain.say(t("vxs.brain.guard.approved"))
+    if (result === "approved") brain.say(t("vxs.brain.guard.approved"), true)
     if (result === "changed") brain.fail(t("vxs.brain.guard.changed"))
     if (result === "failed") brain.fail(t("vxs.brain.guard.failed"))
     setTick((value) => value + 1)

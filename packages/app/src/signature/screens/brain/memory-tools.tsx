@@ -426,14 +426,18 @@ export function EraseRow() {
     const done =
       scope === "session" && sessionID
         ? await eraseSession(brain, sessionID)
-        : await brain.act(async (client) => {
-            if (scope === "research") return client.memory.research.forgetAll()
-            if (scope === "session") return { error: undefined }
-            const result = await client.memory.erase({ scope })
-            // The app's model recommendations are kept apart from the memory; erasing the repository clears both.
-            if (scope !== "personal" && !result.error && directory) await clearOutcomes(directory)
-            return result
-          }, t("vxs.brain.erased"))
+        : await brain.act(
+            async (client) => {
+              if (scope === "research") return client.memory.research.forgetAll()
+              if (scope === "session") return { error: undefined }
+              const result = await client.memory.erase({ scope })
+              // The app's model recommendations are kept apart from the memory; erasing the repository clears both.
+              if (scope !== "personal" && !result.error && directory) await clearOutcomes(directory)
+              return result
+            },
+            t("vxs.brain.erased"),
+            true,
+          )
     if (done) setOpen(false)
   }
   return (
@@ -443,7 +447,7 @@ export function EraseRow() {
           <h2 tabIndex={-1}>{t("vxs.brain.section.erase")}</h2>
           <p>{t("vxs.brain.tidy.text")}</p>
         </div>
-        <Action onClick={() => void brain.act((client) => client.memory.tidy(), t("vxs.brain.tidy.done"))}>
+        <Action onClick={() => void brain.act((client) => client.memory.tidy(), t("vxs.brain.tidy.done"), true)}>
           {t("vxs.brain.tidy")}
         </Action>
         <Action

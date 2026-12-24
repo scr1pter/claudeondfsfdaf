@@ -1,5 +1,4 @@
 import path from "path"
-import os from "os"
 import { randomBytes, randomUUID } from "crypto"
 // The module object, not named imports, so the lock's file calls can be replaced in tests (spyOn) to inject errors.
 import fs from "fs/promises"
@@ -112,10 +111,6 @@ export namespace Flock {
     return performance.now()
   }
 
-  function wall() {
-    return performance.timeOrigin + mono()
-  }
-
   // Runs one file operation, retrying an error that clears by itself (LockFs.isTransient) for a short window, with the
   // same delays as effect-flock.ts.
   async function retryTransient<T>(run: () => Promise<T>) {
@@ -159,105 +154,94 @@ export namespace Flock {
     }
   }
 
-  /** Write with exclusive create — throws an error naming the lock dir and the failure if it fails. */
-  async function exclusiveWrite(file: string, content: string, lockDir: string, name: string) {
+  /**
+   * Write with exclusive create — throws an error naming the lock dir and the failure if it fails, and takes the lock dir
+   * away unless another process has made it its own meanwhile.
+   */
+  async function exclusiveWrite(lockDir: string, name: string, content: string, token: string) {
     try {
-      await fs.writeFile(file, content, { flag: "wx" })
+      await fs.writeFile(path.join(lockDir, name), content, { flag: "wx" })
     } catch (cause) {
-      const removal = await removeDir(lockDir).then(
-        () => undefined,
-        (error: unknown) => ({ error }),
-      )
+      const removal = (await LockFs.heldByOther(lockDir, token))
+        ? undefined
+        : await removeDir(lockDir).then(
+            () => undefined,
+            (error: unknown) => ({ error }),
+          )
       throw new Error(LockFs.compromised(lockDir, LockFs.writeFailed(name, cause, removal)), { cause })
     }
   }
 
-  async function stats(file: string) {
-    try {
-      return await fs.stat(file)
-    } catch (err) {
-      const errCode = code(err)
-      if (errCode === "ENOENT" || errCode === "ENOTDIR") return
-      throw err
-    }
-  }
-
-  async function stale(lockDir: string, heartbeatPath: string, metaPath: string, staleMs: number) {
-    // Stale detection allows automatic recovery after crashed owners.
-    const now = wall()
-    const heartbeat = await stats(heartbeatPath)
-    if (heartbeat) {
-      return now - heartbeat.mtimeMs > staleMs
-    }
-
-    const meta = await stats(metaPath)
-    if (meta) {
-      return now - meta.mtimeMs > staleMs
-    }
-
-    const dir = await stats(lockDir)
-    if (!dir) {
-      return false
-    }
-
-    return now - dir.mtimeMs > staleMs
-  }
-
   async function tryAcquireLockDir(lockDir: string, opts: Opts): Promise<Owned | { acquired: false }> {
     const token = randomUUID?.() ?? randomBytes(16).toString("hex")
-    const metaPath = path.join(lockDir, "meta.json")
-    const heartbeatPath = path.join(lockDir, "heartbeat")
+    const owner = LockFs.owner(token)
+    const prepared = LockFs.prepared(lockDir, token)
+    let made: Promise<void> | undefined
 
-    if (!(await exclusiveMkdir(lockDir))) {
-      if (!(await stale(lockDir, heartbeatPath, metaPath, opts.staleMs))) {
-        return { acquired: false }
-      }
+    // The folder with this attempt's owner in it, made once, when a lock turns out to be free.
+    const prepare = async () => {
+      await fs.mkdir(prepared, { mode: 0o700 })
+      await fs.writeFile(path.join(prepared, "heartbeat"), "", { flag: "wx" })
+      await fs.writeFile(path.join(prepared, "meta.json"), owner, { flag: "wx" })
+    }
 
-      const breakerPath = lockDir + ".breaker"
-      let claimed: boolean
+    // Best effort: the folder holds nothing by itself, and a later owner of the lock sweeps what is left of it.
+    const discard = async () => {
+      if (made) await removeDir(prepared).catch(() => undefined)
+    }
+
+    // Makes the lock dir (or breaker) with its owner in it, and returns the folder the owner is in, or nothing when the
+    // lock exists already. Anything in the way of the link, a file system without links above all, leaves it to the two
+    // steps after it, which report their own errors.
+    const create = async (target: string) => {
+      const linked = await (made ??= prepare()).then(() => LockFs.link(prepared, target)).catch(() => undefined)
+      if (linked !== undefined) return linked ? prepared : undefined
+      if (!(await exclusiveMkdir(target))) return
+      await exclusiveWrite(target, "heartbeat", "", token)
+      await exclusiveWrite(target, "meta.json", owner, token)
+      return target
+    }
+
+    // Makes the target ours, taking it from an owner that is gone. Only the holder of the target's breaker may delete a
+    // target that is not its own, and only one it finds abandoned while it holds the breaker. Where it finds none, the
+    // lock was taken over and given back meanwhile, and anyone may be making the next one, so it deletes nothing and has
+    // to make its own like everyone else. A breaker is taken the same way, so one left by a process that ended in here
+    // is no obstacle either.
+    const take = async (target: string): Promise<string | undefined> => {
+      const seen = await retryTransient(() => LockFs.inspect(target))
+      if (!seen) return create(target)
+      if (!LockFs.abandoned(seen, opts.staleMs)) return
+
+      const breaker = target + ".breaker"
+      if (!(await take(breaker))) return
+
       try {
-        claimed = await exclusiveMkdir(breakerPath)
-      } catch (claimErr) {
-        if (LockFs.isGone(claimErr)) return { acquired: false }
-        throw claimErr
-      }
-
-      if (!claimed) {
-        const breaker = await stats(breakerPath)
-        if (breaker && wall() - breaker.mtimeMs > opts.staleMs) {
-          await removeDir(breakerPath)
+        const current = await retryTransient(() => LockFs.inspect(target))
+        if (current && !LockFs.abandoned(current, opts.staleMs)) return
+        if (current) {
+          const left = await retryTransient(() => LockFs.claim(target, current, token, opts.staleMs))
+          if (!left) return
+          await removeDir(left)
         }
-        return { acquired: false }
-      }
-
-      try {
-        // Breaker ownership ensures only one contender performs stale cleanup.
-        if (!(await stale(lockDir, heartbeatPath, metaPath, opts.staleMs))) {
-          return { acquired: false }
-        }
-
-        await removeDir(lockDir)
-
-        if (!(await exclusiveMkdir(lockDir))) {
-          return { acquired: false }
-        }
+        const folder = await create(target)
+        if (folder && target === lockDir) await LockFs.sweep(lockDir, opts.staleMs)
+        return folder
       } finally {
-        // Tolerant on purpose: by now lockDir may be freshly recreated and ours. Throwing would leave it empty, with no
-        // heartbeat or meta, so every contender would wait a full staleMs on a lock nobody owns. A breaker left behind
-        // goes stale by itself, and the stale-breaker path above reports one it cannot delete.
-        await removeDir(breakerPath).catch(() => undefined)
+        // Tolerant on purpose: by now the target may be ours. Throwing would leave it to every contender to wait out a
+        // lock nobody uses. A breaker left behind is taken like any other, and that reports one it cannot delete.
+        await removeDir(breaker).catch(() => undefined)
       }
     }
 
-    const meta = {
-      token,
-      pid: process.pid,
-      hostname: os.hostname(),
-      createdAt: new Date().toISOString(),
-    }
+    const folder = await take(lockDir).catch(async (err: unknown) => {
+      await discard()
+      throw err
+    })
+    if (folder !== prepared) await discard()
+    if (!folder) return { acquired: false }
 
-    await exclusiveWrite(heartbeatPath, "", lockDir, "heartbeat")
-    await exclusiveWrite(metaPath, JSON.stringify(meta, null, 2), lockDir, "meta.json")
+    const metaPath = path.join(lockDir, "meta.json")
+    const heartbeatPath = path.join(folder, "heartbeat")
 
     let timer: NodeJS.Timeout | undefined
 
@@ -304,6 +288,7 @@ export namespace Flock {
       await removeDir(lockDir).catch((cause: unknown) => {
         throw new Error(LockFs.notRemoved(lockDir, cause), { cause })
       })
+      await discard()
     }
 
     return {

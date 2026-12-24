@@ -1,7 +1,7 @@
 import type { MemorySettings, MemorySkillDetail, VectorClient } from "@vectordevai/sdk/v2/client"
 import { For, Show, createMemo, createResource, createSignal } from "solid-js"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
-import { holdLabel } from "./memory-model"
+import { SKILL_UNDONE, holdLabel } from "./memory-model"
 import {
   BADGE_TITLES,
   DRAFTERS,
@@ -473,9 +473,7 @@ function SkillRow(props: {
                 size="small"
                 variant="ghost"
                 icon="reset"
-                onClick={() =>
-                  update({ action: "undo" }, "Undone. The version it replaced is back, or Vector will not draft it.")
-                }
+                onClick={() => update({ action: "undo" }, SKILL_UNDONE)}
               >
                 Undo latest version
               </ButtonV2>

@@ -14,8 +14,8 @@ const DEADLINE = 30_000
 /**
  * The Vectorscope reviews started from a conversation. The engine keeps each local review with the session it was
  * started from, and its result; this reads both back with the transport of the Local reviews panel, so only a review
- * that ran is ever shown, and one counts as done only when its result verifies. Nothing of a result is kept but the
- * number of findings and the names of its files.
+ * that ran is ever shown, and one counts as done only when its result verifies. Of a result only its findings and the
+ * names of its files stay in memory, while the conversation is open.
  */
 export function createSessionReviews(input: {
   sessionID: Accessor<string | undefined>

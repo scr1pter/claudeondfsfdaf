@@ -2,15 +2,16 @@
 // prompt, a search with two reads and one that failed, two files edited, a typecheck, a Vectorscope review with one
 // finding, its fix and a second review with nothing open. While the agent works the turn ends in the running command.
 
+import type { Page } from "@playwright/test"
 import { NOW, WARN_ID, minutes, type Scenario } from "./base"
-import { routeReviews, type SampleReview } from "./reviews"
+import { routeReviews, type SampleFinding, type SampleReview } from "./reviews"
 import sidebarScenario from "./sidebar"
 
 export const FEATURE = "packages/app/src/features/pull-requests"
 export const AI_REVIEW = `${FEATURE}/ai-review.ts`
 export const PULL_REQUESTS = `${FEATURE}/pull-requests.tsx`
 
-type Item = { info: Record<string, unknown> & { id: string; role: string }; parts: unknown[] }
+export type Item = { info: Record<string, unknown> & { id: string; role: string }; parts: unknown[] }
 
 /** The parts of a reply, in order: the engine's IDs ascend, and the app sorts by them. */
 export function replyParts(messageID: string, directory: string) {
@@ -125,11 +126,29 @@ const summary = [
   { file: PULL_REQUESTS, additions: 41, deletions: 6, status: "modified" },
 ]
 
+/** The board's finding. It quotes the line it replaces, as a review must for Vector to offer "Apply fix". */
+export const STALE: SampleFinding = {
+  title: "Stale evidence is labelled as checked",
+  body: "When the evidence timestamp is older than the head commit on this branch, the row still says ‘Evidence checked’. Compare it with the head commit time before calling it current.",
+  suggestion: '      : verified.at < ctx.head.committedAt ? "stale" : "checked"',
+  quotes: [{ path: AI_REVIEW, line: 147, side: "RIGHT", code: '      : "checked"' }],
+  outside: true,
+}
+
 /** The review of the turn's first change, one minute in, and the one after its fix. */
 export const chatReviews = (start: number): SampleReview[] => [
-  { id: "ses_scope_1", startedAt: start + 60_000, findings: ["Stale evidence is labelled as checked"] },
+  { id: "ses_scope_1", startedAt: start + 60_000, findings: [STALE] },
   { id: "ses_scope_2", startedAt: start + 130_000 },
 ]
+
+/** Agent workspaces are the desktop's: "Fix in a new workspace" is there only with them. */
+export const agentWorkspaces = (page: Page) =>
+  page.addInitScript(() =>
+    Reflect.set(window, "api", {
+      ...(Reflect.get(window, "api") as object | undefined),
+      parallelWorkspaces: { list: async () => [] },
+    }),
+  )
 
 /** While the agent works: the review it asked for 41 seconds ago, with two agents of which one still reads. */
 const RUNNING: SampleReview = { id: "ses_scope_run", startedAt: NOW - 41_000, status: "running" }
@@ -157,6 +176,7 @@ export default function scenario(options: Parameters<typeof sidebarScenario>[0] 
     },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
+      await agentWorkspaces(page)
       await routeReviews(page, WARN_ID, () => (busy ? [RUNNING] : chatReviews(start)), RUNNING_AGENTS)
     },
   }

@@ -87,7 +87,7 @@ async function mount(url: string, ctx: ReturnType<typeof box>["ctx"]) {
   servers.set(url, ctx)
   const hosts = solid.createRoot((dispose): Hosts => {
     disposers.push(dispose)
-    return load.hook!.useServerHosts({ open: () => true, expanded: () => true, sort: () => "recent" })
+    return load.hook!.useServerHosts({ open: () => true, expanded: () => true, pinned: () => [], sort: () => "recent" })
   })
   await Bun.sleep(5)
   const group = () => hosts.hosts()[0]!.groups[0]!
