@@ -280,6 +280,65 @@ html[data-shell="signature"] [data-component="vxs-tree-project"] [data-slot="met
   color: var(--vxs-needs);
 }
 
+/*
+ * A repository that is dragged (Sidebar board, "Dragging"): the row is lifted 6 px to the right over the list, its place
+ * stays open, and a line with a node shows where it goes.
+ */
+html[data-shell="signature"] [data-vxs-part="tree-host"] {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-lifted] {
+  z-index: 2;
+  padding-right: 2px;
+  padding-left: 14px;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-lifted] [data-component="vxs-tree-project"] {
+  background: color-mix(in srgb, var(--vxs-raised) 96%, transparent);
+  box-shadow:
+    0 0 0 1px var(--vxs-hairline-strong),
+    0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-lifted] [data-vxs-part="tree-actions"] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-drop"] {
+  position: absolute;
+  z-index: 1;
+  right: 12px;
+  left: 12px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--vxs-accent);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tree-drop"]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--vxs-accent);
+}
+
+/* Says where a repository went to screen readers only. */
+html[data-shell="signature"] [data-vxs-part="tree-moved"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Hover actions take the meta's place: on a project (right 12, top 6) and on a session row (right 12, top 2). */
 html[data-shell="signature"] [data-vxs-part="tree-actions"] {
   position: absolute;
@@ -314,6 +373,11 @@ html[data-shell="signature"] [data-vxs-part="tree-row"][data-actions]:hover [dat
 html[data-shell="signature"] [data-vxs-part="tree-row"][data-actions]:focus-within [data-slot="meta"],
 html[data-shell="signature"] [data-vxs-part="tree-row"][data-open] [data-slot="meta"] {
   visibility: hidden;
+}
+
+/* A dragged repository keeps its count (Sidebar board). */
+html[data-shell="signature"] [data-vxs-part="tree-project"][data-lifted] [data-slot="meta"] {
+  visibility: visible;
 }
 
 /* Label group ("Morning queue"). */

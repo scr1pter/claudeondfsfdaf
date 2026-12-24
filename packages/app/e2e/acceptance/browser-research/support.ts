@@ -6,7 +6,17 @@ import { connect } from "node:net"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Page } from "@playwright/test"
-import { composer, expect, harness, type ModelServer, newSession, openProject, sendPrompt, waitForReply } from "../helpers"
+import {
+  composer,
+  expect,
+  harness,
+  type ModelServer,
+  newSession,
+  openProject,
+  questionTakesAnswer,
+  sendPrompt,
+  waitForReply,
+} from "../helpers"
 
 // What the browser-research specs share: a fake web on 127.0.0.1, the desktop app's real browser agent running in
 // Electron under a virtual display, a stand-in for the desktop's research browsers, and reads of the engine's own API.
@@ -598,6 +608,7 @@ export async function answerAsk(page: Page, directory: string, pattern: string, 
   const pending = await engineJSON<Ask[]>("/permission", { directory })
   const ask = pending.find((item) => item.patterns.length === 1 && item.patterns[0] === pattern)
   expect(ask, `the engine's pending ask for ${pattern}`).toBeDefined()
+  await questionTakesAnswer(page)
   await dock.getByRole("button", { name: answer === "once" ? "Allow once" : "Deny", exact: true }).click()
   await expect
     .poll(async () => (await engineJSON<Ask[]>("/permission", { directory })).some((item) => item.id === ask!.id))
@@ -670,12 +681,17 @@ export function researchDetail(directory: string, runID: string) {
   return engineJSON<ResearchDetail>(`/memory/research/${runID}`, { directory })
 }
 
-/** Picks a mode from the composer's mode menu, as a user does. */
+/** Picks a mode from the composer's mode menu, the Speed chip's in the new design, as a user does. */
 export async function pickMode(page: Page, label: string) {
   await page.locator('[data-action="prompt-execution-mode"]').filter({ visible: true }).first().click()
-  const menu = page.locator('[data-component="prompt-mode-menu"]')
-  await expect(menu).toBeVisible()
-  await menu.getByRole("button", { name: new RegExp(`^${label}`) }).click()
+  // Buttons in today's menu, radio rows in the new design's.
+  const row = page
+    .locator('[data-component="prompt-mode-menu"]')
+    .getByRole("button", { name: new RegExp(`^${label}`) })
+    .or(page.getByRole("menuitemradio", { name: new RegExp(`^${label}`) }))
+  await row.click()
+  // The menu has closed: another one has rows of these names too.
+  await expect(row).toHaveCount(0)
 }
 
 /** Types into the composer, whatever its placeholder, sends with Enter and waits for the message in the transcript. */

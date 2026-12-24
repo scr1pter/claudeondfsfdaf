@@ -24,6 +24,7 @@ import { openDoor } from "@/signature/frame/doors"
 import { settled } from "@/features/cloud/hosted/hosted-pane-model"
 import { onePress } from "@/features/cloud/hosted/signature-hosted-bar"
 import { signatureSample } from "@/signature/data/sample"
+import { oneClick } from "@/utils/one-press"
 import { StatusGlyph } from "./glyphs"
 import { From } from "./hands-card"
 import { duration } from "./model"
@@ -278,7 +279,7 @@ export function CloudCards(props: {
                       size={24}
                       disabled={actions.busy(id)}
                       onKeyDown={onePress}
-                      onClick={() => void actions.takeover(session())}
+                      onClick={oneClick(() => void actions.takeover(session()))}
                     >
                       {t("vxs.tasks.cloud.takeOver")}
                     </VxsButton>
@@ -300,7 +301,7 @@ export function CloudCards(props: {
                       size={24}
                       disabled={actions.busy(id)}
                       onKeyDown={onePress}
-                      onClick={() => void actions.release(session())}
+                      onClick={oneClick(() => void actions.release(session()))}
                     >
                       {t("vxs.tasks.cloud.giveBack")}
                     </VxsButton>

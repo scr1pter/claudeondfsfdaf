@@ -44,7 +44,14 @@ const legend: { mark: string; label: VxsKey; glyph: () => JSX.Element }[] = [
   { mark: "unread", label: "vxs.tree.view.legend.unread", glyph: () => <span data-slot="dot" /> },
 ]
 
-export function ViewMenu(props: { tree: Tree; host: string; remote: boolean; anchor: () => HTMLElement | undefined }) {
+export function ViewMenu(props: {
+  tree: Tree
+  host: string
+  remote: boolean
+  anchor: () => HTMLElement | undefined
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
   const ctx = useFrameContext()
   const dialog = useDialog()
   const legendId = createUniqueId()
@@ -57,6 +64,8 @@ export function ViewMenu(props: { tree: Tree; host: string; remote: boolean; anc
       shift={0}
       flip={false}
       getAnchorRect={() => props.anchor()?.getBoundingClientRect()}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
     >
       <VxsMenuTrigger data-component="vxs-tree-view" title={ctx.t("vxs.tree.host.viewTitle")}>
         {ctx.t("vxs.tree.host.view")}

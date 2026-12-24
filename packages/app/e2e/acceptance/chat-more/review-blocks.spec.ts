@@ -9,6 +9,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   sendPrompt,
   test,
   waitForIdle,
@@ -36,7 +37,16 @@ function line(page: Page, text: string) {
 }
 
 function notice(page: Page, title: string) {
-  return page.locator('[data-component="toast-v2"]').filter({ hasText: title })
+  return page.locator('[data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: title })
+}
+
+/** Opens the file again from the list: by its button, or in the new design by its lines, which are still unfolded. */
+async function openAgain(page: Page) {
+  await review(page)
+    .getByRole("button", { name: "Open diff for steps.txt" })
+    .or(review(page).locator('[data-slot="session-review-v2-snippet"]'))
+    .first()
+    .click()
 }
 
 // A committed file of thirty lines of which the agent changes the third and the twentieth, open in the Changes view.
@@ -63,6 +73,7 @@ async function changedFile(page: Page, model: ModelServer, name: string) {
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Spell out steps three and twenty")
   await waitForReply(page, "Spelled out two of the steps.")
   expect(await readFile(filePath, "utf8")).toBe(BOTH)
@@ -115,6 +126,11 @@ test("Undo block puts one block back, its notice brings the change back, and the
   await page.keyboard.press("Enter")
   await expect(line(page, "step three")).toHaveCount(0)
   expect(await readFile(filePath, "utf8")).toBe(SECOND)
+  // The keyboard is on the diff then, not on the next block's button, and stays there when the diff is drawn again.
+  const reader = review(page).locator('[data-component="file"][data-mode="diff"]')
+  await expect(reader).toBeFocused()
+  await page.waitForTimeout(1000)
+  await expect(reader).toBeFocused()
 
   await model.text("Understood, step 3 stays as it was.")
   await sendPrompt(page, "What is next?")
@@ -137,16 +153,17 @@ test("a change put back from the notice while the session is not open is there o
 
   await page
     .locator("button[data-vector-nav-item]")
-    .filter({ hasText: /^\s*Home\s*$/, visible: true })
+    .filter({ hasText: /^\s*Home\s*$/ })
+    .or(page.getByRole("button", { name: "New session", exact: true }))
+    .filter({ visible: true })
     .first()
     .click()
-  const recent = page.getByRole("region", { name: "Recent sessions" })
-  await expect(recent).toBeVisible()
+  await expect(review(page)).toHaveCount(0)
   await notice(page, "Block undone").getByRole("button", { name: "Undo" }).click()
   await expect(notice(page, "The change is back")).toBeVisible()
   expect(await readFile(filePath, "utf8")).toBe(BOTH)
 
-  await recent.getByRole("button").filter({ hasText: "Spell out steps" }).first().click()
+  await page.goBack()
   await expect(review(page)).toBeVisible()
   // The file is open as it was left, or its row is there to open it.
   await expect(header.or(file).first()).toContainText("+3")
@@ -157,7 +174,7 @@ test("a block of the last turn's changes goes back, and returns, in the view of 
   await page.getByRole("button", { name: "Back to Changes", exact: true }).click()
   await review(page).getByRole("button", { name: "1 file changed" }).click()
   await page.getByRole("option", { name: "Last turn changes" }).click()
-  await review(page).getByRole("button", { name: "Open diff for steps.txt" }).click()
+  await openAgain(page)
   const header = review(page).locator('[data-slot="session-review-v2-file-header"]')
   await expect(header).toContainText("+3")
 
@@ -191,7 +208,7 @@ test("a block undone among the uncommitted changes leaves the last turn's change
   await page.getByRole("button", { name: "Back to Changes", exact: true }).click()
   await review(page).getByRole("button", { name: "1 file changed" }).click()
   await page.getByRole("option", { name: "Last turn changes" }).click()
-  await review(page).getByRole("button", { name: "Open diff for steps.txt" }).click()
+  await openAgain(page)
   await expect(line(page, "step twenty")).toBeVisible()
   await expect(line(page, "step three")).toHaveCount(0)
   await expect(review(page).locator('[data-slot="session-review-v2-file-header"]')).toContainText("+1")
@@ -271,5 +288,29 @@ test.describe("refused", () => {
     await waitForIdle(page)
     expect(await readFile(filePath, "utf8")).toBe(edited)
     await expect(undo).not.toHaveAttribute("aria-disabled", "true")
+  })
+})
+
+test.describe("unanswered", () => {
+  test.use({
+    allowedErrors: { "the answer to the undo is dropped": /ERR_CONNECTION_RESET .*\/file\/undo\?/ },
+  })
+
+  test("an undo that got no answer does not say that nothing was changed", async ({ page, model }) => {
+    const filePath = await changedFile(page, model, "review-block-unanswered")
+    await page.route(/\/file\/undo(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      await route.fetch()
+      await route.abort("connectionreset")
+    })
+    await line(page, "step three").hover()
+    await review(page)
+      .getByRole("group", { name: "Changed block, lines 3-4" })
+      .getByRole("button", { name: "Undo block" })
+      .click()
+    await expect(notice(page, "No answer from Vector")).toContainText("may have been changed all the same")
+    expect(await readFile(filePath, "utf8")).toBe(SECOND)
+    await expect(notice(page, "Nothing was changed")).toHaveCount(0)
+    await expect(line(page, "step three")).toHaveCount(0)
   })
 })

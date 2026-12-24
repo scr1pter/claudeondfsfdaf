@@ -53,6 +53,13 @@ const MANUAL_ABOUT = {
   nothing: "Your settings file allows everything without asking",
 }
 
+// What the box says beside its mode until the engine has answered.
+const MODE_PENDING = {
+  manual: "Switching to Manual…",
+  full: "Switching to Full access…",
+  reading: "Checking the mode…",
+}
+
 /** The mode is derived, never stored: plan mode wins over auto-accept. */
 export function composerModeOf(plan: boolean, accepting: boolean): ComposerMode {
   if (plan) return "plan"
@@ -74,6 +81,8 @@ export function createComposerMode(input: {
   toggleAccepting: (enabled: boolean) => void
   /** What Manual asks here; "mode" when left out. */
   asks?: Accessor<ManualAsks>
+  /** What the mode on screen waits for, as the permission context says it. */
+  pending?: Accessor<keyof typeof MODE_PENDING | undefined>
 }) {
   const asks = () => input.asks?.() ?? "mode"
   const value = createMemo(() => composerModeOf(input.plan(), input.accepting() || asks() === "nothing"))
@@ -84,24 +93,26 @@ export function createComposerMode(input: {
       mode.id === "manual" ? { ...mode, description: MANUAL_ABOUT[manual], disabled: manual === "nothing" } : mode,
     )
   })
-  const setFullAccess = (enabled: boolean) => {
-    if (input.accepting() === enabled && (input.wanted ?? input.accepting)() === enabled) return
-    input.toggleAccepting(enabled)
-  }
   return {
     options,
     value,
     meta: createMemo(() => options().find((mode) => mode.id === value()) ?? options()[0]!),
+    /** Words for the busy mark, while the mode on screen is not the engine's last word. */
+    busy: createMemo(() => {
+      const pending = input.pending?.()
+      return pending && value() !== "plan" && asks() !== "nothing" ? MODE_PENDING[pending] : undefined
+    }),
     set(mode: ComposerMode) {
       const target = composerModeTarget(mode)
       // Plan leaves full access first, and full access leaves plan first, so the two are never on together.
       if (target.plan) {
-        setFullAccess(false)
+        if (input.accepting() || input.wanted?.()) input.toggleAccepting(false)
         input.setPlan(true)
         return
       }
       input.setPlan(false)
-      setFullAccess(target.accepting)
+      // A pick is passed on even where the box says that mode already: nobody may have told the engine.
+      input.toggleAccepting(target.accepting)
     },
   }
 }

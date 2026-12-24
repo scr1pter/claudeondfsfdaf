@@ -827,3 +827,13 @@ html[data-shell="signature"] [data-vxs-settings="nav"][data-over] + [data-vxs-se
     transition: none;
   }
 }
+
+/* A text field shows the focus on its border; index.css outlines every input with !important as well. */
+@layer base {
+  html[data-shell="signature"]
+    [data-vxs-settings="content"]
+    [data-component="vxs-text-field"]
+    [data-slot="input"]:focus-visible {
+    outline: none !important;
+  }
+}

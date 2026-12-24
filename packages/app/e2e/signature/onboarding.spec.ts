@@ -883,6 +883,21 @@ test.describe("clone from GitHub", () => {
   })
 })
 
+test("one repository alone has no search in its menu, and the arrow keys reach every row", async ({ page }) => {
+  await open(page, { codium: true, repository: true, desktop: { github: "in" } })
+  await page.locator('[data-action="prompt-project"]').click()
+  const menu = dialog(page, "Choose a repository")
+  await expect(menu.getByRole("button", { name: /^vector/ })).toBeVisible()
+  await expect(menu.getByRole("combobox")).toHaveCount(0)
+  await page.keyboard.press("ArrowDown")
+  await expect(menu.getByRole("button", { name: "Open a folder…" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(menu.getByRole("button", { name: "Clone from GitHub…" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(menu).toHaveCount(0)
+  await expect(dialog(page, "Open from GitHub")).toBeVisible()
+})
+
 test.describe("trust", () => {
   const answers = (page: Page) => page.evaluate(() => localStorage.getItem("vector.global.dat:project-trust") ?? "")
   const approvals = (writes: { path: string }[]) => writes.filter((item) => item.path === "/config/trust").length

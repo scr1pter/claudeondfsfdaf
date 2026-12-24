@@ -4,6 +4,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { AI_REVIEW, CHANGED } from "../tools/signature-scenarios/changes"
 import { installScenario } from "../tools/signature-scenarios/base"
+import { keyboardAt } from "../utils/app"
 import { seedSignature } from "./flag"
 
 type Turn = { info: { summary?: { diffs?: unknown[] } } }
@@ -120,6 +121,7 @@ for (const [name, files] of [
     expect((await asked).postDataJSON()).toMatchObject({ messageID: expect.any(String) })
     const box = page.locator('[data-component="prompt-input"]').first()
     await expect(box).toContainText("Warn in the Vectorscope review panel")
+    await expect.poll(() => keyboardAt(page)).toBe('prompt-input "Message Vector"')
     await expect(box).toBeFocused()
   })
 

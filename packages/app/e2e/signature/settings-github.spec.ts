@@ -23,7 +23,6 @@ async function open(
     /** What the desktop answers a binding. */
     bind?: GithubOptions["bind"]
     width?: number
-    sidebar?: number
     /** The folder of the repository picked last, when it is not the open session's. */
     last?: string
     /** What Settings is opened from: a session's id, a draft that makes a worktree, an agent's session, or Home. */
@@ -121,7 +120,7 @@ async function open(
             ]),
           }
         : {}),
-      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await page.goto(
@@ -393,7 +392,10 @@ test("Memory opens its own page, and a page within another selects that one's ro
   const row = (name: string) =>
     page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true })
   // Its row also says how many memories wait for a review.
-  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: /^Memory/ }).click()
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: /^Memory/ })
+    .click()
   await expect(page).toHaveURL(/\/place\/settings\/memory$/)
   await expect(root(page).getByRole("heading", { level: 1 })).toHaveText("Memory")
   await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -472,10 +474,10 @@ test("a Playbook installs, and Connected tools has its row", async ({ page }) =>
   await expect(root(page).getByText("14 tools")).toBeVisible()
 })
 
-for (const sidebar of [228, 460]) {
-  test(`both pages fit with the sidebar at ${sidebar} px`, async ({ page }) => {
+for (const width of [1052, 820]) {
+  test(`both pages fit in a window of ${width} px`, async ({ page }) => {
     for (const settings of ["github", "playbooks"] as const) {
-      await open(page, { settings, sidebar, width: 1280 })
+      await open(page, { settings, width })
       // Nothing reaches past the page's column, whether or not anything would scroll to show it.
       const overflow = await root(page).evaluate((node) => {
         const column = node.querySelector('[data-part="column"]')!.getBoundingClientRect()
@@ -484,7 +486,7 @@ for (const sidebar of [228, 460]) {
           .map((item) => item.getAttribute("data-part") ?? item.tagName)
       })
       expect(overflow).toEqual([])
-      await page.screenshot({ path: test.info().outputPath(`${settings}-${sidebar}.png`) })
+      await page.screenshot({ path: test.info().outputPath(`${settings}-${width}.png`) })
     }
   })
 }

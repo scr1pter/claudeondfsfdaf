@@ -3,8 +3,11 @@
 // checks that).
 import { createEffect, createSignal, on, type Accessor } from "solid-js"
 
-export function useOpeningWidth(input: { open: Accessor<boolean>; pane: Accessor<number> }) {
-  const [held, setHeld] = createSignal<number>()
+/** The width of the panel, and what the chat keeps beside it in a window too narrow for both. */
+type Opening = { width: number; chat?: number }
+
+export function useOpeningWidth(input: { open: Accessor<boolean>; pane: Accessor<Opening> }) {
+  const [held, setHeld] = createSignal<Opening>()
   createEffect(
     on(input.open, (open) => {
       if (!open) return setHeld(undefined)

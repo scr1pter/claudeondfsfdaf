@@ -25,7 +25,11 @@ const samples = [
     `“Numbers” needs the screen; ${Hands.NAME} will ask before using your mouse.`,
   ],
   ["queued", () => ComputerMainCopy.queued({ count: 1 }), "+1 waiting"],
-  ["notificationStart", () => ComputerMainCopy.notificationStart(), `${Hands.BANNER}. Press Esc or Stop to stop it.`],
+  [
+    "notificationStart",
+    () => ComputerMainCopy.notificationStart({ key: "Esc" }),
+    `${Hands.BANNER}. Press Esc or Stop to stop it.`,
+  ],
   ["notificationNeedsYou", () => ComputerMainCopy.notificationNeedsYou(), `${Hands.NAME} needs you`],
   [
     "notificationFinished",

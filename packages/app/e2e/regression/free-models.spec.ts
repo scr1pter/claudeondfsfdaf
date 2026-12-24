@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { modelPicker, modelSearch, modelSections, signature } from "../utils/app"
+import { listedModels, modelPicker, modelSearch, modelSections, signature } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 const directory = "C:/Vector/FreeModels"
@@ -346,6 +346,14 @@ test.describe("the new design", () => {
     // The rows' own keys; the current model has one more row at the top, whose key starts with "current:".
     const shared = modelPicker(page).locator('[data-option-key="vector:maker/coder:free"]')
     const own = modelPicker(page).locator('[data-option-key="openrouter:maker/coder:free"]')
+    // The current model comes first, above the free models and every provider, and each copy is in its own place alone.
+    await expect
+      .poll(() => listedModels(page))
+      .toEqual([
+        { label: "Current", rows: ["current:openrouter:maker/coder:free"] },
+        { label: "Free models inside of Vector", rows: ["vector:maker/coder:free"] },
+        { label: "OpenRouter", rows: ["openrouter:maker/coder:free"] },
+      ])
     await expect.poll(() => sectionOf(shared)).toBe("Free models inside of Vector")
     await expect(shared.locator('[data-slot="name"]')).toHaveText("Maker Coder")
     await expect(shared).toHaveAttribute("title", /Provided by Vector/)
@@ -373,6 +381,9 @@ test.describe("the new design", () => {
     await lone.click()
     await expect(lone).toHaveAttribute("aria-expanded", "false")
     await expect(own).toHaveCount(0)
+    await lone.click()
+    await expect(lone).toHaveAttribute("aria-expanded", "true")
+    await expect(own).toBeVisible()
   })
 
   test("clicking a section's header hides its models, clicking it again shows them, and the picker remembers", async ({
@@ -392,6 +403,12 @@ test.describe("the new design", () => {
     await provider.click()
     await expect(provider).toHaveAttribute("aria-expanded", "false")
     await expect(paid).toHaveCount(0)
+    await provider.click()
+    await expect(provider).toHaveAttribute("aria-expanded", "true")
+    await expect(paid).toBeVisible()
+    await provider.click()
+    await expect(provider).toHaveAttribute("aria-expanded", "false")
+    await expect(paid).toHaveCount(0)
     await expect(search).toBeFocused()
     // The keyboard reaches the headers too: Enter or Space on one toggles it, and focus stays in search.
     await expect(provider).toHaveAttribute("data-active", "")
@@ -402,6 +419,10 @@ test.describe("the new design", () => {
     await expect(search).toHaveValue("")
     await page.keyboard.press("ArrowUp")
     await expect(free).toHaveAttribute("data-active", "")
+    await page.keyboard.press("Enter")
+    await expect(free).toHaveAttribute("aria-expanded", "true")
+    await page.keyboard.press("Enter")
+    await expect(free).toHaveAttribute("aria-expanded", "false")
     await page.keyboard.press("Enter")
     await expect(free).toHaveAttribute("aria-expanded", "true")
     // Searching shows every match without headers; clearing it restores what was open.
@@ -428,6 +449,7 @@ test.describe("the new design", () => {
     const own = modelPicker(page).locator('[data-option-key="openrouter:maker/coder:free"]')
     const shared = modelPicker(page).locator('[data-option-key="vector:maker/coder:free"]')
     await openFreeModels(page)
+    await expect(shared.locator('[data-slot="name"]')).toHaveText("Maker Coder")
     await shared.click()
     await expect(modelPicker(page)).toHaveCount(0)
     await expect(chip).toHaveText("Maker Coder")
@@ -463,10 +485,15 @@ test("a selected free model that may train shows only its label, under the compo
   await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
   // Search shows both copies, whichever is current: each row is its name, the yellow label and its context size.
   await modelSearch(page).fill("maker")
-  for (const key of ["vector:maker/coder:free", "openrouter:maker/coder:free"]) {
+  const size = (await signature(page)) ? "128k" : "128K"
+  for (const [key, name] of [
+    ["vector:maker/coder:free", "Maker Coder"],
+    ["openrouter:maker/coder:free", "Maker Coder (free)"],
+  ]) {
     const row = page.locator(`[data-option-key="${key}"]`)
     await expect(row.getByText("May train on your prompts", { exact: true })).toBeVisible()
-    await expect(row.getByText((await signature(page)) ? "128k" : "128K", { exact: true })).toBeVisible()
+    await expect(row.getByText(size, { exact: true })).toBeVisible()
+    await expect(row).toHaveText(`${name}May train on your prompts${size}`)
     await expect(row).not.toContainText("Vector itself never trains")
   }
   await expect(page.locator('[data-slot="model-row-training-detail"]')).toHaveCount(0)

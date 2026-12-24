@@ -19,7 +19,7 @@ async function open(
   page: Page,
   settings: "remote" | "production",
   options: RemoteOptions = {},
-  size: { width?: number; sidebar?: number; page?: string } = {},
+  size: { width?: number; page?: string } = {},
 ) {
   const setup = scenario({ settings, ...options })
   await page.setViewportSize({ width: size.width ?? 1520, height: 900 })
@@ -28,7 +28,7 @@ async function open(
     on: true,
     storage: {
       ...setup.storage,
-      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: size.sidebar ?? 383 }),
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await page.goto(setup.paths.session)
@@ -513,10 +513,10 @@ test.describe("Production", () => {
     expect(await changes(page)).toEqual([])
   })
 
-  for (const sidebar of [228, 383, 460])
-    test(`the merge button never comes under the pointer that asked (sidebar ${sidebar} px)`, async ({ page }) => {
+  for (const width of [1052, 897, 820])
+    test(`the merge button never comes under the pointer that asked (window ${width} px)`, async ({ page }) => {
       test.slow()
-      await open(page, "production", { checks: "every" }, { sidebar, width: 1280 })
+      await open(page, "production", { checks: "every" }, { width })
       const asks = async (name: string, within: ReturnType<typeof card>) => {
         await within.getByRole("button", { name }).scrollIntoViewIfNeeded()
         const before = (await within.getByRole("button", { name }).boundingBox())!
@@ -933,7 +933,7 @@ test.describe("Production", () => {
   })
 })
 
-for (const sidebar of [228, 460]) {
+for (const width of [1052, 820]) {
   const past = (page: Page) =>
     root(page).evaluate((node) => {
       const column = node.querySelector('[data-part="column"]')!.getBoundingClientRect()
@@ -942,22 +942,22 @@ for (const sidebar of [228, 460]) {
         .map((item) => item.getAttribute("data-part") ?? item.tagName)
     })
 
-  test(`Remote fits with the sidebar at ${sidebar} px`, async ({ page }) => {
-    await open(page, "remote", { phones: 2 }, { sidebar, width: 1280 })
+  test(`Remote fits in a window of ${width} px`, async ({ page }) => {
+    await open(page, "remote", { phones: 2 }, { width })
     await expect(button(page, "Remove iPhone")).toBeVisible()
     expect(await past(page)).toEqual([])
-    await page.screenshot({ path: test.info().outputPath(`remote-${sidebar}.png`) })
+    await page.screenshot({ path: test.info().outputPath(`remote-${width}.png`) })
   })
 
-  test(`Production fits with the sidebar at ${sidebar} px`, async ({ page }) => {
-    await open(page, "production", { checks: "every" }, { sidebar, width: 1280 })
+  test(`Production fits in a window of ${width} px`, async ({ page }) => {
+    await open(page, "production", { checks: "every" }, { width })
     for (const name of ["Incidents", "Releases", "Ship Desk", "Domains and URLs"]) {
       await tab(page, name).click()
       await expect(
         root(page).getByRole("listitem").or(root(page).getByRole("article")).or(button(page, /#2204/)).first(),
       ).toBeVisible()
       expect(await past(page)).toEqual([])
-      await page.screenshot({ path: test.info().outputPath(`production-${name}-${sidebar}.png`) })
+      await page.screenshot({ path: test.info().outputPath(`production-${name}-${width}.png`) })
     }
   })
 }

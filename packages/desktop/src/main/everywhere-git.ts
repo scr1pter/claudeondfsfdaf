@@ -54,7 +54,7 @@ function localBlocks(remote: string, method: "GET" | "POST") {
 export type GitExec = (input: { readonly directory: string; readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv; readonly signal?: AbortSignal; readonly input?: Buffer; readonly maxBuffer?: number; readonly bytes?: boolean }) => Promise<string>
 
 const execute: GitExec = async (input) => {
-  const result = await execGit(input.args, { cwd: input.directory, env: input.env, timeoutMs: 60_000,
+  const result = await execGit(input.args, { cwd: input.directory, env: input.env, timeoutMs: 60_000, decided: true,
     maxBuffer: input.maxBuffer, bytes: input.bytes, signal: input.signal, input: input.input })
   // Staging: git says it staged a file it leaves out.
   const refused = input.input && !result.failed ? GitStage.refused(result.stderr) : undefined

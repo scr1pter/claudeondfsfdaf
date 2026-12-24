@@ -108,7 +108,11 @@ html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="controls"] {
   gap: 8px;
   min-width: 0;
 }
-html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="controls"] [data-component="vxs-segmented"] [data-slot="item"] {
+html[data-shell="signature"]
+  [data-vxs-agents="root"]
+  [data-slot="controls"]
+  [data-component="vxs-segmented"]
+  [data-slot="item"] {
   padding: 0 10px;
 }
 html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="search"] {
@@ -151,6 +155,12 @@ html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="search"] input
 }
 html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="search"] input:focus {
   border-color: rgba(182, 159, 247, 0.45);
+}
+/* The border shows the focus, as on the board; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="search"] input:focus-visible {
+    outline: none !important;
+  }
 }
 html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="search"] input::-webkit-search-cancel-button {
   appearance: none;
@@ -301,7 +311,11 @@ html[data-shell="signature"] [data-vxs-agents="root"] [data-vxs-agents="messages
   place-items: center;
   transition: transform 140ms var(--vxs-ease);
 }
-html[data-shell="signature"] [data-vxs-agents="root"] [data-vxs-agents="messages"] [aria-expanded="false"] [data-slot="chevron"] {
+html[data-shell="signature"]
+  [data-vxs-agents="root"]
+  [data-vxs-agents="messages"]
+  [aria-expanded="false"]
+  [data-slot="chevron"] {
   transform: rotate(-90deg);
 }
 html[data-shell="signature"] [data-vxs-agents="root"] [data-vxs-agents="messages"] ul {
@@ -349,12 +363,24 @@ html[data-shell="signature"] [data-vxs-agents="root"] [role="listitem"] > [data-
   top: 10px;
   right: 10px;
 }
-html[data-shell="signature"] [data-vxs-agents="root"] :is([data-slot="cards"] > div, [role="listitem"]):hover > [data-vxs-agents="menu"],
+html[data-shell="signature"]
+  [data-vxs-agents="root"]
+  :is([data-slot="cards"] > div, [role="listitem"]):hover
+  > [data-vxs-agents="menu"],
 html[data-shell="signature"] [data-vxs-agents="root"] [data-vxs-agents="menu"]:is(:focus-visible, [data-expanded]) {
   opacity: 1;
 }
-html[data-shell="signature"] [data-vxs-agents="root"] :is([data-slot="cards"] > div, [role="listitem"]):hover > :is([data-vxs-agents="card"], [data-vxs-agents="row"]):has(+ [data-vxs-agents="menu"]) [data-slot="time"],
-html[data-shell="signature"] [data-vxs-agents="root"] :is([data-vxs-agents="card"], [data-vxs-agents="row"]):has(+ [data-vxs-agents="menu"]:is(:focus-visible, [data-expanded])) [data-slot="time"] {
+html[data-shell="signature"]
+  [data-vxs-agents="root"]
+  :is([data-slot="cards"] > div, [role="listitem"]):hover
+  > :is([data-vxs-agents="card"], [data-vxs-agents="row"]):has(+ [data-vxs-agents="menu"])
+  [data-slot="time"],
+html[data-shell="signature"]
+  [data-vxs-agents="root"]
+  :is([data-vxs-agents="card"], [data-vxs-agents="row"]):has(
+    + [data-vxs-agents="menu"]:is(:focus-visible, [data-expanded])
+  )
+  [data-slot="time"] {
   visibility: hidden;
 }
 

@@ -30,6 +30,11 @@ const app: UserConfig = {
     allowedHosts: true,
     port: 3000,
   },
+  optimizeDeps: {
+    // Only the speech worker imports it, and Vite does not look into workers before it starts: found later, on the first
+    // page with the desktop's bridge, it made the dev server reload whatever was open.
+    include: ["@huggingface/transformers"],
+  },
   build: {
     target: "esnext",
     // Maps are made only for the private Sentry upload, which deletes them afterwards. A build without it ships no

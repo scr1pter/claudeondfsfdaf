@@ -20,6 +20,7 @@ import { sendFollowupDraft, showComputerRefusal, type FollowupDraft } from "@/co
 import { useGlobal } from "@/context/global"
 import { directoryKey } from "@/context/global-sync/utils"
 import { useLanguage } from "@/context/language"
+import { PermissionProvider, usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { ServerConnection, useServer } from "@/context/server"
 import { ServerSDKProvider, useServerSDK } from "@/context/server-sdk"
@@ -295,8 +296,11 @@ export function createFollowupDrain(input: {
  * sendFollowupDraft as the drainer sends an item. From an idle session the session reads busy until the engine says
  * otherwise, so the next item waits for this turn to end. Send now and Retry while the session works steer the running
  * turn instead: that send marks nothing busy, and when it fails it never shows the running session idle (5.I.1).
+ * `settle` sees to it that the conversation has a mode in the engine: an item an older version queued can wait in one
+ * that has none. Where the engine does not take it, the item fails and stays for Retry. `allowed` is the last question
+ * before the words leave: what zero data retention says by then. A no leaves the item where it is.
  */
-export function sendQueued(input: {
+export async function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
   scope: Parameters<typeof sendFollowupDraft>[0]["scope"]
   computer: Parameters<typeof sendFollowupDraft>[0]["computer"]
@@ -304,7 +308,12 @@ export function sendQueued(input: {
   serverSync: ServerSync
   item: FollowupItem
   messageID: string
+  settle: () => Promise<boolean>
+  allowed: () => Promise<boolean>
+  t: (key: string) => string
 }) {
+  if (!(await input.settle())) throw new Error(input.t("toast.permissions.mode.failed.title"))
+  if (!(await input.allowed())) return false
   const steering = input.serverSync.session.data.session_working(input.item.sessionID)
   return sendFollowupDraft({
     client: input.client,
@@ -525,6 +534,7 @@ function ServerDrain() {
   const global = useGlobal()
   const followups = useFollowups()
   const language = useLanguage()
+  const permission = usePermission()
   const platform = usePlatform()
   const dialog = useDialog()
   const navigate = useNavigate()
@@ -541,6 +551,8 @@ function ServerDrain() {
 
   const env: DrainEnv = {
     ready(item) {
+      // This window's own setting is the mode of a conversation that has none yet.
+      if (!permission.ready()) return false
       if (!global.servers.health[server as ServerConnection.Key]?.healthy) return false
       return directoryOf(item.sessionDirectory)?.status === "complete"
     },
@@ -579,16 +591,22 @@ function ServerDrain() {
       if (!env.known(item)) return false
       const sync = directoryOf(item.sessionDirectory)
       if (!sync) throw new Error("The session's folder is not loaded")
-      // The last question before the words leave.
-      if (!item.shell && !(await zdr.confirm(ZDR_CONFIRM_MS))) return false
+      const client = serverSDK().createClient({ directory: item.sessionDirectory, throwOnError: true })
       return sendQueued({
-        client: serverSDK().createClient({ directory: item.sessionDirectory, throwOnError: true }),
+        client,
         scope: serverSDK().scope,
         computer: platform.computer,
         sync,
         serverSync: serverSync(),
         item,
         messageID,
+        // One that goes out by itself leaves the mode of a conversation that has one: the latest choice may have been
+        // made in another window. Send now and Resume settle it where they are pressed (pages/session.tsx).
+        settle: async () =>
+          permission.hasMode(item.sessionID, item.sessionDirectory) ||
+          permission.settle(item.sessionID, item.sessionDirectory, client),
+        allowed: async () => item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS)),
+        t: language.t,
       })
     },
     async delivered(item, messageID) {
@@ -729,7 +747,10 @@ function DrainFor(props: { server: ServerConnection.Key }) {
   return (
     <ServerSDKProvider server={conn}>
       <ServerSyncProvider server={conn}>
-        <ServerDrain />
+        {/* No folder: the one in the address is the selected server's, which need not be this one. */}
+        <PermissionProvider directory={() => ""}>
+          <ServerDrain />
+        </PermissionProvider>
       </ServerSyncProvider>
     </ServerSDKProvider>
   )

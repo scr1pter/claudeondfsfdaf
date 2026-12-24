@@ -401,8 +401,19 @@ export function SettingsNote(
   }>,
 ) {
   const kind = () => props.kind ?? "text"
+  // A question opens under the button that asks it, often below the fold, and goes when it is answered: it comes into
+  // view, and the keyboard goes back to that button.
+  const question = (note: HTMLElement) => {
+    if (kind() !== "danger") return
+    const opener = document.activeElement
+    onMount(() => note.scrollIntoView({ block: "nearest" }))
+    onCleanup(() => {
+      if (note.contains(document.activeElement) && opener instanceof HTMLElement) opener.focus({ preventScroll: true })
+    })
+  }
   return (
     <div
+      ref={question}
       data-vxs-settings="note"
       data-kind={kind()}
       role={props.live ? "status" : kind() === "danger" ? "group" : kind() === "box" ? "note" : undefined}

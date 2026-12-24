@@ -262,7 +262,7 @@ export function createComputerSettings(
         return true
       }),
     /** Apps a person may block: never-listed and already blocked apps are left out. A newer search drops older answers. */
-    async searchApps(query: string): Promise<AppResult[] | undefined> {
+    async searchApps(query: string | undefined): Promise<AppResult[] | undefined> {
       const id = ++search
       const apps = await computer.apps(query).catch(() => [])
       if (disposed || id !== search) return

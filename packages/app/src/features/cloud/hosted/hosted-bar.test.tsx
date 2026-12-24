@@ -108,6 +108,7 @@ function computer(input: { live?: HostedSession[]; status?: HostedStatus }) {
     failure: nothing,
     overnight: () => false,
     run: nothing,
+    running: nothing,
     sessionID: () => "ses_1",
     chat: () => ({ server: "server", session: undefined }),
     refresh: async () => void setLive([]),

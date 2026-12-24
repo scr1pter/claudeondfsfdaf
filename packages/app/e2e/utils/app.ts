@@ -4,7 +4,7 @@
 import { expect, type Locator, type Page } from "@playwright/test"
 
 /** The pages of the new design's Settings whose row may still open today's dialog. Built? Take the name out. */
-const TODAYS = ["Memory", "Spend limits", "Environment & servers", "Repository trust"]
+const TODAYS = ["Memory"]
 
 /** Whether the page is in the new design. Ask once it shows something: the design is set while the app starts. */
 export async function signature(page: Page) {
@@ -172,4 +172,21 @@ export async function instructAgent(launcher: Locator, text: string) {
   const back = launcher.getByRole("button", { name: "Back to the agent launcher" })
   if (await back.isVisible()) await back.click()
   await launcher.getByLabel("Agent instructions").fill(text)
+}
+
+/** What has the keyboard, in words: a test that asks for it says in its failure where the focus went instead. */
+export async function keyboardAt(page: Page) {
+  return page.evaluate(() => {
+    const at = document.activeElement
+    if (!at || at === document.body) return "nothing"
+    const name = at.getAttribute("aria-label") ?? at.textContent?.trim().slice(0, 40)
+    return [
+      at.getAttribute("data-component") ?? at.getAttribute("role") ?? at.tagName.toLowerCase(),
+      at.matches(":disabled") && "off",
+      !at.checkVisibility() && "hidden",
+      name && `"${name}"`,
+    ]
+      .filter(Boolean)
+      .join(" ")
+  })
 }

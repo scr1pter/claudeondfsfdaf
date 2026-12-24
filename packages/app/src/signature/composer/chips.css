@@ -67,6 +67,16 @@ html[data-shell="signature"] [data-component="vxs-chip-row"] [data-slot="dot"] {
   background: var(--vxs-chip-dot, var(--vxs-dot-neutral));
 }
 
+/* The engine has yet to take the mode: the dot is a ring that turns. */
+html[data-shell="signature"] [data-component="vxs-chip-row"] [aria-busy="true"] > [data-slot="dot"] {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--vxs-chip-dot, var(--vxs-dot-neutral));
+  border-top-color: transparent;
+  background: none;
+  animation: vxs-orbit 0.9s linear infinite;
+}
+
 /* From step 3 the Mode, Effort and Speed chevrons (and the model's at step 5) wait for hover, focus or open. */
 html[data-shell="signature"] [data-component="vxs-chip-row"] [data-cc] [data-slot="chevron"] {
   display: none;
@@ -615,5 +625,8 @@ html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="about"] {
   html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="glyph"],
   html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="segment"] {
     transition: none;
+  }
+  html[data-shell="signature"] [data-component="vxs-chip-row"] [aria-busy="true"] > [data-slot="dot"] {
+    animation: none;
   }
 }
