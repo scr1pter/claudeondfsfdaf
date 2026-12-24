@@ -34,6 +34,7 @@ import {
   getLastFocusedWindow,
   getMainWindow,
   getMainWindows,
+  isAppQuitting,
   isTrustedRendererUrl,
   registerRendererProtocol,
   setRelaunchHandler,
@@ -66,7 +67,7 @@ import { readDesktopLocal } from "./local-policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
-import { setActivityTargets } from "./browser-agent"
+import { setActivityTargets, setLeaving } from "./browser-agent"
 import { forgetSignIns, watchOrigins } from "./browser-data"
 import { getBrowserWatchers } from "./browser-window"
 import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
@@ -440,6 +441,7 @@ const main = Effect.gen(function* () {
   )
   // The agent browser's activity reaches every main window, so the app shows it with Preview closed too.
   setActivityTargets(getBrowserWatchers)
+  setLeaving(isAppQuitting)
   watchOrigins()
   // Before any page of the agent browser loads: with "Remember sign-ins" off, what the last run left is cleared.
   yield* Effect.promise(() =>
