@@ -28,27 +28,18 @@ html[data-shell="signature"] [data-vxs-vectorscope] ul:not(:where([data-vxs-part
   list-style: none;
 }
 
-/* The frame's buttons over the header take their clicks: this cuts them out of the window's drag region. */
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-sidebar-room"] {
-  position: absolute;
-  z-index: 11;
-  top: 8px;
-  left: 78px;
-  width: 84px;
-  height: 28px;
-  pointer-events: none;
-  app-region: no-drag;
-}
-
 /* ---- Header ---- */
 html[data-shell="signature"] [data-vxs-vectorscope] [data-vxs="route-header"] {
   position: relative;
   z-index: 10;
   gap: 6px;
-  padding-left: var(--vxs-vs-lead, 20px);
   border-bottom: 0;
   box-shadow: 0 1px 0 transparent;
   transition: box-shadow 120ms;
+}
+/* The recipe's room for the frame's buttons beside a hidden sidebar ends in a margin of 8, and here there is a gap. */
+html[data-shell="signature"] [data-vxs-vectorscope] [data-vxs="route-header"][data-sidebar="hidden"]::before {
+  margin-right: 2px;
 }
 html[data-shell="signature"] [data-vxs-vectorscope] [data-vxs="route-header"][data-scrolled] {
   box-shadow: 0 1px 0 var(--vxs-hairline);

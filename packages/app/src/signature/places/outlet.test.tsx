@@ -42,6 +42,7 @@ beforeAll(async () => {
   mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
   mock.module("../frame/stores", () => ({ useShellSidebar: () => ({ mode: () => "expanded" }) }))
   mock.module("../header/live-popover", () => ({ LivePill: () => null }))
+  mock.module("../frame/frame-context", () => ({ useFrameContext: () => ({ trigger: () => {}, navigate: () => {} }) }))
   mock.module("../registry/load.glob", () => ({
     places: new Map([
       ["example", { id: "example", header: "none", component: (props: { rest: string }) => `example ${props.rest}` }],

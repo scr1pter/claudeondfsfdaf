@@ -10,8 +10,7 @@ import { agentsApi } from "@/features/github-agents/agents-model"
 import { useAgentsStatus } from "@/features/github-agents/use-status"
 import { initial, pullRequestViews } from "@/features/pull-requests/pull-requests"
 import { useFrameContext } from "../../frame/frame-context"
-import { headerPaddingLeft } from "../../frame/sidebar-store"
-import { LivePill } from "../../header/live-popover"
+import { holdsText } from "../../places/escape"
 import { CREATE_FORM } from "./create"
 import { Cross, Lens, Orbit, Plus, SignOut } from "./icons"
 import { VectorscopeList } from "./list"
@@ -20,9 +19,6 @@ import { at, refocus } from "./parts"
 import { ChangesPage, KeptPage, PullRequestPage } from "./review/pane"
 import { useVectorscope, type VectorscopeState } from "./state"
 import { VectorscopeStrip } from "./strip"
-
-/** The frame's three buttons and the gap after them (frame.css, header-sidebar-room). */
-const SIDEBAR_ROOM = 92
 
 export function VectorscopeScreen() {
   return <Show when={useVectorscope()}>{(state) => <Screen state={state()} />}</Show>
@@ -41,8 +37,6 @@ function Screen(props: { state: VectorscopeState }) {
   let root: HTMLDivElement | undefined
   let pane: HTMLDivElement | undefined
 
-  // With the sidebar hidden the frame's own buttons stand at the left of this header, as they do over a session's.
-  const lead = () => headerPaddingLeft(ctx.sidebar.mode()) + (ctx.sidebar.mode() === "hidden" ? SIDEBAR_ROOM : 0)
   const status = () => model.status()
   const signedIn = () => status()?.authenticated === true
   const vcs = () => {
@@ -130,21 +124,27 @@ function Screen(props: { state: VectorscopeState }) {
     }),
   )
 
-  // Escape closes what is open, nearest first, and only then the screen. In a field it belongs to the field, so a
-  // half-written pull request is never thrown away; popovers and dialogs take it before it gets here.
+  // Escape closes what is open, nearest first; the screen itself is closed by the rule of all places
+  // (places/escape.ts). In a field with words in it the key belongs to the field, so a half-written pull request is
+  // never thrown away; popovers and dialogs take it before it gets here.
   onMount(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
-      if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select")) return
+      if (holdsText(event.target)) return
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
-      event.preventDefault()
-      if (model.menuFor()) return void model.setMenuFor(undefined)
+      if (model.menuFor()) {
+        event.preventDefault()
+        return void model.setMenuFor(undefined)
+      }
       if (model.confirmingMerge()) {
+        event.preventDefault()
         model.setConfirmingMerge(false)
         return refocus('[data-vxs-part="vr-merge"]')
       }
-      if (state.page() === "overview" && model.createOpen()) return void model.setCreateOpen(false)
-      state.leave()
+      if (state.page() !== "overview" || !model.createOpen()) return
+      event.preventDefault()
+      model.setCreateOpen(false)
+      refocus(`[aria-controls="${CREATE_FORM}"]`)
     }
     window.addEventListener("keydown", escape)
     onCleanup(() => window.removeEventListener("keydown", escape))
@@ -157,11 +157,7 @@ function Screen(props: { state: VectorscopeState }) {
       data-vxs-vectorscope-surface
       role="region"
       aria-label={language.t("vxs.vectorscope")}
-      style={{ "--vxs-vs-lead": `${lead()}px` }}
     >
-      <Show when={ctx.sidebar.mode() === "hidden"}>
-        <span data-vxs-part="vs-sidebar-room" />
-      </Show>
       <VxsRouteHeader
         glyph={<Lens size={14} />}
         title={language.t("vxs.vectorscope")}
@@ -187,7 +183,6 @@ function Screen(props: { state: VectorscopeState }) {
             </span>
           )}
         </Show>
-        <LivePill anchor={() => root?.querySelector<HTMLElement>('[data-vxs="route-header"]') ?? undefined} />
         <Show when={state.props.localReview}>
           <VxsButton
             size={24}
