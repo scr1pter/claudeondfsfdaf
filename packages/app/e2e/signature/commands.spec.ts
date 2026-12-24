@@ -461,6 +461,26 @@ test("opening another session during the Hands check sends nothing and opens no 
   await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
 })
 
+test("the pill's × takes it out with its space, and what is typed next goes where it stood", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  await type(page, "/hands")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("open Notes")
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
+  await expect(pill(page)).toHaveCSS("height", "20px")
+  await pill(page)
+    .getByRole("button", { name: `Remove ${Hands.MENTION}` })
+    .click()
+  await expect(pill(page)).toHaveCount(0)
+  await expect(editor(page)).toHaveText("open Notes")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("please ")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  expect(words(sends[0])).toBe("please open Notes")
+})
+
 test("in Quick mode the message with the pill goes out in Normal and says so; the next one is Quick again", async ({
   page,
 }) => {
@@ -722,6 +742,34 @@ test("/cloud fills the job box, and the draft goes only once the job has started
     "run the slow tests",
   ])
   expect(sends).toEqual([])
+})
+
+test("/cloud in another chat does not wait for the first chat's check", async ({ page }) => {
+  const read = Promise.withResolvers<void>()
+  await open(page, { cloud: {}, zeroDataRetention: () => read.promise.then(() => RETENTION_OFF) })
+  const first = new URL(page.url()).pathname
+  const go = (path: string) =>
+    page.evaluate((path) => {
+      history.pushState({}, "", path)
+      dispatchEvent(new PopStateEvent("popstate"))
+    }, path)
+  // Both chats have been open, so the message box stays the same one from here on.
+  await editor(page).fill("the first chat")
+  await go(first.replace(/[^/]+$/, "ses_packaging"))
+  await expect(editor(page)).toHaveText("")
+  await go(first)
+  await expect(editor(page)).toHaveText("the first chat")
+  await editor(page).fill("/cloud run the slow tests")
+  await page.keyboard.press("Enter")
+  await expect(page.getByText("Checking zero data retention…")).toBeVisible()
+  await go(first.replace(/[^/]+$/, "ses_packaging"))
+  await expect(editor(page)).toHaveText("")
+  await editor(page).fill("/cloud write the docs")
+  await page.keyboard.press("Enter")
+  read.resolve()
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" })).toHaveValue(
+    "write the docs",
+  )
 })
 
 test("zero data retention keeps /cloud closed, empty or with words, unless the web is allowed", async ({ page }) => {

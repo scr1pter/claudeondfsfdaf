@@ -11,8 +11,7 @@ export function useAgentWords() {
   const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
   const here = () => t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer")
   const place = (where: Where) => (where === "cloud" ? t("vxs.agents.where.cloud") : here())
-  const kind = (agent: DashboardAgent) =>
-    whereOf(agent) === "installed" ? t("vxs.agents.where.installed") : "Vector"
+  const kind = (agent: DashboardAgent) => (whereOf(agent) === "installed" ? t("vxs.agents.where.installed") : "Vector")
   const runtime = (agent: DashboardAgent) => externalRuntimeSetup(agent.runtime)?.label
   const plural = (key: "changed" | "changed.short", count: number) =>
     t(count === 1 ? `vxs.agents.${key}.one` : `vxs.agents.${key}.other`, { count })

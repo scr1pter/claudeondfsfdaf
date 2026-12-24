@@ -8,6 +8,7 @@ import {
   hostStatus,
   memberName,
   otherRunModels,
+  RESUMED,
   runModelNames,
   runProgress,
   runResumable,
@@ -25,19 +26,19 @@ const task = (status: Parameters<typeof taskState>[0]) =>
 describe("runs", () => {
   test("a working run counts the tasks that started, any other the finished ones", () => {
     const tasks = [task("complete"), task("queued"), task("running"), task("planned"), task("planned")]
-    expect(runProgress({ status: "running", tasks })).toEqual({
+    expect(runProgress({ status: "running", tasks, logs: [] })).toEqual({
       key: "vxs.runs.tasks.started",
       params: { done: 3, total: 5 },
     })
-    expect(runProgress({ status: "failed", tasks })).toEqual({
+    expect(runProgress({ status: "failed", tasks, logs: [] })).toEqual({
       key: "vxs.runs.tasks.done",
       params: { done: 1, total: 5 },
     })
-    expect(runProgress({ status: "planning", tasks: [] })).toBeUndefined()
+    expect(runProgress({ status: "planning", tasks: [], logs: [] })).toBeUndefined()
   })
 
   test("the time says started, finished, stopped or merged", () => {
-    const times = { createdAt: "a", updatedAt: "b", completedAt: "c" }
+    const times = { createdAt: "a", updatedAt: "b", completedAt: "c", logs: ["d  Swarm admitted."] }
     expect(runWhen({ status: "running", ...times })).toEqual({ key: "vxs.runs.when.started", at: "a" })
     expect(runWhen({ status: "needs review", ...times })).toEqual({ key: "vxs.runs.when.finished", at: "c" })
     expect(runWhen({ status: "canceled", ...times, completedAt: undefined })).toEqual({
@@ -45,6 +46,20 @@ describe("runs", () => {
       at: "b",
     })
     expect(runWhen({ status: "merged", ...times })).toEqual({ key: "vxs.runs.when.merged", at: "c" })
+  })
+
+  test("a run that works again says when it was resumed, from the line the desktop writes in its log", async () => {
+    const at = "2026-11-20T11:59:50.000Z"
+    const logs = [`2026-11-20T09:00:00.000Z${RESUMED}`, `${at}${RESUMED}`, "e  Tests started."]
+    const times = { createdAt: "a", updatedAt: "b", completedAt: "c", logs }
+    expect(runWhen({ status: "running", ...times })).toEqual({ key: "vxs.runs.when.resumed", at })
+    expect(runProgress({ status: "running", tasks: [task("complete"), task("running")], logs })).toEqual({
+      key: "vxs.runs.tasks.done",
+      params: { done: 1, total: 2 },
+    })
+    expect(runWhen({ status: "needs review", ...times })).toEqual({ key: "vxs.runs.when.finished", at: "c" })
+    const orchestrator = path.join(import.meta.dir, "../../../../../../desktop/src/main/swarm-orchestrator.ts")
+    expect(await Bun.file(orchestrator).text()).toContain(`appendLog(id, "${RESUMED.trim()}")`)
   })
 
   test("ages are minutes, hours, then days, and an unreadable or future time is just now", () => {

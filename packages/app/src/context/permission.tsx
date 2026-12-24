@@ -1,5 +1,5 @@
 import { type Accessor, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createStore, produce, unwrap } from "solid-js/store"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import type { PermissionRequest, Session, VectorClient } from "@vectordevai/sdk/v2/client"
@@ -69,7 +69,12 @@ const windowState = createRefCountMap(() => {
   // Requests auto-accept leaves to a person: a paired phone started their turn (Vector Remote, S6), or its own answer
   // did not reach the engine.
   const [held, setHeld] = createSignal<ReadonlySet<string>>(new Set())
+  // The Full access settings, once one of these providers has read them. A page that opens has a provider of its own,
+  // whose settings are empty at first: a draft with Full access that became a session was left saying Manual.
+  const [accepts, setAccepts] = createSignal<Record<string, boolean>>()
   return {
+    accepts,
+    setAccepts,
     chosen,
     setChosen,
     held,
@@ -94,9 +99,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     const platform = usePlatform()
     const signature = useSignature()
     const language = useLanguage()
-    const { chosen, setChosen, held, setHeld, telling, responded, deciding, enableVersion } = windowState(
-      serverSDK().scope,
-    )
+    const { accepts, setAccepts, chosen, setChosen, held, setHeld, telling, responded, deciding, enableVersion } =
+      windowState(serverSDK().scope)
 
     const permissionsEnabled = createMemo(() => {
       const directory = props.directory?.() ?? decode64(params.dir)
@@ -127,6 +131,18 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         autoAccept: {} as Record<string, boolean>,
       }),
     )
+
+    createEffect(() => {
+      if (ready()) setAccepts({ ...store.autoAccept })
+    })
+
+    /** The Full access settings the message box speaks from. */
+    const accepted = () => (signature() && accepts()) || store.autoAccept
+
+    function change(edit: (accept: Record<string, boolean>) => void) {
+      setStore(produce((draft) => edit(draft.autoAccept)))
+      setAccepts({ ...unwrap(store).autoAccept })
+    }
 
     /** A session and those above it, nearest first, as far as this window knows them. */
     function known(sessionID: string, directory?: string) {
@@ -255,13 +271,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     function wantsAutoAccept(sessionID: string, directory?: string) {
       const mode = chosen[sessionID]
       if (mode) return mode === "full"
-      return autoRespondsPermission(
-        store.autoAccept,
-        known(sessionID, directory),
-        { sessionID },
-        directory,
-        signature(),
-      )
+      return autoRespondsPermission(accepted(), known(sessionID, directory), { sessionID }, directory, signature())
     }
 
     /**
@@ -277,7 +287,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     }
 
     function isAutoAcceptingDirectory(directory: string) {
-      return isDirectoryAutoAccepting(store.autoAccept, directory)
+      return isDirectoryAutoAccepting(accepted(), directory)
     }
 
     function shouldAutoRespond(permission: PermissionRequest, directory?: string) {
@@ -385,11 +395,9 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     function enableDirectory(directory: string) {
       const key = directoryAcceptKey(directory)
-      setStore(
-        produce((draft) => {
-          draft.autoAccept[key] = true
-        }),
-      )
+      change((accept) => {
+        accept[key] = true
+      })
 
       serverSDK()
         .client.permission.list({ directory })
@@ -405,22 +413,18 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     function disableDirectory(directory: string) {
       const key = directoryAcceptKey(directory)
-      setStore(
-        produce((draft) => {
-          draft.autoAccept[key] = false
-        }),
-      )
+      change((accept) => {
+        accept[key] = false
+      })
     }
 
     function enable(sessionID: string, directory: string) {
       const key = acceptKey(sessionID, directory)
       const version = bumpEnableVersion(sessionID, directory)
-      setStore(
-        produce((draft) => {
-          draft.autoAccept[key] = true
-          delete draft.autoAccept[sessionID]
-        }),
-      )
+      change((accept) => {
+        accept[key] = true
+        delete accept[sessionID]
+      })
 
       const taken = choose(sessionID, directory, "full")
       const client = serverSDK().client
@@ -440,12 +444,10 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     function disable(sessionID: string, directory: string) {
       bumpEnableVersion(sessionID, directory)
-      setStore(
-        produce((draft) => {
-          draft.autoAccept[acceptKey(sessionID, directory)] = false
-          delete draft.autoAccept[sessionID]
-        }),
-      )
+      change((accept) => {
+        accept[acceptKey(sessionID, directory)] = false
+        delete accept[sessionID]
+      })
       return choose(sessionID, directory, "manual")
     }
 
