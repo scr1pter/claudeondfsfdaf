@@ -4,6 +4,7 @@
 import { Billing } from "@vectordevai/schema/billing"
 import { agentCostLabel } from "@/features/agents/agent-dashboard-model"
 import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
+import { isManagedAgentWorkspacePath } from "@/context/server"
 import type { MergeSelection } from "@/signature/frame/shell-bridge"
 import { parseReviewDiff, reviewRows, type ReviewDiffFile, type ReviewDiffRow } from "@/utils/unified-diff"
 
@@ -232,6 +233,10 @@ type State = Pick<ParallelWorkspaceRecord, "status" | "mergeState" | "live">
 /** Also when only its own chat is at work: the record then still has the state its last run ended with. */
 export const isWorking = (record: State) =>
   record.mergeState === "none" && (!!record.live || WORKING.includes(record.status))
+/** It worked in the person's own folder: there is nothing to merge, and a discard would throw their files away. */
+export const isInPlace = (record: Pick<ParallelWorkspaceRecord, "isolatedPath" | "sourcePath" | "teamId">) =>
+  record.isolatedPath === record.sourcePath || (!!record.teamId && !isManagedAgentWorkspacePath(record.isolatedPath))
+
 export const isClosed = (record: State) => record.mergeState !== "none"
 
 /** What the checks said. A report without one that ran says "passed" too, and proves nothing. */

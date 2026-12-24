@@ -52,7 +52,7 @@ html[data-shell="signature"] [data-vxs-scale] [data-part="thumb"] {
 }
 
 html[data-shell="signature"] [data-vxs-scale] input:focus-visible ~ [data-part="thumb"] {
-  outline: 2px solid var(--vxs-focus);
+  outline: var(--vxs-focus-width) solid var(--vxs-focus);
   outline-offset: 2px;
 }
 
