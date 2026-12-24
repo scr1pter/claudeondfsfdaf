@@ -14,6 +14,7 @@ import type { QueryOptionsApi } from "@/context/server-sync"
 import { useServerSDK } from "@/context/server-sdk"
 import { serverName, ServerConnection, useServer } from "@/context/server"
 import { useSDK } from "@/context/sdk"
+import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
@@ -32,6 +33,7 @@ export function createPromptInputController(input: {
   const layout = useLayout()
   const local = useLocal()
   const providers = useProviders()
+  const serverSync = useServerSync()
   const settings = useSettings()
   const sync = useSync()
   const sdk = useSDK()
@@ -79,7 +81,7 @@ export function createPromptInputController(input: {
       tabs: layout.tabs(input.sessionKey),
       reviewPanel: view.reviewPanel,
     },
-    reload: () => Promise.all([agentsQuery.refetch(), providersQuery.refetch()]).then(() => undefined),
+    reload: () => Promise.all([agentsQuery.refetch(), serverSync().refreshProviders()]).then(() => undefined),
     newLayoutDesigns: settings.general.newLayoutDesigns(),
   }))
 }
