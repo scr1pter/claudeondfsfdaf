@@ -76,7 +76,7 @@ const SENTENCE_STARTS =
   /[A-Za-z][a-z]{0,13}(?:\.{3}(?=\s|$)|(?=[ \t]+["'(<`]?(?![\w.-]{1,64}["']?[ \t]{0,8}[:=])[A-Za-z]))/y
 const PHRASED = /(?:pass\w*|pwd|pw|secrets?|phrase|pin|cred\w*)["'\\]*$/i
 // A test runner's "PASS: TestToken (0.00s)".
-const TEST = /(?:[Tt]ests?(?=[A-Z_/-])|[\w.-]{1,64}(?=\/|::))[\w./:[\]-]{0,256}/y
+const TEST = /(?:[\w.-]{1,64}(?:\/|::)){0,8}[Tt]ests?(?=[A-Z_/-])[\w./:[\]-]{0,256}/y
 // Where code reads it from: the environment. What it falls back to ("process.env.KEY || 'abc'") is a value.
 const REFERENCE =
   /(?:(?:process\.env|import\.meta\.env|(?:Bun|Deno)\.env|os\.environ|env|ENV)(?:\.(?:get|fetch))?(?:\.[A-Z][A-Z0-9_]*|[[(]["'][A-Z][A-Z0-9_]*["'][\])])|(?:os\.getenv|env)\(["'][A-Z][A-Z0-9_]*["']\)|\$env:[A-Za-z_]\w*)(?![\w.])/y

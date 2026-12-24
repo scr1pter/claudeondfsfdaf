@@ -583,6 +583,8 @@ describe("the output of a failed command", () => {
       `password "Zq81Hunter9" is too weak`,
       "api key Zq81Hunter9 is invalid",
       `const apiKey = process.env.OPENAI_API_KEY || "Zq81Hunter9"`,
+      "PASS: aB3/Zq81Hunter9",
+      "PASS: test1Zq81Hunter9",
     ]
     expect(printed.filter((text) => output(text).output.includes("Zq81Hunter9"))).toEqual([])
   })
@@ -596,6 +598,7 @@ describe("the output of a failed command", () => {
       "./get-token.sh: line 12: jq: command not found",
       "--- PASS: TestToken (0.00s)",
       "PASS: test_auth",
+      "PASS: tests/unit/token.sh",
       "FAILED tests/test_auth.py::TestToken::test_expired",
       "note: required by Token::new",
       "TokenExpiredError: jwt expired",
