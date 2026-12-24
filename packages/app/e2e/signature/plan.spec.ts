@@ -434,7 +434,7 @@ test("drafting: Discard while Vector asks a question stops the run too, in its o
         return route.fallback()
       }),
   })
-  await expect(page.getByText("Which cards?")).toBeVisible()
+  await expect(page.getByText("Which cards?", { exact: true })).toBeVisible()
   await pane(page).getByRole("button", { name: "Plan options", exact: true }).click()
   await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
   await expect.poll(() => calls).toEqual([`${WARN_ID}/abort`])

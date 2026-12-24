@@ -344,13 +344,25 @@ const layer = Layer.effect(
       }
     })
 
-    // The last turn's changes usually list what the comparison with git shows as well. Where they hold exactly this one,
-    // and the file was still as the turn left it, it leaves them with the undo and returns with it, as in the turn view.
+    // The turns' changes usually list what the comparison with git shows as well. Where the last turn that changed the
+    // file holds exactly this one, and the file was still as that turn left it, it leaves them with the undo and returns
+    // with it, as in the turn view. A block that an earlier turn made in a file a later one changed too stays counted.
     const shared = Effect.fnUntraced(function* (
       input: Input,
       file: { readonly was?: string; readonly next?: string; readonly line?: number },
     ) {
-      const found = yield* turn(input).pipe(Effect.option)
+      const sessionID = input.sessionID
+      if (!sessionID) return
+      const revert = (yield* sessions.get(sessionID).pipe(Effect.orElseSucceed(() => undefined)))?.revert
+      const messages = yield* sessions.messages({ sessionID }).pipe(Effect.orElseSucceed(() => []))
+      const last = messages.findLast(
+        (item) =>
+          item.info.role === "user" &&
+          (!revert || item.info.id < revert.messageID) &&
+          item.info.summary?.diffs?.some((diff) => diff.file === input.file),
+      )
+      if (!last) return
+      const found = yield* turn({ ...input, messageID: last.info.id }).pipe(Effect.option)
       if (found._tag === "None") return
       const own = found.value
       const whole = (lines: readonly string[]) => FileBlock.text(lines.join(""))
@@ -407,9 +419,10 @@ const layer = Layer.effect(
         summary: { ...message.value.summary, diffs: update(message.value.summary?.diffs ?? []) },
       })
       const messages = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orElseSucceed(() => []))
+      const session = yield* sessions.get(input.sessionID).pipe(Effect.orElseSucceed(() => undefined))
       yield* SessionSummary.publish(sessions, events, {
         sessionID: input.sessionID,
-        requests: SessionSummary.requests(messages),
+        diff: SessionSummary.total(yield* SessionSummary.left(snapshot, messages, session?.revert)),
       })
     })
     const entry = (input: Turn, after: readonly string[]): Snapshot.FileDiff[] => {

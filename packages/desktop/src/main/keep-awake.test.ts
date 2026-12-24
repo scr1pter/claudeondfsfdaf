@@ -925,6 +925,28 @@ describe("sessions at work", () => {
     it.awake.stop()
   })
 
+  test("a session that ended unheard, and could not be asked about once, is asked about again", async () => {
+    const server = engine()
+    const it = start(server, { pollMs: 20 })
+    await until(() => server.streams.length === 1)
+    server.current().push(server.status("ses_a", "busy"))
+    server.current().push(server.status("ses_b", "busy"))
+    await until(() => it.awake.sessions().working === 2)
+    server.failing.add("/repo")
+    server.statuses.set("/repo", { ses_b: { type: "busy" } })
+    server.requests.set("/repo", [{ id: "per_1", sessionID: "ses_b" }])
+    server.current().end()
+    await until(() => server.streams.length === 2)
+    await pause(50)
+    expect(it.awake.sessions()).toEqual({ working: 2, waiting: 0 })
+    server.failing.clear()
+    await until(() => it.awake.sessions().working === 1)
+    expect(it.awake.sessions()).toEqual({ working: 1, waiting: 1 })
+    server.current().push(server.status("ses_b", "idle"))
+    await until(() => it.awake.sessions().working === 0)
+    it.awake.stop()
+  })
+
   test("a drain counts through a failed read, and is over once a read no longer lists it", async () => {
     const server = engine()
     server.drains.add("ses_v2")

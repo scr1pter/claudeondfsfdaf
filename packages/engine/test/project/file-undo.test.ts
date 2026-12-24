@@ -468,12 +468,12 @@ describe("FileUndo against git", () => {
 
 describe("FileUndo of a turn's changes", () => {
   /** A finished turn that took the project from the files as they are to what `change` makes of them. */
-  const turn = Effect.fnUntraced(function* (change: () => void) {
+  const turn = Effect.fnUntraced(function* (change: () => void, within?: SessionID) {
     const sessions = yield* Session.Service
     const snapshot = yield* Snapshot.Service
     const summary = yield* SessionSummary.Service
     const root = yield* project
-    const session = yield* sessions.create({})
+    const session = within ? yield* sessions.get(within) : yield* sessions.create({})
     const messageID = MessageID.ascending()
     yield* sessions.updateMessage({
       id: messageID,
@@ -632,6 +632,38 @@ describe("FileUndo of a turn's changes", () => {
         yield* restore(removed)
         yield* restore(restored)
         expect(yield* files).toEqual(["a.ts", "gone.ts", "made.ts"])
+      }),
+    git,
+  )
+
+  it.instance(
+    "a block of an earlier turn leaves the session's changes too, also while a later turn is undone",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* project
+        const sessions = yield* Session.Service
+        root.write("a.ts", "one\ntwo\nthree\n")
+        root.write("b.ts", "b\n")
+        yield* root.commit
+        const first = yield* turn(() => root.write("a.ts", "ONE\ntwo\nTHREE\n"))
+        const sessionID = first.ids.sessionID
+        const second = yield* turn(() => root.write("b.ts", "B\n"), sessionID)
+        const counts = Effect.map(sessions.get(sessionID), (session) => session.summary)
+        expect(yield* counts).toEqual({ files: 2, additions: 3, deletions: 3 })
+
+        const [block] = drawn((yield* shown("a.ts"))?.patch)
+        const done = yield* undo("a.ts", block, "git", second.ids)
+        expect(yield* counts).toEqual({ files: 2, additions: 2, deletions: 2 })
+        yield* restore(done)
+        expect(yield* counts).toEqual({ files: 2, additions: 3, deletions: 3 })
+
+        yield* sessions.setRevert({
+          sessionID,
+          revert: { messageID: second.ids.messageID },
+          summary: { files: 1, additions: 2, deletions: 2 },
+        })
+        yield* undo("a.ts", block, "git", first.ids)
+        expect(yield* counts).toEqual({ files: 1, additions: 1, deletions: 1 })
       }),
     git,
   )
