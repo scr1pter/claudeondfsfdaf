@@ -15,6 +15,8 @@ export default definePanel({
   ),
   shortcut: panelKey(2),
   order: 20,
+  // Both rows of controls whole, with a tab that can be read and closed.
+  least: 320,
   canOpen: (ctx) => !!ctx.session,
   render: (ctx) => <BrowserPane ctx={ctx} />,
 })

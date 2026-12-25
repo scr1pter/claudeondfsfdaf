@@ -10,7 +10,7 @@ import { cliIt } from "../../lib/cli-process"
 const ASKS = "Your settings ask before this. An agent that works on its own cannot ask you, so it was not done."
 const UNREAD =
   "Vector could not tell for certain what this command does, and your settings have rules about commands, files or folders. It was not run. Try simpler commands, one at a time."
-const refused = (command: string) => `Unable to execute command: ${command}`
+const refused = (what: string) => `Not run, because the rules for this agent do not allow ${what}`
 
 // The lines are a POSIX shell's. How cmd's and PowerShell's are read is held in test/tool/command-scan.test.ts.
 describe.skipIf(process.platform === "win32")("vector serve started by the desktop app", () => {
@@ -48,7 +48,12 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
           })
         // What an agent is told about each command, in a workspace of its own opened under these settings, and the files
         // it leaves there.
-        const work = Effect.fnUntraced(function* (name: string, settings: object, commands: readonly string[]) {
+        const work = Effect.fnUntraced(function* (
+          name: string,
+          settings: object,
+          commands: readonly string[],
+          agent?: string,
+        ) {
           const workspace = path.join(profile, "parallel-workspace-runs", name, "workspace")
           yield* Effect.promise(async () => {
             await Bun.write(path.join(workspace, "notes.txt"), "Nothing to note.\n")
@@ -79,6 +84,7 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
             title: "Agent",
             location: { directory: workspace },
             model: { providerID: "hosted", id: "hosted-model" },
+            agent,
           })
           yield* Effect.forEach(commands, (command) => llm.tool("bash", { command }))
           yield* llm.text("Finished.")
@@ -96,36 +102,63 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
         })
 
         // Each command of a line, and a line nobody can take apart.
-        const chained = ["touch x && git push origin main", "cd . && rm notes.txt"]
         const unread = "echo ${A#`echo a`} > y"
         expect(
           yield* work("commands", { permission: { bash: { "*": "allow", "git push*": "deny", "rm *": "deny" } } }, [
-            ...chained,
+            "touch x && git push origin main",
+            "cd . && rm notes.txt",
             unread,
             "cd . && echo hello && git status --short || true",
           ]),
-        ).toEqual({ told: [...chained.map(refused), UNREAD, "completed"], files: ["notes.txt"] })
+        ).toEqual({
+          told: [
+            refused("this command: git push origin main"),
+            refused("this command: rm notes.txt"),
+            UNREAD,
+            "completed",
+          ],
+          files: ["notes.txt"],
+        })
 
         // Folders outside the workspace and files a line writes. Where no rule of the person's names a folder, it is
         // read as before.
-        const outside = [
-          "cat ~/private/a.txt > x",
-          "cp ~/private/a.txt a.txt",
-          "echo x > bun.lock",
-          "cp notes.txt bun.lock",
-        ]
+        const folder = refused(`this folder: ${path.join(home, "private", "*")}`)
+        const lock = refused("changing this file: bun.lock")
         expect(
           yield* work(
             "files",
             { permission: { external_directory: { "~/private/*": "deny" }, edit: { "*.lock": "deny" } } },
-            [...outside, "cat ~/shared/b.txt > kept.txt"],
+            [
+              "cat ~/private/a.txt > x",
+              "cp ~/private/a.txt a.txt",
+              "echo x > bun.lock",
+              "cp notes.txt bun.lock",
+              "[ x > bun.lock ]",
+              "cat ~/shared/b.txt > kept.txt",
+            ],
           ),
-        ).toEqual({ told: [...outside.map(refused), "completed"], files: ["kept.txt", "notes.txt"] })
+        ).toEqual({ told: [folder, folder, lock, lock, UNREAD, "completed"], files: ["kept.txt", "notes.txt"] })
 
         // Without rules of the person's own nothing is refused, whatever the line.
         expect(yield* work("none", {}, [`${unread}; cat ~/private/a.txt > listed.txt`])).toEqual({
           told: ["completed"],
           files: ["listed.txt", "notes.txt", "y"],
+        })
+
+        // The Plan agent changes nothing but its plans. What only reads and prints runs there.
+        const reading = [
+          "bun test 2>&1 | tail",
+          "git log > /dev/null",
+          "grep -r x . | sort",
+          "find . -name y",
+          "sort notes.txt | tee /dev/stderr | uniq -c",
+          "awk '$1 > 0 { print $1 }' notes.txt",
+          'for f in *.txt; do [ -f "$f" ] && head -1 "$f"; done',
+          "cat ~/shared/b.txt 2>/dev/null",
+        ]
+        expect(yield* work("plan", {}, [...reading, "echo x > made.txt"], "plan")).toEqual({
+          told: [...reading.map(() => "completed"), refused("changing this file: made.txt")],
+          files: ["notes.txt"],
         })
 
         // The shell chosen in the settings takes no rule of its own.
