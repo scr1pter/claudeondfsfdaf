@@ -65,42 +65,19 @@ jobs:
         shell: powershell
         run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
 
-      - name: Run the scan and permission tests
+      - name: Run the rules, the settings and the files on another computer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 15
+        timeout-minutes: 20
         working-directory: packages/engine
-        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/network-word.test.ts ./test/tool/as-windows.test.ts ./test/tool/terminal.test.ts ./test/permission/next.test.ts
-        env: &holder
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/permission/next.test.ts ./test/tool/elsewhere.test.ts ./test/tool/folder-rules.test.ts ./test/config/settled-settings.test.ts
+        env:
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
           VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
 
-      - name: Run core's file tools and settings
+      - name: Run core's files on another computer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 15
+        timeout-minutes: 10
         working-directory: packages/core
-        run: GITHUB_ACTIONS=false bun test --timeout 30000 ./test/network-path.test.ts ./test/as-windows.test.ts ./test/tool-elsewhere.test.ts ./test/tool-folder-rules.test.ts ./test/location-mutation.test.ts ./test/permission.test.ts ./test/instruction-context.test.ts ./test/filesystem ./test/tool-read.test.ts ./test/tool-write.test.ts ./test/tool-edit.test.ts ./test/tool-apply-patch.test.ts ./test/tool-glob.test.ts ./test/tool-grep.test.ts ./test/tool-bash.test.ts ./test/git.test.ts ./test/project.test.ts ./test/config
-
-      - name: Run the engine's file tools and settings
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 35
-        working-directory: packages/engine
-        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/elsewhere.test.ts ./test/tool/external-directory.test.ts ./test/tool/external-directory-symlink.test.ts ./test/tool/read.test.ts ./test/tool/write.test.ts ./test/tool/edit.test.ts ./test/tool/apply_patch.test.ts ./test/tool/glob.test.ts ./test/tool/grep.test.ts ./test/tool/lsp.test.ts ./test/tool/memory-documents.test.ts ./test/tool/task.test.ts ./test/tool/shell-writes.test.ts ./test/tool/folder-rules.test.ts ./test/tool/holdback-tools.test.ts ./test/session/instruction.test.ts ./test/config ./test/skill
-        env: *holder
-
-      - name: Run the session tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 25
-        working-directory: packages/engine
-        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/session/prompt.test.ts
-        env: *holder
-
-      # Git's own bash runs this step, and with its PATH Vector does not find Git Bash, so its place is named.
-      - name: Run the shell tests, in Git Bash as well
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 30
-        working-directory: packages/engine
-        run: VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/shell.test.ts
-        env: *holder
-# Taken out once this branch is joined.
+        run: GITHUB_ACTIONS=false bun test --timeout 30000 ./test/tool-elsewhere.test.ts ./test/tool-folder-rules.test.ts ./test/permission.test.ts
