@@ -1,7 +1,7 @@
 // Two engines answer in the same folders: the ordinary one, and the one agents in their own workspace run on. The
 // second one is handed what the first settled from the settings, so both have to answer alike.
 import { afterEach, beforeEach, describe, expect } from "bun:test"
-import { mkdir, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { AgentV2 } from "@vectordevai/core/agent"
@@ -20,6 +20,7 @@ import { ResearchPlan } from "@vectordevai/core/research/plan"
 import { VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SkillV2 } from "@vectordevai/core/skill"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Effect } from "effect"
 import { Agent } from "../../src/agent/agent"
 import { Config } from "../../src/config/config"
@@ -1543,6 +1544,36 @@ describe("the settings both engines answer from", () => {
       }).pipe(Effect.provide(build()))
     }).pipe(Effect.scoped),
   )
+
+  // Without git the way up passes the person's home too.
+  for (const git of [true, false]) {
+    it.live(`take the .vector nearest to a folder over the others ${git ? "in" : "without"} a git repository`, () =>
+      Effect.gen(function* () {
+        const top = yield* git
+          ? tmpdirScoped({ git: true })
+          : Effect.acquireRelease(
+              Effect.promise(() => mkdtemp(path.join(HOME, "project-"))),
+              (folder) => Effect.promise(() => rm(folder, { recursive: true, force: true })),
+            )
+        const folder = path.join(top, "sub")
+        const inputs = [top, folder].map((parent) => path.join(parent, ".vector"))
+        // The person's own still comes after both.
+        yield* save(path.join(HOME, ".vector", "vector.json"), { permission: { bash: { "git push mine": "allow" } } })
+        yield* save(path.join(inputs[0]!, "vector.json"), { permission: { bash: { "git *": "allow" } } })
+        yield* save(path.join(inputs[1]!, "vector.json"), {
+          permission: { bash: { "git push *": "deny", "git push mine": "deny" } },
+        })
+        yield* Effect.promise(async () =>
+          WorkspaceTrust.approve(Global.Path.state, await WorkspaceTrust.snapshot(git ? top : folder, inputs)),
+        )
+        yield* alike(folder, [
+          ["bash", "git push x", "deny"],
+          ["bash", "git push mine", "allow"],
+          ["bash", "git log", "allow"],
+        ]).pipe(Effect.provide(build()))
+      }).pipe(Effect.scoped),
+    )
+  }
 
   it.live("hold what a company denies for every agent", () =>
     Effect.gen(function* () {
