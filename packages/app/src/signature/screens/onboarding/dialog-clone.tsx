@@ -268,16 +268,39 @@ export function DialogCloneRepository(props: { home?: string; onOpened: (directo
 }
 
 /** GitHub's device flow: a code to enter on github.com. Leaving stops the wait. */
-function DeviceCode(props: { onConnected: (login?: string) => void; onBack: () => void }) {
+export function DeviceCode(props: {
+  onConnected: (login?: string) => void
+  onBack: () => void
+  /** On a page and not in a dialog (Settings › GitHub): its own words, what else GitHub asks for, and Cancel for Back. */
+  page?: { intro: string; note: string }
+}) {
   const language = useLanguage()
-  const device = createGithubDeviceSignIn({ autoStart: true, onConnected: (login) => props.onConnected(login) })
+  const device = createGithubDeviceSignIn({
+    autoStart: true,
+    // Setting up a workflow needs GitHub's leave to change workflow files.
+    workflow: !!props.page,
+    onConnected: (login) => props.onConnected(login),
+  })
   const back = { current: undefined as HTMLElement | undefined }
   const minutes = () => Math.max(1, Math.round((device.deviceCode()?.expiresIn ?? 0) / 60))
+  const leave = () => (
+    <VxsButton
+      kind="ghost"
+      data-slot="start"
+      ref={(element: HTMLElement) => {
+        back.current = element
+        focusSoon(element)
+      }}
+      onClick={() => props.onBack()}
+    >
+      {language.t(props.page ? "common.cancel" : "vxs.onboarding.back")}
+    </VxsButton>
+  )
   return (
     <>
       <div data-slot="device">
         <h3>{language.t("vxs.onboarding.clone.connect")}</h3>
-        <p data-slot="intro">{language.t("vxs.onboarding.clone.intro")}</p>
+        <p data-slot="intro">{props.page?.intro ?? language.t("vxs.onboarding.clone.intro")}</p>
         <Show when={device.deviceCode()}>
           {(code) => (
             <>
@@ -297,6 +320,7 @@ function DeviceCode(props: { onConnected: (login?: string) => void; onBack: () =
               <Show when={code().expiresIn}>
                 <p data-slot="expires">{language.t("vxs.onboarding.clone.expires", { minutes: minutes() })}</p>
               </Show>
+              <Show when={props.page}>{(page) => <p data-slot="intro">{page().note}</p>}</Show>
               <VxsButton ref={focusSoon} onClick={() => void device.openVerification()}>
                 {language.t("vxs.onboarding.clone.open")}
               </VxsButton>
@@ -330,20 +354,11 @@ function DeviceCode(props: { onConnected: (login?: string) => void; onBack: () =
             </>
           )}
         </Show>
+        <Show when={props.page}>{leave()}</Show>
       </div>
-      <VxsDialogFooter>
-        <VxsButton
-          kind="ghost"
-          data-slot="start"
-          ref={(element: HTMLElement) => {
-            back.current = element
-            focusSoon(element)
-          }}
-          onClick={() => props.onBack()}
-        >
-          {language.t("vxs.onboarding.back")}
-        </VxsButton>
-      </VxsDialogFooter>
+      <Show when={!props.page}>
+        <VxsDialogFooter>{leave()}</VxsDialogFooter>
+      </Show>
     </>
   )
 }

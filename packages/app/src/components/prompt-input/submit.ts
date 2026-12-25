@@ -1,3 +1,4 @@
+import { madeForLaunch } from "@/signature/data/session-title"
 import { completionPolicy } from "@/features/judge/verified-completion"
 import type { Message, Part, Session } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
@@ -74,6 +75,7 @@ import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/f
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { beforeStop, forgetSent, noteSent, type UnreadQueue } from "@/features/followup/unread"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
+import { sentHere } from "./chip-state"
 import { readSignatureMirror } from "@/signature/flag"
 import { messageSent } from "@/signature/frame/sent"
 import { fromToast, MESSAGE_BOX, TASKS_PANE } from "@/signature/frame/toast-focus"
@@ -202,7 +204,7 @@ type FollowupSendInput = {
   stop?: AbortSignal
 }
 
-const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
+export const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
 
 const runsPlan = (op: SessionPlan.Op | undefined) => op?.op === "approve" || op?.op === "continue"
 
@@ -275,6 +277,7 @@ function draftEcho(input: {
   text: string
   messageID: string
 }): DraftEcho {
+  sentHere.add(input.messageID)
   const parts = withPasted(
     withPlan(
       withResearchOptions(
@@ -331,6 +334,7 @@ const removeEcho = (sync: DirectorySync, echo: DraftEcho) => {
 
 /** Resolves false when `before` held it back or it was stopped: nothing went out, and its echo is gone. */
 export async function sendFollowupDraft(input: FollowupSendInput) {
+  if (input.messageID) sentHere.add(input.messageID)
   requireResearch(input.draft.agent === RESEARCH, input.sync.data.agent)
   await requireLocalEngine(input.client)
   const text = draftText(input.draft.prompt)
@@ -411,6 +415,17 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       if (!(await goes(place, await wait()))) {
         setIdle()
         return false
+      }
+      // Only a message writes its agent and model into the session. A command would leave one that was made for an
+      // agent's launch out of the lists.
+      const session = input.sync.session.get(input.draft.sessionID)
+      if (madeForLaunch(session)) {
+        const { vector: _, ...metadata } = session?.metadata ?? {}
+        await input.client.session.update({ sessionID: input.draft.sessionID, metadata }).catch(() => undefined)
+        if (input.stop?.aborted) {
+          setIdle()
+          return false
+        }
       }
       const running = input.client.session.shell({
         sessionID: input.draft.sessionID,
@@ -2625,9 +2640,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const reader = named ? allModels.find((item) => `${item.provider.id}/${item.id}` === named) : routed.model
         const seen = !!reader && routeModelForImages({ current: reader, available: [] }).model !== undefined
         if (!seen) tellLeftOut(reader ?? named ?? routed.model)
+        // A command can run on an agent of its own, which says nothing about the speed picked here.
+        const messageID = input.signature?.() ? conversation.nextID(session.id) : undefined
+        if (messageID) sentHere.add(messageID)
         inTurn(() =>
           client.session.command({
             sessionID: session.id,
+            ...(messageID ? { messageID } : {}),
             command: commandName,
             arguments: typed,
             ...(spans.length ? { pasted: spans } : {}),

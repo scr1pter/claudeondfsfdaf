@@ -538,7 +538,10 @@ test("a repository without a workflow previews it, then opens the pull request",
   await button(page, "Check again").click()
   await expect(mode).toContainText("Your own key")
   await root(page).getByRole("textbox", { name: "Provider/model" }).fill("company/coder-large")
-  await root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" }).fill("COMPANY_API_KEY")
+  const secrets = root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" })
+  await secrets.fill("")
+  await expect(button(page, "Preview workflow")).toBeDisabled()
+  await secrets.fill("COMPANY_API_KEY")
   await button(page, "Preview workflow").click()
   await expect(root(page).getByRole("heading", { name: ".github/workflows/vector.yml" })).toBeVisible()
   await button(page, "Open setup pull request").click()
@@ -564,6 +567,33 @@ for (const [runsOn, shown] of [
     await expect(mode).toContainText(shown)
     await button(page, "Check again").click()
     await expect(mode).toContainText(shown)
+  })
+
+for (const [provider, model] of [
+  ["amazon-bedrock", "anthropic.model-large"],
+  ["vector", "vector/codium-auto"],
+  ["company", "coder-large"],
+] as const)
+  test(`a workflow on ${provider} that names no secret can be changed without one`, async ({ page }) => {
+    await open(page, { step: "stale", runsOn: "own-key", workflow: { provider, model, keys: [] } })
+    const field = root(page).getByRole("textbox", { name: "Provider/model" })
+    const secrets = root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" })
+    const preview = button(page, "Preview workflow")
+    await expect(field).toHaveValue(`${provider}/${model}`)
+    await expect(secrets).toHaveValue("")
+    await expect(preview).toBeEnabled()
+    await root(page).getByRole("checkbox", { name: "Review pull requests automatically" }).press("Space")
+    await expect(preview).toBeEnabled()
+    // Another provider needs its secret, unless it is one that never has any.
+    await field.fill("other/coder-large")
+    await expect(preview).toBeDisabled()
+    await secrets.fill("OTHER_API_KEY")
+    await expect(preview).toBeEnabled()
+    await secrets.fill("")
+    await field.fill("amazon-bedrock/anthropic.model-small")
+    await expect(preview).toBeEnabled()
+    await field.fill("vector/other")
+    await expect(preview).toBeEnabled()
   })
 
 test("the setup of a repository on the person's own key opens with its settings, and keeps what is changed", async ({
@@ -626,6 +656,12 @@ test("signed out, the page offers the sign-in", async ({ page }) => {
   await open(page, { step: "signin" })
   await button(page, "Sign in to GitHub").click()
   await expect(root(page).getByText("Approve GitHub access to set up this repository's workflow.")).toBeVisible()
+  // The code comes at once, as in "Clone from GitHub", and the keyboard waits on what goes to GitHub.
+  await expect(root(page).getByText("WDJB-MJHT")).toBeVisible()
+  await expect(root(page).getByText("GitHub also asks to let Vector change workflow files.")).toBeVisible()
+  await expect(button(page, "Open GitHub")).toBeFocused()
+  await button(page, "Cancel").click()
+  await expect(root(page).getByText("WDJB-MJHT")).toHaveCount(0)
 })
 
 test("turning workflows off during work asks first", async ({ page }) => {

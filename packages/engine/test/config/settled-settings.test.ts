@@ -640,11 +640,55 @@ describe("the settings both engines answer from", () => {
     })),
     {
       name: "a tool a company refuses with one word beside the person's patterns for it",
-      own: { permission: { webfetch: { "*": "deny", "https://docs.example.com/*": "ask" } } },
-      company: { permission: { webfetch: "deny" } },
+      own: { permission: { bash: { "*": "deny", "git *": "ask" } } },
+      company: { permission: { bash: "deny" } },
       asked: [
-        ["webfetch", "https://docs.example.com/a", "deny"],
-        ["webfetch", "https://example.com", "deny"],
+        ["bash", "git push", "deny"],
+        ["bash", "bun test", "deny"],
+      ],
+    },
+    {
+      name: "a tool a company refuses beside its question for some files with every tool",
+      own: { permission: { "*": "allow" } },
+      company: { permission: { read: "deny", "*": { "*.env": "ask" } } },
+      asked: [
+        ["read", "README.md", "deny"],
+        ["edit", "a.env", "ask"],
+        ["edit", "README.md", "allow"],
+        ["bash", "ls", "allow"],
+      ],
+    },
+    {
+      name: "one tool a company asks about beside a call it refuses for all of its kind",
+      own: { permission: { "mcp_*": "allow", mcp_github_delete: "deny" } },
+      company: { permission: { mcp_github_merge: "ask", "mcp_*": { "main*": "deny" } } },
+      asked: [
+        ["mcp_github_merge", "draft", "ask"],
+        ["mcp_github_merge", "main", "deny"],
+        ["mcp_github_list", "draft", "allow"],
+        ["mcp_github_list", "main", "deny"],
+        ["mcp_github_delete", "draft", "deny"],
+      ],
+    },
+    {
+      name: "a tool the person refuses beside their rules for some calls of every tool",
+      own: { permission: { mcp_github_delete: "deny", "*": { ls: "deny", "src/*": "allow" } } },
+      company: { permission: { "mcp_*": "ask" } },
+      asked: [
+        ["mcp_github_delete", "main", "deny"],
+        ["mcp_github_list", "main", "ask"],
+      ],
+    },
+    {
+      name: "a trusted repository's refusal of everything beside a command a company refuses",
+      own: { permission: { "*": "allow" } },
+      repository: { permission: { "*": "deny", edit: "allow" } },
+      trusted: true,
+      company: { permission: { bash: { "curl *": "deny" } } },
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["bash", "curl example.com", "deny"],
+        ["edit", "README.md", "allow"],
       ],
     },
     {
@@ -742,6 +786,83 @@ describe("the settings both engines answer from", () => {
         ["edit", "README.md", "ask"],
         ["bash", "bun test", "ask"],
         ["bash", "rm -rf build", "deny"],
+      ],
+    },
+    {
+      name: "a tool a company switches off and refuses, beside its allow for everything",
+      own: {},
+      company: { tools: { bash: false }, permission: { "*": "allow", bash: "deny" } },
+      asked: [
+        ["bash", "bun test", "deny"],
+        ["edit", "README.md", "allow"],
+      ],
+    },
+    {
+      name: "a company's question for a tool the person switched on",
+      own: { tools: { write: true }, permission: { "*": "allow" } },
+      company: { permission: { edit: "ask" } },
+      asked: [
+        ["edit", "README.md", "ask"],
+        ["bash", "bun test", "allow"],
+      ],
+    },
+    {
+      name: "a tool a mode of the person's refuses beside a company's patterns for the agent",
+      own: { mode: { build: { permission: { edit: "deny" } } } },
+      company: { agent: { build: { permission: { edit: { "src/*": "allow", "*.md": "ask" } } } } },
+      asked: [
+        ["edit", "src/a", "deny"],
+        ["edit", "README.md", "deny"],
+      ],
+    },
+    {
+      name: "a tool a mode of the person's refuses beside the agent's allow for everything",
+      own: {
+        agent: { build: { permission: { edit: { "src/*": "allow" }, "*": "allow" } } },
+        mode: { build: { permission: { edit: "deny" } } },
+      },
+      asked: [
+        ["edit", "src/a", "deny"],
+        ["edit", "README.md", "deny"],
+        ["bash", "bun test", "allow"],
+      ],
+    },
+    {
+      name: "some files a mode of the person's refuses beside the agent's allow for everything",
+      own: {
+        agent: { build: { permission: { edit: { "src/*": "allow" }, "*": "allow" } } },
+        mode: { build: { permission: { edit: { "src/keep/*": "deny" } } } },
+      },
+      asked: [
+        ["edit", "src/keep/a", "deny"],
+        ["edit", "src/a", "allow"],
+      ],
+    },
+    ...(["agent", "mode"] as const).map((key) => ({
+      name: `a tool a company switches off for one agent, but for some commands (${key})`,
+      own: {},
+      company: { [key]: { build: { tools: { bash: false }, permission: { bash: { "git *": "allow" } } } } },
+      asked: [
+        ["bash", "npm publish", "deny"],
+        ["bash", "git status", "allow"],
+      ] as const,
+    })),
+    {
+      name: "a tool the person refuses beside a company's question for all of its kind",
+      own: { permission: { mcp_github_delete: "deny", "*": { "* --force": "deny" } } },
+      company: { permission: { "mcp_*": { "*.internal*": "ask" } } },
+      asked: [
+        ["mcp_github_delete", "a.internal", "deny"],
+        ["mcp_github_list", "a.internal", "ask"],
+      ],
+    },
+    {
+      name: "a folder the person refuses to read, with capitals, beside a company's question in small letters",
+      own: { permission: { read: { "Notes/Private/*": "deny", "Notes/Public/*": "allow" } } },
+      company: { permission: { read: { "notes/*": "ask" } } },
+      asked: [
+        ["read", "Notes/Private/a", "deny"],
+        ["read", "Notes/Public/a", "ask"],
       ],
     },
   ] satisfies {

@@ -18,6 +18,7 @@ import { which } from "../util/which"
 import { Wildcard } from "../util/wildcard"
 import { WorkTree } from "../util/work-tree"
 import { CommandScan } from "./command-scan"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -134,13 +135,22 @@ const holding = (action: string, rules: PermissionV2.Ruleset) =>
 // and a rule's own folder (`~/private`) where that is the one or lies above it.
 const foldersAsked = (folder: string, rules: PermissionV2.Ruleset) => {
   const held = holding("external_directory", rules)
+  const denied = denying(rules)
+  const above = held.filter((rule) => !Wildcard.match(folder, rule) && Wildcard.match(folder, `${rule}/*`))
   return [
-    ...held.filter((rule) => !Wildcard.match(folder, rule) && Wildcard.match(folder, `${rule}/*`)),
-    ...(naming("external_directory", folder, rules) || held.some((rule) => Wildcard.match(rule, folder))
+    ...above.filter((rule) => !denied.includes(rule)),
+    ...(naming("external_directory", folder, rules) ||
+    held.some((rule) => Wildcard.match(rule, folder)) ||
+    above.some((rule) => denied.includes(rule))
       ? [folder]
       : []),
   ]
 }
+// Such a rule holds for each folder below by itself, so a later one may allow that.
+const denying = (rules: PermissionV2.Ruleset) =>
+  rules.flatMap((rule) =>
+    rule.effect === "deny" && Wildcard.match("external_directory", rule.action) ? [rule.resource] : [],
+  )
 
 // The same for a file a command reads. One whose name only the shell completes (`$PWD/.env`) may be any that fits, so it
 // is asked about wherever a rule holds a file, together with the files of the rules it may be.
@@ -216,14 +226,11 @@ const layer = Layer.effectDiscard(
               const refused = local.refusal()
               if (refused !== undefined) return yield* new ToolFailure({ message: refused })
               const target = yield* mutation.resolve({ path: input.workdir ?? ".", kind: "directory" })
-              const external = target.externalDirectory
-              if (external)
-                yield* permission.assert({
-                  ...LocationMutation.externalDirectoryPermission(external),
-                  sessionID: context.sessionID,
-                  agent: context.agent,
-                  source,
-                })
+              yield* ExternalDirectory.assert(
+                permission,
+                { sessionID: context.sessionID, agent: context.agent, source },
+                [target],
+              )
               const documents = (yield* config.entries()).filter(
                 (entry): entry is Config.Document => entry.type === "document" && config.executable?.(entry) !== false,
               )
@@ -260,6 +267,7 @@ const layer = Layer.effectDiscard(
                 worktree,
                 git: location.vcs?.type === "git",
                 names: held.length > 0,
+                files: holding("read", rules).filter((rule) => rule !== "*"),
               })
               // A question about every command is about this line too.
               const asks =
@@ -296,7 +304,7 @@ const layer = Layer.effectDiscard(
               const folders = [
                 ...new Set([
                   ...outside.flatMap((folder) => foldersAsked(folder, rules)),
-                  ...names.flatMap((item) => CommandScan.namesAsked(item, held)),
+                  ...names.flatMap((item) => CommandScan.namesAsked(item, held, denying(rules))),
                 ]),
               ]
               yield* Effect.forEach(

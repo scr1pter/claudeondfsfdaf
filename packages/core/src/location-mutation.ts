@@ -32,6 +32,8 @@ export interface ExternalDirectoryAuthorization {
   readonly directory: string
   /** `external_directory` permission resource. */
   readonly resource: string
+  /** The same boundary under the name the caller used, which differs where a link leads there. */
+  readonly requested: string
   readonly save: string
 }
 
@@ -143,6 +145,7 @@ const layer = Layer.effect(
               action: "external_directory",
               directory: externalDirectory,
               resource: externalResource,
+              requested: slash(path.join(resolved.type === "Directory" ? absolute : path.dirname(absolute), "*")),
               save: externalResource,
             }
           : undefined,

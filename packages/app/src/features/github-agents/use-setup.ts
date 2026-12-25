@@ -4,11 +4,16 @@ import { createStore } from "solid-js/store"
 import { agentsApi, agentsView, type AgentsStatus, type AgentSetupPreview } from "./agents-model"
 import { useAgentsStatus } from "./use-status"
 
+/** `vector github install` names no secret for Amazon Bedrock, and the workflow has Vector's own token in every job. */
+const KEYLESS = ["amazon-bedrock", "vector"]
+
 export function useAgentsSetup(props: {
   cwd?: string
   model?: string
   keys?: string[]
   onStatus?: (status: AgentsStatus | undefined) => void
+  /** A provider's secret has to be named before the workflow can be previewed, where the provider needs one. */
+  named?: boolean
 }) {
   const empty = { model: props.model ?? "", keys: props.keys?.join(", ") ?? "", autoReview: false, share: false }
   const [state, setState] = createStore<{
@@ -86,6 +91,14 @@ export function useAgentsSetup(props: {
       },
     }),
   )
+  const named = () => {
+    if (!props.named || state.keys.trim()) return true
+    const provider = state.model.trim().split("/")[0]!
+    const installed = status.state.status?.options
+    // What runs without a secret today may be changed without one.
+    if (installed?.mode === "own-key" && installed.provider === provider && installed.keys.length === 0) return true
+    return KEYLESS.includes(provider)
+  }
   const allowed = createMemo(
     () =>
       !!props.cwd &&
@@ -98,6 +111,7 @@ export function useAgentsSetup(props: {
       (state.mode === "own-key" || view().codium) &&
       (state.mode !== "own-key" ||
         (!!state.model.trim() &&
+          named() &&
           state.keys
             .split(",")
             .filter((value) => value.trim())

@@ -1,17 +1,17 @@
 /*
- * The Browser beside the chat (U20, board Browser A): one flat neutral surface with hairlines, a lighter field and a
- * card. Literal colours are the board's own panel tokens (`bPanel`, `bLine`, `bField`, `bCard`); the shell's tokens
- * give the text, status and accent colours.
+ * The Browser beside the chat (U20, board Browser A): one flat surface with hairlines, a lighter field and a card.
+ * The colours are the board's own panel tokens (`bPanel`, `bLine`, `bField`, `bCard`), as light as there and with the
+ * purple of the shell's surfaces (tokens.css); the shell's tokens give the text, status and accent colours.
  */
 html[data-shell="signature"] [data-vxs-browser],
 html[data-shell="signature"] [data-vxs-browser-film],
 html[data-shell="signature"] [data-vxs-browser-servers] {
-  --vxs-browser-panel: #1a1a1a;
-  --vxs-browser-line: #2c2c2c;
-  --vxs-browser-field: #262626;
-  --vxs-browser-card: #1d1d1d;
-  --vxs-browser-card-line: #2e2e2e;
-  --vxs-browser-play: #3a3a3a;
+  --vxs-browser-panel: #1b1922;
+  --vxs-browser-line: #2d2b36;
+  --vxs-browser-field: #272530;
+  --vxs-browser-card: #1e1c25;
+  --vxs-browser-card-line: #2f2d38;
+  --vxs-browser-play: #3b3945;
   --vxs-browser-off: #8a8a8a;
 }
 
@@ -35,7 +35,7 @@ html[data-shell="signature"]
 /* The panel's own fill and edge, over vector-premium.css's (see panel-host.css). */
 @layer base {
   html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"][data-vxs-pane="preview"] {
-    border-left-color: #2c2c2c !important;
+    border-left-color: var(--vxs-browser-line, #2d2b36) !important;
   }
 }
 

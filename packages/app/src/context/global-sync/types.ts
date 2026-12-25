@@ -33,8 +33,13 @@ export type ProjectMeta = {
   }
 }
 
+/** What a queued message can need of its folder before it goes out. */
+export type FolderNeed = "agent" | "command" | "config" | "permission" | "question" | "status"
+
 export type State = {
   status: "loading" | "partial" | "complete"
+  /** What the engine has answered so far, where the `_read` below are also set once a request failed. */
+  known?: { [need in FolderNeed]?: boolean }
   /** The folder's own config was read, or could not be. */
   config_read?: boolean
   /** Whether `session_status` was read, so that a session without one is known to be idle. */

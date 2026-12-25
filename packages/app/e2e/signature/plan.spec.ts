@@ -382,6 +382,57 @@ test("ready: approved in another window, the composer leaves Plan mode", async (
   await expect(mode(page)).not.toHaveAccessibleName("Mode: Plan")
 })
 
+test("ready: approved in another window while Settings is open, Plan mode does not come back with the session", async ({
+  page,
+}) => {
+  const events: unknown[] = []
+  const directory = { value: "" }
+  await open(page, {
+    comments: {},
+    tune: (mock) => {
+      directory.value = mock.directory
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  const back = page.getByRole("button", { name: "Back to Vector", exact: true })
+  await expect(back).toBeVisible()
+  const id = "msg_zzzz_approved"
+  const part = {
+    id: "prt_zzzz_approved",
+    sessionID: WARN_ID,
+    messageID: id,
+    type: "text",
+    text: "Approved the plan. Run it in Manual.",
+    metadata: { [KEY]: { op: "approve", version: "plan_1", mode: "manual" } },
+  }
+  const info = {
+    id,
+    sessionID: WARN_ID,
+    role: "user",
+    agent: "build",
+    model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    time: { created: Date.now() },
+  }
+  // In the engine's order: the approval is saved first, and only then is the session busy.
+  events.push(
+    ...[
+      { type: "message.updated", properties: { sessionID: WARN_ID, info } },
+      { type: "message.part.updated", properties: { sessionID: WARN_ID, part, time: Date.now() } },
+    ].map((payload) => ({ directory: directory.value, payload })),
+  )
+  await expect.poll(() => events.length).toBe(0)
+  await page.waitForTimeout(300)
+  await back.click()
+  await expect(mode(page)).toBeVisible()
+  await expect(readyDock(page)).toHaveCount(0)
+  await expect(mode(page)).toHaveAccessibleName("Mode: Manual")
+  await page.waitForTimeout(500)
+  await expect(mode(page)).toHaveAccessibleName("Mode: Manual")
+})
+
 test("stopped: once the approval is undone the plan waits again, and so does Plan mode", async ({ page }) => {
   const events: unknown[] = []
   const session = { directory: "", info: {} as Record<string, unknown> }

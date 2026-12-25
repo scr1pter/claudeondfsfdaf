@@ -30,6 +30,7 @@ import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
 import { pinNames } from "../../frame/pinned-store"
 import { sent } from "../../frame/sent"
+import { useShellBridge } from "../../frame/shell-bridge"
 import { useShellPinned, useShellTree } from "../../frame/stores"
 import { askLine, failedLine } from "./asks"
 import { createHold } from "./hold"
@@ -46,6 +47,7 @@ import {
   rowAge,
   rowState,
   sessionInPath,
+  sessionOfAgent,
   type RowState,
   type TreeSession,
   type ViewOptions,
@@ -144,7 +146,8 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
 
-  const selected = createMemo(() => {
+  /** The session that is open itself. */
+  const openSession = createMemo(() => {
     const id = sessionInPath(location.pathname)
     const routed = decode64(/^\/server\/([^/]+)/.exec(location.pathname)?.[1])
     const other = global.servers
@@ -153,6 +156,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       .find((key) => key === routed && key !== home())
     return id && other ? onServer(other, id) : id
   })
+  // An isolated agent has a page of its own and no row: the row of the session it works for is lit. That session is not
+  // read by it, so its mark stays.
+  const selected = createMemo(() => openSession() ?? sessionOfAgent(location, useShellBridge().parallelRecords()))
   // Opening a session reads it. Only that does: one marked as unread while it is open stays so when it is left.
   const unmark = (id: string) => {
     if (state.unread.includes(id)) setState("unread", (list) => list.filter((item) => item !== id))
@@ -160,12 +166,12 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
   if (options.reads) {
     createEffect(
       on(
-        () => stored() && selected(),
+        () => stored() && openSession(),
         (id) => id && unmark(id),
       ),
     )
     // Who sends something in it has read it too.
-    createEffect(on(sent, () => unmark(selected() ?? ""), { defer: true }))
+    createEffect(on(sent, () => unmark(openSession() ?? ""), { defer: true }))
   }
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
@@ -298,7 +304,11 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     reading.delete(changed)
     // The sidebar was closed and hears no events any more, or another server is selected: these are not its sessions.
     if (gone || sdk !== serverSDK()) return
-    if ("error" in answer && isFolderGoneError(answer.error) && serverSync().project.lose(directory)) return
+    if ("error" in answer && isFolderGoneError(answer.error) && serverSync().project.lose(directory)) {
+      // An agent's folder is gone for good. A worktree may be back in a moment: its archived sessions are read again as
+      // those of any folder that failed, which says nothing of a worktree. "Show N more" would say it.
+      if (!archived || serverSync().project.gone(directory)) return
+    }
     if ("error" in answer) return answer
     if (turn < (merged.get(key) ?? 0)) return
     merged.set(key, turn)

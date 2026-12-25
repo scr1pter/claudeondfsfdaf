@@ -151,6 +151,8 @@ const fill = (mode: "lines" | "bytes", n: number) => {
   if (PS.has(sh())) return `& ${text}`
   return text
 }
+// A path as a line for this shell has to spell it: to bash a backslash is no part of a name.
+const typed = (file: string) => (process.platform === "win32" && sh() === "bash" ? file.replaceAll("\\", "/") : file)
 const glob = (p: string) =>
   process.platform === "win32" ? Filesystem.normalizePathPattern(p) : p.replaceAll("\\", "/")
 
@@ -580,6 +582,8 @@ describe("tool.shell permissions", () => {
             ["false && eval vercel --prod", "vector_cloud_publish"],
             ["false && nice -n 5 vercel --prod", "vector_cloud_publish"],
             ["false && echo x | xargs vercel --prod", "vector_cloud_publish"],
+            ["false && echo x | xargs -0I {} vercel --prod {}", "vector_cloud_publish"],
+            ["false && sudo -nu bob supabase db push", "vector_cloud_database"],
             ["false && sh -c 'vercel --prod'", "vector_cloud_publish"],
             [`false && bash -lc "cd web && vercel deploy --prod"`, "vector_cloud_publish"],
             [`false && timeout 60 bash -c 'eval "supabase db push"'`, "vector_cloud_database"],
@@ -697,7 +701,7 @@ describe("tool.shell permissions", () => {
                 ["while read line; do echo $line; done < .env.production", ".env.production"],
                 // cd adds no shell pattern of its own, but the substitution still reads the file. To cmd that is a
                 // folder's name and reads nothing (below); what reads a file there is a program that comes with Git.
-                sh() === "cmd" ? ["sh -c 'cat .env'", "cat .env"] : ['cd "$(<.env)"', ".env"],
+                sh() === "cmd" ? ["sh -c 'cat .env'", ".env"] : ['cd "$(<.env)"', ".env"],
               ] as const)
           for (const [command, file] of cases) {
             requests.length = 0
@@ -800,9 +804,9 @@ describe("tool.shell permissions", () => {
             'cat "$DIR/FILE"',
             "cd conf && cat FILE",
             "cat < FILE",
+            "python3 -c \"open('FILE').read()\"",
             // No question for .env here either.
             "NAME=FILE node index.js",
-            "python3 -c \"open('FILE').read()\"",
           ]
           const files = [
             ".env",
@@ -820,7 +824,7 @@ describe("tool.shell permissions", () => {
           const found = yield* asked(names.flatMap((name) => places.map((place) => place.replace("FILE", name))))
           if (Object.keys(found).length === 0) return
           const quiet = places.filter((place) => found[place.replace("FILE", ".env")].length === 0)
-          expect(quiet).toEqual(places.slice(-2))
+          expect(quiet).toEqual(places.slice(-1))
           for (const name of names)
             expect({ name, quiet: places.filter((place) => found[place.replace("FILE", name)].length === 0) }).toEqual({
               name,
@@ -833,15 +837,15 @@ describe("tool.shell permissions", () => {
     it.live("by a wildcard, through a link and by a plain word that is a file there", () =>
       Effect.gen(function* () {
         const cases = {
-          "cat certs/s*": ["certs/server.key"],
-          "cat certs/server.k?y": ["certs/server.key"],
+          "cat certs/s*": [path.join("certs", "server.key")],
+          "cat certs/server.k?y": [path.join("certs", "server.key")],
           'cat "$DIR"/server.p?m': ["$DIR/server.pem"],
           'cat "$DIR"/id_r?a': ["$DIR/id_rsa"],
           "cat ~/.ssh/*": [path.join(os.homedir(), ".ssh", "*")],
-          "cat notes": ["certs/server.key"],
-          "cat conf/credentials": ["conf/credentials"],
-          "cd conf && cat credentials": ["conf/credentials"],
-          "git show HEAD:conf/credentials": ["conf/credentials"],
+          "cat notes": [path.join("certs", "server.key")],
+          "cat conf/credentials": [path.join("conf", "credentials")],
+          "cd conf && cat credentials": [path.join("conf", "credentials")],
+          "git show HEAD:conf/credentials": [path.join("conf", "credentials")],
           'cat "$DIR/credentials"': ["$DIR/credentials"],
         }
         const found = yield* asked(Object.keys(cases))
@@ -1682,7 +1686,8 @@ describe("tool.shell permissions", () => {
                 [`git diff /dev/null ${file}`, glob(path.join(outside, "*"))],
                 [`git diff ${file} README.md`, glob(path.join(outside, "*"))],
                 [`git diff --no-index -- README.md ${file}`, glob(path.join(outside, "*"))],
-                ["git diff /dev/null .env", "/dev/*"],
+                // Git Bash says where Windows has it.
+                ["git diff /dev/null .env", process.platform === "win32" ? "\\\\.\\NUL\\*" : "/dev/*"],
               ]) {
                 const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
                 expect(yield* fail({ command }, capture(requests, err))).toMatchObject({ message: err.message })
@@ -2405,7 +2410,7 @@ describe("tool.shell permissions", () => {
         Effect.gen(function* () {
           const err = new Error("stop after permission")
           const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
-          const filepath = path.join(outerTmp, "outside.txt")
+          const filepath = typed(path.join(outerTmp, "outside.txt"))
           expect(
             yield* fail(
               {
@@ -2995,15 +3000,15 @@ describe("tool.shell read-only allowlist", () => {
                       throw new Error(`unexpected prompt: ${req.patterns}`)
                   }),
               })
-              const env = path.join(tmp, ".env")
-              const readme = path.join(tmp, "README.md")
+              const env = typed(path.join(tmp, ".env"))
+              const readme = typed(path.join(tmp, "README.md"))
               for (const [command, workdir] of [
                 // A tool-output file and a whitelisted directory lie outside the work tree.
-                [`git diff ${output} .env`, undefined],
-                [`git diff ${Truncate.DIR} .`, undefined],
+                [`git diff ${typed(output)} .env`, undefined],
+                [`git diff ${typed(Truncate.DIR)} .`, undefined],
                 // Run from a directory outside any work tree, by workdir or by cd.
                 [`git diff ${env} ${readme}`, Global.Path.tmp],
-                [`cd ${Global.Path.tmp} && git diff ${env} ${readme}`, undefined],
+                [`cd ${typed(Global.Path.tmp)} && git diff ${env} ${readme}`, undefined],
                 ["git diff -- -a -b", Global.Path.tmp],
                 // A nested repository's work tree ends at its own root, and a .git directory has none.
                 ["git diff ../.env n.txt", nested],
@@ -3380,40 +3385,36 @@ describe("tool.shell what always-allow saves", () => {
           for (const command of commands) {
             const first = (yield* asks(`${command} src/notes.txt`)).at(-1)!.always
             expect([name, command, first]).toEqual([name, command, [`${command.split(" ")[0]} *`]])
-            const full = path.join(directory, "src/notes.txt")
-            for (const file of ["src/notes.txt", "./src/notes.txt", full, "new.txt"])
-              expect([name, command, file, yield* asked(`${command} ${file}`, first)]).toEqual([
-                name,
-                command,
+            const files = [
+              // PowerShell writes its drives of variables and functions with a `:` too (`Env:`), and to bash a `\` is
+              // no part of a name. So with a full path of Windows a line is not of plain words, and only its own answer
+              // counts for it.
+              ...["src/notes.txt", "./src/notes.txt", path.join(directory, "src/notes.txt"), "new.txt"].map((file) => ({
                 file,
-                // PowerShell writes its drives of variables and functions with a `:` too (`Env:`), and to bash a `\` is
-                // no part of a name. So with a full path of Windows a line is not of plain words, and only its own
-                // answer counts for it.
-                file.includes(":") ? ["bash"] : [],
-              ])
-            for (const file of [".env", "./.env", "envlink", "server.key", "src/credentials"])
-              expect([name, command, file, yield* asked(`${command} ${file}`, first)]).toEqual([
-                name,
-                command,
+                asks: file.includes(":") ? ["bash"] : [],
+              })),
+              ...[".env", "./.env", "envlink", "server.key", "src/credentials"].map((file) => ({
                 file,
-                ["read"],
-              ])
-            for (const file of [
-              path.join(outside, "away.txt"),
-              "../away.txt",
-              "filelink",
-              "dirlink/away.txt",
-              "src/../../away.txt",
-              '"$FILE"',
-              "src/*.txt",
-              "~/away.txt",
-            ])
-              expect([name, command, file, yield* asked(`${command} ${file}`, first)]).toEqual([
-                name,
-                command,
-                file,
-                expect.arrayContaining(["bash"]),
-              ])
+                asks: ["read"],
+              })),
+              ...[
+                path.join(outside, "away.txt"),
+                "../away.txt",
+                "filelink",
+                "dirlink/away.txt",
+                "src/../../away.txt",
+                '"$FILE"',
+                "src/*.txt",
+                "~/away.txt",
+              ].map((file) => ({ file, asks: expect.arrayContaining(["bash"]) })),
+            ]
+            // Each line starts its shell, which takes PowerShell a while.
+            const found = yield* Effect.forEach(
+              files,
+              ({ file }) => asked(`${command} ${file}`, first).pipe(Effect.map((asks) => ({ file, asks }))),
+              { concurrency: 6 },
+            )
+            expect([name, command, found]).toEqual([name, command, files])
           }
         }),
       ),
@@ -3591,7 +3592,13 @@ describe("tool.shell what always-allow saves", () => {
             return found
           })
           expect(yield* stopped(more)).toEqual(more)
-          expect(yield* stopped([...same, `cd ${directory} && npm test`])).toEqual([])
+          const full = typed(directory)
+          // As Git Bash writes a folder of Windows itself.
+          const mounted = full.replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)
+          for (const folder of [full, mounted])
+            expect(yield* stopped([...same, `cd ${folder} && npm test`, `cd ${folder}; npm test`])).toEqual([])
+          for (const folder of [`${full}/src`, `${mounted}/src`, path.posix.dirname(full), "/tmp"])
+            expect(yield* stopped([`cd ${folder} && npm test`])).toEqual([`cd ${folder} && npm test`])
         }),
       ),
     120_000,
@@ -3602,9 +3609,11 @@ describe("tool.shell what always-allow saves", () => {
     () =>
       inEach(["pwsh"], () =>
         Effect.gen(function* () {
+          const { directory } = yield* InstanceState.context
           const lines = [
             "Write-Output \u201ca\u201d",
             "Write-Output 'a\u2019 ; Get-Date ; \u2018b'",
+            `cd ${path.join(directory, "src")}; Get-Location`,
             "Get-Content \u2013LiteralPath a.txt",
             "Get-ChildItem \u2013Recurse",
             "foreach ($p in 1) { Get-Content a.txt }",
@@ -3622,6 +3631,7 @@ describe("tool.shell what always-allow saves", () => {
             "Get-Content a.txt | Select-String x",
             "Get-ChildItem -Name src; Get-Location",
             "Get-Content 'a b.txt' -Tail 5",
+            `cd ${directory}; Get-Location`,
           ])
             if (stops(yield* asks(line), cmdlets)) stopped.push(line)
           expect(stopped).toEqual(lines)
@@ -3643,9 +3653,17 @@ describe("tool.shell what always-allow saves", () => {
   it.live("under cmd a saved answer counts only for a line of plain words", () =>
     inEach(["cmd"], () =>
       Effect.gen(function* () {
-        const lines = ["echo 'x & ver'", "echo 'a | ver'", "echo %PATH:~0,1%", "echo a^b", "cd.. && echo c"]
+        const { directory } = yield* InstanceState.context
+        const lines = [
+          "echo 'x & ver'",
+          "echo 'a | ver'",
+          "echo %PATH:~0,1%",
+          "echo a^b",
+          "cd.. && echo c",
+          `cd ${path.join(directory, "src")} && echo c`,
+        ]
         const stopped: string[] = []
-        for (const line of [...lines, 'echo "a b" & echo c', 'echo "a b" && echo c'])
+        for (const line of [...lines, 'echo "a b" & echo c', 'echo "a b" && echo c', `cd ${directory} && echo c`])
           if (stops(yield* asks(line), saved)) stopped.push(line)
         expect(stopped).toEqual([...lines, 'echo "a b" & echo c'])
       }),
