@@ -168,7 +168,19 @@ const layer = Layer.effect(
         // The rules for a file by name, which count here also where a later one asks for every file.
         const names = (written ?? ruleset).filter((rule) => rule.pattern !== "*")
 
-        for (const pattern of request.patterns) {
+        // A rule about a line of more than one command counts too, though none of its commands fits it alone.
+        const line = request.permission === ShellID.ToolID ? request.metadata?.command : undefined
+        const whole =
+          typeof line === "string" &&
+          ruleset.some(
+            (rule) =>
+              rule.action !== "allow" &&
+              /[|&;\n]/.test(rule.pattern) &&
+              Wildcard.match(request.permission, rule.permission) &&
+              Wildcard.match(line, rule.pattern),
+          )
+
+        for (const pattern of whole ? [...request.patterns, line] : request.patterns) {
           // Approvals are shared by every session in the instance and come last, so on their own they would override a
           // session's deny (plan mode, a review session). They may only turn an ask into an allow.
           const own = current(request.permission, pattern, ruleset)

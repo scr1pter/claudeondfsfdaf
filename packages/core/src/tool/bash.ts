@@ -260,6 +260,7 @@ const layer = Layer.effectDiscard(
                 worktree,
                 git: location.vcs?.type === "git",
                 names: held.length > 0,
+                files: holding("read", rules).filter((rule) => rule !== "*"),
               })
               // A question about every command is about this line too.
               const asks =
