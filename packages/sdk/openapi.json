@@ -22682,14 +22682,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/ForbiddenError"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ForbiddenError"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/ForbiddenError"
                 }
               }
             }

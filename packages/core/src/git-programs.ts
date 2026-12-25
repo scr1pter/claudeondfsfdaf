@@ -1,11 +1,12 @@
 export * as GitPrograms from "./git-programs"
 
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { GitConfig } from "./git-config"
 import { GitState } from "./git-state"
+import { ProcessIsolation } from "./process-isolation"
 import { outsideRepository } from "./util/outside-repository"
 import { WorkTree } from "./util/work-tree"
 
@@ -152,7 +153,10 @@ export function keep(all: readonly Entry[], env: NodeJS.ProcessEnv): Kept {
 const git = (place: { readonly cwd: string }, env: NodeJS.ProcessEnv, args: readonly string[]) => {
   const file = outsideRepository(process.platform === "win32" ? ["git.com", "git.exe"] : ["git"], place.cwd, env)
   if (!file) return undefined
-  return spawnSync(file, args, {
+  // Such a build starts nothing this way, and a git it does start is inside its isolation (cross-spawn-spawner.ts).
+  if (ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled) return undefined
+  const isolated = ProcessIsolation.launch(file, args, { cwd: place.cwd, env })
+  return spawnSync(isolated.file, isolated.args, {
     cwd: place.cwd,
     env,
     encoding: "utf8",
@@ -197,12 +201,9 @@ export function kept(place: Place, env: NodeJS.ProcessEnv) {
     .filter(([name]) => /^(?:GIT_CONFIG|HOME$|USERPROFILE$|XDG_CONFIG_HOME$|PATH$|GIT_SSH$|SSH_ASKPASS$)/i.test(name))
     .toSorted()
   return setting(JSON.stringify([place.folder, place.cwd, from]), () => {
-    const files = [
-      ...GitConfig.sources({ settings: place.settings, folder: place.folder, cwd: place.cwd, env }).files,
-      path.join(place.folder, "config.worktree"),
-      path.join(place.folder, "HEAD"),
-      path.join(place.folder, "commondir"),
-    ]
+    const files = settingsFiles(place, env)
+    const failed = waiting(files)
+    if (failed) return { files, value: { kept: keep([], env), failed } }
     const list = ["--git-dir", place.folder, "config", "--list", "--includes", "-z"]
     const found = git(place, env, [...list, "--show-scope", "--show-origin"])
     if (!found) return { files, value: { kept: keep([], env) } }
@@ -234,21 +235,54 @@ export function kept(place: Place, env: NodeJS.ProcessEnv) {
   })
 }
 
+const settingsFiles = (place: Place, env: NodeJS.ProcessEnv) => [
+  ...GitConfig.sources({ settings: place.settings, folder: place.folder, cwd: place.cwd, env }).files,
+  path.join(place.folder, "config.worktree"),
+  path.join(place.folder, "HEAD"),
+  path.join(place.folder, "commondir"),
+]
+
+/** Why git may not start in the repository at `place`, whatever it is asked: it could wait for its settings for good. */
+export function unanswered(place: Place, env: NodeJS.ProcessEnv) {
+  return waiting(settingsFiles(place, env))
+}
+
+/** The same of a git that asks which attributes files there have, as one does that reads, shows or stores them. */
+export function unansweredAttributes(place: Place) {
+  return waiting([
+    ...(place.top === undefined ? [] : [path.join(place.top, ".gitattributes")]),
+    path.join(place.settings, "info", "attributes"),
+  ])
+}
+
+function waiting(files: readonly string[]) {
+  const file = files.find(waits)
+  return file && `${file} is no file, so git could wait on it for good.`
+}
+
+// A pipe or a device that a repository includes as its settings may never answer, and git would hold up all of Vector.
+function waits(file: string) {
+  if (process.platform === "win32") return false
+  const found = WorkTree.stat(file)
+  return !!found && (found.isFIFO() || (found.isCharacterDevice() && WorkTree.real(file) !== os.devNull))
+}
+
 // `section.name.key`, a line break and the value. git writes the section and the key in lower case.
 function split(text: string) {
   const at = text.indexOf("\n")
   return at < 0 ? { name: text, value: undefined } : { name: text.slice(0, at), value: text.slice(at + 1) }
 }
 
-const asked = new Map<string, { readonly at: number; readonly value: boolean }>()
+const asked = new Map<string, { readonly until: number; readonly value: boolean }>()
 
 /** Whether a file git tracks is read through one of `filters`: with `args`, git's own options, in `cwd`. */
 export function filtered(filters: readonly string[], args: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
   if (filters.length === 0) return false
-  // The attributes that say so lie in any folder, so nothing tells that they changed: one load asks once.
+  // The attributes that say so lie in any folder, so nothing tells that they changed: one load asks once. All of Vector
+  // waits for the answer, so a repository in which git never gave one is left alone for longer.
   const key = JSON.stringify([filters, args, cwd, env.GIT_DIR, env.GIT_WORK_TREE, env.GIT_INDEX_FILE])
   const before = asked.get(key)
-  if (before && Date.now() - before.at < 1000) return before.value
+  if (before && Date.now() < before.until) return before.value
   const quiet = ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${os.devNull}`]
   const having = filters.map((name) => `:(top,attr:filter=${name.replace(/[^-\w]/g, "\\$&")})`)
   const own = args.filter((word) => !word.endsWith("-pathspecs"))
@@ -262,7 +296,7 @@ export function filtered(filters: readonly string[], args: readonly string[], cw
   ])
   const value = found?.status !== 0 || found.stdout !== ""
   if (asked.size > 200) asked.clear()
-  asked.set(key, { at: Date.now(), value })
+  asked.set(key, { until: Date.now() + (found?.error ? 5 * 60_000 : 1000), value })
   return value
 }
 
@@ -276,7 +310,7 @@ export function inside(place: Place, env: NodeJS.ProcessEnv): readonly string[] 
   if (top === undefined) return []
   const index = env.GIT_INDEX_FILE ? path.resolve(top, env.GIT_INDEX_FILE) : path.join(place.folder, "index")
   const folders = indexed(JSON.stringify([index, top]), () => {
-    const held = existsSync(index) ? readFileSync(index) : Buffer.alloc(0)
+    const held = WorkTree.bytes(index) ?? Buffer.alloc(0)
     if (!held.includes(INSIDE) && !held.includes(PARTED)) return { files: [index], value: [] }
     const quiet = ["--git-dir", place.folder, "--work-tree", top, "-c", "core.fsmonitor=false"]
     const listed = git({ cwd: top }, env, [...quiet, "ls-files", "--stage", "-z"])
@@ -331,19 +365,11 @@ export function trusted(place: Omit<Place, "cwd">) {
   if (folders.has(same(place.top ?? place.folder))) return true
   const holder = path.basename(place.settings) === ".git" ? path.dirname(place.settings) : place.settings
   // A linked checkout is one that its repository names too.
-  const back = place.settings === place.folder ? undefined : text(path.join(place.folder, "gitdir"))
+  const back = place.settings === place.folder ? undefined : WorkTree.read(path.join(place.folder, "gitdir"))?.trim()
   if (back && place.top && WorkTree.real(back) === WorkTree.real(path.join(place.top, ".git")))
     return folders.has(same(holder))
   return Array.from(folders).some((folder) => {
     const kept = path.relative(path.join(folder, ".git"), same(place.folder)).split(path.sep)
     return kept[0] === "modules" || (kept[0] === "worktrees" && kept[2] === "modules")
   })
-}
-
-function text(file: string) {
-  try {
-    return readFileSync(file, "utf8").trim()
-  } catch {
-    return undefined
-  }
 }

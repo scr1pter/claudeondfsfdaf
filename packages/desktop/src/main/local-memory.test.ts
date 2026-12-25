@@ -24,6 +24,9 @@ const group = root ? 65534 : process.getgroups?.().find((id) => id !== process.g
 // Whether this computer lets a test mount one file over another, in a mount namespace of its own.
 const mounts = root && Bun.spawnSync(["unshare", "--mount", "true"]).exitCode === 0
 
+// Root writes past a folder's mode, so there a folder is closed to another user.
+const user = root ? ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] : []
+
 const originalConfig = process.env.VECTOR_AGENT_CONFIG_DIR
 let scratch = ""
 
@@ -169,20 +172,140 @@ describe("local memory", () => {
     expect(await readFile(other, "utf8")).toBe("- The only copy\n")
   })
 
+  // Where a save that is written over the file can be killed: before, half way through, and before the old rest is cut.
+  test.each(["first", "half", "rest"] as const)(
+    "a save written over the file and killed there (%s) is finished at the next read",
+    async (at) => {
+      const old = Array.from({ length: 2000 }, (_, index) => `- Old line ${index}\n`).join("")
+      const other = join(scratch, "dotfiles.md")
+      await writeFile(other, old)
+      await link(other, localMemoryPath())
+      const run = apart(`write(await Bun.stdin.text(), ${JSON.stringify(old)})`, {
+        stdin: "- Use pnpm\n- Use tabs",
+        at,
+      })
+      expect(run.signalCode, run.stderr.toString()).toBe("SIGKILL")
+      expect(await readFile(other, "utf8")).not.toBe("- Use pnpm\n- Use tabs")
+      if (process.platform !== "win32")
+        for (const name of await readdir(scratch))
+          if (name !== "dotfiles.md" && name !== "MEMORY.md")
+            expect((await stat(join(scratch, name))).mode & 0o777).toBe(0o600)
+
+      expect(await readLocalMemory()).toMatchObject({ content: "- Use pnpm\n- Use tabs", entries: 2 })
+      expect(await readFile(other, "utf8")).toBe("- Use pnpm\n- Use tabs")
+      expect((await readdir(scratch)).toSorted()).toEqual(["MEMORY.md", "dotfiles.md"])
+    },
+  )
+
+  // Another program holds the file against writing: from the start, once it is open, or once half of it is written.
+  test.each([
+    ["held", "- Use Bun\n"],
+    ["never", "- Use Bun\n"],
+    ["part", "* Use pnpm"],
+  ] as const)("a save that failed is not carried out later (%s), unless it left a mixture", async (at, later) => {
+    const other = join(scratch, "dotfiles.md")
+    await writeFile(other, "- Use Bun\n")
+    await link(other, localMemoryPath())
+    const run = apart(`write("* Use pnpm", ${JSON.stringify("- Use Bun\n")})`, { at })
+    expect(run.exitCode, run.stderr.toString()).toBe(3)
+    expect(run.stderr.toString()).toContain("EBUSY")
+    expect((await readLocalMemory()).content).toBe(later)
+    expect(await readFile(other, "utf8")).toBe(later)
+    expect((await readdir(scratch)).toSorted()).toEqual(["MEMORY.md", "dotfiles.md"])
+  })
+
+  test("what the person does with the file after such a kill stands", async () => {
+    const other = join(scratch, "dotfiles.md")
+    const kill = async () => {
+      await writeFile(other, "- Use Bun\n- And a longer line than the next\n")
+      await link(other, localMemoryPath())
+      const run = apart(`write("- Use pnpm", ${JSON.stringify("- Use Bun\n- And a longer line than the next\n")})`, {
+        at: "rest",
+      })
+      expect(run.signalCode, run.stderr.toString()).toBe("SIGKILL")
+    }
+    // Changed by hand.
+    await kill()
+    await writeFile(other, `- By hand\n${await readFile(other, "utf8")}`)
+    const mended = await readFile(other, "utf8")
+    expect((await readLocalMemory()).content).toBe(mended)
+    expect((await readdir(scratch)).toSorted()).toEqual(["MEMORY.md", "dotfiles.md"])
+
+    // Deleted by hand.
+    await rm(localMemoryPath())
+    await kill()
+    await rm(localMemoryPath())
+    expect((await readLocalMemory()).exists).toBe(false)
+    expect(await readdir(scratch)).toEqual(["dotfiles.md"])
+
+    // Erased in Vector: no copy of the words stays.
+    await kill()
+    expect((await clearLocalMemory()).exists).toBe(false)
+    expect((await readLocalMemory()).exists).toBe(false)
+    expect(await readdir(scratch)).toEqual(["dotfiles.md"])
+  })
+
   test.skipIf(process.platform === "win32")("a writable file in a folder that is not is saved in place", async () => {
     await writeFile(localMemoryPath(), "- Use Bun\n- And more\n")
     await chmod(localMemoryPath(), 0o666)
     await chmod(scratch, 0o555)
-    // Root writes past a folder's mode, so there the save is another user's.
-    const user = root ? ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] : []
     const run = saveApart("- Use pnpm", "- Use Bun\n- And more\n", user)
     const refused = saveApart("- Not seen", "- Use Bun\n- And more\n", user)
+    const full = saveApart("- word\n".repeat(200_000), "- Use pnpm", [
+      ...[...user, "bash", "-c", `trap '' XFSZ; ulimit -f 64; exec "$@"`, "bash"],
+    ])
     await chmod(scratch, 0o755)
     expect(run.exitCode, run.stderr.toString()).toBe(0)
     expect(await readFile(localMemoryPath(), "utf8")).toBe("- Use pnpm")
     // The file is still held against what the editor opened.
     expect(refused.exitCode, refused.stderr.toString()).toBe(4)
+    // Out of space, the old text went back.
+    expect(full.exitCode, full.stderr.toString()).toBe(3)
   })
+
+  test.skipIf(process.platform === "win32")(
+    "a file in a folder that gives up none is erased by emptying it",
+    async () => {
+      await writeFile(localMemoryPath(), "- Use Bun\n")
+      // What a crash left there before the folder was closed.
+      const left = join(scratch, `MEMORY.md.${crypto.randomUUID()}.tmp`)
+      await writeFile(left, "- Half a secret")
+      await Promise.all([localMemoryPath(), left].map((file) => chmod(file, 0o666)))
+      await chmod(scratch, 0o555)
+      const run = apart("clear()", { wrap: user })
+      await chmod(scratch, 0o755)
+      expect(run.exitCode, run.stderr.toString()).toBe(0)
+      expect(await readFile(localMemoryPath(), "utf8")).toBe("")
+      expect(await readFile(left, "utf8")).toBe("")
+    },
+  )
+
+  test.skipIf(process.platform === "win32")(
+    "such a folder's link is not followed to erase the person's other file",
+    async () => {
+      const elsewhere = await mkdtemp(join(tmpdir(), "vector-local-memory-linked-"))
+      try {
+        const real = join(elsewhere, "dotfiles.md")
+        await writeFile(real, "- Use Bun\n")
+        await chmod(real, 0o666)
+        await chmod(elsewhere, 0o755)
+        await symlink(real, localMemoryPath())
+        // What a crash left stays too: an erase that is refused took nothing.
+        const left = join(scratch, `MEMORY.md.${crypto.randomUUID()}.tmp`)
+        await writeFile(left, "- Half a secret")
+        await chmod(left, 0o666)
+        await chmod(scratch, 0o555)
+        const run = apart("clear()", { wrap: user })
+        await chmod(scratch, 0o755)
+        expect(run.exitCode).toBe(3)
+        expect(run.stderr.toString()).toContain("EACCES")
+        expect(await readFile(real, "utf8")).toBe("- Use Bun\n")
+        expect(await readFile(left, "utf8")).toBe("- Half a secret")
+      } finally {
+        await rm(elsewhere, { recursive: true, force: true })
+      }
+    },
+  )
 
   test.skipIf(!mounts)("a file mounted by itself, as in a container, is saved in place", async () => {
     const outside = join(scratch, "outside.md")
@@ -236,18 +359,56 @@ describe("local memory", () => {
 
 /** A save in a process of its own, under `wrap`: exits 0 once saved, 4 when the file had changed, 3 when it failed. */
 function saveApart(content: string, expected: string, wrap: string[]) {
+  return apart(`write(await Bun.stdin.text(), ${JSON.stringify(expected)})`, { stdin: content, wrap })
+}
+
+type At = "first" | "half" | "rest" | "held" | "never" | "part"
+
+/**
+ * A call in a process of its own, which is killed `at` a point of writing over the file when given ("first", "half",
+ * "rest"), or cannot open it to write ("held"), or can and then writes nothing ("never") or half of the text ("part").
+ */
+function apart(call: string, input: { stdin?: string; wrap?: string[]; at?: At }) {
   const script = `
-    const { writeLocalMemory } = await import(${JSON.stringify(join(import.meta.dir, "local-memory.ts"))})
-    await writeLocalMemory(await Bun.stdin.text(), ${JSON.stringify(expected)}).then(
+    const at = ${JSON.stringify(input.at ?? "")}
+    const busy = () => Promise.reject(Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }))
+    const files = process.getBuiltinModule("node:fs/promises")
+    const opened = files.open
+    if (at === "held") files.open = (file, flags) => (flags === "r+" ? busy() : opened(file, flags))
+    const { open } = await import("node:fs/promises")
+    const probe = await open(process.execPath)
+    const kind = Object.getPrototypeOf(probe)
+    await probe.close()
+    const die = () => {
+      process.kill(process.pid, "SIGKILL")
+      return new Promise(() => {})
+    }
+    if (at === "never") kind.writeFile = busy
+    if (at === "part")
+      kind.writeFile = async function (bytes) {
+        if (bytes.toString() === "* Use pnpm") await this.write(bytes, 0, bytes.byteLength >> 1, 0)
+        return busy()
+      }
+    if (at === "first") kind.writeFile = die
+    if (at === "half")
+      kind.writeFile = async function (bytes) {
+        await this.write(bytes, 0, bytes.byteLength >> 1, 0)
+        return die()
+      }
+    if (at === "rest") kind.truncate = die
+    const { writeLocalMemory: write, clearLocalMemory: clear } = await import(
+      ${JSON.stringify(join(import.meta.dir, "local-memory.ts"))}
+    )
+    await ${call}.then(
       (state) => process.exit(state.conflict ? 4 : 0),
       (error) => {
         console.error(error)
         process.exit(3)
       },
     )`
-  return Bun.spawnSync([...wrap, process.execPath, "-e", script], {
+  return Bun.spawnSync([...(input.wrap ?? []), process.execPath, "-e", script], {
     env: { ...process.env, VECTOR_AGENT_CONFIG_DIR: scratch, HOME: tmpdir() },
-    stdin: Buffer.from(content),
+    stdin: Buffer.from(input.stdin ?? ""),
     stderr: "pipe",
   })
 }

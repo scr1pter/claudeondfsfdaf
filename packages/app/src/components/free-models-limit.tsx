@@ -17,6 +17,7 @@ import { useLocal } from "@/context/local"
 import { useLanguage } from "@/context/language"
 import { askModel } from "@/features/zdr/ask"
 import { formatServerError } from "@/utils/server-errors"
+import { stopSignal } from "@/utils/stop-signal"
 
 /**
  * Shown when a free-model limit stops a turn: when to try again or when more free tokens are available, and the
@@ -42,11 +43,15 @@ export function FreeModelsLimit(props: {
     const modelID = props.limit.modelID
     const messageID = props.limit.messageID
     const client = sdk().client
+    // Stopped or undone while it waits, the turn does not go on after all.
+    const ended = stopSignal(sessionID)
     if (!(await settle(sessionID))) return setState("busy", false)
-    const result = await askModel(local.zdr, () => client.session.resumeFreeModels({ sessionID, messageID, modelID }))
+    const result = await askModel(local.zdr, async () =>
+      ended.aborted ? undefined : client.session.resumeFreeModels({ sessionID, messageID, modelID }),
+    )
       .then((result) => {
-        if (result.error) throw result.error
-        return true
+        if (result?.error) throw result.error
+        return !!result
       })
       .catch((error: unknown) => {
         setState("error", formatServerError(error))

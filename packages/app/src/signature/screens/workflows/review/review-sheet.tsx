@@ -25,6 +25,7 @@ import {
   discardAll,
   finish,
   readAgain,
+  branchAsked,
   mergeAll,
   mergeApproved,
   openPullRequest,
@@ -32,6 +33,7 @@ import {
   report,
   reviewNote,
   readTarget,
+  SECOND_PRESS_MS,
   reviewRecord,
   setReviewNote,
   watchReview,
@@ -65,7 +67,6 @@ const MODES: Mode[] = ["agent", "main", "split"]
 
 /** Today's time to answer "Confirm …", and the shortest time that counts as a second press, not a double click. */
 const CONFIRM_MS = 3500
-const SECOND_PRESS_MS = 400
 const REFRESHED_MS = 2_000
 
 export function ReviewSheet(props: OverlayProps) {
@@ -203,7 +204,9 @@ function Review(props: {
       // That the changes are new stays on screen until something is done with them.
       const note = reviewNote(id())
       // So does what the desktop asked before it removes: that is what the next presses answer.
-      if (next !== "remove" && (!note || !("key" in note) || note.key !== "vxs.review.changed")) setReviewNote(id())
+      // And its question about the branch, for the merge that asked.
+      const kept = branchAsked(id(), next) || (note && "key" in note && note.key === "vxs.review.changed")
+      if (next !== "remove" && !kept) setReviewNote(id())
       setArmed({ step: next, id: id(), shown: changes() })
       const question = armed()
       const wait = () => {
@@ -223,7 +226,11 @@ function Review(props: {
       next === "merge"
         ? mergeAll(ctx.bridge, current.id, current.shown, named())
         : act[next](ctx.bridge, current.id, current.shown)
-    void done.then(keepFocus)
+    void done.then(() => {
+      keepFocus()
+      // The desktop asked about the branch: the next press answers it.
+      if (next === "merge" && current.id === id() && !armed() && branchAsked(id(), next)) confirm(next)
+    })
   }
   const mergeSelected = async () => {
     const owner = id()

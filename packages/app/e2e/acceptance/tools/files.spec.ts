@@ -13,7 +13,8 @@ import {
   transcript,
   waitForReply,
 } from "../helpers"
-import { offeredTools, openSessionID, toolParts, toolResults, writeFiles } from "./support"
+import { signature } from "../../utils/app"
+import { expectEditedFiles, offeredTools, openSessionID, toolParts, toolResults, writeFiles } from "./support"
 
 // Feature 22: the agent's file tools. The scripted model reads, edits and writes files in a project of the test's own;
 // the transcript shows each call, the files on disk change, and the model gets each tool's result. The engine refuses
@@ -51,17 +52,21 @@ test("read, edit and write change the files and show in the transcript", async (
   expect(offeredTools(chats[0])).toEqual(expect.arrayContaining(["read", "edit", "write"]))
   expect(offeredTools(chats[0])).not.toContain("apply_patch")
 
-  // The transcript: the read in a group, an Edit card counting one line added and one removed, a Write card.
+  // The transcript: the read in a group, an Edit card counting one line added and one removed, a Write card. The new
+  // design has one card for both files.
   await expect(transcript(page).getByRole("button", { name: /1 read/ })).toBeVisible()
-  const edit = transcript(page).locator('[data-component="edit-tool"]')
-  await expect(edit).toHaveCount(1)
-  await expect(edit.locator('[data-slot="message-part-title-filename"]')).toHaveText("notes.txt")
-  await expect(edit.locator('[data-slot="diff-changes-additions"]').first()).toHaveText("+1")
-  await expect(edit.locator('[data-slot="diff-changes-deletions"]').first()).toHaveText("-1")
-  const write = transcript(page).locator('[data-component="write-tool"]')
-  await expect(write).toHaveCount(1)
-  await expect(write.locator('[data-slot="message-part-title-filename"]')).toHaveText("new.txt")
-  await expect(write.locator('[data-slot="message-part-directory"]')).toContainText("docs")
+  if (await signature(page)) await expectEditedFiles(page, { "notes.txt": "+1−1", "docs/new.txt": "+2−0" })
+  if (!(await signature(page))) {
+    const edit = transcript(page).locator('[data-component="edit-tool"]')
+    await expect(edit).toHaveCount(1)
+    await expect(edit.locator('[data-slot="message-part-title-filename"]')).toHaveText("notes.txt")
+    await expect(edit.locator('[data-slot="diff-changes-additions"]').first()).toHaveText("+1")
+    await expect(edit.locator('[data-slot="diff-changes-deletions"]').first()).toHaveText("-1")
+    const write = transcript(page).locator('[data-component="write-tool"]')
+    await expect(write).toHaveCount(1)
+    await expect(write.locator('[data-slot="message-part-title-filename"]')).toHaveText("new.txt")
+    await expect(write.locator('[data-slot="message-part-directory"]')).toContainText("docs")
+  }
 
   // The engine kept the three calls as completed, with the edit's diff.
   const parts = await toolParts(await openSessionID(page))
@@ -96,7 +101,8 @@ test("an edit to a file the conversation never read is refused and leaves it as 
   expect(parts.map((part) => [part.tool, part.state.status])).toEqual([["edit", "error"]])
   // The transcript shows the edit as failed; opened, it shows why.
   const card = transcript(page).locator('[data-kind="tool-error-card"]')
-  const failed = card.getByRole("button", { name: "edit Failed" })
+  // The new design's row says why between the two words.
+  const failed = card.getByRole("button", { name: /^edit (.* )?Failed$/ })
   await expect(failed).toBeVisible()
   await expect(card).toHaveAttribute("data-open", "false")
   await failed.click()
@@ -177,7 +183,9 @@ test.describe("apply_patch on a GPT model", () => {
     expect(result).toContain("M src/app.py")
     expect(result).toContain("D old.txt")
 
-    // The Patch card lists the three files with what happened to each.
+    // The Patch card lists the three files with what happened to each; the new design's card says it in lines.
+    if (await signature(page))
+      return expectEditedFiles(page, { "notes/added.md": "+2−0", "src/app.py": "+1−1", "old.txt": "+0−1" })
     const card = transcript(page).locator('[data-component="apply-patch-tool"]')
     await expect(card).toHaveCount(1)
     // Patch cards start closed (Settings > General "Expand edit tool parts" is off); opening it lists the files.
@@ -240,6 +248,7 @@ test.describe("apply_patch on a GPT model", () => {
       ["apply_patch", "completed"],
     ])
     // One card for the two files.
+    if (await signature(page)) return expectEditedFiles(page, { "list.txt": "+3−3", "fresh.txt": "+2−0" })
     const card = transcript(page).locator('[data-component="apply-patch-tool"]')
     await expect(card).toHaveCount(1)
     // Patch cards start closed (Settings > General "Expand edit tool parts" is off); opening it lists the files.

@@ -4,6 +4,7 @@ import type { MemoryEntry, MemoryEvidence, VectorClient } from "@vectordevai/sdk
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsMenuItem, VxsMenuSeparator } from "@vectordevai/ui/signature/recipes/menu"
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
+import { createStore } from "solid-js/store"
 import { PRIVATE } from "@/components/settings-v2/memory"
 import {
   approvable,
@@ -33,11 +34,11 @@ import {
 } from "@/components/settings-v2/memory-model"
 import { clearOutcomes } from "@/features/economics/economics-repository"
 import { sessionHref } from "@/utils/session-route"
-import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/parts"
+import { SettingsSegmented, SettingsSwitch } from "../../settings/parts"
 import { useBrain, type Brain } from "./brain"
 import { days, memoryGroups, memorySource, shortDate, typographic } from "./format"
 import { EraseRow, LearnAbout, MemoryFile, Transfer } from "./memory-tools"
-import { Action, Caption, Choice, Confirm, Diamond, Editor, Gate, Glyph, More, Tag } from "./parts"
+import { Action, Caption, Choice, Confirm, Diamond, Editor, Gate, Glyph, More, OwnerRow, Tag } from "./parts"
 import { createOnce, useHandOver, type Answer } from "./read"
 import { ReviewMemory } from "./review-memory"
 
@@ -72,8 +73,10 @@ export default function MemoryTab() {
   )
   // Whether what is shown answers the words now in the search field: only then can the page say that there is nothing.
   const answered = () => list.state() === "ready" && list.value?.asked === search()
+  // What was found for other words does not stay under these when they cannot be looked up.
+  const other = () => list.state() !== "ready" && list.value?.asked !== search()
   const entries = createMemo(() =>
-    (list.value?.entries ?? []).filter((entry) => entry.scope === scope() && entry.kind !== "skill"),
+    (other() ? [] : (list.value?.entries ?? [])).filter((entry) => entry.scope === scope() && entry.kind !== "skill"),
   )
   const waiting = createMemo(() =>
     entries().filter((entry) => entry.status === "proposed" || entry.status === "quarantined"),
@@ -99,7 +102,7 @@ export default function MemoryTab() {
 
   return (
     <>
-      <SettingsRow
+      <OwnerRow
         title={t("vxs.brain.memory.learn")}
         description={t(learning() ? "vxs.brain.memory.learn.on" : "vxs.brain.memory.learn.off")}
       >
@@ -116,7 +119,7 @@ export default function MemoryTab() {
             }
           />
         )}
-      </SettingsRow>
+      </OwnerRow>
       <Show when={list.value?.held}>
         <p data-brain="warning">{t("vxs.brain.memory.untrusted")}</p>
       </Show>
@@ -237,7 +240,10 @@ export default function MemoryTab() {
         <ReviewMemory />
       </Show>
       <Show when={scope() === "personal" && view.filter() !== "review"}>
-        <LearnAbout />
+        {/* What may be learned of the user: nothing of it is shown until it was read, as the row above says. */}
+        <Show when={brain.settings()}>
+          <LearnAbout />
+        </Show>
         <MemoryFile path={list.value?.files?.memory} />
       </Show>
       <Transfer
@@ -323,14 +329,22 @@ function AddMemory(props: { scope: Scope }) {
 function Group(props: { title: string; entries: readonly MemoryEntry[]; files?: MemoryFiles; limit?: number }) {
   const brain = useBrain()
   const [all, setAll] = createSignal(false)
-  const shown = createMemo(() => (all() || !props.limit ? props.entries : props.entries.slice(0, props.limit)))
+  // A row with an open box stays when newer entries push it past the limit: an unfinished edit would go with it.
+  const [opened, setOpened] = createStore<Record<string, boolean>>({})
+  const shown = createMemo(() => {
+    const limit = props.limit
+    if (all() || !limit) return props.entries
+    return props.entries.filter((entry, index) => index < limit || opened[entry.id])
+  })
   const rest = () => props.entries.length - shown().length
   let host: HTMLDivElement | undefined
   return (
     <Show when={props.entries.length > 0}>
       <h3 data-brain="caption">{props.title}</h3>
       <div data-brain="list" ref={(element) => (host = element)}>
-        <For each={shown()}>{(entry) => <EntryRow entry={entry} files={props.files} />}</For>
+        <For each={shown()}>
+          {(entry) => <EntryRow entry={entry} files={props.files} onOpen={(open) => setOpened(entry.id, open)} />}
+        </For>
         <Show when={rest() > 0}>
           <button
             type="button"
@@ -516,12 +530,13 @@ function WaitingRow(props: { entry: MemoryEntry; files?: MemoryFiles }) {
   )
 }
 
-function EntryRow(props: { entry: MemoryEntry; files?: MemoryFiles }) {
+function EntryRow(props: { entry: MemoryEntry; files?: MemoryFiles; onOpen: (open: boolean) => void }) {
   const brain = useBrain()
   const t = brain.t
   const act = useEntry(() => props.entry)
   const evidence = useEvidence(() => props.entry)
   const [open, setOpen] = createSignal<Box>()
+  createEffect(() => props.onOpen(!!open()))
   const close = () => setOpen(undefined)
   let root: HTMLElement | undefined
   useHandOver(() => root)

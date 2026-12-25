@@ -2,14 +2,17 @@
 // before a command runs, the follow-up queue, and the notice that takes the box's place on a subagent's session. The
 // state and the decisions stay in pages/session/composer; these only draw. Their look is in docks.css.
 
-import { For, Show, onMount, type JSX } from "solid-js"
+import { For, Show, createUniqueId, onMount, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
+import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
-import { commandPermissionScope, shownPatterns } from "@/pages/session/composer/terminal-permission-scope"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import { readable } from "@/context/permission-policy"
+import { commandReason } from "@/pages/session/composer/terminal-permission-scope"
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
 import { PausedGlyph } from "@/signature/screens/browser/glyphs"
@@ -44,19 +47,13 @@ export function SignatureCommandDock(props: {
   /** The project the command would run in. */
   project: string
   responding: boolean
-  /** Allow always is offered: the rule in `request.always` can be saved. */
-  always: boolean
+  /** What Allow always would save, in words. Not offered without. */
+  always?: string
   onDecide: (response: "once" | "always" | "reject") => void
 }) {
   const language = useLanguage()
-  const scope = () => commandPermissionScope(props.request)
-  // The folder's name, then the way to where the command runs, or that place alone when it is outside.
-  const place = () => {
-    const workdir = scope()?.workdir
-    if (!workdir) return props.project
-    return /^([\\/]|[a-z]:)/i.test(workdir) ? workdir : `${props.project}/${workdir.replaceAll("\\", "/")}`
-  }
   const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
+  const described = createUniqueId()
   let root: HTMLElement | undefined
   // SignatureAsk, around it, gives the focus back to the message box.
   onMount(() => giveFocus(root?.querySelector("button")))
@@ -73,26 +70,33 @@ export function SignatureCommandDock(props: {
       </div>
       <p data-slot="hint">
         {hint()[0]}
-        <span data-slot="project">{place()}</span>
+        <span data-slot="project">{props.project}</span>
         {hint()[1]}
       </p>
-      <Show when={scope()?.reason}>{(reason) => <p data-slot="hint">{reason()}</p>}</Show>
-      <For each={scope() ? [scope()!.command] : shownPatterns(props.request)}>
-        {(command) => <div data-slot="command">{command}</div>}
-      </For>
+      <Show when={commandReason(props.request)}>{(reason) => <p data-slot="hint">{reason()}</p>}</Show>
+      <div data-slot="commands">
+        <For each={PermissionPolicy.asked(props.request)}>
+          {(command) => <div data-slot="command">{readable(command)}</div>}
+        </For>
+      </div>
       <div data-slot="actions">
         <VxsButton kind="ghost" disabled={props.responding} onClick={() => props.onDecide("reject")}>
           {language.t("ui.permission.deny")}
         </VxsButton>
         <Show when={props.always}>
-          <VxsButton
-            kind="secondary"
-            disabled={props.responding}
-            title={language.t("vxs.composer.permission.always", { rule: props.request.always.join(", ") })}
-            onClick={() => props.onDecide("always")}
-          >
-            {language.t("ui.permission.allowAlways")}
-          </VxsButton>
+          <VxsTooltip placement="top" label={<span aria-hidden="true">{props.always}</span>}>
+            <VxsButton
+              kind="secondary"
+              disabled={props.responding}
+              aria-describedby={described}
+              onClick={() => props.onDecide("always")}
+            >
+              {language.t("ui.permission.allowAlways")}
+            </VxsButton>
+          </VxsTooltip>
+          <span id={described} class="sr-only">
+            {props.always}
+          </span>
         </Show>
         <VxsButton kind="primary" disabled={props.responding} onClick={() => props.onDecide("once")}>
           {language.t("ui.permission.allowOnce")}

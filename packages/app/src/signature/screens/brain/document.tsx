@@ -234,7 +234,10 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
   const held = brain.read((client) =>
     client.memory.records.list({ document: props.documentID, status: "held", limit: "100" }, { throwOnError: false }),
   )
-  const suggested = createMemo(() => (held.value?.records ?? []).filter(suggestion))
+  // The list below leaves suggestions out, so when they cannot be read on their own, the ones it has show here.
+  const suggested = createMemo(() =>
+    (held.value?.records ?? (held.state() === "loading" ? [] : props.detail.records.records)).filter(suggestion),
+  )
   const filtered = brain.read(
     (client) => {
       const chosen = kind()
@@ -246,9 +249,20 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
     },
     { question: () => kind() ?? "" },
   )
-  // What was paged in belongs to the list it was read from; a change or another kind starts again.
-  createEffect(on([kind, brain.version], () => setExtra({ records: [] }), { defer: true }))
   const first = () => (kind() ? filtered.value : props.detail.records)
+  // What was paged in belongs to the list it was read from; another kind or a change, here or elsewhere, starts again.
+  createEffect(
+    on(
+      [
+        kind,
+        brain.version,
+        createMemo(() => first()?.cursor),
+        createMemo(() => JSON.stringify(props.detail.document.stats.kinds)),
+      ],
+      () => setExtra({ records: [] }),
+      { defer: true },
+    ),
+  )
   // What a model suggested waits in its own box above, so it is not listed twice.
   const records = createMemo(() => {
     const read = [...(first()?.records ?? []), ...extra().records].filter(

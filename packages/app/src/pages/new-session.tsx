@@ -167,6 +167,8 @@ export default function NewSessionPage() {
     dialog.show(() => <DialogDeleteWorkspace directory={workspace} onDelete={() => void deleteWorkspace(workspace)} />)
 
   const takePrompt = (request: ComposerPrompt) => {
+    // The box is empty, but may wait for a terminal command: these are words for the agent.
+    prompt.capture().setShell(false)
     prompt.set(handoffPrompt(request), request.text.length)
     if (request.send) setAutoSubmit(request.text)
   }

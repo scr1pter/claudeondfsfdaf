@@ -27,7 +27,7 @@ import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
-import { stopSignal, stopWaits } from "@/utils/stop-signal"
+import { stopped, stopSignal, stopWaits } from "@/utils/stop-signal"
 import { cameInFront, createPromptSubmissionState, inFront, ownWords, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
@@ -182,6 +182,8 @@ type FollowupSendInput = {
   messageID?: string
   optimisticBusy?: boolean
   before?: () => Promise<boolean> | boolean
+  /** The last question before the words leave, asked once more when a file map was made after `before`. */
+  leave?: () => Promise<boolean>
   /** Its conversation was stopped since it was sent, so it does not go (stop-signal.ts). */
   stop?: AbortSignal
 }
@@ -215,6 +217,14 @@ const attachments = (prompt: Prompt, context: readonly unknown[]) => {
 
 // Task preparation and the judge policy for older engines can each add one hidden instruction after the typed text.
 const SYNTHETIC_SLOTS = 2
+
+// Messages on screen whose words have not gone to the engine yet.
+const echoes = new Set<string>()
+/**
+ * Whether a message on screen still waits to go out, for its worktree or its file map. The engine has not heard of it:
+ * once its conversation is stopped, it goes back by itself to where it was sent from, so there is nothing to undo.
+ */
+export const stillWaits = (messageID: string) => echoes.has(messageID)
 
 /** Resolves false when `before` held it back or it was stopped: nothing went out, and its echo is gone. */
 export async function sendFollowupDraft(input: FollowupSendInput) {
@@ -387,16 +397,19 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     executionMode: input.draft.executionMode,
   }
 
-  const add = () =>
+  const add = () => {
+    echoes.add(messageID)
     input.sync.session.optimistic.add({
       directory: input.draft.sessionDirectory,
       sessionID: input.draft.sessionID,
       message,
       parts: baseParts.optimisticParts,
     })
+  }
 
   const takeBack = () =>
     batch(() => {
+      echoes.delete(messageID)
       setIdle()
       input.sync.session.optimistic.remove({
         directory: input.draft.sessionDirectory,
@@ -425,10 +438,12 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     const history = input.sync.data.message?.[input.draft.sessionID] ?? []
     const replied = input.draft.replied === true || history.some((message) => message.role === "assistant")
     // Deep research reads the repository through its own tools when its scope takes the brain and files.
-    const preparation =
+    const mapping =
       difficulty === "trivial" || replied || agent === RESEARCH
         ? undefined
-        : await globalThis.window?.api?.prepareAgentTask?.(input.draft.sessionDirectory, text).catch(() => undefined)
+        : globalThis.window?.api?.prepareAgentTask?.(input.draft.sessionDirectory, text).catch(() => undefined)
+    // The file map of a large repository takes seconds.
+    const preparation = await Promise.race([mapping, ...(mapping && input.stop ? [stopped(input.stop)] : [])])
     const syntheticText = [
       ...(preparation?.instruction ? [preparation.instruction] : []),
       ...(legacyJudge ? [completionPolicy(history, (id) => input.sync.data.part?.[id])] : []),
@@ -437,11 +452,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       configured: input.sync.data.config.budget?.run,
       policy: await cachedSpendPolicy(),
     })
-    // The file map of a large repository takes seconds.
-    if (input.stop?.aborted) {
+    if (input.stop?.aborted || (mapping && input.leave && !(await input.leave()))) {
       takeBack()
       return false
     }
+    echoes.delete(messageID)
     await input.client.session.promptAsync({
       sessionID: input.draft.sessionID,
       agent,
@@ -848,8 +863,8 @@ type Sending = {
   prepared: boolean
   /** Its place among the messages of its session, once it has one. */
   slot: { key: string | undefined }
-  /** Puts what was taken from its draft back, as its words stay in their box. */
-  back: () => void
+  /** Puts what was taken from its draft back, as its words stay in their box. False: only the history has them. */
+  back: () => boolean
   /** Aborted once its session is stopped. */
   stop?: AbortSignal
 }
@@ -1025,6 +1040,8 @@ type PromptSubmitInput = {
   /** The engine's capability flags, which pick how helpers are stopped; the server sync's copy by default. */
   capabilities?: Accessor<EngineCapabilities>
   onSubmit?: () => void
+  /** Enter in the message box, which waits for its files and for the chat before `handleSubmit`. */
+  enter?: (event: Event) => Promise<void> | void
   executionMode?: Accessor<"normal" | "quick" | "fast" | "research">
   /** The draft has made its session, whose page is about to open. */
   onBegin?: (sessionID: string) => void
@@ -1089,13 +1106,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // The message each place has waiting for its project's models. Enter on the same words is the same send; Enter on
   // corrected words takes the place of the first.
   const [modelWaits, setModelWaits] = createSignal<Readonly<Record<string, Prompt>>>({})
+  const endModelWait = (lane: string) =>
+    setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== lane)))
   const place = () => JSON.stringify([sdk().scope, sdk().directory, params.id, search.draftId])
 
   // A message that waited and is not sent after all: its draft is still where it was written.
   const notSent = (why: string | undefined) => {
     showToast({ title: language.t("prompt.zdr.unknown.title"), description: why, variant: "error" })
   }
-  const dropped = (own: Sending) => notSent(own.prepared ? undefined : language.t("prompt.zdr.dropped.description"))
+  const dropped = (own: Sending, boxed = true) =>
+    notSent(own.prepared ? undefined : language.t(boxed ? "prompt.zdr.dropped.description" : "vxs.unsent.history"))
   /** A message no longer waits to hear what zero data retention allows: it goes on, or it was given up. */
   const heard = (own: Sending) => {
     own.waiting = false
@@ -1120,9 +1140,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     release(own)
     heard(own)
     releaseSlot(own.slot)
-    setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== own.lane)))
-    own.back()
-    dropped(own)
+    endModelWait(own.lane)
+    dropped(own, own.back())
   }
 
   // This composer can stay while the page goes from one box to another.
@@ -1299,11 +1318,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         count: left,
       }),
       actions: [
-        // The session this Stop was for, never whichever one is open when the button is clicked. Its queue is already
-        // paused and its todos cleared by the Stop above.
+        // The session this Stop was for, never whichever one is open when the button is clicked. Its todos were
+        // cleared by the Stop above; a message can wait or its queue go on again since.
         {
           label: language.t("prompt.toast.helpersLeft.stopAll"),
-          onClick: () => fromNotice(() => void stopAll(target), MESSAGE_BOX),
+          onClick: () =>
+            fromNotice(() => {
+              stopWaits(sessionID)
+              void stopAll(target)
+            }, MESSAGE_BOX),
         },
         {
           label: language.t("prompt.toast.helpersLeft.showTasks"),
@@ -1374,10 +1397,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     seed(directory, session)
     if (box.full && !box.plan) permission.startWith(session.id, directory, true)
     // Manual when it was sent, or chosen since. The folder it starts in may be another one than the box spoke for, with
-    // Full access of its own, or have got that since.
+    // Full access of its own, or have got that since, or have it in stored settings that are not read yet.
     const manual = !box.full || !input.autoAccept()
-    if (input.askInSession?.() || (manual && permission.wantsAutoAccept(session.id, directory)))
-      permission.startWith(session.id, directory, false)
+    const full = !permission.ready() || permission.wantsAutoAccept(session.id, directory)
+    if (input.askInSession?.() || (manual && full)) permission.startWith(session.id, directory, false)
     local.session.promote(directory, session.id, model)
     input.onBegin?.(session.id)
     layout.handoff.setTabs(base64Encode(directory), session.id)
@@ -1519,17 +1542,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       waiting: false,
       prepared: !!options?.prepared,
       slot: { key: undefined },
-      back: () => undefined,
+      back: () => true,
     }
-    const stopped = () => giveUp(own)
+    const stop = () => giveUp(own)
     const watch = (sessionID: string) => {
       own.stop = stopSignal(sessionID)
-      own.stop.addEventListener("abort", stopped)
+      own.stop.addEventListener("abort", stop)
     }
     const sessionID = options?.prepared?.sessionID ?? params.id
     if (sessionID) watch(sessionID)
     return submit(options, first, own, watch).finally(() => {
-      own.stop?.removeEventListener("abort", stopped)
+      own.stop?.removeEventListener("abort", stop)
       first?.release()
       releaseSlot(own.slot)
       release(own)
@@ -1675,6 +1698,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       // An edited draft takes the place of the one that waited here. One that waits for another conversation is given up.
       const before = onWay.get(own.lane)
       if (before) heard(before)
+      endModelWait(own.lane)
       onWay.set(own.lane, own)
       stopWaiting((other) => !other.here())
     }
@@ -1739,9 +1763,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       releaseSlot(own.slot)
       await serverSync().providersSettled?.(destination.directory)
       if (!newest(own) || modelWaits()[waiting] !== currentPrompt) return
-      setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== waiting)))
-      // Of a composer that left and came back, the words stand in the box.
-      if (strayed() || left.gone) return
+      endModelWait(waiting)
+      if (strayed()) return
+      // Of a composer that left and came back, or made room for a question, the words stand in the box.
+      if (left.gone) return void dropped(own)
       // Edited while it waited: the composer now holds a newer draft than this message. Or Escape or "!" made a message
       // of a command, or the other way round: it must not run as what it was not.
       if (
@@ -2144,14 +2169,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const stop = stopSignal(session.id)
-    // An undo that came from elsewhere, as another window: a message sent after it would make it final.
-    const rolled = () => (isNewSession ? undefined : input.info()?.revert?.messageID)
-    const before = rolled()
-    const undone = () => !!rolled() && rolled() !== before
     // The words never left their box. Those of a first message go on to the session that was made for it.
     own.back = () => {
       restorePastes(target, "", marks)
       follow(mode === "shell")
+      return !first || mode !== "shell"
     }
     // Queued or sent, now or later: from here on the engine asks as the mode on the box says. A plan's button and a typed
     // message can both be here: the engine is told for one after the other, and they go out in that order.
@@ -2174,12 +2196,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         return false
       }
     }
+    const leave = () => mayLeave(allowed, () => permission.changing(session.id, sessionDirectory))
     // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(
-        async () => (await reachable()) && mayLeave(allowed, () => permission.changing(session.id, sessionDirectory)),
-      )
+      .then(async () => (await reachable()) && leave())
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })
@@ -2188,9 +2209,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Stopped meanwhile: that was said, and another message can be on its way from this box by now.
     if (!newest(own)) return
     if (!free || astray()) return void own.back()
-    if (undone()) {
+    // Plan mode belongs to the page. Chosen there meanwhile, it is not what this message was made for: it would build.
+    const open = params.id ? params.id === session.id : search.draftId === draftID
+    if (!prepared && open && planMode.enabled() && !isPlanMode) {
       own.back()
-      return void dropped(own)
+      showToast({ title: language.t("vxs.new.waiting.title"), description: language.t("vxs.new.waiting.changed") })
+      return
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
@@ -2295,10 +2319,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
     const messageID = Identifier.ascending("message")
 
-    /** The words are back in the box, with their comments: nothing went out. */
+    /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
     const restoreMessage = () => {
-      restoreInput()
+      const boxed = restoreInput()
       restoreCommentItems(submission.target(), commentItems)
+      return boxed
     }
 
     for (const item of commentItems) submission.target().context.remove(item.key)
@@ -2308,17 +2333,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       const worktree = WorktreeState.get(sdk().scope, sessionDirectory)
       if (!worktree || worktree.status !== "pending") return true
 
-      if (sessionDirectory === projectDirectory) {
-        sync().set("session_status", session.id, { type: "busy" })
-      }
-
       pending.add(pendingKey(session.id))
-
-      const stopWait = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
-        const stopped = () => resolve({ status: "failed", message: "aborted" })
-        if (stop.aborted) return stopped()
-        stop.addEventListener("abort", stopped, { once: true })
-      })
 
       const timeoutMs = 5 * 60 * 1000
       const timer = { id: undefined as number | undefined }
@@ -2331,17 +2346,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         }, timeoutMs)
       })
 
-      const result = await Promise.race([WorktreeState.wait(sdk().scope, sessionDirectory), stopWait, timeout]).finally(
-        () => {
-          if (timer.id === undefined) return
-          clearTimeout(timer.id)
-        },
-      )
+      const result = await Promise.race([
+        WorktreeState.wait(sdk().scope, sessionDirectory),
+        stopped(stop),
+        timeout,
+      ]).finally(() => {
+        if (timer.id === undefined) return
+        clearTimeout(timer.id)
+      })
       pending.delete(pendingKey(session.id))
-      if (stop.aborted) return false
+      if (!result) return false
       if (result.status === "failed") throw new Error(result.message)
       // The worktree can take minutes.
-      return allowed()
+      return leave()
     }
 
     const sending = sendFollowupDraft({
@@ -2352,13 +2369,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       draft,
       computer: platform.computer,
       messageID,
-      optimisticBusy: sessionDirectory === projectDirectory && !steering,
+      optimisticBusy: !steering,
       before: waitForWorktree,
+      leave,
       stop,
     }).then(
       (sent) => {
-        if (!sent) restoreMessage()
-        if (!sent && stop.aborted) dropped(own)
+        const boxed = sent || restoreMessage()
+        if (!sent && stop.aborted) dropped(own, boxed)
         // A steer joins the run at its next step boundary, which a foreground subagent holds until it finishes its own
         // step (5.I.1).
         if (!sent || !hold) return sent
@@ -2391,17 +2409,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     return { sending }
   }
 
-  const outcome = async (event: Event, options?: { prepared?: PlanMessage }) => {
-    const result = await send(event, options)
-    return typeof result === "object" ? result.sending : result === true
-  }
   providePlanComposer({
     sessionID: () => params.id,
-    send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
-    submit: () => outcome(new Event("submit", { cancelable: true })),
+    send: async (message) => {
+      const result = await send(new Event("submit", { cancelable: true }), { prepared: message })
+      return typeof result === "object" ? result.sending : result === true
+    },
+    submit: () => (input.enter ?? handleSubmit)(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
     stop: async () => (await abort("turn", true)) !== false,
-    giveUp: () => stopWaiting((own) => own.here()),
   })
 
   return {

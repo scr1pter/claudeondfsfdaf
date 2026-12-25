@@ -16,6 +16,7 @@ import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import scenario from "../tools/signature-scenarios/header"
 import searchScenario from "../tools/signature-scenarios/search"
 import { installScenario, NOW, type Scenario, type ScenarioOptions } from "../tools/signature-scenarios/base"
+import { readPermission } from "../utils/app"
 import { editorBox, openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
@@ -420,6 +421,7 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   const reply = page.waitForRequest(
     (request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith(`/permissions/${ask.id}`),
   )
+  await readPermission(page)
   await page.keyboard.press("Enter")
   expect((await reply).postDataJSON()).toEqual({ response: "once" })
   answered = true
@@ -1068,6 +1070,8 @@ test("flag on: after Stop the dictation pill says that it is transcribing, and s
   await box.getByRole("button", { name: "Dictate prompt" }).click()
   const recording = box.getByRole("group", { name: /^Dictating, 0:0[1-9]$/ })
   await expect(recording).toBeVisible()
+  // The pill says it all: no note over the chat, which would name a microphone that is not there.
+  await expect(page.getByText("Tap the microphone again")).toHaveCount(0)
   await expect(recording.getByRole("status")).toHaveText("")
   await recording.getByRole("button", { name: "Stop dictation" }).click()
   const pill = box.getByRole("group", { name: "Transcribing", exact: true })
@@ -1082,11 +1086,14 @@ test("flag on: after Stop the dictation pill says that it is transcribing, and s
   expect(looks).toEqual({ height: 28, wave: "none" })
 })
 
-/** The browser's own speech engine: it hears `words` and says so only once `answer` is called after Stop. */
+/**
+ * The browser's own speech engine: it hears `words` and says so only once `answer` is called after Stop, or says with
+ * `quiet` that it heard nothing.
+ */
 const speech = (page: Page, words: string) =>
   page.addInitScript((words) => {
     MediaDevices.prototype.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
-    const state = { listening: 0, stopped: 0, answer: () => {} }
+    const state = { listening: 0, stopped: 0, answer: () => {}, quiet: () => {} }
     Object.assign(window, {
       speech: state,
       SpeechRecognition: undefined,
@@ -1102,6 +1109,7 @@ const speech = (page: Page, words: string) =>
             this.onresult?.({ results: [Object.assign([{ transcript: words }], { isFinal: true })] })
             this.onend?.()
           }
+          state.quiet = () => this.onend?.()
         }
         abort() {}
       },
@@ -1114,6 +1122,29 @@ const heard = (page: Page) =>
   })
 const answer = (page: Page) =>
   page.evaluate(() => (window as unknown as { speech: { answer: () => void } }).speech.answer())
+
+test("flag on: dictation by keyboard keeps the keyboard, whether words come or not", async ({ page }) => {
+  await speech(page, "and check the dates")
+  await open(page)
+  const mic = page.getByRole("button", { name: "Dictate prompt" })
+  const stop = page.getByRole("button", { name: "Stop dictation" })
+  await mic.focus()
+  await page.keyboard.press("Enter")
+  await expect(stop).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => heard(page)).toEqual([1, 1])
+  await expect(stop).toBeFocused()
+  // Nothing was heard: the microphone is back, and so is the keyboard.
+  await page.evaluate(() => (window as unknown as { speech: { quiet: () => void } }).speech.quiet())
+  await expect(mic).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(stop).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => heard(page)).toEqual([2, 2])
+  await answer(page)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("and check the dates")
+})
 
 for (const other of ["the same folder", "another folder"])
   test(`dictated words stay with the session they were spoken for when the page goes to ${other}`, async ({ page }) => {

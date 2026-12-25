@@ -86,6 +86,8 @@ export type RunActions = {
   discard(id: string): Promise<void>
   /** As `workspaces.branch`: where the run's merge goes. */
   branch(id: string): Promise<string | undefined>
+  /** The branch the run's work started from; undefined when the desktop has none. Rejects when it cannot be read. */
+  startBranch(id: string): Promise<string | undefined>
 }
 
 /** The agent launcher's form. `error` and `busy` are the workspaces' own. */
@@ -200,8 +202,10 @@ export type ShellBridge = {
     home(): void
     /** `worktree: "create"` starts the draft in a new workspace of its repository. */
     newSession(input?: { worktree?: "create" }): void
-    /** Chooses folders on the connected host and opens a draft in the first. */
-    folder(): void
+    /** Starts the draft on this host of the sidebar, by its key, and gives the draft's id once there is one. */
+    sessionOn(host: string): string | undefined
+    /** Chooses folders on this host of the sidebar, else on the connected one, and opens a draft in the first. */
+    folder(host?: string): void
     find(): void
     /** The agent launcher (new isolated workspace). */
     launcher(): void
@@ -273,6 +277,7 @@ const empty: ShellBridge = {
     select: noop,
     stopping: () => false,
     branch: async () => undefined,
+    startBranch: async () => undefined,
     stop: idle,
     resume: idle,
     merge: idle,
@@ -327,6 +332,7 @@ const empty: ShellBridge = {
   open: {
     home: noop,
     newSession: noop,
+    sessionOn: () => undefined,
     folder: noop,
     find: noop,
     launcher: noop,

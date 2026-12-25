@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
 import {
-  answerPermission,
+  allowWritingCommand,
   engineRequests,
   escapeSettings,
   expect,
@@ -8,6 +8,7 @@ import {
   newSession,
   openProject,
   openSettings,
+  permissionDock,
   restartEngine,
   sendPrompt,
   setSwitch,
@@ -174,13 +175,13 @@ test.describe("a permission ask", () => {
     await newSession(page)
     await alerts.away(true)
     await sendPrompt(page, "Write one.txt")
-    await expect(page.locator('[data-component="dock-prompt"][data-kind="permission"]')).toBeVisible()
+    await expect(permissionDock(page)).toBeVisible()
     await expect
       .poll(() => alerts.notes("Permission required"))
       .toEqual([expect.objectContaining({ body: expect.stringContaining("needs permission") })])
     await expect.poll(() => alerts.sounds("staplebops-02")).toHaveLength(1)
     await alerts.away(false)
-    await answerPermission(page, "once")
+    await allowWritingCommand(page)
     await waitForReply(page, "Wrote one.")
 
     // Enable notifications covers every ask: off, a second ask in a new session only plays its sound.
@@ -191,13 +192,13 @@ test.describe("a permission ask", () => {
     await newSession(page)
     await alerts.away(true)
     await sendPrompt(page, "Write two.txt")
-    await expect(page.locator('[data-component="dock-prompt"][data-kind="permission"]')).toBeVisible()
+    await expect(permissionDock(page)).toBeVisible()
     // Opening the project loaded the page again, so the recorder starts from nothing here.
     await expect.poll(() => alerts.sounds("staplebops-02")).toHaveLength(1)
     await page.waitForTimeout(1_000)
     expect(await alerts.notes("Permission required")).toEqual([])
     await alerts.away(false)
-    await answerPermission(page, "once")
+    await allowWritingCommand(page)
     await waitForReply(page, "Wrote two.")
   })
 })

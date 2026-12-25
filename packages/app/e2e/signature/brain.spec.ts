@@ -49,6 +49,20 @@ async function flip(page: Page, control: Locator) {
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
 }
 
+/** Asks the engine as another window, a session or the command line would, then comes back to this window. */
+async function elsewhere(page: Page, method: "POST" | "DELETE", path: string, body?: object) {
+  await page.evaluate(
+    (input) =>
+      fetch(`http://127.0.0.1:4096${input.path}`, {
+        method: input.method,
+        headers: { "content-type": "application/json" },
+        body: input.body && JSON.stringify(input.body),
+      }),
+    { method, path, body },
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+}
+
 /** The bodies of what the page sends to one engine route, as it sends them. */
 function sends(page: Page, path: RegExp) {
   const sent: { method: string; path: string; body: Record<string, unknown> }[] = []
@@ -169,6 +183,62 @@ test("memory: another scope that cannot be read says so, never that nothing is t
   await alert.getByRole("button", { name: "Try again" }).click()
   await expect(entry(page, "Keep answers short, with the result first")).toBeVisible()
   await expect(alert).toHaveCount(0)
+})
+
+test("memory: back in the window, what changed elsewhere is read again and an unfinished edit stays", async ({
+  page,
+}) => {
+  await open(page)
+  const editing = entry(page, "Run the app typecheck before asking for a review")
+  await editing.hover()
+  await editing.getByRole("button", { name: "More actions for this entry" }).click()
+  await page.getByRole("menuitem", { name: "Edit" }).click()
+  const box = editing.getByRole("textbox")
+  await box.fill("Run the app typecheck before asking for a review, and")
+
+  await expect(entry(page, "Release notes live in docs/vector/release/")).toBeVisible()
+  await elsewhere(page, "DELETE", "/memory/m1p6s8b3y5")
+  await expect(entry(page, "Release notes live in docs/vector/release/")).toHaveCount(0)
+  await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
+})
+
+test("memory: newer entries do not push out a row that is being edited", async ({ page }) => {
+  await open(page)
+  const editing = entry(page, "Run the app typecheck before asking for a review")
+  await editing.hover()
+  await editing.getByRole("button", { name: "More actions for this entry" }).click()
+  await page.getByRole("menuitem", { name: "Edit" }).click()
+  const box = editing.getByRole("textbox")
+  await box.fill("Run the app typecheck before asking for a review, and")
+
+  // Three show before "Show more", and this row was one of them.
+  await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, first", scope: "repository" })
+  await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, second", scope: "repository" })
+  await expect(entry(page, "Learned meanwhile, second")).toBeVisible()
+  await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
+  await box.press("Escape")
+  await expect(editing).toHaveCount(0)
+})
+
+test("memory: rows found for other words do not stay under a search that cannot be read", async ({ page }) => {
+  await open(page)
+  const box = brain(page).getByRole("searchbox", { name: "Search memory" })
+  await box.fill("typecheck")
+  await expect(entry(page, "Release notes live in docs/vector/release/")).toHaveCount(0)
+  await expect(entry(page, "Run the app typecheck before asking for a review")).toBeVisible()
+  const failing = { on: true }
+  await page.route(
+    (url) => url.pathname === "/memory" && url.searchParams.has("query"),
+    (route) => (failing.on ? route.abort() : route.fallback()),
+  )
+  await box.fill("release")
+  const alert = brain(page).getByRole("alert").filter({ hasText: "cannot reach its server" })
+  await expect(alert).toBeVisible()
+  await expect(entry(page, "Run the app typecheck before asking for a review")).toHaveCount(0)
+  await expect(brain(page).getByText("Nothing in memory matches.")).toHaveCount(0)
+  failing.on = false
+  await alert.getByRole("button", { name: "Try again" }).click()
+  await expect(entry(page, "Release notes live in docs/vector/release/")).toBeVisible()
 })
 
 test("memory: an entry's words are text, never markup", async ({ page }) => {
@@ -559,6 +629,30 @@ test("documents: another kind that cannot be read says so", async ({ page }) => 
   await expect(brain(page).getByText(/Vector found no/)).toHaveCount(0)
 })
 
+test("documents: an open one that was forgotten elsewhere leaves the screen", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  const opening = page.waitForRequest((request) => /^\/memory\/documents\/[^/]+$/.test(new URL(request.url()).pathname))
+  await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
+  const id = new URL((await opening).url()).pathname
+  const learned = brain(page).locator("[data-records]")
+  await expect(learned).toBeVisible()
+  await elsewhere(page, "DELETE", id)
+  await expect(brain(page).getByText("This document is gone.")).toBeVisible()
+  await expect(learned).toHaveCount(0)
+  await brain(page).getByRole("button", { name: "All documents" }).click()
+  await expect(brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true })).toHaveCount(0)
+})
+
+test("documents: what a model suggested does not vanish when only that list cannot be read", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  await page.route(
+    (url) => url.pathname === "/memory/records" && url.searchParams.get("status") === "held",
+    (route) => route.fulfill({ status: 500, json: {} }),
+  )
+  await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
+  await expect(brain(page).getByRole("button", { name: "Keep all" })).toBeVisible()
+})
+
 test("documents: forgetting one asks first", async ({ page }) => {
   await open(page, { tab: "Documents" })
   const removed = sends(page, /^\/memory\/documents\/d4k2q7m3x$/)
@@ -785,6 +879,16 @@ test("held prompt files: review, then approve", async ({ page }) => {
   await says(page, "Approved.")
 })
 
+test("held prompt files: once the question is put away, the app's own line is back", async ({ page }) => {
+  await open(page, { held: true })
+  const banner = page.getByRole("region", { name: "Prompt files held" })
+  await expect(page.locator('[data-component="prompt-trust-banner"]')).toBeHidden()
+  await banner.getByRole("button", { name: "Review" }).click()
+  await banner.getByRole("button", { name: "Keep them off" }).click()
+  await expect(banner).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-trust-banner"]')).toBeVisible()
+})
+
 test("memory: clearing a search never says nothing is remembered before the answer is in", async ({ page }) => {
   await open(page)
   const box = brain(page).getByRole("searchbox", { name: "Search memory" })
@@ -807,7 +911,54 @@ test("memory: clearing a search never says nothing is remembered before the answ
 test("a guest is told whose memory it is", async ({ page }) => {
   await open(page, { guest: true })
   await expect(brain(page).getByRole("status").filter({ hasText: "owner" }).first()).toBeVisible()
-  await expect(brain(page).getByRole("switch", { name: "Let Vector learn as it works" })).toBeDisabled()
+  // Not even a switch that cannot be used: it would show the owner's setting, or a guess at it.
+  await expect(brain(page).getByText("Let Vector learn as it works", { exact: true })).toBeVisible()
+  await expect(brain(page).getByRole("switch", { name: "Let Vector learn as it works" })).toHaveCount(0)
+})
+
+test("memory: learning is never shown as on while the settings cannot be read", async ({ page }) => {
+  await open(page)
+  const failing = { how: "" }
+  await page.route(
+    (url) => url.pathname === "/memory/settings",
+    (route) => {
+      if (route.request().method() !== "GET" || !failing.how) return route.fallback()
+      return failing.how === "away" ? route.abort() : route.fulfill({ status: 500, json: {} })
+    },
+  )
+  const learning = brain(page).getByRole("switch", { name: "Let Vector learn as it works" })
+  await flip(page, learning)
+  await expect(learning).not.toBeChecked()
+
+  for (const [how, words] of [
+    ["broken", "Vector could not read this. Try again in a moment."],
+    ["away", "Vector cannot reach its server. What is stored is safe."],
+  ] as const) {
+    // What was read stays, and cannot be changed blindly, when a later read fails.
+    failing.how = how
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await expect(learning).toBeDisabled()
+    await expect(learning).not.toBeChecked()
+
+    // Opened now, the page has never read it.
+    await page.reload()
+    await page.locator("[data-vxs-sidebar]").waitFor()
+    if (!(await brain(page).isVisible())) await page.keyboard.press("F9")
+    await expect(brain(page).getByText(words)).toBeVisible()
+    await expect(learning).toHaveCount(0)
+    await expect(brain(page).getByText(/Vector will learn as it works|Vector will not add/)).toHaveCount(0)
+    await brain(page).getByRole("button", { name: "Your memory", exact: true }).click()
+    await expect(brain(page).getByText("What Vector may learn about you")).toHaveCount(0)
+    await page.getByRole("tab", { name: "Skills" }).first().click()
+    await expect(brain(page).getByText(words).first()).toBeVisible()
+    await expect(brain(page).getByRole("button", { name: /^How Vector learns skills/ })).toHaveCount(0)
+    await page.getByRole("tab", { name: "Memory" }).first().click()
+
+    failing.how = ""
+    await brain(page).getByRole("button", { name: "Try again" }).click()
+    await expect(learning).toBeEnabled()
+    await expect(learning).not.toBeChecked()
+  }
 })
 
 test("an engine that fails says so and can be asked again", async ({ page }) => {

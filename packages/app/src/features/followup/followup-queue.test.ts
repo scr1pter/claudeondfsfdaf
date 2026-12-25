@@ -7,7 +7,7 @@ import { ComputerSendGate } from "@/features/computer/send-gate"
 import { ServerScope } from "@/utils/server-scope"
 import { isLocalSessionNotFoundError, sessionNotFoundError } from "@/utils/server-errors"
 import { stopWaits } from "@/utils/stop-signal"
-import { enqueue, pause, resume, type FollowupItem, type PauseReason } from "./followup-model"
+import { enqueue, pause, remove, resume, type FollowupItem, type PauseReason } from "./followup-model"
 import type { DrainEnv, FollowupDrain } from "./followup-queue"
 import { createFollowupStore, KEEP, memoryBackend, type FollowupLocks, type FollowupStore } from "./followup-store"
 
@@ -81,6 +81,7 @@ function fakeEnv(overrides: Partial<DrainEnv> = {}): DrainEnv {
   return {
     ready: () => true,
     sync: async () => {},
+    working: () => true,
     gate: () => ({ busy: false, blocked: false, child: false, lastRun: { ended: "ok" } }),
     known: () => true,
     check: async () => true,
@@ -554,6 +555,102 @@ describe("follow-up drainer", () => {
       expect(fake.prompts).toHaveLength(1)
     })
 
+  test("a stop pressed outside the message box holds the queue, and nothing of it goes by itself after", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const mode = Promise.withResolvers<void>()
+    const reached = Promise.withResolvers<void>()
+    const run = { working: true }
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        // The run in progress is the one the stop ends.
+        gate: () => ({
+          busy: run.working,
+          blocked: false,
+          child: false,
+          lastRun: { id: "msg_run", ended: run.working ? "ok" : "aborted" },
+        }),
+        send: async (entry, id, stop) => {
+          reached.resolve()
+          await mode.promise
+          return fake.sendQueued(entry, id, ServerScope.local, stop)
+        },
+      }),
+    })
+    await add(store, queue.queuedItem(draft("first"), "item_1"))
+    await add(store, queue.queuedItem(draft("second"), "item_2"))
+    const sending = drain.send(SESSION, "item_1")
+    await reached.promise
+    stopWaits(SESSION)
+    run.working = false
+    mode.resolve()
+    expect(await sending).toBe(false)
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(fake.prompts).toEqual([])
+    const left = await store.read(SERVER, SESSION)
+    expect(left?.paused?.reason).toBe("aborted")
+    expect(left?.items.map((item) => item.id)).toEqual(["item_1", "item_2"])
+    drain.dispose()
+  })
+
+  test("Send now accepts no ending of the run it joins: a spend stop still holds what waits behind it", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const run = { working: true }
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        gate: () => ({
+          busy: run.working,
+          blocked: false,
+          child: false,
+          lastRun: { id: "msg_run", ended: run.working ? "ok" : "budget" },
+        }),
+        send: (entry, id) => fake.sendQueued(entry, id),
+      }),
+    })
+    await add(store, queue.queuedItem(draft("first"), "item_1"))
+    await add(store, queue.queuedItem(draft("second"), "item_2"))
+    expect(await drain.send(SESSION, "item_1")).toBe(true)
+    run.working = false
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(fake.prompts).toHaveLength(1)
+    expect((await store.read(SERVER, SESSION))?.paused?.reason).toBe("budget")
+    // Once that ending is seen, Send now accepts it.
+    expect(await drain.send(SESSION, "item_2")).toBe(true)
+    drain.dispose()
+  })
+
+  test("a message taken out of the queue in another window while it waits does not go", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const asked = Promise.withResolvers<boolean>()
+    const reached = Promise.withResolvers<void>()
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        send: async (entry, id, _stop, running) => {
+          reached.resolve()
+          return (await asked.promise) && (await running()) && (await fake.send(entry, id))
+        },
+      }),
+    })
+    await add(store, queue.queuedItem(draft("first"), "item_1"))
+    await add(store, queue.queuedItem(draft("second"), "item_2"))
+    const sending = drain.attempt(SESSION)
+    await reached.promise
+    await store.update(SERVER, SESSION, (current) => remove(current, "item_1"))
+    asked.resolve(true)
+    expect(await sending).toBe("held")
+    expect(fake.prompts).toEqual([])
+    expect((await store.read(SERVER, SESSION))?.items.map((item) => item.id)).toEqual(["item_2"])
+    drain.dispose()
+  })
+
   test("a queued /review waits for the commands to load and is sent as a command", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()
@@ -667,6 +764,35 @@ describe("follow-up drainer", () => {
     expect(fake.state.told).toBe(2)
     expect(fake.state.asked).toEqual(["mode", "mode", "zero data retention"])
     expect(fake.prompts).toHaveLength(1)
+    drain.dispose()
+  })
+
+  test("a stop while the engine is told the mode holds the queue and calls nothing failed", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const failures: unknown[] = []
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        // Stop is pressed then, and the mode is not taken because of it.
+        send: (item, id, stop) => {
+          fake.state.mode = false
+          const sending = fake.sendQueued(item, id, ServerScope.local, stop)
+          stopWaits(SESSION)
+          return sending
+        },
+        failed: (_item, error) => failures.push(error),
+      }),
+    })
+    await add(store, queue.queuedItem(draft("run the migration"), "item_1"))
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(failures).toEqual([])
+    const left = await store.read(SERVER, SESSION)
+    expect(left?.failed).toBeUndefined()
+    expect(left?.items[0]?.claim).toBeUndefined()
+    expect(left?.paused?.reason).toBe("aborted")
+    expect(fake.prompts).toEqual([])
     drain.dispose()
   })
 

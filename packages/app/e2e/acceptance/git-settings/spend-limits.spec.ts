@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
+import { settingsRows, signature } from "../../utils/app"
 import {
   expect,
   harness,
@@ -65,19 +66,26 @@ async function spendPanel(page: Page) {
 }
 
 function field(panel: Locator, column: string, label: string) {
+  const own = panel.getByRole("group", { name: column, exact: true }).getByRole("textbox", { name: label, exact: true })
   return panel
     .locator(".settings-v2-card")
     .filter({ has: panel.page().getByRole("heading", { name: column, exact: true }) })
     .locator("label.settings-v2-field")
     .filter({ hasText: label })
     .locator("input")
+    .or(own)
+}
+
+/** What a cap's field shows: the new design writes it as an amount, "$5.00". */
+async function amount(page: Page, usd: string) {
+  return (await signature(page)) ? `$${Number(usd).toFixed(2)}` : usd
 }
 
 test("the web build has no spend ledger, so Settings leaves Spend limits out", async ({ page }) => {
   await openProject(page)
   const settings = await openSettings(page)
-  await expect(settings.getByRole("tab", { name: "Usage & streak", exact: true })).toBeVisible()
-  await expect(settings.getByRole("tab", { name: "Spend limits", exact: true })).toHaveCount(0)
+  await expect(settingsRows(settings, "Usage & streak")).toBeVisible()
+  await expect(settingsRows(settings, "Spend limits")).toHaveCount(0)
 })
 
 test.describe("with the desktop spend ledger", () => {
@@ -101,9 +109,13 @@ test.describe("with the desktop spend ledger", () => {
     const panel = await spendPanel(page)
     await expect(panel.getByRole("heading", { name: "Spend limits" })).toBeVisible()
     await expect(panel.getByText("No runs recorded yet.")).toBeVisible()
-    await expect(panel.getByRole("heading", { name: /^Today: .* · This month: / })).toBeVisible()
-    await expect(field(panel, "Left alone", "Per run")).toHaveValue("5")
-    await expect(field(panel, "Left alone", "Per day")).toHaveValue("25")
+    await expect(
+      panel
+        .getByRole("heading", { name: /^Today: .* · This month: / })
+        .or(panel.getByRole("region", { name: "Totals", exact: true }).locator("dl", { hasText: /Today.*This month/ })),
+    ).toBeVisible()
+    await expect(field(panel, "Left alone", "Per run")).toHaveValue(await amount(page, "5"))
+    await expect(field(panel, "Left alone", "Per day")).toHaveValue(await amount(page, "25"))
     await expect(field(panel, "While you watch", "Per run")).toHaveValue("")
 
     // A per-run cap and its warning for chats.
@@ -129,7 +141,7 @@ test.describe("with the desktop spend ledger", () => {
     await page.reload()
     await bridge.enable()
     const reloaded = await spendPanel(page)
-    await expect(field(reloaded, "While you watch", "Per run")).toHaveValue("0.01")
+    await expect(field(reloaded, "While you watch", "Per run")).toHaveValue(await amount(page, "0.01"))
     await expect(field(reloaded, "While you watch", "Warn at")).toHaveValue("50%")
     await page.keyboard.press("Escape")
 

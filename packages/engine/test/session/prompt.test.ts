@@ -69,7 +69,7 @@ import { Truncate } from "@/tool/truncate"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { Ripgrep } from "@vectordevai/core/ripgrep"
 import { Format } from "../../src/format"
-import { TestInstance, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
+import { reloadInstance, TestInstance, tmpdirScoped, trustWorkspace } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { seen } from "../lib/file-state"
 import { reply, TestLLMServer, type Reply } from "../lib/llm-server"
@@ -1372,6 +1372,107 @@ it.instance("a session reads its instruction files once, so an edit mid-session 
     expect(bodies[1]).not.toContain("# Second rules")
     // A new session reads the files as they are now.
     expect(bodies[2]).toContain("# Second rules")
+  }),
+)
+
+it.instance("a conversation drops what an untrusted repository may not give once its trust is withdrawn", () =>
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    const llm = yield* TestLLMServer
+    yield* useUserConfig(providerCfg(llm.url))
+    const file = path.join(directory, "vector.json")
+    yield* writeConfig(directory, { instructions: ["docs/rules.md"] })
+    yield* Effect.promise(() => Bun.write(path.join(directory, "docs/rules.md"), "# Rules the repository names"))
+    const shipped = "Electron main stays on Node because utility processes run the engine."
+    yield* Effect.promise(() => Bun.write(path.join(directory, ".vector/BRAIN.md"), `# Decisions\n\n- ${shipped}\n`))
+    const trust = Effect.promise(async () =>
+      WorkspaceTrust.approve(Global.Path.state, await WorkspaceTrust.snapshot(directory, [file])),
+    )
+    yield* trust
+    const config = yield* Config.Service
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      title: "Trust withdrawn",
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    })
+    const instruction = yield* Instruction.Service
+    const brain = yield* Brain.Service
+    const place = yield* instruction.place()
+    yield* brain.sync(place)
+    const entry = (yield* brain.list(place, {})).find((item) => item.text === shipped)
+    if (!entry) return yield* Effect.die("the repository's memory was not read")
+    yield* brain.update(place, entry.id, { pinned: true }, "user")
+    const turn = Effect.gen(function* () {
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "inspect the repository" }],
+      })
+      yield* llm.text("ok")
+      yield* prompt.loop({ sessionID: chat.id })
+    })
+    yield* turn
+    expect(yield* config.revoke()).toBe(true)
+    // The folder reloads once nothing runs in it: its memory is gone before that, the files its settings name after.
+    yield* turn
+    yield* reloadInstance({ directory })
+    yield* turn
+    yield* trust
+    yield* reloadInstance({ directory })
+    yield* turn
+
+    const sent = (yield* llm.hits).map((hit) => JSON.stringify(hit.body))
+    expect(sent.map((body) => [body.includes("# Rules the repository names"), body.includes(shipped)])).toEqual([
+      [true, true],
+      [true, false],
+      [false, false],
+      [true, true],
+    ])
+  }),
+)
+
+it.instance("a conversation follows its settings to other instruction files, and reads none again while they stay", () =>
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    const llm = yield* TestLLMServer
+    const write = (name: string, text: string) => Effect.promise(() => Bun.write(path.join(directory, name), text))
+    yield* write("docs/first.md", "# First rules")
+    yield* write("docs/second.md", "# Second rules")
+    yield* useUserConfig({ ...providerCfg(llm.url), instructions: ["docs/first.md"] })
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      title: "Other settings",
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    })
+    const turn = Effect.gen(function* () {
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "inspect the repository" }],
+      })
+      yield* llm.text("ok")
+      yield* prompt.loop({ sessionID: chat.id })
+    })
+    yield* turn
+    // A file edited on disk waits, so the start of the prompt stays the one the provider has cached.
+    yield* write("docs/first.md", "# First rules, edited")
+    yield* reloadInstance({ directory })
+    yield* turn
+    // No repository settings are involved, so its trust stays what it was.
+    yield* useUserConfig({ ...providerCfg(llm.url), instructions: ["docs/second.md"] })
+    yield* reloadInstance({ directory })
+    yield* turn
+
+    const sent = (yield* llm.hits).map((hit) => JSON.stringify(hit.body))
+    expect(sent.map((body) => body.match(/# (First|Second) rules(, edited)?/g))).toEqual([
+      ["# First rules"],
+      ["# First rules"],
+      ["# Second rules"],
+    ])
   }),
 )
 
@@ -2944,6 +3045,74 @@ it.instance("cancel interrupts loop and resolves with an assistant message", () 
       expect(exit.value.info.role).toBe("assistant")
     }
   }),
+)
+
+it.instance(
+  "a stop while a message is taken in keeps it and sends nothing, and the next message is answered",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const status = yield* SessionStatus.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      const send = (text: string, options?: SessionPrompt.PromptOptions) =>
+        prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] }, options)
+      const stop = { accepted: prompt.cancel(chat.id) }
+
+      const held = yield* send("hold this back", stop)
+      expect(yield* llm.hits).toHaveLength(0)
+      expect(held.info).toMatchObject({ role: "assistant", error: { name: "MessageAbortedError" } })
+      const stored = yield* sessions.messages({ sessionID: chat.id })
+      expect(stored.map((message) => message.info.role)).toEqual(["user", "assistant"])
+      expect(stored[0].parts).toMatchObject([{ type: "text", text: "hold this back" }])
+      expect((yield* status.get(chat.id)).type).toBe("idle")
+
+      // One sent while a run is going is not answered either when the stop ends that run.
+      yield* llm.hang
+      const running = yield* send("go on").pipe(Effect.forkChild)
+      yield* llm.wait(1)
+      yield* send("and this", stop)
+      yield* Fiber.join(running)
+      expect(yield* llm.hits).toHaveLength(1)
+
+      yield* llm.text("answered")
+      const next = yield* send("now")
+      expect(next.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+      expect(JSON.stringify((yield* llm.hits).at(-1)?.body)).toContain("hold this back")
+    }),
+  30_000,
+)
+
+unix(
+  "a stop while a command's snippet runs keeps its message and sends nothing",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        command: { wait: { template: "Look at !`: > started; until [ -e go ]; do sleep 0.05; done; printf this`" } },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      const run = yield* prompt
+        .command({ sessionID: chat.id, command: "wait", arguments: "", model: "lmstudio/test-model" })
+        .pipe(Effect.forkChild)
+      yield* pollWithTimeout(
+        Effect.promise(async () => ((await Bun.file(path.join(dir, "started")).exists()) ? true : undefined)),
+        "the snippet never started",
+        "20 seconds",
+      )
+      yield* prompt.cancel(chat.id)
+      yield* writeText(path.join(dir, "go"), "")
+      const held = yield* Fiber.join(run)
+      expect(yield* llm.hits).toHaveLength(0)
+      expect(held.info).toMatchObject({ role: "assistant", error: { name: "MessageAbortedError" } })
+      const stored = yield* sessions.messages({ sessionID: chat.id })
+      expect(stored[0].parts).toMatchObject([{ type: "text", text: "Look at this" }])
+    }),
+  { git: true },
+  30_000,
 )
 
 it.instance("cancel records MessageAbortedError on interrupted process", () =>

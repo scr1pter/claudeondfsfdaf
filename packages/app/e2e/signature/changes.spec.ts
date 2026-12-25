@@ -120,6 +120,28 @@ for (const sidebar of [228, 460]) {
   })
 }
 
+for (const width of [900, 1360]) {
+  test(`flag on: the note under the list and the Commit button have room of their own at ${width}`, async ({
+    page,
+  }) => {
+    await open(page, { on: true })
+    await page.setViewportSize({ width, height: 900 })
+    await page.locator('[data-vxs-tool="changes"]').click()
+    const commit = page.getByRole("button", { name: "Commit to scope-evidence", exact: true })
+    await expect(commit).toBeInViewport({ ratio: 1 })
+    const overlap = await page.locator('[data-slot="session-review-v2-footer"]').evaluate((foot) => {
+      const button = foot.querySelector("button")!.getBoundingClientRect()
+      const words = document.createRange()
+      words.selectNodeContents(foot.firstElementChild!)
+      return [...words.getClientRects()].some(
+        (line) =>
+          line.right > button.left && line.left < button.right && line.bottom > button.top && line.top < button.bottom,
+      )
+    })
+    expect(overlap).toBe(false)
+  })
+}
+
 test("flag on: a long summary is cut short of the counts in a narrow panel", async ({ page }) => {
   await open(page, { on: true })
   await page.setViewportSize({ width: 1100, height: 900 })
@@ -251,6 +273,19 @@ test("flag on: Open diff opens Changes on the file from a closed panel and from 
   await openDiff(page).click()
   await expect(reader(page)).toBeVisible()
   await expect(chip(page, "ai-review.ts")).toBeVisible()
+})
+
+test("flag on: Open diff shows the file in a window too narrow for the chat and the panel", async ({ page }) => {
+  await open(page, { on: true })
+  await page.setViewportSize({ width: 740, height: 800 })
+  await openDiff(page).click()
+  await expect(reader(page)).toBeInViewport()
+  await expect(back(page)).toBeFocused()
+  await back(page).click()
+  await expect(row(page, "ai-review.ts")).toHaveAttribute("aria-expanded", "true")
+  await page.locator("#review-panel").getByRole("button", { name: "Close panel" }).click()
+  await openDiff(page).click()
+  await expect(reader(page)).toBeInViewport()
 })
 
 test("flag on: Open diff on a file that is committed shows it in the last turn's changes", async ({ page }) => {

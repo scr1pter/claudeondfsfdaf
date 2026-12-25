@@ -292,6 +292,91 @@ describe("approvals", () => {
     expect(permissionView({ sessionID: "ses_1" }, "/repo")).toBeUndefined()
   })
 
+  test("a command can be allowed only when all of it is shown, hidden characters included", () => {
+    const ask = (command: string) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission: "bash", patterns: ["echo"], metadata: { command } }, "/repo")!
+    expect(ask('echo "a\u202Egnp.exe"\n\trm x\u200By \u001B[2J ⚠\uFE0F 👩🏽\u200D💻').detail).toBe(
+      'echo "a\\u{202e}gnp.exe"\n\trm x\\u{200b}y \\u{1b}[2J ⚠\uFE0F 👩🏽\u200D💻',
+    )
+    expect(ask(`echo ${"a".repeat(1_995)}`)).toMatchObject({ detail: `echo ${"a".repeat(1_995)}` })
+    expect(ask(`echo ${"a".repeat(1_995)}`).denyOnly).toBeUndefined()
+    expect(ask(`echo ${"a".repeat(1_995)}; rm -rf build`)).toMatchObject({
+      detail: `echo ${"a".repeat(1_995)}`,
+      note: "Too long to show here. Allow it on your computer.",
+      denyOnly: true,
+    })
+  })
+
+  test("a command names the folder it runs in and the folders and files it reaches, as on the computer", () => {
+    const ask = (permission: string, patterns: string[], metadata: Record<string, unknown>) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission, patterns, metadata }, "/repo")!
+    const away = { command: "rm -rf build", workdir: "/home/me/other" }
+    expect(ask("bash", ["rm -rf build"], away)).toEqual({
+      id: "per_1",
+      sessionID: "ses_1",
+      directory: "/repo",
+      title: "Run a command",
+      detail: "(in /home/me/other) rm -rf build",
+    })
+    expect(ask("bash", ["rm -rf build"], { ...away, workdir: "packages/live" }).detail).toBe(
+      "(in packages/live) rm -rf build",
+    )
+    expect(ask("bash", ["ls"], { command: `ls ${"a".repeat(1_990)}`, workdir: "packages/live" })).toMatchObject({
+      note: "Too long to show here. Allow it on your computer.",
+      denyOnly: true,
+    })
+    expect(ask("external_directory", ["/home/me/other/*"], { command: "rm -rf build" })).toMatchObject({
+      title: "Work outside the repository",
+      detail: "/home/me/other/*\n\nrm -rf build",
+    })
+    expect(ask("read", [".env", "keys/a.pem"], { command: "sort .[e]nv keys/a.pem" })).toMatchObject({
+      title: "Read a file",
+      detail: ".env\nkeys/a.pem\n\nsort .[e]nv keys/a.pem",
+    })
+    expect(ask("read", [".env"], {}).detail).toBe(".env")
+    expect(
+      ask("bash", ["make", "after-screen-command make"], { command: "make", reason: " Ask again\u200B. " }),
+    ).toMatchObject({ detail: "make", note: "Ask again\\u{200b}." })
+  })
+
+  test("typing in a terminal shows what would be typed, and is allowed only then", () => {
+    const ask = (permission: string, metadata: Record<string, unknown>) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission, patterns: ["other:pty_1"], metadata }, "/repo")!
+    const typed = ask("terminal_input", { id: "pty_1", title: "zsh", text: "ls \u200B\nmake", enter: true, keys: ["ctrl+c"] })
+    expect(typed).toMatchObject({
+      title: "Type in a terminal",
+      detail: "Terminal: zsh (pty_1)\nText to type:\nls \\u{200b}\nmake\nThen presses Enter\nKeys to press: ctrl+c",
+    })
+    expect(typed.denyOnly).toBeUndefined()
+    expect(ask("terminal_input", { id: "pty_1", title: "zsh" })).toMatchObject({
+      note: "This does not show what would be typed. Allow it on your computer.",
+      denyOnly: true,
+    })
+    expect(ask("terminal", { id: "pty_1", title: "zsh", action: "signal", signal: "kill" })).toMatchObject({
+      title: "Use a terminal",
+      detail: "Terminal: zsh (pty_1)\nSend a signal to its program\nSignal: kill",
+    })
+  })
+
+  test("an edit shows its files and the change, and is allowed only when all of it is shown", () => {
+    const ask = (metadata: Record<string, unknown>) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission: "edit", patterns: ["src/a.ts"], metadata }, "/repo")!
+    expect(ask({})).toMatchObject({ detail: "src/a.ts", note: "Open it on your computer to see the change." })
+    expect(ask({}).denyOnly).toBeUndefined()
+    expect(ask({ command: "echo x > src/a.ts" })).toMatchObject({ detail: "src/a.ts\n\necho x > src/a.ts" })
+    expect(ask({ command: "echo x > src/a.ts" }).note).toBeUndefined()
+    expect(ask({ diff: "-a\r\n+b\u200B\r\n" })).toEqual({
+      id: "per_1",
+      sessionID: "ses_1",
+      directory: "/repo",
+      title: "Edit files",
+      detail: "src/a.ts\n\n-a\n+b\\u{200b}\n",
+    })
+    const long = ask({ diff: `+${"a".repeat(12_000)}` })
+    expect(long).toMatchObject({ note: "Too long to show here. Allow it on your computer.", denyOnly: true })
+    expect(long.detail).toHaveLength(12_000)
+  })
+
   test("reads questions with their options", () => {
     expect(
       questionView(
