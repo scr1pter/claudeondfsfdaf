@@ -124,6 +124,8 @@ const PDF_TOKEN_BYTES = 25
 const MEDIA_TOKEN_BYTES = 500
 // The most that is unpacked to find a PDF's pages, far above what the list of them takes.
 const PDF_LIST_BYTES = 16_000_000
+// What the shortest list counts for in that, since each one takes some time.
+const PDF_LIST_LEAST = 4_096
 
 // A file's tokens by what is in it, not by the length of its base64. Undefined for one that is sent as text or by link.
 function fileTokens(kind: string, data: unknown) {
@@ -162,20 +164,24 @@ function pdfPages(file: Buffer) {
   const named = (part: string) => part.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0
   const lists = [...text.matchAll(/\/Type\s*\/ObjStm\b/g)].reduce(
     (found, list) => {
-      // The first one that cannot be unpacked, or is too long together with those before it, ends the search.
-      if (!found.whole) return found
+      // The first one that cannot be unpacked, or is too long together with those before it, ends the search. What is
+      // named before the end of the last one belongs to it, so that no part of the file is looked through twice.
+      if (!found.whole || list.index < found.end) return found
       const start = text.indexOf("\n", text.indexOf("stream", list.index)) + 1
-      const part = unpack(file.subarray(start, text.indexOf("endstream", start)), {
-        maxOutputLength: Math.max(1, found.left),
-      })
+      const end = text.indexOf("endstream", start)
+      const part =
+        end < 0 || found.left <= 0
+          ? Option.none<Buffer>()
+          : unpack(file.subarray(start, end), { maxOutputLength: found.left })
       if (Option.isNone(part)) return { ...found, whole: false }
       return {
         ...found,
         pages: found.pages + named(part.value.toString("latin1")),
-        left: found.left - part.value.length,
+        left: found.left - Math.max(PDF_LIST_LEAST, part.value.length),
+        end,
       }
     },
-    { pages: 0, left: PDF_LIST_BYTES, whole: true },
+    { pages: 0, left: PDF_LIST_BYTES, whole: true, end: 0 },
   )
   // One made for the web says at its beginning how many pages it has.
   const web = Number(/\/Linearized\b[^>]*\/N\s+(\d+)/.exec(text.slice(0, 2_048))?.[1] ?? 0)
