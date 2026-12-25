@@ -2234,6 +2234,26 @@ describe("tool.terminal input safety", () => {
         [["if true; then", `cd ${outside}`, "fi", `cd ${directory}`, cat], "typed"],
       ],
     ],
+    [
+      "to the folders the shell was in before, where it goes back to one or calls a function",
+      (outside: string, directory: string): (readonly [string[], string])[] => [
+        // A way back to a folder the shell was in before.
+        [[`cd ${outside}`, `cd ${directory}`, `cd - && ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory}`, `cd -\n${cat}`], "refused"],
+        [[`pushd ${outside}`, `pushd ${directory}`, `popd && ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory}`, 'cat "$OLDPWD/private/a.txt"'], "refused"],
+        [[`cd ${outside}`, `cd ${directory}`, "cat ~-/private/a.txt"], "asked as written"],
+        [[`cd ${outside}`, `cd ${directory}`, `cd -P -- - && ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory}`, "cd - && ls", `cd ${directory}`, cat], "typed"],
+        [["pushd packages && ls && popd", cat], "typed"],
+        // What a name of the terminal's own does, and a line from its history, only a run tells.
+        [[`go() { cd ${outside}; }`, `go\n${cat}`], "refused"],
+        [[`function go { cd ${outside}; }`, `go && ${cat}`], "refused"],
+        [[`cd ${outside}`, `cd ${directory}`, `!-2\n${cat}`], "asked as written"],
+        [["show() { ls; }", "show", cat], "typed"],
+        [["git log -1 -- - ; echo - | cat -", cat], "typed"],
+      ],
+    ],
   ] as const)
     ptyTest(`a line is held ${name}`, () =>
       project(({ directory }) =>

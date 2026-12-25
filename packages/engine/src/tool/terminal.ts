@@ -20,6 +20,7 @@ import { Session } from "@/session/session"
 import { PlanShell } from "@/session/plan-shell"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { InstanceState } from "@/effect/instance-state"
+import { containsPath, type InstanceContext } from "@/project/instance-context"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Plugin } from "@/plugin"
 import { TaskNotify } from "@/task/notify"
@@ -264,6 +265,23 @@ const standing = new Map<PtyID, Standing & { readonly at: number }>()
 // By the shells that lines started there and that still run: the folders the rest of those lines, or the shell above,
 // may be in once that shell ends.
 const above = new Map<PtyID, ReadonlyMap<number, Pick<Standing, "folders" | "lost">>>()
+// Every folder the terminal's shells have been in, for the lines that go back to one of them.
+const visited = new Map<PtyID, Set<string>>()
+// The names of functions that lines typed there define: what they do, a line that calls one does not say.
+const functions = new Map<PtyID, Set<string>>()
+const DEFINES = /(?:\b(?:function|filter)\s+(?:global:)?([\w:.+-]+))|([\w:.+-]+)\s*\(\s*\)/gi
+// `cd -`, `popd`, `pushd` alone, `cd +1` and the like, and a word that starts at such a folder (`~-/a.txt`, `~2`).
+const BACK = new RegExp(
+  [
+    String.raw`(?:^|[\s;&|({"'\`])(?:popd|pop-location|prevd|nextd|cdh)\b`,
+    String.raw`(?:^|[\s;&|({"'\`])(?:cd|chdir|pushd|set-location|sl)\s+(?:-[-LPe@]+\s+)*["']?[-+]\d*["']?(?=$|[\s;&|)}"'\`])`,
+    String.raw`(?:^|[\s;&|({"'\`])pushd\s*(?=$|[;&|\n])`,
+    String.raw`(?:^|[;&|({]\s*)-(?=$|[\s;&|)}])`,
+    String.raw`\b(?:OLDPWD|DIRSTACK)\b`,
+  ].join("|"),
+  "i",
+)
+const STACK = /(?:^|[\s"'`=:({;&|])~[-+]?(?:\d+|(?<=-))(?=$|[\s/;&|)}"'`])/
 // By then a shell at its prompt has begun to read what was typed.
 const READ_WITHIN = 250
 // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
@@ -279,6 +297,8 @@ const forget = (id: PtyID) => {
   changed.delete(id)
   standing.delete(id)
   above.delete(id)
+  visited.delete(id)
+  functions.delete(id)
   outside.delete(id)
   locks.delete(id)
 }
@@ -295,6 +315,9 @@ const standingOf = (
   const reader = PtyProcess.reader(info.pid, Shell.name(info.command))
   const now = [...new Set(reader.places.flatMap((place) => place.folder ?? []))]
   const { pid, folder } = reader.places[reader.places.length - 1]
+  const been = visited.get(info.id) ?? new Set<string>()
+  visited.set(info.id, been)
+  for (const folder of [...(typed?.folders ?? []), ...now]) been.add(folder)
   if (!typed)
     return now.length > 0
       ? { folders: now, last: folder ?? now[0], lost: false }
@@ -338,6 +361,21 @@ const standingOf = (
   }
   const folders = [...new Set([typed.last, ...now, ...typed.folders])]
   return { ...typed, folders: folders.slice(0, MOST_STANDING), cut: typed.cut || folders.length > MOST_STANDING }
+}
+// For a line that goes back to a folder the shells have been in, or calls a function: it may be in any of those, the
+// ones outside the project first, then the last ones.
+const returning = <T extends Standing>(id: PtyID, stands: T, text: string, instance: InstanceContext): T => {
+  const names = functions.get(id) ?? new Set<string>()
+  const calls = text.split(/[\s;&|(){}"'`]+/).some((word) => names.has(word))
+  if (!calls && !BACK.test(text) && !STACK.test(text)) return stands
+  const been = [...(visited.get(id) ?? [])].toReversed()
+  const beyond = [...new Set([...stands.folders, ...been.filter((folder) => !containsPath(folder, instance))])]
+  return {
+    ...stands,
+    folders: [...new Set([...beyond, ...been])].slice(0, MOST_STANDING),
+    lost: stands.lost || calls || STACK.test(text),
+    cut: stands.cut || beyond.length > MOST_STANDING,
+  }
 }
 // The watch with that forgetting added: an ended terminal takes no more input, however it ended.
 const remembered = (id: PtyID, watch: PtyHold.Watch): PtyHold.Watch => ({
@@ -611,6 +649,7 @@ export const TerminalTool = Tool.define<
             (manual && process.platform !== "win32" && !PtyProcess.prompting(info.pid, Shell.name(info.command)))
           const continuation = program ? undefined : Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
           let line = pending.get(info.id) ?? EMPTY
+          const instance = yield* InstanceState.context
           const held = !program && ctx.heldRules ? (yield* ctx.heldRules("external_directory")).length > 0 : false
           const stopped = strokes.slice(0, 1).some((stroke) => "key" in stroke && stroke.key === "ctrl-c")
           let stands: ReturnType<typeof standingOf> | undefined = held ? standingOf(info, stopped) : undefined
@@ -623,13 +662,18 @@ export const TerminalTool = Tool.define<
               const hooked = tainted.has(info.id) || HOOKS.test(line.text)
               if (HOOKS.test(line.text)) tainted.add(info.id)
               const recalled = line.recalled === true || HISTORY.test(line.text) || hooked
+              const from = stands && returning(info.id, stands, line.text, instance)
+              const back = from !== stands
+              const names = functions.get(info.id) ?? new Set<string>()
+              functions.set(info.id, names)
+              for (const [, word, name = word] of line.text.matchAll(DEFINES)) names.add(name)
               const scan = yield* permission.ask(ctx, {
                 command: line.text,
                 cwd: info.cwd,
                 shell,
                 changed: changed.has(info.id) || !own(info, ctx) || (yield* pty.typed(info.id)),
                 unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
-                standing: stands,
+                standing: from,
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
                 recalled:
@@ -646,10 +690,12 @@ export const TerminalTool = Tool.define<
                 stands = {
                   ...scan.leaves,
                   folders: all.slice(0, MOST_STANDING),
-                  lost: scan.leaves.lost || lost,
+                  // Where a line leads that goes back, or that is not known, only a run of it tells.
+                  lost: scan.leaves.lost || lost || back || recalled || !line.exact,
                   cut: scan.leaves.cut || all.length > MOST_STANDING,
                 }
               }
+              for (const folder of stands?.folders ?? []) visited.get(info.id)?.add(folder)
               return scan
             }),
           )
