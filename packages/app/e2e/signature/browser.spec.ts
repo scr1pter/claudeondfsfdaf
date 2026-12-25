@@ -908,6 +908,45 @@ test("the project's dev server starts from the empty page and opens once it answ
   await expect.poll(async () => (await view(page)).shown).toBe(true)
 })
 
+/** The dev server here answers no more, its terminal is gone, and nothing told this window. */
+async function endServer(page: Page) {
+  await page.route("http://localhost:4321/**", (route) => route.abort())
+  await page.route(/\/pty\/pty_site(?:\?|$)/, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" })
+      : route.fallback(),
+  )
+}
+const notStarted = (page: Page) => page.getByText(/^Could(?:n[’']t| not) start vector-web/)
+
+test("a dev server that crashes unseen can be started again, and is not said to have failed to start", async ({
+  page,
+}) => {
+  await open(page, { browser: "empty" })
+  const card = browser(page).locator('[data-slot="card"]')
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(card).toHaveCount(0)
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
+  await expect(page.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  await endServer(page)
+  await expect(page.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Stop vector-web" })).toHaveCount(0)
+  await expect(notStarted(page)).toHaveCount(0)
+})
+
+test("a dev server that ends unseen before it answers is said once not to have started", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  await endServer(page)
+  const card = browser(page).locator('[data-slot="card"]')
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(notStarted(page).first()).toBeVisible()
+  await expect(card.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
+  await page.waitForTimeout(2_500)
+  await expect(notStarted(page)).toHaveCount(1)
+})
+
 test("a dev server that could not be stopped keeps its Stop button", async ({ page }) => {
   await open(page, { browser: "empty" })
   const removals: string[] = []

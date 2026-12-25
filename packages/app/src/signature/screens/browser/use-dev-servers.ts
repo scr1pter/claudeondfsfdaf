@@ -97,6 +97,16 @@ export function createDevServers(input: {
       void probePreviewUrl(`http://${address(server)}`).then((up) => {
         const id = key(server)
         setState("up", id, up)
+        const tab = startedServer(id)
+        // The end of one started in Settings, or by a window that is gone, is told to nobody here.
+        if (!up && tab)
+          void endedThere(sdk().client, tab).then((ended) => {
+            if (!ended || startedServer(id) !== tab) return
+            const failed = !!beginningServer(id)
+            setStartedServer(id, undefined)
+            setBeginningServer(id, undefined)
+            if (failed) notStarted(server)
+          })
         const begun = beginningServer(id)
         if (!begun) return
         if (up) {
