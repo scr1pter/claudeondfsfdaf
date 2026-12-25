@@ -289,7 +289,9 @@ test("what happens while a server is read is not undone by its older answers", a
   const gate = Promise.withResolvers<void>()
   box.held = gate.promise
   await open(page, [box])
-  await expect.poll(() => box.read.some((url) => url.startsWith("/permission"))).toBe(true)
+  // Both are on their way: what is asked for only after the events would rightly have the last word.
+  for (const path of ["/permission", "/session/status"])
+    await expect.poll(() => box.read.some((url) => url.startsWith(path))).toBe(true)
   const made = session("ses_new", "Notarize", 0)
   box.emit("session.status", { sessionID: "ses_box", status: { type: "idle" } })
   box.emit("permission.replied", { sessionID: "ses_ask", requestID: ask.id, reply: "once" })
