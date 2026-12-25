@@ -75,7 +75,7 @@ async function pickPro(page: Page) {
   await button(page, "Pick an element").click()
   await page.locator("#fake-native-view[data-picking]").waitFor()
   await page.locator("#fake-native-view .plan-card.pro").click()
-  await expect(note(page)).toBeVisible()
+  await expect(note(page).getByRole("textbox")).toBeFocused()
 }
 
 // The last is the narrowest the panel can be dragged to.
@@ -590,7 +590,10 @@ test("the page is shown in light with any device, and as it is again once Inspec
 test("the keyboard keeps a place when Session usage or Open in a window takes its button away", async ({ page }) => {
   await open(page)
   await button(page, "Expand to full view").click()
-  await page.getByRole("button", { name: /^Session usage/ }).last().press("Enter")
+  await page
+    .getByRole("button", { name: /^Session usage/ })
+    .last()
+    .press("Enter")
   await expect(page.getByRole("tab", { name: "Context", exact: true })).toBeFocused()
   await page.getByRole("tab", { name: "Browser", exact: true }).click()
   await button(page, "Open in a window").press("Enter")
@@ -664,9 +667,9 @@ test("closing the drawer keeps the pick, its note and the frozen page", async ({
 test("an ask to open a site names it in the chat and in the sidebar", async ({ page }) => {
   await open(page, { browser: "waiting" })
   const ask = page.locator('[data-vxs-composer="ask"]')
-  await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
+  // The question names the site alone. What Allow always saves is beside its button, as an address.
+  await expect(ask.getByText("Open vectordev.ai in Vector’s browser", { exact: true })).toBeVisible()
   await expect(ask).toContainText("Allow always lasts until Vector quits. Local servers never ask.")
-  await expect(ask).not.toContainText("https://")
   await expect(page.locator("#root")).toContainText("Wants to open vectordev.ai")
 })
 

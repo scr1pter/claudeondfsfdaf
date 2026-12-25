@@ -118,6 +118,8 @@ export function createInspect(browser: BrowserController) {
   // ---- Picking ----
   // Each start, stop and change of picking is a turn: what an earlier one was waiting for no longer counts.
   let turn = 0
+  /** The turn the desktop has begun picking for. Its word that the one before it has stopped can come after the next start. */
+  let live = -1
   const pickable = () =>
     (available || !!picker) &&
     browser.desktop &&
@@ -174,7 +176,8 @@ export function createInspect(browser: BrowserController) {
     const answer = await picker
       .previewInspect({ contextId: browser.contextId, command: "pick", root: sdk().directory })
       .catch(() => ({ ok: false as const, reason: "failed" as const }))
-    if (mine !== turn || answer.ok) return
+    if (mine !== turn) return
+    if (answer.ok) return void (live = mine)
     refused(answer.reason)
     leave()
   }
@@ -256,7 +259,7 @@ export function createInspect(browser: BrowserController) {
     const stop = picker?.onPreviewInspect((event) => {
       if (event.contextId !== browser.contextId || !pick.aiming) return
       if (event.type === "picked") return picked(event.picked, event.more)
-      if (event.type !== "stopped" || event.reason === "picked") return
+      if (event.type !== "stopped" || event.reason === "picked" || live !== turn) return
       // They made the tab private themselves: picking is over, and nothing went wrong.
       if (event.reason !== "user" && event.reason !== "private") refused(event.reason)
       leave()
