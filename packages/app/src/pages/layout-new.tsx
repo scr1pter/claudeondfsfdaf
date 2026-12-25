@@ -70,6 +70,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { installActivityEventBridge } from "@/services/activity-service"
 import { SDKProvider } from "@/context/sdk"
 import { useServerSync } from "@/context/server-sync"
+import { useProjectTrustBeforeLaunch, useProjectTrustMissing } from "@/components/project-trust-prompt"
 import { useServerSDK } from "@/context/server-sdk"
 import { DialogReportBug } from "@/components/dialog-report-bug"
 import { isSettingsTab } from "@/components/settings-v2/settings-registry"
@@ -680,6 +681,7 @@ export default function NewLayout(props: ParentProps) {
   const planMode = usePlanMode()
   const command = useCommand()
   const dialog = useDialog()
+  const askTrust = useProjectTrustBeforeLaunch()
   const serverSync = useServerSync()
   const serverSDK = useServerSDK()
   // What this layout draws over the app today and a place or overlay file can take over (signature/frame/doors.ts).
@@ -2246,8 +2248,17 @@ export default function NewLayout(props: ParentProps) {
   const launcherUnused = () => {
     const folder = activeWorkspaceScope().sourcePath
     const sync = agentEngine().sync
-    return unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined)
+    return {
+      ...unusedByAgents(sync.data.config, folder ? sync.child(folder, { bootstrap: false })[0].config : undefined),
+      settings: untrusted(),
+    }
   }
+  const launchFolder = () => {
+    const folder = activeWorkspaceScope().sourcePath
+    const sdk = agentEngine().sdk
+    return folder ? { client: sdk.createClient({ directory: folder }), scope: sdk.scope } : undefined
+  }
+  const untrusted = useProjectTrustMissing(() => (surfaces.launcher.open() && launchFolder()) || undefined)
 
   const parallelRuntimeReady = () =>
     parallelRuntime() === "vector" ? parallelModelOptions().length > 0 : externalReady(parallelRuntime())
@@ -3290,6 +3301,11 @@ export default function NewLayout(props: ParentProps) {
       setParallelError(elsewhere)
       return
     }
+    const vector =
+      parallelLaunchMode() === "swarm" ||
+      (parallelCompareRuntimes() ? readyComparisonRuntimes().includes("vector") : parallelRuntime() === "vector")
+    const target = vector && launchReady() ? launchFolder() : undefined
+    if (target) await askTrust(target)
     await (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
   }
 
@@ -6581,7 +6597,7 @@ export default function NewLayout(props: ParentProps) {
                   (parallelCompareRuntimes()
                     ? readyComparisonRuntimes().includes("vector")
                     : parallelRuntime() === "vector")) &&
-                (launcherUnused().servers.length > 0 || launcherUnused().plugins)
+                (launcherUnused().servers.length > 0 || launcherUnused().plugins || launcherUnused().settings)
               }
             >
               <p
@@ -6590,6 +6606,11 @@ export default function NewLayout(props: ParentProps) {
                 title={launcherUnused().servers.join(", ")}
               >
                 {[
+                  ...(launcherUnused().settings
+                    ? [
+                        "This repository’s own Vector settings are not trusted as they are now, so Vector agents in a new workspace work without its rules. You can trust it in Settings, under Repository trust.",
+                      ]
+                    : []),
                   ...(launcherUnused().plugins
                     ? [
                         "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",

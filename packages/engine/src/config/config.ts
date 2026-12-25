@@ -679,6 +679,7 @@ type State = {
   loaded: Loaded
   configDirectory: string | undefined
   deps: Fiber.Fiber<void>[]
+  /** The settings the folder last reported: those it loaded, until a status finds others in their place. */
   trust: WorkspaceTrust.Snapshot
   trustInputs: readonly string[]
   trustInputWorkspace: string
@@ -3100,50 +3101,74 @@ const layer = Layer.effect(
       )
     })
 
+    const reread = Effect.fnUntraced(function* (s: State) {
+      const directory = Flag.VECTOR_DISABLE_PROJECT_CONFIG ? undefined : yield* InstanceState.directory
+      return yield* Effect.promise(() =>
+        WorkspaceTrust.reread({ workspace: s.trustInputWorkspace, inputs: s.trustInputs, directory }),
+      )
+    })
+
     const trust = Effect.fn("Config.trust")(function* () {
       return yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(async () => {
-          const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
-          const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
-          return {
-            ...status,
-            changed: !status.trusted && approval,
-            // An approval applies once the folder reloads, which waits for the work running there: until then the
-            // settings it loaded without trust stay ignored, though they are now trusted.
-            ignored:
-              (!status.trusted || !s.trusted) &&
-              !Flag.VECTOR_PURE &&
-              (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
-            settings: WorkspaceTrust.hasInputs(s.trust),
-            // Not when the workspace's approval is of other files, as when another folder of it approved what it
-            // read later: nobody withdrew anything there, and the folder keeps what it loaded.
-            revoked: s.trusted && !approval,
+        Effect.gen(function* () {
+          // Settings changed since the folder opened, by a pull or an editor, are the ones a new agent's copy gets, so
+          // the approval has to cover those. The folder itself keeps what it loaded. Settings that were reported as not
+          // approved stay the ones reported, or an approval of what somebody was shown could cover what came after it.
+          const known = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, s.trust))
+          const now = WorkspaceTrust.unavailableReason(s.trust) === undefined ? yield* reread(s) : undefined
+          if (now && now.trust.fingerprint !== s.trust.fingerprint) {
+            const approved = yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, now.trust))
+            if (known.trusted || approved.trusted || !WorkspaceTrust.hasInputs(s.trust)) {
+              s.trust = now.trust
+              s.trustInputs = now.inputs
+            }
           }
+          return yield* Effect.promise(() => trustStatus(s))
         }),
       )
     })
+
+    const trustStatus = async (s: State) => {
+      const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
+      const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
+      return {
+        ...status,
+        changed: !status.trusted && approval,
+        // An approval applies once the folder reloads, which waits for the work running there: until then the
+        // approved ones stay ignored, for none or for the ones approved before them.
+        ignored:
+          (!status.trusted || s.trustedSnapshot?.fingerprint !== s.trust.fingerprint) &&
+          !Flag.VECTOR_PURE &&
+          (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
+        settings: WorkspaceTrust.hasInputs(s.trust),
+        // Not when the workspace's approval is of other files, as when another folder of it approved what it
+        // read later: nobody withdrew anything there, and the folder keeps what it loaded.
+        revoked: s.trusted && !approval,
+      }
+    }
 
     const approve = Effect.fn("Config.approve")(function* () {
       // A defect, which POST /config/trust answers with its bodiless 400; `vector trust approve` refuses first.
       if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
       return yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(async () => {
+        Effect.gen(function* () {
           // What gets approved is what the folder last reported, and only while it is still what is on disk: the next
           // load reads the files as they are now, so approving older ones reported trust for settings that stayed
           // ignored. A refusal reports the files as they are now instead, and an approval after it covers those: the
           // folder keeps its loaded settings until it reloads, which waits for the work running there, and until then
           // every approval would be refused again.
           if (WorkspaceTrust.unavailableReason(s.trust) === undefined) {
-            const current = await WorkspaceTrust.snapshot(s.trustInputWorkspace, s.trustInputs).catch(() => undefined)
-            if (current?.fingerprint !== s.trust.fingerprint) {
+            const current = yield* reread(s)
+            if (current?.trust.fingerprint !== s.trust.fingerprint) {
               if (!current) return false
-              s.trust = current
+              s.trust = current.trust
+              s.trustInputs = current.inputs
               // Files approved before as they are now, such as a trusted branch checked out again, need no approval but
               // still the reload that loads them: the status now says trusted, so no client offers another approval.
-              return (await WorkspaceTrust.status(Global.Path.state, current)).trusted
+              return (yield* Effect.promise(() => WorkspaceTrust.status(Global.Path.state, current.trust))).trusted
             }
           }
-          await WorkspaceTrust.approve(Global.Path.state, s.trust)
+          yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, s.trust))
           return true
         }),
       )
@@ -3159,7 +3184,9 @@ const layer = Layer.effect(
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.tryPromise({
           try: async () => {
-            if (!s.trusted || Flag.VECTOR_PURE) return false
+            // The ones it loaded with their approval, whatever stands in the folder by now.
+            const loaded = s.trustedSnapshot
+            if (Flag.VECTOR_PURE) return false
             // loaded() omits TUI settings and declined inputs; inheritance must compare the exact capture inputs.
             const inputs = s.trustInputs.map((input) => {
               if (FSUtil.contains(s.trustInputWorkspace, input)) {
@@ -3171,7 +3198,11 @@ const layer = Layer.effect(
               return input
             })
             const child = await WorkspaceTrust.snapshot(directory, inputs)
-            return WorkspaceTrust.inherit(Global.Path.state, s.trust, child)
+            // Or the ones approved since, which the folder loads once its own work ends. Either has to have the approval.
+            return (
+              (loaded !== undefined && (await WorkspaceTrust.inherit(Global.Path.state, loaded, child))) ||
+              (await WorkspaceTrust.inherit(Global.Path.state, s.trust, child))
+            )
           },
           catch: (cause) => cause,
         }).pipe(Effect.orElseSucceed(() => false)),

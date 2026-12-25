@@ -65,6 +65,7 @@ import { Hash } from "@vectordevai/core/util/hash"
 import { Plugin } from "../plugin"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
 import { type LanguageModelV3, type LanguageModelV3CallOptions } from "@ai-sdk/provider"
+import { Integration } from "@vectordevai/core/integration"
 import { ModelCatalog } from "@vectordevai/core/model-catalog"
 import { OAUTH_DUMMY_KEY } from "@/auth"
 import { Auth } from "../auth"
@@ -2817,6 +2818,21 @@ const layer = Layer.effect(
         if (baseURL !== undefined) options["baseURL"] = baseURL
         if (consent) requirePluginDestination(consent, baseURL)
         if (options["apiKey"] === undefined && provider.key) options["apiKey"] = provider.key
+        // A provider that lists more than its key has none yet, and without one the SDK sends the key of the company it
+        // is made for. Amazon Bedrock signs with several, and Google's SDK reads its own before the others.
+        if (
+          options["apiKey"] === undefined &&
+          model.providerID !== ProviderV2.ID.amazonBedrock &&
+          providerEnvironmentAllowed(model.providerID) &&
+          !(model.api.npm === "@ai-sdk/google" && envs["GOOGLE_GENERATIVE_AI_API_KEY"])
+        ) {
+          const name = provider.env.find((name) => envs[name] && !Integration.PLACE.test(name))
+          const maker = { "@ai-sdk/openai": "openai", "@ai-sdk/anthropic": "anthropic" }[model.api.npm]
+          if (name) options["apiKey"] = envs[name]
+          // An empty key says that there is none.
+          if (!name && maker && maker !== model.providerID && Object.hasOwn(s.catalogIDs, model.providerID))
+            options["apiKey"] = ""
+        }
         if (model.providerID === "gitlab") {
           if (credential?.type === "oauth" && !consent && options.apiKey === credential.access)
             options.instanceUrl = requireGitlabOAuthEndpoint(credential, options)
