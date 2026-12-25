@@ -1,4 +1,4 @@
-import { followups, signature } from "../utils/app"
+import { followups, signature, terminalBox } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import {
   assistantInfo,
@@ -161,7 +161,7 @@ test("a message the queue refuses late joins no terminal command written since, 
   await refuse()
   await expect(toast(page, /save|full/i).first()).toBeVisible()
   await expect(composer(page)).toHaveText("git status")
-  await expect(composer(page)).toHaveClass(/font-mono/)
+  await expect(terminalBox(composer(page))).toBeVisible()
   await page.keyboard.press("Escape")
   await page.keyboard.press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")

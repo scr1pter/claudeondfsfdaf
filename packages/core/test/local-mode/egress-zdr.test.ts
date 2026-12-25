@@ -43,6 +43,8 @@ const AGREED: LocalMode.EventZdr = {
 }
 
 const state: { handle?: EgressGuard.Handle } = {}
+// Other test files share this process and its log, so it starts empty here.
+beforeAll(() => Egress.erase())
 beforeAll(() => {
   state.handle = Egress.backstop()
   Egress.configure(LocalPolicy.OFF)

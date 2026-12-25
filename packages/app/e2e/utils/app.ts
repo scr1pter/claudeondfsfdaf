@@ -207,3 +207,7 @@ export async function keyboardAt(page: Page) {
       .join(" ")
   })
 }
+
+/** The box when it waits for a terminal command: it asks for one, in its placeholder or, in today's design, its name. */
+export const terminalBox = (composer: Locator) =>
+  composer.and(composer.page().locator('[aria-placeholder^="Run a terminal"], [aria-label^="Run a terminal"]'))

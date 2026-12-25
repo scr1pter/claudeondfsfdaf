@@ -37,6 +37,7 @@ import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { ServerConnection } from "@/context/server"
 import { useFollowups } from "@/features/followup/followup-queue"
+import { beforeStop } from "@/features/followup/unread"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { stopComputer } from "@/features/computer/stop-computer"
 import { helperTargets, stopSession } from "@/features/background-tasks/stop-helpers"
@@ -815,14 +816,12 @@ export const useSessionTaskCommands = () => {
     stopWaits(sessionID)
     stopComputer(platform, sessionID)
     // Stop pauses the conversation's queue until Resume, as the composer's Stop does (I7).
-    void followups.pause(
-      ServerConnection.key(serverSDK().server),
-      sessionID,
-      "aborted",
-      sync().data.session_working(sessionID),
-    )
+    const server = ServerConnection.key(serverSDK().server)
+    void followups.pause(server, sessionID, "aborted", sync().data.session_working(sessionID))
+    const client = sdk().client
+    const unread = beforeStop({ client, sessionID, queue: followups.unread(server, sessionID) })
     const result = await stopSession({
-      client: sdk().client,
+      client,
       sessionID,
       capabilities: tasks.capabilities(),
       targets: helperTargets(agents()),
@@ -834,7 +833,9 @@ export const useSessionTaskCommands = () => {
       })
       return undefined
     })
+    if (!result || result.goesOn) unread.failed()
     if (!result) return
+    if (!result.goesOn) void unread.stopped()
     if (result.failed > 0)
       showToast({
         variant: "error",

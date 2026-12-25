@@ -236,7 +236,8 @@ test("by keyboard alone: write, choose, create", async ({ page }) => {
       recurrence: { kind: "daily", time: "02:00" },
       runAt: "2026-11-12T02:00:00.000Z",
       targets: [{ directory: VECTOR, sessionId: "ses_warn" }],
-      model: expect.objectContaining({ id: expect.any(String), providerID: expect.any(String) }),
+      // The session it continues has a model of its own.
+      model: undefined,
     }),
   ])
   await expect(page.locator('[data-vxs-auto="form"]')).toHaveCount(0)
@@ -673,6 +674,37 @@ test("without a model an automation can run, the form says why and Create makes 
   await page.keyboard.press("Enter")
   await expect(page.locator('[data-vxs-auto="form"]')).toBeVisible()
   expect(await calls(page)).toEqual([])
+})
+
+test("a run that continues a session takes that session's model, and one beside it that starts anew needs one", async ({
+  page,
+}) => {
+  await open(page, { records: [], storage: lastUsed(GEMINI), before: () => ownKeys(page) })
+  await button(page, "New automation").click()
+  await task(page).fill("Review the branch")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  const note = page.locator("#vxs-auto-model")
+  await expect(note).toHaveText(/^Gemini 3 Pro can’t run an automation\./)
+  await page.getByRole("button", { name: /^Each run in vector: / }).click()
+  await page.getByRole("menuitemradio", { name: /^Continue: Warn/ }).click()
+  await expect(note).toBeEmpty()
+  await expect(create(page)).not.toHaveAttribute("aria-disabled")
+  const site = page.getByRole("checkbox", { name: /^vectordev\.ai \d/ })
+  await site.setChecked(true)
+  await expect(note).toHaveText(/^Gemini 3 Pro can’t run an automation\./)
+  await expect(create(page)).toHaveAttribute("aria-disabled", "true")
+  await site.setChecked(false)
+  await create(page).click()
+  await expect(page.getByText("Automation created", { exact: false })).toBeVisible()
+  expect(await calls(page)).toEqual([
+    [
+      "create",
+      expect.objectContaining({
+        model: undefined,
+        targets: [{ directory: expect.any(String), sessionId: "ses_warn" }],
+      }),
+    ],
+  ])
 })
 
 test("switch off: today's form names the model it takes, and makes nothing without one", async ({ page }) => {

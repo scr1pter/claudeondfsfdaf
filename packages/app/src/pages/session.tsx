@@ -139,6 +139,7 @@ import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-re
 import { ReviewPanelV2 } from "@/pages/session/v2/review-panel-v2"
 import { createReviewBlockActions } from "@/pages/session/v2/review-blocks"
 import { createReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
+import { fitsBesideChat, MIN_CHAT_WIDTH, MIN_REVIEW_PANEL_WIDTH } from "@/pages/session/chat-room"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useTerminalRequests } from "@/features/agents/terminal-requests"
 import { messageAtCursor } from "@/pages/session/message-cursor"
@@ -160,8 +161,6 @@ import { composerTakes, handoffPrompt, onComposerPrompt } from "@/utils/composer
 type ChangeMode = "git" | "branch" | "turn"
 type VcsMode = "git" | "branch"
 
-const MIN_REVIEW_PANEL_WIDTH = 240
-const MIN_CHAT_WIDTH = 280
 // What a panel that opens at its board's width leaves the chat, while a panel this wide still fits beside it. A person
 // can drag the chat narrower.
 const MIN_OPENING_CHAT_WIDTH = 360
@@ -666,8 +665,7 @@ export default function Page() {
   const crowded = createMemo(() => {
     const width = splitWidth()
     if (!width || !isDesktop() || !desktopReviewOpen() || browserRuns(sessionKey())) return false
-    const tasks = params.id ? backgroundTasksPane.dockedWidth(window.innerWidth) : 0
-    return width - tasks < MIN_CHAT_WIDTH + least()
+    return params.id ? !fitsBesideChat(width, least()) : width < MIN_CHAT_WIDTH + least()
   })
   // The editor has the stage in any window, and its own place for the conversation.
   const panelCovers = createMemo(() => (!isDesktop() || crowded()) && desktopSidePanelOpen() && !desktopCodespaceOpen())
@@ -2664,10 +2662,7 @@ export default function Page() {
               // Stop pauses the session's queue until Resume or a message sent from it (I7).
               void followups.pause(followupServer(), id, "aborted", sync().data.session_working(id))
             }}
-            unread={(id) => {
-              const server = followupServer()
-              return (drafts) => followups.putBack(server, id, drafts)
-            }}
+            unread={(id) => followups.unread(followupServer(), id)}
           />
         }
       />

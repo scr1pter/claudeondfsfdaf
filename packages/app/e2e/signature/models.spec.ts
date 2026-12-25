@@ -1024,7 +1024,7 @@ for (const { repository, speed } of [
   test(`flag on: beside a pane in a small window no chip lies over another (${repository ?? "vector"}, ${speed})`, async ({
     page,
   }) => {
-    await open(page, {}, { width: 1100 })
+    await open(page, {}, { width: 1100, sidebar: 383 })
     if (repository) {
       const directory = models().mock.directory
       await page.route(/\/project(?:\/current)?(?:\?|$)/, (route) => {
@@ -1104,7 +1104,7 @@ for (const { repository, speed } of [
   })
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
-  await open(page, { account: "free" })
+  await open(page, { account: "free" }, { sidebar: 383 })
   const row = page.locator('[data-component="vxs-chip-row"]')
   const label = chipOf(page).locator('[data-slot="label"]')
   await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
