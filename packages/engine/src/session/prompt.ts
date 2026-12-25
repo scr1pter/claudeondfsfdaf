@@ -3455,6 +3455,9 @@ const layer = Layer.effect(
       // The latest compaction that failed in this run with a message behind it.
       let passed: MessageID | undefined
       let step = 0
+      // The latest step of this run and the model it ran on, which has the room to summarise what it read. A message that
+      // came meanwhile can name one with less.
+      let wrote: Pick<SessionV1.User, "id" | "model" | "selected"> | undefined
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
       // Every message this run writes sorts after this ID, which is how the judge finds the requests the run answered.
@@ -3809,11 +3812,12 @@ const layer = Layer.effect(
           (yield* compaction.isOverflow({ tokens: grown.tokens, model })) &&
           (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model }))
         ) {
+          const by = wrote?.id === grown.id ? wrote : lastUser
           yield* compaction.create({
             sessionID,
             agent: lastUser.agent,
-            model: lastUser.model,
-            ...(lastUser.selected ? { selected: lastUser.selected } : {}),
+            model: by.model,
+            ...(by.selected ? { selected: by.selected } : {}),
             auto: true,
           })
           continue
@@ -4454,6 +4458,7 @@ const layer = Layer.effect(
             : short
               ? HEADROOM
               : yield* SessionCompaction.room({ messages: history, agent: stepAgent.name, model })
+          wrote = { id: handle.message.id, model: lastUser.model, selected: lastUser.selected }
           const result = yield* handle.process({
             user: lastUser,
             ...(room === undefined ? {} : { room }),
