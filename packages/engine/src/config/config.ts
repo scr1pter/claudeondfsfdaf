@@ -41,6 +41,7 @@ import { RemoteAuthError, RemoteError } from "@vectordevai/core/v1/config/error"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { ConfigPluginV1 } from "@vectordevai/core/v1/config/plugin"
 import { ConfigAgent } from "./agent"
+import { ConfigCompanyRules } from "./company-rules"
 import { ConfigCommand } from "./command"
 import { PromptTrust } from "./prompt-trust"
 import { PromptSource } from "@/session/prompt-source"
@@ -109,8 +110,8 @@ function writtenOut(
 
 /**
  * Merges a file into the config so far, of which `outside` has the rules without the repository's. The person's own
- * files replace a word for a whole tool with the patterns a later one names. A repository's and a company's patterns go
- * after the word, for every agent, one agent and a mode.
+ * files replace a word for a whole tool with the patterns a later one names. A repository's patterns go after the word,
+ * for every agent, one agent and a mode. A company's rules go over all of these last (ConfigCompanyRules).
  */
 function mergeSource(target: Info, source: Info, owner: Source["owner"], outside: Info): Info {
   const written = (rules: ConfigPermissionV1.Info, file?: ConfigPermissionV1.Info, own?: ConfigPermissionV1.Info) =>
@@ -124,7 +125,7 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
           }
         : agent,
     ) as Info["agent"]
-  const merged = mergeConfigConcatArrays(
+  return mergeConfigConcatArrays(
     {
       ...target,
       ...(target.permission && { permission: written(target.permission, source.permission, outside.permission) }),
@@ -133,39 +134,23 @@ function mergeSource(target: Info, source: Info, owner: Source["owner"], outside
     },
     source,
   )
-  if (owner !== "company") return merged
-  const placed = (key: "agent" | "mode") =>
-    mapValues(merged[key] ?? {}, (agent, name) => {
-      const company = source[key]?.[name]?.permission
-      return agent?.permission && company ? { ...agent, permission: companyLast(agent.permission, company) } : agent
-    }) as Info["agent"]
-  return {
-    ...merged,
-    ...(merged.permission && { permission: companyLast(merged.permission, source.permission ?? {}) }),
-    ...(merged.agent && { agent: placed("agent") }),
-    ...(merged.mode && { mode: placed("mode") }),
-  }
 }
 
-// A company's rules go after the person's, in the company's order. One stays where the person named it while a later rule
-// of theirs that asks or refuses may fit the same, which it would lift.
-function companyLast<T extends Record<string, unknown>>(rules: T, company: Record<string, unknown>): T {
-  const keys = Object.keys(rules)
-  const allows = (rule: unknown) =>
-    isRecord(rule) ? Object.values(rule).every((action) => action === "allow") : rule === "allow"
-  const moved = Object.keys(company).filter((key) =>
-    keys
-      .slice(keys.indexOf(key) + 1)
-      .every(
-        (later) => Object.hasOwn(company, later) || allows(rules[later]) || Wildcard.overlap(key, later)?.length === 0,
-      ),
-  )
-  return Object.fromEntries(
-    [...keys.filter((key) => !moved.includes(key)), ...moved].map((key) => {
-      const [rule, own] = [rules[key], company[key]]
-      return [key, isRecord(rule) && isRecord(own) ? companyLast(rule, own) : rule]
-    }),
-  ) as T
+// The rules of a company's files, a later one's over an earlier one's.
+function companyRulesOf(earlier: Info, config: Info): Info {
+  const next = rulesOf(config)
+  const agents = (key: "agent" | "mode") =>
+    mapValues(next[key] ?? {}, (agent, name) =>
+      agent?.permission
+        ? { ...agent, permission: ConfigCompanyRules.later(earlier[key]?.[name]?.permission ?? {}, agent.permission) }
+        : agent,
+    ) as Info["agent"]
+  return {
+    ...mergeConfig(earlier, next),
+    ...(next.permission && { permission: ConfigCompanyRules.later(earlier.permission ?? {}, next.permission) }),
+    ...(next.agent && { agent: { ...earlier.agent, ...agents("agent") } }),
+    ...(next.mode && { mode: { ...earlier.mode, ...agents("mode") } }),
+  }
 }
 
 // The rules a config names, for every agent and for single ones. Only the keys it sets: merging an undefined key would
@@ -175,6 +160,15 @@ const rulesOf = (config: Info): Info => ({
   ...(config.tools && { tools: config.tools }),
   ...(config.agent && { agent: config.agent }),
   ...(config.mode && { mode: config.mode }),
+})
+
+// The rest of a company's file: its rules are kept apart until all others stand.
+const withoutRules = (config: Info): Info => ({
+  ...omit(config, ["permission", "tools"]),
+  ...(config.agent && {
+    agent: mapValues(config.agent, (agent) => agent && omit(agent, ["permission"])) as Info["agent"],
+  }),
+  ...(config.mode && { mode: mapValues(config.mode, (agent) => agent && omit(agent, ["permission"])) as Info["mode"] }),
 })
 
 // The older modes are agents, and their rules come after those of the agent of that name. `person` is what the person's
@@ -2657,9 +2651,12 @@ const layer = Layer.effect(
         const companyFiles = new Set(managed.files)
         const sources: Source[] = []
         const addRules = (config: Info, owner: Source["owner"]) => {
+          if (owner === "company") {
+            companyRules = companyRulesOf(companyRules, config)
+            return
+          }
           userPermissions = mergeSource(userPermissions, rulesOf(config), owner, userPermissions)
           if (owner === "user") personRules = mergeSource(personRules, rulesOf(config), owner, personRules)
-          if (owner === "company") companyRules = mergeSource(companyRules, rulesOf(config), owner, companyRules)
         }
 
         const merge = (source: string, input: Info, kind?: ConfigPlugin.Scope) => {
@@ -2687,7 +2684,10 @@ const layer = Layer.effect(
           const safe = projectSource ? projectExecutableConfig(next, trusted, result) : next
           if (projectSource) Object.keys(safe.mcp ?? {}).forEach((name) => repositoryMcp.add(name))
           if (projectSource) projectGrants ||= grantsPermission(safe)
-          result = mergeSource(result, safe, owner, userPermissions)
+          result =
+            owner === "company"
+              ? mergeConfigConcatArrays(result, withoutRules(safe))
+              : mergeSource(result, safe, owner, userPermissions)
           if (!projectSource) addRules(safe, owner)
           sources.push({ source, owner, info: safe })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
@@ -2902,13 +2902,13 @@ const layer = Layer.effect(
             source: policy.source,
           })
           if (next.research) userResearch = mergeConfig(userResearch, { research: next.research })
-          result = mergeSource(result, omit(next, ["local", ...userOnly]), "company", userPermissions)
+          result = mergeConfigConcatArrays(result, withoutRules(omit(next, ["local", ...userOnly])))
           addRules(next, "company")
           sources.push({ source: policy.source, owner: "company", info: next })
           claimCommands(next.command, false)
         }
 
-        // What the settings come to without the repository's.
+        // What the settings come to without the repository's and the company's.
         const outsideAgents = mapValues(
           agentsWithModes(userPermissions, personRules, userPermissions),
           (agent) => agent?.permission ?? {},
@@ -2935,6 +2935,25 @@ const layer = Layer.effect(
         const outsidePermission = permissionWithTools(userPermissions, personRules, userPermissions)
         if (result.tools || result.permission)
           result.permission = inOrder(permissionWithTools(result, personRules, userPermissions), outsidePermission)
+
+        // The company's rules go over all others once those stand, for every agent and for one.
+        const company = {
+          permission: permissionWithTools(companyRules, {}, companyRules),
+          agent: pickBy(
+            mapValues(agentsWithModes(companyRules, {}, companyRules), (agent) => agent?.permission ?? {}),
+            (rules) => Object.keys(rules).length > 0,
+          ),
+        }
+        if (companyRules.tools) result.tools = { ...result.tools, ...companyRules.tools }
+        if (Object.keys(company.permission).length > 0)
+          result.permission = ConfigCompanyRules.over(result.permission ?? {}, company.permission)
+        result.agent = {
+          ...result.agent,
+          ...mapValues(company.agent, (rules, name) => ({
+            ...result.agent?.[name],
+            permission: ConfigCompanyRules.over(result.agent?.[name]?.permission ?? {}, rules),
+          })),
+        }
 
         if (!result.username) {
           try {
@@ -3044,14 +3063,19 @@ const layer = Layer.effect(
           ceiling:
             trusted && projectGrants
               ? {
-                  permission: outsidePermission,
-                  agent: pickBy(outsideAgents, (rules) => Object.keys(rules).length > 0),
+                  permission: ConfigCompanyRules.over(outsidePermission, company.permission),
+                  agent: pickBy(
+                    {
+                      ...outsideAgents,
+                      ...mapValues(company.agent, (rules, name) =>
+                        ConfigCompanyRules.over(outsideAgents[name] ?? {}, rules),
+                      ),
+                    },
+                    (rules) => Object.keys(rules).length > 0,
+                  ),
                 }
               : undefined,
-          company: {
-            permission: permissionWithTools(companyRules, {}, companyRules),
-            agent: mapValues(agentsWithModes(companyRules, {}, companyRules), (agent) => agent?.permission ?? {}),
-          },
+          company,
           research: {
             prefer: userResearch.research?.domains?.prefer ?? [],
             avoid: userResearch.research?.domains?.avoid ?? [],
