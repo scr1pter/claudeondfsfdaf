@@ -71,6 +71,7 @@ import { Shell } from "@vectordevai/core/shell"
 import { ShellID } from "@/tool/shell/id"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Token } from "@vectordevai/core/util/token"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
@@ -5554,6 +5555,12 @@ const layer = Layer.effect(
 
       // Shell snippets belong to the command template: an argument never creates a new snippet, and inside one each
       // argument is a quoted literal, so it cannot become shell syntax.
+      const held = (permission: string) =>
+        (planning ? PlanGuard.own(snippetRuleset) : snippetRuleset).filter(
+          (rule) =>
+            Wildcard.match(permission, rule.permission) &&
+            (rule.action === "deny" || (rule.action === "ask" && rule.pattern !== "*")),
+        )
       const shellOutputs = yield* Effect.gen(function* () {
         if (prepared.shellCommands.length === 0) return []
         const shellTool = (yield* registry.all()).find((item) => item.id === ShellID.ToolID)
@@ -5574,6 +5581,13 @@ const layer = Layer.effect(
                   ...(planning ? { extra: { [PlanShell.EXTRA]: true } } : {}),
                   metadata: () => Effect.void,
                   manual: () => manual,
+                  heldRules: (permission) => Effect.succeed(held(permission)),
+                  deniedResources: (request) =>
+                    Effect.succeed(
+                      request.patterns.filter(
+                        (pattern) => Permission.evaluate(request.permission, pattern, snippetRuleset).action === "deny",
+                      ),
+                    ),
                   ask: (request) =>
                     (planning || !Manual.ACTS.includes(request.permission)
                       ? Effect.succeed(snippetRuleset)
@@ -5591,7 +5605,23 @@ const layer = Layer.effect(
                     ),
                 },
               )
-              .pipe(Effect.map((result) => result.output)),
+              .pipe(
+                Effect.map((result) => result.output),
+                // The person sent it, so the person is told, and nothing of the command goes out.
+                Effect.catchDefect((error) => {
+                  if (error instanceof PermissionV1.DeniedError)
+                    return refusePlan(
+                      input.sessionID,
+                      `/${input.command} was not sent. It runs \`${command}\`, and a rule in your settings denies that (${error.permission} "${error.pattern}").`,
+                    )
+                  if (error instanceof PermissionV1.RejectedError || error instanceof PermissionV1.CorrectedError)
+                    return refusePlan(
+                      input.sessionID,
+                      `/${input.command} was not sent, because you did not allow \`${command}\`.`,
+                    )
+                  return Effect.die(error)
+                }),
+              ),
           { concurrency: "unbounded" },
         ).pipe(Effect.onInterrupt(() => Effect.sync(() => controller.abort())))
       })

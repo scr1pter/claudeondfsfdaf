@@ -760,6 +760,13 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "shopt -s globstar; cat ~/**/a.txt",
     "head ~/$NOWHERE/a.txt",
     "echo ~/private/a.txt | xargs cat",
+    // A search that is given no folder goes through the one it is in.
+    "cd ~ && rg x",
+    "cd ~ && rg -g '*.txt' x",
+    "cd ~ && grep -r x",
+    "cd ~ && find -name a.txt",
+    "bash -c 'cd ~ && grep -r x'",
+    "bash -c 'cd ~; cat private/a.txt'",
   ]
   // Lines whose folders only a run of them tells.
   const UNTOLD = [
@@ -917,6 +924,9 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         expect(yield* asked(`cat ${root}/${wild}`, [kept])).toEqual([kept])
       for (const wild of ["op*/b.txt", "kept?/b.txt", "*.txt"])
         expect(yield* asked(`cat ${root}/${wild}`, [kept])).toEqual([])
+      // Nor does a search in one folder, or in what another command prints, go through the one beside it.
+      for (const search of ["rg x open", "find open -name b.txt", "du -sh open", "ls | grep x", "ls | rg x"])
+        expect({ search, asked: yield* asked(`cd ${root} && ${search}`, [kept]) }).toEqual({ search, asked: [] })
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
     }),
