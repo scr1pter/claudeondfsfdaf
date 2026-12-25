@@ -6,6 +6,16 @@ export function match(input: string, pattern: string) {
   return (rule.endsWith(" *") && fits(text, rule.slice(0, -2))) || fits(text, rule)
 }
 
+/**
+ * Whether a pattern matches all that another one does: it matches its text then, but a "?" is one character only, and
+ * "ls *" matches "ls" alone too.
+ */
+export function covers(pattern: string, other: string) {
+  if (pattern === "*" || pattern === other) return true
+  if (pattern.includes("?") && other.includes("*")) return false
+  return match(other, pattern) && (!other.endsWith(" *") || match(other.slice(0, -2), pattern))
+}
+
 /** A text or a pattern as they are compared. */
 export function spelled(text: string) {
   // The desktop renderer has no `process` (VS-23d's holdback runs there), so it matches with case, as on Linux.
@@ -47,11 +57,33 @@ export function overlap(first: string, second: string) {
   if (other === "*") return [one]
   const stars = (pattern: string) => pattern.split("*").length - 1
   if (stars(one) * stars(other) > 12) return
+  if (differ(one, other)) return []
   const apart = (pattern: string) => (pattern.endsWith(" *") ? [pattern.slice(0, -2), pattern] : [pattern])
   const found = new Set(apart(one).flatMap((a) => apart(other).flatMap((b) => meet(a, b))))
   return [...found].map((pattern) =>
     pattern.endsWith(" *") && !found.has(pattern.slice(0, -2)) ? `${pattern}*` : pattern,
   )
+}
+
+// Whether two patterns begin or end with different text, so that nothing matches both. Lists of sites hold thousands of
+// patterns, nearly all of which are told apart here.
+function differ(one: string, other: string) {
+  const [a, b] = [ends(one), ends(other)]
+  const [start, end] = [Math.min(a.start.length, b.start.length), Math.min(a.end.length, b.end.length)]
+  return (
+    a.start.slice(0, start) !== b.start.slice(0, start) ||
+    a.end.slice(a.end.length - end) !== b.end.slice(b.end.length - end)
+  )
+}
+
+// The text before a pattern's first wildcard and after its last one. "ls *" matches "ls" alone too.
+function ends(pattern: string) {
+  const text = pattern.endsWith(" *") ? pattern.slice(0, -2) : pattern
+  const first = text.search(/[*?]/)
+  return {
+    start: first === -1 ? text : text.slice(0, first),
+    end: text === pattern ? text.slice(Math.max(text.lastIndexOf("*"), text.lastIndexOf("?")) + 1) : "",
+  }
 }
 
 function meet(one: string, other: string): string[] {

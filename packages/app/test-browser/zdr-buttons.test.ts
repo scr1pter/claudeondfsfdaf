@@ -93,7 +93,13 @@ const unused = (known: object = {}): object =>
   })
 
 beforeAll(async () => {
-  const user = { id: "msg_1", role: "user", sessionID: SESSION, model: { providerID: "acme", modelID: "coder" } }
+  const user = {
+    id: "msg_1",
+    role: "user",
+    sessionID: SESSION,
+    time: { created: 1 },
+    model: { providerID: "acme", modelID: "coder" },
+  }
   const data = {
     message: { [SESSION]: [user] },
     part: {},

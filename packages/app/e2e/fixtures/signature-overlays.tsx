@@ -191,6 +191,51 @@ function QuestionDemo() {
   )
 }
 
+/** A dialog whose buttons open the next one and close it in the same moment, in either order, and one with a field. */
+function HandoverDemo() {
+  const [first, setFirst] = createSignal(false)
+  const [second, setSecond] = createSignal<"dialog" | "question">()
+  const [saved, setSaved] = createSignal<string[]>([])
+  return (
+    <>
+      <button type="button" data-testid="start" onClick={() => setFirst(true)}>Start</button>
+      <output data-testid="saved">{saved().join("|")}</output>
+      <VxsDialog open={first()} onOpenChange={setFirst} width={440}>
+        <VxsDialogHeader title="First" closeLabel="Close First" />
+        <VxsDialogBody>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              setSaved((all) => [...all, String(new FormData(event.currentTarget).get("name"))])
+              setFirst(false)
+            }}
+          >
+            <input name="name" aria-label="Name" />
+            <button type="submit">Save</button>
+          </form>
+        </VxsDialogBody>
+        <VxsDialogFooter>
+          <button type="button" onClick={() => { setSecond("dialog"); setFirst(false) }}>Open, then close</button>
+          <button type="button" onClick={() => { setFirst(false); setSecond("dialog") }}>Close, then open</button>
+          <button type="button" onClick={() => { setSecond("question"); setFirst(false) }}>Ask, then close</button>
+          <button type="button" onClick={() => { setFirst(false); setSecond("question") }}>Close, then ask</button>
+        </VxsDialogFooter>
+      </VxsDialog>
+      <VxsDialog open={second() === "dialog"} onOpenChange={() => setSecond(undefined)} width={440}>
+        <VxsDialogHeader title="Second" closeLabel="Close Second" />
+        <VxsDialogBody><input aria-label="Second name" data-vxs-focus="" /></VxsDialogBody>
+      </VxsDialog>
+      <VxsDialog alert open={second() === "question"} onOpenChange={() => setSecond(undefined)} width={440}>
+        <VxsDialogHeader title="Second" description="Go on?" />
+        <VxsDialogFooter>
+          <button type="button">Go on</button>
+          <button type="button" data-vxs-safe onClick={() => setSecond(undefined)}>Cancel</button>
+        </VxsDialogFooter>
+      </VxsDialog>
+    </>
+  )
+}
+
 function RouteDemo() {
   const hair = createScrolledHairline()
   return (
@@ -336,6 +381,7 @@ function App() {
       {demo === "more" && <MoreMenu />}
       {demo === "dialog" && <DialogDemo />}
       {demo === "question" && <QuestionDemo />}
+      {demo === "handover" && <HandoverDemo />}
       {demo === "route" && <RouteDemo />}
       {demo === "toast" && <ToastDemo />}
       {demo === "popover" && <PopoverDemo />}

@@ -60,6 +60,8 @@ export interface Settings {
   readonly trustInputWorkspace: string
   /** The settings of the repository are in use, under the person's approval. */
   readonly trusted: boolean
+  /** Which approval that is (WorkspaceTrust.approvalID). */
+  readonly approval: string | undefined
   /** Whether a saved key may be sent where these settings send it (Config.Interface.current). */
   readonly current: (input: {
     readonly providerID: string

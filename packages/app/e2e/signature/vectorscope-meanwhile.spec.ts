@@ -53,6 +53,18 @@ test.describe("while a review is posted", () => {
     await expect(review(page).getByRole("button", { name: /^Run 2 of 2/ })).toBeEnabled()
   })
 
+  // On a slow computer the page itself has taken the keyboard by then, because the button that was pressed is off.
+  test("the keyboard goes on from the result also when the page took it meanwhile", async ({ page }) => {
+    await openReview(page)
+    await answer(page, "pullRequests.review", { wait: true })
+    await post(page, "Comment").press("Enter")
+    await expect(screen(page).getByText("Posting review…")).toBeVisible()
+    await page.locator('[data-vxs-part="vs-pane"]').focus()
+    await release(page)
+    await expect(review(page).getByText(/^Review posted/)).toBeVisible()
+    await expect.poll(() => focused(page)).toBe("See it on GitHub")
+  })
+
   test("something else can be read, and it cannot be posted twice", async ({ page }) => {
     await openReview(page)
     await answer(page, "pullRequests.review", { wait: true })
@@ -432,6 +444,26 @@ test("a dismissed finding that the evidence filter hides leaves the keyboard on 
     .getByRole("button", { name: /^Checked/ })
     .click()
   await crash(page).getByRole("button", { name: "Dismiss" }).press("Enter")
+  await page.getByRole("menuitem", { name: "Not a bug" }).press("Enter")
+  await expect(crash(page)).toHaveCount(0)
+  await expect.poll(() => focused(page)).toMatch(/^Checked/)
+})
+
+test("a dismissed finding leaves the keyboard on the filter also when the page took it first", async ({ page }) => {
+  await openReview(page)
+  await review(page)
+    .getByRole("button", { name: /^Checked/ })
+    .click()
+  await crash(page).getByRole("button", { name: "Dismiss" }).press("Enter")
+  // As on a slow computer: the page has the keyboard before the frame in which the filter would get it.
+  await crash(page).evaluate((card) => {
+    const pane = card.closest<HTMLElement>('[data-vxs-part="vs-pane"]')!
+    new MutationObserver((_, watch) => {
+      if (card.isConnected) return
+      watch.disconnect()
+      pane.focus({ preventScroll: true })
+    }).observe(pane, { childList: true, subtree: true })
+  })
   await page.getByRole("menuitem", { name: "Not a bug" }).press("Enter")
   await expect(crash(page)).toHaveCount(0)
   await expect.poll(() => focused(page)).toMatch(/^Checked/)

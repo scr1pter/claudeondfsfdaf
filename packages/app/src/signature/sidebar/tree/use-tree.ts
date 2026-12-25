@@ -21,7 +21,7 @@ import { useServerSync } from "@/context/server-sync"
 import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
-import { formatServerError } from "@/utils/server-errors"
+import { formatServerError, isFolderGoneError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import type { CloudHost } from "../../data/cloud-host"
@@ -31,7 +31,7 @@ import { signatureSample } from "../../data/sample"
 import { pinNames } from "../../frame/pinned-store"
 import { sent } from "../../frame/sent"
 import { useShellPinned, useShellTree } from "../../frame/stores"
-import { askLine, failLine } from "./asks"
+import { askLine, failedLine } from "./asks"
 import { createHold } from "./hold"
 import { onServer, useServerHosts } from "./server-hosts"
 import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
@@ -61,6 +61,7 @@ import {
   readRootSessions,
   type ReadPatch,
 } from "./read-sessions"
+import { launchOnly, shownTitle } from "../../data/session-title"
 import { RETRY_MS } from "./catch-up"
 
 export type TreeGroup = {
@@ -229,10 +230,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     // Looking at a failure does not undo it: the row says so until a later turn went well (Chat 015).
     const last = sync.session.data.message[session.id]?.findLast((message) => message.role === "assistant")
     const ended = last?.role === "assistant" && last.error?.name !== "MessageAbortedError" ? last.error : undefined
-    const failure = unseen.find((item) => item.type === "error")?.error ?? ended
     return {
       id: session.id,
-      title: session.title,
+      title: shownTitle(session.title, language.t("vxs.frame.newSession")),
       parentID: session.parentID,
       archived: !!session.time.archived,
       archivedAbove: archivedAbove(session),
@@ -243,7 +243,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       files: session.summary?.files,
       working: sync.session.data.session_working(session.id),
       asks: askLine(language, ask, sync.session.data.question[session.id]?.[0], sync.session.data.part),
-      failed: failLine(language, failure),
+      failed: failedLine(language, unseen, ended),
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
       marked: state.unread.includes(session.id),
@@ -285,6 +285,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     archived: boolean,
     merge: (rows: Session[], changed: Set<string>) => void,
   ) => {
+    if (untrack(() => serverSync().project.gone(directory))) return
     const sdk = serverSDK()
     const key = `${archived ? "all" : "active"}:${directory}`
     const turn = ++turns
@@ -297,6 +298,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     reading.delete(changed)
     // The sidebar was closed and hears no events any more, or another server is selected: these are not its sessions.
     if (gone || sdk !== serverSDK()) return
+    if ("error" in answer && isFolderGoneError(answer.error) && serverSync().project.lose(directory)) return
     if ("error" in answer) return answer
     if (turn < (merged.get(key) ?? 0)) return
     merged.set(key, turn)
@@ -511,6 +513,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     }
   }
 
+  /** Not while it is on screen: then its row says where the person is. */
+  const hidden = (session: Session) => launchOnly(session) && !location.pathname.endsWith(`/session/${session.id}`)
+
   const projects = createMemo((): TreeGroup[] => {
     const sync = serverSync()
     return layout.projects.list().map((project): TreeGroup => {
@@ -521,7 +526,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       const sessions = directories.flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
         return (store.session ?? [])
-          .filter((session) => !isInternalSession(session) && isActive(session))
+          .filter((session) => !isInternalSession(session) && isActive(session) && !hidden(session))
           .map((session) => entry(session, directory))
       })
       const held = new Set(sessions.map((item) => item.id))
@@ -532,7 +537,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
         ...atWork,
         ...[...keys]
           .flatMap((key) => readByFolder().get(key) ?? [])
-          .filter((session) => !held.has(session.id) && (!session.time.archived || view().archived)),
+          .filter(
+            (session) => !held.has(session.id) && !hidden(session) && (!session.time.archived || view().archived),
+          ),
       ]
       const rest = directories.map(older)
       return {

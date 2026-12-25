@@ -2,6 +2,12 @@ export function shellEscape(value: string) {
   return `'${value.replace(/'/g, `'"'"'`)}'`
 }
 
+/**
+ * Vector's folder in a distro. Vector Beta runs beside the published app and has one of its own: each build installs the
+ * engine of its own version, and both name their database vector.db and lock sign-ins with a key of their own.
+ */
+const wslFolder = () => (import.meta.env.VECTOR_CHANNEL === "beta" ? ".vector-beta" : ".vector")
+
 /** WSL must use Linux tools, never executables inherited from the Windows PATH. */
 export function wslLinuxPath() {
   return ['PATH=$(awk -v RS=: -v ORS=: \'$0 !~ /^\\/mnt\\//\' <<<"$PATH" | sed "s/:$//")', "export PATH"].join("\n")
@@ -26,8 +32,8 @@ export function wslInstallScript(version: string) {
     `expected=${shellEscape(version)}`,
     `tools=$(${wslToolsProbeScript()})`,
     '[ "$tools" = yes ] || { printf "%s\\n" "Install Linux curl, tar and SHA-256 tools in this distro, then choose Install Vector again." >&2; exit 1; }',
-    'root="$HOME/.vector/bin"',
-    'for item in "$HOME/.vector" "$root" "$root/vector-native" "$root/.vector-vector-native"; do [ ! -L "$item" ] || { printf "%s\\n" "Refusing a linked WSL installation path." >&2; exit 1; }; done',
+    `root="$HOME/${wslFolder()}/bin"`,
+    'for item in "${root%/bin}" "$root" "$root/vector-native" "$root/.vector-vector-native"; do [ ! -L "$item" ] || { printf "%s\\n" "Refusing a linked WSL installation path." >&2; exit 1; }; done',
     'mkdir -p "$root"',
     'temporary=$(mktemp -d "$root/.vector-wsl.XXXXXX")',
     "backup=false; replacing=false; committed=false; legacy_lock=false",
@@ -85,7 +91,8 @@ fi`,
 }
 
 export function wslResolveScript() {
-  return 'if [ -x "$HOME/.vector/bin/vector-native" ]; then printf "%s\\n" "$HOME/.vector/bin/vector-native"; fi'
+  const native = `"$HOME/${wslFolder()}/bin/vector-native"`
+  return `if [ -x ${native} ]; then printf "%s\\n" ${native}; fi`
 }
 
 export function wslServerScript(input: {
@@ -109,7 +116,16 @@ export function wslServerScript(input: {
     "export VECTOR_CLI=1",
     // The desktop's own check-in reports its use and honours Share usage counts; a WSL server it runs never reports.
     "export VECTOR_DISABLE_USAGE=1",
-    'export XDG_STATE_HOME="$HOME/.local/state"',
+    // Beta's engine keeps everything in Beta's folder, laid out as the desktop lays out its own (sidecar.ts).
+    ...(wslFolder() === ".vector"
+      ? ['export XDG_STATE_HOME="$HOME/.local/state"']
+      : [
+          `beta="$HOME/${wslFolder()}"`,
+          'export XDG_DATA_HOME="$beta/xdg-data" XDG_CACHE_HOME="$beta/xdg-cache" XDG_STATE_HOME="$beta/xdg-state"',
+          'export XDG_CONFIG_HOME="$beta/xdg-config" VECTOR_AGENT_CONFIG_DIR="$beta/config/vector"',
+          // The engine makes the other folders itself, and answers no request while this one is missing.
+          'mkdir -p "$VECTOR_AGENT_CONFIG_DIR"',
+        ]),
     `${shellEscape(input.binary)} --print-logs --log-level ${input.logLevel} serve --hostname 127.0.0.1 --port ${input.port} </dev/null &`,
     "vector_pid=$!",
     "(",

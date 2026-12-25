@@ -278,8 +278,9 @@ const timeField = (messageID: MessageID) =>
 /**
  * Refuses a client's message whose ID sorts before a finished reply. A run would take it for answered, or Undo and Fork,
  * which follow the IDs, would take that reply for a later one. The clock of the device is behind, or the conversation
- * went on meanwhile. An ID that is stored already is a retry, which goes on as ever. A reply still being written refuses
- * nothing: a message can be on its way as it begins, and is answered after it (MessageV2.latest).
+ * went on meanwhile, which the distance between the two tells: in a conversation from before the time field last wrapped
+ * no ID says when it was made. An ID that is stored already is a retry, which goes on as ever. A reply still being
+ * written refuses nothing: a message can be on its way as it begins, and is answered after it (MessageV2.latest).
  */
 export const requireNewest = Effect.fn("SessionPrompt.requireNewest")(function* (
   sessions: Session.Interface,
@@ -303,7 +304,8 @@ export const requireNewest = Effect.fn("SessionPrompt.requireNewest")(function* 
           "This conversation is from before August 14, 2026, and the app that sent this message is too old to go on with it, so the message was not sent. Update the app, then send again.",
       }),
     )
-  if (Date.now() - Identifier.timestamp(messageID) > MESSAGE_CLOCK_SKEW_MS)
+  // One right before the reply came from an app that knew what stood before it. A clock that is behind is further off.
+  if (timeField(reply) - timeField(messageID) > MESSAGE_ID_AHEAD)
     return yield* Effect.fail(
       new NamedError.Unknown({
         message:
@@ -779,6 +781,8 @@ const layer = Layer.effect(
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
       stops.set(sessionID, (stops.get(sessionID) ?? 0) + 1)
       yield* computerSessions.halt(sessionID)
+      // The run can take a moment to end, and a message sent meanwhile starts the next one, under its own budget.
+      yield* guard.leave(sessionID)
       yield* state.cancel(sessionID)
       yield* endUnread(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
@@ -3076,7 +3080,7 @@ const layer = Layer.effect(
             stopped() ||
             result.info.role !== "assistant" ||
             !SessionV1.AbortedError.isInstance(result.info.error) ||
-            result.info.id > message.info.id
+            result.info.parentID >= message.info.id
               ? Effect.succeed(result)
               : (input.budget ? arm(input.budget) : Effect.void).pipe(Effect.andThen(replyLoop())),
           ),
@@ -3193,17 +3197,22 @@ const layer = Layer.effect(
       const own = (yield* config.get()).budget?.run
       const capped = own?.usd !== undefined || own?.steps !== undefined
       const caps = capped || session.parentID || session.internal ? undefined : yield* researchCaps(sessionID)
-      yield* guard.begin(sessionID, caps?.budget ?? own)
-      if (caps) researchDefaults.set(sessionID, caps.depth)
+      const run = yield* guard.begin(sessionID, caps?.budget ?? own)
+      if (caps) researchDefaults.set(sessionID, { run, depth: caps.depth })
       return yield* steps.pipe(
-        Effect.ensuring(guard.end(sessionID)),
-        Effect.ensuring(Effect.sync(() => researchDefaults.delete(sessionID))),
+        // A stopped run can still be ending when the next one has begun, which keeps its own budget and defaults.
+        Effect.ensuring(guard.end(sessionID, run)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (researchDefaults.get(sessionID)?.run === run) researchDefaults.delete(sessionID)
+          }),
+        ),
       )
     })
 
     // Root research runs that began on research's default caps, by the depth they are for. The guard knows whether the
     // run still runs on them: a budget the owner arms over them takes their place for good.
-    const researchDefaults = new Map<SessionID, Research.Depth>()
+    const researchDefaults = new Map<SessionID, { readonly run: number; readonly depth: Research.Depth }>()
 
     // Research's caps for a depth: the defaults, with the user's own limits for it laid over them, and the rest of the
     // user's run budget (when to warn, unpriced steps) beside them.
@@ -3734,12 +3743,9 @@ const layer = Layer.effect(
           build ?? (forkSized && forkSized.tier !== "chat" && agent.name === "build" ? forkSized : undefined)
         // The user started the plan deep, which raised the request to Thorough: research's Focused default caps become
         // Deep's. A cap the owner armed since the run began stays as it is, and a guest's limits still hold.
-        if (
-          build?.tier === "thorough" &&
-          agent.name === ResearchRun.LEAD &&
-          researchDefaults.get(sessionID) === "focused"
-        ) {
-          researchDefaults.set(sessionID, "deep")
+        const defaults = researchDefaults.get(sessionID)
+        if (build?.tier === "thorough" && agent.name === ResearchRun.LEAD && defaults?.depth === "focused") {
+          researchDefaults.set(sessionID, { run: defaults.run, depth: "deep" })
           yield* guard.replaceFallback(sessionID, (yield* researchLimits("deep")).budget)
         }
         const maxSteps = agent.steps ?? Infinity

@@ -27,12 +27,14 @@ export function EditRepositoryDialog(props: {
   const [startup, setStartup] = createSignal("")
   const kept = () => ({ name: props.project.name || folder(), startup: props.project.commands?.start ?? "" })
   const changed = () => name() !== kept().name || startup() !== kept().startup
+  let openings = 0
   // Each opening starts from what the repository has now.
   createEffect(
     on(
       () => props.open,
       (open) => {
         if (!open) return
+        openings += 1
         setName(kept().name)
         setStartup(kept().startup)
       },
@@ -41,6 +43,7 @@ export function EditRepositoryDialog(props: {
 
   const save = useMutation(() => ({
     mutationFn: async () => {
+      const opening = openings
       const conn = server.current
       if (!conn) return
       const ctx = global.ensureServerCtx(conn)
@@ -60,7 +63,8 @@ export function EditRepositoryDialog(props: {
         icon: { color: props.project.icon?.color, override: props.project.icon?.override },
         commands: { start: start || undefined },
       })
-      props.onOpenChange(false)
+      // Cancelled and opened again meanwhile, the dialog holds new words.
+      if (opening === openings) props.onOpenChange(false)
       showToast({ variant: "success", title: language.t("vxs.tree.edit.saved") })
     },
     onError: (error) =>
@@ -132,8 +136,13 @@ export function EditRepositoryDialog(props: {
 }
 
 // Rendered inside the dialog, so its cleanup runs as the dialog leaves the page. The dialog would hand the focus back
-// to what had it before, the menu row that is gone, and the focus would be lost; the target takes it instead.
+// to what had it before, the menu row that is gone, and the focus would be lost; the target takes it instead, unless
+// the person has gone on to something else.
 function FocusAfter(props: { target: () => HTMLElement | undefined }) {
-  onCleanup(() => setTimeout(() => props.target()?.focus()))
+  onCleanup(() =>
+    setTimeout(() => {
+      if (!document.activeElement || document.activeElement === document.body) props.target()?.focus()
+    }),
+  )
   return null
 }

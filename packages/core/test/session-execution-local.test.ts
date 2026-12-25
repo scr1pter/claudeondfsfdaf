@@ -2,7 +2,7 @@ import fs from "fs/promises"
 import os from "os"
 import path from "path"
 import { afterAll, describe, expect } from "bun:test"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option } from "effect"
 import { Config } from "@vectordevai/core/config"
 import { Database } from "@vectordevai/core/database/database"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -13,6 +13,7 @@ import { Location } from "@vectordevai/core/location"
 import { LocationServiceMap } from "@vectordevai/core/location-service-map"
 import { PluginInternal } from "@vectordevai/core/plugin/internal"
 import { ProjectV2 } from "@vectordevai/core/project"
+import { ProviderV2 } from "@vectordevai/core/provider"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionV2 } from "@vectordevai/core/session"
 import { SessionExecution } from "@vectordevai/core/session/execution"
@@ -20,6 +21,7 @@ import { SessionExecutionLocal } from "@vectordevai/core/session/execution/local
 import { SessionProjector } from "@vectordevai/core/session/projector"
 import { SessionRunner } from "@vectordevai/core/session/runner"
 import { node } from "@vectordevai/core/session/runner/llm"
+import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
 import { SessionStore } from "@vectordevai/core/session/store"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Credential } from "../src/credential"
@@ -40,18 +42,24 @@ const plugins = Layer.succeed(
   }),
 )
 let opened = 0
-const runner = Layer.sync(SessionRunner.Service, () => {
-  opened++
-  return SessionRunner.Service.of({
-    run: (input) =>
-      instead?.(input) ??
-      Deferred.isDone(loaded).pipe(
-        Effect.map((done) => {
-          runs.push(done)
-        }),
-      ),
-  })
-})
+let opening: Effect.Effect<void> = Effect.void
+const runner = Layer.effect(
+  SessionRunner.Service,
+  Effect.suspend(() => opening).pipe(
+    Effect.map(() => {
+      opened++
+      return SessionRunner.Service.of({
+        run: (input) =>
+          instead?.(input) ??
+          Deferred.isDone(loaded).pipe(
+            Effect.map((done) => {
+              runs.push(done)
+            }),
+          ),
+      })
+    }),
+  ),
+)
 const projects = Layer.succeed(
   ProjectV2.Service,
   ProjectV2.Service.of({
@@ -151,6 +159,53 @@ describe("SessionExecutionLocal", () => {
             { id: quick.id, began: false },
             { id: slow.id, began: true },
           ])
+        }),
+      ),
+    ),
+  )
+
+  it.live("a run that ends on changed settings does not wait until another run has opened the folder", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(loaded, undefined)
+          const sessions = yield* SessionV2.Service
+          const execution = yield* SessionExecution.Service
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const [goes, ends] = [yield* sessions.create({ location }), yield* sessions.create({ location })]
+          const started = yield* Deferred.make<void>()
+          const opens = yield* Deferred.make<void>()
+          const open = yield* Deferred.make<void>()
+          instead = (input) =>
+            Effect.gen(function* () {
+              if (input.reopened) return
+              if (input.sessionID === goes.id) return yield* new SessionRunner.OutdatedError({ began: false })
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(opens)
+              return yield* new SessionRunnerModel.SettingsChangedError({
+                providerID: ProviderV2.ID.make("own"),
+                name: "Own",
+              })
+            })
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              instead = undefined
+              opening = Effect.void
+            }),
+          )
+          const ending = yield* execution.resume(ends.id).pipe(Effect.flip, Effect.forkScoped)
+          yield* Deferred.await(started)
+          opening = Deferred.succeed(opens, undefined).pipe(Effect.andThen(Deferred.await(open)))
+          const going = yield* execution.resume(goes.id).pipe(Effect.forkScoped)
+
+          // The folder stays half open until the run that ends has ended.
+          const ended = yield* Fiber.join(ending).pipe(Effect.timeoutOption("5 seconds"))
+          yield* Deferred.succeed(open, undefined)
+          yield* Fiber.join(going)
+          expect(Option.getOrUndefined(ended)).toMatchObject({ _tag: "SessionRunnerModel.SettingsChangedError" })
         }),
       ),
     ),

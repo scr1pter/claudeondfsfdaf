@@ -81,9 +81,14 @@ export const composer = {
     "This agent failed. Its changes are kept in its workspace, and running it again goes on from them.",
   "vxs.composer.agent.stopped.changed":
     "This agent was stopped. Its changes are kept in its workspace, and running it again goes on from them.",
+  "vxs.composer.agent.failed.run": "This agent failed. Its coordinated run can take up the task again.",
+  "vxs.composer.agent.stopped.run": "This agent was stopped. Its coordinated run can take up the task again.",
+  "vxs.composer.agent.closed":
+    "An agent wrote this chat, and it cannot be continued here. For more work, start a new session.",
   "vxs.composer.agent.merged": "This agent’s work is merged. For more work, start a new session or agent.",
   "vxs.composer.agent.discarded": "This agent’s work was discarded. For more work, start a new session or agent.",
   "vxs.composer.agent.run": "Run again",
+  "vxs.composer.agent.openRun": "Open run",
   "vxs.composer.agent.stop": "Stop",
   "vxs.composer.agent.dashboard": "Agent Dashboard",
   "vxs.composer.child.talk": "Open Background tasks to talk to this subagent",

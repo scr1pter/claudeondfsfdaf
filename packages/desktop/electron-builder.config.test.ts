@@ -107,6 +107,47 @@ test("installs every channel in a folder of its own, and the published app where
     expect(new Set(channels.map((item) => names[item.channel]![kind]))).toHaveProperty("size", channels.length)
 })
 
+test("the Windows installer looks for a running Vector inside its own folder alone", async () => {
+  const builderRequire = createRequire(createRequire(import.meta.url).resolve("electron-builder/package.json"))
+  const config = (await import("./electron-builder.config.ts?installer")).default as Configuration
+  expect(config.nsis?.include).toBe("installer.nsh")
+  const read = async (file: string) => (await Bun.file(file).text()).replaceAll("\r\n", "\n")
+  const script = await read(path.join(import.meta.dirname, config.directories!.buildResources!, "installer.nsh"))
+
+  // Both the question and the closing go by the start of a program's path.
+  const starts = [...script.matchAll(/\.StartsWith\('(.*?)', 'CurrentCultureIgnoreCase'\)/g)].map((match) => match[1]!)
+  expect(starts).toHaveLength(2)
+  const programs = "C:\\Users\\you\\AppData\\Local\\Programs\\"
+  for (const own of channels)
+    for (const other of channels) {
+      const running = `${programs}${other.executableName}\\resources\\computer\\vector-computer.exe`
+      for (const start of starts)
+        expect(running.startsWith(start.replace("$INSTDIR", programs + own.executableName))).toBe(own === other)
+    }
+
+  // The rest is electron-builder's own check. A new version of it that differs has to be copied again.
+  const theirs = await read(
+    builderRequire
+      .resolve("app-builder-lib/package.json")
+      .replace("package.json", "templates/nsis/include/allowOnlyOneInstallerInstance.nsh"),
+  )
+  const macro = (text: string, name: string) =>
+    text.match(new RegExp(`^!macro ${name}\\b.*\\n([^]*?)^!macroend`, "m"))![1]!
+  const same = (text: string) =>
+    text
+      .replaceAll("'$INSTDIR\\'", "'$INSTDIR'")
+      .replaceAll("vectorFindProcess", "FIND_PROCESS")
+      .replaceAll("vectorKillProcess", "KILL_PROCESS")
+      .replace("  !insertmacro IS_POWERSHELL_AVAILABLE\n", "")
+  expect(same(macro(script, "vectorFindProcess"))).toBe(macro(theirs, "FIND_PROCESS"))
+  expect(same(macro(script, "vectorKillProcess"))).toBe(macro(theirs, "KILL_PROCESS"))
+  expect(same(macro(script, "customCheckAppRunning"))).toBe(macro(theirs, "_CHECK_APP_RUNNING"))
+  // What it leaves to the file it hooks into when that check is its own.
+  expect(theirs).toContain('!ifmacrondef customCheckAppRunning\n  !include "getProcessInfo.nsh"\n  Var pid\n!endif')
+  expect(script).toContain('!include "getProcessInfo.nsh"\nVar pid\n')
+  expect(theirs).toContain("    !insertmacro IS_POWERSHELL_AVAILABLE\n    !insertmacro _CHECK_APP_RUNNING\n")
+})
+
 test("packs every channel under the names its Vector Hands helper is built to serve, and no other", async () => {
   const require = createRequire(import.meta.url)
   const builderRequire = createRequire(require.resolve("electron-builder/package.json"))

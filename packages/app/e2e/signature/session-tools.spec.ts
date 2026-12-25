@@ -148,6 +148,58 @@ for (const on of [true, false])
   })
 
 for (const on of [true, false])
+  test(`a question goes first: the offer to watch stands back while it is open (redesign ${on ? "on" : "off"})`, async ({
+    page,
+  }) => {
+    const options = [{ label: "3000", description: "The usual one" }]
+    const questions = [{ header: "Port", question: "Which port?", options }]
+    const events: unknown[] = []
+    await open(page, { on, events })
+    const watch = page.getByRole("button", { name: "Watch" })
+    const said = page.locator("body").getByText("is editing ai-review.ts")
+    await expect(watch).toBeVisible()
+    await expect(said).toHaveCount(1)
+    events.push(event("question.asked", { id: "que_port", sessionID: WARN_ID, questions }))
+    await expect(page.getByText("Which port?").first()).toBeVisible()
+    // By itself it stays for ten seconds.
+    await expect(watch).toHaveCount(0, { timeout: 4_000 })
+    await expect(said).toHaveCount(0)
+    // Another edit meanwhile, by a helper, does not bring it back over the question.
+    const tool = { messageID: "msg_1011_assistant", callID: "call_c_edit" }
+    const edited = event("file.edited", {
+      file: `/Users/you/vector/${AI_REVIEW}`,
+      sessionID: WARN_ID,
+      ...tool,
+      agent: "build",
+    })
+    events.push(edited)
+    await page.waitForTimeout(1_000)
+    await expect(watch).toHaveCount(0)
+    await expect(async () => {
+      events.push(event("question.replied", { sessionID: WARN_ID, requestID: "que_port", answers: [["3000"]] }), edited)
+      await expect(watch).toBeVisible({ timeout: 2_000 })
+    }).toPass()
+  })
+
+test("in the editor too the note of what is edited stands back while a question is open", async ({ page }) => {
+  const events: unknown[] = []
+  await openEditor(page, { events })
+  const note = page.locator('[data-vxs-part="editor-following"]')
+  const live = page.locator('[data-vxs-part="editor-live-row"]')
+  await expect(note).toHaveText("Following Vector: editing ai-review.ts")
+  await expect(live).toContainText("Editing ai-review.ts")
+  const questions = [{ header: "Port", question: "Which port?", options: [{ label: "3000", description: "Usual" }] }]
+  events.push(event("question.asked", { id: "que_port", sessionID: WARN_ID, questions }))
+  await expect(page.getByText("Which port?").first()).toBeVisible()
+  await expect(note).toHaveText("Following Vector")
+  await expect(live).not.toContainText("Editing")
+  await expect(async () => {
+    events.push(event("question.replied", { sessionID: WARN_ID, requestID: "que_port", answers: [["3000"]] }))
+    await expect(note).toHaveText("Following Vector: editing ai-review.ts", { timeout: 2_000 })
+  }).toPass()
+})
+
+for (const on of [true, false])
   test(`an edit that failed is not offered to watch (redesign ${on ? "on" : "off"})`, async ({ page }) => {
     const part = {
       id: "prt_c_edit",

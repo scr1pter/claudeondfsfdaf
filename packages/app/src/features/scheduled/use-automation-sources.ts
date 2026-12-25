@@ -38,6 +38,7 @@ export function useAutomationSources(input: {
       // resume in.
       directory: record.session.directory,
       repository: record.project.worktree,
+      model: record.session.model,
       held: record.session.metadata?.[ZDR_STICKY_METADATA] !== undefined,
     })),
   )

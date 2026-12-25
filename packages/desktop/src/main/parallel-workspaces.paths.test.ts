@@ -129,6 +129,14 @@ test("agents are named after their task, each once in the repository, also those
     taskPrompt: "Rewrite the sign-in and the session handling to a new form",
   })
   expect(third.name).toBe("Rewrite the sign-in and the session")
+  // Neither a rule nor the fence of a code block is a name.
+  const fenced = await launch({
+    sourcePath,
+    parentSessionId: "ses-1",
+    nameFromTask: true,
+    taskPrompt: "---\n```ts\nconst a = 1\n```\nExplain this",
+  })
+  expect(fenced.name).toBe("const a = 1")
   // Without the redesign's flag the names stay numbers, and are no longer given twice.
   expect((await launch({ sourcePath, parentSessionId: "ses-1" })).name).toBe("Agent 1")
   expect((await launch({ sourcePath, parentSessionId: "ses-2" })).name).toBe("Agent 2")

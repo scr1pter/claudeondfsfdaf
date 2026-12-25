@@ -15,6 +15,7 @@ import { Npm } from "@vectordevai/core/npm"
 
 import { InstanceRef } from "../../src/effect/instance-ref"
 import type { InstanceContext } from "../../src/project/instance-context"
+import { Permission } from "../../src/permission"
 import { Auth } from "../../src/auth"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Env } from "../../src/env"
@@ -666,6 +667,79 @@ it.effect("adds many rules to a jsonc config at once, in order, and keeps the co
     }),
   ),
 )
+
+for (const name of ["vector.json", "vector.jsonc"])
+  it.effect(`saves one setting in ${name} and leaves the rest as the person wrote it`, () =>
+    withGlobalConfig({ config: {}, name }, ({ dir }) =>
+      Effect.gen(function* () {
+        const file = path.join(dir, name)
+        const text = (rules: string) => `{
+  "$schema": "https://vectordev.ai/config.json",
+  // Mine.
+  "username": "me", /* Me. */
+  "agent": { "build": { "permission": { "bash": "deny" } } },
+  "permission": {
+    ${rules}
+  }
+}
+`
+        yield* FSUtil.use.writeFileString(file, text(`"bash": "ask", // Always.\n    "webfetch": "deny"`))
+        yield* Config.use.updateGlobal({ permission: { bash: "allow" } })
+        expect(yield* FSUtil.use.readFileString(file)).toBe(text(`"bash": "allow", // Always.\n    "webfetch": "deny"`))
+
+        // One word for a whole tool stays in force beside patterns for it, for every agent and for one.
+        yield* FSUtil.use.writeFileString(file, text(`"bash": "deny" // Always.`))
+        const bash = { "git *": "allow" } as const
+        yield* Config.use.updateGlobal({ permission: { bash }, agent: { build: { permission: { bash } } } })
+        const saved = yield* FSUtil.use.readFileString(file)
+        expect(ConfigParse.jsonc(saved, file)).toMatchObject({
+          username: "me",
+          agent: { build: { permission: { bash: { "*": "deny", "git *": "allow" } } } },
+          permission: { bash: { "*": "deny", "git *": "allow" } },
+        })
+        expect(saved).toContain("// Mine.")
+        expect(saved).toContain("/* Me. */")
+        expect(saved).toContain("// Always.")
+      }),
+    ),
+  )
+
+for (const name of ["vector.json", "vector.jsonc"])
+  it.effect(`saves a rule in ${name} that the file names twice`, () =>
+    withGlobalConfig({ config: {}, name }, ({ dir }) =>
+      Effect.gen(function* () {
+        const file = path.join(dir, name)
+        // The last one counts, in the place of the first.
+        yield* FSUtil.use.writeFileString(
+          file,
+          `{ // Mine.\n  "permission": { "bash": "ask", "*": "allow", "edit": "ask", "bash": "allow" }\n}\n`,
+        )
+        yield* Config.use.updateGlobal({ permission: { bash: "deny" } })
+        const saved = yield* FSUtil.use.readFileString(file)
+        expect(JSON.stringify(ConfigParse.jsonc(saved, file))).toContain(
+          JSON.stringify({ permission: { bash: "deny", "*": "allow", edit: "ask" } }).slice(1, -1),
+        )
+        expect(saved).toContain("// Mine.")
+      }),
+    ),
+  )
+
+for (const name of ["vector.json", "vector.jsonc"])
+  it.effect(`saves settings in ${name} where a switch or nothing stood`, () =>
+    withGlobalConfig({ config: { formatter: true }, name }, ({ dir }) =>
+      Effect.gen(function* () {
+        yield* Config.use.updateGlobal({
+          formatter: { mine: { command: ["fmt"], extensions: [".x"] } },
+          provider: { house: {} },
+        })
+        const file = path.join(dir, name)
+        expect(ConfigParse.jsonc(yield* FSUtil.use.readFileString(file), file)).toMatchObject({
+          formatter: { mine: { command: ["fmt"], extensions: [".x"] } },
+          provider: { house: {} },
+        })
+      }),
+    ),
+  )
 
 it.effect("takes rules out of the config again, each only while it still says what was added", () =>
   withGlobalConfig({ config: {}, name: "vector.jsonc" }, ({ dir }) =>
@@ -1666,7 +1740,11 @@ if (process.platform !== "win32")
         yield* FSUtil.use.writeWithDirs(at("docs", "shared.md"), "Shared words")
         yield* FSUtil.use.writeWithDirs(path.join(Global.Path.config, "own.pem"), "The user's own words")
         yield* Effect.promise(async () => {
-          for (const [folder, target] of [["agent", "../../"], ["command", "../../"], ["mode", "../../"]] as const) {
+          for (const [folder, target] of [
+            ["agent", "../../"],
+            ["command", "../../"],
+            ["mode", "../../"],
+          ] as const) {
             await fs.mkdir(at(".vector", folder), { recursive: true })
             await fs.symlink(`${target}.env`, at(".vector", folder, "held.md"))
             await fs.symlink(`${target}docs/shared.md`, at(".vector", folder, "shared.md"))
@@ -3100,6 +3178,38 @@ it.instance("merges legacy tools with existing permission config", () =>
       glob: "allow",
       bash: "allow",
     })
+  }),
+)
+
+it.instance("a rule for a tool the older tools name as well keeps its place after a rule for every tool", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    const permission = { "*": "allow", bash: "deny", workflow: "ask", edit: { "docs/*": "deny" } } as const
+    const tools = { bash: true, workflow: true, edit: true, webfetch: false }
+    yield* writeTrustedConfigEffect(test.directory, {
+      $schema: "https://vectordev.ai/config.json",
+      permission,
+      tools,
+      agent: {
+        test: { permission, tools },
+        later: { permission: { "*": "allow" }, tools: { "*": true, bash: false } },
+      },
+    })
+
+    const config = yield* Config.use.get()
+    // Switched off after a wider tool, one stays off where the permission names that wider one.
+    const later = Permission.fromConfig(config.agent?.["later"]?.permission ?? {})
+    expect(Permission.evaluate("bash", "ls", later).action).toBe("deny")
+    for (const rules of [config.permission, config.agent?.["test"]?.permission]) {
+      const action = (tool: string, text: string) =>
+        Permission.evaluate(tool, text, Permission.fromConfig(rules ?? {})).action
+      expect(action("bash", "ls")).toBe("deny")
+      expect(action("workflow", "run")).toBe("ask")
+      expect(action("edit", "docs/a.md")).toBe("deny")
+      expect(action("edit", "a.ts")).toBe("allow")
+      // The older tools come before all other rules.
+      expect(action("webfetch", "https://a.example")).toBe("allow")
+    }
   }),
 )
 

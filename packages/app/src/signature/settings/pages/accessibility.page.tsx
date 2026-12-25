@@ -142,7 +142,11 @@ export default defineSettingsPage({
       row: "vxs.settings.accessibility.scale",
       keywords: ["zoom", "text size", "font size", "bigger"],
     },
-    { section: "vxs.settings.accessibility.display", row: "vxs.settings.accessibility.contrast", keywords: ["colors"] },
+    {
+      section: "vxs.settings.accessibility.display",
+      row: "vxs.settings.accessibility.contrast",
+      keywords: ["colors", "colours", "theme", "dark", "light"],
+    },
     {
       section: "vxs.settings.accessibility.display",
       row: "vxs.settings.accessibility.focus",

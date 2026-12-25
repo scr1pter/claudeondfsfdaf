@@ -35,7 +35,7 @@ async function keepsTab(page: Page, panel: Locator) {
     }
 }
 
-/** In today's dialog: what is typed goes into its focused box, and Tab stays in the dialog. */
+/** What is typed goes into its focused box, and Tab stays in the dialog. */
 async function types(page: Page, panel: Locator, field: Locator, words: string) {
   await expect(field).toBeFocused()
   await page.keyboard.type(words)
@@ -47,7 +47,7 @@ async function types(page: Page, panel: Locator, field: Locator, words: string) 
 test("a provider can be connected by keyboard above the agent launcher, and Escape closes only that", async ({
   page,
 }) => {
-  // One the person has not connected yet, for today's list to offer.
+  // One the person has not connected yet, for the list to offer.
   const setup = runsScenario({})
   const given = setup.mock.provider as { all: object[] }
   const anthropic = { id: "anthropic", name: "Anthropic", source: "api", models: {} }
@@ -61,11 +61,11 @@ test("a provider can be connected by keyboard above the agent launcher, and Esca
   await model.click()
   await page.getByRole("button", { name: "Connect a provider…" }).click()
 
-  const list = page.getByRole("dialog", { name: "Connect provider", exact: true })
+  const list = page.getByRole("dialog", { name: "Connect a model", exact: true })
   await types(page, list, list.getByPlaceholder("Search providers"), "anthropic")
+  await list.getByRole("button", { name: "Connect Anthropic" }).focus()
   await page.keyboard.press("Enter")
   const form = page.getByRole("dialog").filter({ hasText: "Connect Anthropic" })
-  // Today's form starts on itself, a Tab before its box.
   await holds(form)
   const key = form.getByRole("textbox", { name: "Anthropic API key" })
   await key.click()

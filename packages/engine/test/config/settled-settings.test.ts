@@ -628,12 +628,130 @@ describe("the settings both engines answer from", () => {
         ["bash", "curl example.com", "deny"],
       ],
     },
+    ...[{ "*.internal*": "deny" }, "allow"].map((everything) => ({
+      name: `a command the person refuses beside a company's rule for that tool and one for everything (${JSON.stringify(everything)})`,
+      own: { permission: { "*": "allow", bash: { "rm *": "deny" } } },
+      company: { permission: { bash: { "curl *": "deny" }, "*": everything } },
+      asked: [
+        ["bash", "rm -rf build", "deny"],
+        ["bash", "curl example.com", "deny"],
+        ["bash", "bun test", "allow"],
+      ] as const,
+    })),
+    {
+      name: "a tool a company refuses with one word beside the person's patterns for it",
+      own: { permission: { webfetch: { "*": "deny", "https://docs.example.com/*": "ask" } } },
+      company: { permission: { webfetch: "deny" } },
+      asked: [
+        ["webfetch", "https://docs.example.com/a", "deny"],
+        ["webfetch", "https://example.com", "deny"],
+      ],
+    },
+    {
+      name: "a tool the person refuses beside a company's rule for that tool and one for all of its kind",
+      own: { permission: { "mcp_*": "allow", mcp_github_delete: { "main*": "deny" } } },
+      company: { permission: { mcp_github_delete: { "release*": "deny" }, "mcp_*": { "*.internal*": "deny" } } },
+      asked: [
+        ["mcp_github_delete", "main", "deny"],
+        ["mcp_github_delete", "release", "deny"],
+        ["mcp_github_delete", "draft", "allow"],
+      ],
+    },
+    {
+      name: "what two files of a company refuse, the later one with a rule for everything",
+      own: {},
+      company: { permission: { "*": "allow", bash: { "curl *": "deny" } } },
+      later: { permission: { bash: { "wget *": "deny" }, "*": { "*.internal*": "deny" } } },
+      asked: [
+        ["bash", "curl example.com", "deny"],
+        ["bash", "wget example.com", "deny"],
+        ["bash", "bun test", "allow"],
+      ],
+    },
+    ...(["permission", "agent", "mode"] as const).flatMap((key) => {
+      const rules = (permission: unknown) =>
+        key === "permission" ? { permission } : { [key]: { build: { permission } } }
+      return [
+        {
+          name: `a company's question for everything beside a command the person refuses (${key})`,
+          own: rules({ "*": "allow", bash: { "rm *": "deny" }, edit: "allow" }),
+          company: rules("ask"),
+          asked: [
+            ["edit", "README.md", "ask"],
+            ["bash", "bun test", "ask"],
+            ["bash", "rm -rf build", "deny"],
+          ] as const,
+        },
+        {
+          name: `a company's question for every command beside one the person refuses (${key})`,
+          own: rules({ bash: { "*": "allow", "rm *": "deny", "npm *": "allow" } }),
+          company: rules({ bash: { "*": "ask" } }),
+          asked: [
+            ["bash", "npm publish", "ask"],
+            ["bash", "bun test", "ask"],
+            ["bash", "rm -rf build", "deny"],
+          ] as const,
+        },
+        {
+          name: `a company's question for everything beside a folder it refuses itself (${key})`,
+          own: rules({ edit: "allow" }),
+          company: rules({ "*": "ask", edit: { "infra/*": "deny" } }),
+          asked: [
+            ["edit", "README.md", "ask"],
+            ["edit", "infra/main.tf", "deny"],
+          ] as const,
+        },
+        {
+          name: `a company's question for everything beside a command it refuses itself (${key})`,
+          own: rules({ bash: "allow" }),
+          company: rules({ "*": "ask", bash: { "curl *": "deny" } }),
+          asked: [
+            ["bash", "bun test", "ask"],
+            ["bash", "curl example.com", "deny"],
+          ] as const,
+        },
+        {
+          name: `what a company allows after its own question (${key})`,
+          own: rules({ bash: "allow" }),
+          company: rules({ bash: { "*": "ask", "git *": "allow" } }),
+          asked: [
+            ["bash", "git status", "allow"],
+            ["bash", "bun test", "ask"],
+          ] as const,
+        },
+      ]
+    }),
+    {
+      name: "a company's question for everything beside a trusted repository's allows and the command it refuses",
+      own: {},
+      repository: { permission: { "*": "allow", bash: { "rm *": "deny", "npm *": "allow" }, edit: "allow" } },
+      trusted: true,
+      company: { permission: "ask" },
+      asked: [
+        ["edit", "README.md", "ask"],
+        ["bash", "npm publish", "ask"],
+        ["bash", "rm -rf build", "deny"],
+      ],
+    },
+    {
+      name: "a company's question beside an allow in VECTOR_PERMISSION",
+      own: {},
+      variable: { edit: "allow", bash: { "*": "allow", "rm *": "deny" } },
+      company: { permission: { "*": "ask" } },
+      asked: [
+        ["edit", "README.md", "ask"],
+        ["bash", "bun test", "ask"],
+        ["bash", "rm -rf build", "deny"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings
     /** What VECTOR_PERMISSION holds. */
     variable?: unknown
     company?: Settings
+    /** A second file of the company's, read after the first. */
+    later?: Settings
     named?: Settings
     repository?: Settings
     trusted?: boolean
@@ -656,9 +774,12 @@ describe("the settings both engines answer from", () => {
         const both = alike(project, shape.asked, "agent" in shape ? shape.agent : undefined)
         if (!("company" in shape) || !shape.company) return yield* both.pipe(Effect.provide(build()))
         // A company's settings are a policy of the system or a file of the administrator's.
-        ConfigManaged.useTestPolicies([{ source: "policy", text: JSON.stringify(shape.company) }])
+        const later = "later" in shape && shape.later ? [shape.later] : []
+        ConfigManaged.useTestPolicies(
+          [shape.company, ...later].map((settings) => ({ source: "policy", text: JSON.stringify(settings) })),
+        )
         yield* both.pipe(Effect.provide(build()))
-        ConfigManaged.useTestPolicies(undefined)
+        ConfigManaged.useTestPolicies(later.map((settings) => ({ source: "policy", text: JSON.stringify(settings) })))
         yield* save(MANAGED, shape.company)
         yield* Effect.acquireRelease(
           Effect.sync(() => useManagedPolicyFixture(path.dirname(MANAGED))),
