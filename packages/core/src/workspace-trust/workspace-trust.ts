@@ -176,7 +176,8 @@ export function contentKey(current: Snapshot) {
   for (const [file, value] of Array.from(current[captured], ([file, value]) => [identity(file), value] as const).sort(
     ([left], [right]) => left.localeCompare(right),
   )) {
-    hash.update(`file\0${JSON.stringify([file, value.mode & 0o777, value.content.length])}\0`)
+    // Whether it runs is all git records of a mode, and all the approved copy keeps of it (materialize).
+    hash.update(`file\0${JSON.stringify([file, Boolean(value.mode & 0o111), value.content.length])}\0`)
     hash.update(value.content)
   }
   for (const directory of Array.from(current[executionDirectories], identity).sort()) {
@@ -255,6 +256,9 @@ export async function inherit(stateDirectory: string, parent: Snapshot, child: S
       const approved = store.workspaces[key(parent.workspace)]
       // Approval and revocation use this same lock: a stale in-memory trusted flag grants nothing here.
       if (approved?.path !== parent.workspace || approved.fingerprint !== parent.fingerprint) return false
+      const own = store.workspaces[key(child.workspace)]
+      // The owner's own approval of the same files stands: as a copy it would go when the parent's is withdrawn.
+      if (own?.path === child.workspace && own.fingerprint === child.fingerprint && own.from === undefined) return true
       store.workspaces[key(child.workspace)] = {
         path: child.workspace,
         fingerprint: child.fingerprint,
