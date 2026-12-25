@@ -11,6 +11,8 @@ import type { TaskSize } from "@vectordevai/core/task-size"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { Agent } from "../../src/agent/agent"
 import { Provider } from "@/provider/provider"
+import { Identifier } from "@/id/id"
+import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SessionPrompt } from "../../src/session/prompt"
 import { SessionTaskSize } from "../../src/session/task-size"
@@ -74,6 +76,68 @@ const earned = Effect.fn("test.earned")(function* (place: Brain.Place) {
     yield* run(index, "high", 40_000)
   }
 })
+
+it.instance(
+  "a run counts its helpers' tokens in a conversation that goes on after the day the time in an id starts over",
+  () =>
+    Effect.gen(function* () {
+      const { place } = yield* setup()
+      const sessions = yield* Session.Service
+      const provider = yield* Provider.Service
+      const parent = yield* sessions.get(yield* chat())
+      const now = Date.now()
+      // An id made in July 2026 sorts after every one made since that day, and a new id of this conversation after it.
+      const july = Identifier.create("msg", "ascending", Date.UTC(2026, 6, 20))
+      const opening = yield* sessions.updateMessage({
+        id: MessageID.make(july.replace(/^msg_(.{12})/, (_, time) => `msg_${(BigInt(`0x${time}`) + 1n).toString(16)}`)),
+        role: "user",
+        sessionID: parent.id,
+        agent: "build",
+        model: ref,
+        time: { created: now - 60_000 },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: opening.id,
+        sessionID: parent.id,
+        type: "text",
+        text: "Refactor the parser module into smaller files",
+      })
+      const helper = yield* sessions.create({ parentID: parent.id, title: "Split the lexer" })
+      yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "assistant",
+        parentID: MessageID.ascending(),
+        sessionID: helper.id,
+        mode: "general",
+        agent: "general",
+        cost: 0,
+        path: { cwd: "/repo", root: "/repo" },
+        tokens: { input: 700, output: 70, reasoning: 0, cache: { read: 0, write: 0 } },
+        modelID: ref.modelID,
+        providerID: ref.providerID,
+        time: { created: now, completed: now },
+        finish: "stop",
+      })
+      const message = (yield* sessions.messages({ sessionID: parent.id }))[0]!
+      yield* (yield* SessionWorkflow.Service).observe({
+        session: parent,
+        taught: new Map([[opening.id, { message, tier: "thorough" }]]),
+        since: opening.id,
+        run: undefined,
+        background: 0,
+        step: {
+          request: SessionTaskSize.size({ messages: [message], caching: false, lifetime: 0 })[0]!,
+          effortTier: "thorough",
+          model: yield* provider.getModel(ref.providerID, ref.modelID),
+          effort: "high",
+          source: "size",
+        },
+      })
+      expect((yield* rows(place.repository))[0]).toMatchObject({ tokens_input: 700, tokens_output: 70 })
+    }),
+  { git: true },
+)
 
 it.instance(
   "a build request's run is recorded: its size, effort, subagents and children's tokens, and a local model's cost stays unknown",

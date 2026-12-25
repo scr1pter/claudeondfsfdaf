@@ -93,7 +93,9 @@ html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="search"] [da
 
 /* Larger click targets: in the middle of a 42 px field. */
 html[data-shell="signature"][data-vector-larger-targets="true"]
-  [data-vxs-models="manage"] [data-slot="search"] [data-slot="glyph"] {
+  [data-vxs-models="manage"]
+  [data-slot="search"]
+  [data-slot="glyph"] {
   top: 14px;
 }
 html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="search"] input {
@@ -459,7 +461,8 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-
   position: relative;
 }
 /* Open, the icon keeps its colour. */
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-action="prompt-local-pill"][aria-expanded="true"] {
+html[data-shell="signature"]
+  [data-component="vxs-chip"][data-chip="host"][data-action="prompt-local-pill"][aria-expanded="true"] {
   color: var(--vxs-icon);
 }
 html[data-shell="signature"] [data-action="prompt-local-pill"] [data-slot="lock"] {

@@ -525,7 +525,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-f
 
 /* Larger click targets: in the middle of a 42 px field. */
 html[data-shell="signature"][data-vector-larger-targets="true"]
-  [data-vxs-vectorscope-surface] [data-vxs-part="vs-filter"] > span {
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-filter"]
+  > span {
   top: 14px;
 }
 html[data-shell="signature"]
@@ -1058,7 +1060,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-c
   font-weight: 600;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-create"][data-over] > label,
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-create"][data-over]
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-create"][data-over]
   [data-vxs-part="vs-create-fields"]
   > div
   > :is(label, span) {
@@ -1069,10 +1073,17 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-c
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-create"][data-over] > label {
   margin-top: 12px;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-create"][data-over] [data-vxs-part="vs-create-fields"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-create"][data-over]
+  [data-vxs-part="vs-create-fields"] {
   gap: 12px;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-create"][data-over] [data-vxs-part="vs-create-foot"] label {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-create"][data-over]
+  [data-vxs-part="vs-create-foot"]
+  label {
   min-height: 28px;
   color: var(--vxs-text);
 }
@@ -1091,7 +1102,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-b
   font: 400 12px/16px var(--vxs-font-mono);
   color: var(--vxs-text);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-create"][data-over] [data-vxs-part="vs-base"] {
+html[data-shell="signature"]
+  [data-vxs-vectorscope-surface]
+  [data-vxs-part="vs-create"][data-over]
+  [data-vxs-part="vs-base"] {
   width: auto;
   max-width: 100%;
   border-color: var(--vxs-hairline-strong);

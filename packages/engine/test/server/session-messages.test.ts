@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm"
 import { DateTime, Effect, Layer } from "effect"
 import { HttpClientResponse } from "effect/unstable/http"
 import { Session as SessionNs } from "@/session/session"
+import { Identifier } from "../../src/id/id"
 import { MessageV2 } from "../../src/session/message-v2"
 
 import { MessageID, PartID, type SessionID } from "../../src/session/schema"
@@ -430,8 +431,9 @@ describe("session messages endpoint", () => {
     withoutWatcher(
       Effect.gen(function* () {
         const session = yield* sessionScoped
-        const [first] = yield* fill(session.id, 1)
-        yield* work(session.id, "four", Date.now() + 1)
+        const at = Date.now()
+        const [first] = yield* fill(session.id, 1, () => at - 2_000)
+        yield* work(session.id, "four", at - 1_000)
         const [last] = yield* fill(session.id, 1)
         const url = `/session/${session.id}`
 
@@ -446,6 +448,37 @@ describe("session messages endpoint", () => {
         expect((yield* post(`${url}/revert`, { messageID: first })).status).toBe(400)
         expect((yield* post(`${url}/revert`, { messageID: last })).status).toBe(200)
         expect((yield* remove(`${url}/message/${first}`)).status).toBe(200)
+      }),
+    ),
+    { git: true },
+  )
+
+  it.instance(
+    "tells an automation's work from before a message and after it by when it was done",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const sessions = yield* SessionNs.Service
+        const at = Date.now()
+        // Written in July 2026. The time in an id started over on 14 August, so its id is higher than those made since.
+        const july = Date.UTC(2026, 6, 20)
+        const first = MessageID.make(Identifier.create("msg", "ascending", july))
+        yield* sessions.updateMessage({
+          id: first,
+          sessionID: session.id,
+          role: "user",
+          time: { created: july },
+          agent: "test",
+          model,
+          tools: {},
+        } satisfies SessionV1.User)
+        yield* work(session.id, "since", at - 1_000)
+        const url = `/session/${session.id}`
+
+        expect((yield* post(`${url}/revert`, { messageID: first })).status).toBe(400)
+        const forked = yield* post(`${url}/fork`, { messageID: first })
+        expect(forked.status).toBe(200)
+        yield* SessionNs.use.remove(JSON.parse(forked.text).id)
       }),
     ),
     { git: true },

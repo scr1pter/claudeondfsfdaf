@@ -49,6 +49,21 @@ for (const collapsed of ["hidden", "rail"] as const)
     await expect(page.getByRole("button", { name: "Hide sidebar" })).toBeFocused()
   })
 
+test("the way out of Settings has the boards' focus ring once the keyboard is there", async ({ page }) => {
+  await open(page, settings())
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  const back = page.getByRole("button", { name: "Back to Vector" })
+  await expect(back).toBeVisible()
+  await expect(back).not.toHaveCSS("outline-style", "solid")
+  // Reached with Tab, as a person does.
+  await expect(async () => {
+    await page.keyboard.press("Shift+Tab")
+    expect(await back.evaluate((el) => el === document.activeElement)).toBe(true)
+  }).toPass({ intervals: [0] })
+  await expect(back).toHaveCSS("outline", "rgb(182, 159, 247) solid 2px")
+  await expect(back).toHaveCSS("outline-offset", "2px")
+})
+
 test("closing panel tabs moves the keyboard to the picked tab, and at the end to the Panels button", async ({
   page,
 }) => {

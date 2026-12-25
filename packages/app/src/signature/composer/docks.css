@@ -256,6 +256,15 @@ html[data-shell="signature"] [data-vxs-composer="child"] [data-slot="text"] {
   color: var(--vxs-text-2);
 }
 
+html[data-shell="signature"] [data-vxs-composer="child"] [data-slot="reason"] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  color: var(--vxs-text-3);
+}
+
 html[data-shell="signature"] [data-vxs-composer="child"] [data-component="vxs-button"][data-kind="secondary"] {
   border-radius: 7px;
 }

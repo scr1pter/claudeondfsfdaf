@@ -12,6 +12,13 @@ import { seedSignature } from "./flag"
 
 type Layout = { open?: boolean; floating?: boolean; expanded?: boolean }
 
+/** The pane and its cards grow into their place from 98%; what breathes for as long as a task runs never ends. */
+const grown = (pane: Locator) =>
+  pane.evaluate(async (element) => {
+    const ends = element.getAnimations({ subtree: true }).filter((item) => item.effect?.getTiming().iterations === 1)
+    await Promise.allSettled(ends.map((item) => item.finished))
+  })
+
 async function open(
   page: Page,
   input: TasksOptions & {
@@ -514,11 +521,7 @@ test("flag on: a double click on Stop stops that one task, not the next too", as
   await expect(stops.nth(1)).toBeEnabled()
   const running = await stops.count()
   const next = await stops.nth(1).getAttribute("aria-label")
-  // The pane grows into its place; what breathes for as long as a task runs never ends.
-  await pane.evaluate(async (element) => {
-    const ends = element.getAnimations({ subtree: true }).filter((item) => item.effect?.getTiming().iterations === 1)
-    await Promise.allSettled(ends.map((item) => item.finished))
-  })
+  await grown(pane)
   const spot = (await stops.first().boundingBox())!
   await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
   await page.mouse.down()
@@ -545,6 +548,8 @@ test("flag on: every control takes presses from at least 24 px", async ({ page }
   const pane = await open(page, { cloud: "working" })
   await pane.getByRole("button", { name: "Finished 3" }).click()
   await expect(pane.locator(".vxs-tasks-computer-jobs")).toBeVisible()
+  await expect(pane.getByRole("button", { name: "Answer", exact: true })).toBeVisible()
+  await grown(pane)
   const small = await pane.locator("button:enabled:visible").evaluateAll((buttons) =>
     buttons.flatMap((button) => {
       button.scrollIntoView({ block: "center" })

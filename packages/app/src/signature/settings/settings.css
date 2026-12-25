@@ -139,6 +139,14 @@ html[data-shell="signature"] [data-vxs="cover-back"]:active {
   background: var(--vxs-row-pressed);
 }
 
+/* The board's ring. Today's sheet draws one of its own round every button, with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs="cover-back"]:focus-visible {
+    outline: var(--vxs-focus-width) solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="person"] {
   flex: none;
   height: 44px;
@@ -835,6 +843,14 @@ html[data-shell="signature"] [data-vxs-settings="nav"][data-over] + [data-vxs-se
   html[data-shell="signature"] [data-vxs-settings="section"] > [data-part="head"] [data-part="title"] {
     transition: none;
   }
+}
+
+/* The boards of Settings dim the word of an outline button that is off, and leave its border. */
+html[data-shell="signature"]
+  [data-vxs-settings="content"]
+  [data-component="vxs-button"][data-kind="secondary"]:is(:disabled, [data-disabled]) {
+  opacity: 1;
+  color: var(--vxs-text-disabled);
 }
 
 /* A text field shows the focus on its border; index.css outlines every input with !important as well. */
