@@ -3418,6 +3418,28 @@ for (const first of ["message", "compaction"] as const)
     }),
   )
 
+it.instance("the last step an agent may take ends its request with a message, not with a reply", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), agent: { build: { steps: 2 } } }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({
+      title: "Pinned",
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    })
+    yield* llm.tool("bash", { command: "echo first", description: "first" })
+    yield* llm.text("what is left")
+    yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+
+    const inputs = yield* llm.inputs
+    expect(inputs).toHaveLength(2)
+    expect((inputs[1]!.messages as { role: string }[]).at(-1)).toMatchObject({
+      role: "user",
+      content: expect.stringContaining("MAXIMUM STEPS REACHED"),
+    })
+  }),
+)
+
 it.instance("a message a plugin puts in place of old steps stays where the plugin put it", () =>
   Effect.gen(function* () {
     const fixture = yield* TestInstance

@@ -4383,7 +4383,8 @@ const layer = Layer.effect(
                 ? modelMsgs.filter((message) => message.role === "user").slice(-1)
                 : modelMsgs),
               ...(closingStep ? [{ role: "user" as const, content: STRUCTURED_OUTPUT_CLOSING }] : []),
-              ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS_PROMPT }] : []),
+              // Current Claude models refuse a request that ends with a reply.
+              ...(isLastStep ? [{ role: "user" as const, content: MAX_STEPS_PROMPT }] : []),
             ],
             tools: fork
               ? SessionFork.adopt({
@@ -5954,7 +5955,7 @@ const layer = Layer.effect(
           skills = yield* sys.skills(agent, { learned: [] })
         }
         const messages = yield* MessageV2.toModelMessagesEffect([{ info: user, parts }], model)
-        if ((agent.steps ?? Infinity) <= 1) messages.push({ role: "assistant", content: MAX_STEPS_PROMPT })
+        if ((agent.steps ?? Infinity) <= 1) messages.push({ role: "user", content: MAX_STEPS_PROMPT })
         const system = [
           ...sessionSystem(env.session, instructions, undefined, skills, user.executionMode),
           STRUCTURED_OUTPUT_SYSTEM_PROMPT,
