@@ -86,6 +86,31 @@ test("a rule about a folder on another computer holds however Git Bash is given 
     expect(await read("bash", command, PRIVATE)).toEqual({ command, asked: false, unread: false })
 })
 
+test("a rule about a folder on another computer holds for what a line hands on, and the folders a starter goes to", async () => {
+  for (const command of [
+    "env -C //srv/share cat private/a.txt",
+    "env -C //srv sh -c 'cat share/private/a.txt'",
+    "sudo -D //srv/share env -C private cat a.txt",
+    "find //srv/share/private -maxdepth 0 -type d -execdir cat private/a.txt ';'",
+    "find //srv/share/open -type d -exec cat {}/../private/a.txt ';'",
+    "find //srv/share -type f -execdir cat ../private/a.txt ';'",
+    "find //srv/share/private -type f | xargs cat",
+    "echo //srv/share/private/a.txt | xargs cat",
+    "sh -c 'cat \"$1\"' x //srv/share/private/a.txt",
+    "show() { cat $1/a.txt; }; show //srv/share/private",
+    'cd "$(dirname //srv/share/private/a.txt)" && cat a.txt',
+    "set -- //srv/share/private; cat $1/a.txt",
+  ])
+    expect(await read("bash", command, PRIVATE)).toEqual({ command, asked: true, unread: false })
+  for (const command of [
+    "env -C //srv/share cat open/a.txt",
+    "find //srv/share/open -type f -execdir cat a.txt ';'",
+    "echo //srv/share/open/a.txt | xargs cat",
+    "sh -c 'cat \"$1\"' x //srv/share/open/a.txt",
+  ])
+    expect(await read("bash", command, PRIVATE)).toEqual({ command, asked: false, unread: false })
+})
+
 test("no program is asked where a word lies that starts with two slashes of either kind", async () => {
   for (const command of [
     "cat '/\\srv/share/private/a.txt'",
