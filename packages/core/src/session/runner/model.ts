@@ -2,7 +2,7 @@ export * as SessionRunnerModel from "./model"
 
 import { Billing } from "@vectordevai/schema/billing"
 import { makeLocationNode } from "../../effect/app-node"
-import { HttpOptions, LLMRequest, type Model, type ProviderMetadata } from "@vectordevai/llm"
+import { HttpOptions, LLMRequest, mergeJsonRecords, type Model, type ProviderMetadata } from "@vectordevai/llm"
 import * as AnthropicMessages from "@vectordevai/llm/protocols/anthropic-messages"
 import * as OpenAICompatibleChat from "@vectordevai/llm/protocols/openai-compatible-chat"
 import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
@@ -12,6 +12,7 @@ import { produce } from "immer"
 import { AgentV2 } from "../../agent"
 import { AgentApi } from "../../agent-api"
 import { Config } from "../../config"
+import type { ConfigSettled } from "../../config/settled"
 import { FreeModels } from "../../free-models"
 import { FreeModelGuests } from "../../free-model-guests"
 import { freeModelMayTrain } from "../../free-model-choice"
@@ -22,7 +23,9 @@ import {
   sendsToOpenRouterFree,
 } from "../../free-model-catalog"
 import { ModelPlans } from "../../model-plans"
+import { ConfigProviderOptionsV1 } from "../../v1/config/provider-options"
 import { freeModelRoute } from "./free-model-route"
+import { ModelOptions } from "./model-options"
 import { modelPlanRoute } from "./model-plan-route"
 import { carriesKey, Catalog } from "../../catalog"
 import { Credential } from "../../credential"
@@ -63,19 +66,6 @@ export class ModelUnavailableError extends Schema.TaggedErrorClass<ModelUnavaila
 ) {
   override get message() {
     return `Model unavailable: ${this.providerID}/${this.modelID}`
-  }
-}
-
-export class VariantUnavailableError extends Schema.TaggedErrorClass<VariantUnavailableError>()(
-  "SessionRunnerModel.VariantUnavailableError",
-  {
-    providerID: ProviderV2.ID,
-    modelID: ModelV2.ID,
-    variant: ModelV2.VariantID,
-  },
-) {
-  override get message() {
-    return `Variant unavailable for ${this.providerID}/${this.modelID}: ${this.variant}`
   }
 }
 
@@ -139,7 +129,6 @@ export type Error =
   | SettingsInvalidError
   | ModelNotSelectedError
   | ModelUnavailableError
-  | VariantUnavailableError
   | UnsupportedApiError
   | UnsafeEndpointError
   | OffInLocalError
@@ -317,11 +306,13 @@ const withDefaults = (
   route: AnyRoute,
   mayTrain: Effect.Effect<boolean>,
   slots: Slots | undefined,
+  known: ConfigSettled.Model | undefined,
 ) => {
-  const body = model.request.body
-  const httpBody = Object.hasOwn(body, "apiKey")
-    ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== "apiKey"))
-    : body
+  const options = ModelOptions.lower(
+    model,
+    Object.fromEntries(Object.entries(model.request.body).filter(([key]) => key !== "apiKey")),
+    known,
+  )
   const trained = sendsToOpenRouter({ providerID: model.providerID, destinations: destinations(model) })
     ? withoutUnconsentedTraining(route, model.api.id, mayTrain)
     : route
@@ -332,7 +323,9 @@ const withDefaults = (
     headers: Object.fromEntries(
       Object.entries(model.request.headers).filter(([, value]) => !/\{(?:env|file):[^}]+\}/.test(value)),
     ),
-    http: { body: httpBody },
+    generation: options.generation,
+    providerOptions: options.providerOptions,
+    http: { body: options.body },
     limits: { context: model.limit.context, output: model.limit.output },
   })
 }
@@ -395,29 +388,36 @@ const withSlots = (route: AnyRoute, slots: Slots | undefined, model: ModelV2.Inf
   })
 }
 
-const withVariant = (
+// A level the model does not have never stops a turn: the request goes without one, as in a chat.
+const withVariant = Effect.fnUntraced(function* (
   model: ModelV2.Info,
   variantID: ModelV2.VariantID | undefined,
-): Effect.Effect<ModelV2.Info, VariantUnavailableError> => {
+  known: ConfigSettled.Model | undefined,
+) {
   const id = variantID === "default" || variantID === undefined ? model.request.variant : variantID
-  const variant = model.variants.find((item) => item.id === id)
-  if (!variant && variantID !== undefined && variantID !== "default")
-    return Effect.fail(
-      new VariantUnavailableError({
-        providerID: model.providerID,
-        modelID: model.id,
-        variant: variantID,
-      }),
-    )
-  return Effect.succeed(
-    variant
-      ? produce(model, (draft) => {
-          Object.assign(draft.request.headers, variant.headers)
-          Object.assign(draft.request.body, variant.body)
-        })
-      : model,
-  )
-}
+  if (id === undefined) return model
+  const variant = known ? levelOf(model, known.levels[id]) : model.variants.find((item) => item.id === id)
+  if (!variant) {
+    yield* Effect.logWarning("the model has no such effort level, so the request goes without one", {
+      providerID: model.providerID,
+      modelID: model.id,
+      level: id,
+    })
+    return model
+  }
+  return produce(model, (draft) => {
+    Object.assign(draft.request.headers, variant.headers)
+    Object.assign(draft.request.body, mergeJsonRecords(model.request.body, variant.body))
+  })
+})
+
+const levelOf = (model: ModelV2.Info, options: Readonly<Record<string, unknown>> | undefined) =>
+  options && {
+    headers: {},
+    body: ConfigProviderOptionsV1.get(model.api.type === "aisdk" ? model.api.package : undefined).request(
+      ConfigProviderOptionsV1.told(options),
+    ),
+  }
 
 const accountNames = Object.values(AgentApi.ACCOUNT_VALUES)
 
@@ -447,6 +447,7 @@ export const fromCatalogModel = (
   /** Whether the user accepted the "May train on your prompts" notice and no invited guest has worked in the session. */
   mayTrain: Effect.Effect<boolean> = Effect.succeed(false),
   slots?: Slots,
+  known?: ConfigSettled.Model,
 ): Effect.Effect<Model, UnsupportedApiError | UnsafeEndpointError> => {
   const metadata = credential?.type === "key" ? credential.metadata : undefined
   const resolved =
@@ -472,7 +473,7 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/openai") {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, OpenAIResponses.route, mayTrain, slots)
+        withDefaults(resolved, OpenAIResponses.route, mayTrain, slots, known)
           .with({ auth: key === undefined ? Auth.none : Auth.bearer(key) })
           .model({ id: resolved.api.id }),
       ),
@@ -481,7 +482,7 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/anthropic") {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, AnthropicMessages.route, mayTrain, slots)
+        withDefaults(resolved, AnthropicMessages.route, mayTrain, slots, known)
           .with({ auth: key === undefined ? Auth.none : Auth.header("x-api-key", key) })
           .model({ id: resolved.api.id }),
       ),
@@ -490,7 +491,7 @@ export const fromCatalogModel = (
   if (resolved.api.type === "aisdk" && resolved.api.package === "@ai-sdk/openai-compatible" && resolved.api.url) {
     return Effect.succeed(
       settled(
-        withDefaults(resolved, OpenAICompatibleChat.route, mayTrain, slots)
+        withDefaults(resolved, OpenAICompatibleChat.route, mayTrain, slots, known)
           .with({ auth: key === undefined ? Auth.none : Auth.bearer(key) })
           .model({ id: resolved.api.id }),
       ),
@@ -513,14 +514,16 @@ export const resolve = (
   slots?: ModelSlots.Interface,
   /** Every provider, for the smallest count a provider pointing at the same server configures. */
   providers?: readonly ProviderV2.Info[],
+  known?: ConfigSettled.Model,
 ) =>
-  withVariant(model, session.model?.variant).pipe(
+  withVariant(model, session.model?.variant, known).pipe(
     Effect.flatMap((model) =>
       fromCatalogModel(
         model,
         credential,
         mayTrain,
         slots ? { slots, priority: session.parentID ? "subagent" : "user", providers } : undefined,
+        known,
       ),
     ),
   )
@@ -649,8 +652,25 @@ export const locationLayer = Layer.effect(
               name: provider?.name || selected.providerID,
             })
         }
+        const known =
+          config?.model && selected.api.type === "aisdk"
+            ? yield* config.model({
+                providerID: selected.providerID,
+                id: selected.id,
+                api: selected.api,
+                output: selected.limit.output,
+              })
+            : undefined
+        const own = answers?.model
+        // The answering agent's own level is for its own model. A session stored without a level reads "default".
+        const level =
+          (session.model?.variant ?? "default") === "default" &&
+          own?.id === selected.id &&
+          own.providerID === selected.providerID
+            ? own.variant
+            : session.model?.variant
         return yield* resolve(
-          { ...session, model: session.model ?? answers?.model },
+          { ...session, model: { id: selected.id, providerID: selected.providerID, variant: level } },
           selected,
           credential,
           // Read as each request is sent. The owner's acceptance never covers a guest's input.
@@ -659,6 +679,7 @@ export const locationLayer = Layer.effect(
             .pipe(Effect.flatMap((guest) => (guest ? Effect.succeed(false) : freeModels.trainingConsent()))),
           slots,
           slots ? yield* catalog.provider.all() : undefined,
+          known,
         )
       }),
     })
