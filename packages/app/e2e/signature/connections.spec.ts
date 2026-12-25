@@ -195,6 +195,25 @@ const messages = (page: Page) => {
   return sent
 }
 
+test("Help pressed the moment the page is there keeps the focus", async ({ page }) => {
+  // In the page itself, so it comes before the page has settled on every machine.
+  await page.addInitScript(() => {
+    const watch = new MutationObserver(() => {
+      const help = document.querySelector<HTMLElement>('[data-vector-nav-footer] button[aria-label="Help"]')
+      if (!help || !document.querySelector('[data-vxs-connections="scroll"]')) return
+      watch.disconnect()
+      help.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 2 }))
+      help.focus()
+      document.documentElement.dataset.pressed = ""
+    })
+    watch.observe(document, { childList: true, subtree: true })
+  })
+  await open(page)
+  await fromMore(page, /^Connected tools/)
+  await expect(page.locator("html[data-pressed]")).toBeAttached()
+  await expect(page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help" })).toBeFocused()
+})
+
 test("opens from More, filters by place and by text, and Escape clears the text before it leaves", async ({ page }) => {
   await open(page)
   await fromMore(page, /^Connected tools/)
