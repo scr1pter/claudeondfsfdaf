@@ -1884,8 +1884,12 @@ const heldOutside = Effect.fnUntraced(function* (ctx: Tool.Context, names: Scan[
   const rules = ctx.heldRules ? yield* ctx.heldRules("external_directory") : []
   if (rules.length === 0) return { patterns: [], unknown: false }
   const held = [...new Set(rules.map((rule) => rule.pattern))]
+  const denied = rules.flatMap((rule) => (rule.action === "deny" ? [rule.pattern] : []))
   const found = yield* names
-  return { patterns: found.names.flatMap((name) => CommandScan.namesAsked(name, held)), unknown: found.unknown }
+  return {
+    patterns: found.names.flatMap((name) => CommandScan.namesAsked(name, held, denied)),
+    unknown: found.unknown,
+  }
 })
 
 const ask = Effect.fn("ShellTool.ask")(function* (
@@ -2405,6 +2409,7 @@ const scanner = Effect.gen(function* () {
       for (const word of whole)
         if (
           !path.isAbsolute(word.text) &&
+          !/^[./\\]+$/.test(word.text) &&
           !word.text.includes(UNKNOWN) &&
           kindOf(path.join(from, word.text)) !== undefined
         )

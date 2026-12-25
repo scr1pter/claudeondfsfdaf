@@ -192,24 +192,17 @@ describe.skipIf(process.platform === "win32")("vector serve started by the deskt
         })
         // A rule for the folder itself, or for a file in it, speaks for what a command opens there. One that allows a
         // folder says nothing of the others.
-        for (const [index, rules] of [{ "~/private": "deny" }, { "*": "allow", "~/private": "deny" }].entries())
+        for (const [index, rules] of [
+          { "~/private": "deny" },
+          { "*": "allow", "~/private/": "deny" },
+          { "~/shared": "deny", "~/shared/*": "allow", "~/private": "deny" },
+        ].entries())
           expect(
             yield* work(`folder-${index}`, { permission: { external_directory: rules } }, [
               "cat ~/private/a.txt",
               "cat ~/shared/b.txt",
             ]),
-          ).toEqual({
-            // Where another rule names every folder, the one that was opened is named beside the rule's own.
-            told: [
-              refused(
-                `external_directory ${[path.join(home, "private"), ...(index ? [path.join(home, "private", "*")] : [])]
-                  .map((name) => `"${name}"`)
-                  .join(", ")}`,
-              ),
-              "completed",
-            ],
-            files: ["notes.txt"],
-          })
+          ).toEqual({ told: [folder, "completed"], files: ["notes.txt"] })
         // So does one that a wildcard leads to, however wide the rule that allows the rest.
         expect(
           yield* work("wildcard", { permission: { external_directory: { "*": "allow", "~/private/*": "deny" } } }, [
