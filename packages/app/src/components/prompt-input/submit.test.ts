@@ -3886,6 +3886,96 @@ describe("the first send of a draft", () => {
       }
     })
 
+    for (const kind of ["a shell line", "a slash command"])
+      test(`${kind} waits for a first message that still waits for its file map, and goes nowhere once stopped`, async () => {
+        window.api = { prepareAgentTask: () => map.promise } as never
+        const map = Promise.withResolvers<undefined>()
+        commands = [{ name: "review" }]
+        try {
+          let mode: "normal" | "shell" = "normal"
+          const box = written("rewrite the parser so that it keeps the comments")
+          const submit = composer({ ...here, prompt: box, mode: () => mode })
+          const out = () => sentShell.length + sentCommands.length
+          const send = async () => {
+            mode = "normal"
+            box.set(typed("rewrite the parser so that it keeps the comments"))
+            const before = optimistic.length
+            await submit.handleSubmit(enter)
+            await until(() => optimistic.length === before + 1)
+            mode = kind === "a shell line" ? "shell" : "normal"
+            box.set(typed(kind === "a shell line" ? "git status" : "/review src"))
+            await submit.handleSubmit(enter)
+            await later()
+          }
+          await send()
+          expect([sentPrompts.length, out()]).toEqual([0, 0])
+          await submit.abort()
+          await later()
+          expect([sentPrompts.length, out()]).toEqual([0, 0])
+          await send()
+          expect([sentPrompts.length, out()]).toEqual([0, 0])
+          map.resolve(undefined)
+          await until(() => out() === 1)
+          expect(sentPrompts).toHaveLength(1)
+        } finally {
+          delete window.api
+        }
+      })
+
+    test("a shell line or a command from the queue waits for it too, and what comes after waits for neither's end", async () => {
+      const { sendFollowupDraft } = await import("./submit")
+      type SendInput = Parameters<typeof sendFollowupDraft>[0]
+      const map = Promise.withResolvers<undefined>()
+      window.api = { prepareAgentTask: () => map.promise } as never
+      const sent: string[] = []
+      const send = (words: string, shell?: true) =>
+        sendFollowupDraft({
+          scope: "https://build-box.test" as ServerScope,
+          client: {
+            session: {
+              promptAsync: async () => void sent.push(words),
+              // They answer once they have ended, which these never do.
+              shell: () => new Promise(() => sent.push(words)),
+              command: () => new Promise(() => sent.push(words)),
+            },
+          } as unknown as SendInput["client"],
+          computer: undefined,
+          serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
+          sync: {
+            data: { command: [{ name: "review" }], message: {}, config: {}, agent: [{ name: "build" }] },
+            session: { optimistic: { add: () => undefined, remove: () => undefined } },
+          } as unknown as SendInput["sync"],
+          draft: {
+            sessionID: "session-queue",
+            sessionDirectory: "/repo/main",
+            prompt: typed(words),
+            context: [],
+            agent: "build",
+            model: { providerID: "anthropic", modelID: "claude-sonnet-4-5" },
+            shell,
+          },
+        })
+      try {
+        const first = send("rewrite the parser so that it keeps the comments")
+        await later()
+        void send("git status", true)
+        void send("/review src")
+        const last = send("thanks!")
+        await later()
+        expect(sent).toEqual([])
+        map.resolve(undefined)
+        await Promise.all([first, last])
+        expect(sent).toEqual([
+          "rewrite the parser so that it keeps the comments",
+          "git status",
+          "/review src",
+          "thanks!",
+        ])
+      } finally {
+        delete window.api
+      }
+    })
+
     test("both come back once they are stopped, and the next message waits for neither", async () => {
       window.api = { prepareAgentTask: () => new Promise(() => undefined) } as never
       try {
