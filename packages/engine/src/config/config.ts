@@ -3116,6 +3116,8 @@ const layer = Layer.effect(
           try {
             // The person's own, as a file of theirs is.
             const permission: ConfigPermissionV1.Info | null = JSON.parse(Flag.VECTOR_PERMISSION)
+            if (!isRecord(permission))
+              yield* Effect.logWarning('VECTOR_PERMISSION is no set of rules, such as {"*":"deny"}, skipping')
             if (isRecord(permission)) {
               result = mergeSource(result, { permission }, "user", userPermissions)
               addRules({ permission }, "user")
