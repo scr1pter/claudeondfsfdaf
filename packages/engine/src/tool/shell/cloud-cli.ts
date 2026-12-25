@@ -87,10 +87,13 @@ function starts(words: readonly string[], posix: boolean): readonly (readonly st
   const name = first === undefined ? "" : program(first)
   const lookup = name === "command" && /^-[pvV]*[vV]/.test(rest[0] ?? "")
   const wrapper = lookup || PACKAGE_RUNNERS.has(name) ? undefined : WRAPPERS[name]
-  const inner = wrapper ? skipOptions(rest, wrapper.values, wrapper.line).slice(wrapper.positional ?? 0) : []
+  const inner = wrapper ? inside(rest, wrapper) : []
+  const behind = tailOf(rest, inner)
   const commands =
-    name === "find" ? executed(rest, words.slice(1)) : [[inner[0], ...words.slice(words.length - inner.length + 1)]]
-  return commands.filter((command): command is string[] => /^[\w./:@+~-]+$/.test(command[0] ?? ""))
+    name === "find"
+      ? executed(rest, words.slice(1))
+      : [behind === undefined ? inner : [inner[0], ...words.slice(behind + 2)]]
+  return commands.filter((command): command is string[] => /^[\w./:@+~][\w./:@+~-]*$/.test(command[0] ?? ""))
 }
 
 /** The words of a command, with `{}` wherever xargs puts a name for a text of its own (`xargs -I% cat ~/%`). */
@@ -98,7 +101,7 @@ export function filled(words: readonly string[]): readonly string[] {
   const at = words.findIndex((text) => program(word(text)) === "xargs")
   if (at === -1) return words
   const rest = words.slice(at + 1).map(word)
-  const command = words.length - skipOptions(rest, WRAPPERS.xargs.values).length
+  const command = words.length - inside(rest, WRAPPERS.xargs).length
   const text = words
     .slice(at + 1, command)
     .map(word)
@@ -138,11 +141,12 @@ type Invocation =
 
 // Programs that run the command after them, with their options that take a
 // value, how many plain arguments come before the command (`timeout 300 vercel`), and
-// an option that holds the command itself (`env -S'vercel --prod'`).
-const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?: RegExp }> = {
+// an option whose value holds words of its own for it (`env -S'-i vercel --prod'`).
+type Wrapper = { values: Set<string>; positional?: number; words?: RegExp }
+const WRAPPERS: Record<string, Wrapper> = {
   env: {
     values: new Set(["-u", "--unset", "-C", "--chdir", "-a", "--argv0", "-P"]),
-    line: /^(?:--split-string=|-[0iv]*S)(.+)$/s,
+    words: /^(?:--s[a-z-]*(?:=|$)|-[0iv]*S)(.*)$/s,
   },
   time: { values: new Set(["-f", "--format", "-o", "--output"]) },
   nohup: { values: new Set() },
@@ -179,11 +183,9 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?
       "-a",
       "--max-args",
       "--max-procs",
-      "--max-lines",
       "--max-chars",
       "--delimiter",
       "--arg-file",
-      "--eof",
       "--process-slot-var",
     ]),
   },
@@ -195,7 +197,23 @@ const WRAPPERS: Record<string, { values: Set<string>; positional?: number; line?
   coproc: { values: new Set() },
   busybox: { values: new Set() },
   // `flock deploy.lock vercel --prod`
-  flock: { values: new Set(["-w", "--timeout", "-E", "--conflict-exit-code"]), positional: 1 },
+  flock: { values: new Set(["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"]), positional: 1 },
+  // `taskset 1 vercel`, `chrt -f 10 vercel`
+  taskset: { values: new Set(), positional: 1 },
+  chrt: {
+    values: new Set(["-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"]),
+    positional: 1,
+  },
+  prlimit: { values: new Set(["-p", "--pid", "-o", "--output"]) },
+  unshare: {
+    values: new Set(
+      (
+        "-S --setuid -G --setgid -R --root -w --wd -l --load-interp --propagation --setgroups --map-user --map-group " +
+        "--map-users --map-groups --monotonic --boottime"
+      ).split(" "),
+    ),
+  },
+  nsenter: { values: new Set(["-t", "--target", "-S", "--setuid", "-G", "--setgid"]) },
   // Command Prompt's `call vercel --prod`.
   call: { values: new Set() },
   // Run the command under another architecture, a tracer or a package manager shim:
@@ -310,7 +328,14 @@ function unwrap(tokens: string[]): Invocation | undefined {
   // `command -v vercel` only looks the program up.
   if (name === "command" && (rest[0] === "-v" || rest[0] === "-V")) return
   const wrapper = WRAPPERS[name]
-  if (wrapper) return unwrap(skipOptions(rest, wrapper.values, wrapper.line).slice(wrapper.positional ?? 0))
+  if (wrapper) {
+    const inner = inside(rest, wrapper)
+    // `flock deploy.lock -c 'vercel --prod'`
+    if (name === "flock" && /^(?:-c|--command)$/.test(inner[0] ?? "")) return { script: inner[1], shell: "sh" }
+    if (tailOf(rest, inner) !== undefined) return unwrap(inner)
+    const line = inner.map((item) => (/[\s"'\\]/.test(item) ? `"${item.replace(/["\\`]/g, "\\$&")}"` : item)).join(" ")
+    return line ? { script: line, shell: "sh" } : undefined
+  }
   const runner = RUNNERS[name]
   if (runner) return run(rest, runner)
   // A command line passed as one quoted program, as `env -S`, `npx -c` and
@@ -392,16 +417,46 @@ function find(tokens: string[]) {
   }, undefined)
 }
 
-function skipOptions(tokens: string[], values: ReadonlySet<string>, line?: RegExp): string[] {
+// What a wrapper starts, from the words behind its name.
+function inside(tokens: string[], wrapper: Wrapper): string[] {
+  const read = (tokens: string[]): string[] => {
+    const [first, ...rest] = tokens
+    if (first === undefined) return []
+    // `env NAME=value cmd`
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return read(rest)
+    if (first === "--") return rest.slice(rest.findIndex((item) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(item)))
+    // `env - cmd`
+    if (first === "-" && wrapper.words) return read(rest)
+    if (!first.startsWith("-") || first === "-") return tokens
+    const held = wrapper.words?.exec(first)
+    if (held) return read([...split(held[1] || (rest[0] ?? "")), ...rest.slice(held[1] ? 0 : 1)])
+    // A long option may be cut short.
+    const takes =
+      wrapper.values.has(first) ||
+      bundled(first, wrapper.values) ||
+      (/^--\w/.test(first) && [...wrapper.values].some((option) => option.startsWith(first)))
+    return read(takes ? rest.slice(1) : rest)
+  }
+  return read(tokens).slice(wrapper.positional ?? 0)
+}
+
+// Where the words end with those of a command, or nothing where they stand in one word (`env -S 'rm a'`).
+function tailOf(words: readonly string[], command: readonly string[]) {
+  const at = words.length - command.length
+  return at >= 0 && command.every((item, index) => item === words[at + index]) ? at : undefined
+}
+
+function split(text: string) {
+  return (text.match(/(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])+/gs) ?? []).map(word)
+}
+
+function skipOptions(tokens: string[], values: ReadonlySet<string>): string[] {
   const [first, ...rest] = tokens
   if (first === undefined) return []
   if (first === "--") return rest
-  // `env NAME=value cmd`
-  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return skipOptions(rest, values, line)
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return skipOptions(rest, values)
   if (!first.startsWith("-") || first === "-") return tokens
-  const held = line?.exec(first)?.[1]
-  if (held) return [held, ...rest]
-  return skipOptions(values.has(first) || bundled(first, values) ? rest.slice(1) : rest, values, line)
+  return skipOptions(values.has(first) || bundled(first, values) ? rest.slice(1) : rest, values)
 }
 
 // Short options in one word, of which the last takes the next word for its value: `sudo -Hu www-data`, `xargs -0I {}`.
