@@ -310,6 +310,17 @@ const apiKey = (model: ModelV2.Info, credential?: Credential.Value) => {
   if (typeof value === "string" && value) return Auth.value(value)
 }
 
+/**
+ * The environment's key of the providers whose loader on the other engine reads it before the saved one. Cloudflare's
+ * does so only where the address asks for an account.
+ */
+export const environmentKey = (model: ModelV2.Info) => {
+  if (model.providerID === "cloudflare-workers-ai" && model.api.url?.includes("${CLOUDFLARE_ACCOUNT_ID}"))
+    return process.env.CLOUDFLARE_API_KEY
+  if (model.providerID === "snowflake-cortex")
+    return process.env.SNOWFLAKE_CORTEX_TOKEN ?? process.env.SNOWFLAKE_CORTEX_PAT
+}
+
 /** What a request says beside what the catalog has of its model. */
 export type Asked = {
   readonly known?: ConfigSettled.Model
@@ -709,16 +720,14 @@ export const locationLayer = Layer.effect(
         const provider = yield* catalog.provider.get(selected.providerID)
         const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
         const connection = yield* integrations.connection.active(integrationID)
+        // A key in the settings, an empty one too, wins over the one saved in the app and the environment's, as on the
+        // other engine. A sign-in header the settings write goes beside the key.
+        const carried = typeof (selected.request.body.apiKey ?? selected.api.settings?.apiKey) === "string"
         const credential =
-          // A key in the settings, an empty one too, wins over the one saved in the app and the environment's, as on the
-          // other engine. A sign-in header the settings write goes beside the key.
-          connection &&
-          !(
-            (connection.type === "env" || Credential.isAppKey(connection.id)) &&
-            typeof (selected.request.body.apiKey ?? selected.api.settings?.apiKey) === "string"
-          )
+          connection && !((connection.type === "env" || Credential.isAppKey(connection.id)) && carried)
             ? yield* integrations.connection.resolve(connection)
             : undefined
+        const first = carried ? undefined : environmentKey(selected)
         if (config?.current && connection?.type === "credential" && credential?.type === "key") {
           const current = yield* config
             .current({ providerID: selected.providerID, integrationID, key: credential.key })
@@ -740,7 +749,8 @@ export const locationLayer = Layer.effect(
         return yield* resolve(
           { ...session, model: { id: selected.id, providerID: selected.providerID, variant: level } },
           selected,
-          credential,
+          // The account saved beside the other key still says which address is asked.
+          first ? { ...(credential?.type === "key" ? credential : {}), type: "key", key: first } : credential,
           // Read as each request is sent. The owner's acceptance never covers a guest's input.
           guests
             .marked(session.id)
