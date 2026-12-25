@@ -95,11 +95,10 @@ const layer = Layer.effectDiscard(
                   output: toModelOutput(skill, files),
                 }
               }).pipe(
-                Effect.mapError((error) =>
-                  error instanceof PermissionV2.UnansweredError
-                    ? Tool.failure(error.message)(error)
-                    : unableToLoad(input.name, error),
-                ),
+                Effect.mapError((error) => {
+                  const reason = Tool.refusal(error)
+                  return reason === undefined ? unableToLoad(input.name, error) : new ToolFailure({ message: reason })
+                }),
               )
             }),
         }),

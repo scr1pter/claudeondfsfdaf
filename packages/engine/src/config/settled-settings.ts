@@ -6,6 +6,7 @@ import { Cause, Effect, Layer } from "effect"
 import { isDeepEqual, mapValues, omit, omitBy } from "remeda"
 import type { Permission } from "@vectordevai/schema/permission"
 import { NATIVE_SPECIALISTS } from "@vectordevai/core/agent/specialists"
+import { AgentApi } from "@vectordevai/core/agent-api"
 import { ConfigSettled } from "@vectordevai/core/config/settled"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { makeGlobalNode } from "@vectordevai/core/effect/app-node"
@@ -83,6 +84,8 @@ const layer = Layer.effect(
             mapValues(settled.config.agent ?? {}, (agent) => agent?.permission),
           ),
           ceiling: settled.ceiling && rules(settled.ceiling.permission, settled.ceiling.agent),
+          company: rules(settled.company.permission, settled.company.agent),
+          avoid: settled.config.research?.domains?.avoid?.filter((site) => !settled.research.avoid.includes(site)),
           policies: policies(settled),
           plugins: (settled.config.plugin_origins ?? []).map((origin) => ({
             package: ConfigPlugin.pluginSpecifier(origin.spec),
@@ -90,6 +93,8 @@ const layer = Layer.effect(
             project: origin.scope === "local" && origin.source !== "VECTOR_CONFIG_CONTENT",
           })),
           trust: settled.trust,
+          trustInputs: settled.trustInputs,
+          trustInputWorkspace: settled.trustInputWorkspace,
           trusted: settled.trusted,
           current: Effect.fn("SettledSettings.current")(function* (input) {
             const key = sha256(input.key)
@@ -104,20 +109,29 @@ const layer = Layer.effect(
             const listed = (yield* catalog.get())[input.providerID]
             const known = listed && Provider.fromModelCatalogProvider(listed).models[own?.id ?? input.id]
             const reasoning = own?.reasoning ?? known?.capabilities.reasoning ?? false
+            const model = {
+              id: input.id,
+              providerID: input.providerID,
+              api: { id: input.api.id, npm: input.api.package },
+              capabilities: { reasoning },
+              release_date: own?.release_date ?? known?.release_date ?? "",
+              limit: { output: input.output },
+            }
             return {
-              temperature: own?.temperature ?? known?.capabilities.temperature ?? false,
+              // The catalog lists none of Vector's own models, and each of them takes one.
+              temperature: own?.temperature ?? known?.capabilities.temperature ?? AgentApi.OWN.has(input.providerID),
               reasoning,
-              levels: Provider.configuredVariants(
-                ProviderTransform.variants({
-                  id: input.id,
-                  providerID: input.providerID,
-                  api: { id: input.api.id, npm: input.api.package },
-                  capabilities: { reasoning },
-                  release_date: own?.release_date ?? known?.release_date ?? "",
-                  limit: { output: input.output },
-                }),
-                own?.variants,
-              ),
+              levels: Provider.configuredVariants(ProviderTransform.variants(model), own?.variants),
+              defaults: {
+                temperature: ProviderTransform.temperature(model),
+                topP: ProviderTransform.topP(model),
+                topK: ProviderTransform.topK(model),
+                // The other engine names its sessions' caches itself.
+                options: omit(ProviderTransform.options({ model, sessionID: "" }), [
+                  "promptCacheKey",
+                  "prompt_cache_key",
+                ]),
+              },
             }
           }),
         }
@@ -150,6 +164,13 @@ function info(settled: Config.Settled, directory: string) {
       settled.config.provider &&
       mapValues(settled.config.provider, (provider, id) => (unnamed.has(id) ? omit(provider, ["env"]) : provider)),
     references: references(settled, directory),
+    // Without the sites only a repository avoids, which go over beside it.
+    research: settled.config.research?.domains?.avoid
+      ? {
+          ...settled.config.research,
+          domains: { ...settled.config.research.domains, avoid: [...settled.research.avoid] },
+        }
+      : settled.config.research,
     skills: {
       ...settled.config.skills,
       paths: [
@@ -160,7 +181,9 @@ function info(settled: Config.Settled, directory: string) {
   }
 }
 
-// A repository may name no variable of the person's as a key there, trusted or not.
+// A repository the person approved may name a variable for a provider's key or a header (`{env:NAME}`), in both engines,
+// and the value goes over filled in. Only a provider's own list of variables (`env`) is left out there when it is a
+// repository's.
 function repositoryEnvironment(settled: Config.Settled) {
   const owners = new Map(
     settled.sources.flatMap((item) =>

@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, Show, type JSX } from "solid-js"
+import { Show, type JSX } from "solid-js"
+import { createTwice } from "@/utils/confirm-twice"
 import "./vercel.css"
 
 export type VercelNotice = (notice: { tone: "info" | "success" | "error"; text: string }) => void
@@ -6,22 +7,8 @@ export type VercelNotice = (notice: { tone: "info" | "success" | "error"; text: 
 // A destructive or production-moving button arms on the first click and acts
 // on a second click within three seconds, as the rest of Vector Cloud does.
 export function createConfirm() {
-  const [armed, setArmed] = createSignal("")
-  let timer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => clearTimeout(timer))
-  return {
-    armed: (id: string) => armed() === id,
-    request: (id: string, action: () => void) => {
-      clearTimeout(timer)
-      if (armed() === id) {
-        setArmed("")
-        action()
-        return
-      }
-      setArmed(id)
-      timer = setTimeout(() => setArmed(""), 3000)
-    },
-  }
+  const confirm = createTwice(3000)
+  return { armed: (id: string) => confirm.armed() === id, request: confirm.run }
 }
 
 export function VercelLinkRequired(props: { linked: boolean; onOpenConnections?: () => void; children: JSX.Element }) {

@@ -261,7 +261,6 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
                 }}
                 placeholder="Search settings"
                 aria-label="Search settings"
-                autofocus
               />
               <Show when={query()}>
                 <button type="button" aria-label="Clear settings search" onClick={() => setQuery("")}>
@@ -286,6 +285,8 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
                         {(item) => (
                           <TabsV2.Trigger
                             value={item.value}
+                            // Settings opens with the focus on the section it shows (dialog-v2.tsx looks for this).
+                            autofocus={item.value === section()}
                             classList={{
                               "settings-v2-nav-item--hidden":
                                 !available(item.value) || (!!query().trim() && !visibleItems().has(item.value)),

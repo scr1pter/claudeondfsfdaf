@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, Show, type JSX } from "solid-js"
+import { Show, type JSX } from "solid-js"
+import { createTwice } from "@/utils/confirm-twice"
 import type { SupabaseClient, SupabaseReport } from "./supabase-api"
 
 export type SupabaseNotice = (notice: { tone: "info" | "success" | "error"; text: string }) => void
@@ -26,22 +27,8 @@ export function failed(notice: SupabaseNotice, report: SupabaseReport) {
 // Destructive and billed actions take two clicks: the first arms the button for
 // a few seconds and names what will happen, the second runs it.
 export function createConfirm() {
-  const [armed, setArmed] = createSignal("")
-  let timer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => clearTimeout(timer))
-  return {
-    armed,
-    ask: (id: string, action: () => void) => {
-      clearTimeout(timer)
-      if (armed() === id) {
-        setArmed("")
-        action()
-        return
-      }
-      setArmed(id)
-      timer = setTimeout(() => setArmed(""), 4000)
-    },
-  }
+  const confirm = createTwice(4000)
+  return { armed: confirm.armed, ask: confirm.run }
 }
 
 export function NotLinked(props: { onOpenDatabase: () => void; what: string; icon: JSX.Element }) {

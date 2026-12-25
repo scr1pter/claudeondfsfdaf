@@ -23,14 +23,18 @@ export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Mod
   const own = Object.fromEntries(Object.entries(body).filter(([key]) => HttpTransport.isProtocolField(key)))
   const rest = Object.fromEntries(Object.entries(body).filter(([key]) => !HttpTransport.isProtocolField(key)))
   const name = model.api.type === "aisdk" ? model.api.package : undefined
-  const sampled = { ...own, temperature: agent.temperature ?? own.temperature, top_p: agent.top_p ?? own.top_p }
-  if (name === "@ai-sdk/anthropic") return { ...anthropic(model.api.id, sampled, known), body: rest }
+  const sampled = {
+    temperature: agent.temperature ?? own.temperature ?? known?.defaults.temperature,
+    top_p: agent.top_p ?? own.top_p ?? known?.defaults.topP,
+    top_k: own.top_k ?? known?.defaults.topK,
+  }
+  if (name === "@ai-sdk/anthropic") return { ...anthropic(model.api.id, { ...own, ...sampled }, known), body: rest }
   if (name === "@ai-sdk/openai") return openai(sampled, rest, known)
   // A compatible server is told what the settings say of the model as they say it, before what the agent says.
   return {
     generation: {
-      temperature: known?.temperature === false ? undefined : number(agent.temperature),
-      topP: number(agent.top_p),
+      temperature: known?.temperature === false ? undefined : number(sampled.temperature),
+      topP: number(sampled.top_p),
     },
     providerOptions: { compatible: own },
     body: rest,

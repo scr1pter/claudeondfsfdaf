@@ -916,8 +916,16 @@ export function reduceSessionData(input: SessionDataInput): SessionDataOutput {
       data.msg.set(partID, event.properties.messageID)
     }
 
+    // The words read with the messages may already hold some of these.
     const text = data.text.get(partID) ?? ""
-    data.text.set(partID, text + event.properties.delta)
+    const delta =
+      event.properties.at === undefined
+        ? event.properties.delta
+        : event.properties.delta.slice(Math.max(0, text.length - event.properties.at))
+    if (!delta) {
+      return out(data, commits)
+    }
+    data.text.set(partID, text + delta)
 
     const kind = data.part.get(partID)
     if (!kind) {
