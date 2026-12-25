@@ -3,6 +3,7 @@
 import type { Part, PermissionRequest, QuestionRequest } from "@vectordevai/sdk/v2/client"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import type { useLanguage } from "@/context/language"
+import type { Notification } from "@/context/notification"
 import { readable } from "@/context/permission-policy"
 import { planCard, planPart } from "@/features/research/research-model"
 import { actedSite, askedSite } from "../../composer/asked-site"
@@ -39,4 +40,21 @@ export function failLine(language: Pick<ReturnType<typeof useLanguage>, "t">, er
   const message = data && typeof data === "object" && "message" in data ? data.message : undefined
   if (typeof message !== "string") return language.t("vxs.tree.row.failed")
   return deniedError(message) ? undefined : message
+}
+
+/**
+ * The same for a session with unseen notifications: its newest failure, whatever was denied before or after it.
+ * `ended` is the error that its last reply ended on.
+ */
+export function failedLine(
+  language: Pick<ReturnType<typeof useLanguage>, "t">,
+  unseen: readonly Notification[],
+  ended?: unknown,
+) {
+  return (
+    unseen
+      .toReversed()
+      .flatMap((item) => (item.type === "error" ? (failLine(language, item.error ?? {}) ?? []) : []))[0] ??
+    failLine(language, ended)
+  )
 }

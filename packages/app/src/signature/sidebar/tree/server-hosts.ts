@@ -23,8 +23,8 @@ import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { isPassingError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
-import { projectFolders } from "../../data/live-items"
-import { askLine, failLine } from "./asks"
+import { serverFolders } from "../../data/live-items"
+import { askLine, failedLine } from "./asks"
 import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions } from "./model"
 import { shownTitle } from "../../data/session-title"
 import type { TreeGroup, TreeHost } from "./use-tree"
@@ -224,7 +224,7 @@ export function useServerHosts(input: {
     createEffect(() => {
       const held = ctx.projects
         .list()
-        .flatMap(projectFolders)
+        .flatMap(serverFolders)
         .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions ?? [])
       const ids = new Set(held.map((session) => session.id))
       ctx.sync.lookUp(held.flatMap(({ parentID }) => (parentID && !ids.has(parentID) ? [parentID] : [])))
@@ -241,7 +241,7 @@ export function useServerHosts(input: {
       if (healthy)
         ctx.projects
           .list()
-          .flatMap(projectFolders)
+          .flatMap(serverFolders)
           .filter((directory) => !asked.has(directory))
           .forEach((directory) => {
             asked.add(directory)
@@ -296,7 +296,6 @@ export function useServerHosts(input: {
     const row = (session: Session, held: Held): TreeSession => {
       const ask = data.permission[session.id]?.[0]
       const unseen = marks.unseen(session.id)
-      const failure = unseen.find((item) => item.type === "error")
       return {
         id: onServer(key, session.id),
         title: shownTitle(session.title, language.t("vxs.frame.newSession")),
@@ -310,7 +309,7 @@ export function useServerHosts(input: {
         files: session.summary?.files,
         working: data.session_working(session.id),
         asks: askLine(language, ask, data.question[session.id]?.[0], data.part),
-        failed: failure?.type === "error" ? failLine(language, failure.error ?? {}) : undefined,
+        failed: failedLine(language, unseen),
         unread: unseen.some((item) => item.type !== "error"),
         href: sessionHref(key, session.id),
       }
@@ -325,7 +324,7 @@ export function useServerHosts(input: {
       const ctx = global.ensureServerCtx(conn)
       const draw = rows(key, ctx)
       const groups = ctx.projects.list().map((project): TreeGroup => {
-        const ids = projectFolders(project).map((directory) => onServer(key, pathKey(directory)))
+        const ids = serverFolders(project).map((directory) => onServer(key, pathKey(directory)))
         const held = ids.flatMap((id) => lists[id] ?? [])
         const known = new Map(held.flatMap((list) => list.sessions.map((session) => [session.id, session])))
         const id = onServer(key, project.worktree)
@@ -381,7 +380,7 @@ export function useServerHosts(input: {
           global
             .ensureServerCtx(conn)
             .projects.list()
-            .flatMap(projectFolders)
+            .flatMap(serverFolders)
             .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions ?? [])
             .forEach((session) => marks.markViewed(session.id))
         }),
@@ -398,7 +397,7 @@ export function useServerHosts(input: {
           .ensureServerCtx(conn)
           .projects.list()
           .filter((project) => onServer(key, project.worktree) === group.key)
-          .map((project) => ({ key, server, directories: projectFolders(project) }))
+          .map((project) => ({ key, server, directories: serverFolders(project) }))
       })[0]
       if (!found) return
       return Promise.all(

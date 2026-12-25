@@ -8,6 +8,12 @@ const source = "packages/web/public/models/api.json"
 const provider = { id: "openai", name: "OpenAI", env: [], npm: "@ai-sdk/openai", models: {} }
 const text = catalogBody(JSON.stringify({ openai: provider }))
 
+// Every packing job of a desktop release waits for this file. A change to how catalogs are prepared has to rewrite it.
+test("the committed catalog is exactly as this version prepares it", async () => {
+  const text = await Bun.file(path.resolve(import.meta.dir, "../../../web/public/models/api.json")).text()
+  expect(catalogDigest(catalogBody(text))).toBe(catalogDigest(text))
+})
+
 test("committed fallback pins exact application Git bytes despite a changed working copy", async () => {
   await using fixture = await catalogForkFixture({ [source]: text })
   await Bun.write(path.join(fixture.input.directory, source), "unreviewed working copy")

@@ -129,6 +129,8 @@ export const workflowRuns = {
   "vxs.launcher.runtime.noProviderTip": "Connect an AI provider. Vector agents run on your own keys.",
   "vxs.launcher.unused.servers": "Agents in a new workspace can’t use your MCP servers yet: {{names}}.",
   "vxs.launcher.unused.more": "{{names}} and {{count}} more",
+  "vxs.launcher.unused.settings":
+    "This repository’s own Vector settings are not trusted as they are now, so Vector agents in a new workspace work without its rules. You can trust it in Settings, under Repository trust.",
   "vxs.launcher.unused.plugins":
     "Plugins made for normal sessions don’t run in a new workspace, so what they check or refuse does not apply there.",
   "vxs.launcher.runtime.host": "Host locally",

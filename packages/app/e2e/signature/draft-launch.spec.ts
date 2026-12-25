@@ -30,11 +30,12 @@ async function open(
     making?: Promise<void>
     reading?: Promise<void>
     slowStart?: boolean
+    copy?: { folder: string; session: string }
     /** The person's own agents of another task wait in this repository. */
     agents?: boolean
   },
 ) {
-  const runs = scenario({ runs: "none", slowStart: input.slowStart, own: input.agents })
+  const runs = scenario({ runs: "none", slowStart: input.slowStart, copy: input.copy, own: input.agents })
   const setup = { ...runs, mock: { ...runs.mock, ...(input.model ? { directoryConfig: { model: input.model } } : {}) } }
   const made: Server[] = []
   let metadata: unknown
@@ -140,13 +141,46 @@ const launched = (page: Page) =>
       .filter((call) => call.method === "workspace.create")
       .map((call) => (call.input as { parentSessionId?: string }).parentSessionId),
   )
-const launch = async (page: Page, on: boolean) => {
+const launching = async (page: Page, on: boolean) => {
   // In the new design by its keys, which stay with the session or draft on screen: a host's "+" starts on that host.
   if (on) await page.keyboard.press("ControlOrMeta+Shift+W")
   const launcher = on ? page.getByRole("dialog", { name: "New isolated agent" }) : await openLauncher(page)
   await instructAgent(launcher, "Fix the footer links")
+  return launcher
+}
+const launch = async (page: Page, on: boolean) => {
+  const launcher = await launching(page, on)
   await launcher.getByRole("button", { name: /^Launch/ }).click()
   return launcher
+}
+/** The person comes back to the window. */
+const look = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")))
+/** The repository's settings are trusted, until `change` puts others there. */
+const trusted = async (page: Page) => {
+  const state = { reads: 0, approvals: 0, trusted: true, change: () => void (state.trusted = false) }
+  await page.route(
+    (url) => url.pathname === "/config/trust",
+    (route) => {
+      if (route.request().method() === "POST") {
+        state.approvals++
+        state.trusted = true
+      }
+      state.reads++
+      return route.fulfill({
+        json: {
+          workspace: directory,
+          settings: true,
+          ignored: !state.trusted,
+          trusted: state.trusted,
+          changed: !state.trusted,
+        },
+        headers: { "access-control-allow-origin": "*" },
+      })
+    },
+  )
+  await look(page)
+  await expect.poll(() => state.reads).toBeGreaterThan(0)
+  return state
 }
 
 for (const on of [true, false]) {
@@ -314,6 +348,58 @@ for (const on of [true, false]) {
     // Its session is on this computer, where the stand-in made it.
     await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(servers.here)}/session/ses_swarm2`))
   })
+
+  test(`${design}, settings of the repository that changed since they were trusted are asked about before an agent starts`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on, session: true })
+    const repository = await trusted(page)
+    const question = page.getByRole("dialog", { name: "Trust this repository's new settings?" })
+    const line = "work without its rules"
+
+    // Changed while the launcher stands open: Launch asks first, and the agent starts with what was answered.
+    const launcher = await launching(page, on)
+    await expect(launcher.getByLabel("Agent instructions")).toHaveValue("Fix the footer links")
+    await expect(launcher).not.toContainText(line)
+    repository.change()
+    await launcher.getByRole("button", { name: /^Launch/ }).click()
+    await expect(question).toBeVisible()
+    expect(await launched(page)).toEqual([])
+    await question.getByRole("button", { name: "Trust this repository" }).click()
+    await expect.poll(() => launched(page)).toEqual(["ses_open"])
+    expect(repository.approvals).toBe(1)
+  })
+
+  test(`${design}, the launcher says that agents go without a repository's settings nobody trusted, and starts them`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on, session: true })
+    const repository = await trusted(page)
+    repository.change()
+    // Back from the window where they were changed, the open session asks.
+    await look(page)
+    const question = page.getByRole("dialog", { name: "Trust this repository's new settings?" })
+    await question.getByRole("button", { name: "Not now" }).click()
+    await expect(question).toHaveCount(0)
+
+    const launcher = await launching(page, on)
+    await expect(launcher).toContainText("work without its rules")
+    await launcher.getByRole("button", { name: /^Launch/ }).click()
+    await expect.poll(() => launched(page)).toEqual(["ses_open"])
+    expect(repository.approvals).toBe(0)
+  })
+
+  test(`${design}, a message sent asks about settings of the repository that changed since they were trusted`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on, session: true })
+    const repository = await trusted(page)
+    repository.change()
+    await box(page).click()
+    await page.keyboard.type(words)
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog", { name: "Trust this repository's new settings?" })).toBeVisible()
+  })
 }
 
 test("in the new design, an agent launched from a new session opens once its own session is there", async ({
@@ -331,6 +417,41 @@ test("in the new design, an agent launched from a new session opens once its own
   await expect(row("ses_plain").first()).toContainText("New session")
   await expect(row("ses_plain").first()).not.toContainText("2026")
   await expect(row("ses_made")).toHaveCount(0)
+})
+
+test("in the new design, an agent in a plain copy has a row, and its trust question names the repository", async ({
+  page,
+}) => {
+  const copy = { folder: "/Users/you/copies/agent-1/workspace", session: "ses_copy" }
+  const answer = {
+    id: copy.session,
+    slug: copy.session,
+    projectID: "global",
+    directory: copy.folder,
+    title: "Fix the footer links",
+    version: "dev",
+    time: { created: Date.now(), updated: Date.now() },
+    metadata: { vector: { kind: "parallel-agent", sourcePath: directory } },
+  }
+  await page.route(`${servers.here}/session/${copy.session}{,?*}`, (route) => route.fulfill({ json: answer }))
+  await open(page, { selected: "here", at: "here", on: true, copy })
+  const inCopy = (url: URL) => url.searchParams.get("directory") === copy.folder
+  await page.route(
+    (url) => url.pathname === "/session" && inCopy(url),
+    (route) => (route.request().method() === "GET" ? route.fulfill({ json: [answer] }) : route.fallback()),
+  )
+  await page.route(
+    (url) => url.pathname === "/config/trust" && inCopy(url),
+    (route) =>
+      route.fulfill({
+        json: { workspace: copy.folder, trusted: false, ignored: true, settings: true, approvable: true },
+      }),
+  )
+  await launch(page, true)
+  const question = page.getByRole("dialog", { name: "Trust this workspace?" })
+  await expect(question).toContainText("This workspace of vector is a folder of its own", { timeout: 15_000 })
+  await question.getByRole("button", { name: "Not now" }).click()
+  await expect(page.locator('[data-vxs-key="ses_copy"]').first()).toContainText("Fix the footer links")
 })
 
 test("in the new design, the Agent Dashboard over a new session shows the repository's agents", async ({ page }) => {

@@ -21,7 +21,7 @@ import { useServerSync } from "@/context/server-sync"
 import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
-import { formatServerError } from "@/utils/server-errors"
+import { formatServerError, isFolderGoneError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import type { CloudHost } from "../../data/cloud-host"
@@ -32,7 +32,7 @@ import { pinNames } from "../../frame/pinned-store"
 import { sent } from "../../frame/sent"
 import { useShellBridge } from "../../frame/shell-bridge"
 import { useShellPinned, useShellTree } from "../../frame/stores"
-import { askLine, failLine } from "./asks"
+import { askLine, failedLine } from "./asks"
 import { createHold } from "./hold"
 import { onServer, useServerHosts } from "./server-hosts"
 import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
@@ -236,7 +236,6 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     // Looking at a failure does not undo it: the row says so until a later turn went well (Chat 015).
     const last = sync.session.data.message[session.id]?.findLast((message) => message.role === "assistant")
     const ended = last?.role === "assistant" && last.error?.name !== "MessageAbortedError" ? last.error : undefined
-    const failure = unseen.find((item) => item.type === "error")?.error ?? ended
     return {
       id: session.id,
       title: shownTitle(session.title, language.t("vxs.frame.newSession")),
@@ -250,7 +249,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       files: session.summary?.files,
       working: sync.session.data.session_working(session.id),
       asks: askLine(language, ask, sync.session.data.question[session.id]?.[0], sync.session.data.part),
-      failed: failLine(language, failure),
+      failed: failedLine(language, unseen, ended),
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
       marked: state.unread.includes(session.id),
@@ -292,6 +291,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     archived: boolean,
     merge: (rows: Session[], changed: Set<string>) => void,
   ) => {
+    if (untrack(() => serverSync().project.gone(directory))) return
     const sdk = serverSDK()
     const key = `${archived ? "all" : "active"}:${directory}`
     const turn = ++turns
@@ -304,6 +304,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     reading.delete(changed)
     // The sidebar was closed and hears no events any more, or another server is selected: these are not its sessions.
     if (gone || sdk !== serverSDK()) return
+    if ("error" in answer && isFolderGoneError(answer.error) && serverSync().project.lose(directory)) return
     if ("error" in answer) return answer
     if (turn < (merged.get(key) ?? 0)) return
     merged.set(key, turn)

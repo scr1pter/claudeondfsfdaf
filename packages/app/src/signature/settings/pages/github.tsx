@@ -52,19 +52,25 @@ export default function GithubPage() {
     },
     named: true,
   })
-  const [page, setPage] = createStore({ change: false, run: false, signingIn: false, ownKey: false })
+  const [page, setPage] = createStore({
+    change: false,
+    run: false,
+    signingIn: false,
+    /** What the person picked to run with. */
+    pick: undefined as "own-key" | "codium" | undefined,
+  })
   const status = () => setup.status.state.status
   const view = () => setup.view()
   // Binding lets others spend the person's plan, so the steps that change a repository name it.
   const name = () => status()?.repo || getFilename(repository())
   // The controller starts over when the repository or the account changes; so does what is open here.
   createEffect(
-    on(repository, () => setPage({ change: false, run: false, signingIn: false, ownKey: false }), { defer: true }),
+    on(repository, () => setPage({ change: false, run: false, signingIn: false, pick: undefined }), { defer: true }),
   )
-  // Codium is chosen while it is offered, also after "Check again", until the person picks their own key. A repository
-  // that already runs on their own key stays on it.
+  // While Codium is offered: what the person picked, also after "Check again" or another sign-in, else what the
+  // repository runs with already.
   createEffect(() => {
-    if (view().codium && !page.ownKey && status()?.options?.mode !== "own-key") setup.setState("mode", "codium")
+    if (view().codium) setup.setState("mode", page.pick ?? status()?.options?.mode ?? "codium")
   })
   createEffect(() => {
     if (!status()) setPage("run", false)
@@ -236,7 +242,7 @@ export default function GithubPage() {
         </SettingsSection>
 
         <Show when={settingUp()}>
-          <Setup setup={setup} name={name()} reveal={page.change} onOwnKey={(ownKey) => setPage("ownKey", ownKey)} />
+          <Setup setup={setup} name={name()} reveal={page.change} onPick={(mode) => setPage("pick", mode)} />
         </Show>
 
         {/* As today: whatever the step, a signed-in account keeps Unbind, its runs and the workflow's schedules. */}
@@ -340,7 +346,7 @@ function Setup(props: {
   setup: ReturnType<typeof useAgentsSetup>
   name: string
   reveal: boolean
-  onOwnKey: (picked: boolean) => void
+  onPick: (mode: "own-key" | "codium") => void
 }) {
   const language = useLanguage()
   const id = createUniqueId()
@@ -382,10 +388,7 @@ function Setup(props: {
                   ),
                 },
               ]}
-              onChange={(mode) => {
-                props.onOwnKey(mode === "own-key")
-                props.setup.setState("mode", mode)
-              }}
+              onChange={(mode) => props.onPick(mode)}
             />
           )}
         </SettingsRow>
