@@ -26,6 +26,7 @@ A terminal starts with the environment that Vector gives it and nothing else.
 - On macOS, Vector cannot tell a shell that waits for a program in the background from one that waits for a line.
 - On Windows, the system does not say which folder a shell is in. A folder outside stays in force until a line only goes to another folder by its full path and nothing before it could have read that line. After ctrl-c, each folder the terminal was in counts again.
 - The folder of a shell that runs as another user is not known, so the folders from before it stay in force.
+- A program that shows the shell's own prompt and waits for input is taken for the shell.
 - A function of the terminal that a line calls by a name from a variable is not recognised as one.
 - A function that changes the folder counts as one change where a loop of the same line calls it, or where it calls itself.
 
@@ -45,6 +46,7 @@ A terminal starts with the environment that Vector gives it and nothing else.
 
 - A second line of one call, behind a change of folder on the first that might fail, such as `cd a && npm test`. In two calls it is fine.
 - A second line of one call, behind a program in brackets that might read it. In two calls it is fine.
+- A second line of one call, behind a change of folder, where an earlier line may still be reading and the shell's prompt has changed since. In two calls it is fine.
 - In a folder outside, a word that only looks like the path of a denied folder.
 
 ## Not checked
