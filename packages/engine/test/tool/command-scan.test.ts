@@ -1297,9 +1297,13 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           command,
           unread: EngineCommandScan.UNREAD,
         })
-      // Where the line stands is the folder a link leads to, for what it writes there as well.
+      // Where the line stands is the folder a link leads to, for what it writes there as well. On Windows the name of
+      // the link counts beside it.
       for (const [command, writes] of [
-        ["cd link && ls > a", [path.join(root, "a")]],
+        [
+          "cd link && ls > a",
+          [...(process.platform === "win32" ? [path.join(folder, "link/a")] : []), path.join(root, "a")],
+        ],
         ["cd link && ls > ../a", [path.join(path.dirname(root), "a")]],
         ["cd link && cd .. && ls > a", [path.join(folder, "a")]],
         ["cd $HOME && ls > a", [path.join(home, "a")]],

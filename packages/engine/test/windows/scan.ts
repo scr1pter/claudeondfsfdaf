@@ -208,7 +208,7 @@ test("each name of a PowerShell list is held on another computer as on this one"
 
 test("a file behind a link counts by the name the line gives it and by the one it has", async () => {
   const kept = ["kept\\a.ts", "src\\locked\\a.ts"]
-  for (const [kind, command, writes] of [
+  for (const [kind, command, writes, directories = []] of [
     ["bash", "echo x > src/locked/a.ts", ["src\\locked\\a.ts"]],
     ["bash", "echo x > SRC/Locked/A.ts", ["src\\locked\\a.ts"]],
     ["bash", "echo x > kept/a.ts", kept],
@@ -222,12 +222,16 @@ test("a file behind a link counts by the name the line gives it and by the one i
     ["pwsh", "Copy-Item src\\a.ts kept", kept],
     ["pwsh", "Set-Location Z:\\; Get-Date > kept\\a.ts", kept],
     ["cmd", "copy src\\a.ts C:\\way\\project\\kept", kept],
+    // Behind a link out of the project as well.
+    ["bash", "echo x > out/b.txt", ["..\\other\\b.txt", "out\\b.txt"], ["C:\\work\\other"]],
+    ["bash", "cd out && echo x > a.txt", ["..\\other\\a.txt", "out\\a.txt"], ["C:\\work\\other"]],
+    ["bash", "cp src/a.ts out", ["..\\other\\a.ts", "out\\a.ts"], ["C:\\work\\other"]],
   ] as const) {
     const line = await scanned(kind, command)
     expect({ command, writes: line.writes.toSorted(), directories: line.directories }).toEqual({
       command,
       writes: writes.toSorted(),
-      directories: [],
+      directories,
     })
   }
   // A rule that names the folder by its other name holds, and one behind a link out of the project by both.
