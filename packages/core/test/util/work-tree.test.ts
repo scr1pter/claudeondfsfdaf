@@ -51,3 +51,27 @@ test("the package caches are named by where each really lies, made or not", asyn
   await fs.symlink(elsewhere, path.join(home, ".npm"), process.platform === "win32" ? "junction" : "dir")
   expect(SharedFolders.all(home)).toContain(real(elsewhere))
 })
+
+test("a file lies among folders where it lies within one of them", () => {
+  const root = path.parse(process.cwd()).root
+  const folders = [path.join(root, "work", "a"), path.join(root, "work", "a", "..b"), path.join(root, "Other", "c")]
+  const files = [
+    ...folders,
+    root,
+    path.join(root, "work"),
+    path.join(root, "work", "a", "deep", "file"),
+    path.join(root, "work", "ab"),
+    path.join(root, "work", "a.txt"),
+    path.join(root, "work", "..b"),
+    path.join(root, "work", "a") + path.sep,
+    path.join(root, "WORK", "A", "file"),
+    path.join(root, "other", "c", "file"),
+    ...(process.platform === "win32" ? ["Q:\\work\\a", "\\\\server\\share\\work\\a"] : []),
+  ]
+  for (const held of [folders, [root], []]) {
+    const among = WorkTree.among(held)
+    expect(files.map((file) => [file, among(file)])).toEqual(
+      files.map((file) => [file, held.some((folder) => WorkTree.within(file, folder))]),
+    )
+  }
+})

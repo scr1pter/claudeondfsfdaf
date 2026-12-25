@@ -177,6 +177,22 @@ export function within(file: string, folder: string) {
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
 
+/**
+ * Tells whether a file is one of `folders` or lies in one, as `within` does of a single folder. It looks up each folder
+ * around the file, so many `folders` cost no more than a few: every one Vector had open is among them.
+ */
+export function among(folders: readonly string[]) {
+  const held = new Set(folders.map(spelled))
+  const lies = (place: string): boolean => {
+    const parent = path.dirname(place)
+    return held.has(place) || (parent !== place && lies(parent))
+  }
+  return (file: string) => lies(spelled(file))
+}
+
+// A path as path.relative compares it: Windows takes a name in either case.
+const spelled = (file: string) => (process.platform === "win32" ? path.resolve(file).toLowerCase() : path.resolve(file))
+
 /** What the file `file` holds, or undefined where it is none: a pipe or a device would never answer, and is not read. */
 export const bytes = seen((file) => {
   try {
