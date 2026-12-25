@@ -33,10 +33,31 @@ function posts(request: Request) {
 /** The first page of the conversation's messages, and the older ones. */
 const READS = new RegExp(`/session/${WARN_ID}/message\\?`)
 
-/** With `read` the messages wait for it and the pane stays closed: nothing of the conversation shows before them. */
+/** The messages Vector writes another version of the plan in. */
+const written = (plan: SessionPlan.Plan) => {
+  const later = (id: string) => id.replace("msg_1", "msg_2")
+  return planMessages({ plan }).map((message) => ({
+    info: {
+      ...message.info,
+      id: later(message.info.id),
+      ...(message.info.role === "assistant" ? { parentID: later(String(message.info.parentID)) } : {}),
+    },
+    parts: message.parts.map((part) => ({ ...part, id: later(part.id), messageID: later(message.info.id) })),
+  }))
+}
+
+/**
+ * With `read` the messages wait for it and the pane stays closed: nothing of the conversation shows before them. With
+ * `newest` the first page is only the messages of that version of the plan, once there is one.
+ */
 async function open(
   page: Page,
-  options: PlanOptions & { older?: () => number; read?: () => Promise<void>; first?: string } = {},
+  options: PlanOptions & {
+    older?: () => number
+    read?: () => Promise<void>
+    first?: string
+    newest?: () => SessionPlan.Plan | undefined
+  } = {},
 ) {
   const setup = scenario(options)
   const queue: unknown[] = []
@@ -49,6 +70,25 @@ async function open(
     const pages = setup.mock.pageMessages
     setup.mock.pageMessages = (id, limit, before) =>
       id === WARN_ID && !before ? { items: planMessages(options).slice(2), cursor: "older" } : pages(id, limit, before)
+  }
+  if (options.newest) {
+    const pages = setup.mock.pageMessages
+    setup.mock.pageMessages = (id, limit, before) => {
+      const plan = options.newest?.()
+      if (id !== WARN_ID || before || !plan) return pages(id, limit, before)
+      return { items: written(plan), cursor: "older" }
+    }
+    const row = setup.mock.sessions.find((item) => item.id === WARN_ID)!
+    const metadata = row.metadata as Record<string, object>
+    // The engine points the session at the newest plan.
+    Object.defineProperty(row, "metadata", {
+      enumerable: true,
+      get: () => {
+        const plan = options.newest?.()
+        if (!plan) return metadata
+        return { ...metadata, plan: { ...metadata.plan, version: plan.version, messageID: "msg_2001_assistant" } }
+      },
+    })
   }
   const sent: Sent[] = []
   page.on("request", (request) => {
@@ -538,6 +578,28 @@ test("a newer version during an edit keeps the edit, and Save says so instead of
   await button(page, "Save plan").click()
   await expect(footer(page).getByRole("alert")).toHaveText("Vector changed this plan while you were editing.")
   await expect(footer(page).getByRole("button", { name: "Cancel", exact: true })).toBeFocused()
+  expect(app.sent).toHaveLength(0)
+  await footer(page).getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(pane(page).getByText("Theirs", { exact: true })).toBeVisible()
+})
+
+// After a reload only the newest messages are read, and the version the edit began from lies before them.
+test("an edit is still there after a reload that reads a newer version alone, and Save says so", async ({ page }) => {
+  const [first, ...rest] = PLAN.steps
+  const later: { plan?: SessionPlan.Plan } = {}
+  const app = await open(page, { comments: {}, newest: () => later.plan })
+  await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+  await title(page, 1).fill("Mine")
+  await expect
+    .poll(() => page.evaluate(() => Object.values(localStorage).some((value) => value.includes('"title":"Mine"'))))
+    .toBe(true)
+  later.plan = { ...PLAN, version: "plan_2", steps: [{ ...first!, title: "Theirs" }, ...rest] }
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(pane(page)).toHaveAttribute("data-state", "ready")
+  await expect(title(page, 1)).toHaveValue("Mine")
+  await button(page, "Save plan").click()
+  await expect(footer(page).getByRole("alert")).toHaveText("Vector changed this plan while you were editing.")
   expect(app.sent).toHaveLength(0)
   await footer(page).getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(pane(page).getByText("Theirs", { exact: true })).toBeVisible()

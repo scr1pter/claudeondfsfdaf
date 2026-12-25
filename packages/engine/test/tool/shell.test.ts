@@ -2149,6 +2149,34 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  // zsh and bash may be set to change to a folder whose name stands alone, and fish does.
+  it.live("asks for external_directory permission where a folder's name alone is the command", () =>
+    Effect.gen(function* () {
+      for (const item of yield* scanShells("zsh"))
+        yield* withShell(
+          item,
+          Effect.gen(function* () {
+            const tmp = yield* tmpdirScoped({ git: true })
+            yield* runIn(
+              tmp,
+              Effect.gen(function* () {
+                const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                const ask = (request: (typeof requests)[number]) =>
+                  Effect.sync(() => {
+                    requests.push(request)
+                    if (request.permission === "bash") throw new Error("stop after permission")
+                  })
+                yield* fail({ command: "..; cat notes.txt" }, { ...ctx, ask })
+                expect(requests.find((request) => request.permission === "external_directory")?.patterns).toEqual([
+                  glob(path.join(path.dirname(tmp), "*")),
+                ])
+              }),
+            )
+          }),
+        )
+    }),
+  )
+
   each("a question names the folder a command runs in, where it is not the conversation's own", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -3126,6 +3154,23 @@ describe("tool.shell what always-allow saves", () => {
         }),
       ),
     60_000,
+  )
+
+  // cmd looks for a program in the current folder before it looks anywhere else, and `echo` is its own.
+  it.live("under cmd only its own echo is saved with any arguments, and answered so", () =>
+    inEach(["cmd"], () =>
+      Effect.gen(function* () {
+        const saved = [...BashArity.ANY].map((name) => `${name} *`)
+        for (const command of ["ls src", "cat a.txt", "grep x a.txt", "git status --short", "echo x && ls src"]) {
+          const requests = yield* asks(command)
+          expect([command, requests.at(-1)!.always]).toEqual([command, [command]])
+          expect([command, stops(requests, saved), stops(requests, [command])]).toEqual([command, true, false])
+        }
+        const echo = yield* asks("echo x")
+        expect(echo.at(-1)!.always).toEqual(["echo *"])
+        expect(stops(echo, saved)).toBe(false)
+      }),
+    ),
   )
 
   // For every command that is saved with any arguments: what can follow it and do more than print is asked for.

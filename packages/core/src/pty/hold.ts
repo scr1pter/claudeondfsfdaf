@@ -71,6 +71,7 @@ export function over(locations: LocationServiceMap.Service["Service"], ref: Loca
         return (entry?.pty ?? pty).remove(id).pipe(Effect.tap(() => Effect.sync(() => entry?.release())))
       }),
     write: (id, data) => Effect.suspend(() => runs(id).write(id, data)),
+    typed: (id) => Effect.suspend(() => runs(id).typed(id)),
     attach: (id, input) => Effect.suspend(() => runs(id).attach(id, input)),
     read: (id, input) => Effect.suspend(() => runs(id).read(id, input)),
     failure: (id) => Effect.suspend(() => runs(id).failure(id)),

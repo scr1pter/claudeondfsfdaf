@@ -252,6 +252,7 @@ export const dict: Record<string, string> = {
   "ui.tool.memory.undone": "Undone",
   "ui.tool.memory.personal": "something about you",
   "ui.tool.memory.private": "something from a private document",
+  "ui.tool.memory.repository": "something about this repository",
   "ui.tool.memory.kept": "Kept",
   "ui.tool.memory.document": "a private document for this repository",
   "ui.tool.memory.undo": "Undo",
