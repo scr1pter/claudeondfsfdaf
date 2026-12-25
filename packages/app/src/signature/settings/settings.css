@@ -139,6 +139,14 @@ html[data-shell="signature"] [data-vxs="cover-back"]:active {
   background: var(--vxs-row-pressed);
 }
 
+/* The board's ring. Today's sheet draws one of its own round every button, with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs="cover-back"]:focus-visible {
+    outline: var(--vxs-focus-width) solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-settings="nav"] [data-part="person"] {
   flex: none;
   height: 44px;
