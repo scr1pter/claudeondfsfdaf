@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { DateTime, Effect, Equal, Hash, Schema, Fiber } from "effect"
+import { DateTime, Effect, Equal, Exit, Fiber, Hash, MutableHashMap, Option, Schema, Scope } from "effect"
 import { Tool } from "@vectordevai/core/tool/tool"
 import { define } from "@vectordevai/plugin/v2/effect"
 import { AgentV2 } from "@vectordevai/core/agent"
@@ -62,6 +62,41 @@ describe("LocationServiceMap", () => {
             expect(yield* locations.contextEffect(constructed)).toBe(yield* locations.contextEffect(decoded))
           }),
         ),
+      ),
+    ),
+  )
+
+  it.live("a location replaced while in use closes with its last user, and the new one stays", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const locations = yield* LocationServiceMap.Service
+          const ref = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const agent = yield* Scope.make()
+          const closed = { value: false }
+          // As settings saved while an agent works: its services go on without the map, and others open there.
+          const earlier = yield* locations.contextEffect(ref).pipe(Scope.provide(agent))
+          const entry = yield* Effect.fromOption(
+            Option.fromNullishOr(locations.rcMap.state._tag === "Open" ? locations.rcMap.state.map : undefined).pipe(
+              Option.flatMap(MutableHashMap.get(ref)),
+            ),
+          )
+          yield* Scope.addFinalizer(
+            entry.scope,
+            Effect.sync(() => void (closed.value = true)),
+          )
+          yield* locations.invalidate(ref)
+          const later = yield* Effect.scoped(locations.contextEffect(ref))
+          expect(later).not.toBe(earlier)
+          expect(closed.value).toBe(false)
+
+          yield* Scope.close(agent, Exit.void)
+          expect(closed.value).toBe(true)
+          expect(yield* Effect.scoped(locations.contextEffect(ref))).toBe(later)
+        }),
       ),
     ),
   )
