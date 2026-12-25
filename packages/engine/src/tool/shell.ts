@@ -105,10 +105,10 @@ const PS_ALIASES = new Map([
   ["sl", "set-location"],
   ["type", "get-content"],
 ])
-// Programs that go through all that lies in a folder they are given, however deep.
-// Commands whose words are only printed, and those that take a text saying what to do.
-const PRINTS = new Set(["echo", "printf", "tr"])
+// Commands whose words are only text, and those that take a text saying what to do.
+const TEXTS = new Set(["echo", "printf", "tr"])
 const SCRIPTS = new Set(["awk", "gawk", "jq", "mawk", "nawk", "perl", "sed", "yq"])
+// Programs that go through all that lies in a folder they are given, however deep.
 const THROUGH = new Set([
   "ack",
   "ag",
@@ -2890,13 +2890,18 @@ const scanner = Effect.gen(function* () {
         const links =
           through && item.tokens.some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word))
         const program = item.cmd && path.basename(item.cmd)
-        const first = item.tokens.findIndex((word, index) => index > 0 && !/^["']?-/.test(word))
+        // `sed -es/a/b/ file` has its text in the option, so its first word is a file.
+        const attached =
+          !!program &&
+          !/^[jy]q$/.test(program) &&
+          item.tokens.some((word) => /^["']?(?:-\w*[ef].|--(?:expression|file|source)=)/.test(word))
+        const first = attached ? -1 : item.tokens.findIndex((word, index) => index > 0 && !/^["']?-/.test(word))
         const at = { from: starts[position], through, opens, links }
         const words = item.tokens.flatMap((word, index) => {
           if (index === 0 || index === text) return []
           const script =
             !!program &&
-            ((PRINTS.has(program) && !given) ||
+            ((TEXTS.has(program) && !given) ||
               (SCRIPTS.has(program) && (index === first || /^(?:-\w*e|--expression)$/.test(item.tokens[index - 1]))))
           return [{ ...at, text: word, script }]
         })

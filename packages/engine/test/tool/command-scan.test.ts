@@ -869,6 +869,8 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "cat ~somebody/a.txt",
     'echo "$NOWHERE/a.txt" | xargs cat',
     "read d < where.txt; sed -n 1p $d/a.txt",
+    "read d < where.txt; sed -es/a/b/ $d/a.txt",
+    "read d < where.txt; sed --expression=1p $d/a.txt",
   ]
   // Lines of ordinary work, for which no folder outside counts.
   const PLAIN = [
