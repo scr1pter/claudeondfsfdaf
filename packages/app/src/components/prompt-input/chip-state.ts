@@ -10,6 +10,7 @@ import type { ManualAsks } from "@/context/permission"
 import {
   MODES,
   browserStorage,
+  modeMessage,
   modesFor,
   rememberMode,
   rememberedMode,
@@ -223,8 +224,11 @@ export function chosenSpeed(input: {
   return sendMode(chosen, input.hosted)
 }
 
+/** A speed picked here. `after`: the message that said the conversation's mode by then, if one did. */
+export type SpeedPick = { speed: Mode; after?: string }
+
 // The speed each session was started with. Its page has another composer than the one its first message was written in.
-const begun = new Map<string, Mode>()
+const begun = new Map<string, SpeedPick>()
 
 /**
  * The speed is per session. Deep research is sticky: a session whose latest request went to the research agent stays
@@ -241,16 +245,26 @@ export function createSpeed(input: {
   /** Terminal mode: research is off while the draft is a shell command. */
   shell: Accessor<boolean>
   storage?: () => ModeStorage | undefined
-  /** The new design: what was picked here before the page was built again. */
-  left?: { get: () => Mode | undefined; set: (mode: Mode) => void }
+  /** The new design (`on`): what was picked here before the page was built again. */
+  left?: { on: () => boolean; get: () => SpeedPick | undefined; set: (pick: SpeedPick) => void }
 }) {
   const storage = input.storage ?? browserStorage
-  const [picked, setPicked] = createStore<Record<string, Mode>>({})
+  const [picked, setPicked] = createStore<Record<string, SpeedPick>>({})
   const key = () => input.sessionID() ?? `new:${input.directory()}`
+  // A phone or another window can go on in the conversation. Its newer message then says whether this is Deep research,
+  // which runs long and costs more than an answer, and not what was picked here before it.
+  const chosen = () => {
+    const pick = picked[key()] ?? input.left?.get() ?? begun.get(key())
+    const sessionID = input.sessionID()
+    if (!pick || !sessionID || !input.left?.on()) return pick?.speed
+    const messages = input.messages(sessionID)
+    if (modeMessage(messages)?.id === pick.after) return pick.speed
+    return (pick.speed === "research") === (stickyMode(messages) === "research") ? pick.speed : undefined
+  }
   const value = createMemo<Mode>(() => {
     const sessionID = input.sessionID()
     return chosenSpeed({
-      picked: picked[key()] ?? input.left?.get() ?? begun.get(key()),
+      picked: chosen(),
       sessionID,
       messages: sessionID ? input.messages(sessionID) : [],
       remembered: sessionID ? undefined : rememberedMode(storage(), input.directory()),
@@ -263,8 +277,8 @@ export function createSpeed(input: {
       input.sessionID,
       (id, previous) => {
         if (!id || previous !== undefined) return
-        const chosen = picked[`new:${input.directory()}`]
-        if (chosen && !picked[id]) setPicked(id, chosen)
+        const pick = picked[`new:${input.directory()}`]
+        if (pick && !picked[id]) setPicked(id, { ...pick })
       },
       { defer: true },
     ),
@@ -274,13 +288,15 @@ export function createSpeed(input: {
     value,
     meta: createMemo(() => MODES.find((mode) => mode.id === value()) ?? MODES[0]!),
     /** Whether it holds before the session's messages are read, which can say that it is in Deep research. */
-    known: () => picked[key()] !== undefined || input.left?.get() !== undefined || begun.has(key()),
+    known: () => chosen() !== undefined,
     /** The first message has made its session: the speed it goes out with stays. */
-    begin: (sessionID: string) => void begun.set(sessionID, picked[key()] ?? value()),
+    begin: (sessionID: string) => void begun.set(sessionID, { speed: picked[key()]?.speed ?? value() }),
     set(mode: Mode) {
+      const sessionID = input.sessionID()
+      const pick = { speed: mode, after: sessionID && modeMessage(input.messages(sessionID))?.id }
       begun.delete(key())
-      setPicked(key(), mode)
-      input.left?.set(mode)
+      setPicked(key(), pick)
+      input.left?.set(pick)
       rememberMode(storage(), input.directory(), mode)
     },
     researching: createMemo(() => value() === "research" && !input.shell()),
