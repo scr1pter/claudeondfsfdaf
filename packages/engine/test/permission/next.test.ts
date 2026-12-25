@@ -2228,3 +2228,79 @@ it.instance(
     }),
   { git: true },
 )
+
+// What a company denies stands after an agent's own rules (hold), and what it allows is decided by those again.
+
+test("hold - keeps an own deny in what a company allows, in any letter case Windows takes for the same", () => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!
+  Object.defineProperty(process, "platform", { ...original, value: "win32" })
+  try {
+    const rules = Permission.hold(
+      Permission.fromConfig({ "*": "allow", edit: { "SRC\\Secret\\*": "deny", "SRC\\Draft\\*": "ask" } }),
+      Permission.fromConfig({ bash: { "curl *": "deny" }, edit: { "src/*": "allow" } }),
+    )
+    expect(
+      ["src/secret/a", "src\\draft\\a", "Src/a"].map((file) => Permission.evaluate("edit", file, rules).action),
+    ).toEqual(["deny", "ask", "allow"])
+  } finally {
+    Object.defineProperty(process, "platform", original)
+  }
+})
+
+test("hold - a statement that cannot be read still asks where the agent has no rule written for it", () => {
+  const company = Permission.fromConfig({ bash: { "curl *": "deny", "#unread *": "allow" } })
+  const answer = (bash: Record<string, "allow" | "ask" | "deny">) =>
+    Permission.evaluate("bash", "#unread git log", Permission.hold(Permission.fromConfig({ bash }), company)).action
+  expect(answer({ "*": "allow" })).toBe("ask")
+  expect(answer({ "*": "allow", "#unread git*": "allow" })).toBe("allow")
+})
+
+test("hold - a company's list of sites grows with its sites, not with their square", () => {
+  const list = (sites: number) =>
+    Permission.fromConfig({
+      browser_external: {
+        "*": "deny",
+        ...Object.fromEntries(
+          Array.from({ length: sites }, (_, at) => `site${at}.example`).flatMap((host) =>
+            ["", "*."].flatMap((sub) =>
+              [":*", "/*", ""].map((end) => [`https://${sub}${host}${end}`, "allow"] as const),
+            ),
+          ),
+        ),
+      },
+    })
+  const own = Permission.fromConfig({ browser_external: { "https://site3.example/private*": "ask" } })
+  const base = Permission.fromConfig({ "*": "allow" })
+  const rules = Permission.hold(Permission.merge(base, list(50), own), list(50))
+  expect(rules.length).toBeLessThan(800)
+  expect(
+    [
+      "https://site3.example/a",
+      "https://site3.example/private",
+      "https://www.site49.example",
+      "https://other.example",
+    ].map((url) => Permission.evaluate("browser_external", url, rules).action),
+  ).toEqual(["allow", "ask", "allow", "deny"])
+})
+
+test("disabled - a tool every call of which is denied is left out, also where a company denies some of them", () => {
+  const tools = ["bash", "edit", "write", "task", "read"]
+  const own = Permission.fromConfig({ "*": "deny", read: "allow" })
+  const some = Permission.fromConfig({
+    bash: { "curl *": "deny" },
+    edit: { "infra/*": "deny" },
+    task: { general: "deny" },
+  })
+  const list = Permission.fromConfig({ bash: { "*": "deny", "git *": "allow" } })
+  expect([...Permission.disabled(tools, Permission.hold(own, some))]).toEqual(["bash", "edit", "write", "task"])
+  expect([...Permission.disabled(tools, Permission.hold(own, list))]).toEqual(["bash", "edit", "write", "task"])
+  expect([...Permission.disabled(tools, Permission.hold(Permission.fromConfig({ "*": "allow" }), list))]).toEqual([])
+})
+
+test("disabled - a tool stays while a call is left that no later rule denies", () => {
+  const offered = (bash: Record<string, "allow" | "ask" | "deny">) =>
+    !Permission.disabled(["bash"], Permission.fromConfig({ bash })).has("bash")
+  expect(offered({ "*": "deny", "git *": "allow", "git push *": "deny" })).toBe(true)
+  expect(offered({ "*": "deny", "git*": "ask", "git?": "deny" })).toBe(true)
+  expect(offered({ "*": "deny", "git log *": "allow", "git *": "deny" })).toBe(false)
+})
