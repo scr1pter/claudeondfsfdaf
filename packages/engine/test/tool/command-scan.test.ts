@@ -1884,6 +1884,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         'f() { (cd "$1" && grep -r x); }; f ..; ls',
         'cd "$(dirname ../open)" && cd src; cd - && grep -r x',
         `f() { cd "$1"; grep -r x; }; ${Array.from({ length: 30 }, (_, index) => `f src${index}; `).join("")}f ..`,
+        "f() { env -C $1 sh -c 'cat private/b.txt'; }; f ..",
         'run() { "$@"; }; run grep -r x ..',
         // Those of `set`.
         "set -- private; cat ../$1/b.txt",
@@ -1906,6 +1907,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         'f() { ls "$1"; }; f ..',
         'f() { grep -rn "$1" "$2"; }; f x src',
         'f() { cd "packages/$1" && grep -rn x; }; f ui; f app',
+        "f() { env -C packages/$1 sh -c 'cat package.json'; }; f ui",
         // A folder counts for what is run in it, and not behind the brackets or once the line is back.
         'f() { (cd "$1" && ls); }; f ..; grep -rn x',
         '(cd "$(dirname ../open)" && ls); grep -rn x',

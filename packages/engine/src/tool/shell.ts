@@ -3465,7 +3465,7 @@ const scanner = Effect.gen(function* () {
         (folders, name) =>
           Effect.flatMap(folders, (all) =>
             Effect.forEach(
-              all.flatMap((from) => complete(name).flatMap((to) => (to.includes(UNKNOWN) ? [] : [{ from, to }]))),
+              all.flatMap((from) => handedOn(name).flatMap((to) => (to.includes(UNKNOWN) ? [] : [{ from, to }]))),
               (item) => wordPath(shellWord(item.to, item.from, ps, shell), item.from, ps, shell, reachedPath),
             ),
           ).pipe(Effect.map((all) => all.flatMap((at) => (at && kindOf(at) === "folder" ? [led(at)] : [])))),
