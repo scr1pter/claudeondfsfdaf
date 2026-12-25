@@ -1238,11 +1238,11 @@ html[data-shell="signature"] [data-vxs-browser-servers][data-run] > button[data-
 
 html[data-shell="signature"]
   [data-vxs-browser-servers][data-run]
-  :is([data-slot="all"], [data-slot="run-server"] > button):not(:disabled):hover {
+  :is([data-slot="all"], [data-slot="run-server"] > button):not(:disabled, [aria-disabled="true"]):hover {
   background: var(--vxs-row-hover);
 }
 
-html[data-shell="signature"] [data-vxs-browser-servers][data-run] button:disabled {
+html[data-shell="signature"] [data-vxs-browser-servers][data-run] button:is(:disabled, [aria-disabled="true"]) {
   color: var(--vxs-text-disabled);
 }
 
