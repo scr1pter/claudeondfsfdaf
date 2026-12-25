@@ -3402,6 +3402,131 @@ it.instance("a conversation from before message IDs started over is answered, me
   }),
 )
 
+it.instance("a message ID that was not made from a time is refused, also in a conversation from before IDs started over", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const { chat } = yield* julyConversation()
+    const parts = [{ type: "text" as const, text: "second" }]
+    yield* llm.text("two")
+    for (const messageID of ["msg_my-own-id-1", "msg_zzzz"].map((id) => MessageID.make(id))) {
+      const refused = yield* prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts, messageID })
+        .pipe(Effect.flip)
+      expect(refused).toMatchObject({ data: { message: expect.stringContaining("was not made from a time") } })
+    }
+    const before = yield* SessionPrompt.requireNewest(sessions, chat.id, MessageID.make("msg_0-own")).pipe(Effect.flip)
+    expect(before.data.message).toContain("was not made from a time")
+    expect(before.data.message).toContain("Leave messageID out.")
+    expect(yield* llm.hits).toHaveLength(0)
+    expect(yield* sessions.messages({ sessionID: chat.id })).toHaveLength(2)
+  }),
+)
+
+// What an app sends first can take longer to take in than what it sends next: a file has to be read.
+it.instance("two messages sent one right after the other are both answered, also when the first takes longer", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    const reading = yield* Deferred.make<void>()
+    const read = yield* Deferred.make<void>()
+    const send = (text: string, messageID: MessageID, options?: SessionPrompt.PromptOptions) =>
+      prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }], messageID }, options)
+        .pipe(Effect.forkChild)
+    yield* llm.text("one")
+    yield* llm.text("two")
+    const [first, second] = [MessageID.ascending(), MessageID.ascending()]
+    const slow = yield* send("the first", first, {
+      accepted: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(read))),
+    })
+    yield* Deferred.await(reading)
+    const quick = yield* send("the second", second)
+    yield* Effect.sleep("300 millis")
+    yield* Deferred.succeed(read, undefined)
+    yield* Fiber.join(slow)
+    yield* Fiber.join(quick)
+    const stored = yield* sessions.messages({ sessionID: chat.id })
+    const asked = stored.filter((message) => message.info.role === "user").map((message) => message.info.id)
+    expect(asked).toEqual([first, second])
+    const answered = (yield* llm.inputs).map((input) => JSON.stringify(input))
+    expect(answered[0]).toContain("the first")
+    expect(answered.at(-1)).toMatch(/the first.*the second/)
+    expect(stored.filter((message) => message.info.role === "assistant" && message.info.error)).toEqual([])
+  }),
+)
+
+it.instance("a message that comes in after a later one of the same conversation is refused with the reason", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    const send = (text: string, messageID?: MessageID) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }], messageID })
+    const early = MessageID.ascending()
+    yield* llm.hang
+    const running = yield* send("from the other window").pipe(Effect.forkChild)
+    yield* llm.wait(1)
+    const refused = yield* send("written first", early).pipe(Effect.flip)
+    expect(refused).toMatchObject({
+      data: { message: "The conversation went on while this message was on its way, so it was not sent. Send it again." },
+    })
+    const users = (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user")
+    expect(users).toHaveLength(1)
+    // The same message sent again is a retry.
+    yield* prompt.cancel(chat.id)
+    yield* Fiber.await(running)
+    yield* llm.text("answered")
+    yield* send("from the other window", users[0]!.info.id)
+  }),
+)
+
+it.instance("nothing waits for a file somebody has to allow, and a message the conversation went past says so", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    yield* writeText(path.join(dir, "notes.txt"), "the notes")
+    const reading = yield* Deferred.make<void>()
+    const allowed = yield* Deferred.make<void>()
+    const guest = yield* prompt
+      .prompt(
+        {
+          sessionID: chat.id,
+          agent: "build",
+          model: ref,
+          messageID: MessageID.ascending(),
+          parts: [
+            { type: "text", text: "look at this" },
+            { type: "file", mime: "text/plain", url: pathToFileURL(path.join(dir, "notes.txt")).href },
+          ],
+        },
+        { accepted: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(allowed))) },
+      )
+      .pipe(Effect.forkChild)
+    yield* Deferred.await(reading)
+    yield* llm.text("answered")
+    const next = yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "go on" }],
+    })
+    expect(next.parts).toContainEqual(expect.objectContaining({ type: "text", text: "answered" }))
+    yield* Deferred.succeed(allowed, undefined)
+    expect((yield* Fiber.join(guest)).info).toMatchObject({
+      role: "assistant",
+      error: { data: { message: expect.stringContaining("so it got no answer. Send it again.") } },
+    })
+    expect(yield* llm.hits).toHaveLength(1)
+  }),
+)
+
 it.instance("Undo and Fork in a conversation from before message IDs started over take what was said last", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)

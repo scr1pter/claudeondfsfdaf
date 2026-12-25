@@ -248,14 +248,14 @@ const awaitMessageClock = Effect.fn("SessionPrompt.awaitMessageClock")(function*
   messageID: MessageID | undefined,
 ) {
   if (!messageID || messageID <= MessageID.ascending()) return
-  const newest = yield* sessions.newestMessageID(sessionID)
-  if (newest && newest > MessageID.ascending() && timeField(messageID) <= timeField(newest) + MESSAGE_ID_AHEAD) return
-  if (!/^msg_[0-9a-f]{12}/.test(messageID))
+  if (!timed(messageID))
     return yield* Effect.fail(
       new NamedError.Unknown({
         message: `Message ID ${messageID} was not made from a time like the server's IDs and sorts after them, so the message was not sent. Leave messageID out.`,
       }),
     )
+  const newest = yield* sessions.newestMessageID(sessionID)
+  if (newest && newest > MessageID.ascending() && timeField(messageID) <= timeField(newest) + MESSAGE_ID_AHEAD) return
   const ahead = Identifier.timestamp(messageID) - Date.now()
   // An ID made before the time field last wrapped (Identifier.timestamp) reads as past yet sorts after newer ones.
   if (ahead < 0)
@@ -272,15 +272,37 @@ const awaitMessageClock = Effect.fn("SessionPrompt.awaitMessageClock")(function*
     )
   yield* Effect.sleep(ahead + 1)
 })
-const timeField = (messageID: MessageID) =>
-  /^msg_[0-9a-f]{12}/.test(messageID) ? BigInt(`0x${messageID.slice(4, 16)}`) : 0n
+const timed = (messageID: MessageID) => /^msg_[0-9a-f]{12}/.test(messageID)
+const timeField = (messageID: MessageID) => (timed(messageID) ? BigInt(`0x${messageID.slice(4, 16)}`) : 0n)
+const WENT_ON = "The conversation went on while this message was on its way, so it was not sent. Send it again."
 
 /**
- * Refuses a client's message whose ID sorts before a finished reply. A run would take it for answered, or Undo and Fork,
- * which follow the IDs, would take that reply for a later one. The clock of the device is behind, or the conversation
- * went on meanwhile, which the distance between the two tells: in a conversation from before the time field last wrapped
- * no ID says when it was made. An ID that is stored already is a retry, which goes on as ever. A reply still being
- * written refuses nothing: a message can be on its way as it begins, and is answered after it (MessageV2.latest).
+ * Whether a message is stored under this ID, and whether a later one is. A run answers the latest and takes that for the
+ * answer to all before it, so a message stored after a later one never gets one.
+ */
+const standing = Effect.fnUntraced(function* (
+  sessions: Session.Interface,
+  sessionID: SessionID,
+  messageID: MessageID,
+) {
+  const newest = yield* sessions.newestMessageID(sessionID)
+  if (!newest || messageID > newest) return { stored: false, later: false }
+  const messages = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
+  return {
+    stored: messages.some((message) => message.info.id === messageID),
+    later: messages.some(
+      (message) => message.info.role === "user" && timed(message.info.id) && message.info.id > messageID,
+    ),
+  }
+})
+
+/**
+ * Refuses a client's message whose ID sorts before a finished reply or a later message. A run would take it for
+ * answered, or Undo and Fork would take that reply for a later one. The clock of the device is behind, or the
+ * conversation went on meanwhile, which the distance between the two tells: in a conversation from before the time field
+ * last wrapped no ID says when it was made. An ID that is stored already is a retry, which goes on as ever. A reply
+ * still being written refuses nothing: a message can be on its way as it begins, and is answered after it
+ * (MessageV2.latest).
  */
 export const requireNewest = Effect.fn("SessionPrompt.requireNewest")(function* (
   sessions: Session.Interface,
@@ -292,31 +314,35 @@ export const requireNewest = Effect.fn("SessionPrompt.requireNewest")(function* 
   if (!newest || messageID > newest) return
   const messages = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
   if (messages.some((message) => message.info.id === messageID)) return
-  const reply = messages
-    .flatMap((message) => (message.info.role === "assistant" && message.info.time.completed ? [message.info.id] : []))
+  const last = messages
+    .flatMap((message) =>
+      timed(message.info.id) && (message.info.role === "user" || message.info.time.completed) ? [message.info.id] : [],
+    )
     .toSorted()
     .at(-1)
-  if (!reply || messageID > reply) return
-  if (Identifier.timestamp(reply) < Identifier.timestamp(messageID))
+  if (!last || messageID > last) return
+  if (!timed(messageID))
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `Message ID ${messageID} was not made from a time like the server's IDs and sorts before the last message, so the message was not sent. Leave messageID out.`,
+      }),
+    )
+  if (Identifier.timestamp(last) < Identifier.timestamp(messageID))
     return yield* Effect.fail(
       new NamedError.Unknown({
         message:
           "This conversation is from before August 14, 2026, and the app that sent this message is too old to go on with it, so the message was not sent. Update the app, then send again.",
       }),
     )
-  // One right before the reply came from an app that knew what stood before it. A clock that is behind is further off.
-  if (timeField(reply) - timeField(messageID) > MESSAGE_ID_AHEAD)
+  // One right before the last came from an app that knew what stood before it. A clock that is behind is further off.
+  if (timeField(last) - timeField(messageID) > MESSAGE_ID_AHEAD)
     return yield* Effect.fail(
       new NamedError.Unknown({
         message:
           "This device's clock is behind the server's, so the message would stand before the last answer and was not sent. Check the date and time on this device and on the server, then send again.",
       }),
     )
-  return yield* Effect.fail(
-    new NamedError.Unknown({
-      message: "The conversation went on while this message was on its way, so it was not sent. Send it again.",
-    }),
-  )
+  return yield* Effect.fail(new NamedError.Unknown({ message: WENT_ON }))
 })
 
 // The kinds of the owner's own entries that say how they work (section 6.4a): their rules, preferences, decisions,
@@ -610,14 +636,20 @@ const layer = Layer.effect(
       readonly promptDigest: string
       recall?: { readonly id: PartID; readonly ids: readonly string[]; readonly newest?: boolean }
     }
-    // Messages that carry a plan marker, one at a time for each conversation.
-    const deciding = KeyedMutex.makeUnsafe<SessionID>()
+    // Messages are taken in one at a time for each conversation (promptHere).
+    const storing = KeyedMutex.makeUnsafe<SessionID>()
     // How often each conversation was stopped. A message still being taken in has no run yet that a Stop could end, so it
     // notes the count as it arrives and compares it once its run would begin.
     const stops = new Map<SessionID, number>()
     // The person's messages whose prompt has not returned yet, by conversation, with the count of stops they came at: a
     // Stop ends those no run has read.
     const waiting = new Map<SessionID, Map<MessageID, { info: SessionV1.User; stopsBefore: number | undefined }>>()
+    const wait = (info: SessionV1.User, stopsBefore: number | undefined) =>
+      waiting.set(info.sessionID, (waiting.get(info.sessionID) ?? new Map()).set(info.id, { info, stopsBefore }))
+    const unwait = (sessionID: SessionID, messageID: MessageID) => {
+      const held = waiting.get(sessionID)
+      if (held?.delete(messageID) && held.size === 0) waiting.delete(sessionID)
+    }
     const ending = KeyedMutex.makeUnsafe<SessionID>()
     const screenedJobs = new Map<
       SessionID,
@@ -2055,7 +2087,8 @@ const layer = Layer.effect(
 
     const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (
       input: PromptInput,
-      options?: PromptOptions,
+      options: PromptOptions | undefined,
+      onStore: (info: SessionV1.User) => void,
     ) {
       const agentName = input.agent
       const current = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
@@ -2711,10 +2744,12 @@ const layer = Layer.effect(
         })
       }
 
+      const { later } = yield* standing(sessions, input.sessionID, info.id)
+      onStore(info)
       yield* sessions.updateMessage(info)
       for (const part of parts) yield* sessions.updatePart(part)
 
-      return { info, parts }
+      return { message: { info, parts }, later }
     }, Effect.scoped)
 
     const prompt: Interface["prompt"] = (input, options) =>
@@ -2905,12 +2940,20 @@ const layer = Layer.effect(
     })
 
     /** The message as it is stored: checked against the plan, with what Vector adds to it, and the plan's summary after it. */
-    const storeMessage = Effect.fnUntraced(function* (sent: PromptInput, options: PromptOptions | undefined) {
+    const storeMessage = Effect.fnUntraced(function* (
+      stopsBefore: number | undefined,
+      sent: PromptInput,
+      options: PromptOptions | undefined,
+    ) {
       const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
+      const human = sent.parts.some((part) => part.type !== "text" || !part.synthetic)
+      const before =
+        human && sent.noReply !== true && sent.messageID
+          ? yield* standing(sessions, sent.sessionID, sent.messageID)
+          : undefined
+      if (before?.later && !before.stored) return yield* Effect.fail(new NamedError.Unknown({ message: WENT_ON }))
       const planned = yield* planMessage(session, sent, options)
       const input = planned.input
-      // Read before the message exists: a prompt sent while a run is going joins that run.
-      const joined = (yield* status.get(input.sessionID)).type !== "idle"
       yield* revert.cleanup(session)
       // The budget lives in the guard's memory for this process, not on the user message. A sender who may not raise
       // the owner's limits only tightens them.
@@ -2918,7 +2961,6 @@ const layer = Layer.effect(
         options?.tightenBudget ? guard.tighten(input.sessionID, budget) : guard.arm(input.sessionID, budget)
       if (input.budget) yield* arm(input.budget)
       const messageID = input.messageID ?? (yield* nextMessageID(input.sessionID))
-      const human = input.parts.some((part) => part.type !== "text" || !part.synthetic)
       // The user writing again lifts "stop including helpers": their notes may start turns again.
       if (human) yield* taskNotes.unfence(input.sessionID)
       // The notes of what the user undid hold a file's text only where this session has read or written that file, and its
@@ -2936,7 +2978,7 @@ const layer = Layer.effect(
       // Reports recovered after a restart precede the actual human text in the same input; they cannot become
       // a newer synthetic user turn or start model execution on their own. A message refused before it was saved, such
       // as a guest's to a model that may train, gives their claims back.
-      const message = yield* createUserMessage(
+      const { message, later } = yield* createUserMessage(
         {
           ...input,
           messageID,
@@ -2960,7 +3002,12 @@ const layer = Layer.effect(
           ],
         },
         options,
+        // From the moment it can be seen a Stop ends it, and says so.
+        (info) => {
+          if (human && sent.noReply !== true) wait(info, stopsBefore)
+        },
       ).pipe(
+        Effect.onError(() => Effect.sync(() => unwait(input.sessionID, messageID))),
         Effect.onError(() => Effect.sync(() => undone.forEach((note) => UndoNotes.add([input.sessionID], note)))),
         Effect.onError(() =>
           SubagentLifecycle.releaseNotifications(
@@ -2976,7 +3023,7 @@ const layer = Layer.effect(
       if (planned.copy) yield* PlanFile.write(planned.copy)
       if (planned.op || session.metadata?.[PlanSummary.METADATA_KEY] !== undefined)
         yield* PlanSummary.sync(sessions, input.sessionID)
-      return { session, input, joined, arm, human, message }
+      return { session, input, arm, human, message, late: later && human && sent.noReply !== true && !before?.stored }
     })
 
     const promptHere = Effect.fn("SessionPrompt.prompt")(function* (
@@ -2985,13 +3032,15 @@ const layer = Layer.effect(
       options?: PromptOptions,
     ) {
       yield* awaitMessageClock(sessions, sent.sessionID, sent.messageID)
-      const store = storeMessage(sent, options)
-      // One that does something to the plan is stored before the next reads the conversation: of two windows that
-      // approve one plan, one is refused. A request is held against no version of it, and what it brings along can take
-      // its time, so nothing waits for one.
+      const store = storeMessage(stopsBefore, sent, options)
+      // Messages are stored in the order they are taken in, however long one's files take to read: one stored after a
+      // later one would never be answered. That also holds two windows that approve one plan to one approval.
+      // Nothing waits for a message that wants no answer, which a plugin may send while it handles another, nor for a
+      // file that is read only once somebody allows it.
       const decides = PlanMessage.carries(sent.parts) && PlanMessage.opOf(sent.parts)?.op !== "request"
-      const { session, input, joined, arm, human, message } = yield* decides
-        ? deciding.withLock(sent.sessionID)(store)
+      const asks = sent.parts.some((part) => part.type === "file" && options?.userFile?.(part.url) !== true)
+      const { session, input, arm, human, message, late } = yield* decides || (sent.noReply !== true && !asks)
+        ? storing.withLock(sent.sessionID)(store)
         : store
 
       const permissions: PermissionV1.Rule[] = []
@@ -3012,6 +3061,16 @@ const layer = Layer.effect(
           : undefined
       if (screenedJob) screenedJob.request = screenedRequest
       if (input.noReply === true) return message
+      // It was taken in already, so it stays, and says that it gets no answer.
+      if (late) {
+        unwait(input.sessionID, message.info.id)
+        return yield* endUnanswered(
+          message.info,
+          new NamedError.Unknown({
+            message: "The conversation went on while this message's files were read, so it got no answer. Send it again.",
+          }).toObject(),
+        )
+      }
       const stopped = () => human && stops.get(input.sessionID) !== stopsBefore
       let quieted = false
       let began = false
@@ -3057,21 +3116,12 @@ const layer = Layer.effect(
         )
       const replyLoop = (): ReturnType<typeof answer> =>
         Effect.suspend(() => {
-          if (human)
-            waiting.set(
-              session.id,
-              (waiting.get(session.id) ?? new Map()).set(message.info.id, { info: message.info, stopsBefore }),
-            )
+          if (human) wait(message.info, stopsBefore)
           return answer()
         }).pipe(
           // One that joined the run while the Stop was already under way came too late for the Stop to end it.
           Effect.tap(() => (stopped() ? endUnread(input.sessionID) : Effect.void)),
-          Effect.ensuring(
-            Effect.sync(() => {
-              const held = waiting.get(input.sessionID)
-              if (held?.delete(message.info.id) && held.size === 0) waiting.delete(input.sessionID)
-            }),
-          ),
+          Effect.ensuring(Effect.sync(() => unwait(input.sessionID, message.info.id))),
           // One sent after the Stop can meet a run that still ends what was stopped, and that run answers nothing. It
           // then starts its own.
           Effect.flatMap((result) =>
@@ -3117,7 +3167,7 @@ const layer = Layer.effect(
       )
       const answered = ownerHandoff
         ? result.info.role === "assistant" && result.info.parentID === message.info.id
-        : !joined ||
+        : began ||
           (result.info.id > message.info.id &&
             !(result.info.role === "assistant" && result.info.parentID < message.info.id))
       if (answered) return result
