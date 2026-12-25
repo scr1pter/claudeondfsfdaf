@@ -1,3 +1,4 @@
+import { AgentBrief } from "@vectordevai/core/agent-brief"
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -48,6 +49,7 @@ const {
   discardParallelWorkspace,
   mergeParallelWorkspace,
   mergeParallelWorkspaceSelection,
+  parallelAgentPrompt,
   refreshParallelWorkspace,
   removeParallelWorkspaceRecord,
   runGit,
@@ -85,6 +87,20 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(userDataPath, { recursive: true, force: true })
+})
+
+test("the chat finds the person's task in the instructions an agent gets, and no folder of this computer", async () => {
+  await put(sourcePath, "README.md", "shop\n")
+  const record = await createParallelWorkspace({
+    name: "Agent 3",
+    taskPrompt: "Add a news page\n\nTask: one page",
+    parentSessionId: "ses-1",
+    sourcePath,
+  })
+  const read = AgentBrief.read(parallelAgentPrompt(record))
+  expect(read?.task).toBe("Add a news page\n\nTask: one page")
+  expect(read?.instructions).toContain("must remain untouched")
+  expect(read?.instructions).not.toContain(userDataPath)
 })
 
 describe.each(["git-worktree", "copy"] as const)("names in folders, in a %s", (isolation) => {

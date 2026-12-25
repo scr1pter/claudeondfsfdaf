@@ -22,6 +22,7 @@ import {
 import { availableParallelism, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { app } from "electron"
+import { AgentBrief } from "@vectordevai/core/agent-brief"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
 import { GitStage } from "@vectordevai/core/git-stage"
@@ -909,7 +910,7 @@ async function waitForEngineSessionIdle(
 const EXTERNAL_RUNTIME_RULES_POLICY =
   "Read .vector/RULES.md when present before making changes. It is authoritative for this repository, including teammate-authored content outside Vector's managed rules block."
 
-function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
+export function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
   const contextPack = record.contextFiles?.length
     ? [
         record.contextSummary || `Vector indexed ${record.contextIndexedFiles ?? 0} source files locally.`,
@@ -922,10 +923,15 @@ function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
     record.swarmRunId
       ? `You are Vector's ${record.agent || "general"} worker inside an automatically orchestrated engineering swarm.`
       : "You are Vector's Parallel Workspace engineering agent.",
-    `You are operating only inside this ${record.isolatedPath === record.sourcePath || teamForWorkspace(record.id)?.topology === "collaborative" ? "shared" : "isolated"} workspace: ${record.isolatedPath}`,
+    AgentBrief.place(
+      record.isolatedPath === record.sourcePath || teamForWorkspace(record.id)?.topology === "collaborative"
+        ? "shared"
+        : "isolated",
+      record.isolatedPath,
+    ),
     record.isolatedPath === record.sourcePath
       ? "This workspace is the repository itself. Your edits apply directly; preserve other agents' and the user's changes."
-      : `The repository at ${record.sourcePath} must remain untouched.`,
+      : AgentBrief.untouched(record.sourcePath),
     record.teamId ? "Other teammates share this work. Coordinate overlapping edits and preserve their changes." : "",
     record.swarmTaskId ? `Swarm task ID: ${record.swarmTaskId}` : "",
     "Inspect the repository before editing. Make the smallest complete implementation that satisfies the task.",
@@ -950,8 +956,8 @@ function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
     "",
     contextPack,
     "",
-    `Mission: ${record.name}`,
-    `Task: ${record.taskPrompt}`,
+    // Last: its chat shows the person what follows as their message (AgentBrief.read).
+    AgentBrief.asked(record.name, record.taskPrompt),
   ]
     .filter((line) => line !== undefined)
     .join("\n")

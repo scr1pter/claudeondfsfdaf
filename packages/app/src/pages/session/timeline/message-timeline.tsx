@@ -1024,12 +1024,19 @@ export function MessageTimeline(props: {
       const index = rowIndexByKey().get(TimelineRow.key(row))
       return index !== undefined && index > 0 && isActivityRow(timelineRows()[index - 1])
     }
+    // The hover row of the message above would lie over this card.
+    const underMessage = () => {
+      const row = input.row()
+      if (!vxs() || row._tag !== "Error") return false
+      return timelineRows()[(rowIndexByKey().get(TimelineRow.key(row)) ?? 0) - 1]?._tag === "UserMessage"
+    }
     return (
       <div
         id={anchor() ? props.anchor(input.row().userMessageID) : undefined}
         data-message-id={input.row().userMessageID}
         data-timeline-row={input.row()._tag}
         data-vxs-tight={tight() ? "" : undefined}
+        data-vxs-under-message={underMessage() ? "" : undefined}
         data-vxs-spoken-for={vxs() && input.row()._tag === "Thinking" && researchSpeaks() ? "" : undefined}
         classList={{
           "min-w-0 w-full max-w-full": true,
