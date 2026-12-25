@@ -496,6 +496,56 @@ for (const typed of [false, true]) {
   })
 }
 
+for (const next of ["another installed agent", "a coordinated run"])
+  test(`in the new design, the hidden session of an earlier agent gets a row once ${next} is started from it`, async ({
+    page,
+  }) => {
+    await open(page, { selected: "here", at: "here", on: true, slowStart: true })
+    const named: unknown[] = []
+    await page.route(`${servers.here}/session/ses_made{,?*}`, async (route) => {
+      if (route.request().method() === "PATCH") {
+        named.push(route.request().postDataJSON())
+        return route.fallback()
+      }
+      // As the engine keeps it: no name yet, and the mark the first launch wrote.
+      return route.fulfill({
+        json: {
+          id: "ses_made",
+          slug: "ses_made",
+          projectID: "proj_vector",
+          directory,
+          title: "New session - 2026-12-25T04:55:09.359Z",
+          version: "dev",
+          metadata: { vector: { kind: "agent-launch" } },
+          time: { created: Date.now(), updated: Date.now() },
+        },
+        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      })
+    })
+    await launch(page, true)
+    await expect(page).toHaveURL(/\/session\/ses_swarm2/, { timeout: 15_000 })
+    if (next === "a coordinated run") {
+      await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').press("Enter")
+      await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
+      await page.getByRole("button", { name: "New coordinated run" }).click()
+    }
+    const launcher =
+      next === "a coordinated run"
+        ? page.getByRole("dialog", { name: "Coordinate agents" })
+        : await launching(page, true)
+    await launcher.getByRole("textbox", { name: /^(Run|Workspace) name$/ }).fill("Footer links")
+    if (next === "a coordinated run") await instructAgent(launcher, "Fix the footer links")
+    if (next !== "a coordinated run") {
+      await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+      await launcher.getByRole("radio", { name: `${READY_AGENT.name}, Ready · your installed command line` }).click()
+    }
+    expect(named).toEqual([])
+    await launcher.getByRole("button", { name: /^(Launch|Start coordinated run)/ }).click()
+    await expect
+      .poll(() => named)
+      .toEqual([{ title: "Footer links", metadata: { vector: { kind: "agent-launch", name: "Footer links" } } }])
+  })
+
 test("in the new design, a workspace that cannot be made is said in the desktop's own words", async ({ page }) => {
   await open(page, { selected: "here", at: "here", on: true, slowStart: true })
   await page.evaluate(() => {
