@@ -245,9 +245,12 @@ function ShortcutsPage() {
     if (active()) command.keybinds(true)
   })
 
+  let search: HTMLInputElement | undefined
   const reset = () => {
     stop()
     settings.keybinds.resetAll()
+    // With nothing left to reset the button is off, which would drop the focus. The search is next to it.
+    search?.focus({ preventScroll: true })
     showVxsToast({
       title: language.t("settings.shortcuts.reset.toast.title"),
       description: language.t("settings.shortcuts.reset.toast.description"),
@@ -275,6 +278,7 @@ function ShortcutsPage() {
               </svg>
             </span>
             <input
+              ref={search}
               type="search"
               autocomplete="off"
               spellcheck={false}
