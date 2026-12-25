@@ -188,6 +188,29 @@ export function contentKey(current: Snapshot) {
   return hash.digest("hex")
 }
 
+/**
+ * The approved files inside the workspace that a copy of it lacks, by their path in it. None where the copy holds any
+ * file that is not the approved one: it is no copy of these settings, and gets none of them.
+ */
+export function missingFrom(parent: Snapshot, child: Snapshot) {
+  if (parent[unavailable] !== undefined || child[unavailable] !== undefined) return []
+  const rebased = (file: string) =>
+    contains(child.workspace, file) ? path.join(parent.workspace, path.relative(child.workspace, file)) : file
+  const other = Array.from(child[captured]).some(([file, value]) => {
+    const approved = parent[captured].get(rebased(file))
+    return (
+      !approved ||
+      !approved.content.equals(value.content) ||
+      Boolean(approved.mode & 0o111) !== Boolean(value.mode & 0o111)
+    )
+  })
+  if (other) return []
+  const held = new Set(Array.from(child[captured].keys(), rebased))
+  return Array.from(parent[captured])
+    .filter(([file]) => contains(parent.workspace, file) && !held.has(file))
+    .map(([file, value]) => ({ file: path.relative(parent.workspace, file), content: value.content, mode: value.mode }))
+}
+
 export async function status(stateDirectory: string, current: Snapshot): Promise<Status> {
   if (current[unavailable] !== undefined) {
     return { workspace: current.workspace, fingerprint: current.fingerprint, trusted: false }
