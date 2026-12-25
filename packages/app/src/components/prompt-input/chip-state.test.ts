@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { Message, Part } from "@vectordevai/sdk/v2/client"
+import { BUDGET_STOP_CONTINUE_PROMPT } from "@/components/budget-stop-copy"
+import { WRAP_UP } from "@/features/research/research-model"
+import { browser } from "@/signature/i18n/browser"
 import {
   COMPOSER_MODES,
   EFFORT_ORDER,
@@ -346,6 +349,19 @@ describe("speed", () => {
         said.splice(0, 2, { id: "msg_1", agent: "build" })
         chat.open().set("research")
         said.push({ id: "msg_2", agent: "build", parts: parts && [...parts] })
+        expect(chat.open().value()).toBe("research")
+      })
+
+    // The words that a button of the app sends: "Wrap up", "Continue" after a budget stop, "Give back" in the browser.
+    for (const text of [WRAP_UP, BUDGET_STOP_CONTINUE_PROMPT, browser["vxs.browser.giveBack.message"]])
+      test(`holds when a button goes on with the run: ${text}`, () => {
+        const said: Said[] = [{ id: "msg_1", agent: "research" }]
+        const chat = conversation(said)
+        chat.open().set("normal")
+        said.push({ id: "msg_2", agent: "research", parts: [{ type: "text", text }] })
+        expect(chat.open().value()).toBe("normal")
+        // The same words with a picture, or others, are the person's own.
+        said.push({ id: "msg_3", agent: "research", parts: [{ type: "text", text }, { type: "file" }] })
         expect(chat.open().value()).toBe("research")
       })
 

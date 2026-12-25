@@ -5,11 +5,13 @@
 import type { Message, Part } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, on, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
+import { BUDGET_STOP_CONTINUE_PROMPT } from "@/components/budget-stop-copy"
 import { modelVariantDescription, modelVariantLabel } from "@/context/model-variant"
 import type { ManualAsks } from "@/context/permission"
 import {
   AGENT,
   MODES,
+  WRAP_UP,
   browserStorage,
   modeMessage,
   modesFor,
@@ -20,6 +22,7 @@ import {
   type Mode,
   type ModeStorage,
 } from "@/features/research/research-model"
+import { browser } from "@/signature/i18n/browser"
 
 // ---------------------------------------------------------------------------------------------------------------
 // Access mode
@@ -240,9 +243,14 @@ export const saidAt = new Map<string, number>()
 /** Notes a message this window sends, before it is on screen. What was queued in another window is noted already. */
 export const sendsHere = (messageID: string) => void (saidAt.has(messageID) || saidAt.set(messageID, 0))
 
-/** A message the engine wrote to go on with a run, and a command line, say nothing about the speed. */
+/** The words that a button of the app sends to go on with a run. */
+const BUTTONS = new Set([WRAP_UP, BUDGET_STOP_CONTINUE_PROMPT, browser["vxs.browser.giveBack.message"]])
+
+/** What the engine or a button wrote to go on with a run, and a command line, say nothing about the speed. */
 const asks = (parts: readonly Part[] | undefined) =>
-  !!parts?.some((part) => part.type !== "compaction" && !(part.type === "text" && part.synthetic))
+  !!parts?.some(
+    (part) => part.type !== "compaction" && !(part.type === "text" && (part.synthetic || BUTTONS.has(part.text))),
+  )
 
 // The speed each session was started with. Its page has another composer than the one its first message was written in.
 const begun = new Map<string, SpeedPick>()
