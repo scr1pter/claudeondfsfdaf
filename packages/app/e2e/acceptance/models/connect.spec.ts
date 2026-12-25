@@ -1,5 +1,15 @@
 import type { Locator, Page } from "@playwright/test"
-import { expect, newSession, openProject, openSettings, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
+import {
+  expect,
+  newSession,
+  openProject,
+  openSettings,
+  restartEngine,
+  sendPrompt,
+  test,
+  waitForReply,
+} from "../helpers"
+import { signature } from "../../utils/app"
 import {
   catalogWith,
   globalConfigFile,
@@ -30,7 +40,10 @@ function connectedRow(settings: Locator, name: string) {
 
 /** A notice the app shows, by its title (the app renders either toast style). */
 function toast(page: Page, title: string) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: title }).first()
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: title })
+    .first()
 }
 
 /** Opens Show more providers from Settings and picks `name` after searching for `search`. */
@@ -39,7 +52,12 @@ async function connectFromAllProviders(page: Page, settings: Locator, search: st
   const all = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Search providers") })
   await expect(all).toBeVisible()
   await all.getByPlaceholder("Search providers").fill(search)
-  await all.getByText(name, { exact: true }).first().click()
+  // A provider's whole row in the old design, the button in it in the new one.
+  await (
+    (await signature(page))
+      ? all.getByRole("button", { name: `Connect ${name}`, exact: true })
+      : all.getByText(name, { exact: true }).first()
+  ).click()
   const dialog = page.getByRole("dialog").filter({ has: page.getByText(`Connect ${name}`, { exact: true }) })
   await expect(dialog).toBeVisible()
   return dialog
@@ -171,7 +189,8 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
     options: { baseURL: `${standIn.url}/v1`, headers: { "X-Acme-Team": "acceptance" } },
     models: { "acme-coder": { name: "Acme Coder", limit: { context: 32768, output: 8192 } } },
   })
-  expect((await providerList()).connected).toContain("acme-local")
+  // The engine answers the save before its folders have reloaded with it.
+  await expect.poll(async () => (await providerList()).connected).toContain("acme-local")
   const listed = await openSettings(page, "Providers & keys")
   await expect(connectedRow(listed, "Acme Local")).toContainText("Custom")
   await page.keyboard.press("Escape")
