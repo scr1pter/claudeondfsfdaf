@@ -157,6 +157,53 @@ describe("compaction image estimate", () => {
     }),
   )
 
+  it.effect("counts a PDF by its pages and sound by its size, never by the length of their data", () =>
+    Effect.gen(function* () {
+      const id = MessageID.make("msg_file")
+      const taken = (mime: string, content: string, bytes: number) =>
+        estimate({
+          messages: [
+            {
+              info: {
+                id,
+                role: "user",
+                sessionID,
+                agent: "build",
+                model: { providerID: model.providerID, modelID: model.id },
+                time: { created: 0 },
+              },
+              parts: [
+                {
+                  id: PartID.make("prt_file"),
+                  messageID: id,
+                  sessionID,
+                  type: "file",
+                  mime,
+                  url: `data:${mime};base64,${Buffer.from(content.padEnd(bytes, " ")).toString("base64")}`,
+                },
+              ],
+            },
+          ],
+          model,
+        })
+      const pages = "<< /Type /Pages /Count 3 >> << /Type /Page >> << /Type/Page/Parent 1 0 R >> << /Type /Page>>"
+      // Three pages, whether they are written in 5,000 bytes or scanned in 3 MB.
+      for (const bytes of [5_000, 3_000_000]) {
+        const tokens = yield* taken("application/pdf", `%PDF-1.4 ${pages}`, bytes)
+        expect(tokens).toBeGreaterThan(9_000)
+        expect(tokens).toBeLessThan(9_200)
+      }
+      // One made for the web says at its beginning how many pages it has, when their list is compressed.
+      const web = yield* taken("application/pdf", "%PDF-1.7 << /Linearized 1 /L 3000000 /N 4 /T 90 >>", 3_000_000)
+      expect(web).toBeGreaterThan(12_000)
+      expect(web).toBeLessThan(12_200)
+      const unknown = yield* taken("application/pdf", "%PDF-1.7", 500_000)
+      expect(unknown).toBeGreaterThan(20_000)
+      expect(unknown).toBeLessThan(20_200)
+      expect(yield* taken("audio/mpeg", "", 1_000_000)).toBeLessThan(2_200)
+    }),
+  )
+
   it.effect("counts only images sent to the model and still accounts for actual text", () =>
     Effect.gen(function* () {
       const photo = screenshot(0, png(1440, 900))
