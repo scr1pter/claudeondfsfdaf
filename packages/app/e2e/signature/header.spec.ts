@@ -452,6 +452,8 @@ test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with t
 test("flag on, 1100 wide: the toolbar labels fold away and the branch chip stays", async ({ page }) => {
   await open(page, { width: 1100 })
   expect((await box(page, '[data-vxs-tool="tasks"]')).width).toBe(29)
+  // The number of changed files comes once the checkout is read.
+  await expect(page.locator('[data-vxs-tool="changes"] [data-vector-session-count]')).toHaveText("6")
   expect((await box(page, '[data-vxs-tool="changes"]')).width).toBe(48)
   expect((await box(page, '[data-vxs-tool="terminal"]')).width).toBe(29)
   await expect(page.locator('[data-vxs-part="branch-chip"]')).toBeVisible()
@@ -523,8 +525,16 @@ test("the Live list keeps the row with the focus while another session starts", 
 test("the Panels menu keeps the row with the focus while a pane's count changes", async ({ page }) => {
   const setup = panels()
   const sent: unknown[] = []
+  const changed = setup.mock.vcsDiff!
   await open(page, {
-    setup: { ...setup, mock: { ...setup.mock, events: () => (sent.length ? sent : (setup.mock.events?.() ?? [])) } },
+    setup: {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        vcsStatus: () => (sent.length ? changed.slice(0, 1) : changed),
+        events: () => (sent.length ? sent : (setup.mock.events?.() ?? [])),
+      },
+    },
   })
   await page.locator('[data-vxs-header] [data-vxs-tool="panels"]').press("Enter")
   const menu = page.locator("[data-vxs-panels-menu]")
@@ -534,12 +544,11 @@ test("the Panels menu keeps the row with the focus while a pane's count changes"
   await page.keyboard.press("ArrowDown")
   const browser = menu.getByRole("menuitemradio", { name: "Browser" })
   await expect(browser).toBeFocused()
-  const [first] = setup.mock.events!() as {
-    directory: string
-    payload: { type: string; properties: { diff: object[] } }
-  }[]
-  const properties = { ...first!.payload.properties, diff: first!.payload.properties.diff.slice(0, 1) }
-  sent.push({ ...first, payload: { ...first!.payload, properties } })
+  const [first] = setup.mock.events!() as { directory: string }[]
+  sent.push({
+    directory: first!.directory,
+    payload: { type: "file.watcher.updated", properties: { file: "packages/app/a.ts", event: "change" } },
+  })
   await expect(changes).toHaveText(/^Changes1/)
   await expect(browser).toBeFocused()
 })

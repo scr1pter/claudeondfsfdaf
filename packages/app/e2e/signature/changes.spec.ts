@@ -433,6 +433,27 @@ async function commitDialog(page: Page, on: boolean) {
 }
 
 for (const on of [true, false]) {
+  test(`flag ${on ? "on" : "off"}: after a commit the header counts what Changes lists: nothing`, async ({ page }) => {
+    await open(page, { on })
+    const at = await commitDialog(page, on)
+    // What was changed is committed: the checkout is clean.
+    await page.route(/\/vcs\/(diff|status)(\?|$)/, (route) =>
+      at.commits.length
+        ? route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, json: [] })
+        : route.fallback(),
+    )
+    const counts = page.locator("[data-vector-session-count]")
+    const files = await counts.first().innerText()
+    expect(Number(files)).toBeGreaterThan(1)
+    await expect(page.locator("#review-panel")).toContainText(`${files} files changed`)
+    await at.message.fill("All of it")
+    at.answer()
+    await at.commit.click()
+    await expect(page.locator("#review-panel")).toContainText("0 files changed")
+    await expect(counts).toHaveCount(0)
+    if (on) await expect(page.locator("#review-panel").getByRole("tab", { name: "Changes" })).toHaveText("Changes")
+  })
+
   test(`flag ${on ? "on" : "off"}: Cancel while a commit message is checked commits nothing`, async ({ page }) => {
     await open(page, { on })
     const at = await commitDialog(page, on)
