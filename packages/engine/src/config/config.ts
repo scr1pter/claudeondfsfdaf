@@ -3168,12 +3168,15 @@ const layer = Layer.effect(
           const single = Object.keys(company.agent).length > 0
           if (!grants && !single && Object.keys(repositoryRules).length === 0) return
           const permission = result.permission ?? {}
-          const every = grants ? ConfigCompanyRules.ceiling(fromRefusal(outsidePermission), company.permission) : {}
+          const every = grants
+            ? ConfigCompanyRules.ceiling(fromRefusal(outsidePermission), company.permission, outsidePermission)
+            : {}
           const first = Object.keys(every).length === 0
           const again = (own: ConfigPermissionV1.Info, name: string) =>
             ConfigCompanyRules.ceiling(
               holdMode(first ? fromRefusal(own) : own, userPermissions, name, first),
               company.agent[name] ?? {},
+              own,
               every,
             )
           const person = rulesAlone(userPermissions, personRules)

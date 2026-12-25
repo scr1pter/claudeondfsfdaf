@@ -54,15 +54,21 @@ export function later(rules: Rules, next: Rules): Rules {
 
 /**
  * What the person's rules refuse, with what they except from it: there the company's answer counts, but for what it
- * refuses (Permission.hold). An agent's rules are given with those for every agent that come `before` them.
+ * refuses (Permission.hold). An agent's rules are given with those for every agent that come `before` them. `all` are
+ * the rules of the same place, also those left out of `rules`: a question behind one of them stays as it does in `over`.
  */
-export function ceiling(rules: Rules, company: Rules, before: Rules = {}): Rules {
+export function ceiling(rules: Rules, company: Rules, all: Rules, before: Rules = {}): Rules {
   if (Object.keys(company).length === 0) return rules
   const own = finder([before, rules].flatMap(itemsOf))
+  const said = finder(itemsOf(all))
   const theirs = finder(itemsOf(company).filter((item) => item.action !== "deny"))
   return object(
     entries([before, rules, company], (tool) =>
-      refused(own(tool), theirs(tool), tool, { all: Object.keys(before).length > 0, questions: true }),
+      refused(own(tool), theirs(tool), tool, {
+        all: Object.keys(before).length > 0,
+        questions: true,
+        said: said(tool),
+      }),
     ),
   )
 }
@@ -329,12 +335,13 @@ const strictest = (items: Item[]): Action =>
 // What the person's rules refuse, in their order, with the later ones that except something from it. In what those
 // name, the company's answer counts again. With `questions`, what they ask about is kept too, but for the company's
 // answer to it, with `asks`, their question holds over that, and with `all` every rule is kept.
-// With `answered`, the others' rules have the person's own among them already, and say alone what holds there.
+// With `answered`, the others' rules have the person's own among them already, and say alone what holds there. What
+// they `said` that is not among their rules here came before those.
 function refused(
   own: Item[],
   company: Item[],
   tool: string,
-  keep: { all?: boolean; asks?: boolean; questions?: boolean; answered?: boolean } = {},
+  keep: { all?: boolean; asks?: boolean; questions?: boolean; answered?: boolean; said?: Item[] } = {},
 ) {
   if (own.length === 0) return []
   const reached = own.flatMap((item, at) => reach(item, tool).map((pattern) => ({ at, pattern: folded(pattern) })))
@@ -345,10 +352,11 @@ function refused(
       return done.has(other.at) && Wildcard.overlap(other.pattern, folded(item.pattern))?.length !== 0
     })
   const names = new Map(own.map((item, at) => [key(item), at]).toReversed() as [string, number][])
+  const before = new Set(keep.said?.map(key))
   const theirs = company.flatMap((item) =>
     reach(item, tool).map((pattern) => ({
       ...known({ ...item, pattern }),
-      named: (keep.answered ? undefined : names.get(key(item))) ?? own.length,
+      named: (keep.answered ? undefined : names.get(key(item))) ?? (before.has(key(item)) ? -1 : own.length),
     })),
   )
   const beside = Wildcard.sharing(theirs.map((item) => item.small))

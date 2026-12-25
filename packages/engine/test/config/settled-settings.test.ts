@@ -1542,6 +1542,19 @@ describe("the settings both engines answer from", () => {
         ["webfetch", "https://example.com", "ask"],
       ],
     },
+    {
+      name: "the person's question behind a tool switched off, beside a company's allow for every tool",
+      own: { permission: { "*": "ask", bash: "deny" } },
+      repository: { permission: { bash: { "bun *": "allow" } } },
+      trusted: true,
+      named: { permission: { edit: { "*": "ask" } } },
+      company: { permission: { "*": "allow", "*_delete": "deny" } },
+      asked: [
+        ["edit", "README.md", "ask"],
+        ["bash", "ls", "deny"],
+        ["mcp_delete", "*", "deny"],
+      ],
+    },
   ] satisfies {
     name: string
     own: Settings
