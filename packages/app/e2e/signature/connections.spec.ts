@@ -1197,7 +1197,7 @@ const WAITS: [string, Pick<Setup, "questions" | "permissions">][] = [
   ],
 ]
 for (const [what, waits] of WAITS)
-  test(`findings for a conversation that waits for ${what} queue behind it, and are not sent before`, async ({
+  test(`findings for a conversation that waits for ${what} are not sent, then or later, and the app says why`, async ({
     page,
   }) => {
     const sent = messages(page)
@@ -1209,10 +1209,13 @@ for (const [what, waits] of WAITS)
     })
     await screen(page).locator('[data-part="runs"]').getByRole("button", { name: "Fix", exact: true }).click()
     await expect(page).toHaveURL(/\/session\/ses_warn/)
-    // The message box stays beside the question, so they wait where a typed message would, and can be taken back.
-    const queue = page.getByRole("region", { name: "Follow-up queue" })
-    await expect(queue).toContainText("fix findings")
-    await expect(queue.getByRole("button", { name: "Remove from queue" })).toBeVisible()
+    // The message box stays beside the question. A message in its queue would go out later, when what was checked here
+    // may not hold any more.
+    await expect(
+      page.getByText("This conversation is waiting for you. Answer it first, then try the review action again."),
+    ).toBeVisible()
+    await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
+    await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
     expect(sent).toEqual([])
   })
 

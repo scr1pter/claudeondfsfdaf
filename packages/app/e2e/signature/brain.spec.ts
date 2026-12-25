@@ -216,7 +216,10 @@ test("memory: newer entries do not push out a row that is being edited", async (
   await elsewhere(page, "POST", "/memory", { kind: "lesson", text: "Learned meanwhile, second", scope: "repository" })
   await expect(entry(page, "Learned meanwhile, second")).toBeVisible()
   await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
+  // Changed words are given up by Cancel only.
   await box.press("Escape")
+  await expect(box).toHaveValue("Run the app typecheck before asking for a review, and")
+  await editing.getByRole("button", { name: "Cancel" }).click()
   await expect(editing).toHaveCount(0)
 })
 
@@ -932,7 +935,7 @@ test("memory: learning is never shown as on while the settings cannot be read", 
 
     // Opened now, the page has never read it.
     await page.reload()
-    await page.locator("[data-vxs-sidebar]").waitFor()
+    await page.locator("[data-vxs-sidebar]:visible, [data-vxs-brain]").first().waitFor()
     if (!(await brain(page).isVisible())) await page.keyboard.press("F9")
     await expect(brain(page).getByText(words)).toBeVisible()
     await expect(learning).toHaveCount(0)

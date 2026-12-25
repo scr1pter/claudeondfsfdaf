@@ -178,10 +178,18 @@ export function restoreFocus(settled: Promise<unknown>, place: () => HTMLElement
   )
 }
 
-/** Whether nothing the user went to has the focus: nothing at all, a tab's own panel, or what just left. */
+/**
+ * Whether nothing the user went to has the focus: nothing at all, a tab's own panel, the Settings page itself, which
+ * takes a lost focus a frame later (settings/pages/keep-focus.ts), or what just left.
+ */
 export function lost(part?: HTMLElement) {
   const active = document.activeElement
-  return !active || active === document.body || active.matches('[role="tabpanel"]') || !!part?.contains(active)
+  return (
+    !active ||
+    active === document.body ||
+    active.matches('[role="tabpanel"], [data-vxs-settings="content"]') ||
+    !!part?.contains(active)
+  )
 }
 
 /** The nearest heading before a list, made ready to take the focus. */

@@ -1539,6 +1539,7 @@ test.describe("restart to update", () => {
     await expect(dialog).toHaveCount(0)
     await expect(button).toBeFocused()
     await button.click()
+    await expect(dialog.getByRole("button", { name: "Later" })).toBeFocused()
     await press(page, "Tab")
     await expect(dialog.getByRole("button", { name: "Restart now" })).toBeFocused()
     expect(await installs(page)).toBe(0)

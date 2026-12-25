@@ -590,7 +590,10 @@ test("the page is shown in light with any device, and as it is again once Inspec
 test("the keyboard keeps a place when Session usage or Open in a window takes its button away", async ({ page }) => {
   await open(page)
   await button(page, "Expand to full view").click()
-  await page.getByRole("button", { name: /^Session usage/ }).last().press("Enter")
+  await page
+    .getByRole("button", { name: /^Session usage/ })
+    .last()
+    .press("Enter")
   await expect(page.getByRole("tab", { name: "Context", exact: true })).toBeFocused()
   await page.getByRole("tab", { name: "Browser", exact: true }).click()
   await button(page, "Open in a window").press("Enter")
@@ -666,7 +669,11 @@ test("an ask to open a site names it in the chat and in the sidebar", async ({ p
   const ask = page.locator('[data-vxs-composer="ask"]')
   await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
   await expect(ask).toContainText("Allow always lasts until Vector quits. Local servers never ask.")
-  await expect(ask).not.toContainText("https://")
+  // The exact address stands in one place: what Allow always covers, said to a screen reader with the button.
+  await expect(ask.getByText("https://")).toHaveCount(1)
+  await expect(ask.getByRole("button", { name: "Allow always" })).toHaveAccessibleDescription(
+    "Allows only https://vectordev.ai in vector (vectordev.ai) until Vector quits.",
+  )
   await expect(page.locator("#root")).toContainText("Wants to open vectordev.ai")
 })
 

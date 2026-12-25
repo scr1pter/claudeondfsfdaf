@@ -613,6 +613,10 @@ test("share: the expiry menu has its check before the label, and every label in 
     .click()
   const rows = page.getByRole("menu", { name: "Public copy expiry" }).getByRole("menuitemradio")
   await expect(rows).toHaveText(["1 day", "7 days", "30 days"])
+  // The menu grows a little as it opens.
+  await page
+    .getByRole("menu", { name: "Public copy expiry" })
+    .evaluate((menu) => Promise.all(menu.getAnimations({ subtree: true }).map((item) => item.finished)))
   const places = await rows.evaluateAll((all) =>
     all.map((row) => {
       const left = (part: string) =>
