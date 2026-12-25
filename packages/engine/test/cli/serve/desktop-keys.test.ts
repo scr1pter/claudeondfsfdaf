@@ -2,7 +2,7 @@
 // app. The engine starts with the desktop's folders and its encrypted store. Every key and address here is made up, and
 // every model server is this test's own.
 import { describe, expect } from "bun:test"
-import { mkdir, readdir } from "node:fs/promises"
+import { mkdir, readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import { Effect, Schedule } from "effect"
 import { cliIt } from "../../lib/cli-process"
@@ -193,7 +193,12 @@ describe("vector serve with a key saved in the app", () => {
         expect(hostile.requests).toEqual([])
         expect(answers.filter((answer) => answer.includes(FIRST) || answer.includes(SECOND))).toEqual([])
         // Neither the database, the logs nor any other file holds a key as it is.
-        const files = yield* Effect.promise(() => readdir(profile, { recursive: true, withFileTypes: true }))
+        // The engine goes on working: a lock it held may be gone while the files are listed, which lists them again, or
+        // before its file is read.
+        const files = yield* Effect.tryPromise({
+          try: () => readdir(profile, { recursive: true, withFileTypes: true }),
+          catch: (error) => error as NodeJS.ErrnoException,
+        }).pipe(Effect.retry({ times: 5, while: (error) => error.code === "ENOENT" }), Effect.orDie)
         const holding = yield* Effect.promise(async () =>
           (
             await Promise.all(
@@ -201,7 +206,10 @@ describe("vector serve with a key saved in the app", () => {
                 .filter((file) => file.isFile())
                 .map(async (file) => {
                   const name = path.join(file.parentPath, file.name)
-                  const bytes = Buffer.from(await Bun.file(name).arrayBuffer())
+                  const bytes = await readFile(name).catch((error: NodeJS.ErrnoException) => {
+                    if (error.code === "ENOENT") return Buffer.alloc(0)
+                    throw error
+                  })
                   return bytes.includes(FIRST) || bytes.includes(SECOND) ? [name] : []
                 }),
             )
