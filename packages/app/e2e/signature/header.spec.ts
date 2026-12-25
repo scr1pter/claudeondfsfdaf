@@ -480,7 +480,7 @@ for (const on of [true, false])
     const banner = page.locator('[data-component="presence-banner"]')
     if (!on) {
       await expect(banner.getByRole("status")).toHaveText("vector joined")
-      await expect(banner.getByText("You + 1 teammate", { exact: true })).toBeVisible()
+      await expect(banner.getByText("You + 1 other", { exact: true })).toBeVisible()
       expect(mark).toBeUndefined()
       return
     }

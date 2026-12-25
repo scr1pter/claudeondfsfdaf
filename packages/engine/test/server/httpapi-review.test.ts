@@ -35,15 +35,11 @@ import { httpApiLayer } from "./httpapi-layer"
 const parentID = SessionID.make("ses_local_review_http_parent")
 const auth = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`
 const owner = { authorization: auth("vector", "owner-secret") }
-const guest = { authorization: auth("guest", "guest-secret") }
 const forwarded = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 const serverConfig = ConfigProvider.layer(
   ConfigProvider.fromUnknown({
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_SESSIONS: parentID,
     VECTOR_DISABLE_DEFAULT_PLUGINS: true,
   }),
 )
@@ -276,19 +272,17 @@ describe("owner local review HTTP boundary", () => {
     }),
   )
 
-  it.live("guests and forwarded guests cannot start, discover, read or stop even an authorized parent", () =>
+  it.live("requests with the mark of a guest cannot start, discover, read or stop even an authorized parent", () =>
     Effect.gen(function* () {
       const f = yield* fixture()
-      for (const headers of [guest, forwarded]) {
-        for (const [method, route, body] of [
-          ["POST", root, f.request],
-          ["GET", root, undefined],
-          ["GET", `${root}/target`, undefined],
-          ["GET", `${root}/ses_guessed_run`, undefined],
-          ["POST", `${root}/ses_guessed_run/stop`, undefined],
-        ] as const)
-          expect((yield* f.raw(method, route, headers, body)).status).toBe(403)
-      }
+      for (const [method, route, body] of [
+        ["POST", root, f.request],
+        ["GET", root, undefined],
+        ["GET", `${root}/target`, undefined],
+        ["GET", `${root}/ses_guessed_run`, undefined],
+        ["POST", `${root}/ses_guessed_run/stop`, undefined],
+      ] as const)
+        expect((yield* f.raw(method, route, forwarded, body)).status).toBe(403)
       expect(
         (yield* f.raw("GET", root).pipe(Effect.flatMap((response) => data(response, ReviewRun.List)))).runs,
       ).toEqual([])

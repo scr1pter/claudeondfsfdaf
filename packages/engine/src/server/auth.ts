@@ -10,9 +10,7 @@ export {
 
 import { Flag } from "@vectordevai/core/flag/flag"
 import { legacyName } from "@vectordevai/core/flag/legacy"
-import { SessionV2 } from "@vectordevai/core/session"
-import { WorkspaceV2 } from "@vectordevai/core/workspace"
-import { Config as EffectConfig, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Config as EffectConfig, Context, Effect, Layer, Option, Redacted } from "effect"
 
 export type Credentials = {
   password?: string
@@ -27,7 +25,8 @@ export type DecodedCredentials = {
 /** Which configured credential pair a request matched. */
 export type Identity = "owner" | "guest"
 
-// Guest fields are optional: owner-only configs (existing call sites, tests,
+// Vector takes no guests: the layer below never sets a guest field, and no server Vector starts has one.
+// They are optional: owner-only configs (existing call sites, tests,
 // and `@vectordevai/server`'s twin of this service) stay assignable.
 export type Info = {
   readonly password: Option.Option<string>
@@ -55,21 +54,9 @@ export class Config extends Context.Service<Config, Info>()("@vector/ServerAuthC
         const config = yield* EffectConfig.all({
           password: EffectConfig.string("VECTOR_SERVER_PASSWORD").pipe(EffectConfig.option),
           username: EffectConfig.string("VECTOR_SERVER_USERNAME").pipe(EffectConfig.option),
-          guestPassword: EffectConfig.string("VECTOR_SERVER_GUEST_PASSWORD").pipe(EffectConfig.option),
-          guestUsername: EffectConfig.string("VECTOR_SERVER_GUEST_USERNAME").pipe(EffectConfig.withDefault("guest")),
-          guestWorkspaces: EffectConfig.string("VECTOR_SERVER_GUEST_WORKSPACES").pipe(EffectConfig.option),
-          guestWorkspaceDirectories: EffectConfig.string("VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES").pipe(
-            EffectConfig.option,
-          ),
-          guestSessions: EffectConfig.string("VECTOR_SERVER_GUEST_SESSIONS").pipe(EffectConfig.option),
         })
         return Config.of({
           password: config.password,
-          guestPassword: config.guestPassword,
-          guestUsername: config.guestUsername,
-          guestWorkspaceIDs: claims(config.guestWorkspaces, Schema.decodeUnknownOption(WorkspaceV2.ID)),
-          guestWorkspaceDirectories: directoryClaims(config.guestWorkspaceDirectories),
-          guestSessionIDs: claims(config.guestSessions, Schema.decodeUnknownOption(SessionV2.ID)),
           username: Option.getOrElse(config.username, () => "vector"),
           // The earlier product defaulted the owner username to its own name, and saved
           // connections and scripts still send it. The password is still required.
@@ -126,23 +113,4 @@ export function headers(credentials?: Credentials) {
   const authorization = header(credentials)
   if (!authorization) return undefined
   return { Authorization: authorization }
-}
-
-function claims<A extends string>(input: Option.Option<string>, decode: (input: unknown) => Option.Option<A>) {
-  if (Option.isNone(input)) return []
-  return input.value
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value !== "")
-    .flatMap((value): A[] => Option.match(decode(value), { onNone: () => [], onSome: (claim) => [claim] }))
-}
-
-function directoryClaims(input: Option.Option<string>) {
-  if (Option.isNone(input)) return {}
-  const json = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(input.value)
-  if (Option.isNone(json)) return {}
-  return Option.getOrElse(
-    Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.String))(json.value),
-    () => ({}),
-  )
 }

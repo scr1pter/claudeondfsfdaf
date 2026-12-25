@@ -2206,9 +2206,8 @@ export default function NewLayout(props: ParentProps) {
   // chat agent becomes this launcher's runtime; a terminal agent starts at once in the open session's terminal.
   const hostLocallyRows = createMemo(() => hostRows(externalAgentStatuses(), externalAgentsChecking()))
   // Host locally's agents run on this computer under its owner's own accounts, so nothing starts, continues or sets
-  // up while this window is connected to a server elsewhere or as a guest. In the desktop app that means its own
-  // built-in engine, whose terminals no guest can open; any other server, even one on this computer such as an older
-  // CLI's `vector invite`, may let a guest in.
+  // up while this window is connected to a server elsewhere. In the desktop app that means its own built-in engine: any
+  // other server, even one on this computer that an older CLI started, may let somebody else in.
   const hostLocallyBlocked = () =>
     externalOffInLocal()
       ? "Off in Vector Local: coding agents from Host locally are unavailable."

@@ -80,15 +80,15 @@ export const NOTE_LABEL: Record<ExternalAgent.Note["kind"], string> = {
 /** Why Host locally starts, prompts and sets up nothing over this connection, or undefined when it may. Its agents run on
     this computer, signed in to the account of the person using it, so they start only from this computer's own Vector
     for its owner: never through a server elsewhere (a remote or SSH host, where the agent would run on that machine),
-    and never as a guest of someone's invite, whose agents are theirs. `username` is the one this app connects with;
-    an invite's link always signs its guests in as "guest". */
+    and never as somebody else's guest on an older server. `username` is the one this app connects with; such a server
+    signs its guests in as "guest". */
 export function hostLocallyRefusal(connection: { local: boolean; username?: string }) {
   if (connection.local && connection.username !== "guest") return undefined
   return HOST_LOCALLY_ELSEWHERE
 }
 
 export const HOST_LOCALLY_ELSEWHERE =
-  "Coding agents from Host locally run only on this computer, for the person using it. Vector is connected to a server elsewhere or as a guest, so they are off here."
+  "Coding agents from Host locally run only on this computer, for the person using it. Vector is connected to a server elsewhere, so they are off here."
 
 /** Why zero data retention keeps these agents off: it is on, or Vector cannot read whether it is. */
 export const HOST_LOCALLY_ZDR = {

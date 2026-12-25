@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { basicAuthTokenFromCredentials, consumeInviteCredentials, createSdkForServer } from "./server"
+import { basicAuthTokenFromCredentials, clearAuthToken, createSdkForServer } from "./server"
 
 describe("basicAuthTokenFromCredentials", () => {
   test("encodes credentials with the default username", () => {
@@ -7,52 +7,35 @@ describe("basicAuthTokenFromCredentials", () => {
   })
 })
 
-describe("consumeInviteCredentials", () => {
-  test("decodes and clears fragment credentials while preserving the route", () => {
-    let replaced: string | undefined
-    const credentials = consumeInviteCredentials(
-      {
-        pathname: "/workspace",
-        search: "?mode=review",
-        hash: `#view=timeline&auth_token=${encodeURIComponent(btoa("kit:sec:ret"))}`,
-      },
-      (url) => {
-        replaced = url
-      },
-    )
+describe("clearAuthToken", () => {
+  const cleared = (input: { pathname: string; search: string; hash: string }) => {
+    const urls: string[] = []
+    clearAuthToken(input, (url) => urls.push(url))
+    return urls
+  }
 
-    expect(credentials).toEqual({ username: "kit", password: "sec:ret" })
-    expect(replaced).toBe("/workspace?mode=review#view=timeline")
-  })
-
-  test("clears malformed credential fragments without returning credentials", () => {
-    let replaced: string | undefined
-    const credentials = consumeInviteCredentials(
-      { pathname: "/", search: "", hash: "#auth_token=not-base64" },
-      (url) => {
-        replaced = url
-      },
-    )
-
-    expect(credentials).toBeUndefined()
-    expect(replaced).toBe("/")
-  })
-
-  test("leaves unrelated fragments unchanged", () => {
-    let replaced = false
+  test("clears credentials from the query and the fragment while preserving the route", () => {
+    const token = encodeURIComponent(btoa("kit:sec:ret"))
     expect(
-      consumeInviteCredentials({ pathname: "/", search: "", hash: "#message-1" }, () => {
-        replaced = true
+      cleared({
+        pathname: "/workspace",
+        search: `?mode=review&auth_token=${token}`,
+        hash: `#view=timeline&auth_token=${token}`,
       }),
-    ).toBeUndefined()
-    expect(replaced).toBe(false)
+    ).toEqual(["/workspace?mode=review#view=timeline"])
+    expect(cleared({ pathname: "/", search: "", hash: "#auth_token=not-base64" })).toEqual(["/"])
+    expect(cleared({ pathname: "/", search: "?auth_token=", hash: "#message-1" })).toEqual(["/#message-1"])
+  })
+
+  test("leaves other addresses unchanged", () => {
+    expect(cleared({ pathname: "/", search: "?mode=review", hash: "#message-1" })).toEqual([])
   })
 })
 
 test("createSdkForServer sends in-memory credentials in the Authorization header", async () => {
   const requests: Request[] = []
   const sdk = createSdkForServer({
-    server: { url: "https://invite.example", username: "guest", password: "secret" },
+    server: { url: "https://server.example", username: "vector", password: "secret" },
     fetch: async (request) => {
       requests.push(request)
       return Response.json([])
