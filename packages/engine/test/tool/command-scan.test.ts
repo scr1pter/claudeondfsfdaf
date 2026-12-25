@@ -49,7 +49,7 @@ const home = os.homedir()
 type Expected = Partial<Omit<CommandScan.Line, "unread">> & { readonly unread?: true }
 
 // What each line comes to. Only the parts that are not empty are named.
-const LINES: Record<"bash" | "zsh" | "pwsh" | "cmd", Record<string, Expected>> = {
+const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expected>> = {
   bash: {
     "touch x && git push origin main": { commands: ["touch x", "git push origin main"] },
     "cd . && rm notes.txt": { commands: ["rm notes.txt"] },
@@ -80,6 +80,32 @@ const LINES: Record<"bash" | "zsh" | "pwsh" | "cmd", Record<string, Expected>> =
     "echo ${A#`rm notes.txt`}": { unread: true },
     "cat <<EOF\n${A#$(rm notes.txt)}\nEOF": { unread: true },
     "< notes.txt": { unread: true, reads: ["notes.txt"] },
+    "sort a | tee /dev/stderr b": { commands: ["sort a", "tee /dev/stderr b"], writes: ["b"] },
+    // `[` is a command like any other, so what follows a `>` is a file and what follows a `||` runs.
+    "[ x > bun.lock ]": { unread: true },
+    "ls && [ -n x -a y >> bun.lock ]": { unread: true },
+    "[ x || reboot ]": { unread: true },
+    "[ x | reboot ]": { unread: true },
+    '[ -f a ] && [ "$A" != b ] && [ $((2 > 1)) = 1 ] && ls': {
+      commands: ["ls", '[ "$A" != b ]', "[ $((2 > 1)) = 1 ]"],
+    },
+    "[[ a > b && -f c || d < e ]] && ((n > 3)) && ls": {
+      commands: ["((n > 3))", "ls", "[[ a > b && -f c || d < e ]]"],
+    },
+    "ls &> a b": { commands: ["ls &> a b"], writes: ["a"] },
+  },
+  // Not every sh knows bash's own tests and redirects. macOS's does.
+  sh: {
+    "touch x && git push origin main": { commands: ["touch x", "git push origin main"] },
+    "[[ -f a ]] && ls &> b": { commands: ["ls &> b"], writes: ["b"] },
+    "i=$((2 > 1))": { commands: ["i=$((2 > 1))"] },
+    "[ x > bun.lock ]": { unread: true },
+    ...(process.platform !== "darwin" && {
+      "[[ x > bun.lock ]]": { unread: true },
+      "[[ x || reboot ]]": { unread: true },
+      "((a = 1, b > 2))": { unread: true },
+      "ls &> a reboot": { unread: true, writes: ["a"] },
+    }),
   },
   zsh: {
     "touch x && git push origin main": { commands: ["touch x", "git push origin main"] },
