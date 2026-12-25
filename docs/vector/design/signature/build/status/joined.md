@@ -814,3 +814,6 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(run): --continue prints the new reply alone
 - chore(core): the digest of the review pipeline's sources
 - fix(app): a closed dialog finds its way back to the menu's button, also when another dialog lay over it
+- fix(engine): the parts of a command and a review's messages have their full types
+- chore(core): the digest of the review pipeline's sources
+- fix(engine): every part of a command that is read carries its full type
