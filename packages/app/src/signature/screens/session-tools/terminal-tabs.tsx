@@ -27,7 +27,12 @@ export function SignatureTerminalBar(props: { hide: () => void }) {
     })
   const hide = () => {
     props.hide()
-    focusNext(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]'))
+    // The browser's full view hides the message box while its card is on Steps or small.
+    focusNext(() => {
+      const box = document.querySelector<HTMLElement>('[data-component="prompt-input"]')
+      if (box?.checkVisibility({ visibilityProperty: true })) return box
+      return document.querySelector<HTMLElement>('[data-vxs-tool="terminal"]')
+    })
   }
   const close = (id: string) => {
     const index = terminal.all().findIndex((pty) => pty.id === id)
