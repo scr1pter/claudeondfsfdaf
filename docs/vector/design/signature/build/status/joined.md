@@ -822,3 +822,7 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - test(app): the dev server is asked for its packages by plain http, as Playwright looks for it
 - test(app): 69 test files load the app at their top, not in a hook of five seconds
 - fix(app): a server's line that never ends is read once, not again with every piece
+- test(app): the hunk ids of every case come from one repository, made before the tests
+- test(app): the test of Vector Tab reads back the files it saves
+- test(app): the test of a long session holds the older messages until it asks for them
+- fix(app): Connected tools leaves the focus alone once the person has pressed something
