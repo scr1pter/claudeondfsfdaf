@@ -1763,6 +1763,51 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
+  it.live("a path that another command on the line prints counts where it is handed on", () =>
+    says({
+      denied: [
+        // What stands before xargs gives its command the names.
+        "echo .. | xargs grep -r x",
+        "echo {root} | xargs -I% grep -r x %",
+        "echo {root} | xargs -I{} cat {}/private/b.txt",
+        "printf '%s\\n' .. | sort | xargs --max-lines grep -r x",
+        "{ echo ..; } | xargs grep -r x",
+        "realpath .. | xargs grep -r x",
+        "dirname ../open | xargs ls -R",
+        "ls -d ../open | xargs -I% cat %/../private/b.txt",
+        "echo {root} | xargs -I% sh -c 'cat %/private/b.txt'",
+        // And `$( )` its own word.
+        'cat "$(dirname {root}/open)/private/b.txt"',
+        "D=$(dirname ../open); cat $D/private/b.txt",
+        'cd "$(dirname "$PWD")" && cat private/b.txt',
+        "cat $(realpath $(dirname ../open))/private/b.txt",
+        'grep -r x "$(dirname "$(ls -d ../open)")"',
+        "cat $(ls -d ../open)/../private/b.txt",
+        "for d in $(find ../open -maxdepth 0); do cat $d/../private/b.txt; done",
+      ],
+      runs: [
+        "echo .. | xargs ls",
+        "echo src lib | xargs grep -rn x",
+        "echo ../open | xargs -I{} grep -r x {}/deep",
+        "echo ..; ls | xargs grep -r x",
+        "ls $(dirname ../open) | xargs rm -rf",
+        "grep .. a.txt | xargs grep -r x",
+        "pwd | xargs grep -rn x",
+        "git ls-files | xargs grep -n x",
+        "git ls-files | xargs dirname | sort -u | xargs ls -d",
+        "ls -d src/* | xargs du -sh",
+        "ls -d packages/* | xargs -I{} sh -c 'cd {} && npm test'",
+        "find . -name package.json | xargs dirname | xargs -I{} ls -R {}",
+        "find ../open -name '*.txt' | xargs grep x",
+        "grep -r x $(dirname $(find ../open -name a.txt))",
+        'for f in $(find ../open -type f); do grep -r x "$(dirname "$f")"; done',
+        'cd "$(dirname "$0")/.." && ls',
+        'cp a.txt "$(dirname ../open/a.txt)"',
+        "rm -rf $(find . -type d -name dist)",
+      ],
+    }),
+  )
+
   // One test for each shell: together they take about 30 s on a loaded Windows machine.
   for (const kind of ["bash", "pwsh", "cmd"] as const)
     it.live(`a command of ${kind} that takes a folder with all in it is held to the rules for what lies there`, () =>

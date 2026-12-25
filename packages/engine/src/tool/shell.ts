@@ -1529,6 +1529,8 @@ const MOST_LOOKS = 40_000
 const UNKNOWN = "\0"
 // The same for names a command lists, which lie in the folder it stands in or are written on the line.
 const LISTED = "\x01"
+// What find may find below the folder it starts in: a name that is not there, so nothing is taken for it.
+const BELOW = "\x02"
 // A folder made for the line alone.
 const TEMPORARY = path.join(os.tmpdir(), "tmp")
 const OPEN = /[?*[$`\0]/
@@ -1573,11 +1575,14 @@ function assigned(root: Node) {
 // The words bash can make of one by its variables and `$( )`, at most 64 of them.
 const COMPLETES =
   /\\[\s\S]|'[^']*'|\$\(\([^)]*\)\)|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|\$\{(?:[^{}]|\{[^{}]*\})*\}|\$\w+|\$[@*#?$!-]/g
-function completions(
-  text: string,
-  input: { values: Map<string, string[]>; cwd: string; worktree: string },
-  depth = 0,
-): string[] {
+type Values = {
+  readonly values: ReadonlyMap<string, readonly string[]>
+  readonly cwd: string
+  readonly worktree: string
+  /** Set where each path counts that a command such as `dirname` or `find` prints: whether find finds its start too. */
+  readonly itself?: (start: string, tests: readonly string[]) => boolean
+}
+function completions(text: string, input: Values, depth = 0): string[] {
   if (!/[$`]/.test(text)) return [text]
   if (depth > 4) return [UNKNOWN]
   const cooked = (raw: string) =>
@@ -1599,6 +1604,8 @@ function completions(
     if (/^git rev-parse --show-(?:toplevel|cdup)$/.test(command)) return [input.worktree]
     const [name, ...words] = command.split(/\s+/)
     if (name === "mktemp") return [TEMPORARY]
+    const paths = input.itself && prints(command, cooked, input.itself)
+    if (paths) return paths
     if (["dirname", "echo", "realpath", "readlink"].includes(name) && !/[|;&<>]/.test(command))
       return words.flatMap((word) => (word.startsWith("-") ? [] : cooked(word)))
     // These print names of what they are given or of what lies there, or no path at all.
@@ -1633,6 +1640,40 @@ function completions(
       ),
     ),
   ]
+}
+
+// The words of a command, each with all of the `$( )` in it, and what ends the command.
+const COMMAND_WORDS =
+  /(?:\\[\s\S]|'[^']*'|"(?:\\[\s\S]|\$\((?:[^()]|\([^()]*\))*\)|\$(?!\()|[^"\\$])*"|\$\((?:[^()]|\([^()]*\))*\)|\$(?!\()|`[^`]*`|[^\s|;&<>"'\\$`])+|[|;&<>]/g
+// The paths that a command prints of what it is given. Undefined where it prints anything else.
+function prints(
+  command: string,
+  complete: (word: string) => string[],
+  itself: (start: string, tests: readonly string[]) => boolean,
+) {
+  const all = command.match(COMMAND_WORDS) ?? []
+  const end = all.findIndex((word) => /^[|;&<>]$/.test(word))
+  const [name, ...words] = all.slice(0, end === -1 ? undefined : end)
+  const given = (words: string[]) => words.flatMap((word) => (word.startsWith("-") ? [] : complete(word)))
+  // Under a folder that only a run tells, they list what lies there as for any other.
+  const known = (words: string[]) => given(words).filter((word) => !word.startsWith(UNKNOWN))
+  if (name === "ls") return words.some((word) => /^-\w*d/.test(word)) ? [LISTED, ...known(words)] : undefined
+  if (name === "find") {
+    const first = words.findIndex((word) => /^(?:-[^HLPO]|\\?[(!])/.test(word))
+    const tests = first === -1 ? [] : words.slice(first).map((word) => word.replace(/["']/g, ""))
+    return [
+      LISTED,
+      ...known(words.slice(0, first === -1 ? undefined : first)).flatMap((start) => [
+        ...(itself(start, tests) ? [start] : []),
+        `${start}/${BELOW}`,
+      ]),
+    ]
+  }
+  if (end !== -1) return
+  if (name === "dirname")
+    return given(words).map((word) => (/^[\0\x01][^/]*$/.test(word) ? word[0] : path.dirname(word)))
+  if (name === "printf") return [UNKNOWN, ...given(words)]
+  return ["echo", "realpath", "readlink"].includes(name) ? given(words) : undefined
 }
 
 // What is there under a name, links followed.
@@ -1700,6 +1741,12 @@ function landing() {
     )
   }
   return { lands, spelled, reached }
+}
+
+// The commands whose output one reads, with that one: the whole row of `a | b | c`.
+function pipeline(node: Node): Node | undefined {
+  if (node.type === "pipeline" || !node.parent) return node.type === "pipeline" ? node : undefined
+  return pipeline(node.parent)
 }
 
 // The words of a change of folder, also of one the shell is told to run as its own command (`command cd src`).
@@ -2958,12 +3005,15 @@ const scanner = Effect.gen(function* () {
     const steered = win || changed || renames(root, true)
     const settings = shellKind === "bash" ? settled(root) : new Map<string, string>()
     const variables = win ? undefined : { values: assigned(root), cwd, worktree: instance.worktree }
-    const complete = (text: string) =>
-      variables
-        ? completions(text, variables).map((word) =>
-            word.replace(/(?<=\/)\x01|\x01(?=\/)/g, "*").replaceAll(LISTED, ""),
-          )
+    const complete = (text: string, input: Values | undefined = variables) =>
+      input
+        ? completions(text, input).map((word) => word.replace(/(?<=\/)\x01|\x01(?=\/)/g, "*").replaceAll(LISTED, ""))
         : [text]
+    // The same for what counts only for a rule: with each path that a command in the line prints for another one.
+    const itself = (start: string, tests: readonly string[]) =>
+      !(Number(tests[tests.indexOf("-mindepth") + 1]) > 0) &&
+      [...places.all].some((at) => foundItself(start, tests, at))
+    const handedOn = (text: string) => complete(text, variables && { ...variables, itself })
     const { lands, spelled, reached } = landing()
     const real = (item: string | undefined) => item && (lands(item) ?? item)
     const folder = {
@@ -3396,6 +3446,15 @@ const scanner = Effect.gen(function* () {
     scan.reaches = (yield* Effect.forEach(list, inside)).includes(false)
     // What a command prints names files once another one takes it for its words.
     const handing = list.some((item) => !!item.cmd && ["xargs", "parallel"].includes(path.basename(item.cmd)))
+    // What each command prints for an xargs behind it, as far as the line tells. A word is completed in 64 ways at most.
+    const output =
+      shellKind === "bash" && programsOf.some((programs) => programs.some((program) => program.name === "xargs"))
+        ? list.map((item) => {
+            const texts = handedOn(`$(${item.node.text})`)
+            return texts.length < 64 ? texts.filter((text) => text && !/^\$\(|\0/.test(text)) : [UNKNOWN]
+          })
+        : []
+    const fed = { words: 0 }
     scan.names = outside({
       line: root.text,
       words: list.flatMap((item, position) => {
@@ -3443,6 +3502,28 @@ const scanner = Effect.gen(function* () {
           const after = programs.slice(index + 1)
           return besides(program, after, after.some(goes), at.from)
         })
+        // What xargs gives its command, by itself or where a word names it.
+        const pipe = programs.some((program) => program.name === "xargs") ? pipeline(item.node) : undefined
+        const aside = pipe?.descendantsOfType("command_substitution") ?? []
+        const printed = pipe
+          ? output.flatMap((texts, index) => {
+              const node = list[index].node
+              const feeds =
+                index < position &&
+                node.startIndex >= pipe.startIndex &&
+                !aside.some((part) => part && part.startIndex < node.startIndex && node.endIndex < part.endIndex)
+              return feeds ? texts : []
+            })
+          : []
+        const slots = printed.length ? CloudCli.filled(item.tokens).flatMap(wordsIn) : []
+        const open = slots.filter((word) => word.includes("{}"))
+        fed.words += printed.length * Math.max(1, open.length)
+        const given =
+          fed.words > 2_000
+            ? [UNKNOWN]
+            : open.length
+              ? printed.flatMap((text) => open.map((word) => word.replaceAll("{}", () => text)))
+              : printed
         // The folder `env -C` names is read from where the line is, and the rest from there.
         const folders = entered[position]
         const own = new Set(folders.map((text) => all.findIndex((word) => word.text.endsWith(text))))
@@ -3452,6 +3533,7 @@ const scanner = Effect.gen(function* () {
           ...sent[position].flatMap((from) => rest.map((word) => ({ ...word, from }))),
           ...folders.map((text) => ({ ...at, text, opens: true, script: false })),
           ...beside.map((word) => ({ ...at, ...word, script: false, beside: true })),
+          ...given.map((text) => ({ ...at, text, opens: opens || text === UNKNOWN, script: false })),
         ]
       }),
       places: [...places.all],
@@ -3459,7 +3541,7 @@ const scanner = Effect.gen(function* () {
       instance,
       folder,
       win,
-      complete,
+      complete: handedOn,
       read: (text) => shellWord(text, cwd, ps, shell),
       path: (text, from, moves) => (moves ? namedPath : reachedPath)(text, from, shell),
       lands,
