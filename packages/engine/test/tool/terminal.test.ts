@@ -1919,17 +1919,16 @@ describe("tool.terminal input safety", () => {
             mkdirSync(path.join(directory, "sub"))
             const held = path.join(outside, "private")
             const tool = yield* init()
-            const ruled = (pattern?: string): Tool.Context => {
-              const rules = pattern ? [{ permission: "external_directory", pattern, action: "deny" as const }] : []
-              return {
-                ...context([], {
-                  reject: (ask) =>
-                    ask.permission === "external_directory" &&
-                    ask.patterns.some((item) => Permission.evaluate(ask.permission, item, rules).action === "deny"),
-                }),
-                heldRules: () => Effect.succeed(rules),
-              }
-            }
+            const ruled = (pattern?: string): Tool.Context => ({
+              ...context([], {
+                // A rule that denies a folder without a star holds for what is in it, and that is what is asked about.
+                reject: (ask) =>
+                  ask.permission === "external_directory" &&
+                  ask.patterns.some((item) => item === pattern || item === `${pattern}/*`),
+              }),
+              heldRules: () =>
+                Effect.succeed(pattern ? [{ permission: "external_directory", pattern, action: "deny" }] : []),
+            })
             const shell = busy ? shellLike(directory, IDLE) : { command: "/bin/bash", args: [] }
             const typed = Effect.fnUntraced(function* (lines: string[], ctx: Tool.Context) {
               const id = (yield* tool.execute({ action: "open", ...shell }, context())).metadata.id

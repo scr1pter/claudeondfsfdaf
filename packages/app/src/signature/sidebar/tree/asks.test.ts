@@ -46,6 +46,14 @@ test("a row says what its session wants", () => {
       }),
     ),
   ).toBe("Wants to click and type on vectordev.ai")
+  expect(
+    line(
+      ask("browser_interact", ["https://vectordev.ai"], {
+        always: ["https://vectordev.ai"],
+        metadata: { action: "screenshot" },
+      }),
+    ),
+  ).toBe("Wants to read vectordev.ai")
   expect(line(ask("computer_app", ["Notes"]))).toBe("Waits for your permission")
 })
 

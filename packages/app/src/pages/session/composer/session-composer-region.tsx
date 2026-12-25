@@ -50,7 +50,7 @@ import {
   useChatAgent,
   writtenByAgent,
 } from "@/signature/composer/agent-notice"
-import { actedSite, askedSite } from "@/signature/composer/asked-site"
+import { siteAsk } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
 import { useShellBridge } from "@/signature/frame/shell-bridge"
 import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
@@ -206,11 +206,9 @@ export function SessionComposerRegion(props: {
     if (!request) return ""
     if (PermissionPolicy.handsAsk(request.permission))
       return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
-    const site = askedSite(request)
-    if (site) return `${language.t("notification.permission.title")}: ${language.t("vxs.browser.ask.site", { site })}`
-    const acted = actedSite(request)
-    if (acted)
-      return `${language.t("notification.permission.title")}: ${language.t("vxs.browser.ask.act", { site: acted })}`
+    const site = siteAsk(request)
+    if (site)
+      return `${language.t("notification.permission.title")}: ${language.t(`vxs.browser.ask.${site.words}`, { site: site.site })}`
     const key = `settings.permissions.tool.${request.permission}.description`
     const tool = language.t(key as Parameters<typeof language.t>[0])
     const command = [PermissionPolicy.asked(request).map(readable).join(", "), commandReason(request)]

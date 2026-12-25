@@ -10,6 +10,7 @@ import {
   loadAgentsQuery,
   loadPathQuery,
   loadProvidersQuery,
+  readFolderAgain,
 } from "./bootstrap"
 import type { State, VcsCache } from "./types"
 import { createServerSession } from "../server-session"
@@ -571,6 +572,85 @@ describe.each(["permission", "question"] as const)("the open %s requests of a di
     await until(() => !!open("ses_open"))
     expect(open("ses_open")).toEqual(["req_2"])
     expect(open("ses_unread")).toEqual(["req_1"])
+  })
+})
+
+describe("what is known of a directory", () => {
+  const NEEDS = ["agent", "command", "config", "permission", "question", "status"] as const
+  const unavailable = async () => {
+    throw new Error("Internal Server Error")
+  }
+  const never = (options?: { signal?: AbortSignal }) =>
+    new Promise<never>((_, reject) =>
+      options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true }),
+    )
+  /** An engine that answers everything; `broken` says of which question it does not, and how. */
+  const engine = (broken: { [need in (typeof NEEDS)[number]]?: typeof unavailable | typeof never }) => {
+    const asked: string[] = []
+    const route =
+      (need: (typeof NEEDS)[number], data: unknown) => async (_: undefined, options?: { signal?: AbortSignal }) => {
+        asked.push(need)
+        return broken[need] ? broken[need](options) : { data }
+      }
+    const sdk = {
+      ...heldClient().sdk,
+      app: { agents: route("agent", [{ name: "build", mode: "primary" }]) },
+      command: { list: route("command", [{ name: "review" }]) },
+      config: { get: route("config", {}) },
+      permission: { list: route("permission", []) },
+      question: { list: route("question", []) },
+      session: { status: route("status", { ses_open: { type: "busy" } }), get: unavailable },
+    } as unknown as VectorClient
+    const store = directoryState()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const session = createServerSession(sdk)
+    const known = () => NEEDS.filter((need) => store[0].known?.[need])
+    return { sdk, store, queryClient, session, asked, broken, known }
+  }
+
+  test("is only what the engine answered, whatever else of the start failed", async () => {
+    const from = engine({ status: unavailable, question: unavailable, command: unavailable })
+    reload({ ...from, mcp: true })
+    await until(() => !!from.store[0].status_read && from.known().length === 3)
+    expect(from.known()).toEqual(["agent", "config", "permission"])
+    expect(from.store[0].status).toBe("partial")
+  })
+
+  test("grows by asking again, for what is missing alone", async () => {
+    const from = engine({ status: unavailable, question: unavailable })
+    reload({ ...from, mcp: true })
+    await until(() => !!from.store[0].status_read && from.known().length === 4)
+    from.broken.status = undefined
+    from.asked.length = 0
+    await readFolderAgain({ ...input(from), needs: ["status", "permission", "question"] })
+    expect(from.asked).toEqual(["status", "question"])
+    expect(from.known()).toEqual(["agent", "command", "config", "permission", "status"])
+    expect(from.session.data.session_status.ses_open).toEqual({ type: "busy" })
+  })
+
+  test("comes from the second request where nobody answers the first, which is given up without a word", async () => {
+    const from = engine({ agent: never, status: never })
+    const translated = reload({ ...from, mcp: true })
+    await until(() => from.known().length === 4)
+    from.broken.agent = undefined
+    from.broken.status = undefined
+    await readFolderAgain({ ...input(from), needs: NEEDS })
+    expect(from.known()).toEqual([...NEEDS])
+    expect(from.store[0].agent.map((agent) => agent.name)).toEqual(["build"])
+    // The first requests have ended too.
+    await until(() => from.store[0].status_read === true && from.store[0].agent_read === true)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(translated).not.toContain("toast.project.reloadFailed.title")
+  })
+
+  const input = (from: ReturnType<typeof engine>) => ({
+    directory: "/project",
+    scope: ServerScope.local,
+    sdk: from.sdk,
+    store: from.store[0],
+    setStore: from.store[1],
+    queryClient: from.queryClient,
+    session: from.session,
   })
 })
 

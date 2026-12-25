@@ -3316,6 +3316,50 @@ it.instance("a stop during a compaction also ends a message that was sent just b
   }),
 )
 
+it.instance("a message stored while a reply was being prepared is asked behind that reply, as the model read it", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Pinned" })
+    let go = () => {}
+    yield* llm.push(
+      raw({
+        head: [{ choices: [{ delta: { content: "one, two" } }] }],
+        wait: new Promise<void>((resolve) => (go = resolve)),
+        tail: [{ choices: [{ delta: {}, finish_reason: "stop" }] }],
+      }),
+    )
+    const running = yield* prompt
+      .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+      .pipe(Effect.forkChild)
+    yield* llm.wait(1)
+    // A helper's note, say, that was stored after the step read the conversation and before it began its reply.
+    const asked = (yield* sessions.messages({ sessionID: chat.id })).find((message) => message.info.role === "user")!
+    const note = yield* sessions.updateMessage({ ...asked.info, id: MessageID.make(`${asked.info.id}z`) })
+    yield* sessions.updatePart({
+      id: PartID.ascending(),
+      messageID: note.id,
+      sessionID: chat.id,
+      type: "text",
+      text: "and stop at two",
+    })
+    yield* llm.text("stopped")
+    go()
+    yield* Fiber.join(running)
+
+    const inputs = yield* llm.inputs
+    expect(inputs).toHaveLength(2)
+    // Current models refuse a request that ends with a reply, and one that changes what stood before a reply.
+    const wire = (inputs[1]!.messages as { role: string; content: unknown }[]).filter(
+      (message) => message.role !== "system",
+    )
+    expect(wire.map((message) => message.role)).toEqual(["user", "assistant", "user"])
+    expect(JSON.stringify(wire[1])).toContain("one, two")
+    expect(JSON.stringify(wire[2])).toContain("and stop at two")
+  }),
+)
+
 // Message IDs hold 36 bits of the time and started over on 2026-08-14, so every new one sorts before those of a
 // conversation from before that day.
 const julyConversation = Effect.fn("PromptTest.julyConversation")(function* (parts = Date.now()) {

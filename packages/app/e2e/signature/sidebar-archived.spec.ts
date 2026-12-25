@@ -1121,6 +1121,27 @@ test("a read that failed as the window opened is made up for, and only said when
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
 })
 
+test("the archived sessions of a worktree that is away for a moment come once it is back, and nothing is said", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  const tree = `${projects[0]!.directory}-tree`
+  server.worktrees.push(tree)
+  server.state.away = tree
+  server.create("ses_tree", "Try it in a worktree", tree)
+  const info = server.sessions.get("ses_tree")!
+  info.time.archived = info.time.updated + 1
+  await open(page, server, {})
+  await showArchived(page)
+  await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
+  await expect(row(page, "ses_tree")).toHaveCount(0)
+  await expect(page.locator('[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]')).toHaveCount(0)
+  server.state.away = ""
+  // It is read once more after a pause.
+  await expect(row(page, "ses_tree")).toHaveCount(1, { timeout: 8_000 })
+  expect(server.reads.filter((folder) => folder === tree)).toHaveLength(2)
+})
+
 test("an extra worktree folder that never answers is not complained about", async ({ page }) => {
   const server = archiveServer()
   const gone = `${projects[0]!.directory}-gone`

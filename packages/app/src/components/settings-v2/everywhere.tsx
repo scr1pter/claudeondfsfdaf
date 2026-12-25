@@ -258,11 +258,12 @@ export function useEverywhere(props: { offered: boolean; settled?: boolean }) {
     trusts.latest?.find((item) => item.directory === directory)?.trust ?? ({ kind: "reading" } satisfies FolderTrust)
 
   const approve = (directory: string) => {
-    const client = trusts.latest?.find((item) => item.directory === directory)?.client
-    if (!client || trusting()) return
+    const found = trusts.latest?.find((item) => item.directory === directory)
+    if (!found?.client || trusting()) return
     setTrusting(true)
     setProblem(undefined)
-    void trust.approve(client, sdk().scope).then((status) => {
+    const asked = found.trust.kind === "read" ? found.trust.status?.fingerprint : undefined
+    void trust.approve(found.client, sdk().scope, asked).then((status) => {
       setTrusting(false)
       if (!status?.trusted) setProblem(projectTrustRefusal(status, getFilename(directory) || "This folder"))
     })

@@ -76,7 +76,7 @@ export function useTrustEntry(props: { entry: TrustEntry }) {
     if (busy()) return false
     setBusy(true)
     setError("")
-    const status = await trust.approve(props.entry.client, props.entry.scope)
+    const status = await trust.approve(props.entry.client, props.entry.scope, props.entry.status?.fingerprint)
     setBusy(false)
     if (!status?.trusted) setError(projectTrustRefusal(status, name()))
     return !!status?.trusted

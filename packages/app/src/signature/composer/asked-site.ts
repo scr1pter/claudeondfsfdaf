@@ -16,6 +16,21 @@ export function actedSite(request: PermissionRequest) {
   return request.permission === "browser_interact" ? wholeSite(request) : undefined
 }
 
+/** What the browser tool does without touching the page. The engine asks for it under the same permission as a click. */
+const READING: unknown[] = ["read", "links", "find", "observe", "screenshot"]
+
+/** Vector wants to look at a page and nothing else. An action that is not known may touch it. */
+export const onlyReads = (request: PermissionRequest) =>
+  request.permission === "browser_interact" && READING.includes(request.metadata.action)
+
+/** The site an ask of the browser names, and which sentence says what Vector wants there. */
+export function siteAsk(request: PermissionRequest) {
+  const opened = askedSite(request)
+  if (opened) return { site: opened, words: "site" as const }
+  const acted = actedSite(request)
+  if (acted) return { site: acted, words: onlyReads(request) ? ("read" as const) : ("act" as const) }
+}
+
 function wholeSite(request: PermissionRequest) {
   const site = request.patterns[0]
   if (request.patterns.length !== 1 || !site) return
