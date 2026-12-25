@@ -438,6 +438,69 @@ describe("SubagentModel effort", () => {
     expect(await refused(input({ parent: low, ask: { effort: "default" } }))).toContain("above your own (low)")
   })
 
+  test("a child whose model lacks the parent's level runs at the nearest one below it, else at its lowest", async () => {
+    const models = [
+      ...catalog,
+      model("solo", "wide", { variants: { none: {}, low: {}, high: {}, max: {} } }),
+      model("solo", "top", { variants: { none: {}, high: {}, max: {} } }),
+      model("solo", "plain", { variants: {} }),
+      model("solo", "switch", { variants: { none: {}, thinking: {} } }),
+      model("solo", "budget", {
+        api: { id: "claude-sonnet-4-5", url: "https://example.com", npm: "@ai-sdk/anthropic" },
+        variants: { high: {}, max: {} },
+      }),
+    ]
+    const child = async (variant: string, name: string) => {
+      const chosen = await choose(
+        input({ parent: { model: ref("openai", "gpt-5"), variant }, ask: { model: name }, allow: [name] }),
+        models,
+      )
+      expect(chosen.recorded, `${variant} on ${name}`).toBe(chosen.variant)
+      return chosen.variant
+    }
+    expect(await child("low", "acme/mid")).toBe("low")
+    expect(await child("medium", "solo/wide")).toBe("low")
+    expect(await child("xhigh", "solo/wide")).toBe("high")
+    expect(await child("max", "acme/mid")).toBe("xhigh")
+    // Nothing at or below the parent's level: the lowest there is. Switched off is not a level.
+    expect(await child("low", "solo/think")).toBe("medium")
+    expect(await child("minimal", "acme/mid")).toBe("low")
+    expect(await child("medium", "solo/top")).toBe("high")
+    // This one thinks only when asked, so its default is below the parent's level already.
+    expect(await child("low", "solo/budget")).toBeUndefined()
+    expect(await child("xhigh", "solo/budget")).toBe("high")
+    // A model without levels has only its default.
+    expect(await child("low", "solo/plain")).toBeUndefined()
+    expect(await child("low", "solo/switch")).toBeUndefined()
+    // The user set the parent low, so a thorough request does not raise such a child.
+    const thorough = { model: ref("openai", "gpt-5"), variant: "low", sized: "high" as const }
+    expect(
+      (await choose(input({ parent: thorough, ask: { model: "solo/budget" }, allow: ["solo/budget"] }), models)).effort,
+    ).toBeUndefined()
+  })
+
+  test("a brief may name the default effort wherever leaving effort out gives as much", async () => {
+    const asked = (parent: Partial<SubagentModel.Parent>, name: string) =>
+      input({ parent, ask: { model: name, effort: "default" }, allow: [name] })
+    const onClaude = { model: ref("anthropic", "claude-sonnet"), sized: "default" as const }
+    const low = { model: ref("openai", "gpt-5"), variant: "low", sized: "default" as const }
+
+    // The word "default" is no variant, on the parent or on its child.
+    const unset = await choose(asked({ ...onClaude, variant: "default" }, "openai/gpt-5"))
+    expect(unset).toMatchObject({ model: ref("openai", "gpt-5"), effort: "default" })
+    expect(unset.variant).toBeUndefined()
+    const left = await choose(
+      input({ parent: { ...onClaude, variant: "default" }, ask: { model: "openai/gpt-5" }, allow: ["openai/gpt-5"] }),
+    )
+    expect(left.variant).toBeUndefined()
+
+    // Left out, this child runs at medium, the lowest it has, and medium is its default.
+    expect((await choose(asked(low, "solo/think"))).effort).toBe("default")
+    // Left out, this one runs at low, which its default is above.
+    expect(await refused(asked(low, "acme/mid"))).toContain("above your own (low)")
+    expect(await refused(asked({ ...low, variant: "minimal" }, "acme/mid"))).toContain("above your own (low)")
+  })
+
   test("a brief's effort must be one the child's model has", async () => {
     const parent = { model: ref("solo", "think"), sized: "high" as const }
     expect(await refused(input({ parent, ask: { effort: "low" } }))).toBe(
