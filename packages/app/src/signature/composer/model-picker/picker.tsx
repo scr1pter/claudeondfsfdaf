@@ -82,10 +82,11 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
     const from = anchor.getBoundingClientRect()
     const box = chip() ? composerBox(anchor)?.getBoundingClientRect() : undefined
     const top = Math.min(from.top, box?.top ?? from.top)
+    const over = top - (document.querySelector("[data-vector-native-window-chrome]")?.clientHeight ?? 0)
     const under = window.innerHeight - from.bottom
     setNudge(chip() ? from.left - Math.round(from.left) : 0)
-    setBelow(top < ROOM && under > top)
-    setRoom((below() ? under : top) - 2 * GAP)
+    setBelow(over < ROOM && under > over)
+    setRoom((below() ? under : over) - 2 * GAP)
     return { x: from.left, y: top, width: from.width, height: from.bottom - top }
   }
   // Kobalte places the picker by the height it has before its anchor is asked for: the height is there first.

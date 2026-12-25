@@ -4,7 +4,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 
 ## New
 
-- The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page.
+- The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page. The sidebar can be dragged narrower or wider, down to a row of icons.
 - Manual really asks before every edit and every command, and new conversations start in Manual. Full access, Plan and automations work as before. (both)
 - "Allow always" saves exactly what the question shows, except for a short list of commands that only read or print. A command from that list asks again as soon as it leads outside the folder or to a file with secrets. (both)
 - A saved "Allow always" answers only a line written in plain words: one with a variable, a wildcard or a redirect asks again, and so does every line typed into a terminal after one that changed its shell. (both)

@@ -8,12 +8,12 @@ import { defaultView, type ViewOptions } from "../sidebar/tree/model"
 import { useSignature } from "../flag"
 import { movePin, pinKey, PINNED_KEY, withPin, withoutPin, type PinnedState } from "./pinned-store"
 import {
-  carriedWidth,
   clampSidebarWidth,
   defaultSidebarState,
   drawnSidebarWidth,
   isSidebarMode,
   LEGACY_WIDTH_KEY,
+  migratedWidth,
   SIDEBAR_KEY,
   SIDEBAR_NARROW,
   sidebarColumnWidth,
@@ -94,7 +94,7 @@ export function SignatureStores() {
     try {
       raw = globalThis.localStorage?.getItem(LEGACY_WIDTH_KEY)
     } catch {}
-    sidebar[1]((state) => ({ ...state, carried: true, width: carriedWidth(state.width, raw) }))
+    sidebar[1]((state) => ({ ...state, carried: true, width: migratedWidth(raw) ?? state.width }))
   })
 
   // Translucent sidebar off draws the solid set (tokens.css). Only while the shell is on, so flag off leaves html as is.

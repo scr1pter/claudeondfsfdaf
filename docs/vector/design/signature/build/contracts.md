@@ -201,7 +201,7 @@ doorOpen("launcher") // is that on screen?
 | Use | From | Gives |
 |---|---|---|
 | `useSignature()` | `flag.ts` | `() => boolean`. The only way to read the flag |
-| `useShellSidebar()` | `frame/stores.tsx` | `mode() width() column() setMode() setWidth() toggle() ready()`; default width 383 |
+| `useShellSidebar()` | `frame/stores.tsx` | `mode() width() column() setMode() setWidth() toggle() ready()`; default width 300 |
 | `useShellPinned()` | `frame/stores.tsx` | `keys() isPinned(server, session) pin() unpin() move()` |
 | `useShellAppearance()` | `frame/stores.tsx` | `translucent() setTranslucent(boolean)` |
 | `provideNavOrder(kind, list)`, `liveRequests()` | `frame/nav-order.ts` | previous and next session; the ⌘⇧L request |

@@ -1,4 +1,4 @@
-// The Signature sidebar's state: expanded (383), rail (52) or hidden (0), plus the expanded width. One persisted store,
+// The Signature sidebar's state: expanded (300), rail (52) or hidden (0), plus the expanded width. One persisted store,
 // Persist.global("shell.sidebar"), created once by <SignatureStores/> (frame/stores.tsx). Pure helpers are exported for
 // tests. Web keeps it in localStorage["vector.global.dat:shell.sidebar"]; desktop in vector.global.dat.
 import type { FrameSidebarMode } from "../registry/context"
@@ -10,16 +10,14 @@ export type SidebarState = {
   width: number
   /** What collapsing goes back to: the board's toggle returns to the last collapsed mode. */
   collapsed: "rail" | "hidden"
-  /** True once the width from before was looked at (`carriedWidth`). Stores from before the 383 start have `migrated`. */
+  /** True once the old frame's width was looked at (`migratedWidth`). */
   carried: boolean
 }
 
 export const SIDEBAR_KEY = "shell.sidebar"
 /** The localStorage name the web build uses (tools and specs seed it). */
 export const SIDEBAR_STORAGE_KEY = `vector.global.dat:${SIDEBAR_KEY}`
-export const SIDEBAR_EXPANDED = 383
-/** The start width until 2026-12-22. */
-const FORMER_EXPANDED = 264
+export const SIDEBAR_EXPANDED = 300
 export const SIDEBAR_RAIL = 52
 export const SIDEBAR_MIN = 228
 export const SIDEBAR_MAX = 460
@@ -60,13 +58,8 @@ export function sidebarColumnWidth(state: Pick<SidebarState, "mode" | "width">) 
   return clampSidebarWidth(state.width)
 }
 
-/** Header row 1 left padding: 20 beside the expanded sidebar, 26 beside the rail, 78 (traffic lights) when hidden. */
-export function headerPaddingLeft(mode: SidebarMode) {
-  if (mode === "expanded") return "20px"
-  // The traffic lights keep their size when the window is zoomed (signature/ui-scale.tsx).
-  const lights = "78px / var(--vxs-lights-zoom, 1)"
-  return mode === "rail" ? `max(20px, calc(${lights} - ${SIDEBAR_RAIL}px))` : `calc(${lights})`
-}
+/** Header row 1 left padding: 20 beside the sidebar or the rail; hidden, the 12 of the buttons in its place. */
+export const headerPaddingLeft = (mode: SidebarMode) => (mode === "hidden" ? "12px" : "20px")
 
 /** ⌘B: expanded goes to the last collapsed mode, rail and hidden go back to expanded. */
 export function toggledSidebar(
@@ -85,14 +78,6 @@ export function migratedWidth(raw: string | null | undefined): number | undefine
   const value = Number(raw)
   if (!Number.isFinite(value) || value === LEGACY_DEFAULT_WIDTH) return
   return clampSidebarWidth(value)
-}
-
-/**
- * The width a store starts from, once: the one chosen in the old frame, or the stored one. A stored 264 is the former
- * start width, not a choice (nothing in this frame could set a width then), so it becomes the new one.
- */
-export function carriedWidth(stored: number, legacy: string | null | undefined) {
-  return migratedWidth(legacy) ?? (stored === FORMER_EXPANDED ? SIDEBAR_EXPANDED : stored)
 }
 
 export const isSidebarMode = (value: unknown): value is SidebarMode =>
