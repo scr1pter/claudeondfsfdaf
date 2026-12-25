@@ -173,7 +173,7 @@ test("flag on: the Panels menu lists the panes with the boards' glyphs and works
   await expect(trigger).toHaveAttribute("aria-pressed", "false")
 })
 
-test("flag on: the context ring opens the small pop-up, and the usage pill the Context pane", async ({ page }) => {
+test("flag on: the context ring opens the small pop-up, and its details the Context pane", async ({ page }) => {
   await open(page)
   const ring = page.getByRole("button", { name: "View context usage", exact: true })
   const popup = page.getByRole("dialog", { name: "Context", exact: true })
@@ -186,14 +186,18 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await expect(popup).toContainText("38% used")
   await expect(ring).toHaveAttribute("aria-expanded", "true")
   await expect(panel).toHaveAttribute("aria-hidden", "true")
-  // It hangs from the ring: 360 wide, 6 under it, their right ends in one line.
+  // It stands over the typing bar, which stays free: 360 wide, 6 above it, its right end over the ring's.
   await expect
     .poll(async () => {
-      const [from, to] = [await ring.boundingBox(), await popup.boundingBox()]
-      if (!from || !to) return undefined
+      const [from, box, to] = [
+        await ring.boundingBox(),
+        await page.locator('[data-vxs-composer="box"]').boundingBox(),
+        await popup.boundingBox(),
+      ]
+      if (!from || !box || !to) return undefined
       return {
         width: to.width,
-        gap: to.y - from.y - from.height,
+        gap: Math.round(box.y - to.y - to.height),
         right: Math.round(to.x + to.width - from.x - from.width),
       }
     })

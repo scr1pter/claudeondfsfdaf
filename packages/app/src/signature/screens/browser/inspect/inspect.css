@@ -1037,9 +1037,7 @@ html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="server
 }
 
 /* The chips in the message: before what is typed, in its line. With other files over the box they stand among those. */
-html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]
-  > [data-slot="above"]:has(> [data-slot="picks"]:only-child) {
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="above"]:has(> [data-slot="picks"]:only-child) {
   order: 2;
   flex: 0 1 auto;
   align-self: center;
@@ -1048,14 +1046,14 @@ html[data-shell="signature"]
 }
 
 html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]:has(> [data-slot="above"] > [data-slot="picks"]:only-child)
+  [data-vxs-composer="box"]:has(> [data-slot="above"] > [data-slot="picks"]:only-child)
   > [data-slot="editor"] {
   flex-basis: 80px;
 }
 
 /* Two chips and more have a line of their own over the message, level with its words. */
 html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]
+  [data-vxs-composer="box"]
   > [data-slot="above"]:has(> [data-slot="picks"]:only-child > :nth-child(2)) {
   order: 0;
   flex: 0 0 100%;
@@ -1065,29 +1063,23 @@ html[data-shell="signature"]
 
 /* Where the line has no room left for them, the buttons stand at the end of the next one. */
 html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"]:has(> [data-slot="above"] > [data-slot="picks"]:only-child)
+  [data-vxs-composer="box"]:has(> [data-slot="above"] > [data-slot="picks"]:only-child)
   > [data-slot="end"] {
   margin-left: auto;
 }
 
 /* A lone chip keeps its place in the line when files are added: those alone stand over the message. */
-html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="above"] {
+html[data-shell="signature"] [data-vxs-composer="box"][data-chip="lone"] > [data-slot="above"] {
   display: contents;
 }
 
-html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"]
-  > [data-slot="above"]
-  > * {
+html[data-shell="signature"] [data-vxs-composer="box"][data-chip="lone"] > [data-slot="above"] > * {
   order: 0;
   flex: 0 0 100%;
   margin-bottom: 8px;
 }
 
-html[data-shell="signature"]
-  [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"]
-  > [data-slot="above"]
-  > [data-slot="picks"] {
+html[data-shell="signature"] [data-vxs-composer="box"][data-chip="lone"] > [data-slot="above"] > [data-slot="picks"] {
   order: 2;
   flex: 0 1 auto;
   align-self: center;
@@ -1096,11 +1088,11 @@ html[data-shell="signature"]
   padding: 3px 0 3px 4px;
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="editor"] {
+html[data-shell="signature"] [data-vxs-composer="box"][data-chip="lone"] > [data-slot="editor"] {
   flex-basis: 80px;
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"][data-layout="inline"][data-chip="lone"] > [data-slot="end"] {
+html[data-shell="signature"] [data-vxs-composer="box"][data-chip="lone"] > [data-slot="end"] {
   margin-left: auto;
 }
 

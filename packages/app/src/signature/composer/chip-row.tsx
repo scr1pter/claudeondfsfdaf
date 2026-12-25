@@ -19,11 +19,11 @@ import type { createComposerMode, createEffort, createSpeed } from "@/components
 import { useLanguage } from "@/context/language"
 import type { LocalStatusPill } from "@/features/local/status-pill"
 import { createChipFit, type ChipFit, type ChipLabels, type UsageLabels } from "./chip-fit"
-import { CODIUM_LOW, CodiumChip } from "./codium-chip"
+import { CodiumChip } from "./codium-chip"
 import { EffortChip } from "./effort-chip"
 import { ModeChip } from "./mode-chip"
 import { ModelChip } from "./model-chip"
-import { useRing } from "./ring"
+import { useLowPlan } from "./ring"
 import { SpeedChip } from "./speed-chip"
 import { RetentionChip, type Retention } from "./zdr"
 
@@ -85,12 +85,8 @@ export function SignatureChipRow(props: {
   const [where, setWhere] = createStore<WhereLabels>({})
   const [usage, setUsage] = createSignal<UsageLabels>()
   const language = useLanguage()
-  const plan = useRing()
   /** The Codium plan has its words here only once little is left of it. */
-  const low = () => {
-    const ring = plan()
-    return ring && ring.left <= CODIUM_LOW ? ring : undefined
-  }
+  const low = useLowPlan()
   const effort = () => !props.model.loading && props.effort.visible()
   const speed = () => !props.terminal && (!props.coming || props.speed.known())
   const labels = createMemo<ChipLabels>(() => ({

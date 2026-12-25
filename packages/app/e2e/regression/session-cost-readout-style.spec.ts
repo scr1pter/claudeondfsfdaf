@@ -54,11 +54,24 @@ test.describe("the new design", () => {
     expect(style.page).not.toBe(style.text)
     expect(alpha(style.background), style.background).toBe(0)
     expect(style.border).toBe("0px")
+    // What a session costs stays in sight in a narrow window too.
+    await page.setViewportSize({ width: 760, height: 800 })
+    await expect(ring.locator('[data-vxs-part="usage-price"]')).toBeVisible()
+  })
+
+  test("a chat on a free model has no word behind the ring's share, and its card says that it is free", async ({
+    page,
+  }) => {
+    await openSession(page, { providerID: "openrouter", modelID: "maker/text:free" }, 0)
+    const ring = page.getByRole("button", { name: "View context usage", exact: true })
+    await expect(ring).toHaveAccessibleDescription(/Session usage: free$/)
+    await expect(ring.locator('[data-vxs-part="usage-price"]')).toHaveCount(0)
+    await ring.hover()
+    await expect(page.locator('[data-vxs-part="ring-tip"]')).toContainText("Session costfree")
   })
 })
 
-async function openSession(page: Page) {
-  const model = { providerID: "anthropic", modelID: "maker/text" }
+async function openSession(page: Page, model = { providerID: "anthropic", modelID: "maker/text" }, cost = 0.05) {
   await mockVectorServer(page, {
     directory,
     project,
@@ -70,7 +83,7 @@ async function openSession(page: Page) {
         directory,
         projectID: project.id,
         time: { created: 1, updated: 1 },
-        cost: 0.05,
+        cost,
         tokens,
       },
     ],
@@ -91,7 +104,7 @@ async function openSession(page: Page) {
             ...model,
             time: { created: 2, completed: 3 },
             path: { cwd: directory, root: directory },
-            cost: 0.05,
+            cost,
             tokens,
             finish: "stop",
           },

@@ -16,10 +16,22 @@ export function ringOf(status: ModelPlanStatus.Status | undefined): Ring | undef
   return share && { left: share.left, renewsAt: status.plan.renewsAt }
 }
 
+/** From this share on the row under the typing bar says what is left (codium-chip.tsx). */
+const LOW = 20
+
 export function useRing() {
   const platform = usePlatform()
   const codium = useCodiumRing()
   return createMemo(() => (platform.vectorAccount?.codium ? ringOf(codium.status()) : fakeRing()))
+}
+
+/** The plan while little is left of it. */
+export function useLowPlan() {
+  const plan = useRing()
+  return () => {
+    const ring = plan()
+    return ring && ring.left <= LOW ? ring : undefined
+  }
 }
 
 // The web build has no account bridge. In development only, a board check seeds the two numbers the ring shows

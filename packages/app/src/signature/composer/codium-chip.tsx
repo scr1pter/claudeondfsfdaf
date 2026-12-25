@@ -8,9 +8,6 @@ import { useLanguage } from "@/context/language"
 import { openDoor } from "../frame/doors"
 import type { Ring } from "./ring"
 
-/** From this share on the row says it. */
-export const CODIUM_LOW = 20
-
 export function CodiumChip(props: {
   ring: Ring
   /** Only the share (row step 2 and up). */

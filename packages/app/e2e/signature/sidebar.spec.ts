@@ -557,7 +557,7 @@ test("a row that needs you keeps Review in its place beside the hover actions", 
   await openTree(page)
   const row = page.locator('[data-vxs-part="live"] [data-vxs-key="ses_p8"]')
   const review = row.getByRole("button", { name: "Review Fix Codium P8 CI" })
-  expect((await row.boundingBox())!.height).toBe(44)
+  expect((await row.boundingBox())!.height).toBe(48)
   await row.hover()
   const more = row.locator("[aria-haspopup]")
   // The board's font, and one whose "Review" is wider, as other computers have.
@@ -858,8 +858,8 @@ test("a new helper or a second line in Live moves no row under the pointer", asy
       "Swarm worker 3, Done",
       P8,
     ])
-  // A row of 28 px, and 16 more for the second line.
-  await expect.poll(async () => (await row.boundingBox())!.y - rest.y).toBe(44)
+  // A row of 32 px, and 16 more for the second line.
+  await expect.poll(async () => (await row.boundingBox())!.y - rest.y).toBe(48)
 })
 
 test("Live goes with its last item, not from under the pointer, and is back with the next one", async ({ page }) => {

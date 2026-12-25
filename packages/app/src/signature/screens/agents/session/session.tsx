@@ -30,7 +30,7 @@ import { TasksButton } from "../../../header/tasks-button"
 import { panels } from "../../../registry/load.glob"
 import { panelCommand, panelKeyCommand } from "../../../registry/panels"
 import { TasksPane } from "../../tasks"
-import { AgentComposer } from "./composer"
+import { AgentComposer, AgentNotice } from "./composer"
 import type { AgentRecord, InstalledAgentHost } from "./host"
 import { agentStatus } from "./model"
 import { ChangesPane, DetailsPane } from "./panes"
@@ -218,7 +218,11 @@ function Stage(props: {
             />
           }
         >
-          {(notice) => <div data-vxs-agent="composer">{notice()}</div>}
+          {(notice) => (
+            <AgentNotice record={props.record} onContext={() => show("activity")}>
+              {notice()}
+            </AgentNotice>
+          )}
         </Show>
       </Show>
     </>

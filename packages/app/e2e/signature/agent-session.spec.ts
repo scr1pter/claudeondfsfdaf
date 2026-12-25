@@ -766,6 +766,8 @@ for (const [name, off] of [
       ignoreCase: true,
     })
     await expect(box(page)).toHaveCount(0)
+    // What Vector gave the agent stays one click away, under the notice.
+    await expect(notice.getByRole("button", { name: "View context usage" })).toBeVisible()
     await expect(page.locator('[data-action="external-agent-model"]')).toHaveCount(0)
     // The shortcut that opens the model list has none to open.
     await page.keyboard.press("Meta+'")

@@ -288,8 +288,12 @@ html[data-shell="signature"] [data-vxs-part="ring-value"] {
 html[data-shell="signature"] [data-vxs-part="usage-price"] {
   margin-left: 3px;
 }
-html[data-shell="signature"] [data-vxs-part="usage-price"][data-state="warn"] {
+/* Near the spending limit: the price is amber, and the arc too, which stays when a narrow row has no room for the price. */
+html[data-shell="signature"] [data-vxs-part="ring"][data-state="warn"] [data-vxs-part="usage-price"] {
   color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-part="ring"][data-state="warn"] [data-vxs-part="ring-value"] {
+  stroke: var(--vxs-needs);
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="codium"] [data-slot="label"] {
   color: var(--vxs-needs);

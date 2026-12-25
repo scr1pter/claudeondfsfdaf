@@ -29,7 +29,8 @@ import { useProviders } from "@/hooks/use-providers"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { compactTokens, formatSessionCost, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { useChipRow } from "../composer/chip-row"
-import { useRing } from "../composer/ring"
+import { CodiumChip } from "../composer/codium-chip"
+import { useLowPlan, useRing } from "../composer/ring"
 
 type CardRow = { label: string; value?: string; head?: boolean; indent?: number }
 
@@ -40,6 +41,8 @@ function Card(props: {
   label: string
   /** What the control shows, in words. */
   says: string
+  /** The run is near its spending limit. */
+  warn: boolean
   rows: CardRow[]
   notes: string[]
   onShown(shown: boolean): void
@@ -68,6 +71,7 @@ function Card(props: {
         type="button"
         data-component="vxs-header-control"
         data-vxs-part="ring"
+        data-state={props.warn ? "warn" : undefined}
         aria-label={props.label}
         aria-description={props.says}
         aria-haspopup="dialog"
@@ -164,10 +168,22 @@ export function SessionUsage() {
   const label = () => (spent() ? pill().label : `Desktop ${taskCost(desktop())}`)
   const shown = () => spent() || desktop().length > 0
   const context = useSessionContext().reading
-  /** Null for a model that lists no window, of which nothing can be a share. */
-  const share = () => (context()?.usage === null ? undefined : `${context()?.usage ?? 0}%`)
-  /** A Codium session has no price: its model says that it is one. */
-  const price = () => (shown() && !(spent() && pill().kind === "codium") ? label() : undefined)
+  /**
+   * Nothing for a model that lists no window, of which nothing can be a share, and for a chat that is still read or whose
+   * reply cannot be placed. Before the first reply it is 0.
+   */
+  const share = () => {
+    const reading = context()
+    if (reading) return reading.usage === null ? undefined : `${reading.usage}%`
+    if (params.id && !sync().data.message[params.id]) return undefined
+    return messages().some((message) => message.role === "assistant" && message.time.completed) ? undefined : "0%"
+  }
+  /** Dollars only. "Codium", "free", "ChatGPT plan" and a price nobody knows stand in the card: beside the share of the
+   * context they would read as its name. */
+  const price = () => {
+    if (!shown()) return undefined
+    return !spent() || pill().run || pill().kind === "priced" ? label() : undefined
+  }
   // The row under the typing bar counts these words, and says how many of them it has room for (chip-fit.ts).
   createEffect(() => row?.setUsage({ share: share(), price: price() }))
   onCleanup(() => row?.setUsage(undefined))
@@ -273,6 +289,7 @@ export function SessionUsage() {
         says={[share(), shown() ? language.t("vxs.header.usage.label", { value: label() }) : undefined]
           .filter((part) => part !== undefined)
           .join(" · ")}
+        warn={pill().warn}
         rows={usageRows()}
         notes={usageNotes()}
         onShown={(shown) => setState("shown", shown)}
@@ -293,13 +310,7 @@ export function SessionUsage() {
           </Show>
         </svg>
         <Show when={step() < 2 && share()}>{(text) => <span data-vxs-part="usage-share">{text()}</span>}</Show>
-        <Show when={step() < 1 && price()}>
-          {(text) => (
-            <span data-vxs-part="usage-price" data-state={pill().warn ? "warn" : undefined}>
-              {text()}
-            </span>
-          )}
-        </Show>
+        <Show when={step() < 4 && price()}>{(text) => <span data-vxs-part="usage-price">{text()}</span>}</Show>
       </Card>
     </div>
   )
@@ -307,9 +318,11 @@ export function SessionUsage() {
 
 /** The usage under a note that stands in the typing bar's place: a subagent's session, or an agent at work. */
 export function UsageRow() {
+  const low = useLowPlan()
   return (
     <div data-component="vxs-chip-row">
       <div data-part="how">
+        <Show when={low()}>{(ring) => <CodiumChip ring={ring()} compact={false} />}</Show>
         <SessionUsage />
       </div>
     </div>

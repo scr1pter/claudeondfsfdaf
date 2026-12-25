@@ -421,27 +421,21 @@ test.describe("the run", () => {
     expect(sent).toEqual([])
   })
 
-  test("beside the pane Deep research is whole, and the project's chevron waits for the keyboard or the pointer", async ({
+  test("beside the pane Deep research is whole, and the repository's picker opens from the keyboard", async ({
     page,
   }) => {
     // The board's chat is 481 px wide beside the pane.
     await open(page, { phase: "running" }, undefined, 481)
     await openSources(page)
     const row = page.locator('[data-component="vxs-chip-row"]')
-    await expect(row).toHaveAttribute("data-step", "5")
+    await expect(row).toHaveAttribute("data-step", /^[34]$/)
     const speed = row.locator('[data-action="prompt-execution-mode"] [data-slot="label"]')
     await expect(speed).toHaveText("Deep research")
     expect(await speed.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
     const project = row.locator('[data-action="prompt-project"]')
-    await expect(project.locator('[data-slot="chevron"]')).toBeHidden()
-    await project.hover()
-    await expect(project.locator('[data-slot="chevron"]')).toBeVisible()
-    await page.mouse.move(0, 0)
-    await expect(project.locator('[data-slot="chevron"]')).toBeHidden()
     await project.focus()
     await page.keyboard.press("Enter")
     await expect(page.locator('[data-vxs-chips="project"]')).toBeVisible()
-    await expect(project.locator('[data-slot="chevron"]')).toBeVisible()
   })
 
   test("Depth and Sources leave while the chat's run works, and come back for the next question", async ({ page }) => {

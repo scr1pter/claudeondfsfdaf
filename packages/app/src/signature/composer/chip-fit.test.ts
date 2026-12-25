@@ -42,9 +42,15 @@ describe("chip widths", () => {
     expect([0, 1, 2, 3, 4].map((step) => chipWidths(step, text(), 72).speed)).toEqual([59, 28, 28, 28, 28])
   })
 
-  test("the ring loses the price behind it, then its percentage, and stays", () => {
+  test("the ring loses its percentage, then at last the price behind it, and stays", () => {
     const used = text({ usage: { share: TW.ring, price: 30 } })
-    expect([0, 1, 2, 3, 4].map((step) => chipWidths(step, used, 72).usage)).toEqual([57 + 38, 57, 28, 28, 28])
+    expect([0, 1, 2, 3, 4].map((step) => chipWidths(step, used, 72).usage)).toEqual([
+      57 + 38,
+      57 + 38,
+      28 + 38,
+      28 + 38,
+      28,
+    ])
     // A model that lists no context window has no share.
     expect(chipWidths(0, text({ usage: {} }), 72).usage).toBe(28)
     expect(chipWidths(0, used, 72).least).toBe(chipWidths(0, text({ usage: undefined }), 72).least + 32)
@@ -95,7 +101,7 @@ describe("the steps", () => {
       text: text({ usage: { share: TW.ring, price: 30 }, codium: { label: 97, share: 28 } }),
     }
     expect(chipFit({ ...used, composer: 760 }).step).toBe(0)
-    expect(steps(used)).toEqual([462 + 153, 431 + 115, 402 + 46, 384 + 46])
+    expect(steps(used)).toEqual([462 + 153, 431 + 153, 402 + 84, 384 + 84])
   })
 
   test("a new session shows its branch while the whole row fits with it", () => {

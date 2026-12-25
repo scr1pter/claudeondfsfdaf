@@ -1,10 +1,10 @@
 // One row of chips under the composer box, never wrapping and never scrolling. `chipFit` measures what each compaction
 // step saves and applies the fewest steps that fit. `createChipFit` feeds it the real text widths of the row it watches.
 //
-// The chips are words only: no chevron, and a dot only while the engine has yet to take the mode. Steps: 1 the price behind
-// the context ring goes, and Normal speed is its glyph; 2 the ring drops its percentage (its card and its pop-up say both),
-// and a Codium plan that runs low keeps only its share; 3 the model name truncates (72 px minimum); 4 the model shows only
-// its glyph. A pane beside the chat in a small window can leave less than that: then the row is `tight`, the Mode
+// The chips are words only: no chevron, and a dot only while the engine has yet to take the mode. Steps: 1 Normal speed
+// is its glyph; 2 the context ring drops its percentage (its arc, its card and its pop-up say it), and a Codium plan that
+// runs low keeps only its share; 3 the model name truncates (72 px minimum); 4 the model shows only its glyph, and the
+// price behind the ring goes: a person wants to see what a session costs for as long as there is room. A pane beside the chat in a small window can leave less than that: then the row is `tight`, the Mode
 // shows only its dot and the project's, the Effort's and the Speed's names end in an ellipsis, so no chip lies over
 // another.
 
@@ -100,7 +100,7 @@ export function chipWidths(step: number, text: ChipText, model: number) {
 function usageWidth(step: number, usage: ChipText["usage"]) {
   if (!usage) return 0
   const share = step >= 2 || usage.share === undefined ? 0 : 5 + usage.share
-  const price = step >= 1 || usage.price === undefined ? 0 : 8 + usage.price
+  const price = step >= 4 || usage.price === undefined ? 0 : 8 + usage.price
   return GLYPH + share + price
 }
 

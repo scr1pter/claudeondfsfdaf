@@ -14,7 +14,7 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
 import { pickAttachmentFiles } from "@/components/prompt-input/files"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
@@ -130,7 +130,7 @@ export function AgentComposer(props: {
         send()
       }}
     >
-      <div data-vxs-composer="box" data-layout="inline">
+      <div data-vxs-composer="box">
         <VxsTooltip label={language.t("vxs.agentSession.attach")} keys={command.keybind("file.attach")} placement="top">
           <VxsIconButton
             data-action="prompt-attach"
@@ -197,25 +197,7 @@ export function AgentComposer(props: {
           <div data-part="how-inner">
             <AgentModelChip record={props.record} host={props.host} name={props.name} />
           </div>
-          {/* Its maker reports no context window, so the ring has no arc: it opens what Vector gave the agent. */}
-          <Show when={hasContext(props.record)}>
-            <div data-part="usage">
-              <button
-                type="button"
-                data-component="vxs-header-control"
-                data-vxs-part="ring"
-                aria-label={language.t("vxs.agentSession.context.view")}
-                title={language.t("vxs.agentSession.context.tip", {
-                  tokens: (props.record.contextTokenEstimate ?? 0).toLocaleString(),
-                })}
-                onClick={() => props.onContext()}
-              >
-                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                  <circle data-vxs-part="ring-track" cx="7" cy="7" r="5.5" fill="none" stroke-width="1.5" />
-                </svg>
-              </button>
-            </div>
-          </Show>
+          <AgentContext record={props.record} onContext={props.onContext} />
         </div>
       </div>
       <Show
@@ -226,6 +208,47 @@ export function AgentComposer(props: {
         <p data-slot="notice">{language.t("vxs.agentSession.summaryNext")}</p>
       </Show>
     </form>
+  )
+}
+
+/** Its maker reports no context window, so the ring has no arc: it opens what Vector gave the agent. */
+function AgentContext(props: { record: AgentRecord; onContext: () => void }) {
+  const language = useLanguage()
+  return (
+    <Show when={hasContext(props.record)}>
+      <div data-part="usage">
+        <button
+          type="button"
+          data-component="vxs-header-control"
+          data-vxs-part="ring"
+          aria-label={language.t("vxs.agentSession.context.view")}
+          title={language.t("vxs.agentSession.context.tip", {
+            tokens: (props.record.contextTokenEstimate ?? 0).toLocaleString(),
+          })}
+          onClick={() => props.onContext()}
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <circle data-vxs-part="ring-track" cx="7" cy="7" r="5.5" fill="none" stroke-width="2" />
+          </svg>
+        </button>
+      </div>
+    </Show>
+  )
+}
+
+/** What stands in the message box's place while the agent takes no message, with the ring under it. */
+export function AgentNotice(props: { record: AgentRecord; onContext: () => void; children: JSX.Element }) {
+  return (
+    <div data-vxs-agent="composer">
+      {props.children}
+      <Show when={hasContext(props.record)}>
+        <div data-component="vxs-chip-row">
+          <div data-part="how">
+            <AgentContext record={props.record} onContext={props.onContext} />
+          </div>
+        </div>
+      </Show>
+    </div>
   )
 }
 

@@ -1098,10 +1098,9 @@ for (const { repository, speed } of [
     const frames = await over.evaluate((seen) => seen.frames)
     await expect.poll(() => over.evaluate((seen) => seen.frames)).toBeGreaterThan(frames + 1)
     expect(await over.evaluate((seen) => seen.over)).toEqual([])
-    // A chevron that shows on hover takes its room from the names.
+    // Under the pointer they stay where they are.
     for (const chip of ["model", "mode", "effort", "speed"]) {
       await page.locator(`[data-chip="${chip}"]`).hover()
-      await expect(page.locator(`[data-chip="${chip}"] [data-slot="chevron"]`)).toBeVisible()
       await apart()
     }
     await expect(page.getByRole("button", { name: `Speed: ${speed}` })).toHaveAttribute("title", `Speed: ${speed}`)
@@ -1138,19 +1137,19 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
       expect(drawn, `at ${width} px`).toEqual({
         window: width,
         step: drawn.step,
-        name: drawn.step < 5 ? 72 : undefined,
+        name: drawn.step < 4 ? 72 : undefined,
         cut: [],
       })
       steps.add(drawn.step)
     }).toPass({ timeout: 2000 })
   }
-  // From whole chips to Speed's dot: in a smaller window the sidebar gives way, and the row keeps its 356 px.
-  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 4])
+  // From whole chips to Speed's glyph: in a smaller window the sidebar gives way, and the row keeps its 356 px.
+  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 1])
   // The glyph alone comes with Deep research, which keeps its name at every step.
   await page.locator('[data-action="prompt-execution-mode"]').click()
   await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
   await expect(page.getByRole("button", { name: "Speed: Deep research" })).toBeVisible()
-  await expect(row).toHaveAttribute("data-step", "5")
+  await expect(row).toHaveAttribute("data-step", "4")
   await expect(label).toHaveCount(0)
 })
 
