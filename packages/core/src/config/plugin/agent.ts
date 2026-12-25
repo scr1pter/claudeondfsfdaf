@@ -8,6 +8,7 @@ import { Config } from "../../config"
 import { ConfigAgentFiles } from "../agent-files"
 import { FSUtil } from "../../fs-util"
 import { ModelV2 } from "../../model"
+import { PermissionV2 } from "../../permission"
 
 export const Plugin = define({
   id: "config-agent",
@@ -104,29 +105,45 @@ export const Plugin = define({
             const rules = config.ceiling(current.id)
             draft.update(current.id, (agent) => agent.permissions.push(...rules))
           }
+        for (const current of draft.list())
+          draft.update(current.id, (agent) => agent.permissions.push(...savedOutput(agent.permissions)))
       }),
     )
 
     // With VECTOR_AGENT_CONFIG_DIR set the user has two global folders, and the later one's rules win in an agent's
-    // permissions. Each folder is held on its own too, so a deny in one is never loosened by the other. The plugin API
-    // has no way to say so, so this runs on the agents themselves.
+    // permissions. Each folder is held on its own too, so a deny in one is never loosened by the other. The company's
+    // rules are held the same way. The plugin API has no way to say so, so this runs on the agents themselves.
     yield* agents.transform(
       Effect.fn(function* (draft) {
         const documents = (yield* load()).filter((item) => item.scope === "global" && item.folder !== undefined)
         const folders = [...new Set(documents.map((item) => item.folder))]
-        if (folders.length < 2) return
         for (const current of draft.list())
           draft.hold(
             current.id,
-            folders.map((folder) => {
-              const own = documents.filter((item) => item.folder === folder)
-              return [
-                ...own.flatMap((item) => item.document.info.permissions ?? []),
-                ...own.flatMap((item) => item.document.info.agents?.[current.id]?.permissions ?? []),
-              ]
-            }),
+            [
+              ...(config.company ? [config.company(current.id)] : []),
+              ...(folders.length < 2 ? [] : folders).map((folder) => {
+                const own = documents.filter((item) => item.folder === folder)
+                return [
+                  ...own.flatMap((item) => item.document.info.permissions ?? []),
+                  ...own.flatMap((item) => item.document.info.agents?.[current.id]?.permissions ?? []),
+                ]
+              }),
+            ].map((rules) => [...rules, ...savedOutput(rules)]),
           )
       }),
     )
   }),
 })
+
+// An agent reads its own long output back wherever that is saved, unless a rule denies exactly that folder, as in the
+// engine.
+const savedOutput = (rules: PermissionV2.Ruleset) =>
+  rules.some(
+    (rule) =>
+      rule.action === AgentV2.savedOutput.action &&
+      rule.effect === "deny" &&
+      path.relative(rule.resource, AgentV2.savedOutput.resource) === "",
+  )
+    ? []
+    : [AgentV2.savedOutput]

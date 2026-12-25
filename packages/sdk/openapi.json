@@ -6757,6 +6757,22 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "stats",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -6802,7 +6818,7 @@
             }
           }
         },
-        "description": "Retrieve changed files in the current working tree without patches.",
+        "description": "Retrieve changed files in the current working tree without patches. With stats=false the lines are not counted and every count is 0, which is much faster with many untracked files.",
         "summary": "Get VCS status",
         "x-codeSamples": [
           {
@@ -38093,6 +38109,9 @@
                       },
                       "delta": {
                         "type": "string"
+                      },
+                      "at": {
+                        "type": "number"
                       }
                     },
                     "required": ["sessionID", "messageID", "partID", "field", "delta"],
@@ -66253,6 +66272,9 @@
               },
               "delta": {
                 "type": "string"
+              },
+              "at": {
+                "type": "number"
               }
             },
             "required": ["sessionID", "messageID", "partID", "field", "delta"],
@@ -71225,6 +71247,9 @@
               },
               "delta": {
                 "type": "string"
+              },
+              "at": {
+                "type": "number"
               }
             },
             "required": ["sessionID", "messageID", "partID", "field", "delta"],

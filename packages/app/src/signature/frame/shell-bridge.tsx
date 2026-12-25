@@ -43,6 +43,8 @@ export type WorkspaceActions = {
   /** Reads the workspace again with its diff, which the desktop computes only then. False when that failed. */
   refresh(id: string): Promise<boolean>
   stop(id: string): Promise<void>
+  /** Runs a finished agent's task once more in its workspace. Its chat, when on screen, gives way to the new one. */
+  run(id: string): Promise<void>
   /** Merges into the main working tree; with a message it commits there too. */
   merge(id: string, commitMessage?: string, expected?: Expected): Promise<void>
   mergeSelection(id: string, selection: MergeSelection, expected?: Expected): Promise<void>
@@ -157,6 +159,8 @@ export type LauncherForm = {
 export type ShellBridge = {
   /** Isolated agent workspaces of the open repository, polled by NewLayout. */
   parallelRecords: Accessor<ParallelWorkspaceRecord[]>
+  /** The desktop has said which agents there are, or could not. */
+  recordsRead: Accessor<boolean>
   /** Coordinated runs (swarms). */
   swarmRuns: Accessor<SwarmRunRecord[]>
   coordinatedRuns: Accessor<{ total: number; running: number }>
@@ -243,6 +247,7 @@ const field = <T,>(value: T): Field<T> => ({ get: () => value, set: noop })
 const noModel: ModelSelectorModelState = { list: () => [], visible: () => false, current: () => undefined, set: noop }
 const empty: ShellBridge = {
   parallelRecords: () => [],
+  recordsRead: () => true,
   swarmRuns: () => [],
   coordinatedRuns: () => ({ total: 0, running: 0 }),
   workspaceItems: () => [],
@@ -258,6 +263,7 @@ const empty: ShellBridge = {
     select: noop,
     refresh: async () => false,
     stop: idle,
+    run: idle,
     merge: idle,
     mergeSelection: idle,
     discard: idle,

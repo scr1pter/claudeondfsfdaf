@@ -89,6 +89,96 @@ describe("WorkspaceTrust", () => {
     expect(await WorkspaceTrust.hasApproval(state.path, changed)).toBe(true)
   })
 
+  // Settings read before a pull, or before Vector added a line to them, are of other files than the ones approved then.
+  test("an approval given or withdrawn since settings were read is noticed, whatever files it is for", async () => {
+    await using workspace = await tmpdir()
+    await using state = await tmpdir()
+    const write = async (model: string) => {
+      await fs.writeFile(path.join(workspace.path, "vector.json"), JSON.stringify({ model }))
+      return WorkspaceTrust.snapshot(workspace.path, [])
+    }
+    const watch = (trust: WorkspaceTrust.Snapshot, trusted: boolean) =>
+      WorkspaceTrust.approvalWatch(state.path, { trust, trusted, workspace: workspace.path, inputs: [] })
+    const first = await write("test/first")
+    const untrusted = watch(first, false)
+    expect(await untrusted()).toBe(false)
+
+    const second = await write("test/second")
+    await WorkspaceTrust.approve(state.path, second)
+    expect(await untrusted()).toBe(true)
+    const trusted = watch(second, true)
+    expect(await trusted()).toBe(false)
+
+    // Read without the approval of the files before them, they wait for one of their own.
+    const third = await write("test/third")
+    const waiting = watch(third, false)
+    expect(await waiting()).toBe(false)
+    await WorkspaceTrust.approve(state.path, third)
+    expect([await trusted(), await waiting()]).toEqual([true, true])
+
+    await WorkspaceTrust.forget(state.path, workspace.path)
+    expect([await trusted(), await waiting(), await untrusted()]).toEqual([true, false, false])
+  })
+
+  // One approval is stored for a repository, though each folder of it reads files of its own.
+  test("an approval in another folder, or another branch for a while, leaves the settings a folder read", async () => {
+    await using workspace = await tmpdir()
+    await using state = await tmpdir()
+    const app = path.join(workspace.path, "packages", "app")
+    const files = [path.join(workspace.path, "vector.json"), path.join(app, "vector.json")]
+    const write = (index: number, model: string) => fs.writeFile(files[index]!, JSON.stringify({ model }))
+    await fs.mkdir(app, { recursive: true })
+    await write(0, "test/root")
+    await write(1, "test/app")
+    const read = async (directory: string, inputs: readonly string[]) => {
+      const trust = await WorkspaceTrust.snapshot(workspace.path, inputs)
+      const trusted = (await WorkspaceTrust.status(state.path, trust)).trusted
+      const outdated = WorkspaceTrust.approvalWatch(state.path, {
+        trust,
+        trusted,
+        workspace: workspace.path,
+        inputs,
+        directory,
+      })
+      return { trust, trusted, outdated }
+    }
+    const before = await read(app, files)
+    await WorkspaceTrust.approve(state.path, (await read(workspace.path, [files[0]!])).trust)
+    const root = await read(workspace.path, [files[0]!])
+    expect([root.trusted, await root.outdated(), await before.outdated()]).toEqual([true, false, false])
+    await WorkspaceTrust.approve(state.path, before.trust)
+    expect([await root.outdated(), await before.outdated()]).toEqual([false, true])
+
+    // Withdrawn, the root's settings do not come back with an approval in the other folder.
+    await WorkspaceTrust.forget(state.path, workspace.path)
+    expect(await root.outdated()).toBe(true)
+    await WorkspaceTrust.approve(state.path, before.trust)
+    expect(await root.outdated()).toBe(true)
+    await WorkspaceTrust.approve(state.path, root.trust)
+    expect(await root.outdated()).toBe(false)
+
+    // Another branch: nothing changes for what was read, and what is read there goes once the approved one is back.
+    await write(0, "test/branch")
+    const branch = await read(workspace.path, [files[0]!])
+    expect([branch.trusted, await branch.outdated(), await root.outdated()]).toEqual([false, false, false])
+    await write(0, "test/root")
+    expect([await branch.outdated(), await root.outdated()]).toEqual([true, false])
+
+    // A pull, then an approval: of files changed, and of files that were not there.
+    await write(0, "test/pulled")
+    expect(await root.outdated()).toBe(false)
+    await WorkspaceTrust.approve(state.path, (await read(workspace.path, [files[0]!])).trust)
+    expect(await root.outdated()).toBe(true)
+    await fs.rm(files[1]!)
+    await WorkspaceTrust.approve(state.path, (await read(app, [files[0]!])).trust)
+    const without = await read(app, [files[0]!])
+    expect([without.trusted, await without.outdated()]).toEqual([true, false])
+    await write(1, "test/added")
+    expect(await without.outdated()).toBe(false)
+    await WorkspaceTrust.approve(state.path, (await read(app, files)).trust)
+    expect(await without.outdated()).toBe(true)
+  })
+
   test("fingerprints sibling configs and local plugin sources but ignores housekeeping files", async () => {
     await using workspace = await tmpdir()
     const config = path.join(workspace.path, "vector.json")
@@ -479,7 +569,10 @@ await WorkspaceTrust.materialize(${JSON.stringify(state.path)}, snapshot)
     await Bun.write(at(".env"), "VALUE=held")
     await Bun.write(at(".ssh", "config"), "Host held")
     await Bun.write(at("docs", "shared.md"), "Shared words")
-    await Bun.write(at("vector.json"), JSON.stringify({ provider: { acme: { options: { apiKey: "{file:./acme.txt}" } } } }))
+    await Bun.write(
+      at("vector.json"),
+      JSON.stringify({ provider: { acme: { options: { apiKey: "{file:./acme.txt}" } } } }),
+    )
     await fs.mkdir(at(".vector", "agent"), { recursive: true })
     await fs.mkdir(at(".agents", "skills", "one"), { recursive: true })
     await fs.symlink("../../.env", at(".vector", "agent", "helper.md"))

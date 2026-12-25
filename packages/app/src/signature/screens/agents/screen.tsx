@@ -30,11 +30,13 @@ import {
 } from "@/features/agents/agent-dashboard-model"
 import { hostedErrorText } from "@/features/cloud/hosted/hosted-model"
 import { showToast } from "@/utils/toast"
+import { isCovered } from "../../frame/covers"
 import { useFrameContext } from "../../frame/frame-context"
 import { createLeave } from "../../places/leave"
 import { DashboardGlyph } from "../../sidebar/glyphs"
 import { PlusGlyph } from "../../sidebar/tree/glyphs"
 import { openAgentSession } from "./agent-session-mount"
+import { agentState } from "../../composer/agent-notice"
 import { AgentMenu, canRemove, RemoveDialog } from "./actions"
 import { AgentCard, AgentRow } from "./card"
 import { CloudDialog, needsControl } from "./cloud"
@@ -56,9 +58,6 @@ import {
 import { Dot, Failed } from "./parts"
 import { AgentReview } from "./review"
 import { useAgentWords } from "./words"
-
-/** Anything open over the dashboard takes Escape first. */
-const OVER = '[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'
 
 /** The dashboard, or the page of one agent, at either of its addresses. */
 const AGENT_PAGE = /^\/(?:place\/agent-dashboard|parallel-workspaces)(?:[/?#]|$)/
@@ -180,7 +179,7 @@ export function AgentsScreen(props: { held: Held }) {
     const timer = setInterval(() => setNow(Date.now()), 1_000)
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
-      if (document.querySelector(OVER)) return
+      if (isCovered()) return
       // The review sheet and the runs drawer are over the dashboard: Escape leaves a field in them, then closes them. The
       // dashboard itself is closed by the rule of all places (places/escape.ts).
       const over = ctx.bridge.workspaces.reviewing()
@@ -209,6 +208,10 @@ export function AgentsScreen(props: { held: Held }) {
     const item = () => items().get(props.id)
     // An installed agent's own page has its review and what follows it.
     const reviewable = () => item()?.reviewable && agent()?.runtime === "vector"
+    const ready = () => {
+      const record = ctx.bridge.parallelRecords().find((entry) => entry.id === props.id)
+      return !!record && !!reviewable() && agentState(record) === "review"
+    }
     const target = createMemo(() => {
       const value = agent()
       return value && directoryReviewTarget(value)
@@ -235,6 +238,16 @@ export function AgentsScreen(props: { held: Held }) {
                     : undefined
                 }
               />
+            </Show>
+            {/* A list row keeps it in its menu. */}
+            <Show when={props.as === AgentCard && ready()}>
+              <div data-vxs-agents="review">
+                <div data-slot="actions">
+                  <VxsButton kind="secondary" size={24} aria-haspopup="dialog" onClick={() => review(props.id)}>
+                    {words.t("vxs.agents.menu.review")}
+                  </VxsButton>
+                </div>
+              </div>
             </Show>
             <Show when={target()}>{(review) => <AgentReview {...review()} />}</Show>
           </>

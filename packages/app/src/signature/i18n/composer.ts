@@ -71,6 +71,21 @@ export const composer = {
   "vxs.composer.permission.command": "Vector wants to run a command in {{project}}.",
   "vxs.composer.permission.edit.one": "Vector wants to change {{file}} in {{project}}.",
   "vxs.composer.permission.edit.other": "Vector wants to change {{count}} files in {{project}}.",
+  "vxs.composer.agent.working": "This agent is working in a workspace of its own, without asking you first.",
+  "vxs.composer.agent.review":
+    "This agent is done. It worked in a workspace of its own, so its changes wait for your review.",
+  "vxs.composer.agent.done": "This agent is done and changed no files. For more work, start a new session or agent.",
+  "vxs.composer.agent.failed": "This agent failed. Run it again, or start a new one with another task.",
+  "vxs.composer.agent.stopped": "This agent was stopped. Run it again, or start a new one with another task.",
+  "vxs.composer.agent.failed.changed":
+    "This agent failed. Its changes are kept in its workspace, and running it again goes on from them.",
+  "vxs.composer.agent.stopped.changed":
+    "This agent was stopped. Its changes are kept in its workspace, and running it again goes on from them.",
+  "vxs.composer.agent.merged": "This agent’s work is merged. For more work, start a new session or agent.",
+  "vxs.composer.agent.discarded": "This agent’s work was discarded. For more work, start a new session or agent.",
+  "vxs.composer.agent.run": "Run again",
+  "vxs.composer.agent.stop": "Stop",
+  "vxs.composer.agent.dashboard": "Agent Dashboard",
   "vxs.composer.child.talk": "Open Background tasks to talk to this subagent",
   "vxs.composer.child.back": "Open the main session",
   "vxs.composer.question.title": "Question from Vector",

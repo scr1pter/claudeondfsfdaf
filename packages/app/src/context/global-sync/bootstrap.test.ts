@@ -439,6 +439,19 @@ describe("bootstrapDirectory reloads", () => {
     expect(translated).toContain("toast.project.reloadFailed.title")
   })
 
+  for (const fails of [false, true])
+    test(`says that a project's agents were read${fails ? ", also when they could not be" : ""}`, async () => {
+      const client = heldClient()
+      const store = directoryState()
+      reload({ sdk: client.sdk, store, queryClient: new QueryClient() })
+      await until(() => client.agents.length > 0)
+      expect(store[0].agent_read).toBeFalsy()
+      if (fails) client.agents[0].reject(new Error("agent list failed"))
+      if (!fails) client.agents[0].resolve({ data: [{ name: "build", mode: "primary" }] })
+      await until(() => store[0].agent_read === true)
+      expect(store[0].agent.map((agent) => agent.name)).toEqual(fails ? [] : ["build"])
+    })
+
   // Only a fetch a newer one superseded is followed. One something cancelled on purpose never loaded, so the directory
   // must not count as loaded, or its agents would never load until a reload after the next engine change.
   test("keeps a first load partial, with no toast, when something cancels its agents fetch", async () => {

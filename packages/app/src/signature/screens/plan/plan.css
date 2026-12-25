@@ -456,7 +456,7 @@ html[data-shell="signature"] [data-component="plan-step"] [data-slot="count"] {
     transition: opacity 120ms;
   }
   html[data-shell="signature"]
-    [data-component="plan-step"]:is(:hover, :focus-within)
+    [data-component="plan-step"]:is(:hover, :focus-visible, :has(:focus-visible))
     :is([data-slot="add-comment"], [data-slot="comment"] > [data-slot="actions"]) {
     opacity: 1;
   }

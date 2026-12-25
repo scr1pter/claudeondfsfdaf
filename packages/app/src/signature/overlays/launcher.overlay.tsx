@@ -1,6 +1,7 @@
 // The agent launcher (Workflows board, surface "launcher"): one isolated agent, alone or in a group, or a coordinated
 // run. NewLayout keeps the form and does the launch; this draws it. Opened through its door (bridge.open.launcher, or
 // "New coordinated run" in the runs drawer).
+import { NAMED } from "@/features/agents/agent-settings"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js"
@@ -110,9 +111,12 @@ function Launcher(props: OverlayProps) {
 
   const unused = () => {
     const found = form().unused()
+    const first = found.servers.slice(0, NAMED).join(", ")
+    const rest = found.servers.length - NAMED
+    const names = rest > 0 ? ctx.t("vxs.launcher.unused.more", { names: first, count: rest }) : first
     return [
-      ...(found.servers.length ? [ctx.t("vxs.launcher.unused.servers", { names: found.servers.join(", ") })] : []),
       ...(found.plugins ? [ctx.t("vxs.launcher.unused.plugins")] : []),
+      ...(found.servers.length ? [ctx.t("vxs.launcher.unused.servers", { names })] : []),
     ].join(" ")
   }
   const blocked = () => {
@@ -201,9 +205,6 @@ function Launcher(props: OverlayProps) {
             <Show when={!form().providerReady()}>
               <LauncherConnect />
             </Show>
-            <Show when={unused()}>
-              <p data-part="note">{unused()}</p>
-            </Show>
           </Show>
           <Show when={form().cores() > 0 && form().total() > form().cores()}>
             <p data-part="warning">{ctx.t("vxs.launcher.cores", { count: form().total(), cores: form().cores() })}</p>
@@ -214,7 +215,17 @@ function Launcher(props: OverlayProps) {
             </p>
           </Show>
         </VxsDialogBody>
-        {/* Outside the part that scrolls, beside the button it is about. */}
+        {/* Outside the part that scrolls, beside the button they are about. */}
+        <Show
+          when={
+            (comparing() ? form().compareRuntimes().includes("vector") : run() || form().runtime.get() === "vector") &&
+            unused()
+          }
+        >
+          <p data-part="note" data-vxs-launcher-unused title={form().unused().servers.join(", ")}>
+            {unused()}
+          </p>
+        </Show>
         <Show when={form().off()}>
           <p data-part="warning" role="status" data-vxs-launcher-off>
             {form().off()}

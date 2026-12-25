@@ -1,5 +1,5 @@
 // Settings › Notifications (Settings-More page=notify). The switches, quiet hours and the plan rule for phone alerts
-// are today's (context/settings.tsx, components/settings-v2/notifications-model.ts).
+// are today's (context/settings.tsx, components/settings-v2/notifications-model.ts and use-sound-choices.ts).
 import { createResource, For, onCleanup, Show } from "solid-js"
 import {
   DEFAULT_QUIET_HOURS,
@@ -9,7 +9,7 @@ import {
   QUIET_TIMES,
   timeLabel,
 } from "@/components/settings-v2/notifications-model"
-import { useSoundChoices } from "@/components/settings-v2/notifications"
+import { useSoundChoices } from "@/components/settings-v2/use-sound-choices"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { signatureSample } from "../../data/sample"

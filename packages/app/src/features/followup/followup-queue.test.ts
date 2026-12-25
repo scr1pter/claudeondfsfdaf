@@ -135,6 +135,7 @@ function engine(
   const state = {
     hang: false,
     mode: true,
+    allowed: true,
     told: 0,
     asked: [] as string[],
     changing: undefined as Promise<boolean> | undefined,
@@ -185,7 +186,7 @@ function engine(
     },
   }
   type SendInput = Parameters<typeof sendFollowupDraft>[0]
-  const send = (entry: FollowupDraft, messageID?: string) =>
+  const send = (entry: FollowupDraft, messageID?: string, before?: () => Promise<boolean>) =>
     sendFollowupDraft({
       client: client as unknown as SendInput["client"],
       scope: ServerScope.local,
@@ -195,6 +196,7 @@ function engine(
       draft: entry,
       messageID,
       optimisticBusy: true,
+      before,
     })
   // What the app's drainer sends with: `sendQueued`, which reads the session's status itself.
   const sendQueued = (item: FollowupItem, messageID: string, scope = ServerScope.local, stop?: AbortSignal) =>
@@ -215,7 +217,7 @@ function engine(
       },
       allowed: async () => {
         state.asked.push("zero data retention")
-        return true
+        return state.allowed
       },
       changing: () => state.changing,
     })
@@ -475,6 +477,33 @@ describe("follow-up drainer", () => {
     expect(fake.prompts).toHaveLength(1)
   })
 
+  test("a message that waited for the one before it is asked about once more, and stays where that says no", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({ send: (entry, id) => fake.sendQueued(entry, id) }),
+    })
+    const first = Promise.withResolvers<boolean>()
+    const before = fake.send(draft("first"), undefined, () => first.promise)
+    await add(store, queue.queuedItem(draft("ship it"), "item_1"))
+    const sending = drain.send(SESSION, "item_1")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(fake.prompts).toEqual([])
+    // Zero data retention is turned on meanwhile.
+    fake.state.allowed = false
+    first.resolve(true)
+    await before
+    expect(await sending).toBe(false)
+    expect(fake.prompts).toHaveLength(1)
+    expect((await store.read(SERVER, SESSION))?.items.map((item) => item.id)).toEqual(["item_1"])
+
+    fake.state.allowed = true
+    expect(await drain.send(SESSION, "item_1")).toBe(true)
+    expect(fake.prompts).toHaveLength(2)
+  })
+
   test("Stop or an undo while the last question waits keeps the message in the queue, until Resume", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()
@@ -703,6 +732,11 @@ describe("follow-up drainer", () => {
       expect(await store.read(SERVER, SESSION)).toBeUndefined()
       second.drain.dispose()
     }
+  })
+
+  test("a message put back after a Stop goes out as a new one, not as the one that was stopped", async () => {
+    const claimed = { ...draft("first"), id: "item_1", claim: { messageID: "msg_stopped", claimedAt: 1 } }
+    expect(queue.queuedItem(claimed, "item_2").claim).toBeUndefined()
   })
 
   test("Send now on a working session steers: its failure leaves the session busy, while one from idle shows it idle again", async () => {

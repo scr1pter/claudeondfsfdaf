@@ -3,8 +3,10 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { cronFor } from "@vectordevai/core/review/schedule"
+import { useLanguage } from "@/context/language"
 import { agentsApi, agentsView } from "@/features/github-agents/agents-model"
 import { useAgentsStatus } from "@/features/github-agents/use-status"
+import { heldWords, type automationModel } from "./automation-model"
 import type { AutomationRepository, AutomationSession } from "./automations-api"
 import {
   buildAutomationInput,
@@ -31,6 +33,8 @@ export function useAutomationForm(props: {
   picked?: Record<string, { directory: string; sessionId: string }>
   /** A clock that moves on while the form stays open. Without one, "now" is when a field last changed. */
   now?: Accessor<Date>
+  /** The model an automation in a folder runs on, once it is known. */
+  modelIn?: (directory: string) => ReturnType<typeof automationModel> | undefined
   onCreate: (input: AutomationInput) => Promise<boolean>
 }) {
   const [title, setTitle] = createSignal(props.seed?.title ?? "")
@@ -134,6 +138,20 @@ export function useAutomationForm(props: {
     setGithub({ enabled: false, error: undefined, url: undefined })
   })
 
+  const language = useLanguage()
+  // One model for every run that opens a session, chosen in the first repository of those. A run that continues a session
+  // uses the session's, and GitHub Actions takes the workflow's own.
+  const model = createMemo(() => {
+    const fresh = drafts().find((target) => target.enabled && !target.sessionId)
+    return fresh && !github.enabled ? props.modelIn?.(fresh.directory) : undefined
+  })
+  /** The model used last cannot run it: what it takes instead, or why it cannot be made (`stops`). */
+  const modelNote = createMemo(() => {
+    const choice = model()
+    const words = choice && heldWords(choice, language.t)
+    return words ? { words, stops: !choice.model } : undefined
+  })
+
   const toggle = (repository: string) => {
     const next = { ...selection() }
     if (repository in next) delete next[repository]
@@ -160,7 +178,7 @@ export function useAutomationForm(props: {
   const submit = async (event: Event) => {
     event.preventDefault()
     const result = built()
-    if (!result.ok || submitting()) return
+    if (!result.ok || submitting() || modelNote()?.stops) return
     if (github.enabled) {
       const api = agentsApi()
       const cwd = directory()
@@ -231,6 +249,7 @@ export function useAutomationForm(props: {
     pickSession,
     draft,
     built,
+    modelNote,
     summary,
     submitting,
     submit,

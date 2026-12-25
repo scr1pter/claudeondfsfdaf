@@ -14,6 +14,7 @@ import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
+import { SessionLive } from "@/session/live"
 import { V2Transcript } from "@/session/v2-transcript"
 import { NotFoundError } from "@/storage/storage"
 import { PlanMessage } from "@/session/plan-message"
@@ -244,7 +245,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       if (ctx.query.limit === undefined || ctx.query.limit === 0) {
         const classic = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
-        return yield* V2Transcript.all(info, classic)
+        return SessionLive.read(yield* V2Transcript.all(info, classic))
       }
 
       const page = yield* SessionError.mapStorageNotFound(
@@ -254,7 +255,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           before: ctx.query.before,
         }),
       )
-      if (!page.cursor) return page.items
+      const items = SessionLive.read(page.items)
+      if (!page.cursor) return items
 
       const request = yield* HttpServerRequest.HttpServerRequest
       // toURL() honors the Host + x-forwarded-proto headers, so the Link
@@ -262,7 +264,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const url = Option.getOrElse(HttpServerRequest.toURL(request), () => new URL(request.url, "http://localhost"))
       url.searchParams.set("limit", ctx.query.limit.toString())
       url.searchParams.set("before", page.cursor)
-      return HttpServerResponse.jsonUnsafe(page.items, {
+      return HttpServerResponse.jsonUnsafe(items, {
         headers: {
           "Access-Control-Expose-Headers": "Link, X-Next-Cursor",
           Link: `<${url.toString()}>; rel="next"`,
@@ -275,7 +277,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
       const info = yield* requireSession(ctx.params.sessionID)
-      return yield* SessionError.mapStorageNotFound(
+      const found = yield* SessionError.mapStorageNotFound(
         MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }).pipe(
           Effect.catchIf(NotFoundError.isInstance, (error) =>
             V2Transcript.get(info, ctx.params.messageID).pipe(
@@ -284,6 +286,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           ),
         ),
       )
+      return SessionLive.read([found])[0]
     })
 
     const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: Session.CreateInput }) {
@@ -430,13 +433,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload?: typeof ForkPayload.Type
     }) {
       const until = ctx.payload?.messageID
-      const missing = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
-      if (missing.some((id) => until === undefined || id < until))
-        return yield* new InvalidRequestError({ message: V2_FORK })
+      const source = yield* requireSession(ctx.params.sessionID)
+      const missing = until
+        ? (yield* V2Transcript.around(source, until)).some((place) => place < 0)
+        : (yield* V2Transcript.ids(source)).length > 0
+      if (missing) return yield* new InvalidRequestError({ message: V2_FORK })
       const forked = yield* SessionError.mapStorageNotFound(
         session.fork({
           sessionID: ctx.params.sessionID,
-          messageID: ctx.payload?.messageID,
+          messageID: until,
         }),
       )
       // A fork copies the history, a guest's messages included, so it keeps the source's guest mark (FreeModelGuests).
@@ -604,9 +609,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     // An isolated task, or a descendant of a retired one, is refused here with a client error before anything is
-    // stored, instead of failing inside the run.
-    const admitted = (sessionID: SessionID) =>
-      promptSvc.admit(sessionID).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+    // stored, instead of failing inside the run. So is a message whose ID sorts before the last answer.
+    const admitted = (sessionID: SessionID, messageID: MessageID | undefined) =>
+      promptSvc.admit(sessionID).pipe(
+        Effect.mapError(() => new HttpApiError.BadRequest({})),
+        Effect.andThen(SessionPrompt.requireNewest(session, sessionID, messageID).pipe(Effect.mapError(refused))),
+      )
 
     const recordReviewHold = (sessionID: SessionID) =>
       database.db
@@ -677,7 +685,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       yield* holdReview(info, ctx.payload)
       const message = yield* promptSvc
@@ -695,7 +703,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       yield* holdReview(info, ctx.payload)
       // The reply waits until the prompt is past the checks that refuse one (SessionPrompt.Refusal), not for its parts,
@@ -762,7 +770,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* requireClassicHistory(ctx.params.sessionID)
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc.command({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.mapError(refused),
@@ -789,7 +797,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         ),
       )
       if (unattended) return yield* new ForbiddenError({ message: UnattendedShell.USER_SHELL })
-      yield* admitted(ctx.params.sessionID)
+      yield* admitted(ctx.params.sessionID, ctx.payload.messageID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.catchTag("SessionBusyError", (error) => SessionError.mapBusy(Effect.fail(error))),
@@ -802,8 +810,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof RevertPayload.Type
     }) {
       // Undo takes back the message and all that follow it.
-      const kept = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
-      if (kept.some((id) => id >= ctx.payload.messageID)) return yield* new InvalidRequestError({ message: V2_UNDO })
+      const kept = yield* V2Transcript.around(yield* requireSession(ctx.params.sessionID), ctx.payload.messageID)
+      if (kept.some((place) => place >= 0)) return yield* new InvalidRequestError({ message: V2_UNDO })
       return yield* SessionError.mapRevert(revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }))
     })
 

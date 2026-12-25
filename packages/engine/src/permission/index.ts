@@ -86,10 +86,11 @@ export function evaluate(permission: string, pattern: string, ...rulesets: Permi
   }
   // A shell statement the scan cannot fully read is allowed only by a rule written for it, never by a wildcard such as
   // "*" or "*--version", whether configured or approved with "always".
-  if (rule.action === "allow" && command.startsWith(UNREAD) && !rule.pattern.startsWith(UNREAD.trim()))
-    return { ...rule, action: "ask" }
+  if (rule.action === "allow" && command.startsWith(UNREAD) && !unread(rule.pattern)) return { ...rule, action: "ask" }
   return rule
 }
+
+const unread = (pattern: string) => pattern.startsWith(UNREAD.trim())
 
 // Which patterns of one permission the folder's "always" answers allow. A search asks for thousands of files, and an
 // answer may have saved as many, so a name saved as it stands is looked up rather than compared with each. A command
@@ -406,16 +407,101 @@ export function merge(...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule[] 
   return rulesets.flat()
 }
 
+/**
+ * An agent's rules with what a company denies after them, so no rule of theirs lifts it. What the company leaves out of
+ * a deny again is decided by the agent's rules, as it was: they are repeated there for that part alone.
+ */
+export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset): PermissionV1.Rule[] {
+  const first = company.findIndex((rule) => rule.action === "deny")
+  if (first === -1) return merge(rules)
+  return merge(
+    rules,
+    company.slice(first).flatMap((part) => {
+      if (part.action === "deny") return [part]
+      const known = parts.get(part) ?? new WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>()
+      parts.set(part, known)
+      return needed(rules, part).flatMap((rule) => {
+        const left = known.get(rule) ?? within(rule, part)
+        known.set(rule, left)
+        return left
+      })
+    }),
+  )
+}
+
+// The rules that say something for one part: from the last one for all of it, and no allow while all of it is allowed.
+// An agent's rules hold the company's list too, so a list of sites would repeat itself for each of its sites. A part
+// with capitals keeps all, since a file means more than one spelling there.
+function needed(rules: PermissionV1.Ruleset, part: PermissionV1.Rule) {
+  const whole = rules.findLastIndex(
+    (rule) => covers(rule.pattern, part.pattern) && covers(rule.permission, part.permission),
+  )
+  if (whole === -1 || holdbackSpelling(part.pattern) !== part.pattern) return rules
+  const left = rules.slice(whole)
+  const next = left.findIndex((rule) => rule.action !== "allow" || unread(rule.pattern))
+  return next === -1 ? left.slice(0, 1) : [...left.slice(0, Math.min(next, 1)), ...left.slice(next)]
+}
+
+// Agents share most of their rules, and a list of sites holds thousands, so each is worked out once.
+const parts = new WeakMap<PermissionV1.Rule, WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>>()
+
+// What is left of a rule in the part another one names. Where two patterns have too many wildcards to work that out,
+// the part keeps the company's deny.
+function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.Rule[] {
+  const permissions = Wildcard.overlap(rule.permission, part.permission)
+  if (permissions?.length === 0) return []
+  const patterns = Wildcard.overlap(rule.pattern, part.pattern)
+  if (!permissions || !patterns) return rule.action === "allow" ? [] : [{ ...part, action: "deny" }]
+  // A rule that refuses a file or asks for it means it in any case (evaluate), so also where the part has capitals. The
+  // file as the part spells it comes last, and is still asked for.
+  const folded = holdbackSpelling(part.pattern)
+  const files = folded !== part.pattern && rule.action !== "allow" && permissions.some((p) => Wildcard.match("read", p))
+  return [
+    ...(files
+      ? (Wildcard.overlap(rule.pattern, folded) ?? [folded]).map((pattern) => ({
+          permission: "read",
+          pattern,
+          action: "deny" as const,
+        }))
+      : []),
+    ...permissions.flatMap((permission) =>
+      patterns.map((pattern) => ({
+        permission,
+        pattern,
+        // An allow not written for a statement that cannot be read asks there (evaluate), however the part spells it.
+        action: rule.action === "allow" && unread(pattern) && !unread(rule.pattern) ? ("ask" as const) : rule.action,
+      })),
+    ),
+  ]
+}
+
+/** The tools no call of which would be allowed or asked for, so the model is not offered them. */
 export function disabled(tools: string[], ruleset: PermissionV1.Ruleset): Set<string> {
   const edits = ["edit", "write", "apply_patch"]
   const reads = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
   return new Set(
     tools.filter((tool) => {
       const permission = edits.includes(tool) ? "edit" : reads.includes(tool) ? "read" : tool
-      const rule = ruleset.findLast((rule) => Wildcard.match(permission, rule.permission))
-      return rule?.pattern === "*" && rule.action === "deny"
+      const rules = ruleset.filter((rule) => Wildcard.match(permission, rule.permission))
+      const whole = rules.findLastIndex((rule) => rule.pattern === "*")
+      if (rules[whole]?.action !== "deny") return false
+      return rules
+        .slice(whole + 1)
+        .every(
+          (rule, at, later) =>
+            rule.action === "deny" ||
+            later.slice(at + 1).some((deny) => deny.action === "deny" && covers(deny.pattern, rule.pattern)),
+        )
     }),
   )
+}
+
+// Whether a pattern matches all that another one does: it matches its text then, but a "?" is one character only, and
+// "ls *" matches "ls" alone too.
+function covers(pattern: string, other: string) {
+  if (pattern === "*" || pattern === other) return true
+  if (pattern.includes("?") && other.includes("*")) return false
+  return Wildcard.match(other, pattern) && (!other.endsWith(" *") || Wildcard.match(other.slice(0, -2), pattern))
 }
 
 export const node = LayerNode.make({ service: Service, layer: layer, deps: [EventV2Bridge.node] })

@@ -1,12 +1,14 @@
 // The automations this computer keeps, and what a person can do with them, whichever design draws them. One caller per
 // window is enough: it reads the desktop scheduler again on a timer and whenever the window gets the focus.
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
-import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useModels } from "@/context/models"
 import { useGlobal } from "@/context/global"
+import { useLanguage } from "@/context/language"
 import { ServerConnection, serverName } from "@/context/server"
+import { connectedProviders } from "@/hooks/use-providers"
 import { useHomeServer } from "@/pages/home-data"
 import { showToast } from "@/utils/toast"
+import { automationModel, heldWords } from "./automation-model"
 import { automationsApi, automationsServer } from "./automations-api"
 import type { AutomationInput, AutomationRecord } from "./schedule-model"
 
@@ -21,6 +23,7 @@ export function useAutomations(input: {
   const models = useModels()
   const global = useGlobal()
   const home = useHomeServer(input.here ? () => automationsServer(global.servers.list()) : undefined)
+  const language = useLanguage()
   const [automations, setAutomations] = createSignal<AutomationRecord[]>([])
   const [automationsError, setAutomationsError] = createSignal("")
   // Nothing scheduled and not read yet are both an empty list; a screen must not say the first for the second.
@@ -63,14 +66,29 @@ export function useAutomations(input: {
     })
   })
 
+  // Every run happens on this computer's own engine, whichever server the app has selected. The repositories offered are
+  // those of the server Home shows, unless the caller offers this computer's.
+  const engine = () => {
+    const from = home.focusedServer()
+    const here = automationsServer(global.servers.list())
+    return here && (!from || ServerConnection.key(from) === ServerConnection.key(here)) ? here : undefined
+  }
+
+  /** The model an automation in this folder would run on, once the folder's models are read. */
+  const modelIn = (directory: string) => {
+    const here = engine()
+    if (!here) return undefined
+    const [project] = global.ensureServerCtx(here).sync.child(directory, { bootstrap: false })
+    if (!models.ready() || !project.provider_loaded) return undefined
+    return automationModel(models.recent.list(), connectedProviders(project.provider))
+  }
+
   async function createAutomation(input: AutomationInput) {
     const api = automationsApi()
     if (!api) return false
-    // Every run happens on this computer's own engine, whichever server the app has selected. The repositories offered are
-    // those of the server Home shows, unless the caller offers this computer's.
-    const from = home.focusedServer()
-    const here = automationsServer(global.servers.list())
-    if (!here || (from && ServerConnection.key(from) !== ServerConnection.key(here))) {
+    const here = engine()
+    if (!here) {
+      const from = home.focusedServer()
       showToast({
         variant: "error",
         title: "Automations run only on this computer",
@@ -80,12 +98,15 @@ export function useAutomations(input: {
       })
       return false
     }
-    const sync = global.ensureServerCtx(here).sync
-    await models.ready.promise
-    // The run happens in this project, whose own settings can close a provider the rest of the app offers.
-    await sync.providersSettled(input.directory)
-    const [project] = sync.child(input.directory, { bootstrap: false })
-    if (!project.provider_loaded) {
+    // Only a run that opens a session needs a model: one that continues a session uses the session's own.
+    const fresh = input.targets.find((target) => !target.sessionId)
+    if (fresh) {
+      await models.ready.promise
+      // The run happens in this project, whose own settings can close a provider the rest of the app offers.
+      await global.ensureServerCtx(here).sync.providersSettled(fresh.directory)
+    }
+    const choice = fresh && modelIn(fresh.directory)
+    if (fresh && !choice) {
       showToast({
         variant: "error",
         title: "Vector could not read this repository’s models",
@@ -93,26 +114,25 @@ export function useAutomations(input: {
       })
       return false
     }
-    // A Codium model the plan no longer includes stays in recents, but every unattended run on it would be refused.
-    const recent = models.recent.list().find((item) => {
-      const model = project.provider.connected.includes(item.providerID)
-        ? project.provider.all.get(item.providerID)?.models[item.modelID]
-        : undefined
-      return model && !ModelPlanStatus.isLocked(model)
-    })
-    if (!recent) {
+    const recent = choice?.model
+    if (choice && !recent) {
       showToast({
         variant: "error",
         title: "Choose a model first",
-        description: "Start or open a session and choose the model Vector should use for unattended runs.",
+        description:
+          heldWords(choice, language.t) ??
+          "Start or open a session and choose the model Vector should use for unattended runs.",
       })
       return false
     }
-    const variant = models.variant.get(recent)
     return api
       .create({
         ...input,
-        model: { providerID: recent.providerID, id: recent.modelID, variant },
+        model: recent && {
+          providerID: recent.providerID,
+          id: recent.modelID,
+          variant: models.variant.get(recent),
+        },
       })
       .then(async () => {
         await refreshAutomations()
@@ -185,6 +205,7 @@ export function useAutomations(input: {
     records: automations,
     error: automationsError,
     loaded,
+    modelIn,
     create: createAutomation,
     togglePause: toggleAutomationPause,
     remove: deleteAutomation,

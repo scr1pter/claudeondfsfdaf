@@ -1,12 +1,13 @@
 import path from "node:path"
 import { asSchema, type Tool } from "ai"
 import { and, desc, eq, sql } from "drizzle-orm"
-import { Context, Effect, Layer, Scope } from "effect"
+import { Context, Effect, Layer, Option, Scope } from "effect"
 import { Billing } from "@vectordevai/schema/billing"
 import { SessionContext } from "@vectordevai/schema/session-context"
 import { Database } from "@vectordevai/core/database/database"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Global } from "@vectordevai/core/global"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { MessageTable } from "@vectordevai/core/session/sql"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Config } from "@/config/config"
@@ -159,16 +160,17 @@ const layer = Layer.effect(
 
     // Asks for the summaries alone, so a long session is not loaded to say when it was last compacted. A summary that
     // failed or was stopped replaced nothing.
-    const compactedAt = Effect.fnUntraced(function* (session: Session.Info) {
+    const compactedAt = Effect.fnUntraced(function* (sessionID: SessionID, kept: View) {
       const rows = yield* database.db
         .select({
           id: MessageTable.id,
+          created: MessageTable.time_created,
           time: sql<number>`coalesce(json_extract(${MessageTable.data}, '$.time.completed'), json_extract(${MessageTable.data}, '$.time.created'))`,
         })
         .from(MessageTable)
         .where(
           and(
-            eq(MessageTable.session_id, session.id),
+            eq(MessageTable.session_id, sessionID),
             sql`json_extract(${MessageTable.data}, '$.summary') = 1`,
             sql`json_extract(${MessageTable.data}, '$.finish') IS NOT NULL`,
             sql`json_extract(${MessageTable.data}, '$.error') IS NULL`,
@@ -177,13 +179,14 @@ const layer = Layer.effect(
         .orderBy(desc(MessageTable.time_created), desc(MessageTable.id))
         .all()
         .pipe(Effect.orDie)
-      return rows.find((row) => inView(row.id, session.revert))?.time
+      return rows.find((row) => kept({ id: row.id, time: { created: row.created } }))?.time
     })
 
     const get = Effect.fn("SessionContextBreakdown.get")(
       function* (session: Session.Info) {
         const sessionID = session.id
-        const visible = (messages: readonly SessionV1.WithParts[]) => shown(messages, session.revert)
+        const kept = yield* view(session)
+        const visible = (messages: readonly SessionV1.WithParts[]) => messages.filter((message) => kept(message.info))
         const recent = yield* MessageV2.page({ sessionID, limit: RECENT })
         const near = latest(visible(recent.items))
         const records = yield* load(sessionID)
@@ -211,7 +214,10 @@ const layer = Layer.effect(
         const matched = records.find((item) => item.messageID === answer.id)
         const spoken =
           matched?.messages ??
-          measureMessages(MessageV2.filterCompacted(all.filter((message) => message.info.id < answer.id)), model)
+          measureMessages(
+            MessageV2.filterCompacted(all.filter((message) => MessageOrder.compare(message.info, answer) < 0)),
+            model,
+          )
         const input = answer.tokens.input + answer.tokens.cache.read + answer.tokens.cache.write
         const sent = leaves({ fixed: matched?.fixed ?? records[0]?.fixed, messages: spoken, input })
         const estimated = found.compacted || input === 0
@@ -230,7 +236,7 @@ const layer = Layer.effect(
         const window = model?.limit.context || undefined
         const at = auto && window && model ? usable({ cfg, model, outputTokenMax: flags.outputTokenMax }) : undefined
         const space = window === undefined ? undefined : room({ window, at, used })
-        const last = found.compacted || spoken.summary > 0 ? yield* compactedAt(session) : undefined
+        const last = found.compacted || spoken.summary > 0 ? yield* compactedAt(sessionID, kept) : undefined
         return {
           state: estimated ? ("estimated" as const) : ("measured" as const),
           tokens: used,
@@ -270,15 +276,19 @@ export const node = LayerNode.make({
   deps: [Storage.node, Provider.node, Config.node, RuntimeFlags.node, EventV2Bridge.node, Database.node],
 })
 
-/** The messages an undo leaves in view. One that an undo cuts inside of stays, as its first parts do. */
-function shown(messages: readonly SessionV1.WithParts[], revert: Session.Info["revert"]) {
-  return messages.filter((message) => inView(message.info.id, revert))
-}
+type View = (info: Pick<SessionV1.Info, "id" | "time">) => boolean
 
-function inView(messageID: string, revert: Session.Info["revert"]) {
-  if (!revert) return true
-  return messageID < revert.messageID || (revert.partID !== undefined && messageID === revert.messageID)
-}
+/**
+ * The messages an undo leaves in view. One that an undo cuts inside of stays, as its first parts do. The message it
+ * starts at is read by itself, since a page of the newest messages may not hold it.
+ */
+const view = Effect.fnUntraced(function* (session: Session.Info) {
+  const revert = session.revert
+  if (!revert) return (() => true) satisfies View
+  const start = yield* MessageV2.getInfo({ sessionID: session.id, messageID: revert.messageID }).pipe(Effect.option)
+  const order = MessageOrder.to(Option.toArray(Option.map(start, (info) => ({ info }))), revert.messageID)
+  return ((info) => order({ info }) < 0 || (revert.partID !== undefined && info.id === revert.messageID)) satisfies View
+})
 
 /** The last request the provider answered with its usage, and whether the history was compacted after it. */
 function latest(messages: readonly SessionV1.WithParts[]) {
@@ -291,7 +301,9 @@ function latest(messages: readonly SessionV1.WithParts[]) {
   if (!answer) return
   return {
     answer,
-    compacted: answers.some((info) => info.summary && info.finish && !info.error && info.id > answer.id),
+    compacted: answers.some(
+      (info) => info.summary && info.finish && !info.error && MessageOrder.compare(info, answer) > 0,
+    ),
   }
 }
 

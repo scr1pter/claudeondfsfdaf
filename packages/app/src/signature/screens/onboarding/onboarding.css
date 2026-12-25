@@ -91,7 +91,7 @@ html[data-shell="signature"] [data-onboarding] * {
   text-rendering: auto;
 }
 
-html[data-shell="signature"] [data-onboarding] {
+html[data-shell="signature"] [data-vxs="dialog"][data-onboarding] {
   max-width: calc(100% - 32px);
   max-height: calc((100% - 32px) * 0.8);
   font: 400 13px/18px var(--vxs-font-ui);
@@ -502,6 +502,12 @@ html[data-shell="signature"] [data-onboarding="custom"] [data-slot="identify"] {
 html[data-shell="signature"] [data-onboarding="custom"] :is([data-slot="identify"], [data-slot="remove"]):disabled {
   opacity: 1;
   color: var(--vxs-text-disabled);
+}
+
+/* While it looks, the button that was pressed keeps the keyboard, so it is not switched off, only drawn so. */
+html[data-shell="signature"] [data-onboarding="custom"] [data-component="vxs-button"][aria-disabled="true"] {
+  opacity: 0.4;
+  pointer-events: none;
 }
 
 html[data-shell="signature"] [data-onboarding="custom"] [data-slot="pair"] {
