@@ -83,24 +83,3 @@ jobs:
         working-directory: packages/engine
         run: VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/shell.test.ts
         env: *holder
-
-      - name: List every difference in the scan tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 10
-        working-directory: packages/engine
-        run: |
-          cat > soft.mjs <<'JS'
-          import { readFileSync, writeFileSync } from "node:fs"
-          const text = readFileSync("test/tool/command-scan.test.ts", "utf8")
-          const first = 'import { describe, expect, spyOn } from "bun:test"'
-          if (!text.includes(first)) throw new Error("The import changed.")
-          const soft = `import { describe, expect as hard, spyOn } from "bun:test"
-          const expect = (value: any): any => new Proxy({}, { get: (_, name) => (...args: any[]) => {
-            try { (hard(value) as any)[name](...args) } catch { console.log("SOFT " + String(name) + " GOT " + JSON.stringify(value) + " WANT " + JSON.stringify(args)) }
-          } })`
-          writeFileSync("test/tool/zz-soft.test.ts", text.replace(first, () => soft))
-          JS
-          node soft.mjs
-          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/zz-soft.test.ts
-          rm soft.mjs test/tool/zz-soft.test.ts
-        env: *holder
