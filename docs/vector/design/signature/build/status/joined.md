@@ -288,3 +288,29 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(app): the offer to watch an edit comes when a file is written and covers no row of the chat
 - fix(desktop): one listener serves every part that follows the account
 - fix(desktop): the merge's note on a missing filter program has a value from the start
+- fix(core): an agent in its own workspace is asked about each command, folder and file of a line
+- fix(core): a git starts as fast with many folders open as with one
+- fix(app): a paused queue is said once, over the message box of the chat that is open
+- fix(app): make the signature screens follow their boards more closely
+- docs(app): the last look at the boards beside the app, first part
+- feat(app): the keyboard alone comments on a line in Changes (U18)
+- fix(core): a model's options and effort level reach the model from an agent as from a chat
+- fix(app): the notice that a workspace is being merged makes way for one that says it is done
+- fix(core): agents send their own options, a gateway's query and the settings' own key header
+- Merge the note of what has been joined
+- fix(app): a question over the stage stands beside the sidebar, and Update keeps its word at the start width
+- test(app): a host's list and the Tasks pane are measured once they stand still
+- test(app): a box that waits for a terminal command is known by what it asks for, in both designs
+- test: an install that kept the solid-js of before its patch changed says so
+- fix(app): a provider that names no options does not stop the app at its start
+- fix(app): the keyboard stays with the arrows at the first and last screenshot (U20)
+- fix(ui): the page has the keyboard and the mouse from the moment a menu or a popover closes (U35)
+- fix(ui): a popover opened again while it fades out takes the focus (U35)
+- fix(ui): a pick closes its menu once, not again in a timer that can hit the menu opened next (U35)
+- test(app): three tests follow the focus that comes back at once, and the numbers on Chromium 147 (U35)
+- fix(ui): the focus no longer passes by a menu's button while a dialog has it (U35)
+- docs(app): the last numbers for closing menus on Chromium 147 (U35)
+- fix(engine): a rule for a whole tool and a rule for some commands are kept together
+- fix(core): an instruction file that waits for approval is left out by the name it was found under too
+- fix(core): messages name a provider's host and a repository without the user part of its address
+- fix(core): references written as objects no longer stop the settings from being served
