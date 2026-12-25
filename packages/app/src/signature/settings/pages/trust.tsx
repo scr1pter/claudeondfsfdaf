@@ -50,14 +50,14 @@ export default function TrustPage() {
     if (!path || entries.loading) return
     setSettled(undefined)
     answered = Date.now()
-    setTimeout(() => {
-      if (document.activeElement && document.activeElement !== document.body) return
-      const card = [...(root?.querySelectorAll<HTMLElement>("[data-workspace]") ?? [])].find(
-        (item) => item.dataset.workspace === path,
-      )
-      const target = card?.querySelector<HTMLElement>("button") ?? card?.querySelector<HTMLElement>("h2")
-      target?.focus()
-    })
+    // At once, while the new cards are there but not painted: on the next frame the page gives the focus to the card's
+    // heading (keep-focus.ts).
+    if (document.activeElement && document.activeElement !== document.body) return
+    const card = [...(root?.querySelectorAll<HTMLElement>("[data-workspace]") ?? [])].find(
+      (item) => item.dataset.workspace === path,
+    )
+    const target = card?.querySelector<HTMLElement>("button") ?? card?.querySelector<HTMLElement>("h2")
+    target?.focus()
   })
 
   return (

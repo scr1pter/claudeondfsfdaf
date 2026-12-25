@@ -1037,6 +1037,8 @@ test.describe("what the review found", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await page.route(/-box\.local.*\/global\/health/, (route) => route.fulfill({ status: 503, body: "{}" }))
     await pick(page, "Renamed", "Edit")
+    // Another person's name: the app uses a server's last answer for a moment, and that one was good.
+    await field(page, "Username (optional)").fill("someone")
     await field(page, "Server name (optional)").fill("Again")
     await save(page, "Edit server").click()
     await expect(field(page, "Server address")).toHaveAttribute("aria-invalid", "true")
