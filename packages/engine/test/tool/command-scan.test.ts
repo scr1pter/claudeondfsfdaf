@@ -1692,6 +1692,77 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     }),
   )
 
+  it.live("what find starts in the folder of what it found is read there, also where it names none", () =>
+    says({
+      denied: [
+        // A program that goes through the folder it is in.
+        "find ../open -maxdepth 0 -execdir grep -r x \\;",
+        "find ../open -type d -execdir ls -R \\;",
+        "find ../open -type d -okdir du -a \\;",
+        "find {root}/open -execdir find \\;",
+        "find ../open -maxdepth 0 -execdir git grep --no-index x \\;",
+        "find ../open -maxdepth 0 -execdir sh -c 'grep -r x' \\;",
+        "cd .. && git grep --no-index x",
+        "git -C .. grep --no-index x",
+        // Each way a line for a shell names what lies there.
+        "find ../open -maxdepth 0 -execdir sh -c 'cat $PWD/private/b.txt' \\;",
+        "find ../open -maxdepth 0 -execdir bash -c 'cat ~+/private/b.txt' \\;",
+        "find ../open -maxdepth 0 -execdir sh -c 'ls | xargs -I% cat %/b.txt' \\;",
+        "find ../open -maxdepth 0 -execdir grep -fprivate/b.txt a.txt \\;",
+        "D=../open; find $D -maxdepth 0 -execdir sh -c 'cat private/b.txt' \\;",
+        "env -C .. find open -maxdepth 0 -execdir sh -c 'grep -r x' \\;",
+        "find ../open -name a.txt -execdir sh -c 'cat ../private/b.txt' \\;",
+      ],
+      runs: [
+        "find . -maxdepth 0 -execdir grep -r x \\;",
+        "find . -name '*.ts' -execdir grep -r x \\;",
+        "find . -name package.json -execdir ls -R \\;",
+        "find . -name package.json -execdir du -sh \\;",
+        "find packages -name package.json -execdir sh -c 'ls -R ..' \\;",
+        "find packages -name package.json -execdir sh -c 'cat $PWD/package.json' \\;",
+        "find packages -mindepth 1 -maxdepth 1 -execdir du -sh \\;",
+        "find ../open -name '*.txt' -execdir grep -r x \\;",
+        "find ../open -name '*.txt' -execdir sh -c 'ls -R' \\;",
+        "find ../open -name '*.txt' -execdir cp -r {} \"$PWD\" \\;",
+        "find . -type d -name lib -execdir sh -c 'rm -rf dist && mkdir dist' \\;",
+        "git grep --no-index -n x",
+        "git grep --no-index x src",
+        "cd packages && git grep --no-index x ../src",
+      ],
+    }),
+  )
+
+  it.live("a name with a space in a line that find starts is one name", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.flatMap(tmpdirScoped(), (folder) => Effect.promise(() => fs.realpath(folder)))
+      const project = path.join(root, "proj")
+      yield* Effect.promise(async () => {
+        for (const file of ["My Keys/b.txt", "open/a.txt", "proj/a.txt"])
+          await Bun.write(path.join(root, file), "Nothing.\n")
+      })
+      const scan = yield* CommandScan.Service
+      const held = [`${slashed(root)}/My Keys/*`]
+      for (const command of [
+        "find ../open -maxdepth 0 -execdir cat 'My Keys/b.txt' \\;",
+        "find ../open -maxdepth 0 -execdir sh -c 'cat \"My Keys/b.txt\"' \\;",
+        "find ../open -maxdepth 0 -exec sh -c 'cat \"{}/../My Keys/b.txt\"' \\;",
+        "find ../open -maxdepth 0 -exec sh -c 'cat {}/../My\\ Keys/b.txt' \\;",
+      ]) {
+        const { names } = yield* scan.read({
+          command,
+          cwd: project,
+          shell: "/bin/bash",
+          directory: project,
+          worktree: project,
+          git: true,
+          names: true,
+        })
+        const asked = names.flatMap((name) => CommandScan.namesAsked(name, held, held)).map(slashed)
+        expect({ command, asked: [...new Set(asked)] }).toEqual({ command, asked: held })
+      }
+    }),
+  )
+
   // One test for each shell: together they take about 30 s on a loaded Windows machine.
   for (const kind of ["bash", "pwsh", "cmd"] as const)
     it.live(`a command of ${kind} that takes a folder with all in it is held to the rules for what lies there`, () =>

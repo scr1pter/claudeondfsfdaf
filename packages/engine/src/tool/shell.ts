@@ -1514,6 +1514,15 @@ function writes(cmd: string, words: readonly string[]): Write[] {
   return [{ target: operands[operands.length - 1], sources: operands.slice(0, -1), folder: false }]
 }
 
+// A word, and the words in it where it is a line for a shell, as that shell reads them and without all their quotes. A
+// path joined to the letter of an option is a word of its own (`-fsrc/a.txt`).
+function wordsIn(raw: string) {
+  const text = bashWord(raw)
+  const words = text.match(/(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|[^\s;&|()<>="'\\])+/g) ?? []
+  const found = [text, ...words.map(bashWord), ...text.replace(/["']/g, "").split(/[\s;&|()<>=]+/)]
+  return [...new Set(found.flatMap((word) => (/^-\w[^/]*\//.test(word) ? [word, word.slice(2)] : [word])))]
+}
+
 // How many names of a line are looked up, and how many words from each folder it may stand in.
 const MOST_LOOKS = 40_000
 // What stands in a word for what only a run of the line tells.
@@ -2761,35 +2770,40 @@ const scanner = Effect.gen(function* () {
     return { names: [...found.values()], unknown: unknown || listed.looks > MOST_LOOKS }
   })
 
-  // What a command that find starts names above the folder find searches: `find a -exec cat {}/../b +`, and each word of
-  // `find a -execdir cat b ;`, which runs in the folder of what was found. What lies below find goes through itself.
-  const besides = (
-    program: { name: string; rest: string[]; exec: number },
-    started: readonly { says: boolean }[],
-    from?: string,
-  ) => {
-    if (program.name !== "find" || program.exec === -1) return []
+  // Where find starts, how far below that the first of what it finds lies, and whether `-execdir` stays there for it, as it
+  // does for `.` itself.
+  const searches = (program: { rest: string[]; exec: number }, from?: string) => {
     const given = program.rest.slice(0, program.exec).filter((word) => !/^-(?:[HLP]|O\d)$/.test(word))
     const end = given.findIndex((word) => /^(?:-|\\?[(!])/.test(word))
     const starts = given.slice(0, end === -1 ? undefined : end)
     const tests = end === -1 ? [] : given.slice(end)
-    const dir = program.rest.some((word) => /^-(?:exec|ok)dir$/.test(word))
     const least = Number(program.rest.find((_, index, all) => all[index - 1] === "-mindepth")) || 0
-    const words = [
-      ...new Set(program.rest.slice(program.exec + 1).flatMap((word) => [word, ...word.split(/[\s;&|()<>=]+/)])),
-    ]
+    return (starts.length ? starts : ["."]).map((start) => {
+      const depth = Math.max(least, foundItself(start, tests, from) ? 0 : 1)
+      return { start, depth, stays: depth === 0 && /^\.\.?$/.test(path.basename(start)) }
+    })
+  }
+
+  // What a command that find starts names above the folder find searches: `find a -exec cat {}/../b +`, and each word of
+  // `find a -execdir cat b ;`, which runs in the folder of what was found. What lies below find goes through itself.
+  const besides = (
+    program: { name: string; rest: string[]; raw: readonly string[]; exec: number; dir: boolean },
+    started: readonly { says: boolean }[],
+    // It goes through the folder it is in, which it does not name.
+    here: boolean,
+    from?: string,
+  ) => {
+    if (program.name !== "find" || program.exec === -1) return []
+    const words = [...new Set([...program.raw.slice(program.exec + 1).flatMap(wordsIn), ...(here ? ["."] : [])])]
     // Only a program that goes through what it is given reaches all that lies there, and not find for it.
     const through =
       started.some((item) => item.says) ||
       words.some((word) => THROUGH.has(path.basename(word)) || DEEP.test(word)) ||
       words.some((name) => words.some((word) => DEEP_IN.get(name)?.test(word)))
-    return (starts.length ? starts : ["."]).flatMap((start) => {
-      const depth = Math.max(least, foundItself(start, tests, from) ? 0 : 1)
-      // For `.` itself, `-execdir` stays there.
-      const stays = depth === 0 && /^\.\.?$/.test(path.basename(start))
-      return words.flatMap((word) => {
+    return searches(program, from).flatMap(({ start, depth, stays }) =>
+      words.flatMap((word) => {
         const own = /^\{\}[\\/]+/.exec(word)?.[0]
-        if (!own && (!dir || /^(?:$|[-~$+/\\]|\{\}$)/.test(word))) return []
+        if (!own && (!program.dir || /^(?:$|[-~$+/\\]|\{\}$)/.test(word))) return []
         const text = word.slice(own?.length ?? 0)
         const up = /^(?:\.\.?(?:[\\/]+|$))*/.exec(text)?.[0] ?? ""
         const name = text.slice(up.length)
@@ -2803,8 +2817,8 @@ const scanner = Effect.gen(function* () {
             ways.map((moves) => ({ text: `${start}/${"../".repeat(index + 1)}${item}`, through, moves })),
           ),
         ).flat()
-      })
-    })
+      }),
+    )
   }
 
   // Whether find can find the folder it starts in as well, by those of its tests that say so before it runs.
@@ -3139,6 +3153,64 @@ const scanner = Effect.gen(function* () {
         Effect.succeed(start ? [start] : [...places.all]),
       )
     })
+    // `find x -exec cat {} +` goes through x as `find x` does, and `timeout 5 grep -r a` as grep does.
+    const programsOf = list.map((item) =>
+      CloudCli.chain(item.tokens, shellKind === "bash").map((written, index) => {
+        // `git grep --no-index` goes through a folder as `grep -r` does.
+        const grep = written[0] === "git" && written.includes("--no-index") ? written.indexOf("grep") : -1
+        const run =
+          grep > 0 ? ["grep", "-r", ...written.slice(grep + 1).filter((word) => word !== "--no-index")] : written
+        const name = path.basename(index === 0 && grep < 1 ? (item.cmd ?? "") : run[0]).replace(/\.exe$/i, "")
+        const rest = run.slice(1).map((word) => word.replace(/["']/g, ""))
+        const exec = name === "find" ? rest.findIndex((word) => CloudCli.FIND_EXEC.has(word)) : -1
+        const deep = DEEP_IN.get(name) ?? DEEP_IN.get(`${ps ? "ps" : shellKind} ${name}`)
+        return {
+          name,
+          rest,
+          raw: run.slice(1),
+          exec,
+          // Whether what it starts runs in the folder of what was found.
+          dir: name === "find" && rest.some((word) => /^-(?:exec|ok)dir$/.test(word)),
+          sought: searched(run),
+          says: rest.some((word) => DEEP.test(word) || deep?.test(word)),
+          // `find . -exec rm -Rf {} +` follows no link.
+          links:
+            THROUGH.has(name) &&
+            rest
+              .slice(0, exec === -1 ? undefined : exec)
+              .some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word)),
+        }
+      }),
+    )
+    // `-execdir` runs its command in the folder of what was found: the one find starts in, or the one that is in.
+    const ran = yield* Effect.forEach(programsOf, (programs, position) => {
+      const find = shellKind === "bash" ? programs.find((program) => program.dir) : undefined
+      if (!find) return Effect.succeed(sent[position])
+      const start = starts[position]
+      const from = sent[position].length ? sent[position] : start ? [start] : [...places.all]
+      return Effect.forEach(
+        from.flatMap((at) =>
+          searches(find, at).flatMap((search) =>
+            complete(search.start).flatMap((name) => (name.includes(UNKNOWN) ? [] : [{ ...search, at, name }])),
+          ),
+        ),
+        (item) =>
+          wordPath(shellWord(item.name, item.at, ps, shell), item.at, ps, shell, reachedPath).pipe(
+            Effect.map((file) =>
+              file ? [file, ...(item.depth === 0 && !item.stays ? [path.dirname(file)] : [])] : [],
+            ),
+          ),
+      ).pipe(
+        Effect.map((files) => [
+          ...new Set(
+            files
+              .flat()
+              .filter((file) => kindOf(file) === "folder")
+              .map(led),
+          ),
+        ]),
+      )
+    })
     const askedWord = Effect.fnUntraced(function* (text: string, node?: Node) {
       const whole = shellWord(text, cwd, ps, shell)
       // Code names the environment (`node -e "log(process.env.A)"`). Any other word may be a file of that name.
@@ -3327,26 +3399,7 @@ const scanner = Effect.gen(function* () {
     scan.names = outside({
       line: root.text,
       words: list.flatMap((item, position) => {
-        // `find x -exec cat {} +` goes through x as `find x` does, and `timeout 5 grep -r a` as grep does.
-        const programs = CloudCli.chain(item.tokens, shellKind === "bash").map((run, index) => {
-          const name = path.basename(index === 0 ? (item.cmd ?? "") : run[0]).replace(/\.exe$/i, "")
-          const rest = run.slice(1).map((word) => word.replace(/["']/g, ""))
-          const exec = name === "find" ? rest.findIndex((word) => CloudCli.FIND_EXEC.has(word)) : -1
-          const deep = DEEP_IN.get(name) ?? DEEP_IN.get(`${ps ? "ps" : shellKind} ${name}`)
-          return {
-            name,
-            rest,
-            exec,
-            sought: searched(run),
-            says: rest.some((word) => DEEP.test(word) || deep?.test(word)),
-            // `find . -exec rm -Rf {} +` follows no link.
-            links:
-              THROUGH.has(name) &&
-              rest
-                .slice(0, exec === -1 ? undefined : exec)
-                .some((word) => /^(?:-\w*[LR]\w*|--follow|-follow|--dereference.*)$/.test(word)),
-          }
-        })
+        const programs = programsOf[position]
         const whole = programs.some((program) => THROUGH.has(program.name))
         const says = programs.some((program) => program.says)
         const text = renamed ? undefined : searched(item.tokens)
@@ -3370,7 +3423,7 @@ const scanner = Effect.gen(function* () {
         })
         const named = words.filter((word) => !word.text.startsWith("-")).length - (text === undefined ? 1 : 0)
         // Without a folder such a program goes through the one the line is in. The word after an option may be its value.
-        const here = programs.some(({ name, rest, sought, says }) => {
+        const goes = ({ name, rest, sought, says }: (typeof programs)[number]) => {
           const paths = (
             name === "find" ? rest.filter((word) => !/^-(?:[HLP]|O\d)$/.test(word)).slice(0, 1) : rest
           ).filter(
@@ -3383,9 +3436,13 @@ const scanner = Effect.gen(function* () {
           return HERE_DEEP.has(name)
             ? says
             : HERE.has(name) && !(["ack", "ag", "rg"].includes(name) && input.fed(item.node))
+        }
+        const all =
+          (links && named < 1) || programs.some(goes) ? [...words, { ...at, text: ".", script: false }] : words
+        const beside = programs.flatMap((program, index) => {
+          const after = programs.slice(index + 1)
+          return besides(program, after, after.some(goes), at.from)
         })
-        const all = (links && named < 1) || here ? [...words, { ...at, text: ".", script: false }] : words
-        const beside = programs.flatMap((program, index) => besides(program, programs.slice(index + 1), at.from))
         // The folder `env -C` names is read from where the line is, and the rest from there.
         const folders = entered[position]
         const own = new Set(folders.map((text) => all.findIndex((word) => word.text.endsWith(text))))
@@ -3765,7 +3822,7 @@ const scanner = Effect.gen(function* () {
     // With any other, nothing of the line is saved. bash's `coproc` takes its input from the rest of the line.
     scan.leaves = { folders: [...places.left], last: places.end, lost: places.untold, made: places.made }
     scan.from = (node) => stands(node).pipe(Effect.map((folder) => (folder ? [folder] : [...places.all])))
-    scan.sent = (node) => sent[list.findIndex((item) => item.node.id === node.id)] ?? []
+    scan.sent = (node) => ran[list.findIndex((item) => item.node.id === node.id)] ?? []
     const open = (item: (typeof list)[number]) => item.cmd === "coproc" || input.fed(item.node)
     if (!list.some((item) => open(item) && !BashArity.always(item.tokens, ps))) return scan
     scan.always.clear()
@@ -3780,8 +3837,9 @@ const scanner = Effect.gen(function* () {
     shell: string,
     instance: ScanPlace,
     changed = false,
-    // How many lines may still be read, so that lines in one another come to an end.
-    left = { lines: 100 },
+    // How many lines may still be read, so that lines in one another come to an end, and how many times 200 letters of
+    // them in the folders they are sent to.
+    left = { lines: 100, sent: 100 },
   ): Effect.fn.Return<Scan, Effect.Error<ReturnType<typeof collect>>> {
     const scan = yield* collect(root, cwd, ps, shell, instance, changed)
     const kind = ShellID.toKind(Shell.name(shell))
@@ -3799,16 +3857,19 @@ const scanner = Effect.gen(function* () {
       const line = handed(node, cwd, ps, shell, settings, input.behind)
       const starts = scan.from ? yield* scan.from(node) : [cwd]
       // A rule holds what the line names in the folder it is sent to, and the rest is asked as from where it is handed on.
-      const sent = scan.sent?.(node) ?? []
+      const named = scan.sent?.(node) ?? []
       if (!line) {
         const words = parts(node).map((item) => shellWord(item.text, cwd, ps, shell))
         const runs = CloudCli.started(words, true)
         const quiet = (runs.length > 0 ? runs : [words]).every((run) => QUIET.has(path.basename(run[0] ?? "true")))
-        if (kind === "bash" && !quiet) reads([...starts, ...sent], false)
+        if (kind === "bash" && !quiet) reads([...starts, ...named], false)
         continue
       }
       scan.reaches = true
       left.lines -= starts.length
+      left.sent -= named.length * Math.ceil(line.text.length / 200)
+      const sent = left.sent < 0 ? [] : named
+      if (sent.length < named.length) scan.names = both(scan.names, Effect.succeed({ names: [], unknown: true }))
       if (line.open || left.lines < 0) unread(scan, source(node))
       if (!line.text.trim() || left.lines < 0) continue
       for (const [index, folder] of [...starts, ...sent].entries()) {
