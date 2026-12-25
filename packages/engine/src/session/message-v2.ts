@@ -732,18 +732,22 @@ export function latest(msgs: WithParts[]) {
   let user: User | undefined
   let assistant: Assistant | undefined
   let finished: Assistant | undefined
+  // The latest user message a reply was begun for. One after it waits for its own, also where its ID, made on a device
+  // whose clock is a little behind or sent over a slow connection, sorts before that of the reply before it.
+  let answered: MessageID | undefined
   for (const msg of msgs) {
     const info = msg.info
+    if (info.role === "assistant" && (!answered || info.parentID > answered)) answered = info.parentID
     if (info.role === "user" && (!user || info.id > user.id)) user = info
     if (info.role === "assistant" && (!assistant || info.id > assistant.id)) assistant = info
     if (info.role === "assistant" && info.finish && (!finished || info.id > finished.id)) finished = info
   }
   const tasks = msgs.flatMap((m) =>
-    finished && m.info.id <= finished.id
+    finished && answered && m.info.id <= finished.id && m.info.id <= answered
       ? []
       : m.parts.filter((p): p is CompactionPart | SubtaskPart => p.type === "compaction" || p.type === "subtask"),
   )
-  return { user, assistant, finished, tasks }
+  return { user, assistant, finished, answered, tasks }
 }
 
 export function fromError(

@@ -176,6 +176,70 @@ test("Add stays busy while this computer's memory is read, so a second click add
   expect(root.querySelector('[data-model="qwen3:8b"]')).not.toBeNull()
 })
 
+test("a server read by its address stays, ticked as it was, when a search does not find it", async () => {
+  const away: LocalServer = {
+    ...server,
+    name: "Rack",
+    origin: "http://10.0.0.7:8000",
+    baseURL: "http://10.0.0.7:8000/v1",
+  }
+  const searches: PromiseWithResolvers<{ data?: LocalServer[]; error?: unknown }>[] = []
+  const client = {
+    local: {
+      detect: () => {
+        searches.push(Promise.withResolvers())
+        return searches.at(-1)!.promise
+      },
+      probe: async () => ({ data: { server: away } }),
+      recommend: async () => ({ data: undefined }),
+    },
+  }
+  const reader = {
+    client: () => client,
+    status: () => undefined,
+    remote: () => undefined,
+  } as unknown as LocalStatusReader
+  const root = document.createElement("div")
+  document.body.append(root)
+  cleanups.push(web.render(() => solid.createComponent(Setup, { reader }), root))
+  const boxes = () => [...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  const listed = () => boxes().map((box) => box.checked)
+  const press = (label: string) =>
+    [...root.querySelectorAll("button")].find((button) => button.textContent === label)!.click()
+
+  // The first search is still going when the person reads an address, and ends after it.
+  await settle(() => searches.length === 1)
+  type(root.querySelector<HTMLInputElement>('[aria-label="Server address"]')!, "10.0.0.7:8000")
+  press("Read server")
+  await settle(() => boxes().length === 1)
+  searches[0]!.resolve({ data: [server] })
+  await settle(() => boxes().length === 2)
+  expect(listed()).toEqual([true, true])
+  expect(root.textContent).toContain("Rack")
+
+  // The next search finds the one on this computer alone. The other stays, and stays without its tick.
+  boxes()[1]!.click()
+  press("Find again")
+  await settle(() => searches.length === 2)
+  searches[1]!.resolve({ data: [server] })
+  await settle(() => !root.textContent!.includes("Looking for model servers"))
+  expect(listed()).toEqual([true, false])
+  expect(root.textContent).toContain("Rack")
+
+  // A search that finds it lists it once, and one that fails keeps it.
+  press("Find again")
+  await settle(() => searches.length === 3)
+  searches[2]!.resolve({ data: [server, away] })
+  await settle(() => listed().every(Boolean))
+  expect(boxes()).toHaveLength(2)
+  press("Find again")
+  await settle(() => searches.length === 4)
+  searches[3]!.resolve({ error: {} })
+  await settle(() => !root.textContent!.includes("Looking for model servers"))
+  expect(root.textContent).toContain("Rack")
+  expect(listed()).toEqual([true])
+})
+
 type Asked = { model?: string; role: string; directory?: string }
 
 // A wizard at its first step over an engine whose one server answers with `models`, recording what it saves and turns

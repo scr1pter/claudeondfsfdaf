@@ -12,11 +12,34 @@ export const BRAIN_TABS: readonly { value: BrainTab; label: VxsKey }[] = [
   { value: "backup", label: "vxs.brain.tab.backup" },
 ]
 
-export const BRAIN_SECTIONS: readonly { section: VxsKey; tab: BrainTab; keywords: string[] }[] = [
+export const BRAIN_SECTIONS: readonly {
+  section: VxsKey
+  tab: BrainTab
+  keywords: string[]
+  /** The settings of the section, each found by its own name. */
+  rows?: VxsKey[]
+}[] = [
   {
     section: "vxs.brain.section.memory",
     tab: "memory",
-    keywords: ["remember", "learn", "lesson", "decision", "preference", "fact", "pinned", "archived", "about you"],
+    keywords: [
+      "remember",
+      "learn",
+      "lesson",
+      "decision",
+      "preference",
+      "fact",
+      "pinned",
+      "archived",
+      "about you",
+      "formats",
+      "workflow",
+      "what you mean",
+      "tools",
+      "sources",
+      "style",
+    ],
+    rows: ["vxs.brain.memory.learn", "vxs.brain.about.model"],
   },
   {
     section: "vxs.brain.section.review",
@@ -48,7 +71,12 @@ export const BRAIN_SECTIONS: readonly { section: VxsKey; tab: BrainTab; keywords
     tab: "documents",
     keywords: ["search by meaning", "search model", "download", "embedding"],
   },
-  { section: "vxs.brain.section.backup", tab: "backup", keywords: ["backup", "vault", "nightly", "github"] },
+  {
+    section: "vxs.brain.section.backup",
+    tab: "backup",
+    keywords: ["backup", "vault", "nightly", "github"],
+    rows: ["vxs.brain.backup.where", "vxs.brain.backup.repository", "vxs.brain.backup.nightly"],
+  },
   { section: "vxs.brain.section.versions", tab: "backup", keywords: ["restore", "versions"] },
   { section: "vxs.brain.section.code", tab: "backup", keywords: ["recovery code", "delete the vault"] },
 ]

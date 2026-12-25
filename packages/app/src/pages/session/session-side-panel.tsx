@@ -1842,6 +1842,8 @@ export function CodespaceWorkbench(props: {
   }
   /** The session panel's follow store, which outlives this editor. */
   follow?: AgentFollow
+  /** Whether a question of this chat's agent waits for its answer. */
+  asking?: () => boolean
 }) {
   const file = useFile()
   const sdk = useSDK()
@@ -2140,10 +2142,11 @@ export function CodespaceWorkbench(props: {
     )
   })
   const followedAgent = createMemo<ReturnType<typeof follow.following>>(() => {
-    const agent = follow.following()
-    if (!agent || isOwnAgent(agent.agentId)) return agent
-    const cursor = ownCursor()
-    return cursor && { ...cursor, name: cursor.agentName }
+    const last = follow.following()
+    const cursor = !last || isOwnAgent(last.agentId) ? undefined : ownCursor()
+    const agent = !last || isOwnAgent(last.agentId) ? last : cursor && { ...cursor, name: cursor.agentName }
+    // An open question goes first: what is being edited is said again once it is answered.
+    return agent?.state === "editing" && props.asking?.() ? { ...agent, state: "landed" as const } : agent
   })
   const followingAgent = createMemo(() => {
     const last = followedAgent()
@@ -4109,6 +4112,8 @@ export function SessionSidePanel(props: {
   reviewSnap: boolean
   size: Sizing
   chat?: PromptInputProps["chat"]
+  /** Whether a question of this chat's agent waits for its answer. */
+  asking: () => boolean
 }) {
   const layout = useLayout()
   const settings = useSettings()
@@ -4652,10 +4657,10 @@ export function SessionSidePanel(props: {
   // Root session → the turn last toasted; undefined when it was not known.
   const followToasts = new Map<string, string | undefined>()
   const sessionParent = (sessionID: string) => sync().session.get(sessionID)?.parentID
-  let followToast: number | undefined
+  let followToast: { id: number; root: string } | undefined
   const withdraw = () => {
     setWatchOffer(undefined)
-    if (followToast !== undefined) toaster.dismiss(followToast)
+    if (followToast) toaster.dismiss(followToast.id)
     followToast = undefined
   }
   onCleanup(() => setWatchOffer(undefined))
@@ -4674,6 +4679,8 @@ export function SessionSidePanel(props: {
   })
   // The file being written: no edit that waits for an answer, and none that came to nothing.
   const writing = createMemo(() => {
+    // A question of the agent goes first. The redesign's line over the message box stands back by itself.
+    if (!signature() && props.asking()) return
     const target = agentFollow.target()
     const cursor = agentFollow
       .cursors()
@@ -4684,7 +4691,11 @@ export function SessionSidePanel(props: {
     on(
       writing,
       (now) => {
-        if (!now) return withdraw()
+        if (!now) {
+          // Taken away by a question, it was hardly seen: the turn's next edit offers it again.
+          if (followToast && props.asking()) followToasts.delete(followToast.root)
+          return withdraw()
+        }
         const target = now.target
         // The Codespace only opens at desktop widths, so there is nothing to watch below them.
         if (!target || !settings.editor.followAgent() || !isDesktop() || codespaceOpen()) return
@@ -4715,11 +4726,14 @@ export function SessionSidePanel(props: {
               file: fileBasename(target.path),
               open: vectorspaceTab,
             })
-          followToast = showToast({
-            title: `${agent} is editing ${fileBasename(target.path)}`,
-            description: target.path,
-            actions: [{ label: "Watch", onClick: vectorspaceTab }],
-          })
+          followToast = {
+            root,
+            id: showToast({
+              title: `${agent} is editing ${fileBasename(target.path)}`,
+              description: target.path,
+              actions: [{ label: "Watch", onClick: vectorspaceTab }],
+            }),
+          }
         }
         if (now.landed) return offer()
         // A call that asks first, or fails at once, says so a moment after it starts.
@@ -4926,6 +4940,7 @@ export function SessionSidePanel(props: {
             chat={props.chat}
             onClose={closePanel}
             follow={agentFollow}
+            asking={props.asking}
           />
         </Suspense>
       </Show>

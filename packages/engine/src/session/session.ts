@@ -18,6 +18,7 @@ import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Database } from "@vectordevai/core/database/database"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { MemoryWords } from "@vectordevai/core/session/memory-words"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventV2 } from "@vectordevai/core/event"
 import { EventTable } from "@vectordevai/core/event/sql"
@@ -36,6 +37,7 @@ import { like } from "drizzle-orm"
 import { sql } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
 import { lt } from "drizzle-orm"
+import { max } from "drizzle-orm"
 import { or } from "drizzle-orm"
 import type { SQL } from "drizzle-orm"
 import { MessageTable, PartTable, SessionMessageTable, SessionTable } from "@vectordevai/core/session/sql"
@@ -680,6 +682,8 @@ export interface Interface {
     field: string
     delta: string
   }) => Effect.Effect<void>
+  /** The session's message ID that sorts last. A message stored after it takes `MessageID.after` of it. */
+  readonly newestMessageID: (sessionID: SessionID) => Effect.Effect<MessageID | undefined>
   /** Finds the first message matching the predicate, searching newest-first. */
   readonly findMessage: (
     sessionID: SessionID,
@@ -1085,11 +1089,12 @@ const layer: Layer.Layer<
         ...(PlanHold.held(original.permission) ? { permission: [PlanHold.RULE] } : {}),
       })
       yield* SessionAccounting.invalidate(db, session.id)
-      const msgs = yield* messages({ sessionID: input.sessionID })
+      const all = yield* messages({ sessionID: input.sessionID })
+      const order = input.messageID ? MessageOrder.to(all, input.messageID) : undefined
+      const msgs = order ? all.filter((msg) => order(msg) < 0) : all
       const idMap = new Map<string, MessageID>()
 
       for (const msg of msgs) {
-        if (input.messageID && msg.info.id >= input.messageID) break
         const newID = MessageID.ascending()
         idMap.set(msg.info.id, newID)
 
@@ -1299,6 +1304,17 @@ const layer: Layer.Layer<
       )
     })
 
+    const newestMessageID: Interface["newestMessageID"] = Effect.fn("Session.newestMessageID")(function* (sessionID) {
+      const row = yield* db
+        .select({ id: max(MessageTable.id) })
+        .from(MessageTable)
+        // Every ID made from a time sorts before "msg_g".
+        .where(and(eq(MessageTable.session_id, sessionID), lt(MessageTable.id, MessageID.make("msg_g"))))
+        .get()
+        .pipe(Effect.orDie)
+      return row?.id ? MessageID.make(row.id) : undefined
+    })
+
     /** Finds the first message matching the predicate, searching newest-first. */
     const findMessage: Interface["findMessage"] = Effect.fn("Session.findMessage")(function* (sessionID, predicate) {
       const size = 50
@@ -1347,6 +1363,7 @@ const layer: Layer.Layer<
       updatePart,
       getPart,
       updatePartDelta,
+      newestMessageID,
       findMessage,
     })
   }),

@@ -11,6 +11,8 @@ export const MessageID = Schema.String.check(Schema.isStartsWith("msg")).pipe(
   Schema.brand("MessageID"),
   statics((s) => ({
     ascending: (id?: string) => s.make(Identifier.ascending("message", id)),
+    /** For a message that is stored after `newest`, the conversation's newest one (Session.newestMessageID). */
+    after: (newest: string | undefined) => s.make(Identifier.after("message", newest)),
   })),
 )
 
