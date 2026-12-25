@@ -17,6 +17,7 @@ import {
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
+import { pathKey } from "@/utils/path-key"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { branchRows } from "./branch-rows"
@@ -45,6 +46,9 @@ export function BranchChip(props: { branch: string }) {
   // Every agent in this checkout works on the branch, so any running session blocks a switch.
   const busy = createMemo(() => sync().data.session.some((session) => sync().data.session_working(session.id)))
   const managed = createMemo(() => isManagedWorkspaceBranch(props.branch))
+  // An agent's workspace has Review & merge; what a session does in a worktree of its own comes back through git.
+  const ownWorktree = () =>
+    !managed() && !!sync().project?.sandboxes?.some((folder) => pathKey(folder) === pathKey(sdk().directory))
   // Until the branches are read, a name can be one of them: it is neither offered as a new branch nor created.
   const unread = () => store.loading && store.branches.length === 0
   const rows = createMemo(() => {
@@ -257,6 +261,9 @@ export function BranchChip(props: { branch: string }) {
             )}
           </For>
         </div>
+        <Show when={ownWorktree()}>
+          <p data-vxs-part="branch-note">{language.t("vxs.header.branch.ownWorktree", { branch: props.branch })}</p>
+        </Show>
         <div role="separator" data-vxs-part="branch-separator" />
         <button
           type="button"
