@@ -941,6 +941,20 @@ function wrapInSapModelParams(variants: Record<string, Record<string, any>>): Re
   return Object.fromEntries(Object.entries(variants).map(([k, v]) => [k, { modelParams: v }]))
 }
 
+/** The thinking budget in a request's options, by whether the package adds it to the reply limit or it counts within. */
+export function thinkingBudget(options: Record<string, unknown>) {
+  const read = (value: unknown, key: string) => {
+    const budget = isRecord(value) ? value[key] : undefined
+    return typeof budget === "number" ? budget : 0
+  }
+  const sap = isRecord(options.modelParams) ? options.modelParams.thinking : undefined
+  return {
+    beside: read(options.thinking, "budgetTokens") + read(options.reasoningConfig, "budgetTokens"),
+    within:
+      read(options.thinking, "budget_tokens") + read(sap, "budget_tokens") + read(options.reasoning, "max_tokens"),
+  }
+}
+
 function googleThinkingVariants(model: Pick<Traits, "api">): Record<string, Record<string, any>> {
   const id = model.api.id.toLowerCase()
   if (id.includes("2.5")) {
