@@ -538,6 +538,8 @@ test.describe("signature overlays by keyboard", () => {
     const row = menu.getByRole("menuitem", { name: "Density" })
     const sub = page.getByRole("menu", { name: "Density", exact: true })
     await expect(menu.getByRole("menuitemradio", { name: "Manual" })).toBeFocused()
+    // The menu's own first focus comes in a timer, and would shut a submenu opened before it.
+    await timers(page)
     for (const _ of [1, 2, 3]) await page.keyboard.press("ArrowDown")
     await expect(row).toBeFocused()
     await page.keyboard.press("ArrowRight")
