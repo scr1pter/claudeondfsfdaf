@@ -1757,8 +1757,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       })
       // The files a rule names are those of that folder as well.
       const asked = yield* beside()
-      expect((yield* asked("env -C .. sh -c 'cat private/b.txt'")).read.reads).toEqual(["../private/b.txt"])
-      expect((yield* asked("env -C src sh -c 'echo x > a.ts'")).read.writes).toEqual(["a.ts", "src/a.ts"])
+      expect((yield* asked("env -C .. sh -c 'cat private/b.txt'")).read.reads.map(slashed)).toEqual([
+        "../private/b.txt",
+      ])
+      expect((yield* asked("env -C src sh -c 'echo x > a.ts'")).read.writes.map(slashed)).toEqual(["a.ts", "src/a.ts"])
     }),
   )
 
