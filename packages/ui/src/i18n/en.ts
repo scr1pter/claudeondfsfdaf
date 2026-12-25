@@ -296,6 +296,7 @@ export const dict: Record<string, string> = {
   "ui.message.size.standard": "Standard task",
   "ui.message.size.thorough": "Thorough task",
   "ui.message.queued": "Queued",
+  "ui.message.brief": "Instructions Vector added",
   "ui.message.attachment.alt": "attachment",
 
   "ui.patch.action.deleted": "Deleted",
