@@ -71,7 +71,7 @@ import { withoutShots, withShots } from "@/features/preview-inspect/preview-insp
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
 import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/features/background-tasks/stop-helpers"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
-import { forgetSent, noteSent, takeUnread } from "@/features/followup/unread"
+import { beforeStop, forgetSent, noteSent, type UnreadQueue } from "@/features/followup/unread"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
 import { readSignatureMirror } from "@/signature/flag"
 import { messageSent } from "@/signature/frame/sent"
@@ -1128,7 +1128,7 @@ type PromptSubmitInput = {
   plan?: { waiting: Accessor<boolean>; close: () => Promise<boolean> }
   onAbort?: () => void
   /** Asked at a Stop: what keeps the messages the run had not read. True once kept; they then leave the conversation. */
-  unread?: (sessionID: string) => (drafts: FollowupDraft[]) => Promise<boolean>
+  unread?: (sessionID: string) => UnreadQueue | undefined
   /** What Stop, Esc and Ctrl+G stop when no scope is named (Settings → General → Stop button). */
   stopScope?: Accessor<StopScope>
   /** The live background helpers under the root session, for "Stop including helpers" and the toast after a Stop. */
@@ -1378,16 +1378,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     client: sdk().client,
     capabilities: input.capabilities?.() ?? serverSync().capabilities?.() ?? NO_CAPABILITIES,
     targets: input.helpers?.() ?? NO_HELPERS,
-    unread: input.unread?.(sessionID),
+    // What the stopped run had not read waits above the box again.
+    queue: input.unread?.(sessionID),
   })
-
-  // What the stopped run had not read waits above the box again.
-  const takeBackUnread = (target: ReturnType<typeof stopTarget>) => {
-    if (target.unread) void takeUnread({ client: target.client, sessionID: target.sessionID, keep: target.unread })
-  }
 
   // "Stop including helpers": the main turn and every helper this conversation started (5.I.2).
   const stopAll = async (target: ReturnType<typeof stopTarget>) => {
+    const unread = beforeStop(target)
     const result = await stopSession(target).catch((error: unknown) => {
       showToast({
         variant: "error",
@@ -1396,8 +1393,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
       return undefined
     })
+    if (!result || result.goesOn) unread.failed()
     if (!result) return
-    takeBackUnread(target)
+    if (!result.goesOn) void unread.stopped()
     if (result.failed > 0) {
       showToast({
         variant: "error",
@@ -1453,6 +1451,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     if (pending.has(pendingKey(sessionID))) return Promise.resolve()
     if (scope === "all") return stopAll(target)
+    const unread = beforeStop(target)
     const stopped = await target.client.session
       .abort({
         sessionID,
@@ -1467,7 +1466,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         title: language.t("prompt.toast.stopFailed.title"),
         description: language.t("prompt.toast.stopFailed.description"),
       })
-    if (stopped) takeBackUnread(target)
+    if (!stopped) unread.failed()
+    if (stopped) void unread.stopped()
     const left = target.targets.count
     if (left === 0 || !stopped) return stopped
     showToast({
