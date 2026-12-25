@@ -137,6 +137,8 @@ const provider = Effect.acquireRelease(
       refuses: (_: { model: string; summary: boolean; text: string }) => false,
       /** What the model thinks before it writes, out of the reply it is asked for. */
       thinks: 0,
+      /** Never answer a request for a summary. */
+      hangs: false,
       /** The models without credit. */
       broke: [] as string[],
       /** The tool calls to answer the next requests with, one each. */
@@ -173,6 +175,7 @@ const provider = Effect.acquireRelease(
             },
             { status: 400 },
           )
+        if (summary && state.hangs) return new Promise<Response>(() => {})
         const spent = asked <= state.thinks
         const call = summary || spent ? undefined : state.calls.shift()
         const chunk = (delta: Json, finish?: string) =>
@@ -1021,6 +1024,37 @@ describe("a smaller model chosen between two turns", () => {
           ["small", false],
         ])
         expect(sent[1]!.text).toContain("src/file3.ts")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "has the model before it try again where the person stopped it, and take turns with it where both failed",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* test.send(work(1, 90_000), "large")
+        yield* test.send(work(2, 90_000), "large")
+        test.state.refuses = (request) => request.model === "small" && request.summary
+        test.state.hangs = true
+        const running = yield* test.send(work(3)).pipe(Effect.forkChild)
+        yield* pollWithTimeout(
+          Effect.sync(() => (summaries(test.seen) > 0 ? true : undefined)),
+          "the summary was never asked for",
+        )
+        yield* test.prompt.cancel(test.chat.id)
+        yield* Fiber.await(running)
+        test.state.hangs = false
+
+        test.state.broke = ["large"]
+        const models = (sent: Seen[]) => [...new Set(sent.map((item) => `${item.model} ${item.summary}`))]
+        expect(models((yield* test.send(work(4))).sent)).toEqual(["large true"])
+        expect(models((yield* test.send(work(5))).sent)).toEqual(["small true"])
+        test.state.broke = []
+        const { reply, sent } = yield* test.send(work(6))
+        expect(failure(reply)).toBeUndefined()
+        expect(models(sent)).toEqual(["large true", "small false"])
       }),
     { git: true },
     60_000,
