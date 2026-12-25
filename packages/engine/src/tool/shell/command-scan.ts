@@ -58,9 +58,12 @@ export const node = makeGlobalNode({
 })
 
 const found = (
-  scan: Pick<Effect.Success<ReturnType<Effect.Success<typeof ShellScan>>>, "dirs" | "writes" | "reads" | "cloud">,
+  scan: Pick<
+    Effect.Success<ReturnType<Effect.Success<typeof ShellScan>>>,
+    "dirs" | "spread" | "writes" | "reads" | "cloud"
+  >,
 ) => ({
-  directories: [...scan.dirs],
+  directories: [...new Set([...scan.dirs, ...scan.spread])],
   writes: [...scan.writes],
   reads: [...scan.reads],
   asks: [...scan.cloud].map(([resource, item]) => ({ action: item.permission, resource })),
