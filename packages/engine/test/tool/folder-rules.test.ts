@@ -146,4 +146,26 @@ describe("a rule that denies a folder outside", () => {
       }
     }),
   )
+
+  it.instance("takes no place of a file search from the files that are left", () =>
+    Effect.gen(function* () {
+      const { outside, held, rules } = yield* setup()
+      const files = (folder: string, count: number) =>
+        Effect.promise(() =>
+          Promise.all(Array.from({ length: count }, (_, i) => Bun.write(path.join(outside, folder, `${i}.txt`), ""))),
+        )
+      yield* files("private", 150)
+      const glob = yield* (yield* GlobTool).init()
+      const search = glob.execute({ pattern: "**/*.txt", path: outside }, context(rules(held)))
+      const few = yield* search
+      expect(few.output).toBe(path.join(outside, "shared/c.txt"))
+      expect(few.metadata).toMatchObject({ count: 1, truncated: false })
+
+      yield* files("shared", 150)
+      const many = yield* search
+      expect(many.output).not.toContain("private")
+      expect(many.output).toContain("Results are truncated")
+      expect(many.metadata).toMatchObject({ count: 100, truncated: true })
+    }),
+  )
 })

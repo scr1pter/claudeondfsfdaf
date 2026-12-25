@@ -13,24 +13,25 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
+import { Git } from "@/git"
 import {
   applyEdits,
   createScanner,
   findNodeAtLocation,
   format,
-  getNodeValue,
   modify,
   parse,
   parseTree,
+  type Node,
 } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
 import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { InstanceState } from "@/effect/instance-state"
-import { Context, Duration, Effect, Fiber, Layer, Option, RcMap, Schema, Semaphore } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Option, RcMap, Schema, Semaphore, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
@@ -142,7 +143,13 @@ function companyRulesOf(earlier: Info, config: Info): Info {
   const agents = (key: "agent" | "mode") =>
     mapValues(next[key] ?? {}, (agent, name) =>
       agent?.permission
-        ? { ...agent, permission: ConfigCompanyRules.later(earlier[key]?.[name]?.permission ?? {}, agent.permission) }
+        ? {
+            ...agent,
+            permission: ConfigCompanyRules.later(
+              earlier[key]?.[name]?.permission ?? {},
+              permissionWithTools({ tools: agent.tools, permission: agent.permission }, {}, { tools: agent.tools }),
+            ),
+          }
         : agent,
     ) as Info["agent"]
   return {
@@ -177,21 +184,26 @@ const withoutRules = (config: Info): Info => ({
 function agentsWithModes(config: Info, person: Info, outside: Info) {
   return Object.entries(config.mode ?? {}).reduce<NonNullable<Info["agent"]>>((agents, [name, mode]) => {
     const agent = agents[name]
+    const rules = mode.permission ?? {}
     const own = person.mode?.[name]?.permission ?? {}
     const words = pickBy(outside.mode?.[name]?.permission ?? {}, (rule) => typeof rule === "string")
-    const permission =
-      agent?.permission &&
-      writtenOut(
-        mapValues(agent.permission, (rule, tool) =>
-          Object.hasOwn(words, tool) ? words[tool] : rule,
-        ) as ConfigPermissionV1.Info,
-        omit(mode.permission ?? {}, Object.keys(words)),
-        outside.agent?.[name]?.permission ?? {},
-        (tool) => !Object.hasOwn(own, tool),
-      )
-    return mergeDeep(permission ? { ...agents, [name]: { ...agent, permission } } : agents, {
-      [name]: { ...mode, mode: "primary" as const },
-    }) as NonNullable<Info["agent"]>
+    const written = writtenOut(
+      omit(agent?.permission ?? {}, Object.keys(words)),
+      omit(rules, Object.keys(words)),
+      outside.agent?.[name]?.permission ?? {},
+      (tool) => !Object.hasOwn(own, tool),
+    )
+    const permission = ConfigCompanyRules.later(
+      pickBy(written, (rule, tool) => isRecord(rule) || !isRecord(rules[tool])) as ConfigPermissionV1.Info,
+      rules,
+    )
+    return {
+      ...agents,
+      [name]: {
+        ...(mergeDeep(agent ?? {}, { ...mode, mode: "primary" }) as typeof mode),
+        ...((agent?.permission || mode.permission) && { permission }),
+      },
+    }
   }, config.agent ?? {})
 }
 
@@ -865,6 +877,9 @@ export const use = serviceUse(Service)
 // Machine-local config layer inside .vector directories (ConfigUserFiles says why they stay gitignored).
 const LOCAL_CONFIG_FILES = ConfigUserFiles.LOCAL_CONFIG_FILES
 
+/** What each folder from the open one up to the top of the workspace may hold as settings of its own. */
+const FOLDER_SETTINGS = new Set(["vector.json", "vector.jsonc", "tui.json", "tui.jsonc", ".vector"])
+
 /** The folder the desktop copies a repository to for an agent in a workspace of its own. */
 const AGENT_COPY = /[\\/]parallel-workspace-runs[\\/][^\\/]+[\\/]workspace$/
 
@@ -924,7 +939,12 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   // jsonc-parser throws instead of doing nothing.
   if (patch === undefined) {
     const root = parseTree(input)
-    if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
+    const block = root && findNodeAtLocation(root, path.slice(0, -1))
+    if (!block) return input
+    // A comma after the only field, which JSONC allows, may not stand alone.
+    const only = block.children?.length === 1 && findNodeAtLocation(root, path)
+    const comma = only ? commaAfter(input, only.offset + only.length) : -1
+    if (input[comma] === ",") return patchJsonc(input.slice(0, comma) + input.slice(comma + 1), patch, path)
   }
   if (!isRecord(patch)) {
     const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
@@ -945,18 +965,37 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   }
   if (!node && path.length > 0 && Object.keys(patch).length === 0)
     return applyEdits(input, modify(input, path, {}, { formattingOptions: FORMATTING }))
-  // Of a key written twice the last counts and an edit would change the first, so its block is written out again.
+  // Of a key written twice the last counts and an edit would change the first.
   const keys = node?.children?.map((item) => item.children?.[0]?.value) ?? []
-  if (node && Object.keys(patch).some((key) => keys.indexOf(key) !== keys.lastIndexOf(key)))
-    return patchJsonc(
-      applyEdits(input, modify(input, path, getNodeValue(node), { formattingOptions: FORMATTING })),
-      patch,
-      path,
-    )
+  const twice = Object.keys(patch).find((key) => keys.indexOf(key) !== keys.lastIndexOf(key))
+  if (node && twice !== undefined) return patchJsonc(withoutCopy(input, node, twice), patch, path)
   if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
     return patchWords(input, patch, path)
 
   return Object.entries(patch).reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), input)
+}
+
+/** Takes one copy of a key out of its block. The last copy's value counts, in the place of the first. */
+function withoutCopy(input: string, block: Node, key: string) {
+  const items = block.children ?? []
+  const [first, second, ...more] = items.filter((item) => item.children?.[0]?.value === key)
+  const [old, value] = [first!.children![1]!, second!.children![1]!]
+  const end = (node: Node) => node.offset + node.length
+  const next = items[items.indexOf(second!) + 1]
+  const after = commaAfter(input, end(second!))
+  // The last one of its block may have no comma of its own, so the one before it goes.
+  const comma = input[after] === "," ? after : commaAfter(input, end(items.at(-2)!))
+  return applyEdits(input, [
+    ...(more.length > 0
+      ? []
+      : [{ offset: old.offset, length: old.length, content: input.slice(value.offset, end(value)) }]),
+    { offset: second!.offset, length: second!.length, content: "" },
+    {
+      offset: comma,
+      length: 1 + (next ? /^\s*/.exec(input.slice(comma + 1, next.offset))![0].length : 0),
+      content: "",
+    },
+  ])
 }
 
 /**
@@ -1639,6 +1678,59 @@ function heldChanges(
   return changes.includes(LOCAL_OFF) ? [LOCAL_OFF] : changes
 }
 
+/**
+ * Gives a copy of a workspace the approved files that git left out of it, such as Vector's own .vector/.gitignore keeps
+ * out: without them it holds other settings than the approved ones. Only what git ignores in both places is written, so
+ * none of it shows as a change of the agent. Answers with the files it wrote.
+ */
+async function copyIgnored(
+  parent: WorkspaceTrust.Snapshot,
+  child: WorkspaceTrust.Snapshot,
+  ignoredByGit: (directory: string, files: readonly string[]) => Promise<ReadonlySet<string>>,
+) {
+  const missing = WorkspaceTrust.missingFrom(parent, child).filter(
+    (item) => !lstatSync(path.join(child.workspace, item.file), { throwIfNoEntry: false }),
+  )
+  const files = missing.map((item) => item.file)
+  if (files.length === 0 || (await ignoredByGit(parent.workspace, files)).size < files.length) return []
+  const rules = Array.from(
+    new Set(
+      files.flatMap((file) => {
+        const parts = file.split(path.sep)
+        const index = parts.indexOf(".vector")
+        return index < 0 ? [] : [path.join(...parts.slice(0, index + 1), ".gitignore")]
+      }),
+    ),
+  )
+  const ignoredRules = await ignoredByGit(parent.workspace, rules)
+  const written: string[] = []
+  const write = async (file: string, content: Buffer, mode: number) => {
+    const target = path.join(child.workspace, file)
+    if (!FSUtil.writableInside(child.workspace, target)) return
+    await fsNode.mkdir(path.dirname(target), { recursive: true })
+    const made = await fsNode.writeFile(target, content, { flag: "wx", mode }).then(
+      () => true,
+      () => false,
+    )
+    if (made) written.push(target)
+  }
+  for (const file of rules) {
+    const source = path.join(parent.workspace, file)
+    if (ignoredRules.has(file) && FSUtil.writableInside(parent.workspace, source))
+      await write(file, await fsNode.readFile(source), 0o644)
+  }
+  // By the copy's own rules now, which can be older than the repository's.
+  const ignored = await ignoredByGit(child.workspace, files)
+  if (ignored.size === files.length)
+    for (const item of missing)
+      await write(
+        item.file,
+        item.content,
+        LOCAL_CONFIG_FILES.some((name) => name === path.basename(item.file)) ? 0o600 : item.mode & 0o777,
+      )
+  return written
+}
+
 const TaskSource = Schema.fromJsonString(Schema.Struct({ parentDirectory: Schema.String }))
 
 /**
@@ -2134,6 +2226,7 @@ const layer = Layer.effect(
     // An organization's config is the remote-config source's, so Vector Local decides each read of it.
     const http = EgressHttpClient.make(yield* HttpClient.HttpClient)
     const flock = yield* EffectFlock.Service
+    const git = yield* Git.Service
     // Edits to the files Vector Local reads apply, or are held, while this layer is up.
     yield* Effect.acquireRelease(Effect.sync(watchLocal), (stop) => Effect.sync(stop))
 
@@ -3229,15 +3322,36 @@ const layer = Layer.effect(
       )
     })
 
+    // Which of these files, by their path in the folder, git keeps out of its work tree there: ignored, and not tracked.
+    const ignoredByGit = Effect.fnUntraced(function* (directory: string, files: readonly string[]) {
+      if (files.length === 0) return new Set<string>()
+      const result = yield* git.run(["check-ignore", "-z", "--stdin"], {
+        cwd: directory,
+        // A name that starts with a colon would be a pattern.
+        stdin: Stream.make(
+          new TextEncoder().encode(files.map((file) => `./${file.split(path.sep).join("/")}\0`).join("")),
+        ),
+      })
+      if (result.exitCode !== 0 || result.truncated) return new Set<string>()
+      return new Set(
+        result
+          .text()
+          .split("\0")
+          .filter(Boolean)
+          .map((file) => path.normalize(file)),
+      )
+    })
+
     const inheritTrust = Effect.fn("Config.inheritTrust")(function* (directory: string) {
+      const run = Effect.runPromiseWith(yield* Effect.context())
+      const ignored = (folder: string, files: readonly string[]) => run(ignoredByGit(folder, files))
+      const opened = (yield* InstanceState.context).directory
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.tryPromise({
           try: async () => {
-            // The ones it loaded with their approval, whatever stands in the folder by now.
-            const loaded = s.trustedSnapshot
             if (Flag.VECTOR_PURE) return false
             // loaded() omits TUI settings and declined inputs; inheritance must compare the exact capture inputs.
-            const inputs = s.trustInputs.map((input) => {
+            const rebase = (input: string) => {
               if (FSUtil.contains(s.trustInputWorkspace, input)) {
                 return path.join(directory, path.relative(s.trustInputWorkspace, input))
               }
@@ -3245,13 +3359,30 @@ const layer = Layer.effect(
                 return path.join(directory, path.relative(s.trust.workspace, input))
               }
               return input
-            })
-            const child = await WorkspaceTrust.snapshot(directory, inputs)
+            }
+            const inputs = s.trustInputs.map(rebase)
+            // The copy is opened at its top, which reads no settings of the folders between it and the open one.
+            const top = s.trustInputs
+              .filter((input) => {
+                const folder = path.dirname(input)
+                return !(
+                  FOLDER_SETTINGS.has(path.basename(input)) &&
+                  folder !== s.trustInputWorkspace &&
+                  FSUtil.contains(s.trustInputWorkspace, folder) &&
+                  FSUtil.contains(folder, opened)
+                )
+              })
+              .map(rebase)
             // Or the ones approved since, which the folder loads once its own work ends. Either has to have the approval.
-            return (
-              (loaded !== undefined && (await WorkspaceTrust.inherit(Global.Path.state, loaded, child))) ||
-              (await WorkspaceTrust.inherit(Global.Path.state, s.trust, child))
-            )
+            for (const parent of [s.trustedSnapshot, s.trust]) {
+              if (!parent || !(await WorkspaceTrust.status(Global.Path.state, parent)).trusted) continue
+              const added = await copyIgnored(parent, await WorkspaceTrust.snapshot(directory, inputs), ignored)
+              const child = await WorkspaceTrust.snapshot(directory, inputs)
+              const read = top.length === inputs.length ? child : await WorkspaceTrust.snapshot(directory, top)
+              if (await WorkspaceTrust.inherit(Global.Path.state, parent, child, read)) return true
+              await Promise.all(added.map((file) => fsNode.rm(file, { force: true })))
+            }
+            return false
           },
           catch: (cause) => cause,
         }).pipe(Effect.orElseSucceed(() => false)),
@@ -3447,6 +3578,7 @@ export const node = LayerNode.make({
     RuntimeFlags.node,
     httpClient,
     EffectFlock.node,
+    Git.node,
   ],
 })
 

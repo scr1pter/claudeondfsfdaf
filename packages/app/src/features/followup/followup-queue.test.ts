@@ -87,6 +87,7 @@ function fakeEnv(overrides: Partial<DrainEnv> = {}): DrainEnv {
     check: async () => true,
     send: async () => true,
     delivered: async () => false,
+    passed: () => false,
     notFound: (error, sessionID) => isLocalSessionNotFoundError(error, sessionID),
     failed: () => {},
     paused: () => {},
@@ -932,6 +933,29 @@ describe("follow-up drainer", () => {
     expect(await drain.send(SESSION, "item_1")).toBe(true)
     expect(retried).toEqual(["msg_fresh_1"])
     expect((await store.read(SERVER, SESSION))?.failed).toBeUndefined()
+  })
+
+  test("Retry gives a message the engine never got a new ID once the conversation has gone on past it", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const tried: string[] = []
+    // The engine refuses for good what sorts before its last answer.
+    const env = fakeEnv({
+      passed: (_session, messageID) => messageID === "msg_fresh_1",
+      send: async (_entry, messageID) => {
+        tried.push(messageID)
+        if (messageID === "msg_fresh_1") throw new Error("the conversation went on")
+        return true
+      },
+    })
+    const { drain } = drainer({ store, showing: new Set([SESSION]), env })
+    await add(store, queue.queuedItem(draft("one"), "item_1"))
+    await add(store, queue.queuedItem(draft("two"), "item_2"))
+    expect(await drain.attempt(SESSION)).toBe("failed")
+
+    expect(await drain.send(SESSION, "item_1")).toBe(true)
+    expect(tried.slice(0, 2)).toEqual(["msg_fresh_1", "msg_fresh_2"])
+    expect((await store.read(SERVER, SESSION))?.failed).toBeUndefined()
+    expect((await store.read(SERVER, SESSION))?.items.some((entry) => entry.id === "item_1")).not.toBe(true)
   })
 
   test("a run that ended badly pauses the queue once; Resume lets it send", async () => {

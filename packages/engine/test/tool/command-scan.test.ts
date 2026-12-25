@@ -47,7 +47,19 @@ const it = testEffect(
 )
 
 const home = os.homedir()
+// A path as a bash line has to spell it: a backslash is an escape there.
+const slashed = (file: string) => (process.platform === "win32" ? file.replaceAll("\\", "/") : file)
 type Expected = Partial<Omit<CommandScan.Line, "unread" | "names">> & { readonly unread?: true }
+
+// A shell of that name which runs nothing: what is compared here is only how a line is read.
+const standIn = Effect.fnUntraced(function* (name: string) {
+  const shell = path.join(yield* tmpdirScoped(), process.platform === "win32" ? `${name}.exe` : name)
+  yield* Effect.promise(async () => {
+    await Bun.write(shell, "#!/bin/sh\nexit 3\n")
+    await fs.chmod(shell, 0o755)
+  })
+  return shell
+})
 
 // What each line comes to. Only the parts that are not empty are named.
 const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expected>> = {
@@ -81,6 +93,7 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     "echo ${A#`rm notes.txt`}": { unread: true },
     "cat <<EOF\n${A#$(rm notes.txt)}\nEOF": { unread: true },
     "< notes.txt": { unread: true, reads: ["notes.txt"] },
+    [`cat {${Array.from({ length: 70 }, (_, at) => `src/${at}.ts`)},notes.txt}`]: { unread: true },
     "sort a | tee /dev/stderr b": { commands: ["sort a", "tee /dev/stderr b"], writes: ["b"] },
     // `[` is a command like any other, so what follows a `>` is a file and what follows a `||` runs.
     "[ x > bun.lock ]": { unread: true },
@@ -140,7 +153,10 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
     },
     "cat */../{up}/priv*/a.txt": { commands: ["cat */../{up}/priv*/a.txt"], directories: ["{out}/private"] },
     "cat {out}/**/b.txt": { commands: ["cat {out}/**/b.txt"], directories: ["{out}", "{out}/shared"] },
-    "shopt -s globstar; cat {out}/**/b.txt": { unread: true, directories: ["{out}"] },
+    "shopt -s globstar; cat {out}/**/b.txt": {
+      commands: ["shopt -s globstar", "cat {out}/**/b.txt"],
+      directories: ["{out}"],
+    },
     "cat {out}/none*/a {out}/*.none src/*": {
       commands: ["cat {out}/none*/a {out}/*.none src/*"],
       directories: ["{out}"],
@@ -222,6 +238,8 @@ const LINES: Record<"bash" | "sh" | "zsh" | "pwsh" | "cmd", Record<string, Expec
       commands: ["sudo -u me env A=1 rm -rf build", "rm -rf build"],
     },
     "ls | xargs -I {} rm {}": { commands: ["ls", "xargs -I {} rm {}", "rm {}"] },
+    "cp <(echo x) b.txt": { commands: ["cp <(echo x) b.txt", "echo x"], writes: ["b.txt"] },
+    "ls | tee >(cat) b.txt": { commands: ["ls", "tee >(cat) b.txt", "cat"], writes: ["b.txt"] },
     "nohup cp a.txt b.txt": { commands: ["nohup cp a.txt b.txt", "cp a.txt b.txt"], writes: ["b.txt"] },
     "timeout 5 sed -i s/a/b/ a.txt": {
       commands: ["timeout 5 sed -i s/a/b/ a.txt", "sed -i s/a/b/ a.txt"],
@@ -351,12 +369,7 @@ describe("the scan core's bash tool gets", () => {
   for (const [name, lines] of Object.entries(LINES)) {
     it.live(`tells what the shell tool asks about under ${name}`, () =>
       Effect.gen(function* () {
-        const shell = path.join(yield* tmpdirScoped(), process.platform === "win32" ? `${name}.exe` : name)
-        yield* Effect.promise(async () => {
-          // It runs nothing: what is compared here is only how a line is read.
-          await Bun.write(shell, "#!/bin/sh\nexit 3\n")
-          await fs.chmod(shell, 0o755)
-        })
+        const shell = yield* standIn(name)
         const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell } })
         yield* Effect.promise(async () => {
           await Promise.all(
@@ -374,8 +387,9 @@ describe("the scan core's bash tool gets", () => {
           ),
         )
         // Where the folders are is known only here.
+        const spelled = (file: string) => (name === "pwsh" || name === "cmd" ? file : slashed(file))
         const placed = (text: string) =>
-          text.replaceAll("{out}", outside).replaceAll("{up}", path.relative(folder, outside))
+          text.replaceAll("{out}", spelled(outside)).replaceAll("{up}", spelled(path.relative(folder, outside)))
         yield* Effect.gen(function* () {
           const instance = yield* InstanceState.context
           const scan = yield* CommandScan.Service
@@ -405,7 +419,7 @@ describe("the scan core's bash tool gets", () => {
                   ? path.relative(folder, path.join(home, file.slice(2)))
                   : file
             const named = (file: string) =>
-              file.startsWith("{out}") ? path.relative(folder, placed(file)) : here(file)
+              file.startsWith("{out}") ? path.relative(folder, placed(file)) : path.normalize(here(file))
             const asked = (permission: string) =>
               requests.flatMap((request) => (request.permission === permission ? request.patterns : []))
             const { names: _, ...line } = yield* scan.read({
@@ -424,7 +438,9 @@ describe("the scan core's bash tool gets", () => {
               commands: expected.unread ? [command] : [],
               ...expected,
               ...(expected.commands && { commands: expected.commands.map(placed) }),
-              ...(expected.directories && { directories: expected.directories.map((item) => here(placed(item))) }),
+              ...(expected.directories && {
+                directories: expected.directories.map((item) => path.normalize(here(placed(item)))),
+              }),
               ...(expected.reads && { reads: expected.reads.map(named) }),
               ...(expected.writes && { writes: expected.writes.map(named) }),
               asks: (expected.asks ?? []).map((item) => ({
@@ -452,7 +468,8 @@ describe("the scan core's bash tool gets", () => {
 
   it.live("names in a chat's question the folders a rule denies, of many a wildcard leads to", () =>
     Effect.gen(function* () {
-      const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell: "/bin/bash" } })
+      const shell = yield* standIn("bash")
+      const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell } })
       const outside = yield* tmpdirScoped()
       yield* Effect.promise(() =>
         Promise.all(
@@ -462,37 +479,9 @@ describe("the scan core's bash tool gets", () => {
       yield* Effect.gen(function* () {
         const tool = yield* (yield* ShellTool).init()
         const asked: (readonly string[])[] = []
-        yield* tool.execute(
-          { command: `cat ${outside}/d*/a.txt` },
-          {
-            sessionID: SessionID.make("ses_test"),
-            messageID: MessageID.make("msg_test"),
-            callID: "",
-            agent: "build",
-            abort: AbortSignal.any([]),
-            messages: [],
-            metadata: () => Effect.void,
-            ask: (request) =>
-              Effect.sync(() => void (request.permission === "external_directory" && asked.push(request.patterns))),
-            deniedResources: (request) =>
-              Effect.succeed(request.patterns.filter((pattern) => pattern.includes(`${path.sep}d7${path.sep}`))),
-          },
-        )
-        expect(asked).toEqual([[path.join(outside, "*"), path.join(outside, "d7", "*")]])
-      }).pipe(provideInstance(folder))
-    }),
-  )
-
-  it.live("counts a file as changed only where the line may write it", () =>
-    Effect.gen(function* () {
-      const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell: "/bin/bash" } })
-      yield* Effect.promise(() => Bun.write(path.join(folder, "sub/a.txt"), "Nothing.\n"))
-      yield* Effect.gen(function* () {
-        const tool = yield* (yield* ShellTool).init()
-        const changed = Effect.fnUntraced(function* (command: string) {
-          const files = new Set<string>()
-          yield* tool.execute(
-            { command },
+        yield* tool
+          .execute(
+            { command: `cat ${slashed(outside)}/d*/a.txt` },
             {
               sessionID: SessionID.make("ses_test"),
               messageID: MessageID.make("msg_test"),
@@ -501,11 +490,44 @@ describe("the scan core's bash tool gets", () => {
               abort: AbortSignal.any([]),
               messages: [],
               metadata: () => Effect.void,
-              ask: () => Effect.void,
-              assertWritable: (request) => Effect.sync(() => request.files.forEach((file) => files.add(file))),
+              ask: (request) =>
+                Effect.sync(() => void (request.permission === "external_directory" && asked.push(request.patterns))),
+              deniedResources: (request) =>
+                Effect.succeed(request.patterns.filter((pattern) => pattern.includes(`${path.sep}d7${path.sep}`))),
             },
           )
-          return [...files].map((file) => path.relative(folder, file)).toSorted()
+          .pipe(Effect.exit)
+        expect(asked).toEqual([[path.join(outside, "*"), path.join(outside, "d7", "*")]])
+      }).pipe(provideInstance(folder))
+    }),
+  )
+
+  it.live("counts a file as changed only where the line may write it", () =>
+    Effect.gen(function* () {
+      const shell = yield* standIn("bash")
+      const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell } })
+      yield* Effect.promise(() => Bun.write(path.join(folder, "sub/a.txt"), "Nothing.\n"))
+      yield* Effect.gen(function* () {
+        const tool = yield* (yield* ShellTool).init()
+        const changed = Effect.fnUntraced(function* (command: string) {
+          const files = new Set<string>()
+          yield* tool
+            .execute(
+              { command },
+              {
+                sessionID: SessionID.make("ses_test"),
+                messageID: MessageID.make("msg_test"),
+                callID: "",
+                agent: "build",
+                abort: AbortSignal.any([]),
+                messages: [],
+                metadata: () => Effect.void,
+                ask: () => Effect.void,
+                assertWritable: (request) => Effect.sync(() => request.files.forEach((file) => files.add(file))),
+              },
+            )
+            .pipe(Effect.exit)
+          return [...files].map((file) => slashed(path.relative(folder, file))).toSorted()
         })
         expect(yield* changed("cd sub && echo x > b.txt")).toEqual(["sub/b.txt"])
         expect(yield* changed("cd sub && cp a.txt c.txt && rm b.txt")).toEqual(["sub/b.txt", "sub/c.txt"])
@@ -517,6 +539,12 @@ describe("the scan core's bash tool gets", () => {
 
   // `.env` lies in the folder. A line that only speaks of such a file asks about none.
   const speaks = [
+    'echo ".env" >> .gitignore',
+    "echo .env >> .gitignore; printf '%s\\n' .env.local | sort",
+    'git commit -m ".env"',
+    'git commit -am "docs: the file .env" --message=.env',
+    "time grep -rn process.env src",
+    "echo x > >(cat)",
     "ls -a | grep '\\.env$'",
     "git ls-files | grep .env | sort | head -5",
     "grep -rl process.env src | xargs sed -i s/a/b/",
@@ -564,6 +592,16 @@ describe("the scan core's bash tool gets", () => {
     "cd src && ls *.ts",
   ]
   const opens = [
+    "echo .env | xargs cat",
+    "cat $(echo .env)",
+    "printf .env | while read f; do cat $f; done",
+    "git commit -F .env",
+    "cat {src,api}/.env*",
+    "cat {src/a.ts,.env}",
+    "printf  -v F .env; grep .env",
+    "cat not* con*",
+    "cat < con*",
+    "cat <<EOF .env\nx\nEOF",
     "ls -a | grep '\\.env$' | xargs cat",
     "ls -a | grep '^\\.env' | while read f; do cat $f; done",
     "git ls-files -o | grep .env | xargs cat",
@@ -679,6 +717,7 @@ describe("the scan core's bash tool gets", () => {
           ),
         ),
       )
+      yield* Effect.promise(() => fs.symlink(".env", path.join(folder, "conf")))
       const scan = yield* CommandScan.Service
       const reads = (command: string) =>
         scan
@@ -690,6 +729,52 @@ describe("the scan core's bash tool gets", () => {
       expect(yield* Effect.forEach(opens, (command) => reads(command))).toEqual(
         opens.map((command) => ({ command, env: true })),
       )
+    }),
+  )
+
+  it.live("asks about a file that a rule of the person's own names, as the rule names it", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      yield* Effect.promise(() =>
+        Promise.all(
+          [".env", "a.txt", "private/plan.txt", "private/more/b.txt"].map((file) =>
+            Bun.write(path.join(folder, file), "Nothing.\n"),
+          ),
+        ),
+      )
+      const scan = yield* CommandScan.Service
+      const shell = yield* standIn("bash")
+      const reads = (command: string, cwd = folder) =>
+        scan
+          .read({
+            command,
+            cwd,
+            shell,
+            directory: folder,
+            worktree: folder,
+            git: false,
+            files: ["private/*", "gone.txt"],
+          })
+          .pipe(Effect.map((line) => line.reads))
+      expect(yield* reads("cat private/plan.txt a.txt")).toEqual(["private/plan.txt"])
+      expect(yield* reads("cat plan.txt ../a.txt", path.join(folder, "private"))).toEqual(["private/plan.txt"])
+      expect(yield* reads("cd private && head plan.txt")).toEqual(["private/plan.txt"])
+      expect(yield* reads("cat private/pl*")).toEqual(["private/plan.txt"])
+      expect(yield* reads("bash -c 'cat private/plan.txt'")).toEqual(["private/plan.txt"])
+      expect(yield* reads("cat private/none.txt gone.txt; ls private")).toEqual([])
+      // An exact rule for a file holds however an option or a revision names it.
+      for (const command of ["dd if=.env", "node --env-file=.env a.js", "git show HEAD:.env"])
+        expect(yield* reads(command)).toEqual([command.split(" ").findLast((word) => word.includes(".env"))!, ".env"])
+      expect(
+        yield* scan.read({
+          command: "cat private/plan.txt",
+          cwd: folder,
+          shell,
+          directory: folder,
+          worktree: folder,
+          git: false,
+        }),
+      ).toMatchObject({ reads: [] })
     }),
   )
 
@@ -829,6 +914,16 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "D=$(dirname ~/private/a.txt); cat $D/a.txt",
     "builtin cd ~/private && cat a.txt",
     "cat /proc/self/root/$HOME/private/a.txt",
+    // Also where it is only a part of what is said to a command, or a run tells what comes before it.
+    "awk -f ~/private/a.awk src/a.ts",
+    "awk '{print}' ~/private/a.txt",
+    "sed -n -e 1p ~/private/a.txt",
+    "sed 'r {outside}/a.txt' src/a.ts",
+    "head /$NOWHERE/a.txt",
+    "head /**/a.txt",
+    "shopt -s globstar; cat ~/**/a.txt",
+    "head ~/$NOWHERE/a.txt",
+    "echo ~/private/a.txt | xargs cat",
   ]
   // Lines whose folders only a run of them tells.
   const UNTOLD = [
@@ -838,6 +933,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     "while read -r d; do cat $d/a.txt; done",
     "Y=~/pri; Y+=vate; cat $Y/a.txt",
     "cat ~somebody/a.txt",
+    'echo "$NOWHERE/a.txt" | xargs cat',
+    "read d < where.txt; sed -n 1p $d/a.txt",
+    "read d < where.txt; sed -es/a/b/ $d/a.txt",
+    "read d < where.txt; sed --expression=1p $d/a.txt",
   ]
   // Lines of ordinary work, for which no folder outside counts.
   const PLAIN = [
@@ -864,6 +963,29 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
     'git commit -m "$MSG"',
     'test -n "$NOWHERE" && echo "$NOWHERE"',
     "for d in src dist; do (cd $d && ls); done",
+    // Text that has slashes and is no path.
+    "awk '/notes/ {print $1}' src/a.ts",
+    "awk -F: '/^a/,/^b/ {print $1; next} {print $2}' src/a.ts",
+    "sed -n '/^start$/,/^end$/p' src/a.ts",
+    "sed '/^$/d' src/a.ts",
+    "sed -i 's|/$||' src/a.ts",
+    'sed "/$MSG/d" src/a.ts',
+    "grep -E '/foo$' src/a.ts",
+    "grep -rn '/\\*\\*' src",
+    "jq '.a[] | select(.b == \"/x/$y\")' src/a.ts",
+    "git commit -m 'docs: start each file with /** and end with */'",
+    'git commit -m "/api: handle $MSG"',
+    "cat > b.js <<'EOF'\n/**\n * A comment.\n */\nexport const a = `/${slug}`\nconst re = /\\.ts$/\nEOF",
+    "cat > b.css <<'EOF'\n/* One. */\n.a > */*.b { color: red }\nEOF",
+    "echo '/*' >> .gitignore",
+    'echo "$MSG/a" | tee b.txt',
+    "printf '%s\\n' \"$MSG/a\" > b.txt",
+    "rsync -a --exclude='/made-up/**' src/ dist/",
+    // Folders before a colon, and what an earlier change of folder leads back to.
+    'PATH="$HOME/no-such-bin:$PATH" npm test',
+    'LD_LIBRARY_PATH="$HOME/no-such-lib:$LD_LIBRARY_PATH" ./run',
+    "mkdir -p build && cd build && cmake ..",
+    "cd src && npx tsc -p ../tsconfig.json",
   ]
 
   it.live("names what lies outside for each word of a line, whatever the command", () =>
@@ -890,7 +1012,7 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         line(command).pipe(Effect.map((read) => read.names.flatMap((name) => CommandScan.namesAsked(name, held))))
       const root = yield* Effect.promise(() => fs.realpath(outside))
       for (const line of REACHED) {
-        const command = line.replace("{outside}", outside).replace("{name}", path.basename(outside))
+        const command = line.replace("{outside}", slashed(outside)).replace("{name}", path.basename(outside))
         // A rule can name the folder with what is in it or without.
         for (const held of [
           [path.join(home, "private/*"), path.join(root, "*")],
@@ -960,9 +1082,9 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       yield* Effect.promise(() => Bun.write(path.join(outside, "open/b.txt"), "Nothing.\n"))
       const kept = path.join(root, "kept/*")
       for (const wild of ["ke*/b.txt", "*/b.txt", "k??t/*", "$NAME/b.txt"])
-        expect(yield* asked(`cat ${root}/${wild}`, [kept])).toEqual([kept])
+        expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([kept])
       for (const wild of ["op*/b.txt", "kept?/b.txt", "*.txt"])
-        expect(yield* asked(`cat ${root}/${wild}`, [kept])).toEqual([])
+        expect(yield* asked(`cat ${slashed(root)}/${wild}`, [kept])).toEqual([])
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
     }),
@@ -970,7 +1092,8 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
 
   it.live("a conversation asks what a rule says of each folder a line names, and once", () =>
     Effect.gen(function* () {
-      const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell: "/bin/bash" } })
+      const shell = yield* standIn("bash")
+      const folder = yield* tmpdirScoped({ git: true, trusted: true, config: { shell } })
       yield* Effect.gen(function* () {
         const tool = yield* (yield* ShellTool).init()
         const first = (command: string, rules: PermissionV1.Ruleset) =>
@@ -1007,12 +1130,12 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
                 },
               )
               .pipe(Effect.exit)
-            return requests[0] && [requests[0].permission, ...requests[0].patterns]
+            return requests[0] && [requests[0].permission, ...requests[0].patterns.map(slashed)]
           })
         const deny = (pattern: string) => ({ permission: "external_directory", pattern, action: "deny" as const })
         const ask = (pattern: string) => ({ permission: "external_directory", pattern, action: "ask" as const })
         const allow = (pattern: string) => ({ permission: "external_directory", pattern, action: "allow" as const })
-        const held = path.join(home, "private")
+        const held = slashed(path.join(home, "private"))
         expect(yield* first("head ~/private/a.txt", [deny(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
         expect(yield* first("head ~/private/a.txt", [ask(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
         expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual([
@@ -1030,6 +1153,11 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
           "external_directory",
           `${held}/*`,
         ])
+        // A rule for a file holds as well, and one for all files says nothing of a single one.
+        yield* Effect.promise(() => Bun.write(path.join(folder, "plan.txt"), "Nothing.\n"))
+        const plan = { permission: "read", pattern: "plan.*", action: "deny" as const }
+        expect(yield* first("head plan.txt", [bash, plan])).toEqual(["read", "plan.txt"])
+        expect(yield* first("head plan.txt", [bash, { ...plan, pattern: "*", action: "ask" }, bash])).toBeUndefined()
         // Nothing changes without a rule that denies it.
         expect(yield* first("head ~/private/a.txt", [])).toEqual(["bash", "head ~/private/a.txt"])
         expect(yield* first("head ~/private/a.txt", [deny("*"), allow(`${held}/*`)])).toEqual([
