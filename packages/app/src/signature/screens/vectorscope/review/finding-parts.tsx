@@ -16,6 +16,7 @@ import { REMEMBER_COPY, type ReviewFindingView } from "@/features/pull-requests/
 import { DISMISS_REASONS, REMEMBER, type FixStatus } from "@/features/pull-requests/finding-actions"
 import { oneClick, oneKey } from "@/utils/one-press"
 import { ChatComment, ChatWand, Check, Comment, Orbit, Rules, Wand, Workspace } from "../icons"
+import { adrift } from "../parts"
 
 /** Text a reviewer wrote, with its `code` set apart. */
 export function Ticked(props: { text: string }) {
@@ -53,7 +54,7 @@ export function Suggestion(props: { fix: NonNullable<ReviewFindingView["fix"]> }
 export function followFinding(card: () => HTMLElement | undefined, part: string, gone?: () => HTMLElement | null) {
   requestAnimationFrame(() => {
     const at = document.activeElement
-    if (at && at !== document.body && !card()?.contains(at) && !at.closest('[role="menu"]')) return
+    if (!adrift() && !card()?.contains(at) && !at?.closest('[role="menu"]')) return
     const next = card()?.isConnected ? card()!.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`) : gone?.()
     next?.focus({ preventScroll: true })
   })
