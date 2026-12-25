@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -278,6 +279,13 @@ export const dict = {
   "prompt.toast.modelAgentRequired.title": "Wählen Sie einen Agenten und ein Modell",
   "prompt.toast.modelAgentRequired.description":
     "Wählen Sie einen Agenten und ein Modell, bevor Sie eine Eingabe senden.",
+  "prompt.zdr.waiting":
+    "Noch nicht gesendet. Vector prüft, was die Null-Datenspeicherung erlaubt, und sendet Ihre Nachricht, sobald das feststeht. Wenn Sie die Nachricht vorher ändern, senden Sie sie erneut.",
+  "prompt.zdr.unknown.title": "Ihre Nachricht wurde nicht gesendet",
+  "prompt.zdr.unknown.description":
+    "Vector kann nicht feststellen, ob die Null-Datenspeicherung aktiviert ist, daher bleibt Ihre Nachricht hier. Senden Sie sie erneut, um noch einmal zu prüfen.",
+  "prompt.zdr.dropped.description":
+    "Vector hat sie vor dem Senden noch geprüft. Sie steht weiterhin im Eingabefeld, in dem Sie sie geschrieben haben, und kann erneut gesendet werden.",
   "prompt.toast.worktreeCreateFailed.title": "Worktree konnte nicht erstellt werden",
   "prompt.toast.sessionCreateFailed.title": "Sitzung konnte nicht erstellt werden",
   "prompt.toast.shellSendFailed.title": "Shell-Befehl konnte nicht gesendet werden",
@@ -297,6 +305,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector hat die Anmeldeseite in Ihrem Browser geöffnet. Nach Ihrer Zustimmung wechselt der Browser zu einer Seite, die nicht lädt, weil die Engine von Vector auf einem anderen Computer läuft. Kopieren Sie die vollständige Adresse dieser Seite aus der Adressleiste und fügen Sie sie hier ein.",
   "mcp.signIn.field": "Adresse der Seite, die nicht geladen wurde",
+  "mcp.signIn.noBrowser":
+    "Vector konnte keinen Browser öffnen. Öffnen Sie diesen Link auf diesem Computer, um sich anzumelden: {{url}}",
+  "mcp.signIn.open": "Anmeldeseite öffnen",
   "mcp.signIn.openAgain": "Anmeldeseite erneut öffnen",
   "mcp.signIn.finish": "Anmeldung abschließen",
   "mcp.signIn.problem.invalid":
@@ -409,10 +420,14 @@ export const dict = {
   "toast.workspace.disabled.title": "Arbeitsbereiche deaktiviert",
   "toast.workspace.disabled.description": "Nur der Haupt-Worktree wird in der Seitenleiste angezeigt",
   "toast.permissions.autoaccept.on.title": "Berechtigungen werden automatisch akzeptiert",
-  "toast.permissions.autoaccept.on.description":
-    "Berechtigungsanfragen werden automatisch genehmigt. Änderungen an Vector-Cloud-Konten, sensible Browseraktionen, Computersteuerung und wiederholte Tool-Aufrufe fragen weiterhin nach.",
+  "toast.permissions.autoaccept.on.description": `Berechtigungsanfragen werden automatisch genehmigt. Änderungen an Vector-Cloud-Konten, sensible Browseraktionen, ${Hands.NAME} und wiederholte Tool-Aufrufe fragen weiterhin nach.`,
   "toast.permissions.autoaccept.off.title": "Automatische Akzeptanz von Berechtigungen gestoppt",
   "toast.permissions.autoaccept.off.description": "Berechtigungsanfragen erfordern eine Genehmigung",
+  "toast.permissions.mode.failed.title": "Vector konnte den Modus nicht ändern",
+  "toast.permissions.mode.unknown.description":
+    "Vector konnte nicht prüfen, ob hier vor Änderungen und Befehlen gefragt wird. Es wurde nichts gesendet oder geändert. Versuche es erneut.",
+  "toast.permissions.mode.refused.description":
+    "Diese Unterhaltung wurde in einem anderen Fenster oder auf einem anderen Computer auf Manual gestellt. Ändere den Modus dort oder beginne eine neue Unterhaltung.",
   "toast.model.none.title": "Kein Modell ausgewählt",
   "toast.model.none.description": "Verbinden Sie einen Anbieter, um diese Sitzung zusammenzufassen",
   "toast.file.loadFailed.title": "Datei konnte nicht geladen werden",
@@ -747,7 +762,7 @@ export const dict = {
   "settings.permissions.section.tools": "Tools",
   "settings.permissions.toast.updateFailed.title": "Berechtigungen konnten nicht aktualisiert werden",
   "settings.permissions.page.description":
-    "Die Regel jedes Werkzeugs für den Agenten {{agent}} in diesem Ordner, aus deinen Einstellungen und den Standards von Vector. Um eine Regel zu ändern, bearbeite permission in deiner Einstellungsdatei.",
+    "Die Regel jedes Werkzeugs für den Agenten {{agent}} in diesem Ordner, aus deinen Einstellungen und den Standards von Vector. Um eine Regel zu ändern, bearbeite permission in deiner Einstellungsdatei. In Manual fragt Vector außerdem vor jeder Änderung und jedem Befehl, den deine eigene Einstellungsdatei nicht erlaubt.",
   "settings.permissions.approved.title": "Immer erlaubt",
   "settings.permissions.approved.description":
     "Wofür du in diesem Ordner Immer erlauben gewählt hast. Es bleibt erlaubt, bis du Vector beendest. Entferne einen Eintrag, damit wieder gefragt wird.",
@@ -811,6 +826,7 @@ export const dict = {
     "Einen Shell-Befehl außerhalb der Shell-Sandbox ausführen. Immer erlauben lässt jeden späteren Befehl, der nicht in der Sandbox laufen kann, ohne Nachfrage außerhalb laufen",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Ein Terminal außerhalb der Shell-Sandbox öffnen. Fragt jedes Mal",
+  "session.permission.read.link": "{{name}} ist eine Verknüpfung zu {{target}}",
   "session.permission.unsandboxed.command": "Befehl",
   "session.delete.failed.title": "Sitzung konnte nicht gelöscht werden",
   "session.delete.title": "Sitzung löschen",

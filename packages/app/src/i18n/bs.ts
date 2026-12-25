@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Predloženo",
   "command.category.view": "Prikaz",
@@ -289,6 +290,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Ovdje se mogu priložiti samo slike, PDF-ovi ili tekstualne datoteke.",
   "prompt.toast.modelAgentRequired.title": "Odaberi agenta i model",
   "prompt.toast.modelAgentRequired.description": "Odaberi agenta i model prije slanja upita.",
+  "prompt.zdr.waiting":
+    "Još nije poslano. Vector provjerava šta nulto zadržavanje podataka dozvoljava i šalje tvoju poruku kada to sazna. Ako prije toga promijeniš poruku, pošalji je ponovo.",
+  "prompt.zdr.unknown.title": "Tvoja poruka nije poslana",
+  "prompt.zdr.unknown.description":
+    "Vector ne može utvrditi da li je nulto zadržavanje podataka uključeno, pa tvoja poruka ostaje ovdje. Pošalji je ponovo za novu provjeru.",
+  "prompt.zdr.dropped.description":
+    "Vector ju je još provjeravao prije slanja. I dalje je u polju za poruke u kojem je napisana, pa je možeš ponovo poslati.",
   "prompt.toast.worktreeCreateFailed.title": "Neuspješno kreiranje worktree-a",
   "prompt.toast.sessionCreateFailed.title": "Neuspješno kreiranje sesije",
   "prompt.toast.shellSendFailed.title": "Neuspješno slanje shell naredbe",
@@ -311,6 +319,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector je otvorio stranicu za prijavu u vašem pregledniku. Nakon što odobrite, preglednik ide na stranicu koja se ne učitava, jer Vectorov motor radi na drugom računaru. Kopirajte punu adresu te stranice iz adresne trake i zalijepite je ovdje.",
   "mcp.signIn.field": "Adresa stranice koja se nije učitala",
+  "mcp.signIn.noBrowser":
+    "Vector nije mogao otvoriti preglednik. Otvorite ovaj link na ovom računaru da se prijavite: {{url}}",
+  "mcp.signIn.open": "Otvori stranicu za prijavu",
   "mcp.signIn.openAgain": "Ponovo otvori stranicu za prijavu",
   "mcp.signIn.finish": "Završi prijavu",
   "mcp.signIn.problem.invalid": "Ovo nije web adresa. Zalijepite punu adresu iz adresne trake preglednika.",
@@ -432,10 +443,14 @@ export const dict = {
   "toast.workspace.disabled.description": "Samo glavni worktree se prikazuje u bočnoj traci",
 
   "toast.permissions.autoaccept.on.title": "Automatsko prihvatanje dozvola",
-  "toast.permissions.autoaccept.on.description":
-    "Zahtjevi za dozvole se automatski odobravaju. Promjene Vector Cloud računa, osjetljive radnje u pregledniku, korištenje računara i ponovljeni pozivi alata i dalje traže dozvolu.",
+  "toast.permissions.autoaccept.on.description": `Zahtjevi za dozvole se automatski odobravaju. Promjene Vector Cloud računa, osjetljive radnje u pregledniku, ${Hands.NAME} i ponovljeni pozivi alata i dalje traže dozvolu.`,
   "toast.permissions.autoaccept.off.title": "Zaustavljeno automatsko prihvatanje dozvola",
   "toast.permissions.autoaccept.off.description": "Zahtjevi za dozvole će zahtijevati odobrenje",
+  "toast.permissions.mode.failed.title": "Vector nije mogao promijeniti način rada",
+  "toast.permissions.mode.unknown.description":
+    "Vector nije mogao provjeriti pita li se ovdje prije izmjena i naredbi. Ništa nije poslano ni promijenjeno. Pokušajte ponovo.",
+  "toast.permissions.mode.refused.description":
+    "Ovaj razgovor je postavljen na Manual u drugom prozoru ili na drugom računaru. Promijenite ga tamo ili započnite novi razgovor.",
 
   "toast.model.none.title": "Nije odabran model",
   "toast.model.none.description": "Poveži provajdera da sažmeš ovu sesiju",
@@ -800,7 +815,7 @@ export const dict = {
   "settings.permissions.section.tools": "Alati",
   "settings.permissions.toast.updateFailed.title": "Neuspjelo ažuriranje dozvola",
   "settings.permissions.page.description":
-    "Pravilo svakog alata za agenta {{agent}} u ovom folderu, iz vaših postavki i zadanih vrijednosti Vectora. Da promijenite pravilo, uredite permission u datoteci postavki.",
+    "Pravilo svakog alata za agenta {{agent}} u ovom folderu, iz vaših postavki i zadanih vrijednosti Vectora. Da promijenite pravilo, uredite permission u datoteci postavki. U načinu Manual Vector pita i prije svake izmjene i naredbe koju vaša datoteka postavki ne dozvoljava.",
   "settings.permissions.approved.title": "Uvijek dozvoljeno",
   "settings.permissions.approved.description":
     "Ono za šta ste odgovorili Uvijek dozvoli u ovom folderu. Ostaje dozvoljeno dok ne zatvorite Vector. Uklonite stavku da bi vas ponovo pitao.",
@@ -866,6 +881,7 @@ export const dict = {
     "Pokretanje shell komande izvan shell sandboxa. Uvijek dozvoli pušta svaku sljedeću komandu koja se ne može pokrenuti u sandboxu da radi izvan njega bez pitanja",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Otvaranje terminala izvan shell sandboxa. Pita svaki put",
+  "session.permission.read.link": "{{name}} je veza na {{target}}",
   "session.permission.unsandboxed.command": "Komanda",
 
   "session.delete.failed.title": "Neuspjelo brisanje sesije",

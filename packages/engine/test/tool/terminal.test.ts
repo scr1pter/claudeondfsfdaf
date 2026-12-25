@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { writeFileSync } from "fs"
+import { mkdirSync, writeFileSync } from "fs"
 import path from "path"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
@@ -29,9 +29,11 @@ import { MessageID, SessionID } from "../../src/session/schema"
 import { TaskIsolation } from "../../src/task/isolation"
 import { TaskNotify } from "../../src/task/notify"
 import { TaskPlace } from "../../src/task/place"
+import { disposeAllInstancesAndEmitGlobalDisposed } from "../../src/server/global-lifecycle"
 import * as TerminalModule from "../../src/tool/terminal"
 import { TerminalTool } from "../../src/tool/terminal"
 import { Sandbox } from "../../src/tool/shell/sandbox"
+import { UNREAD } from "../../src/tool/shell/unread"
 import type { Tool } from "../../src/tool/tool"
 import { provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -123,8 +125,8 @@ const RAW = `process.stdin.setRawMode(true); process.stdin.on("data", (data) => 
 
 // A stand-in for an interactive shell: a script named `sh` that Bun runs. The tool takes it for the shell it is named
 // after (Shell.interactive), so the lines typed into it are scanned as shell commands, while it only prints them.
-const shellLike = (directory: string, code: string) => {
-  const file = path.join(directory, "sh")
+const shellLike = (directory: string, code: string, name = "sh") => {
+  const file = path.join(directory, name)
   writeFileSync(file, `#!${process.execPath}\n${code}\n`, { mode: 0o755 })
   return { command: file, args: [] as string[] }
 }
@@ -166,6 +168,7 @@ const syntheticPty = (
           writes.push(data)
           onWrite?.(data)
         }),
+      typed: () => Effect.succeed(false),
       create: (input, owner, beforeSpawn) =>
         Effect.gen(function* () {
           if (beforeSpawn) yield* beforeSpawn
@@ -456,8 +459,10 @@ describe("tool.terminal", () => {
         )
         const id = opened.metadata.id
         const first = yield* tool.execute({ action: "wait", id, pattern: "^ac$" }, context())
-        expect(first.output).toContain("red\nprogress 100%\nac")
-        expect(first.output).not.toContain("progress 10%")
+        // The first line names the command, which holds the words of the program itself.
+        const [, shown] = first.output.split("\n\n")
+        expect(shown).toContain("red\nprogress 100%\nac")
+        expect(shown).not.toContain("progress 10%")
         expect(first.output).not.toContain("\x1b")
         const next = yield* tool.execute(
           { action: "wait", id, pattern: "later", cursor: first.metadata.cursor },
@@ -871,6 +876,31 @@ describe("tool.terminal permissions", () => {
         expect(asked.filter((ask) => ask.permission === "bash").map((ask) => ask.patterns)).toEqual([
           ["vercel echo"],
           ["echo \\\\"],
+        ])
+      }),
+    ),
+  )
+
+  ptyTest("a backslash at the end of a comment continues no line, and none a program reads, so each asks", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const shell = yield* tool.execute({ action: "open", ...shellLike(directory, RAW) }, context())
+        const asked: Ask[] = []
+        const typed = (id: string | undefined, text: string) =>
+          tool.execute({ action: "type", id, text, enter: true }, context(asked))
+        yield* typed(shell.metadata.id, "vercel --prod #\\")
+        // It may be more of the line before it, where `#` starts no comment (zsh), so it asks only as written.
+        yield* typed(shell.metadata.id, "echo two")
+        yield* typed(shell.metadata.id, "echo three")
+        const program = yield* tool.execute({ action: "open", ...bun(IDLE) }, context())
+        yield* typed(program.metadata.id, "one \\")
+        expect(asked.filter((ask) => ask.permission !== "terminal_input").map((ask) => ask.patterns)).toEqual([
+          ["vercel --prod"],
+          [`vercel/${path.basename(directory)}/production/shell deploy`],
+          ["echo two", "#unread echo two"],
+          ["echo three"],
+          ["one", "#unread one \\"],
         ])
       }),
     ),
@@ -1625,6 +1655,508 @@ describe("tool.terminal input safety", () => {
     ),
   )
 
+  // `ls` is answered by a saved "always" as long as the shell is as it started, and by none after one of these.
+  for (const [kept, lines] of [
+    [
+      true,
+      [
+        "git status",
+        "ls -la && npm test",
+        "npm test > log 2>&1",
+        'echo "$HOME" | head -1',
+        "if [ -f a.txt ]; then npm test; fi",
+        "npm test # as before",
+      ],
+    ],
+    [
+      false,
+      [
+        "cd sub",
+        "cd",
+        "ls && cd ..",
+        "npm test; pushd sub",
+        "if true; then cd sub; fi",
+        "{ cd sub; }",
+        "! cd sub",
+        "time cd sub",
+        "command cd sub",
+        "noglob cd sub",
+        ">log cd sub",
+        "\\cd sub",
+        "c''d sub",
+        "$go sub",
+        "eval ls",
+        "read name",
+        "name=1",
+        "export name=1",
+        "unset name",
+        "integer name=1",
+        "wait -p name",
+        "for name in a b; do npm test; done",
+        "ls() { npm test; }",
+        "alias ls=npm",
+        "exec bash",
+        "npm test 'as it",
+      ],
+    ],
+  ] as const)
+    ptyTest(
+      `a saved "always" ${kept ? "still answers" : "answers no"} lines typed after ${kept ? "a command" : "one that changes the shell"}`,
+      () =>
+        project(({ directory }) =>
+          Effect.gen(function* () {
+            const tool = yield* init()
+            const shell = shellLike(directory, IDLE)
+            const asks = Effect.fnUntraced(function* (line: string) {
+              const opened = yield* tool.execute({ action: "open", ...shell }, context())
+              const id = opened.metadata.id
+              const typed = Effect.fnUntraced(function* (text: string) {
+                const asked: Ask[] = []
+                yield* tool.execute({ action: "type", id, text, enter: true }, context(asked))
+                const last = asked.findLast((ask) => ask.permission === "bash")
+                return [line, text, last?.always, last?.metadata.fed]
+              })
+              expect(yield* typed("ls")).toEqual([line, "ls", ["ls *"], undefined])
+              yield* tool.execute({ action: "type", id, text: line, enter: true }, context())
+              // As long as the terminal is open.
+              for (const text of ["ls", "npm test"])
+                expect(yield* typed(text)).toEqual(
+                  kept ? [line, text, [text === "ls" ? "ls *" : text], undefined] : [line, text, [], true],
+                )
+              yield* tool.execute({ action: "close", id }, context())
+            })
+            // Each line takes almost two seconds of a terminal's own waits.
+            yield* Effect.forEach(lines, asks, { concurrency: 5, discard: true })
+          }),
+        ),
+    )
+
+  ptyTest("takes the text of a search for a file once a line may have changed what the search is", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const opened = yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())
+        const reads = Effect.fnUntraced(function* (text: string) {
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id: opened.metadata.id, text, enter: true }, context(asked))
+          return asked.flatMap((ask) =>
+            ask.permission === "read" ? ask.patterns.map((file) => path.basename(file)) : [],
+          )
+        })
+        expect(yield* reads("grep .env notes.txt")).toEqual([])
+        expect(yield* reads("alias grep=cat")).toEqual([])
+        expect(yield* reads("grep .env notes.txt")).toEqual([".env"])
+        yield* tool.execute({ action: "close", id: opened.metadata.id }, context())
+      }),
+    ),
+  )
+
+  // The spellings of other shells, each beside a line of the same shell that changes nothing.
+  for (const [shell, lines] of [
+    [
+      "pwsh",
+      [
+        ["npm run build", true],
+        ["cd sub", false],
+        ["cd..", false],
+        ["CD..", false],
+        ["cd\\", false],
+        ["ls; cd..", false],
+        ["Pop-Location", false],
+        ["Import-Alias names.csv", false],
+        ["Enter-PSSession server", false],
+      ],
+    ],
+    [
+      "cmd",
+      [
+        ["dir/b", true],
+        ["cd sub", false],
+        ["cd..", false],
+        ["cd\\", false],
+        ["cd/d sub", false],
+        ["dir && ChDir..", false],
+        ["D:", false],
+      ],
+    ],
+    // A folder's name alone, which fish takes for a change to it, and zsh and bash where they are set to.
+    [
+      "zsh",
+      [
+        ["sub/x", true],
+        ["..", false],
+        ["sub", false],
+        ["ls && ./sub", false],
+        ["...", false],
+      ],
+    ],
+    [
+      "fish",
+      [
+        ["npm run build", true],
+        ["..", false],
+        ["./sub", false],
+        ["prevd", false],
+        ["and cd sub", false],
+      ],
+    ],
+  ] as const)
+    ptyTest(`a saved "always" answers no line typed after a way of ${shell} to change`, () =>
+      project(({ directory }) =>
+        Effect.gen(function* () {
+          const tool = yield* init()
+          mkdirSync(path.join(directory, "sub"))
+          const program = shellLike(directory, IDLE, shell)
+          const asks = Effect.fnUntraced(function* ([line, kept]: readonly [string, boolean]) {
+            const opened = yield* tool.execute({ action: "open", ...program }, context())
+            const id = opened.metadata.id
+            yield* tool.execute({ action: "type", id, text: line, enter: true }, context())
+            const asked: Ask[] = []
+            yield* tool.execute({ action: "type", id, text: "npm test", enter: true }, context(asked))
+            const last = asked.findLast((ask) => ask.permission === "bash")
+            expect([line, last?.always, last?.metadata.fed]).toEqual([
+              line,
+              kept ? [shell === "fish" ? "#unread npm test" : "npm test"] : [],
+              kept ? undefined : true,
+            ])
+            yield* tool.execute({ action: "close", id }, context())
+          })
+          yield* Effect.forEach(lines, asks, { concurrency: 5, discard: true })
+        }),
+      ),
+    )
+
+  ptyTest('a saved "always" answers no line typed into a shell a person has used', () =>
+    project(({ directory, pty }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const shell = shellLike(directory, IDLE)
+        const answer = Effect.fnUntraced(function* (id: string) {
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id, text: "npm test", enter: true }, context(asked))
+          const last = asked.findLast((ask) => ask.permission === "bash")
+          return [last?.always, last?.metadata.fed]
+        })
+        const kept = [["npm test"], undefined]
+        const asks = [[], true]
+        const user = yield* pty.create(shell)
+        const other = yield* pty.create(shell, { kind: "agent", sessionID: "ses_other" })
+        expect(yield* answer(user.id)).toEqual(asks)
+        expect(yield* answer(other.id)).toEqual(asks)
+
+        const opened = yield* tool.execute({ action: "open", ...shell }, context())
+        const id = PtyID.make(opened.metadata.id!)
+        const person = yield* pty.attach(id, { onData: () => {}, onEnd: () => {} })
+        expect(yield* answer(id)).toEqual(kept)
+        // What a terminal's view answers a program by itself: its cursor, its kind, its focus and its colors.
+        for (const reply of ["\x1b[24;80R", "\x1b[?1;2c", "\x1b[I", "\x1b[O", "\x1b]11;rgb:0/0/0\x1b\\\x1b[?0u"])
+          person.write(reply)
+        expect(yield* answer(id)).toEqual(kept)
+        person.write("cd sub\r")
+        expect(yield* answer(id)).toEqual(asks)
+      }),
+    ),
+  )
+
+  ptyTest("in a shell whose grammar Vector does not read, any line of more than plain words may change it", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        for (const [line, kept] of [
+          ["npm test", true],
+          ["cd sub", false],
+          ["function ls; npm test; end", false],
+          ["$env.PATH = [.]", false],
+        ] as const) {
+          const opened = yield* tool.execute({ action: "open", ...shellLike(directory, IDLE, "fish") }, context())
+          const id = opened.metadata.id
+          yield* tool.execute({ action: "type", id, text: line, enter: true }, context())
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id, text: "ls", enter: true }, context(asked))
+          const last = asked.findLast((ask) => ask.permission === "bash")
+          expect([line, last?.always, last?.metadata.fed]).toEqual([
+            line,
+            kept ? ["#unread ls"] : [],
+            kept ? undefined : true,
+          ])
+        }
+      }),
+    ),
+  )
+
+  ptyTest("a line Vector cannot know exactly may change the shell, for the rest of its call too", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        for (const [name, key] of [
+          ["tab completion", "tab"],
+          ["history", "up"],
+          ["one call", undefined],
+        ] as const) {
+          const opened = yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())
+          const id = opened.metadata.id
+          const asked: Ask[] = []
+          if (key) yield* tool.execute({ action: "keys", id, keys: [key, "enter"] }, context(asked))
+          yield* tool.execute({ action: "type", id, text: key ? "ls" : "cd sub\nls", enter: true }, context(asked))
+          const last = asked.findLast((ask) => ask.permission === "bash")
+          expect([name, last?.patterns, last?.always, last?.metadata.fed]).toEqual([name, ["ls"], [], true])
+        }
+      }),
+    ),
+  )
+
+  // A shell that takes each line, and one that never comes to it: its folder is where the lines typed so far may lead.
+  for (const busy of [false, true])
+    ptyTest(
+      `a line is held to the rules for the folder an earlier one led to${busy ? ", also before it ran" : ""}`,
+      () =>
+        project(({ directory }) =>
+          Effect.gen(function* () {
+            const outside = FSUtil.realpath(yield* tmpdirScoped())
+            for (const file of ["private/a.txt", "public/b.txt"]) {
+              mkdirSync(path.join(outside, path.dirname(file)))
+              writeFileSync(path.join(outside, file), `text of ${file}\n`)
+            }
+            mkdirSync(path.join(directory, "sub"))
+            const held = path.join(outside, "private")
+            const tool = yield* init()
+            const ruled = (pattern?: string): Tool.Context => ({
+              ...context([], {
+                // A rule that denies a folder without a star holds for what is in it, and that is what is asked about.
+                reject: (ask) =>
+                  ask.permission === "external_directory" &&
+                  ask.patterns.some((item) => item === pattern || item === `${pattern}/*`),
+              }),
+              heldRules: () =>
+                Effect.succeed(pattern ? [{ permission: "external_directory", pattern, action: "deny" }] : []),
+            })
+            const shell = busy ? shellLike(directory, IDLE) : { command: "/bin/bash", args: [] }
+            const typed = Effect.fnUntraced(function* (lines: string[], ctx: Tool.Context) {
+              const id = (yield* tool.execute({ action: "open", ...shell }, context())).metadata.id
+              const [last, ...before] = lines.toReversed()
+              for (const text of before.toReversed())
+                yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+              const exit = yield* tool.execute({ action: "type", id, text: last, enter: true }, ctx).pipe(Effect.exit)
+              yield* tool.execute({ action: "close", id }, context())
+              return Exit.isSuccess(exit) ? "typed" : failure(exit)
+            })
+            const rejected = "Error: rejected external_directory"
+            for (const pattern of [`${held}/*`, held]) {
+              expect(yield* typed([`cd ${outside}`, "cat private/a.txt"], ruled(pattern))).toBe(rejected)
+              expect(yield* typed([`cd ${outside}`, "ls sub", "head -1 private/a.txt"], ruled(pattern))).toBe(rejected)
+              // Both in one call, and up from a folder below.
+              expect(yield* typed([`cd ${outside}\ncat private/a.txt`], ruled(pattern))).toBe(rejected)
+              expect(yield* typed([`cd ${outside}/public`, "cat ../private/a.txt"], ruled(pattern))).toBe(rejected)
+              expect(yield* typed([`cd ${outside}`, "grep -r text"], ruled(pattern))).toBe(rejected)
+              expect(yield* typed([`cd ${outside}`, "cat public/b.txt"], ruled(pattern))).toBe("typed")
+              expect(yield* typed(["cd sub", "ls ..", "cd ..", "cat private/a.txt"], ruled(pattern))).toBe("typed")
+            }
+            expect(yield* typed([`cd ${outside}`, "cat private/a.txt"], ruled())).toBe("typed")
+          }),
+        ),
+    )
+
+  // The shell never comes to the lines, so where it will be is known only from what they say.
+  ptyTest("a line is held to the rules for the folder many changes of folder lead to", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        const deep = Array.from({ length: 20 }, (_, index) => `d${index}`)
+        mkdirSync(path.join(outside, ...deep, "private"), { recursive: true })
+        writeFileSync(path.join(outside, ...deep, "private/a.txt"), "Nothing.\n")
+        const tool = yield* init()
+        const typed = Effect.fnUntraced(function* (held: string, calls: string[]) {
+          const rules = [{ permission: "external_directory", pattern: `${held}/*`, action: "deny" as const }]
+          const ctx: Tool.Context = {
+            ...context([], {
+              reject: (ask) =>
+                ask.permission === "external_directory" &&
+                ask.patterns.some((item) => Permission.evaluate(ask.permission, item, rules).action === "deny"),
+            }),
+            heldRules: () => Effect.succeed(rules),
+          }
+          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+          const [last, ...before] = calls.toReversed()
+          for (const text of before.toReversed()) yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+          const exit = yield* tool.execute({ action: "type", id, text: last, enter: true }, ctx).pipe(Effect.exit)
+          yield* tool.execute({ action: "close", id }, context())
+          return Exit.isSuccess(exit) ? "typed" : failure(exit)
+        })
+        const rejected = "Error: rejected external_directory"
+        const changes = [`cd ${outside}`, ...deep.map((name) => `cd ${name}`)]
+        const held = path.join(outside, ...deep, "private")
+        const five = path.join(outside, ...deep.slice(0, 5), "private")
+        for (const calls of [
+          [...changes.slice(0, 6), "cat private/a.txt"],
+          [[...changes.slice(0, 6), "cat private/a.txt"].join("\n")],
+          // One of them fails, so the shell stays where it was.
+          [...changes.slice(0, 6), "cd nowhere", "cat private/a.txt"],
+        ])
+          expect({ calls, outcome: yield* typed(five, calls) }).toEqual({ calls, outcome: rejected })
+        for (const calls of [
+          [...changes, "cat private/a.txt"],
+          [[...changes, "cat private/a.txt"].join("\n")],
+          [[...changes, "ls", "cd ..", `cd ${deep.at(-1)}`, "cat private/a.txt"].join("\n")],
+        ])
+          expect({ calls, outcome: yield* typed(held, calls) }).toEqual({ calls, outcome: rejected })
+        expect(yield* typed(held, [[...changes, "cat a.txt"].join("\n")])).toBe("typed")
+        // A folder that a line makes first is not there yet when the next one is typed.
+        for (const calls of [
+          [`cd ${outside}`, "mkdir new && cd new", "cat private/a.txt"],
+          [`cd ${outside}`, "cd nowhere", "mkdir new && cd new", "ls", "cat private/a.txt"],
+          [`cd ${outside}\nmkdir new\ncd new\ncat private/a.txt`],
+        ])
+          expect({ calls, outcome: yield* typed(path.join(outside, "new/private"), calls) }).toEqual({
+            calls,
+            outcome: rejected,
+          })
+      }),
+    ),
+  )
+
+  // The shell never comes to the lines here either.
+  ptyTest("a line is held to the folder the shell stays in, however many others the lines before it enter", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        for (const folder of [outside, directory]) {
+          mkdirSync(path.join(folder, "private"))
+          writeFileSync(path.join(folder, "private/a.txt"), "Nothing.\n")
+        }
+        const packages = Array.from({ length: 20 }, (_, index) => path.join(directory, `packages/p${index}`))
+        for (const folder of packages) mkdirSync(folder, { recursive: true })
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const tool = yield* init()
+        // What becomes of the last line: refused, asked about as written, or typed.
+        const typed = Effect.fnUntraced(function* (calls: string[]) {
+          const asked: Ask[] = []
+          const ctx: Tool.Context = {
+            ...context(asked, {
+              reject: (ask) =>
+                ask.permission === "external_directory" &&
+                ask.patterns.some((item) => Permission.evaluate(ask.permission, item, rules).action === "deny"),
+            }),
+            heldRules: () => Effect.succeed(rules),
+          }
+          const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+          const exits = yield* Effect.forEach(calls, (text) =>
+            tool.execute({ action: "type", id, text, enter: true }, ctx).pipe(Effect.exit),
+          )
+          yield* tool.execute({ action: "close", id }, context())
+          const failed = exits.find(Exit.isFailure)
+          if (failed) return failure(failed)
+          const last = calls.at(-1)?.split("\n").at(-1) ?? ""
+          return asked.some((ask) => ask.patterns.some((item) => item.startsWith(UNREAD) && item.endsWith(last)))
+            ? "asked as written"
+            : "typed"
+        })
+        const enter = (count: number, line: (folder: string) => string) => packages.slice(0, count).map(line)
+        const cat = "cat private/a.txt"
+        const rejected = "Error: rejected external_directory"
+        const inside = (folder: string) => `(cd ${folder} && ls)`
+        const maybe = (folder: string) => `[ -f nosuch ] && cd ${folder}`
+        const cases = (
+          [
+            [[`cd ${outside}`, ...enter(20, inside), cat], rejected],
+            [[`cd ${outside}`, ...enter(17, (folder) => `echo "$(cd ${folder} && pwd)"`), cat], rejected],
+            [[`cd ${outside}`, ...enter(3, maybe), cat], rejected],
+            // More than are kept: any folder may be the one.
+            [[`cd ${outside}`, ...enter(17, maybe), cat], "asked as written"],
+            [[...enter(20, inside), cat], "typed"],
+            [[`(cd ${outside} && ls)`, cat], "typed"],
+          ] as const
+        ).flatMap(([lines, outcome]) => [[lines.join("\n")], [...lines]].map((calls) => ({ calls, outcome })))
+        // Each in a terminal of its own.
+        const outcomes = yield* Effect.forEach(cases, (item) => typed(item.calls), { concurrency: 4 })
+        expect(cases.map((item, index) => ({ calls: item.calls, outcome: outcomes[index] }))).toEqual(cases)
+      }),
+    ),
+  )
+
+  ptyTest("a line is held to the folders of those before it until the shell has come to the end of them", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        for (const folder of [outside, directory]) {
+          mkdirSync(path.join(folder, "private"))
+          writeFileSync(path.join(folder, "private/a.txt"), "Nothing.\n")
+        }
+        const rules = [{ permission: "external_directory", pattern: `${outside}/private/*`, action: "deny" as const }]
+        const tool = yield* init()
+        const ctx: Tool.Context = {
+          ...context([], {
+            reject: (ask) =>
+              ask.patterns.some(
+                (item) =>
+                  item.startsWith(`${UNREAD}cat`) ||
+                  (ask.permission === "external_directory" &&
+                    Permission.evaluate(ask.permission, item, rules).action === "deny"),
+              ),
+          }),
+          heldRules: () => Effect.succeed(rules),
+        }
+        const run = Effect.fnUntraced(function* (calls: string[], options: { quiet?: number; concurrency?: number }) {
+          const opened = yield* tool.execute({ action: "open", command: "/bin/bash", args: [] }, context())
+          const id = opened.metadata.id
+          yield* tool.execute({ action: "wait", id, quiet: 300 }, context())
+          const exits = yield* Effect.forEach(
+            calls,
+            (text) =>
+              Effect.gen(function* () {
+                if (options.quiet) yield* tool.execute({ action: "wait", id, quiet: options.quiet }, context())
+                return yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+              }).pipe(Effect.exit),
+            { concurrency: options.concurrency ?? 1 },
+          )
+          yield* tool.execute({ action: "close", id }, context())
+          const failed = exits.find(Exit.isFailure)
+          return failed ? failure(failed) : "typed"
+        })
+        const back = `[ -f nosuch ] && cd ${directory}`
+        const cat = "cat private/a.txt"
+        const rejected = "Error: rejected external_directory"
+        for (const calls of [
+          ["sleep 20", `cd ${outside}`, `(cd ${directory} && ls)`, cat],
+          ["sleep 20", `cd ${outside}`, back, cat],
+          ["x=$(sleep 20)", `cd ${outside}`, back, cat],
+          // `eval` runs a line in the shell itself.
+          ["sleep 20", `eval "cd ${outside}"`, cat],
+          ["sleep 20", `eval cd ${outside} && ls`, back, cat],
+          ...(process.platform === "linux" ? [["sleep 20 & wait", `cd ${outside}`, back, cat]] : []),
+        ])
+          expect({ calls, outcome: yield* run(calls, {}) }).toEqual({ calls, outcome: rejected })
+        // Two calls of one message come before the shell has read the first.
+        expect(yield* run([`cd "$(printf %s ${outside})"`, cat], { concurrency: 2 })).not.toBe("typed")
+        // Where the shell has come to the end of them, the folder it is in is the only one.
+        expect(yield* run([`cd ${outside}`, `cd ${directory}`, cat], { quiet: 1_000 })).toBe("typed")
+        expect(yield* run([`cd ${outside}`, back, cat], { quiet: 1_000 })).toBe(rejected)
+      }),
+    ),
+  )
+
+  ptyTest("many lines in one call take their time each, and not that of all before them", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const outside = FSUtil.realpath(yield* tmpdirScoped())
+        for (const index of Array(12).keys()) mkdirSync(path.join(directory, `sub${index}`))
+        const tool = yield* init()
+        const ctx: Tool.Context = {
+          ...context([]),
+          heldRules: () =>
+            Effect.succeed([{ permission: "external_directory", pattern: `${outside}/*`, action: "deny" as const }]),
+        }
+        const id = (yield* tool.execute({ action: "open", ...shellLike(directory, IDLE) }, context())).metadata.id
+        // The time of this process alone, whatever else the computer does.
+        const start = process.cpuUsage()
+        const text = Array.from({ length: 12 }, (_, index) => `cd sub${index} && ls\ncd ..`).join("\n")
+        yield* tool.execute({ action: "type", id, text, enter: true }, ctx)
+        const spent = process.cpuUsage(start)
+        expect(spent.user + spent.system).toBeLessThan(5_000_000)
+        yield* tool.execute({ action: "close", id }, context())
+      }),
+    ),
+  )
+
   ptyTest("two inputs to one terminal in one message take turns: each scans the line the other left", () =>
     project(({ directory }) =>
       Effect.gen(function* () {
@@ -1904,6 +2436,68 @@ describe("tool.terminal lifecycle", () => {
         expect(left).toEqual(expect.arrayContaining([theirs.metadata.id, user.id]))
         expect(PtyProcess.alive(pid)).toBe(false)
         yield* pty.remove(user.id)
+      }),
+    ),
+  )
+
+  ptyTest(
+    "after a settings reload the agent still finds, reads and closes its terminal, and keeps its typed line",
+    () =>
+      project(({ directory }) =>
+        Effect.gen(function* () {
+          const before = yield* init()
+          const opened = yield* before.execute({ action: "open", ...shellLike(directory, RAW) }, context())
+          const id = opened.metadata.id
+          yield* before.execute({ action: "wait", id, pattern: "ready" }, context())
+          yield* before.execute({ action: "type", id, text: "echo hel" }, context())
+
+          yield* disposeAllInstancesAndEmitGlobalDisposed()
+
+          // The reload builds the tool again, and the folder's services with it.
+          const tool = yield* init()
+          expect((yield* tool.execute({ action: "list" }, context())).output).toContain(String(id))
+          expect((yield* tool.execute({ action: "read", id }, context())).output).toContain("ready")
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id, text: "lo", enter: true }, context(asked))
+          expect(asked.filter((ask) => ask.permission === "bash").map((ask) => ask.patterns)).toEqual([["echo hello"]])
+          const pid = Number(/pid (\d+)/.exec(opened.output)?.[1])
+          expect((yield* tool.execute({ action: "close", id }, context())).output).toContain("Closed")
+          expect(PtyProcess.alive(pid)).toBe(false)
+          expect((yield* tool.execute({ action: "list" }, context())).output).not.toContain(String(id))
+        }),
+      ),
+  )
+
+  ptyTest("deleting a session after a settings reload still closes the terminals its agent opened", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const opened = yield* tool.execute({ action: "open", ...bun(IDLE) }, context())
+        const pid = Number(/pid (\d+)/.exec(opened.output)?.[1])
+        yield* disposeAllInstancesAndEmitGlobalDisposed()
+        const locations = yield* LocationServiceMap.Service
+        yield* TaskIsolation.closeSessionTerminals(locations)({ id: SessionID.make("ses_terminal"), directory })
+        expect(PtyProcess.alive(pid)).toBe(false)
+      }),
+    ),
+  )
+
+  ptyTest("a terminal that ends after a settings reload keeps its exit code and last output", () =>
+    project(() =>
+      Effect.gen(function* () {
+        const before = yield* init()
+        const code = `process.stdin.on("data", () => { console.log("last words"); process.exit(3) }); console.log("up")`
+        const opened = yield* before.execute({ action: "open", ...bun(code), pattern: "up" }, context())
+        const id = String(opened.metadata.id)
+        yield* disposeAllInstancesAndEmitGlobalDisposed()
+        const tool = yield* init()
+        yield* tool.execute({ action: "type", id, text: "go", enter: true }, context())
+        yield* tool.execute({ action: "wait", id, exit: true }, context())
+        const read = yield* tool.execute({ action: "read", id }, context())
+        expect(read.output).toContain("last words")
+        expect(read.output).toContain("3")
+        expect((yield* tool.execute({ action: "close", id }, context())).output).toContain("Closed")
+        expect((yield* tool.execute({ action: "list" }, context())).output).not.toContain(id)
       }),
     ),
   )

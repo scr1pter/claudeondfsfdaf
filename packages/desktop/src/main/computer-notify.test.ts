@@ -36,18 +36,67 @@ function fixture(options: { enabled?: boolean; focused?: boolean } = {}) {
   const shown: (ComputerNotification & { click(): void })[] = []
   const opened: ComputerNotifyTarget[] = []
   const fronts: number[] = []
+  const setups: Computer.SetupRequest[] = []
   const notify = createComputerNotify({
     show: (message, onClick) => shown.push({ ...message, click: onClick }),
     enabled: () => flags.enabled,
     focused: () => flags.focused,
     open: (target) => opened.push(target),
+    setup: (request) => setups.push(request),
     front: () => fronts.push(clock.now),
     now: () => clock.now,
   })
-  return { notify, clock, flags, shown, opened, fronts, bodies: () => shown.map((item) => item.body) }
+  return { notify, clock, flags, shown, opened, fronts, setups, bodies: () => shown.map((item) => item.body) }
 }
 
 describe("computer notifications (INV-T6)", () => {
+  test("a run without its Stop shortcut says so, and a click opens that setting instead of the conversation", () => {
+    const f = fixture()
+    f.notify.state(working())
+    f.notify.state({ ...idle, phase: "stopped", problem: "stop_shortcut" })
+    expect(f.bodies().at(-1)).toBe(
+      "Computer use stopped. Another app may be using the Stop shortcut. Click to choose another.".replace(
+        "Computer use",
+        Hands.NAME,
+      ),
+    )
+    f.shown.at(-1)!.click()
+    expect(f.setups).toEqual(["stop-shortcut"])
+    expect(f.opened).toEqual([])
+    expect(f.fronts).toEqual([])
+  })
+
+  test("a Stop that the engine did not hear is said, and a click opens that conversation", () => {
+    const f = fixture()
+    f.notify.state(working())
+    f.notify.state({ ...idle, phase: "stopped" })
+    f.notify.state(working(B))
+    f.flags.enabled = false
+    f.shown.length = 0
+    // Also with the notices of start and finish off, and while another conversation works: nothing else says it then.
+    f.notify.unheard(A)
+    expect(f.bodies()).toEqual([
+      `${Hands.NAME} stopped, but the conversation may still be running. Click to open it and press Stop there.`,
+    ])
+    f.shown.at(-1)!.click()
+    expect(f.opened).toEqual([{ sessionID: A.sessionID, directory: A.directory }])
+    f.notify.close()
+    f.notify.unheard(A)
+    expect(f.shown).toHaveLength(1)
+  })
+
+  test("the start notification names the key that stops it: Esc only while it has the mouse and keyboard", () => {
+    const f = fixture()
+    f.notify.state(working(A))
+    // Alongside the person, Esc stays theirs, and only the Stop shortcut stops it.
+    f.notify.state({ ...idle, phase: "done" })
+    f.notify.state(working(B, { mode: "background", escStops: false }, 2))
+    expect(f.bodies().filter((body) => body.includes("to stop it"))).toEqual([
+      `${Hands.BANNER}. Press Esc or Stop to stop it.`,
+      `${Hands.BANNER}. Press ⌘⇧Esc or Stop to stop it.`,
+    ])
+  })
+
   test("the start notification is throttled to one per conversation per 5 minutes", () => {
     const f = fixture()
     f.notify.state(working(A))

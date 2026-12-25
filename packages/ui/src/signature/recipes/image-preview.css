@@ -1,0 +1,30 @@
+/*
+ * Image preview (U56.14, components/image-preview.tsx): today's layout on the Signature scrim, in the dialog recipe's
+ * panel. The scrim is the one of context/dialog.tsx (base-overrides.css).
+ */
+html[data-shell="signature"] [data-component="image-preview"] [data-slot="image-preview-content"] {
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 12px;
+  background: var(--vxs-main);
+  box-shadow: var(--vxs-menu-shadow);
+  box-sizing: border-box;
+}
+
+html[data-shell="signature"] [data-component="image-preview"] [data-slot="image-preview-content"][data-expanded] {
+  animation: vxs-ov-pop-in var(--vxs-dur-pop-in) var(--vxs-ease) both;
+}
+
+html[data-shell="signature"] [data-component="image-preview"] [data-slot="image-preview-content"][data-closed] {
+  animation: vxs-ov-pop-out var(--vxs-dur-pop-out) var(--vxs-ease-exit) both;
+}
+
+html[data-shell="signature"] [data-component="image-preview"] [data-slot="image-preview-image"] {
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-component="image-preview"] [data-slot="image-preview-content"][data-expanded],
+  html[data-shell="signature"] [data-component="image-preview"] [data-slot="image-preview-content"][data-closed] {
+    animation: none;
+  }
+}

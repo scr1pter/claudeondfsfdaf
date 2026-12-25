@@ -1,4 +1,5 @@
 import { expect, harness, newSession, openProject, restartEngine, sendPrompt, test, waitForIdle, waitForReply } from "../helpers"
+import { readPermission } from "../../utils/app"
 import {
   answerAsk,
   installPreload,
@@ -15,9 +16,9 @@ import {
 // Feature 45: the asks before the agent browser acts on an external page, the extra ask before a click that orders,
 // consents or posts, and the guard that never types into a password field. The shop is the fake web's, on an
 // external-looking name (shop.web.test) that the agent browser in Electron maps to 127.0.0.1. Each ask is checked in
-// the dock and among the engine's pending asks; what was placed or posted is read from the fake web's requests. A click
-// reaches a page only while the Preview shows it (browser-agent.spec.ts has the bug), so the tests whose click would
-// order, post or send a form open the Preview first, as a user watching the agent would.
+// the dock and among the engine's pending asks; what was placed or posted is read from the fake web's requests, which
+// start empty in each test. The tests whose click would order, post or send a form open the Preview first, as a user
+// watching the agent would.
 
 test.use({ allowedErrors: PREVIEW_PROBE_ERRORS })
 
@@ -35,6 +36,8 @@ test.beforeAll(async () => {
     },
   })
 })
+
+test.beforeEach(() => web().reset())
 
 test.afterAll(async () => {
   await restartEngine()
@@ -60,7 +63,7 @@ test("an order on an external shop asks to open it, to act on it and to place th
   expect(web().hits().filter((hit) => hit.path === "/order")).toEqual([])
   const ordering = await answerAsk(page, directory, `${origin}:click:#buy`, "once")
   expect(ordering.permission).toBe("browser_sensitive")
-  expect(ordering.metadata.description).toBe("Click Buy now on an external page")
+  expect(ordering.metadata.description).toBe(`Click “Buy now” on ${new URL(origin).host}`)
   await waitForReply(page, "Your widget is ordered.")
 
   const orders = web().hits().filter((hit) => hit.path === "/order")
@@ -108,7 +111,7 @@ test("posting asks, a cookie banner's Accept all does not, and consent asks", as
   await answerAsk(page, directory, origin, "once")
   const posting = await answerAsk(page, directory, `${origin}:click:#post`, "once")
   expect(posting.permission).toBe("browser_sensitive")
-  expect(posting.metadata.description).toBe("Click Post comment on an external page")
+  expect(posting.metadata.description).toBe(`Click “Post comment” on ${new URL(origin).host}`)
 
   await answerAsk(page, directory, origin, "once")
   // The cookie banner's Accept all asks only as any click on the site does.
@@ -118,7 +121,7 @@ test("posting asks, a cookie banner's Accept all does not, and consent asks", as
   expect(acting.permission).toBe("browser_interact")
   const consent = await answerAsk(page, directory, `${origin}:click:#allow`, "deny")
   expect(consent.permission).toBe("browser_sensitive")
-  expect(consent.metadata.description).toBe("Click Allow on an external page")
+  expect(consent.metadata.description).toBe(`Click “Allow” on ${new URL(origin).host}`)
   await waitForIdle(page)
 
   const posted = web().hits().filter((hit) => hit.method === "POST")
@@ -168,14 +171,6 @@ test("the browser never types into a password field, and a form sent after it ca
 })
 
 test("the order's ask says in words what the click would do", async ({ page, model }) => {
-  test.fail(
-    true,
-    "bug: the dock shows a sensitive browser ask only as its raw pattern. Repro: the model calls browser click #buy on " +
-      "an external shop after open_url; after the open and act asks, the third ask (browser_sensitive) reads only " +
-      "'http://shop.web.test:<port>:click:#buy'. The engine sends metadata.description 'Click Buy now on an external " +
-      "page', but session-permission-dock.tsx (GenericPermissionDock) never renders metadata.description and en.ts " +
-      "has no settings.permissions.tool.browser_sensitive.description, so the user is not told the click places an order.",
-  )
   const origin = new URL(web().url("shop")).origin
   await model.queue(browse({ action: "open_url", url: web().url("shop") }), browse({ action: "click", selector: "#buy" }), {
     text: "Left it.",
@@ -189,7 +184,9 @@ test("the order's ask says in words what the click would do", async ({ page, mod
   const dock = permissionDock(page, `${origin}:click:#buy`)
   await expect(dock).toBeVisible()
   const shown = await dock.innerText()
+  await readPermission(page)
   await dock.getByRole("button", { name: "Deny", exact: true }).click()
   await waitForIdle(page)
   expect(shown).toMatch(/buy now|order/i)
+  expect(shown).toContain(`Click “Buy now” on ${new URL(origin).host}`)
 })

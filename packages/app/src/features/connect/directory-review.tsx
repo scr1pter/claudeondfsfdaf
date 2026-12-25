@@ -3,6 +3,8 @@ import { createStore } from "solid-js/store"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { directoryReviewTarget } from "@/features/agents/agent-dashboard-model"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
+import { readPolicy } from "@/features/zdr/zdr-hold"
 import { createConnectClient } from "./client"
 import { createDirectoryReviewReservation } from "./directory-review-reservation"
 import { connectConsentDetails } from "./consent"
@@ -13,23 +15,29 @@ import {
   type DirectoryReviewTarget,
 } from "./directory-review-controller"
 
-export function DirectoryReview(props: DirectoryReviewTarget) {
+/** The review of one isolated checkout: its state and what a person can do with it. Both shells draw it. */
+export function useDirectoryReview(props: DirectoryReviewTarget) {
   const sdk = useServerSDK()
   const sync = useServerSync()
   const [authority, setAuthority] = createStore({ epoch: Symbol() })
+  // The records are read again every few seconds. The same checkout must not start the review's view afresh, which
+  // would take the focus from its buttons.
+  const target = createMemo(
+    () => ({ workspaceID: props.workspaceID, directory: props.directory, base: props.base }),
+    undefined,
+    { equals: (a, b) => a.workspaceID === b.workspaceID && a.directory === b.directory && a.base === b.base },
+  )
   const scope = createMemo(() =>
-    sync().capabilities().connections ? sdk().ensureDirSdkContext(props.directory) : undefined,
+    sync().capabilities().connections ? sdk().ensureDirSdkContext(target().directory) : undefined,
   )
   const binding = createMemo(() => ({
     scope: scope(),
-    target: { workspaceID: props.workspaceID, directory: props.directory, base: props.base },
+    target: target(),
     epoch: Symbol(),
     authority: authority.epoch,
   }))
   const admission = createMemo(() => {
-    return scope()
-      ? { server: sdk(), workspaceID: props.workspaceID, directory: props.directory, base: props.base }
-      : undefined
+    return scope() ? { server: sdk(), ...target() } : undefined
   })
   const [reservation] = createResource(admission, async (identity) => {
     const hash = await crypto.subtle.digest(
@@ -64,7 +72,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
   let controller: ReturnType<typeof createDirectoryReviewController> | undefined
   createEffect(() => {
     const server = sdk()
-    const directory = props.directory
+    const directory = target().directory
     const stop = server.event.listen((event) => {
       if (server !== sdk()) return
       if (
@@ -114,6 +122,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
       transport: {
         runs: (signal) => client.runs(undefined, signal),
         get: (id, signal) => client.get(id, undefined, signal),
+        refusal: async () => ((await readPolicy(active.client)) === "unknown" ? ZDR_UNKNOWN : undefined),
         start: () => client.directoryReview(saved.request()),
         pending: async (signal) => {
           const result = await active.client.permission.list(undefined, { throwOnError: true, signal })
@@ -145,9 +154,22 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
     })
   })
 
-  const available = () => state.epoch === binding().epoch && scope() && state.phase !== "unavailable"
+  return {
+    state,
+    available: () => Boolean(state.epoch === binding().epoch && scope() && state.phase !== "unavailable"),
+    start: (retry?: boolean) => void controller?.start(retry),
+    reply: (id: string, answer: "once" | "reject") => void controller?.reply(id, answer),
+    cancel: () => void controller?.cancel(),
+    refresh: () => void controller?.refresh(),
+    retryWarning: () => reservation()?.retryWarning(),
+  }
+}
+
+export function DirectoryReview(props: DirectoryReviewTarget) {
+  const review = useDirectoryReview(props)
+  const state = review.state
   return (
-    <Show when={available()}>
+    <Show when={review.available()}>
       <section
         data-component="directory-review"
         data-workspace-id={props.workspaceID}
@@ -206,14 +228,14 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
                 <button
                   type="button"
                   disabled={state.busy || state.phase !== "ready"}
-                  onClick={() => void controller?.reply(request().id, "once")}
+                  onClick={() => review.reply(request().id, "once")}
                 >
                   Allow once
                 </button>
                 <button
                   type="button"
                   disabled={state.busy || state.phase !== "ready"}
-                  onClick={() => void controller?.reply(request().id, "reject")}
+                  onClick={() => review.reply(request().id, "reject")}
                 >
                   Reject
                 </button>
@@ -235,7 +257,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
                 ? "This view can no longer track its saved review request. Reopen the workspace to continue."
                 : "The review start is unconfirmed. Refresh to inspect existing reviews, or retry the same saved request. Starting a different review remains blocked."}
           </p>
-          <Show when={state.admissionAnswer?.code !== "consumed" && reservation()?.retryWarning()}>
+          <Show when={state.admissionAnswer?.code !== "consumed" && review.retryWarning()}>
             {(warning) => (
               <p role="status" data-component="directory-review-retry-warning">
                 {warning()}
@@ -244,11 +266,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
           </Show>
           {/* A consumed key whose marker another view replaced can only fail a retry here. */}
           <Show when={state.admissionAnswer?.code !== "consumed"}>
-            <button
-              type="button"
-              disabled={state.busy || state.phase !== "ready"}
-              onClick={() => void controller?.start(true)}
-            >
+            <button type="button" disabled={state.busy || state.phase !== "ready"} onClick={() => review.start(true)}>
               Retry review start
             </button>
           </Show>
@@ -257,11 +275,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
           <Show
             when={!state.run || state.run.status === "done"}
             fallback={
-              <button
-                type="button"
-                disabled={state.busy || state.phase !== "ready"}
-                onClick={() => void controller?.cancel()}
-              >
+              <button type="button" disabled={state.busy || state.phase !== "ready"} onClick={() => review.cancel()}>
                 Cancel review
               </button>
             }
@@ -269,7 +283,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
             <button
               type="button"
               disabled={state.busy || state.phase !== "ready" || state.admissionUncertain}
-              onClick={() => void controller?.start()}
+              onClick={() => review.start()}
             >
               {state.busy
                 ? "Starting review…"
@@ -278,7 +292,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
                   : "Review with VectorScope"}
             </button>
           </Show>
-          <button type="button" disabled={state.busy} onClick={() => void controller?.refresh()}>
+          <button type="button" disabled={state.busy} onClick={() => review.refresh()}>
             Refresh review
           </button>
         </div>

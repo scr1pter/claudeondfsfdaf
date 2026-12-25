@@ -14,17 +14,22 @@ import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
 import { NotFoundError } from "@/storage/storage"
 
-import { Effect, Layer, Context } from "effect"
+import { Effect, Layer, Context, Option } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { isOverflow as overflow, usable } from "./overflow"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { ZdrLog } from "@/zdr/log"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
 import { buildPrompt } from "@vectordevai/core/session/compaction"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
+import { Plan } from "@vectordevai/core/session/plan"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionCompactionEvent } from "@vectordevai/schema/session-compaction-event"
 import { SessionCodiumAuto } from "./codium-auto"
+import { SessionMemory } from "./memory"
 
 export const Event = SessionCompactionEvent
 
@@ -109,7 +114,7 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
 
 // These are preflight visual-token estimates; exact usage is reported by the provider after the request.
 // Unknown dimensions use the ordinary attachment limit, without fetching remote media or decoding image pixels.
-function imageTokens(model: Provider.Model, size: ImageSize = { width: 2000, height: 2000 }) {
+export function imageTokens(model: Provider.Model, size: ImageSize = { width: 2000, height: 2000 }) {
   const id = model.api.id.toLowerCase()
   const npm = model.api.npm.toLowerCase()
   if (npm.includes("anthropic") || id.includes("claude")) {
@@ -168,7 +173,7 @@ function validSize(width: number, height: number) {
 }
 
 /** Reads only a bounded header; malformed or unsupported formats fall back to saved metadata or the default estimate. */
-function imageSize(data: unknown): ImageSize | undefined {
+export function imageSize(data: unknown): ImageSize | undefined {
   const header =
     typeof data === "string"
       ? /^https?:/i.test(data)
@@ -217,6 +222,46 @@ function summaryText(message: SessionV1.WithParts) {
     .trim()
   return text || undefined
 }
+
+/**
+ * Cuts the middle out of messages so long that the model would refuse the summary, and every later one with them: when
+ * the conversation was just refused as too long, or by its size does not fit the model's window. The stored messages
+ * stay whole.
+ */
+const shorten = Effect.fnUntraced(function* (input: {
+  messages: SessionV1.WithParts[]
+  model: Provider.Model
+  cfg: ConfigV1.Info
+  refused: boolean
+}) {
+  // The window itself, not where the conversation is set to be summarised.
+  const window = usable({
+    cfg: { ...input.cfg, compaction: { ...input.cfg.compaction, max_context: 0 } },
+    model: input.model,
+  })
+  // Half the window at the usual four bytes a token, since code and some languages take more tokens than that.
+  const most = window * 2
+  const long = input.messages.flatMap((message) =>
+    message.info.role === "user"
+      ? message.parts.flatMap((part) =>
+          part.type === "text" && Buffer.byteLength(part.text) > most
+            ? [{ part, share: most / Buffer.byteLength(part.text) }]
+            : [],
+        )
+      : [],
+  )
+  if (most === 0 || long.length === 0) return
+  if (!input.refused && (yield* estimate(input)) <= window) return
+  long.forEach(({ part, share }) => {
+    const end = Math.floor((part.text.length * share) / long.length / 2)
+    // Never one half of a character that takes two places, such as an emoji: a provider refuses that.
+    part.text = [
+      part.text.slice(0, end).replace(/[\uD800-\uDBFF]$/, ""),
+      "[The middle of this message was left out here.]",
+      part.text.slice(-end).replace(/^[\uDC00-\uDFFF]/, ""),
+    ].join("\n")
+  })
+})
 
 function completedCompactions(messages: SessionV1.WithParts[]) {
   const users = new Map<MessageID, number>()
@@ -308,12 +353,17 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
   cfg: ConfigV1.Info
   model: Provider.Model
   floor?: MessageID
+  /** The run goes on after the summary, so the newest message is still to be answered when it has no reply. */
+  waits?: boolean
 }) {
-  const limit = input.cfg.compaction?.tail_turns ?? DEFAULT_TAIL_TURNS
+  const order = input.floor && MessageOrder.to(input.messages, input.floor)
+  const all = turns(input.messages).filter((turn) => !order || order(input.messages[turn.start]!) >= 0)
+  const newest = all.at(-1)
+  // It stays word for word whatever its size: from a summary alone the model would not know what it was asked.
+  const waiting = input.waits && newest && newest.end - newest.start === 1 ? newest : undefined
+  const limit = Math.max(input.cfg.compaction?.tail_turns ?? DEFAULT_TAIL_TURNS, waiting ? 1 : 0)
   if (limit <= 0) return { head: input.messages, tail_start_id: undefined }
   const budget = preserveRecentBudget({ cfg: input.cfg, model: input.model })
-  const floor = input.floor
-  const all = turns(input.messages).filter((turn) => floor === undefined || turn.id >= floor)
   if (!all.length) return { head: input.messages, tail_start_id: undefined }
   const recent = all.slice(-limit)
   const sizes = yield* Effect.forEach(
@@ -331,7 +381,7 @@ export const select = Effect.fn("SessionCompaction.select")(function* (input: {
   for (let i = recent.length - 1; i >= 0; i--) {
     const turn = recent[i]!
     const size = sizes[i]
-    if (total + size <= budget) {
+    if (turn === waiting || total + size <= budget) {
       total += size
       keep = { start: turn.start, id: turn.id }
       continue
@@ -405,17 +455,9 @@ const layer = Layer.effect(
     const flags = yield* RuntimeFlags.Service
 
     // The model Codium Auto picks for a summary: standard work over the history it summarises (`visible`, after the
-    // last compaction boundary). When Auto cannot run, the session gets the notice a turn would and nothing is sent.
-    const autoSummary = Effect.fnUntraced(function* (sessionID: SessionID, visible: readonly SessionV1.WithParts[]) {
-      return yield* provider
-        .codiumAuto({ tier: "standard", contextTokens: SessionCodiumAuto.contextTokens(visible) })
-        .pipe(
-          Effect.tapError((err) =>
-            events.publish(Session.Event.Error, { sessionID, error: SessionCodiumAuto.notice(err) }),
-          ),
-          Effect.orDie,
-        )
-    })
+    // last compaction boundary).
+    const autoSummary = (visible: readonly SessionV1.WithParts[]) =>
+      provider.codiumAuto({ tier: "standard", contextTokens: SessionCodiumAuto.contextTokens(visible) })
 
     const isOverflow = Effect.fn("SessionCompaction.isOverflow")(function* (input: {
       tokens: SessionV1.Assistant["tokens"]
@@ -513,9 +555,10 @@ const layer = Layer.effect(
         | undefined
       if (input.overflow) {
         const idx = input.messages.findIndex((m) => m.info.id === input.parentID)
+        const order = input.floor && MessageOrder.to(input.messages, input.floor)
         for (let i = idx - 1; i >= 0; i--) {
           const msg = input.messages[i]
-          if (input.floor !== undefined && msg.info.id < input.floor) break
+          if (order && order(msg) < 0) break
           if (msg.info.role === "user" && !msg.parts.some((p) => p.type === "compaction")) {
             replay = { info: msg.info, parts: msg.parts }
             messages = input.messages.slice(0, i)
@@ -531,25 +574,43 @@ const layer = Layer.effect(
       }
 
       const agent = yield* agents.get("compaction")
-      const primary = yield* provider
-        .getModel(userMessage.model.providerID, userMessage.model.modelID)
-        .pipe(Effect.orDie)
+      const offered = (ref: { providerID: ProviderV2.ID; modelID: ModelV2.ID }) =>
+        provider
+          .getModel(ref.providerID, ref.modelID)
+          .pipe(Effect.tapError(ZdrLog.notOffered(provider, { sessionID: input.sessionID, agent: "compaction" })))
+      // A compaction that waited can outlive the model it was asked for on, and would then fail before every later
+      // message. The newest message's model gets the conversation next anyway.
+      const inUse = MessageV2.latest(input.messages).user?.model ?? userMessage.model
+      const primary = yield* offered(userMessage.model).pipe(
+        Effect.catchIf(Provider.ModelNotFoundError.isInstance, () => offered(inUse)),
+        Effect.orDie,
+      )
       // Codium Auto as the compaction agent's own model is a listing entry the gateway never serves: the summary runs
-      // on the model Auto picks for it, whichever provider the session is on.
-      const own =
+      // on the model Auto picks for it, whichever provider the session is on. When the agent's model cannot be had, the
+      // summary runs on the session's, which was offered and gets the conversation anyway.
+      const model =
         isFreeModel(primary) || !agent.model
-          ? undefined
-          : SessionCodiumAuto.isAuto(agent.model)
-            ? yield* autoSummary(input.sessionID, input.messages)
-            : agent.model
-      const model = own ? yield* provider.getModel(own.providerID, own.modelID).pipe(Effect.orDie) : primary
+          ? primary
+          : yield* (
+              SessionCodiumAuto.isAuto(agent.model) ? autoSummary(input.messages) : Effect.succeed(agent.model)
+            ).pipe(
+              Effect.flatMap(offered),
+              Effect.catchIf(Provider.ModelNotFoundError.isInstance, (error) =>
+                Effect.logWarning("the compaction agent's model cannot be had, so the session's is used", {
+                  "session.id": input.sessionID,
+                  error: error.message,
+                }).pipe(Effect.as(primary)),
+              ),
+            )
       // A summary gains little from the high reasoning budget a session may run at, so compaction stops at medium.
       const variant =
         ["high", "xhigh", "max"].includes(userMessage.model.variant ?? "") && model.variants?.medium
           ? "medium"
           : userMessage.model.variant
       const cfg = yield* config.get()
-      const history = compactionPart && messages.at(-1)?.info.id === input.parentID ? messages.slice(0, -1) : messages
+      // What was sent after the compaction was asked for is no part of the summary: it still waits for its answer.
+      const asked = compactionPart ? messages.findIndex((message) => message.info.id === input.parentID) : -1
+      const history = asked === -1 ? messages : messages.slice(0, asked)
       const prior = completedCompactions(history)
       const hidden = new Set(prior.flatMap((item) => [item.userIndex, item.assistantIndex]))
       const previousSummary = prior.at(-1)?.summary
@@ -558,6 +619,7 @@ const layer = Layer.effect(
         cfg,
         model,
         floor: input.floor,
+        waits: input.auto && !input.overflow,
       })
       // Allow plugins to inject context or replace compaction prompt.
       const compacting = yield* plugin.trigger(
@@ -569,15 +631,18 @@ const layer = Layer.effect(
       const nextPrompt = compacting.prompt
         ? [compacting.prompt, ...(input.context ?? [])].join("\n\n")
         : buildPrompt({ previousSummary, context: [...compacting.context, ...(input.context ?? [])] })
-      const msgs = structuredClone(selected.head)
+      // A summary is saved and sent from then on, so it is written without recalled memory, which may be forgotten later.
+      const msgs = structuredClone(MessageV2.asRead(selected.head).map(SessionMemory.withoutRecall))
+      yield* shorten({ messages: msgs, model, cfg, refused: input.overflow === true })
       yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
       const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, {
         stripMedia: true,
         toolOutputMaxChars: TOOL_OUTPUT_MAX_CHARS,
+        foreign: true,
       })
       const ctx = yield* InstanceState.context
       const msg: SessionV1.Assistant = {
-        id: MessageID.ascending(),
+        id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
         role: "assistant",
         parentID: input.parentID,
         sessionID: input.sessionID,
@@ -603,10 +668,14 @@ const layer = Layer.effect(
         },
       }
       yield* session.updateMessage(msg)
+      const planning =
+        PlanHold.held((yield* session.get(input.sessionID).pipe(Effect.orDie)).permission) ||
+        Plan.planning(yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie))
       const processor = yield* processors.create({
         assistantMessage: msg,
         sessionID: input.sessionID,
         model,
+        planning,
       })
       const result = yield* processor.process({
         user: { ...userMessage, model: { ...userMessage.model, variant } },
@@ -617,6 +686,11 @@ const layer = Layer.effect(
         // The summary replaces this history, so nothing reads its prefix back from the cache.
         cache: false,
         messages: [
+          // What an earlier summary kept can start in the middle of a turn, and Bedrock and Gemini refuse a conversation
+          // that starts with a reply.
+          ...(modelMessages[0]?.role === "assistant"
+            ? [{ role: "user" as const, content: "The conversation goes on here, in the middle of a turn." }]
+            : []),
           ...modelMessages,
           {
             role: "user",
@@ -628,13 +702,34 @@ const layer = Layer.effect(
 
       if (result === "compact") {
         processor.message.error = new SessionV1.ContextOverflowError({
-          message: replay
-            ? "Conversation history too large to compact - exceeds model context limit"
-            : "Session too large to compact - context exceeds model limit even after stripping media",
+          message: "This conversation is too long for the model to summarize. Choose a model with more room.",
         }).toObject()
         processor.message.finish = "error"
         yield* session.updateMessage(processor.message)
         return "stop"
+      }
+
+      // A summary that says nothing would replace the conversation with nothing.
+      if (result === "continue" && processor.message.finish) {
+        const blocked = processor.message.finish === "content-filter"
+        const written = yield* session
+          .findMessage(input.sessionID, (message) => message.info.id === msg.id)
+          .pipe(Effect.orDie)
+        if (blocked || Option.isNone(written) || !summaryText(written.value)) {
+          processor.message.error = (
+            blocked
+              ? new SessionV1.ContentFilterError({
+                  message: "The summary was blocked by the provider's content filter",
+                })
+              : new SessionV1.APIError({
+                  message: "The model wrote an empty summary. Try again or choose another model.",
+                  isRetryable: false,
+                })
+          ).toObject()
+          yield* session.updateMessage(processor.message)
+          yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: processor.message.error })
+          return "stop"
+        }
       }
 
       if (compactionPart && selected.tail_start_id && compactionPart.tail_start_id !== selected.tail_start_id) {
@@ -645,16 +740,28 @@ const layer = Layer.effect(
       }
 
       if (result === "continue" && input.auto) {
+        const stored = yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)
+        const asked = stored.flatMap((message) =>
+          message.info.role === "user" && !message.parts.some((part) => part.type === "compaction")
+            ? [{ info: message.info, parts: message.parts }]
+            : [],
+        )
+        // The newest message says who goes on: it can have come, for another agent or model, after the compaction's.
+        const newest = asked.at(-1)?.info ?? userMessage
+        // One of the person's that did is answered next in any case, by its own agent and model.
+        const waits = asked.some((message) => message.info.id > input.parentID && Plan.spoken(message.parts))
         if (replay) {
           const original = replay.info
+          // The person may have asked for a plan while the summary was written; the message put back must not end that.
+          const planning = newest.agent !== "plan" && Plan.planning(stored)
           const replayMsg = yield* session.updateMessage({
-            id: MessageID.ascending(),
+            id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
             role: "user",
             sessionID: input.sessionID,
             time: { created: Date.now() },
-            agent: original.agent,
-            model: original.model,
-            ...(original.selected ? { selected: original.selected } : {}),
+            agent: planning ? "plan" : newest.agent,
+            model: newest.model,
+            ...(newest.selected ? { selected: newest.selected } : {}),
             format: original.format,
             tools: original.tools,
             system: original.system,
@@ -664,9 +771,21 @@ const layer = Layer.effect(
             const replayPart =
               part.type === "file" && MessageV2.isMedia(part.mime)
                 ? { type: "text" as const, text: `[Attached ${part.mime}: ${part.filename ?? "file"}]` }
-                : part
+                : part.type === "text" && SessionMemory.recall(part)
+                  ? { ...part, text: "" }
+                  : part
             yield* session.updatePart({
               ...replayPart,
+              // Names the message this one repeats, so Share lists the question once. No model is sent a user text's
+              // metadata.
+              ...(replayPart.type === "text"
+                ? {
+                    metadata: {
+                      ...("metadata" in replayPart ? replayPart.metadata : {}),
+                      [MessageV2.REPLAY]: original.id,
+                    },
+                  }
+                : {}),
               id: PartID.ascending(),
               messageID: replayMsg.id,
               sessionID: input.sessionID,
@@ -674,17 +793,15 @@ const layer = Layer.effect(
           }
         }
 
-        if (!replay) {
-          const info = yield* provider.getProvider(userMessage.model.providerID)
+        if (!replay && !waits) {
+          const info = yield* provider.getProvider(newest.model.providerID)
           if (
             (yield* plugin.trigger(
               "experimental.compaction.autocontinue",
               {
                 sessionID: input.sessionID,
-                agent: userMessage.agent,
-                model: yield* provider
-                  .getModel(userMessage.model.providerID, userMessage.model.modelID)
-                  .pipe(Effect.orDie),
+                agent: newest.agent,
+                model: yield* provider.getModel(newest.model.providerID, newest.model.modelID).pipe(Effect.orDie),
                 provider: {
                   source: info.source,
                   info,
@@ -697,13 +814,13 @@ const layer = Layer.effect(
             )).enabled
           ) {
             const continueMsg = yield* session.updateMessage({
-              id: MessageID.ascending(),
+              id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
               role: "user",
               sessionID: input.sessionID,
               time: { created: Date.now() },
-              agent: userMessage.agent,
-              model: userMessage.model,
-              ...(userMessage.selected ? { selected: userMessage.selected } : {}),
+              agent: newest.agent,
+              model: newest.model,
+              ...(newest.selected ? { selected: newest.selected } : {}),
             })
             const text =
               (input.overflow
@@ -752,14 +869,22 @@ const layer = Layer.effect(
       const selected = auto ? { providerID: input.model.providerID, modelID: input.model.modelID } : input.selected
       const model = auto
         ? yield* autoSummary(
-            input.sessionID,
             MessageV2.filterCompacted(
               (yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)).toReversed(),
             ),
+          ).pipe(
+            // When Auto cannot run, the session gets the notice a turn would and nothing is sent.
+            Effect.tapError((err) =>
+              events.publish(Session.Event.Error, {
+                sessionID: input.sessionID,
+                error: SessionCodiumAuto.notice(err),
+              }),
+            ),
+            Effect.orDie,
           )
         : input.model
       const msg = yield* session.updateMessage({
-        id: MessageID.ascending(),
+        id: MessageID.after(yield* session.newestMessageID(input.sessionID)),
         role: "user",
         // Not rebuilt: the loop hands over the last user message's model with its variant.
         model,

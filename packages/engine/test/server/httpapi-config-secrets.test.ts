@@ -226,6 +226,17 @@ describe("config and provider responses", () => {
     // The first request boots the instance and loads the plugin, which is slow on a busy machine.
   }, 15_000)
 
+  test("the person's permission rules keep their order, as the last one that matches counts", async () => {
+    await using tmp = await project()
+    const permission = { "*": "ask", edit: "allow", bash: { "*": "allow", "rm *": "ask" }, read: "allow" }
+    const order = (value: { permission: object }) => Object.keys(value.permission)
+    await withGlobalConfig(tmp.path, "vector.json", {}, async (file) => {
+      expect((await patch("/global/config", tmp.path, { permission })).status).toBe(200)
+      expect(order(await Bun.file(file).json())).toEqual(Object.keys(permission))
+      expect(order(JSON.parse(await text("/global/config", tmp.path)))).toEqual(Object.keys(permission))
+    })
+  }, 15_000)
+
   test("GET /agent never carries an agent's option secrets", async () => {
     await using tmp = await project()
     const body = await text("/agent", tmp.path)
@@ -574,5 +585,30 @@ describe("permission rules whose patterns look like secret names", () => {
       expect(echoed.permission).toMatchObject(rules)
       expect(echoed.agent.build.permission).toMatchObject(rules)
     })
+  })
+})
+
+describe("a setting put back to its default", () => {
+  for (const name of ["vector.json", "vector.jsonc"] as const) {
+    test(`reset takes the auto-compact limit out of ${name} and leaves the rest`, async () => {
+      await using tmp = await tmpdir({ config: { formatter: false, lsp: false } })
+      await withGlobalConfig(tmp.path, name, { compaction: { prune: false } }, async (file) => {
+        const set = await patch("/global/config", tmp.path, { compaction: { max_context: 100_000 } })
+        expect((await set.json()).compaction).toEqual({ prune: false, max_context: 100_000 })
+        expect((await Bun.file(file).json()).compaction).toEqual({ prune: false, max_context: 100_000 })
+
+        const reset = await patch("/global/config?reset=compaction.max_context", tmp.path, { compaction: {} })
+        expect(reset.status).toBe(200)
+        expect((await reset.json()).compaction).toEqual({ prune: false })
+        const saved = await Bun.file(file).json()
+        expect(saved.compaction).toEqual({ prune: false })
+        expect(saved.username).toBe("seeded")
+      })
+    })
+  }
+
+  test("no other setting can be named", async () => {
+    await using tmp = await tmpdir({ config: { formatter: false, lsp: false } })
+    expect((await patch("/global/config?reset=permission", tmp.path, {})).status).toBe(400)
   })
 })

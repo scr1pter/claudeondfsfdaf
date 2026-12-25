@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Предложено",
   "command.category.view": "Просмотр",
@@ -288,6 +289,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Здесь можно прикрепить только изображения, PDF или текстовые файлы.",
   "prompt.toast.modelAgentRequired.title": "Выберите агента и модель",
   "prompt.toast.modelAgentRequired.description": "Выберите агента и модель перед отправкой запроса.",
+  "prompt.zdr.waiting":
+    "Ещё не отправлено. Vector проверяет, что разрешает режим без хранения данных, и отправит ваше сообщение, когда это станет известно. Если вы измените сообщение раньше, отправьте его снова.",
+  "prompt.zdr.unknown.title": "Ваше сообщение не отправлено",
+  "prompt.zdr.unknown.description":
+    "Vector не может определить, включён ли режим без хранения данных, поэтому сообщение остаётся здесь. Отправьте его снова, чтобы повторить проверку.",
+  "prompt.zdr.dropped.description":
+    "Vector ещё проверял его перед отправкой. Оно осталось в поле ввода, где вы его написали, и его можно отправить снова.",
   "prompt.toast.worktreeCreateFailed.title": "Не удалось создать worktree",
   "prompt.toast.sessionCreateFailed.title": "Не удалось создать сессию",
   "prompt.toast.shellSendFailed.title": "Не удалось отправить команду оболочки",
@@ -310,6 +318,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector открыл страницу входа в вашем браузере. После подтверждения браузер перейдёт на страницу, которая не загрузится, потому что движок Vector работает на другом компьютере. Скопируйте полный адрес этой страницы из адресной строки и вставьте его сюда.",
   "mcp.signIn.field": "Адрес страницы, которая не загрузилась",
+  "mcp.signIn.noBrowser":
+    "Vector не удалось открыть браузер. Откройте эту ссылку на этом компьютере, чтобы войти: {{url}}",
+  "mcp.signIn.open": "Открыть страницу входа",
   "mcp.signIn.openAgain": "Открыть страницу входа снова",
   "mcp.signIn.finish": "Завершить вход",
   "mcp.signIn.problem.invalid": "Это не веб-адрес. Вставьте полный адрес из адресной строки браузера.",
@@ -427,10 +438,14 @@ export const dict = {
   "language.tr": "Türkçe",
 
   "toast.permissions.autoaccept.on.title": "Разрешения принимаются автоматически",
-  "toast.permissions.autoaccept.on.description":
-    "Запросы на разрешения одобряются автоматически. Изменения аккаунтов Vector Cloud, чувствительные действия в браузере, управление компьютером и повторяющиеся вызовы инструментов по-прежнему требуют подтверждения.",
+  "toast.permissions.autoaccept.on.description": `Запросы на разрешения одобряются автоматически. Изменения аккаунтов Vector Cloud, чувствительные действия в браузере, ${Hands.NAME} и повторяющиеся вызовы инструментов по-прежнему требуют подтверждения.`,
   "toast.permissions.autoaccept.off.title": "Автоматическое принятие разрешений остановлено",
   "toast.permissions.autoaccept.off.description": "Запросы на разрешения будут требовать одобрения",
+  "toast.permissions.mode.failed.title": "Vector не удалось сменить режим",
+  "toast.permissions.mode.unknown.description":
+    "Vector не удалось проверить, спрашивают ли здесь перед правками и командами. Ничего не отправлено и не изменено. Повторите попытку.",
+  "toast.permissions.mode.refused.description":
+    "Этот разговор был переведён в режим Manual в другом окне или на другом компьютере. Измените режим там или начните новый разговор.",
 
   "toast.workspace.enabled.title": "Рабочие пространства включены",
   "toast.workspace.enabled.description": "В боковой панели теперь отображаются несколько рабочих деревьев",
@@ -801,7 +816,7 @@ export const dict = {
   "settings.permissions.section.tools": "Инструменты",
   "settings.permissions.toast.updateFailed.title": "Не удалось обновить разрешения",
   "settings.permissions.page.description":
-    "Правило каждого инструмента для агента {{agent}} в этой папке — из ваших настроек и значений Vector по умолчанию. Чтобы изменить правило, отредактируйте permission в файле настроек.",
+    "Правило каждого инструмента для агента {{agent}} в этой папке — из ваших настроек и значений Vector по умолчанию. Чтобы изменить правило, отредактируйте permission в файле настроек. В режиме Manual Vector также спрашивает перед каждой правкой и командой, которую не разрешает ваш собственный файл настроек.",
   "settings.permissions.approved.title": "Разрешено всегда",
   "settings.permissions.approved.description":
     "То, на что вы ответили «Разрешить всегда» в этой папке. Это остаётся разрешённым, пока вы не закроете Vector. Удалите пункт, чтобы вас снова спрашивали.",
@@ -868,6 +883,7 @@ export const dict = {
     "Выполнить команду оболочки вне песочницы оболочки. «Разрешить всегда» позволяет каждой следующей команде, которую нельзя запустить в песочнице, выполняться вне её без вопроса",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Открыть терминал вне песочницы оболочки. Спрашивает каждый раз",
+  "session.permission.read.link": "{{name}} — это ссылка на {{target}}",
   "session.permission.unsandboxed.command": "Команда",
 
   "session.delete.failed.title": "Не удалось удалить сессию",

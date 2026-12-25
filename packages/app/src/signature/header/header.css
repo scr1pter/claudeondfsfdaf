@@ -29,11 +29,12 @@ html[data-shell="signature"] [data-vector-session-conversation] {
 
 /*
  * The one fight with legacy !important (index.css draws a focus outline on every input while focus indicators are
- * on): the branch search field shows its caret only, as the board draws it. The header's own buttons carry
+ * on): the search fields of the branch and repository menus show their caret only, as the boards draw them. The header's own buttons carry
  * data-component="vxs-header-control", so the Signature focus ring in base-overrides.css is theirs too.
  */
 @layer base {
-  html[data-shell="signature"] [data-vxs-part="branch-search"] input:focus-visible {
+  html[data-shell="signature"] [data-vxs-part="branch-search"] input:focus-visible,
+  html[data-shell="signature"] [data-vxs-chips="projects"] input[data-slot="search"]:focus-visible {
     outline: none !important;
   }
 }
@@ -77,12 +78,17 @@ html[data-shell="signature"] [data-vxs-part="header-anchor"] {
 html[data-shell="signature"] [data-vxs-part="branch-chip"] {
   max-width: 180px;
 }
-html[data-shell="signature"] [data-vxs-part="branch-chip"] [data-slot="chevron"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-part="branch-chip"][data-vxs-part] [data-slot="chevron"] {
   color: inherit;
   opacity: 0.7;
 }
 html[data-shell="signature"] [data-vxs-part="branch-chip"][aria-busy="true"] {
   cursor: progress;
+}
+/* Its icon stands in for the name where that has no room. */
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="glyph"] {
+  display: none;
 }
 
 /* Status chip: not a control, so it has no hover. */
@@ -115,6 +121,11 @@ html[data-shell="signature"] [data-vxs-part="header-status-dot"] {
   border-radius: 50%;
   background: var(--vxs-ready);
 }
+html[data-shell="signature"]
+  [data-vxs-part="header-status"][data-status="waiting"]
+  [data-vxs-part="header-status-dot"] {
+  background: var(--vxs-needs);
+}
 html[data-shell="signature"] [data-vxs-part="header-status-orbit"] {
   display: grid;
   place-items: center;
@@ -143,7 +154,7 @@ html[data-shell="signature"] [data-vxs-header] [data-vxs-tool="tasks"] {
   position: relative;
   margin-left: 4px;
 }
-html[data-shell="signature"] [data-vxs-header] [data-vxs-tool="panels"] {
+html[data-shell="signature"] [data-vxs-header] [data-vxs-tool="panels"][data-vxs-tool] {
   gap: 2px;
   padding: 0 4px 0 5px;
 }
@@ -332,7 +343,8 @@ html[data-shell="signature"] [data-vxs-part="branch-search"] input::placeholder 
 }
 /* The list scrolls when it is long; its box reaches 4 px into the popover's padding so a row's focus ring fits. */
 html[data-shell="signature"] [data-vxs-part="branch-list"] {
-  max-height: 320px;
+  /* On a low window the list gives way, so the search over it stays: 100 px is what the popover holds beside it. */
+  max-height: min(320px, max(84px, var(--kb-popper-content-available-height, 420px) - 100px));
   margin: -4px;
   padding: 4px;
   overflow-y: auto;
@@ -380,6 +392,7 @@ html[data-shell="signature"] [data-vxs-part="branch-create"]:active {
 html[data-shell="signature"] [data-vxs-part="branch-row"][data-active],
 html[data-shell="signature"] [data-vxs-part="branch-create"][data-active] {
   background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-menu-active-shadow);
   color: var(--vxs-text);
 }
 html[data-shell="signature"] [data-vxs-part="branch-row"]:disabled,
@@ -436,9 +449,12 @@ html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data
 html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="check"]:empty {
   display: none;
 }
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="key"],
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="meta"] {
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="key"] {
   order: 2;
+}
+/* The badge stands before the check, the key after it. */
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="meta"] {
+  display: contents;
 }
 
 /*
@@ -582,7 +598,7 @@ html[data-shell="signature"] [data-vxs-part="ring"]:active {
   background: var(--vxs-row-pressed);
 }
 html[data-shell="signature"] [data-vxs-part="ring-track"] {
-  stroke: var(--vxs-hairline-strong);
+  stroke: var(--vxs-track);
 }
 html[data-shell="signature"] [data-vxs-part="ring-value"] {
   stroke: var(--vxs-text-3);
@@ -607,7 +623,9 @@ html[data-shell="signature"] [data-vxs-part="usage-tip"] {
   width: 230px;
 }
 html[data-shell="signature"] [data-vxs-part="ring-tip"] {
-  width: 120px;
+  width: max-content;
+  min-width: 120px;
+  max-width: 230px;
 }
 html[data-shell="signature"] [data-vxs-part="usage-tip"][data-expanded],
 html[data-shell="signature"] [data-vxs-part="ring-tip"][data-expanded] {
@@ -624,7 +642,8 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] {
   min-height: 20px;
 }
 html[data-shell="signature"] [data-vxs-part="tip-label"] {
-  flex: 1;
+  /* From its own width: the ring's card is as wide as its words, and a label counted as nothing was cut to a letter. */
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -675,5 +694,14 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] + [data-vxs-part="tip-not
   }
   html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool]:not([data-vxs-tool="panels"]) {
     padding: 0 7px 0 6px;
+  }
+}
+/* Beside the sidebar a narrower window has no room for a title and a branch name both. The chip's menu names it. */
+@media (max-width: 800px) {
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="glyph"] {
+    display: grid;
+  }
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="branch-chip"] > [data-slot="label"] {
+    display: none;
   }
 }

@@ -42,9 +42,10 @@ function sleep(ms: number) {
   })
 }
 
+// Not followed: a lock is a link, and one whose folder is gone is still there.
 async function exists(file: string) {
   return fs
-    .stat(file)
+    .lstat(file)
     .then(() => true)
     .catch(() => false)
 }
@@ -117,7 +118,7 @@ async function readJson<T>(p: string): Promise<T> {
 // File system faults
 // ---------------------------------------------------------------------------
 
-type FaultMethod = "mkdir" | "rm" | "writeFile"
+type FaultMethod = "mkdir" | "rm" | "writeFile" | "symlink"
 
 type Fault = {
   readonly method: FaultMethod
@@ -133,14 +134,19 @@ function fault(method: FaultMethod, file: string, code: string, times = Infinity
   return { method, path: file, code, times, hits: 0 }
 }
 
+/** A file system without links: the lock dir is made first and its owner written into it after. */
+function noLinks(lockDir: string) {
+  return fault("symlink", lockDir, "EPERM")
+}
+
 /** Until disposed, each fault fails its fs/promises method on its path, as Node reports a system error. */
 function inject(...faults: Fault[]) {
-  const spies = (["mkdir", "rm", "writeFile"] as const).map((method) => {
+  const spies = (["mkdir", "rm", "writeFile", "symlink"] as const).map((method) => {
     const original = fs[method]
     const replacement = (file: unknown, ...rest: unknown[]) => {
-      const found = faults.find(
-        (item) => item.method === method && item.path === String(file) && item.hits < item.times,
-      )
+      // A link's own path comes second, after what it points to.
+      const at = String(method === "symlink" ? rest[0] : file)
+      const found = faults.find((item) => item.method === method && item.path === at && item.hits < item.times)
       if (!found) return Reflect.apply(original, fs, [file, ...rest])
       found.hits++
       const err = Object.assign(new Error(`${found.code}: injected, ${method} '${found.path}'`), {
@@ -150,7 +156,7 @@ function inject(...faults: Fault[]) {
       })
       return Promise.reject(err)
     }
-    // One replacement stands in for three overloaded fs functions.
+    // One replacement stands in for four overloaded fs functions.
     // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
     return spyOn(fs, method).mockImplementation(replacement as never)
   })
@@ -502,7 +508,10 @@ describe("util.flock", () => {
   describe("file system errors", () => {
     for (const code of ["EPERM", "EBUSY"]) {
       test(`retries a transient ${code} from mkdir of the lock dir`, async () => {
-        const result = await withFaults(`flock:mkdir-${code}`, ({ lockDir }) => [fault("mkdir", lockDir, code, 1)])
+        const result = await withFaults(`flock:mkdir-${code}`, ({ lockDir }) => [
+          fault("mkdir", lockDir, code, 1),
+          noLinks(lockDir),
+        ])
         expect(result.error).toBeUndefined()
         expect(result.hit).toBe(true)
         expect(result.faults[0].hits).toBe(1)
@@ -511,7 +520,10 @@ describe("util.flock", () => {
     }
 
     test("reports an EPERM from mkdir of the lock dir that does not clear, well before the lock timeout", async () => {
-      const result = await withFaults("flock:mkdir-stuck", ({ lockDir }) => [fault("mkdir", lockDir, "EPERM")])
+      const result = await withFaults("flock:mkdir-stuck", ({ lockDir }) => [
+        fault("mkdir", lockDir, "EPERM"),
+        noLinks(lockDir),
+      ])
       expect(errnoCode(result.error)).toBe("EPERM")
       expect(result.error?.message).toContain(result.lockDir)
       expect(result.hit).toBe(false)
@@ -520,7 +532,10 @@ describe("util.flock", () => {
     }, 30_000)
 
     test("reports an EACCES from mkdir of the lock dir at once", async () => {
-      const result = await withFaults("flock:mkdir-denied", ({ lockDir }) => [fault("mkdir", lockDir, "EACCES")])
+      const result = await withFaults("flock:mkdir-denied", ({ lockDir }) => [
+        fault("mkdir", lockDir, "EACCES"),
+        noLinks(lockDir),
+      ])
       expect(errnoCode(result.error)).toBe("EACCES")
       expect(result.hit).toBe(false)
       expect(result.faults[0].hits).toBe(1)
@@ -623,6 +638,7 @@ describe("util.flock", () => {
     test("names the lock dir and the file in a compromised lock error", async () => {
       const result = await withFaults("flock:compromised-message", ({ lockDir }) => [
         fault("writeFile", path.join(lockDir, "heartbeat"), "EEXIST", 1),
+        noLinks(lockDir),
       ])
       expect(result.hit).toBe(false)
       expect(result.error?.message).toBe(`Lock compromised at ${result.lockDir}: heartbeat already existed`)
@@ -633,6 +649,7 @@ describe("util.flock", () => {
     test("names the write error when meta.json cannot be created", async () => {
       const result = await withFaults("flock:compromised-write", ({ lockDir }) => [
         fault("writeFile", path.join(lockDir, "meta.json"), "ENOSPC", 1),
+        noLinks(lockDir),
       ])
       expect(result.error?.message).toContain(`Lock compromised at ${result.lockDir}: meta.json could not be created`)
       expect(result.error?.message).toContain("ENOSPC")
@@ -643,6 +660,7 @@ describe("util.flock", () => {
       const result = await withFaults("flock:compromised-left", ({ lockDir }) => [
         fault("writeFile", path.join(lockDir, "heartbeat"), "EEXIST", 1),
         fault("rm", lockDir, "EACCES"),
+        noLinks(lockDir),
       ])
       expect(result.error?.message).toContain("heartbeat already existed; removing the lock dir failed")
       expect(result.error?.message).toContain("EACCES")

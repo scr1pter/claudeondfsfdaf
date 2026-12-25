@@ -2,13 +2,14 @@ export * as SessionArchive from "./archive"
 
 import path from "node:path"
 import { and, asc, eq, inArray } from "drizzle-orm"
-import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
+import { Context, DateTime, Effect, Layer, Option, Predicate, Schema } from "effect"
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { Database } from "../database/database"
 import { makeGlobalNode } from "../effect/app-node"
 import { EventV2 } from "../event"
 import { EventTable } from "../event/sql"
 import { optional } from "@vectordevai/schema/schema"
+import { Identifier } from "../id/id"
 import { SessionV1 } from "../v1/session"
 import { SessionSchema } from "../session/schema"
 import { SessionMessage } from "../session/message"
@@ -27,9 +28,11 @@ import { BrainSchema } from "../brain/schema"
 import { ComputerScreenshots } from "../util/computer-screenshots"
 import { BrainSkill } from "../brain/skill"
 import { SessionAudience } from "../session/audience"
+import { MemoryWords } from "../session/memory-words"
 import { ReviewMemoryFence } from "../review/memory-fence"
 
-const AncillaryUsage = Schema.Array(SessionEvent.AncillaryUsage.data).pipe(optional)
+export const Usage = Schema.Array(SessionEvent.AncillaryUsage.data)
+const AncillaryUsage = Usage.pipe(optional)
 // A portable local archive can only tighten its audience, including after importing into another database.
 const Privacy = Schema.optional(Schema.Literal("owner-only"))
 const GuestInput = Schema.optional(Schema.Literal(true))
@@ -54,10 +57,12 @@ export const Native = Schema.Struct({
 export type Native = typeof Native.Type
 export type Local = Legacy | Native
 export type Selection = { sessionID: SessionSchema.ID; engine?: "v1" | "v2"; includeScreenshots?: boolean }
+// Only a public transcript can end at a chosen message: a local export always holds the whole conversation.
+export type PublicSelection = Selection & { untilMessageID?: string }
 
 export interface Interface {
   readonly export: (input: Selection) => Effect.Effect<Local, PublicSession.Error>
-  readonly preview: (input: Selection) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
+  readonly preview: (input: PublicSelection) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
   readonly import: (input: {
     archive: unknown
     location: Location.Ref
@@ -65,6 +70,27 @@ export interface Interface {
   }) => Effect.Effect<{ sessionID: SessionSchema.ID; engine: "v1" | "v2" }, PublicSession.Error>
 }
 export class Service extends Context.Service<Service, Interface>()("@vector/SessionArchive") {}
+
+// `vector export` once wrote the time of a helper request as text. Such a file is still somebody's conversation.
+function withTimes(archive: unknown) {
+  if (!Predicate.hasProperty(archive, "ancillaryUsage") || !Array.isArray(archive.ancillaryUsage)) return archive
+  return {
+    ...archive,
+    ancillaryUsage: archive.ancillaryUsage.map((usage: unknown) =>
+      Predicate.hasProperty(usage, "timestamp") && typeof usage.timestamp === "string"
+        ? { ...usage, timestamp: written(usage.timestamp) }
+        : usage,
+    ),
+  }
+}
+
+// Only the form it wrote: Date.parse makes a date of nearly any text, and the import refuses what stays text.
+function written(time: string) {
+  const parsed = DateTime.make(time)
+  return Option.isSome(parsed) && DateTime.formatIso(parsed.value) === time
+    ? DateTime.toEpochMillis(parsed.value)
+    : time
+}
 
 const invalid = () =>
   new PublicSession.Error({
@@ -115,12 +141,17 @@ function screenshots(files: readonly { name?: string; mime: string; url?: string
   })
 }
 
-export function publicArchive(local: Local, options: { includeScreenshots?: boolean } = {}): PublicSession.Archive {
-  if (local.privacy === "owner-only")
+export function publicArchive(
+  source: Local,
+  options: { includeScreenshots?: boolean; untilMessageID?: string } = {},
+): PublicSession.Archive {
+  if (source.privacy === "owner-only")
     throw new PublicSession.Error({
       code: "INVALID",
       message: "Private conversations cannot be published or publicly exported.",
     })
+  // The cut comes first, so nothing below ever sees a message that is not shared.
+  const local = options.untilMessageID === undefined ? source : endingAt(source, options.untilMessageID)
   const messages: PublicSession.Message[] =
     "engine" in local
       ? local.messages.flatMap((message): PublicSession.Message[] => {
@@ -244,9 +275,79 @@ export function publicArchive(local: Local, options: { includeScreenshots?: bool
   return Schema.decodeUnknownSync(PublicSession.Archive)({
     version: 1,
     engine: "engine" in local ? "v2" : "v1",
-    title: local.info.title,
-    messages,
+    title: options.untilMessageID === undefined ? local.info.title : openingWords(messages),
+    messages:
+      options.untilMessageID === undefined
+        ? messages
+        : [
+            ...messages,
+            {
+              id: PublicSession.END_ID,
+              role: "notice",
+              createdAt: messages.at(-1)?.createdAt ?? 0,
+              parts: [
+                {
+                  type: "text",
+                  text: "This shared session ends here. The person who shared it chose to stop at the message above; anything after it is not included.",
+                },
+              ],
+            },
+          ],
   })
+}
+
+/** The conversation up to and including one message. */
+function endingAt(local: Local, id: string): Local {
+  const missing = () =>
+    new PublicSession.Error({
+      code: "NOT_FOUND",
+      message: "The message this share should end at is no longer in the conversation. Review it again before sharing.",
+    })
+  if ("engine" in local) {
+    const index = local.messages.findIndex((message) => message.id === id)
+    if (index === -1) throw missing()
+    return { ...local, messages: local.messages.slice(0, index + 1) }
+  }
+  const last = local.messages.find((message) => message.info.id === id)
+  if (!last) throw missing()
+  // The sender's own clock makes a user message's id: a clock that runs fast or slow would misplace it among the
+  // answers. The engine's own time decides here, then the id, then the reply link.
+  // A user message must also stand before the end's own by id, the order the app shows: one that was queued early and
+  // sent late, came from a second device, or was sent while the end was being written, is below it for the person who
+  // picks the end.
+  // Two messages stand the wrong way round only if the engine's clock itself was set back between them; the review shows
+  // the copy as it will be.
+  const asked = last.info.role === "user" ? id : last.info.parentID
+  const place = (message: Legacy["messages"][number]) => message.info.time.created
+  const kept = local.messages
+    .filter((message) => place(message) < place(last) || (place(message) === place(last) && message.info.id <= id))
+    .filter(
+      (message) =>
+        message.info.role !== "user" || message.info.id <= asked || Identifier.compare(message.info.id, asked) < 0,
+    )
+    .toSorted((a, b) => place(a) - place(b) || (a.info.id < b.info.id ? -1 : 1))
+  const dropped = new Set(
+    local.messages.filter((message) => !kept.includes(message)).map((message): string => message.info.id),
+  )
+  if (last.info.role === "user") dropped.add(id)
+  return {
+    ...local,
+    messages: kept.filter((message) => message.info.role === "user" || !dropped.has(message.info.parentID)),
+  }
+}
+
+// A session's title can be written or changed after the message a share ends at, so such a share is named by its own
+// first question instead.
+function openingWords(messages: readonly PublicSession.Message[]) {
+  const line = messages
+    .filter((message) => message.role === "user")
+    .flatMap((message) => message.parts)
+    .flatMap((part) => (part.type === "text" ? part.text.split("\n") : []))
+    .map((text) => text.trim())
+    .find(Boolean)
+  if (!line) return "Shared session"
+  const letters = Array.from(line)
+  return letters.length > 80 ? `${letters.slice(0, 79).join("").trimEnd()}…` : line
 }
 
 const layer = Layer.effect(
@@ -301,14 +402,13 @@ const layer = Layer.effect(
               .select()
               .from(MessageTable)
               .where(eq(MessageTable.session_id, sessionID))
-              .orderBy(asc(MessageTable.id))
+              .orderBy(asc(MessageTable.time_created), asc(MessageTable.id))
               .all()
               .pipe(Effect.orDie)
             const parts = yield* db
               .select()
               .from(PartTable)
               .where(eq(PartTable.session_id, sessionID))
-              .orderBy(asc(PartTable.id))
               .all()
               .pipe(Effect.orDie)
             return { row, privacy, guestInput, usage, native, messages, parts }
@@ -395,7 +495,10 @@ const layer = Layer.effect(
             info: { ...message.data, id: message.id, sessionID },
             parts: read.parts
               .filter((part) => part.message_id === message.id)
-              .map((part) => ({ ...part.data, id: part.id, messageID: message.id, sessionID })),
+              .toSorted((a, b) => Identifier.compare(a.id, b.id))
+              .map((part) =>
+                MemoryWords.leaving({ ...part.data, id: part.id, messageID: message.id, sessionID } as SessionV1.Part),
+              ),
           })),
         }),
       )
@@ -409,10 +512,17 @@ const layer = Layer.effect(
       location: Location.Ref
       targetEngine?: "v1" | "v2"
     }) {
-      const archive = Option.getOrUndefined(
+      const decoded = Option.getOrUndefined(
         Schema.decodeUnknownOption(PublicSession.Archive, { onExcessProperty: "error" })(input.archive),
       )
-      const local = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Union([Native, Legacy]))(input.archive))
+      // The notice that closes a shorter copy is for its readers. Imported, it would read as the agent's own answer.
+      const archive = decoded && {
+        ...decoded,
+        messages: decoded.messages.filter((message) => message.id !== PublicSession.END_ID),
+      }
+      const local = Option.getOrUndefined(
+        Schema.decodeUnknownOption(Schema.Union([Native, Legacy]))(withTimes(input.archive)),
+      )
       if (!archive && !local) return yield* invalid()
       // Capture the source string once. Serialized display metadata can neither
       // remove this local history edge nor replace it after asynchronous setup.
@@ -582,15 +692,27 @@ const layer = Layer.effect(
                               error: "This operation was not executed when the session was imported.",
                               time: { start: message.info.time.created, end: message.info.time.created },
                             }
-                          : part.state.status === "completed" && part.state.attachments
+                          : part.state.status === "completed"
                             ? {
                                 ...part.state,
-                                attachments: part.state.attachments.map((attachment) => ({
-                                  ...attachment,
-                                  id: SessionV1.PartID.ascending(),
-                                  sessionID,
-                                  messageID: id,
-                                })),
+                                // The file a plan was copied to stays the original's; the next plan gets its own.
+                                ...(part.tool === "plan_write"
+                                  ? {
+                                      metadata: Object.fromEntries(
+                                        Object.entries(part.state.metadata).filter(([key]) => key !== "file"),
+                                      ),
+                                    }
+                                  : {}),
+                                ...(part.state.attachments
+                                  ? {
+                                      attachments: part.state.attachments.map((attachment) => ({
+                                        ...attachment,
+                                        id: SessionV1.PartID.ascending(),
+                                        sessionID,
+                                        messageID: id,
+                                      })),
+                                    }
+                                  : {}),
                               }
                             : part.state,
                     }

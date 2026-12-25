@@ -1,4 +1,4 @@
-// More › Plugins. Opens today's Plugins dialog until the Connections screen unit takes this file over.
+// More › Plugins: the Plugins dialog over the Connections screen, through its door (frame/doors.ts).
 import { defineMoreRow } from "../registry/more"
 
 export default defineMoreRow({

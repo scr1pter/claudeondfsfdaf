@@ -1,0 +1,68 @@
+/* "Show open sessions as tabs": a strip that takes the first line of the stage. */
+/* The portal's own wrapper is what the stage lays out. */
+html[data-shell="signature"] [data-vxs-stage] > div:has(> [data-vxs-session-tabs]) {
+  order: -1;
+  flex: none;
+  width: 100%;
+}
+
+html[data-shell="signature"] [data-vxs-session-tabs] {
+  box-sizing: border-box;
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  height: 36px;
+  padding: 4px 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-session-tabs] [data-part="tab"] {
+  display: flex;
+  flex: 0 1 200px;
+  min-width: 96px;
+  align-items: center;
+  border-radius: 7px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-session-tabs] [data-part="tab"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-session-tabs] [data-part="tab"][data-active] {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-session-tabs] button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-session-tabs] [data-part="open"] {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px 6px 10px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-session-tabs] [data-part="close"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+/* A hidden sidebar leaves Show sidebar, Back and Forward at the window's top left (tree.css): keep clear of them. */
+html[data-shell="signature"] [data-vxs-session-tabs][data-clear-chrome] {
+  padding-left: 110px;
+}

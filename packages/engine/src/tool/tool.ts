@@ -76,6 +76,14 @@ export type Context<M extends Metadata = Metadata> = {
   history?: () => Effect.Effect<SessionV1.WithParts[]>
   metadata(input: { title?: string; metadata?: M }): Effect.Effect<void>
   deniedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
+  /** The patterns an `ask` for this permission would let through without a question. Never prompts. */
+  allowedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
+  /** Whether the conversation is in Manual now (session/manual.ts), where every command asks. Absent: it is not. */
+  manual?(): Effect.Effect<boolean>
+  /** Every deny rule that matches, from the agent, its configuration and the session. Never prompts. */
+  denyRules?(permission: string, pattern: string): Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
+  /** Every rule that denies this permission, or that asks about something it names. Never prompts. */
+  heldRules?(permission: string): Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
   /**
    * Resolves with the person's answer, "once" or "always", so a tool can tell them apart; nothing when a rule allowed
    * the request without a prompt. A context that only checks rules may still return `Effect.void`.

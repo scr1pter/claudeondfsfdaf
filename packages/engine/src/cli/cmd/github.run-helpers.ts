@@ -14,6 +14,7 @@ import type {
 import { Effect } from "effect"
 import { BrainSchema } from "@vectordevai/core/brain/schema"
 import { EventV2 } from "@vectordevai/core/event"
+import { heldReason } from "@vectordevai/core/review/holdback"
 import { escapeVectorMarkers, inlineTitle, parseFindingMarker } from "@vectordevai/core/review/state"
 import { wrapUntrusted } from "@vectordevai/core/review/prompt"
 import { WORKFLOW_FILE } from "@vectordevai/core/review/workflow"
@@ -223,6 +224,9 @@ type QueryContext = {
   issueId?: number
 }
 
+// Stands in for the lines of a file that holds secrets by its name, which a review leaves out of its prompts too.
+const HUNK_HELD = "(left out: this file holds secrets by its name)"
+
 function getReviewCommentContext(ctx: Pick<PromptContext, "context" | "payload">) {
   if (ctx.context.eventName !== "pull_request_review_comment") {
     return null
@@ -231,7 +235,7 @@ function getReviewCommentContext(ctx: Pick<PromptContext, "context" | "payload">
   const reviewPayload = ctx.payload as PullRequestReviewCommentEvent
   return {
     file: reviewPayload.comment.path,
-    diffHunk: reviewPayload.comment.diff_hunk,
+    diffHunk: heldReason(reviewPayload.comment.path) ? HUNK_HELD : reviewPayload.comment.diff_hunk,
     line: reviewPayload.comment.line,
     originalLine: reviewPayload.comment.original_line,
     position: reviewPayload.comment.position,
@@ -1226,7 +1230,9 @@ export async function getAgentUserPrompt(ctx: {
         "<review_comment_context>",
         `File: ${untrustedJson(ctx.comment.path ?? "")}`,
         `Line: ${typeof ctx.comment.line === "number" ? String(ctx.comment.line) : "?"}`,
-        `Diff hunk (untrusted): ${untrustedJson(ctx.comment.diff_hunk ?? "")}`,
+        heldReason(ctx.comment.path ?? "")
+          ? `Diff hunk: ${HUNK_HELD}`
+          : `Diff hunk (untrusted): ${untrustedJson(ctx.comment.diff_hunk ?? "")}`,
         "</review_comment_context>",
       ].join("\n")
     : ""

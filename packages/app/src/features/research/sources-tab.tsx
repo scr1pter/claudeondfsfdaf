@@ -1,10 +1,19 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import type { Message, MemoryResearchSource, ResearchNote } from "@vectordevai/sdk/v2/client"
 import { ResearchSignals } from "@vectordevai/core/research/signals"
+import { useLocal } from "@/context/local"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
+import { useSignature } from "@/signature/flag"
+import { askModel } from "@/features/zdr/ask"
+import { formatServerError } from "@/utils/server-errors"
+import { stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
+import { SignatureSources } from "./signature-sources"
 import { ResearchSourceViewer } from "./source-viewer"
+import { useResearchBrowsers } from "./use-research-browsers"
+import { useResearchRun } from "./use-research-run"
 import {
   AGENT,
   GUEST,
@@ -12,11 +21,7 @@ import {
   VIEW_ONLY,
   WRAP_UP,
   chipText,
-  ownerOnly,
-  reading,
-  runChips,
   scopeLabel,
-  sessionRuns,
   statusLabel,
   type BrowserChip,
   type OpenSources,
@@ -36,73 +41,33 @@ const RUN_STATUS: Record<string, string> = {
  * text of each, the research browsers working for the run, and Wrap up. The routes are the owner's, so a guest is told
  * whose they are.
  */
-export function ResearchSourcesTab(props: {
+export function ResearchSourcesTab(props: ResearchSourcesProps) {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<LegacySources {...props} />}>
+      <SignatureSources {...props} />
+    </Show>
+  )
+}
+
+export type ResearchSourcesProps = {
   sessionID: string
   /** What a citation or a research row asked to open. */
   request?: OpenSources
   onOpenInBrowser: (url: string) => void
-}) {
+}
+
+function LegacySources(props: ResearchSourcesProps) {
   const sdk = useSDK()
+  const permission = usePermission()
   const sync = useSync()
-  const [version, setVersion] = createSignal(0)
+  const local = useLocal()
   const [picked, setPicked] = createSignal<string>()
   const [viewing, setViewing] = createSignal<{ source: string; note?: string }>()
-
-  // The session and its subagents: a research lead the build agent started runs in a child session.
-  const lineage = createMemo(() => [
-    props.sessionID,
-    ...(sync().data.session ?? []).filter((item) => item.parentID === props.sessionID).map((item) => item.id),
-  ])
-  const parts = createMemo(() =>
-    lineage().flatMap((id) =>
-      (sync().data.message?.[id] ?? []).flatMap((message) => sync().data.part?.[message.id] ?? []),
-    ),
-  )
-  const named = createMemo(() => sessionRuns(parts()))
-
-  const [listed] = createResource(
-    () => ({ version: version(), client: sdk().client }),
-    (input) => input.client.memory.research.list({}, { throwOnError: false }),
-  )
-  const guest = createMemo(() => ownerOnly(listed.latest?.response?.status))
-  // The runs of this session, newest last: those its parts name, and those the store keeps for it.
-  const runs = createMemo(() => {
-    const known = new Set(lineage())
-    const stored = (listed.latest?.data?.runs ?? [])
-      .filter((item) => known.has(item.run.session_id))
-      .toSorted((a, b) => a.run.created_at - b.run.created_at)
-      .map((item) => item.run.id)
-    return [...new Set([...stored, ...named()])]
-  })
-  const runID = createMemo(() => picked() ?? runs().at(-1))
-
-  const [detail] = createResource(
-    () => {
-      const id = runID()
-      if (!id || guest()) return false
-      return { runID: id, version: version(), client: sdk().client }
-    },
-    (input) =>
-      input.client.memory.research
-        .get({ runID: input.runID }, { throwOnError: false })
-        .then((result) => (result.data ? result.data : undefined)),
-  )
-
-  // A run changed: read it again, at most every half second however many sources it reads at once.
-  const timer: { id?: ReturnType<typeof setTimeout> } = {}
-  const refresh = () => {
-    if (timer.id) return
-    timer.id = setTimeout(() => {
-      timer.id = undefined
-      setVersion((value) => value + 1)
-    }, 500)
-  }
-  onCleanup(() => clearTimeout(timer.id))
-  const stop = sdk().event.on("research.updated", (event) => {
-    const changed = event.properties.runID
-    if (runs().includes(changed) || !runID()) refresh()
-  })
-  onCleanup(stop)
+  const research = useResearchRun({ sessionID: () => props.sessionID, runID: picked })
+  const runs = research.runs
+  const runID = research.runID
+  const detail = research.detail
 
   // A citation or a research row asked for a run, a source or a note.
   createEffect(
@@ -116,129 +81,158 @@ export function ResearchSourcesTab(props: {
     ),
   )
 
-  const run = () => detail.latest?.run
+  const run = () => detail()?.run
   const notes = createMemo(() => {
     const map = new Map<string, ResearchNote[]>()
-    for (const note of detail.latest?.notes ?? []) map.set(note.source, [...(map.get(note.source) ?? []), note])
+    for (const note of detail()?.notes ?? []) map.set(note.source, [...(map.get(note.source) ?? []), note])
     return map
   })
   const viewed = createMemo(() => {
     const current = viewing()
     if (!current) return undefined
-    const source = detail.latest?.sources.find((item) => item.id === current.source)
+    const source = detail()?.sources.find((item) => item.id === current.source)
     return source ? { source, note: current.note } : undefined
   })
-  const pending = createMemo(() => {
-    const saved = new Set((detail.latest?.sources ?? []).flatMap((item) => [item.url, item.canonical_url]))
-    return reading(parts()).filter((url) => !saved.has(url))
-  })
-
+  const [wrapping, setWrapping] = createSignal(false)
   const wrapUp = async () => {
+    const client = sdk().client
     const lead = run()?.session_id ?? props.sessionID
+    // Stopped or undone while it waits, no report is asked for.
+    const ended = stopSignal(lead)
+    setWrapping(true)
+    // The report is written by the model the research was asked with, which the conversation says once it was read.
+    await sync()
+      .session.sync(lead)
+      .catch(() => undefined)
     const last = (sync().data.message?.[lead] ?? []).findLast(
       (message): message is Extract<Message, { role: "user" }> => message.role === "user",
     )
-    const result = await sdk()
-      .client.session.promptAsync({
-        sessionID: lead,
-        agent: AGENT,
-        ...(last ? { model: { providerID: last.model.providerID, modelID: last.model.modelID } } : {}),
-        ...(last?.model.variant ? { variant: last.model.variant } : {}),
-        parts: [{ type: "text", text: WRAP_UP }],
-      })
-      .then(
-        () => true,
-        () => false,
+    if (!(await permission.settle(lead, sdk().directory, client))) return void setWrapping(false)
+    await askModel(local.zdr, async () =>
+      ended.aborted
+        ? undefined
+        : client.session.promptAsync({
+            sessionID: lead,
+            agent: AGENT,
+            ...(last ? { model: { providerID: last.model.providerID, modelID: last.model.modelID } } : {}),
+            ...(last?.model.variant ? { variant: last.model.variant } : {}),
+            parts: [{ type: "text", text: WRAP_UP }],
+          }),
+    )
+      .catch((error: unknown) =>
+        showToast({
+          title: "Could not ask for the report",
+          description: formatServerError(error),
+          variant: "error",
+        }),
       )
-    if (!result) showToast({ title: "Could not ask for the report", variant: "error" })
+      .finally(() => setWrapping(false))
   }
 
-  return (
-    <div data-component="research-sources">
-      <div data-slot="research-sources-head">
-        <div data-slot="research-row">
-          <span data-slot="research-title">Sources</span>
-          <span data-component="research-preview-label">{PREVIEW}</span>
-          <Show when={run()?.status === "running" && run()?.session_id === props.sessionID}>
-            <button type="button" data-slot="research-button" style={{ "margin-left": "auto" }} onClick={wrapUp}>
-              Wrap up
-            </button>
-          </Show>
-        </div>
-        <Show when={run()}>
-          {(current) => (
-            <>
-              <div data-slot="research-source-title">{current().question}</div>
-              <div data-slot="research-muted">
-                {[
-                  current().depth === "deep" ? "Deep" : "Focused",
-                  scopeLabel(current().scope),
-                  RUN_STATUS[current().status] ?? current().status,
-                  `${current().pages} page${current().pages === 1 ? "" : "s"}`,
-                  `${current().searches} search${current().searches === 1 ? "" : "es"}`,
-                ].join(" · ")}
-              </div>
-            </>
-          )}
-        </Show>
-        <Show when={runs().length > 1}>
-          <select
-            data-slot="research-input"
-            aria-label="Research run"
-            value={runID()}
-            onChange={(event) => {
-              setPicked(event.currentTarget.value)
-              setViewing(undefined)
-            }}
-          >
-            <For each={runs()}>
-              {(id, index) => (
-                <option value={id}>
-                  Research {index() + 1}
-                  {id === runID() && run() ? `: ${run()!.question.slice(0, 60)}` : ""}
-                </option>
-              )}
-            </For>
-          </select>
-        </Show>
-      </div>
+  // Until the first answers are here the pane says so, and has nothing else. Later reads leave it as it is.
+  const opened = createMemo((before: boolean) => before || (!research.listing() && research.answered()), false)
 
-      <div data-slot="research-sources-body">
-        <Show when={!guest()} fallback={<div data-slot="research-notice">{GUEST}</div>}>
-          <ResearchBrowsers runs={runs()} lead={run()?.session_id ?? props.sessionID} />
-          <Show
-            when={viewed()}
-            fallback={
-              <SourceList
-                queries={detail.latest?.queries ?? []}
-                sources={detail.latest?.sources ?? []}
-                notes={notes()}
-                pending={pending()}
-                empty={
-                  !runID()
-                    ? "Sources appear here once a research plan starts."
-                    : detail.loading && !detail.latest
-                      ? "Reading the run…"
-                      : "No sources yet."
-                }
-                onOpen={(source) => setViewing({ source })}
-              />
-            }
-          >
+  return (
+    <Show
+      when={opened()}
+      fallback={
+        <div role="status" class="p-4 text-13-regular text-text-weak">
+          Reading sources…
+        </div>
+      }
+    >
+      <div data-component="research-sources">
+        <div data-slot="research-sources-head">
+          <div data-slot="research-row">
+            <span data-slot="research-title">Sources</span>
+            <span data-component="research-preview-label">{PREVIEW}</span>
+            <Show when={run()?.status === "running" && run()?.session_id === props.sessionID}>
+              <button
+                type="button"
+                data-slot="research-button"
+                style={{ "margin-left": "auto" }}
+                disabled={wrapping()}
+                onClick={() => void wrapUp()}
+              >
+                Wrap up
+              </button>
+            </Show>
+          </div>
+          <Show when={run()}>
             {(current) => (
-              <ResearchSourceViewer
-                runID={runID()!}
-                source={current().source}
-                notes={notes().get(current().source.id) ?? []}
-                focus={current().note}
-                onBack={() => setViewing(undefined)}
-                onOpenInBrowser={props.onOpenInBrowser}
-              />
+              <>
+                <div data-slot="research-source-title">{current().question}</div>
+                <div data-slot="research-muted">
+                  {[
+                    current().depth === "deep" ? "Deep" : "Focused",
+                    scopeLabel(current().scope),
+                    RUN_STATUS[current().status] ?? current().status,
+                    `${current().pages} page${current().pages === 1 ? "" : "s"}`,
+                    `${current().searches} search${current().searches === 1 ? "" : "es"}`,
+                  ].join(" · ")}
+                </div>
+              </>
             )}
           </Show>
-        </Show>
+          <Show when={runs().length > 1}>
+            <select
+              data-slot="research-input"
+              aria-label="Research run"
+              value={runID()}
+              onChange={(event) => {
+                setPicked(event.currentTarget.value)
+                setViewing(undefined)
+              }}
+            >
+              <For each={runs()}>
+                {(id, index) => (
+                  <option value={id}>
+                    Research {index() + 1}
+                    {id === runID() && run() ? `: ${run()!.question.slice(0, 60)}` : ""}
+                  </option>
+                )}
+              </For>
+            </select>
+          </Show>
+        </div>
+
+        <div data-slot="research-sources-body">
+          <Show when={!research.guest()} fallback={<div data-slot="research-notice">{GUEST}</div>}>
+            <ResearchBrowsers runs={runs()} lead={run()?.session_id ?? props.sessionID} />
+            <Show
+              when={viewed()}
+              fallback={
+                <SourceList
+                  queries={detail()?.queries ?? []}
+                  sources={detail()?.sources ?? []}
+                  notes={notes()}
+                  pending={research.pending()}
+                  empty={
+                    !runID()
+                      ? "Sources appear here once a research plan starts."
+                      : research.loading()
+                        ? "Reading the run…"
+                        : "No sources yet."
+                  }
+                  onOpen={(source) => setViewing({ source })}
+                />
+              }
+            >
+              {(current) => (
+                <ResearchSourceViewer
+                  runID={runID()!}
+                  source={current().source}
+                  notes={notes().get(current().source.id) ?? []}
+                  focus={current().note}
+                  onBack={() => setViewing(undefined)}
+                  onOpenInBrowser={props.onOpenInBrowser}
+                />
+              )}
+            </Show>
+          </Show>
+        </div>
       </div>
-    </div>
+    </Show>
   )
 }
 
@@ -318,87 +312,48 @@ function SourceList(props: {
  * snapshots a second, and Stop. Stop closes that browser; on a researcher's chip it also ends that researcher.
  */
 function ResearchBrowsers(props: { runs: readonly string[]; lead: string }) {
-  const sdk = useSDK()
-  const watch = () => globalThis.window?.api?.researchWatch
-  const [chips, setChips] = createSignal<BrowserChip[]>([])
-  const [watching, setWatching] = createSignal<string>()
-  const [snapshot, setSnapshot] = createSignal<string>()
-
-  const load = () => {
-    const api = watch()
-    if (!api) return
-    void api.list().then(setChips, () => setChips([]))
-  }
-  load()
-  const unsubscribe = watch()?.onChange(load)
-  onCleanup(() => unsubscribe?.())
-
-  const shown = createMemo(() => runChips(chips(), props.runs))
-  const current = createMemo(() => shown().find((chip) => chip.id === watching()))
-
-  // About two snapshots a second while a chip is open and the window can be seen.
-  createEffect(
-    on(current, (chip) => {
-      setSnapshot(undefined)
-      if (!chip) return
-      const api = watch()
-      if (!api) return
-      const take = () => {
-        if (document.visibilityState === "hidden") return
-        void api.snapshot(chip.id).then(
-          (image) => setSnapshot(image),
-          () => setSnapshot(undefined),
-        )
-      }
-      take()
-      const timer = setInterval(take, 500)
-      onCleanup(() => clearInterval(timer))
-    }),
+  const browsers = useResearchBrowsers(
+    () => props.runs,
+    () => props.lead,
   )
-
-  const stop = async (chip: BrowserChip) => {
-    const api = watch()
-    if (!api) return
-    await api.stop(chip.id).catch(() => false)
-    setWatching(undefined)
-    // A researcher is its own session: Stop ends it. The lead keeps researching without a browser.
-    if (chip.sessionID !== props.lead)
-      await sdk()
-        .client.session.abort({ sessionID: chip.sessionID })
-        .catch(() => undefined)
-  }
+  const toggle = (chip: BrowserChip) => browsers.select(browsers.selected()?.id === chip.id ? undefined : chip.id)
 
   return (
-    <Show when={shown().length > 0}>
+    <Show when={browsers.chips().length > 0}>
       <div data-component="research-card" style={{ "margin-bottom": "12px" }}>
         <span data-slot="research-label">Research browsers</span>
         <div data-slot="research-browsers">
-          <For each={shown()}>
+          <For each={browsers.chips()}>
             {(chip) => (
               <button
                 type="button"
                 data-slot="research-browser-chip"
                 data-state={chip.state}
-                aria-pressed={watching() === chip.id}
-                onClick={() => setWatching((id) => (id === chip.id ? undefined : chip.id))}
+                aria-pressed={browsers.selected()?.id === chip.id}
+                onClick={() => toggle(chip)}
               >
                 {chipText(chip)}
               </button>
             )}
           </For>
         </div>
-        <Show when={current()}>
+        <Show when={browsers.selected()}>
           {(chip) => (
             <div data-slot="research-watch">
               <div data-slot="research-row">
                 <span data-slot="research-muted" style={{ flex: "1 1 auto" }}>
                   {VIEW_ONLY}
                 </span>
-                <button type="button" data-slot="research-button" data-variant="danger" onClick={() => stop(chip())}>
+                <button
+                  type="button"
+                  data-slot="research-button"
+                  data-variant="danger"
+                  onClick={() => void browsers.stop(chip())}
+                >
                   {chip().sessionID === props.lead ? "Stop browsing" : "Stop researcher"}
                 </button>
               </div>
-              <Show when={snapshot()} fallback={<div data-slot="research-muted">Waiting for the page…</div>}>
+              <Show when={browsers.picture()} fallback={<div data-slot="research-muted">Waiting for the page…</div>}>
                 {(image) => <img src={image()} alt={`What ${chip().label} sees`} draggable={false} />}
               </Show>
             </div>

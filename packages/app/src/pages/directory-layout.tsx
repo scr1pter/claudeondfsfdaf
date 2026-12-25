@@ -4,7 +4,17 @@ import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { useLocation, useNavigate, useParams } from "@solidjs/router"
-import { type Accessor, createEffect, createMemo, createResource, onCleanup, type ParentProps, Show } from "solid-js"
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createResource,
+  type JSX,
+  on,
+  onCleanup,
+  type ParentProps,
+  Show,
+} from "solid-js"
 import { useLanguage } from "@/context/language"
 import { LocalProvider } from "@/context/local"
 import { SDKProvider, useSDK } from "@/context/sdk"
@@ -46,6 +56,12 @@ export function DirectoryDataProvider(
     navigate(`/${base64Encode(next)}${path}${location.search}${location.hash}`, { replace: true })
   })
 
+  createEffect(
+    on([serverSync, directory], ([sync, opened]) => {
+      void sync.project.open(opened)
+    }),
+  )
+
   createResource(
     () => params.id,
     (id) =>
@@ -57,8 +73,10 @@ export function DirectoryDataProvider(
   createEffect(() => {
     const sessionID = params.id
     if (!sessionID) return
-    serverSync().session.pin(sessionID)
-    onCleanup(() => serverSync().session.unpin(sessionID))
+    // Unpinned where it was pinned: the server can be another one by then.
+    const session = serverSync().session
+    session.pin(sessionID)
+    onCleanup(() => session.unpin(sessionID))
   })
 
   return (
@@ -140,14 +158,27 @@ export function decodeDirectory(dir: string): ProjectDirString | undefined {
 }
 
 export default function Layout(props: ParentProps) {
+  return (
+    <AddressDirectory>
+      {(directory) => (
+        <SDKProvider directory={directory}>
+          <DirectoryDataProvider directory={directory}>{props.children}</DirectoryDataProvider>
+        </SDKProvider>
+      )}
+    </AddressDirectory>
+  )
+}
+
+/** The directory an address `/:dir/…` names. One that names none is told so and goes to the start. */
+export function AddressDirectory(props: { children: (directory: ProjectDirString) => JSX.Element }) {
   const params = useParams()
   const language = useLanguage()
   const navigate = useNavigate()
   let invalid = ""
 
   const resolved = createMemo(() => {
-    if (!params.dir) return ""
-    return decodeDirectory(params.dir) ?? ""
+    if (!params.dir) return
+    return decodeDirectory(params.dir)
   })
 
   createEffect(() => {
@@ -169,11 +200,7 @@ export default function Layout(props: ParentProps) {
 
   return (
     <Show when={resolved()} keyed>
-      {(resolved) => (
-        <SDKProvider directory={resolved}>
-          <DirectoryDataProvider directory={resolved}>{props.children}</DirectoryDataProvider>
-        </SDKProvider>
-      )}
+      {(directory) => props.children(directory)}
     </Show>
   )
 }

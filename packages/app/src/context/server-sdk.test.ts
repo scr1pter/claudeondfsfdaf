@@ -34,6 +34,22 @@ describe("coalesceServerEvents", () => {
     expect(result[0]?.payload).toMatchObject({ id: "second", properties: { delta: "hello world" } })
   })
 
+  test("keeps where merged words stand, and never joins words with a gap between them", () => {
+    const at = (value: string, position: number) => {
+      const event = delta(value)
+      return {
+        ...event,
+        payload: { ...event.payload, properties: { ...event.payload.properties, at: position } } as Event,
+      }
+    }
+    expect(
+      coalesceServerEvents([at("The ", 0), at("answer", 4), at("later", 30)]).map((event) => event.payload.properties),
+    ).toMatchObject([
+      { delta: "The answer", at: 0 },
+      { delta: "later", at: 30 },
+    ])
+  })
+
   test("preserves event boundaries and distinct fields", () => {
     const status = {
       directory: "/repo",

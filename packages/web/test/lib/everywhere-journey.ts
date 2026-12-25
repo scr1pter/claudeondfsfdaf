@@ -450,6 +450,7 @@ export function journeyComputer(
     // A ticker that never ticks: no real interval and no heartbeat, so every report is a milestone.
     every: () => () => undefined,
     localPolicy: () => LocalPolicy.OFF,
+    zdrHold: async () => undefined,
     log: (message) => {
       logs.push(message)
     },

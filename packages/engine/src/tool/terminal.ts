@@ -17,6 +17,7 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { Config } from "@/config/config"
 import { ComputerSession } from "@/computer/session"
 import { Session } from "@/session/session"
+import { PlanShell } from "@/session/plan-shell"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -24,7 +25,7 @@ import { Plugin } from "@/plugin"
 import { TaskNotify } from "@/task/notify"
 import { TaskPlace } from "@/task/place"
 import type { TaskPromptOps } from "./task"
-import { ShellPermission } from "./shell"
+import { MOST_STANDING, ShellPermission, type Standing } from "./shell"
 import { Sandbox } from "./shell/sandbox"
 import { Tool } from "./tool"
 import DESCRIPTION from "./terminal.txt"
@@ -233,12 +234,73 @@ const RECALLS: ReadonlySet<Key> = new Set([
 const CLOUD_CLIS = ["vercel", "supabase"]
 
 // The line the agent has typed into a terminal since it last submitted one, whether Vector knows it exactly (a key that
-// edits or recalls text, such as tab completion, arrows or history search, leaves it unknown), and whether the shell may
-// have filled it from somewhere else (history, the kill ring), so that it may run any command at all.
-type Line = { readonly text: string; readonly exact: boolean; readonly recalled?: boolean }
+// edits or recalls text, such as tab completion, arrows or history search, leaves it unknown), whether the shell may
+// have filled it from somewhere else (history, the kill ring), so that it may run any command at all, and whether a line
+// before it may have left a quote open, so that the shell reads it otherwise than it stands.
+type Line = {
+  readonly text: string
+  readonly exact: boolean
+  readonly recalled?: boolean
+  readonly quoted?: boolean
+}
 type Stroke = { readonly text: string } | { readonly key: Key }
 
 const EMPTY: Line = { text: "", exact: true }
+const UNKNOWN: Line = { text: "", exact: false }
+
+// What the tool knows about each terminal. Kept outside the tool: a settings reload builds it again while the
+// terminals run on, and a forgotten half-typed line or shell hook would be asked about as if it were not there.
+// By terminal. Lines the user types themselves are not here: the scan sees only what the agent typed.
+const pending = new Map<PtyID, Line>()
+// Terminals whose shell the agent gave a hook (HOOKS): every line it types there after asks every time.
+const tainted = new Set<PtyID>()
+// Terminals whose shell a line the agent typed may have left in another folder, or with other variables, names or
+// options (Scan.lasting): no saved "always" answers a line typed there after. Nor does one in a terminal the agent did
+// not open, or in which someone else typed (Pty.typed): nobody read those lines.
+const changed = new Set<PtyID>()
+// Where the lines the agent typed may have left each terminal's shell, for the rules that hold a folder, and when the
+// last of them was typed.
+const standing = new Map<PtyID, Standing & { readonly at: number }>()
+// By then a shell at its prompt has begun to read what was typed.
+const READ_WITHIN = 250
+// Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
+// required, or since (askOutside).
+const outside = new Set<PtyID>()
+// One input at a time per terminal, from reading its pending line to the last keystroke: two calls of one message
+// run at once, and each must scan the line the other left, not the one before it.
+const locks = new Map<PtyID, Semaphore.Semaphore>()
+
+const forget = (id: PtyID) => {
+  pending.delete(id)
+  tainted.delete(id)
+  changed.delete(id)
+  standing.delete(id)
+  outside.delete(id)
+  locks.delete(id)
+}
+// Where a terminal's shell may be now: where the system says it is, and as long as a line typed there may not have run
+// yet, wherever that leads. A shell that is where the last line leads may have been there before it came to any of them,
+// so it has to wait for the next one too.
+const standingOf = (info: Pty.Info): Standing => {
+  const typed = standing.get(info.id)
+  const waits =
+    !typed || (Date.now() - typed.at >= READ_WITHIN && PtyProcess.waiting(info.pid, Shell.name(info.command)))
+  // Read after that, so it is where the shell came to.
+  const now = PtyProcess.folders(info.pid)
+  const ran = waits && (!typed || typed.lost || now.includes(FSUtil.realpath(typed.last)))
+  if (now.length > 0 && ran) return { folders: now, last: now[0], lost: false }
+  if (!typed) return { folders: [info.cwd], last: info.cwd, lost: changed.has(info.id) }
+  const folders = [...new Set([typed.last, ...now, ...typed.folders])]
+  return { ...typed, folders: folders.slice(0, MOST_STANDING), cut: typed.cut || folders.length > MOST_STANDING }
+}
+// The watch with that forgetting added: an ended terminal takes no more input, however it ended.
+const remembered = (id: PtyID, watch: PtyHold.Watch): PtyHold.Watch => ({
+  onData: watch.onData,
+  onEnd: (event) => {
+    forget(id)
+    watch.onEnd?.(event)
+  },
+})
 
 export const TerminalTool = Tool.define<
   typeof Parameters,
@@ -264,26 +326,10 @@ export const TerminalTool = Tool.define<
     const sessions = yield* Session.Service
     // Exit and pattern notes (notify). A build that leaves TaskNotify out (a test of the tool alone) refuses notify.
     const notifier = yield* Effect.serviceOption(TaskNotify.Service)
-    // By terminal. Lines the user types themselves are not here: the scan sees only what the agent typed.
-    const pending = new Map<PtyID, Line>()
-    // Terminals whose shell the agent gave a hook (HOOKS): every line it types there after asks every time.
-    const tainted = new Set<PtyID>()
-    // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
-    // required, or since (askOutside).
-    const outside = new Set<PtyID>()
-    // One input at a time per terminal, from reading its pending line to the last keystroke: two calls of one message
-    // run at once, and each must scan the line the other left, not the one before it.
-    const locks = new Map<PtyID, Semaphore.Semaphore>()
     const locked = (id: PtyID) => {
       const lock = locks.get(id) ?? Semaphore.makeUnsafe(1)
       locks.set(id, lock)
       return lock.withPermits(1)
-    }
-    const forget = (id: PtyID) => {
-      pending.delete(id)
-      tainted.delete(id)
-      outside.delete(id)
-      locks.delete(id)
     }
 
     // In a session an invited guest has acted in, the terminals the agent did not open (the user's, such as the one a
@@ -362,15 +408,19 @@ export const TerminalTool = Tool.define<
         return usage(params, "notify_pattern needs notify: true.")
       // Refused before anything is asked: a helper while background subagents are off, a conversation that already
       // runs the most terminals here, and notify where no note can reach the session.
-      if (ctx.parentID !== undefined && !flags.backgroundSubagents) return yield* Effect.die(new Error(SUBAGENT_REFUSAL))
+      if (ctx.parentID !== undefined && !flags.backgroundSubagents)
+        return yield* Effect.die(new Error(SUBAGENT_REFUSAL))
       const root = conversation(ctx.sessionID)
       const running = (yield* pty.list()).filter(
-        (info) => info.status === "running" && info.owner?.kind === "agent" && conversation(info.owner.sessionID) === root,
+        (info) =>
+          info.status === "running" && info.owner?.kind === "agent" && conversation(info.owner.sessionID) === root,
       )
       if (running.length >= LIMIT) return yield* Effect.die(new Error(LIMIT_REFUSAL))
       const ops = ctx.extra?.promptOps as TaskPromptOps | undefined
       if (params.notify && (Option.isNone(notifier) || !ops)) return usage(params, NOTIFY_UNAVAILABLE)
-      const shell = Shell.acceptable((yield* config.get()).shell)
+      const settings = yield* config.get()
+      const global = ctx.manual && (yield* ctx.manual()) ? yield* config.getGlobal() : undefined
+      const shell = global ? PlanShell.computers(settings, global) : Shell.acceptable(settings.shell)
       const cwd = params.cwd ? yield* permission.resolvePath(params.cwd, directory, shell) : directory
       // What the scan reads: the command line as the shell gets it, or the program and its arguments as one. An
       // interactive shell runs nothing yet; its directory is still checked.
@@ -408,7 +458,7 @@ export const TerminalTool = Tool.define<
           cwd,
           env: extra.env,
           ...(params.command === undefined
-            ? {}
+            ? global && { command: PlanShell.computers(settings, global, Shell.preferred) }
             : params.args === undefined
               ? { command: shell, args: Shell.args(shell, params.command, cwd) }
               : { command: params.command, args: [...params.args] }),
@@ -426,7 +476,7 @@ export const TerminalTool = Tool.define<
         locations,
         Location.Ref.make({ directory: AbsolutePath.make(directory) }),
         created.id,
-        send ? watcher(created, params.notify_pattern, send) : {},
+        remembered(created.id, send ? watcher(created, params.notify_pattern, send) : {}),
       )
       // A program that ended before the watch began is told of at once.
       if (!watching && send && created.status === "exited") send("exited")
@@ -508,26 +558,31 @@ export const TerminalTool = Tool.define<
       const shell = reader === "shell" ? info.command : Shell.acceptable((yield* config.get()).shell)
       const from = yield* locked(info.id)(
         Effect.gen(function* () {
-          const continuation = Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
+          // In Manual, a program the shell runs now counts as the one that reads.
+          const manual = ctx.manual ? yield* ctx.manual() : false
+          const program =
+            reader === "program" ||
+            (manual && process.platform !== "win32" && !PtyProcess.prompting(info.pid, Shell.name(info.command)))
+          const continuation = program ? undefined : Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
           let line = pending.get(info.id) ?? EMPTY
-          const typed = submit(
-            line,
-            strokes,
-            continuation,
-          )
-          const scans = yield* Effect.forEach(typed.lines, (line) =>
+          const held = !program && ctx.heldRules ? (yield* ctx.heldRules("external_directory")).length > 0 : false
+          let stands = held ? standingOf(info) : undefined
+          const typed = submit(line, strokes, continuation)
+          const lines = manual ? inManual(line, strokes, continuation) : typed.lines
+          const scans = yield* Effect.forEach(lines, (line) =>
             Effect.gen(function* () {
-              if (reader === "program")
-                return yield* permission.ask(ctx, { command: line.text, cwd: info.cwd, shell, unread: true })
+              if (program) return yield* permission.ask(ctx, { command: line.text, cwd: info.cwd, shell, unread: true })
               // A hook set now, or before, runs commands at the next prompt that no line says.
               const hooked = tainted.has(info.id) || HOOKS.test(line.text)
               if (HOOKS.test(line.text)) tainted.add(info.id)
               const recalled = line.recalled === true || HISTORY.test(line.text) || hooked
-              return yield* permission.ask(ctx, {
+              const scan = yield* permission.ask(ctx, {
                 command: line.text,
                 cwd: info.cwd,
                 shell,
-                unread: !line.exact || recalled || reader === "foreign",
+                changed: changed.has(info.id) || !own(info, ctx) || (yield* pty.typed(info.id)),
+                unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
+                standing: stands,
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
                 recalled:
@@ -537,11 +592,15 @@ export const TerminalTool = Tool.define<
                       .split(/[\s;&|()`{}]+/)
                       .some((word) => word !== "" && CLOUD_CLIS.some((cli) => cli.startsWith(word.toLowerCase())))),
               })
+              if (scan.lasting || !line.exact || recalled) changed.add(info.id)
+              if (stands) stands = scan.leaves
+              return scan
             }),
           )
           // One admission for every line the strokes submit, before the first keystroke: a line refused above or here
           // types nothing, and leaves no claim on a file an earlier line of the same call names.
           yield* permission.admit(ctx, scans)
+          if (stands) standing.set(info.id, { ...stands, at: Date.now() })
           const from = (yield* pty.read(info.id, { limit: 0 })).end
           for (const [index, data] of writes.entries()) {
             // A program reads escape and the key right after it as one Alt combination, unless they come apart.
@@ -550,7 +609,8 @@ export const TerminalTool = Tool.define<
             yield* pty.write(info.id, data)
             // Retain only the prefix actually written if a later admission refuses the remaining strokes.
             line = writes.length === 1 ? typed.line : submit(line, strokes.slice(index, index + 1), continuation).line
-            pending.set(info.id, line)
+            // What a program took is not on the shell's line, unless it ended before it read all of it.
+            pending.set(info.id, manual && program && line !== EMPTY ? UNKNOWN : line)
           }
           return from
         }),
@@ -683,7 +743,11 @@ export const TerminalTool = Tool.define<
       if (params.signal === undefined) return usage(params, "signal needs signal: interrupt, terminate or kill.")
       yield* askOther(params, ctx, info)
       if (info.status === "exited")
-        return { title: info.title, metadata: metadata(params, info), output: `${describe(info, ctx)}. Nothing was signalled.` }
+        return {
+          title: info.title,
+          metadata: metadata(params, info),
+          output: `${describe(info, ctx)}. Nothing was signalled.`,
+        }
       yield* askOutside(ctx, info)
       const sent =
         params.signal === "interrupt"
@@ -785,9 +849,13 @@ export const TerminalTool = Tool.define<
       execute: (params: Params, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
-          return yield* run(params, ctx, instance.directory).pipe(
-            // The location's own terminals: the ones the app's terminal panel lists.
-            Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(instance.directory) }))),
+          const ref = Location.Ref.make({ directory: AbsolutePath.make(instance.directory) })
+          // The location's own terminals: the ones the app's terminal panel lists, those that outlived a reload included.
+          return yield* Effect.gen(function* () {
+            const terminals = PtyHold.over(locations, ref, yield* Pty.Service)
+            return yield* run(params, ctx, instance.directory).pipe(Effect.provideService(Pty.Service, terminals))
+          }).pipe(
+            Effect.provide(locations.get(ref)),
             Effect.catchTag("Pty.NotFoundError", (error) => Effect.succeed(notFound(params, error.ptyID))),
           )
         }).pipe(Effect.orDie),
@@ -798,13 +866,16 @@ export const TerminalTool = Tool.define<
 // The lines a run of strokes hands over to run, and the line it leaves pending. Once the line is unknown, no stroke is
 // known not to run it: the second key of bash's ctrl-x ctrl-e or ctrl-x e, or an editor's ZZ, runs it with no Enter.
 // So a run of strokes that reaches an unknown line asks for that line as it stands, and a clear of an unknown line asks
-// for the line it may have run instead of clearing it.
-function submit(line: Line, strokes: readonly Stroke[], continuation: string) {
+// for the line it may have run instead of clearing it. In Manual a line that seems to go on after an Enter asks too, as
+// far as it is typed.
+function submit(line: Line, strokes: readonly Stroke[], continuation?: string, manual?: boolean) {
   const typed = strokes.reduce(
     (state, stroke) => {
       const next = press(state.line, stroke, continuation)
       const blind = state.blind || !state.line.exact
       if (next.runs) return { lines: [...state.lines, state.line], line: next.line, blind: false }
+      if (next.goesOn && manual)
+        return { lines: [...state.lines, { ...state.line, exact: false }], line: next.line, blind: false }
       if (blind && next.line.exact)
         return { lines: [...state.lines, { ...state.line, exact: false }], line: next.line, blind: false }
       return { ...state, line: next.line, blind }
@@ -814,17 +885,59 @@ function submit(line: Line, strokes: readonly Stroke[], continuation: string) {
   return { lines: typed.blind ? [...typed.lines, typed.line] : typed.lines, line: typed.line }
 }
 
+// What a run of strokes asks in Manual: every one of them, also where nothing seems to run yet. Who reads a key, and
+// whether an Enter runs a line or goes on with it, is only known afterwards: an editor or a yes-or-no prompt acts on a
+// key with no Enter, and an Enter alone takes a prompt's default answer. Each line an Enter hands over asks, and then
+// what follows the last Enter, with what stood on the line before it. A program that reads them (no `continuation`: it
+// is no shell) is asked about once, with all of them. ctrl-c only stops a program.
+function inManual(line: Line, strokes: readonly Stroke[], continuation?: string): readonly Line[] {
+  const from =
+    continuation === undefined ? 0 : strokes.findLastIndex((stroke) => "key" in stroke && stroke.key === "enter") + 1
+  const entered = submit(line, strokes.slice(0, from), continuation, true).lines.map((item) =>
+    item.text.trim() ? item : { ...item, text: "[enter]", exact: false },
+  )
+  const rest = strokes.slice(from).filter((stroke) => "text" in stroke || stroke.key !== "ctrl-c")
+  if (rest.length === 0) return entered
+  const text = [
+    ...(from === 0 ? [line.text] : []),
+    ...rest.map((stroke) => ("text" in stroke ? stroke.text : stroke.key === "enter" ? "\n" : `[${stroke.key}]`)),
+  ].join("")
+  return [
+    ...entered,
+    {
+      text: text.trim() ? text : "[enter]",
+      exact: false,
+      ...(from === 0 && line.recalled ? { recalled: true } : {}),
+    },
+  ]
+}
+
+// Whether a line submitted at a shell's prompt may leave a quote open. It stays so until ctrl-c: which later quote closes
+// it depends on the shell. Only plain pairs count as closed. An escaped quote, a backtick or a here-document may be read
+// either way.
+function quoteOpen(text: string) {
+  return /\\['"]/.test(text) || /['"`]|<</.test(text.replace(/'[^'\\`]*'|"[^"\\`]*"/g, ""))
+}
+
 // What one stroke does to the pending line, and whether it hands the line over to run. Printable text appends,
 // backspace drops a character, ctrl-c and ctrl-u clear the line, a key that may recall text marks it recalled, and any
 // other key leaves it unknown. Enter after an unescaped continuation character (bash's `\`, PowerShell's backtick, cmd's
 // `^`) does not run anything yet: the shell reads the next line as more of the same command, so the scan reads them
-// together.
-function press(line: Line, stroke: Stroke, continuation: string): { line: Line; runs?: boolean } {
+// together. A program has none: every Enter hands its line over.
+function press(line: Line, stroke: Stroke, continuation?: string): { line: Line; runs?: boolean; goesOn?: boolean } {
   if ("text" in stroke) return { line: { ...line, text: line.text + stroke.text } }
   if (stroke.key === "space") return { line: { ...line, text: line.text + " " } }
-  if (stroke.key === "enter" && continued(line.text, continuation))
-    return { line: { ...line, text: line.text.slice(0, -1) } }
-  if (stroke.key === "enter") return { line: EMPTY, runs: true }
+  if (stroke.key === "enter" && continuation && continued(line.text, continuation)) {
+    // In a comment the shell reads no continuation, and runs the line. Whether one stands here depends on the shell, so
+    // a line that may hold one asks as it stands, and the next, which may be more of it, is unknown.
+    if ((continuation === "^" ? /\brem\b|:/i : /#/).test(line.text)) return { line: UNKNOWN, runs: true }
+    return { line: { ...line, text: line.text.slice(0, -1) }, goesOn: true }
+  }
+  if (stroke.key === "enter")
+    return {
+      line: continuation && (line.quoted || quoteOpen(line.text)) ? { ...EMPTY, quoted: true } : EMPTY,
+      runs: true,
+    }
   // bash's operate-and-get-next and zsh's accept-line-and-down-history run the line as Enter does, then recall the
   // history line after it: none after a line typed new.
   if (stroke.key === "ctrl-o")
@@ -836,7 +949,8 @@ function press(line: Line, stroke: Stroke, continuation: string): { line: Line; 
   if (stroke.key === "ctrl-c") return { line: EMPTY }
   // In vi's command mode ctrl-u clears the line and keeps the mode, where the next letters are commands (`k` recalls a
   // line), so a line that may be there stays recalled. ctrl-c starts a new line in insert mode.
-  if (stroke.key === "ctrl-u") return { line: line.recalled ? { text: "", exact: false, recalled: true } : EMPTY }
+  if (stroke.key === "ctrl-u")
+    return { line: { ...(line.recalled ? { text: "", exact: false, recalled: true } : EMPTY), quoted: line.quoted } }
   if (RECALLS.has(stroke.key)) return { line: { ...line, exact: false, recalled: true } }
   return { line: { ...line, exact: false } }
 }
@@ -940,7 +1054,11 @@ function conversation(sessionID: string) {
 
 // What a terminal's watch does for notify: one note when notify_pattern first appears, and one when the program exits
 // on its own. A terminal closed or removed sends none: the agent closed it, or its session or location ended.
-function watcher(info: Pty.Info, pattern: string | undefined, send: (state: "exited" | "matched") => void): PtyHold.Watch {
+function watcher(
+  info: Pty.Info,
+  pattern: string | undefined,
+  send: (state: "exited" | "matched") => void,
+): PtyHold.Watch {
   const regex = pattern === undefined ? undefined : matcher(pattern)
   const state = { raw: "", matched: false, timer: undefined as ReturnType<typeof setTimeout> | undefined }
   const check = () => {
@@ -997,7 +1115,9 @@ function noteSender(
           ops,
           agent: ctx.agent,
         })
-        .pipe(Effect.catchCause((cause) => Effect.logWarning("a terminal's note was not sent", { id: info.id, cause }))),
+        .pipe(
+          Effect.catchCause((cause) => Effect.logWarning("a terminal's note was not sent", { id: info.id, cause })),
+        ),
     )
   }
 }

@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 type Keys = keyof typeof en
 
@@ -291,6 +292,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Kun bilder, PDF-er eller tekstfiler kan legges ved her.",
   "prompt.toast.modelAgentRequired.title": "Velg en agent og modell",
   "prompt.toast.modelAgentRequired.description": "Velg en agent og modell før du sender en forespørsel.",
+  "prompt.zdr.waiting":
+    "Ikke sendt ennå. Vector undersøker hva null datalagring tillater, og sender meldingen din når det er avklart. Hvis du endrer meldingen før det, må du sende den på nytt.",
+  "prompt.zdr.unknown.title": "Meldingen din ble ikke sendt",
+  "prompt.zdr.unknown.description":
+    "Vector kan ikke se om null datalagring er slått på, så meldingen din blir her. Send den på nytt for å sjekke en gang til.",
+  "prompt.zdr.dropped.description":
+    "Vector holdt fortsatt på å kontrollere den før sending. Den ligger i meldingsfeltet der du skrev den, så du kan sende den på nytt.",
   "prompt.toast.worktreeCreateFailed.title": "Kunne ikke opprette worktree",
   "prompt.toast.sessionCreateFailed.title": "Kunne ikke opprette sesjon",
   "prompt.toast.shellSendFailed.title": "Kunne ikke sende shell-kommando",
@@ -313,6 +321,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector åpnet påloggingssiden i nettleseren. Når du har godkjent, går nettleseren til en side som ikke lastes, fordi Vectors motor kjører på en annen datamaskin. Kopier hele adressen til den siden fra adressefeltet, og lim den inn her.",
   "mcp.signIn.field": "Adressen til siden som ikke ble lastet",
+  "mcp.signIn.noBrowser":
+    "Vector kunne ikke åpne en nettleser. Åpne denne lenken på denne datamaskinen for å logge på: {{url}}",
+  "mcp.signIn.open": "Åpne påloggingssiden",
   "mcp.signIn.openAgain": "Åpne påloggingssiden igjen",
   "mcp.signIn.finish": "Fullfør pålogging",
   "mcp.signIn.problem.invalid": "Dette er ikke en nettadresse. Lim inn hele adressen fra nettleserens adressefelt.",
@@ -433,10 +444,14 @@ export const dict = {
   "toast.workspace.disabled.description": "Kun hoved-worktree vises i sidefeltet",
 
   "toast.permissions.autoaccept.on.title": "Aksepterer tillatelser automatisk",
-  "toast.permissions.autoaccept.on.description":
-    "Forespørsler om tillatelse godkjennes automatisk. Endringer i Vector Cloud-kontoer, sensitive nettleserhandlinger, datamaskinbruk og gjentatte verktøykall spør fortsatt.",
+  "toast.permissions.autoaccept.on.description": `Forespørsler om tillatelse godkjennes automatisk. Endringer i Vector Cloud-kontoer, sensitive nettleserhandlinger, ${Hands.NAME} og gjentatte verktøykall spør fortsatt.`,
   "toast.permissions.autoaccept.off.title": "Stoppet automatisk akseptering av tillatelser",
   "toast.permissions.autoaccept.off.description": "Forespørsler om tillatelse vil kreve godkjenning",
+  "toast.permissions.mode.failed.title": "Vector kunne ikke endre modusen",
+  "toast.permissions.mode.unknown.description":
+    "Vector kunne ikke sjekke om det spørres før endringer og kommandoer her. Ingenting ble sendt eller endret. Prøv igjen.",
+  "toast.permissions.mode.refused.description":
+    "Denne samtalen ble satt til Manual i et annet vindu eller på en annen datamaskin. Endre den der, eller start en ny samtale.",
 
   "toast.model.none.title": "Ingen modell valgt",
   "toast.model.none.description": "Koble til en leverandør for å oppsummere denne sesjonen",
@@ -799,7 +814,7 @@ export const dict = {
   "settings.permissions.section.tools": "Verktøy",
   "settings.permissions.toast.updateFailed.title": "Kunne ikke oppdatere tillatelser",
   "settings.permissions.page.description":
-    "Hvert verktøys regel for agenten {{agent}} i denne mappen, fra innstillingene dine og Vectors standarder. For å endre en regel, rediger permission i innstillingsfilen din.",
+    "Hvert verktøys regel for agenten {{agent}} i denne mappen, fra innstillingene dine og Vectors standarder. For å endre en regel, rediger permission i innstillingsfilen din. I Manual spør Vector også før hver endring og kommando som din egen innstillingsfil ikke tillater.",
   "settings.permissions.approved.title": "Alltid tillatt",
   "settings.permissions.approved.description":
     "Det du svarte Tillat alltid på i denne mappen. Det forblir tillatt til du avslutter Vector. Fjern ett for å bli spurt igjen.",
@@ -865,6 +880,7 @@ export const dict = {
     "Kjør en shell-kommando utenfor shell-sandkassen. Tillat alltid lar hver senere kommando som ikke kan kjøres i sandkassen, kjøre utenfor den uten å spørre",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Åpne en terminal utenfor shell-sandkassen. Spør hver gang",
+  "session.permission.read.link": "{{name}} er en lenke til {{target}}",
   "session.permission.unsandboxed.command": "Kommando",
 
   "session.delete.failed.title": "Kunne ikke slette sesjon",

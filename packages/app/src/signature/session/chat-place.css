@@ -1,0 +1,54 @@
+html[data-shell="signature"] [data-component="vxs-chat-place"] {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  height: 100%;
+  padding: 0 20px 24px;
+}
+
+html[data-shell="signature"] [data-component="vxs-chat-place"][data-centered] {
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+html[data-shell="signature"] [data-component="vxs-chat-place"] [data-part="bars"] {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+html[data-shell="signature"] [data-component="vxs-chat-place"] [data-part="bars"] i {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-component="vxs-chat-place"] [data-part="failed"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: auto 0;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+/*
+ * An empty session's greeting (message-timeline.tsx). A session that was just made by its first message is empty for a
+ * moment, until the message arrives: it does not greet then.
+ */
+html[data-shell="signature"] [data-vector-session-empty] {
+  animation: vxs-session-greets 160ms var(--vxs-ease) 1s backwards;
+}
+
+/* A session the app has to ask for first (pages/session.tsx). Most answers come before the eye would see the bars. */
+html[data-shell="signature"] [data-vxs-session-lookup] {
+  animation: vxs-session-greets 160ms var(--vxs-ease) 300ms backwards;
+}
+
+@keyframes vxs-session-greets {
+  from {
+    opacity: 0;
+  }
+}

@@ -1,3 +1,4 @@
+import { Identifier } from "@vectordevai/core/id/id"
 import type { FollowupDraft } from "@/components/prompt-input/submit"
 
 /*
@@ -18,15 +19,21 @@ export type FollowupClaim = { messageID: string; claimedAt: number }
 
 export type FollowupItem = FollowupDraft & { id: string; claim?: FollowupClaim }
 
-/** Why a queue stopped sending: the last run hit a spend stop, was stopped, or ended in another error. */
-export type PauseReason = "budget" | "aborted" | "error"
+/**
+ * Why a queue stopped sending: the last run hit a spend stop, was stopped, or ended in another error, or it wrote a
+ * plan that waits and that the queued words know nothing of.
+ */
+export type PauseReason = "budget" | "aborted" | "error" | "plan"
 
 export type FollowupQueue = {
   items: FollowupItem[]
   /** The item whose send failed. The queue holds at it until it is retried or removed. */
   failed?: string
-  /** Set when the queue stopped sending, until the user resumes it (I7). */
-  paused?: { reason: PauseReason; at: number }
+  /**
+   * Set when the queue stopped sending, until the user resumes it (I7). `idle`: nothing ran when it was held, so the
+   * last run was not what stopped it.
+   */
+  paused?: { reason: PauseReason; at: number; idle?: true }
   /** The assistant message whose ending the user accepted by resuming: its error no longer holds the queue. */
   resumed?: string
 }
@@ -90,12 +97,36 @@ export function lastRunEnded(messages: readonly MessageLike[] | undefined): Last
   return { ended: "ok" }
 }
 
-/** The bytes a draft's attachments take as they are stored: pasted images and any file carried as a data URL. */
+/**
+ * The last run as this item meets it. Words queued for another agent before a plan was written are no go-ahead for it:
+ * while the plan waits they hold the queue until the person resumes it or presses Send now. `plan` is the message that
+ * holds the waiting plan, or the request for it, and `written` when that was. Without it the IDs decide, which say
+ * nothing in a conversation from before the time in an ID started over.
+ */
+export function lastRunBefore(
+  item: Pick<FollowupItem, "id" | "agent">,
+  lastRun: LastRun,
+  plan: string | undefined,
+  written?: number,
+): LastRun {
+  if (lastRun.ended !== "ok" || plan === undefined || item.agent === "plan") return lastRun
+  const timed = written !== undefined && /^msg_[0-9a-f]{12}/.test(item.id)
+  if (timed ? Identifier.timestamp(item.id) > written : item.id > plan) return lastRun
+  return { ...lastRun, ended: "plan" }
+}
+
+/** When an item was queued, by the clock of this computer: its ID says so. 0 for one whose ID does not. */
+export const queuedAt = (id: string) => (/^msg_[0-9a-f]{12}/.test(id) ? Identifier.timestamp(id) : 0)
+
+/**
+ * The bytes a draft's attachments take as they are stored: pasted images, the picture of an element picked in Preview,
+ * and any file carried as a data URL.
+ */
 export function attachmentBytes(items: readonly Pick<FollowupItem, "prompt">[]) {
   let total = 0
   for (const item of items)
     for (const part of item.prompt) {
-      if (part.type === "image") total += part.dataUrl.length
+      if (part.type === "image") total += part.dataUrl.length + (part.shot?.dataUrl.length ?? 0)
       if (part.type === "file" && part.url?.startsWith("data:")) total += part.url.length
     }
   return total
@@ -124,6 +155,23 @@ export function enqueue(
   return { queue: { ...(queue ?? {}), items: [...items, item] } }
 }
 
+/**
+ * Puts what a stopped run had not read in front of the others, held until the person resumes: it was sent before them,
+ * and Stop is no moment to start again.
+ */
+export function putBack(
+  queue: FollowupQueue | undefined,
+  items: readonly FollowupItem[],
+  total: number,
+  at: number,
+): { queue: FollowupQueue } | { refused: Refusal } {
+  const next = [...items, ...(queue?.items ?? [])]
+  if (next.length > SESSION_LIMIT) return { refused: "session" }
+  if (total + items.length > SERVER_LIMIT) return { refused: "server" }
+  if (attachmentBytes(next) > ATTACHMENT_LIMIT) return { refused: "attachments" }
+  return { queue: { ...(queue ?? {}), items: next, paused: { reason: "aborted", at } } }
+}
+
 const settle = (queue: FollowupQueue): FollowupQueue | undefined => (queue.items.length === 0 ? undefined : queue)
 
 /** Removes an item. An emptied queue is gone, with its pause and failure. */
@@ -140,9 +188,14 @@ export function markFailed(queue: FollowupQueue | undefined, id: string): Follow
   return { ...queue, failed: id }
 }
 
-export function pause(queue: FollowupQueue | undefined, reason: PauseReason, at: number): FollowupQueue | undefined {
+export function pause(
+  queue: FollowupQueue | undefined,
+  reason: PauseReason,
+  at: number,
+  idle = false,
+): FollowupQueue | undefined {
   if (!queue) return
-  return { ...queue, paused: { reason, at } }
+  return { ...queue, paused: { reason, at, ...(idle ? { idle } : {}) } }
 }
 
 /** The user resumes the queue, accepting how `lastRunID` ended. A failed head still waits for its own Retry. */
@@ -211,7 +264,7 @@ function parseItem(value: unknown): FollowupItem | undefined {
   return item
 }
 
-const PAUSE_REASONS = new Set<string>(["budget", "aborted", "error"])
+const PAUSE_REASONS = new Set<string>(["budget", "aborted", "error", "plan"])
 
 /** Reads a stored queue, dropping what does not parse. */
 export function parseQueue(value: unknown): FollowupQueue | undefined {
@@ -222,7 +275,11 @@ export function parseQueue(value: unknown): FollowupQueue | undefined {
   if (typeof value.failed === "string" && items.some((item) => item.id === value.failed)) queue.failed = value.failed
   const paused = value.paused
   if (isRecord(paused) && typeof paused.reason === "string" && PAUSE_REASONS.has(paused.reason))
-    queue.paused = { reason: paused.reason as PauseReason, at: typeof paused.at === "number" ? paused.at : 0 }
+    queue.paused = {
+      reason: paused.reason as PauseReason,
+      at: typeof paused.at === "number" ? paused.at : 0,
+      ...(paused.idle === true ? { idle: true } : {}),
+    }
   if (typeof value.resumed === "string") queue.resumed = value.resumed
   return queue
 }

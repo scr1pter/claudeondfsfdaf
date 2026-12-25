@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <thread>
 
@@ -62,6 +63,70 @@ struct PointFixture {
   UiaElement resolve() { return resolve_uia_overlay_point(root, POINT{15, 15}, backend); }
   bool member() { return resolve_uia_overlay_membership(root, selected, POINT{15, 15}, backend); }
 };
+// The same point facts with a tree below root, for the ordinary pointer lookup.
+struct HitFixture : PointFixture {
+  std::map<uint64_t, UiaElement> elements;
+  std::map<uint64_t, UiaSecurity> states;
+  std::map<uint64_t, std::vector<UiaElement>> below;
+  size_t tree_reads = 0;
+  HitFixture() {
+    elements[1] = root; elements[2] = selected; states[1] = security; states[1].bounds = facts[1].bounds; states[2] = security; below[1] = {selected};
+    backend.security = [this](const UiaElement& value) { ++security_reads; operation("security"); return states.at(value->identity); };
+    backend.children = [this](const UiaElement& value, size_t limit) {
+      ++tree_reads; operation("children"); UiaChildren result; const auto& all = below[value->identity];
+      result.truncated = all.size() > limit; result.elements.assign(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(std::min(limit, all.size()))); return result;
+    };
+  }
+  // A parent of 0 leaves the element outside root.
+  void add(uint64_t id, uint64_t parent, WindowsRect bounds) {
+    const auto element = std::make_shared<WindowsUiaElement>(id); elements[id] = element; states[id] = security; states[id].bounds = bounds;
+    facts[id] = {101, {static_cast<int>(id)}, bounds}; if (!parent) return;
+    parents[id] = elements.at(parent); below[parent].push_back(element);
+  }
+  UiaElement resolve() { return resolve_uia_hit(root, POINT{15, 15}, backend); }
+};
+// An app that answers too late: its worker is spent, and every later question to that worker is refused.
+struct SlowApp {
+  struct Worker { Fixture app; bool alive = true, exited = true; size_t actions = 0; };
+  uint64_t clock = 1000;
+  std::vector<std::shared_ptr<Worker>> workers;
+  std::set<std::string> slow;
+  bool late_threads = false;
+  WindowsUiaBackend uia;
+  SlowApp() { uia = recovering_uia_backend([this] { return open(); }, [this] { return clock; }); }
+  WindowsUiaBackend open() {
+    const auto worker = std::make_shared<Worker>(); workers.push_back(worker); auto real = worker->app.backend; auto backend = real;
+    worker->app.window.owner.identity.name = L"Slow\nApp";
+    const auto ask = [this, worker = worker.get()](const char* question) {
+      if (!worker->alive) throw Failure{L"no_ui_tree", L"fixture worker spent"};
+      if (slow.contains(question)) { worker->alive = false; worker->exited = !late_threads; throw Failure{L"no_ui_tree", L"fixture answer late"}; }
+    };
+    backend.root = [real, ask](const auto& window) { ask("root"); return real.root(window); };
+    backend.focused = [real, ask](const auto& root) { ask("focused"); return real.focused(root); };
+    backend.security = [real, ask](const auto& element) { ask("security"); return real.security(element); };
+    backend.name = [real, ask](const auto& element) { ask("name"); return real.name(element); };
+    backend.commit = [this, ask, worker = worker.get()](const auto&, const auto&, auto, const auto&, const auto&) {
+      ask("prepare"); ++worker->actions;
+      if (slow.contains("error")) throw *uia_commit_failure(UiaCommitStep::issued, true);
+      if (slow.contains("act")) { worker->alive = false; throw *uia_commit_failure(UiaCommitStep::issued, false); }
+      return true;
+    };
+    // As in production: a menu scan that runs out of time answers with nothing.
+    backend.menu_shortcuts = [ask](const auto&) -> std::optional<std::vector<UiaMenuShortcut>> { try { ask("menus"); } catch (...) { return {}; } return std::vector<UiaMenuShortcut>{}; };
+    backend.available = [worker = worker.get()] { return worker->alive; };
+    backend.wait_exited = [worker = worker.get()](auto) { return worker->exited; };
+    backend.owns = [worker = worker.get()](const auto& element) { return element == worker->app.root || element == worker->app.element; };
+    return backend;
+  }
+  const WindowsWindow& window() const { return workers.front()->app.window; }
+  UiaElement step() { uia.begin_step(true); return uia.root(window()); }
+  UiaObservation observed(const UiaElement& root) const { return {window(), root, workers.back()->app.element, workers.back()->app.state, clock}; }
+  bool commit(const UiaElement& root) { return uia.commit(observed(root), UiaName{L"label", true}, L"Invoke", {}, [] { return true; }); }
+};
+template<class Body> void refusal_with(std::wstring_view code, std::wstring_view reason, Body body) {
+  try { body(); } catch (const Failure& failure) { require(failure.code == code && failure.reason == reason, "uia-native.exact-refusal"); return; }
+  throw std::runtime_error("uia-native.missing-exact-refusal");
+}
 template<class Body> void refusal(Body body) {
   try { body(); } catch (const Failure& failure) { require(failure.code == L"no_ui_tree", "uia-native.fixed-refusal"); return; }
   throw std::runtime_error("uia-native.missing-refusal");
@@ -83,7 +148,15 @@ constexpr std::array first_root_phases{
   WindowsUiaPhase::security_classify, WindowsUiaPhase::security_value_readonly, WindowsUiaPhase::security_text_readonly,
   WindowsUiaPhase::security_bounds, WindowsUiaPhase::security_current, WindowsUiaPhase::root_pid
 };
-// observe_first_uia_root keeps the last refusal when a wait, a pause, an open or an unqueued lookup throws. A
+// What the lookups after the root can report beyond that: a start that was only slow, on an actor that has already
+// answered, an element that it already knows, the point query and the step to a parent.
+constexpr std::array later_lookup_phases{
+  WindowsUiaPhase::actor_queued, WindowsUiaPhase::actor_budget, WindowsUiaPhase::wrap_equal,
+  WindowsUiaPhase::hit_setup, WindowsUiaPhase::parent_read, WindowsUiaPhase::parent_wrap
+};
+constexpr std::array later_calls{WindowsUiaCall::hit, WindowsUiaCall::security, WindowsUiaCall::name, WindowsUiaCall::belongs, WindowsUiaCall::equal, WindowsUiaCall::parent};
+template<class Values, class Value> bool includes(const Values& values, const Value& value) { return std::find(values.begin(), values.end(), value) != values.end(); }
+// observe_first_uia keeps the last refusal when a wait, a pause, an open or an unqueued lookup throws. A
 // fixture check that failed there would look like that refusal, so it is kept and thrown after the observation.
 struct FirstRootChecks {
   const char* failed = nullptr;
@@ -145,7 +218,9 @@ struct FirstRootFixture {
   }
   UiaElement observe() {
     return checks.observe([&] {
-      return observe_first_uia_root(backend, diagnostic, first.window, deadline, [&] { return current; },
+      UiaElement root;
+      observe_first_uia(backend, diagnostic, deadline, [&] { return current; },
+        [&](const auto& uia, const auto& facts) { facts->call = WindowsUiaCall::root; root = uia.root(first.window); facts->call.reset(); },
         [&](auto next, auto limit) {
           ++opened;
           checks.expect(next && next != first_diagnostic && !next->timeout_observation.load() && limit == deadline,
@@ -160,16 +235,18 @@ struct FirstRootFixture {
           ++pauses;
           checks.expect(first.closed == 1 && first_exits && waits > 0 && opened == 0, "uia-native.first-root-pauses-between-exit-and-open");
         });
+      return root;
     });
   }
 };
-// Every actor of one first root observation, in the order in which it was opened. A lookup expires while it
-// runs, as Windows showed, until the actor that answers. A pause is written down and takes no time.
+// Every actor of one first observation, in the order in which it was opened. A lookup expires while it runs, as
+// Windows showed, until the actor that answers. It is the root lookup, unless fails names a later one: then the root
+// of that actor answers first. A pause is written down and takes no time.
 struct FirstRootChain {
   struct Actor {
     std::shared_ptr<WindowsUiaDiagnostic> diagnostic;
     UiaElement root = std::make_shared<WindowsUiaElement>();
-    size_t closes = 0, waits = 0;
+    size_t closes = 0, waits = 0, roots = 0;
     bool looked = false, exited = false;
     WindowsUiaDeadline left{};
     std::vector<WindowsUiaDeadline> pauses;
@@ -180,6 +257,7 @@ struct FirstRootChain {
   WindowsUiaDeadline deadline = WindowsUiaDeadline::max() - std::chrono::hours(1);
   WindowsWindow window;
   bool current = true;
+  std::vector<WindowsUiaCall> fails;
   std::function<void(Actor&, size_t)> on_lookup, on_wait, on_pause;
   WindowsUiaBackend backend;
   std::shared_ptr<WindowsUiaDiagnostic> diagnostic = std::make_shared<WindowsUiaDiagnostic>();
@@ -189,15 +267,25 @@ struct FirstRootChain {
     for (const auto& earlier : actors) checks.expect(earlier->closes == 1 && earlier->exited, "uia-native.first-root-never-opens-beside-an-earlier-actor");
     const auto actor = std::make_shared<Actor>(); const auto index = actors.size(); actor->diagnostic = std::move(next); actors.push_back(actor);
     WindowsUiaBackend result;
-    result.root = [this, actor, index](const auto&) {
-      actor->looked = true; actor->diagnostic->ticket_queued.store(true);
-      if (index == answers) return actor->root;
-      actor->diagnostic->phase.store(WindowsUiaPhase::prepare_connection);
+    const auto expire = [this, actor, index](WindowsUiaPhase phase) {
+      actor->looked = true;
+      actor->diagnostic->phase.store(phase);
       actor->diagnostic->note_timeout(WindowsUiaExpiry::caller_wait);
       if (on_lookup) on_lookup(*actor, index);
       throw Failure{L"no_ui_tree", L"lookup " + std::to_wstring(index)};
     };
-    result.available = [this, actor, index] { return !actor->looked || index == answers; };
+    result.root = [this, actor, index, expire](const auto&) {
+      ++actor->roots; actor->diagnostic->ticket_queued.store(true);
+      if (index != answers && failing(index) == WindowsUiaCall::root) expire(WindowsUiaPhase::prepare_connection);
+      return actor->root;
+    };
+    // Every later lookup of this fixture. An element of another actor would be a leftover of a failed attempt.
+    result.overlay_hit = [this, actor, index, expire](const auto& root, POINT) {
+      checks.expect(root == actor->root, "uia-native.first-observation-uses-only-its-own-actor");
+      if (index != answers) expire(WindowsUiaPhase::hit_setup);
+      return root;
+    };
+    result.available = [actor] { return !actor->looked; };
     result.close = [actor] { ++actor->closes; };
     result.wait_exited = [this, actor, index](auto limit) {
       ++actor->waits; if (on_wait) on_wait(*actor, index);
@@ -215,17 +303,28 @@ struct FirstRootChain {
     actor.pauses.push_back(until);
     if (on_pause) on_pause(actor, actors.size() - 1);
   }
+  WindowsUiaCall failing(size_t index) const { return index < fails.size() ? fails[index] : WindowsUiaCall::root; }
+  // The root, then the later lookup that this attempt is about. The hit stands for all of them.
+  void look(const WindowsUiaBackend& uia, const std::shared_ptr<WindowsUiaDiagnostic>& facts, UiaElement& found) {
+    const auto call = failing(facts->root_attempt);
+    facts->call = WindowsUiaCall::root; const auto root = uia.root(window); facts->call.reset();
+    if (call == WindowsUiaCall::root) { found = root; return; }
+    facts->call = call; found = uia.overlay_hit(root, POINT{15, 15}); facts->call.reset();
+  }
   UiaElement observe() {
     return checks.observe([&] {
-      return observe_first_uia_root(backend, diagnostic, window, deadline, [&] { return current; },
+      UiaElement found;
+      observe_first_uia(backend, diagnostic, deadline, [&] { return current; }, [&](const auto& uia, const auto& facts) { look(uia, facts, found); },
         [&](auto next, auto) { return open(std::move(next)); }, [&](auto until) { pause(until); });
+      return found;
     });
   }
   void refuses(size_t last, std::optional<bool> root_exited, const char* why) {
     try { observe(); }
     catch (const Failure& failure) {
       require(failure.code == L"no_ui_tree" && failure.message == L"lookup " + std::to_wstring(last) && actors.size() == last + 1 &&
-        diagnostic == actors[last]->diagnostic && diagnostic->root_attempt == last && diagnostic->root_exited == root_exited, why);
+        diagnostic == actors[last]->diagnostic && diagnostic->root_attempt == last && diagnostic->root_exited == root_exited &&
+        diagnostic->call == failing(last), why);
       return;
     }
     throw std::runtime_error(why);
@@ -390,10 +489,12 @@ size_t run_uia_native_tests() {
     // them, every lookup would be spent before that moment. This is the driver's own pause, which really sleeps.
     FirstRootChain busy; const auto free_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
     const auto root = busy.checks.observe([&] {
-      return observe_first_uia_root(busy.backend, busy.diagnostic, busy.window, busy.deadline, [] { return true; }, [&](auto next, auto) {
+      UiaElement found;
+      observe_first_uia(busy.backend, busy.diagnostic, busy.deadline, [] { return true; }, [&](const auto& uia, const auto& facts) { busy.look(uia, facts, found); }, [&](auto next, auto) {
         if (std::chrono::steady_clock::now() >= free_at) busy.answers = busy.actors.size();
         return busy.open(std::move(next));
       });
+      return found;
     });
     require(root == busy.actors.back()->root && busy.diagnostic->root_attempt > 0, "uia-native.first-root-outlasts-a-briefly-busy-provider");
     // A pause ends where the wait does, 5 seconds before the Stop deadline, and the retry after it still opens.
@@ -445,6 +546,86 @@ size_t run_uia_native_tests() {
     require(gone.actors[0]->closes == 0 && gone.actors[0]->waits == 0, "uia-native.first-root-authority-lost-in-the-lookup-touches-nothing");
   });
   test([] {
+    // A later lookup that runs out ends its whole attempt: the next one starts at the root of a fresh actor.
+    for (const auto call : later_calls)
+      for (size_t answers = 1; answers <= 3; ++answers) {
+        FirstRootChain chain; chain.answers = answers; chain.fails.assign(answers + 1, call); const auto found = chain.observe();
+        require(chain.actors.size() == answers + 1 && found == chain.actors[answers]->root && chain.diagnostic == chain.actors[answers]->diagnostic &&
+          chain.diagnostic->root_attempt == answers && !chain.diagnostic->call, "uia-native.first-observation-returns-only-the-answering-actor");
+        for (const auto& actor : chain.actors) require(actor->roots == 1, "uia-native.first-observation-starts-again-at-the-root");
+      }
+    // All lookups share the three retries, whichever of them runs out, and the pauses stay the same.
+    FirstRootChain shared; shared.fails = {WindowsUiaCall::root, WindowsUiaCall::hit, WindowsUiaCall::belongs, WindowsUiaCall::root};
+    shared.refuses(3, true, "uia-native.first-observation-shares-three-retries");
+    require(shared.actors[0]->pauses.size() == 1 && shared.actors[1]->pauses.size() == 4 && shared.actors[2]->pauses.size() == 15 && shared.actors[3]->pauses.empty(),
+      "uia-native.first-observation-keeps-the-pauses");
+    // Authority that is lost while a retried observation runs refuses it, although every lookup answered.
+    FirstRootChain late; late.answers = 1; late.fails = {WindowsUiaCall::hit, WindowsUiaCall::hit};
+    bool looked = false;
+    refusal([&] {
+      late.checks.observe([&] {
+        UiaElement found;
+        observe_first_uia(late.backend, late.diagnostic, late.deadline, [&] { return late.current; }, [&](const auto& uia, const auto& facts) {
+          late.look(uia, facts, found); late.current = false; looked = true;
+        }, [&](auto next, auto) { return late.open(std::move(next)); }, [&](auto until) { late.pause(until); });
+        return found;
+      });
+    });
+    require(looked && late.actors.size() == 2 && !late.diagnostic->call, "uia-native.first-observation-stale-result-cannot-escape");
+  });
+  test([] {
+    // Which phases of a later lookup may start again, for both sides that can see its ticket run out.
+    const auto recovers = [](WindowsUiaCall call, WindowsUiaPhase phase, WindowsUiaExpiry expiry) {
+      FirstRootChain chain; chain.answers = 1; chain.fails = {call, call};
+      chain.on_lookup = [&](auto& actor, size_t) {
+        actor.diagnostic->timeout_observation.store(0); actor.diagnostic->phase.store(phase); actor.diagnostic->note_timeout(expiry);
+      };
+      try { const auto found = chain.observe(); return chain.actors.size() == 2 && found == chain.actors[1]->root; }
+      catch (const Failure& failure) {
+        require(failure.message == L"lookup 0" && chain.actors.size() == 1 && chain.actors[0]->closes == 0, "uia-native.later-lookup-refusal-is-final");
+        return false;
+      }
+    };
+    // The one that Windows showed on 23 December 2026: the first point query, seen by its caller.
+    require(recovers(WindowsUiaCall::hit, WindowsUiaPhase::hit_setup, WindowsUiaExpiry::caller_wait), "uia-native.first-hit-recovers");
+    for (const auto call : later_calls)
+      for (size_t index = 0; index <= windows_uia_phases.size(); ++index) {
+        const auto phase = static_cast<WindowsUiaPhase>(index);
+        const bool running = includes(first_root_phases, phase) || includes(later_lookup_phases, phase);
+        for (const auto expiry : {WindowsUiaExpiry::caller_wait, WindowsUiaExpiry::worker_current})
+          require(recovers(call, phase, expiry) == running, "uia-native.later-lookup-retries-only-while-it-runs");
+        for (const auto expiry : {WindowsUiaExpiry::worker_budget, WindowsUiaExpiry::none})
+          require(!recovers(call, phase, expiry), "uia-native.later-lookup-other-expiry-refused");
+      }
+  });
+  test([] {
+    // A later lookup's refusal in time is final, also when its caller woke too late. A finished answer whose caller
+    // woke too late counts as a timeout and is repeated: actor_complete with caller_wait above.
+    const auto refuses = [](const std::function<void(FirstRootChain&, FirstRootChain::Actor&)>& answer) {
+      FirstRootChain chain; chain.fails = {WindowsUiaCall::hit}; chain.on_lookup = [&](auto& actor, size_t) { answer(chain, actor); };
+      chain.refuses(0, std::nullopt, "uia-native.later-lookup-answer-is-final");
+      require(chain.actors[0]->closes == 0 && chain.actors[0]->waits == 0, "uia-native.later-lookup-answer-touches-nothing");
+    };
+    refuses([](auto&, auto& actor) { actor.looked = false; });
+    refuses([](auto&, auto& actor) { actor.diagnostic->timeout_observation.store(0); });
+    refuses([](auto&, auto& actor) { actor.diagnostic->timeout_observation.store(0); actor.diagnostic->note_root_element_status(E_ACCESSDENIED); actor.diagnostic->note_timeout(WindowsUiaExpiry::caller_wait); });
+    // The worker refused in time and sampled first, so the caller's own late sample changes nothing.
+    refuses([](auto&, auto& actor) { actor.diagnostic->timeout_observation.store(0); actor.diagnostic->note_timeout(WindowsUiaExpiry::none); actor.diagnostic->note_timeout(WindowsUiaExpiry::caller_wait); });
+    refuses([](auto& chain, auto&) { chain.current = false; });
+    FirstRootChain secure; secure.fails = {WindowsUiaCall::security}; secure.on_lookup = [](auto&, size_t) { throw Failure{L"secure_desktop", L"fixture desktop"}; };
+    try { secure.observe(); throw std::runtime_error("uia-native.later-lookup-dropped-secure-desktop"); }
+    catch (const Failure& failure) { require(failure.code == L"secure_desktop" && secure.actors.size() == 1, "uia-native.later-lookup-secure-desktop-is-final"); }
+    // A refusal of the owner's own, between two lookups, is none of the provider's, whatever the actor sampled before.
+    FirstRootChain own;
+    refusal([&] {
+      observe_first_uia(own.backend, own.diagnostic, own.deadline, [] { return true; }, [&](const auto&, const auto& facts) {
+        own.actors[0]->looked = true; facts->phase.store(WindowsUiaPhase::hit_setup); facts->note_timeout(WindowsUiaExpiry::caller_wait);
+        throw Failure{L"no_ui_tree", L"owner"};
+      }, [&](auto next, auto) { return own.open(std::move(next)); }, [&](auto until) { own.pause(until); });
+    });
+    require(own.actors.size() == 1 && own.actors[0]->closes == 0, "uia-native.first-observation-own-refusal-is-final");
+  });
+  test([] {
     // The real actor, without a window or an element: its thread exits after close and not before.
     const auto real = WindowsUiaBackend::system();
     require(!real.wait_exited(std::chrono::steady_clock::now()), "uia-native.open-actor-has-not-exited");
@@ -463,10 +644,131 @@ size_t run_uia_native_tests() {
     FirstRootFixture plain; plain.second_admits = false; plain.second_fails = true; plain.backend.wait_exited = [](auto) { return true; };
     size_t opens = 0;
     refusal([&] {
-      observe_first_uia_root(plain.backend, plain.diagnostic, plain.first.window, plain.deadline, [] { return true; },
+      observe_first_uia(plain.backend, plain.diagnostic, plain.deadline, [] { return true; },
+        [&](const auto& uia, const auto& facts) { facts->call = WindowsUiaCall::root; (void)uia.root(plain.first.window); },
         [&](auto, auto) { ++opens; return plain.second.backend; }, [](auto) {});
     });
     require(opens == 1 && plain.second.roots == 1 && plain.diagnostic == plain.first_diagnostic, "uia-native.first-root-unqueued-replacement-is-final");
+  });
+  test([] {
+    SlowApp app; const auto old = app.step(); app.slow = {"focused"};
+    refusal_with(L"no_ui_tree", L"", [&] { (void)app.uia.focused(old); });
+    // The step that failed stays failed, also when it asks again.
+    app.slow.clear(); refusal([&] { (void)app.uia.root(app.window()); }); refusal([&] { (void)app.uia.security(old); });
+    require(app.workers.size() == 1 && !app.uia.available(), "uia-native.recovery-never-repeats-inside-a-step");
+    const auto fresh = app.step();
+    require(app.workers.size() == 2 && app.uia.available() && fresh == app.workers[1]->app.root && app.workers[0]->app.closed == 1 && app.uia.focused(fresh) == app.workers[1]->app.element,
+      "uia-native.recovery-next-step-reads-again");
+    require(!app.uia.owns(old) && app.uia.owns(fresh), "uia-native.recovery-old-element-has-no-owner");
+    refusal_with(L"stale_ref", L"", [&] { (void)app.uia.security(app.workers[0]->app.element); });
+    refusal_with(L"stale_ref", L"", [&] { (void)app.uia.equal(fresh, old); });
+    refusal_with(L"stale_ref", L"", [&] { (void)app.uia.belongs(app.workers[0]->app.element, app.window()); });
+  });
+  test([] {
+    // An observation of a retired worker is never fresh, so nothing can be pressed on the strength of it.
+    SlowApp app; WindowsUiaObserver observer(app.uia, [&] { return app.clock; });
+    observer.begin_step(true); const auto observed = observer.focused(app.window()); require(observer.fresh(observed), "uia-native.recovery-observation-starts-fresh");
+    app.slow = {"root"}; observer.begin_step(true); refusal([&] { (void)observer.focused(app.window()); }); require(!observer.fresh(observed), "uia-native.recovery-spent-worker-is-not-fresh");
+    app.slow.clear(); observer.begin_step(true); const auto next = observer.focused(app.window());
+    require(observer.fresh(next) && !observer.fresh(observed), "uia-native.recovery-replacement-does-not-revive-an-observation");
+  });
+  test([] {
+    // Only the first question of a step, and only a root lookup, may start a worker.
+    SlowApp app; const auto old = app.step(); app.slow = {"focused"}; refusal([&] { (void)app.uia.focused(old); }); app.slow.clear();
+    refusal([&] { (void)app.uia.root(app.window()); });
+    app.uia.begin_step(true); refusal([&] { (void)app.uia.security(old); }); refusal([&] { (void)app.uia.root(app.window()); });
+    app.uia.begin_step(false); refusal([&] { (void)app.uia.root(app.window()); }); require(app.workers.size() == 1, "uia-native.recovery-needs-a-step-that-starts-with-a-lookup");
+    (void)app.step(); require(app.workers.size() == 2, "uia-native.recovery-after-refused-steps");
+  });
+  test([] {
+    SlowApp app; app.slow = {"root"};
+    for (size_t i = 0; i <= windows_uia_replacements; ++i) { refusal_with(L"no_ui_tree", L"", [&] { (void)app.step(); }); app.clock += 100; }
+    require(app.workers.size() == windows_uia_replacements + 1, "uia-native.recovery-limited-replacements");
+    try { (void)app.step(); throw std::runtime_error("uia-native.recovery-limit-missing"); }
+    catch (const Failure& failure) { require(failure.reason == L"app_not_responding" && failure.message.starts_with(L"Slow") && failure.message.find(L'\n') == std::wstring::npos, "uia-native.recovery-names-the-silent-app"); }
+    app.slow.clear(); refusal_with(L"no_ui_tree", L"app_not_responding", [&] { (void)app.step(); });
+    require(app.workers.size() == windows_uia_replacements + 1, "uia-native.recovery-limit-opens-nothing");
+    app.clock = 1000 + windows_uia_replacement_window_ms + 99; refusal([&] { (void)app.step(); });
+    app.clock += 1; (void)app.step(); require(app.workers.size() == windows_uia_replacements + 2, "uia-native.recovery-limit-is-a-sliding-minute");
+  });
+  test([] {
+    // Threads that never return are bounded over any time, not only within a minute.
+    SlowApp app; app.slow = {"root"}; app.late_threads = true;
+    for (size_t i = 0; i < 12; ++i) { refusal([&] { (void)app.step(); }); app.clock += windows_uia_replacement_window_ms; }
+    require(app.workers.size() == 5, "uia-native.recovery-abandoned-threads-are-bounded");
+    for (const auto& worker : app.workers) worker->exited = true;
+    app.slow.clear(); (void)app.step(); require(app.workers.size() == 6, "uia-native.recovery-ended-threads-free-the-limit");
+  });
+  test([] {
+    // The action began and its result is unknown: nothing is replaced, repeated or read again.
+    SlowApp app; const auto root = app.step(); app.slow = {"act"};
+    refusal_with(L"changed", L"action_unconfirmed", [&] { (void)app.commit(root); }); app.slow.clear();
+    refusal([&] { (void)app.commit(root); });
+    require(app.uia.unanswered(), "uia-native.recovery-remembers-an-unanswered-action");
+    for (int i = 0; i < 3; ++i) { app.clock += windows_uia_replacement_window_ms; refusal_with(L"no_ui_tree", L"action_unconfirmed", [&] { (void)app.step(); }); }
+    require(app.workers.size() == 1 && app.workers[0]->actions == 1, "uia-native.recovery-never-crosses-an-unknown-action");
+  });
+  test([] {
+    // The action answered, but the check of its effect in the same step did not.
+    SlowApp app; const auto root = app.step(); require(app.commit(root), "uia-native.recovery-action"); app.slow = {"security"};
+    refusal_with(L"changed", L"action_unconfirmed", [&] { (void)app.uia.security(app.workers[0]->app.element); }); app.slow.clear();
+    refusal_with(L"no_ui_tree", L"action_unconfirmed", [&] { (void)app.step(); }); require(app.workers.size() == 1, "uia-native.recovery-never-crosses-an-unverified-action");
+    // A later step that only reads is not that action.
+    SlowApp later; require(later.commit(later.step()), "uia-native.recovery-confirmed-action"); const auto next = later.step(); later.slow = {"focused"};
+    refusal_with(L"no_ui_tree", L"", [&] { (void)later.uia.focused(next); }); later.slow.clear(); (void)later.step(); require(later.workers.size() == 2, "uia-native.recovery-after-a-confirmed-action");
+  });
+  test([] {
+    // The ticket ran out while the action was still being prepared, so nothing was done.
+    SlowApp app; const auto root = app.step(); app.slow = {"prepare"}; refusal_with(L"no_ui_tree", L"", [&] { (void)app.commit(root); }); app.slow.clear();
+    require(app.workers[0]->actions == 0 && app.workers.size() == 1, "uia-native.recovery-unstarted-action-did-nothing"); (void)app.step(); require(app.workers.size() == 2, "uia-native.recovery-after-an-unstarted-action");
+  });
+  test([] {
+    // The app answered the action with an error. It may have happened, the step says so, and the next step looks again.
+    SlowApp app; const auto root = app.step(); app.slow = {"error"}; refusal_with(L"changed", L"outcome_unknown", [&] { (void)app.commit(root); }); app.slow.clear();
+    (void)app.step(); require(app.workers.size() == 1 && app.workers[0]->actions == 1, "uia-native.recovery-answered-error-keeps-the-worker"); require(!app.uia.unanswered(), "uia-native.recovery-answered-error-is-not-unanswered");
+    const auto none = uia_commit_failure(UiaCommitStep::checking, true), late = uia_commit_failure(UiaCommitStep::preparing, false), prepared = uia_commit_failure(UiaCommitStep::preparing, true);
+    require(!none && !late && prepared && prepared->code == L"changed" && prepared->reason.empty(), "uia-native.commit-names-only-an-issued-action");
+  });
+  test([] {
+    // A menu scan that is always too slow costs one worker, not one at every look.
+    SlowApp app; app.slow = {"menus"}; const auto root = app.step(); refusal_with(L"no_ui_tree", L"", [&] { (void)app.uia.menu_shortcuts(root); });
+    for (int i = 0; i < 10; ++i) { const auto next = app.step(); refusal_with(L"no_ui_tree", L"", [&] { (void)app.uia.menu_shortcuts(next); }); require(app.uia.available() && app.uia.focused(next) == app.workers.back()->app.element, "uia-native.recovery-looks-without-slow-menus"); }
+    require(app.workers.size() == 2, "uia-native.recovery-slow-menus-cost-one-worker");
+    app.slow.clear(); app.clock += windows_uia_replacement_window_ms; require(app.uia.menu_shortcuts(app.step()).has_value(), "uia-native.recovery-asks-for-menus-again");
+  });
+  test([] {
+    SlowApp app; app.slow = {"root"}; refusal([&] { (void)app.step(); }); app.slow.clear(); app.uia.close(); refusal([&] { (void)app.step(); });
+    require(app.workers.size() == 1 && app.workers[0]->app.closed == 1 && !app.uia.available(), "uia-native.recovery-ends-with-close");
+  });
+  test([] {
+    // Without a window there is no real element here, so this proves only that an element of no worker is refused.
+    const auto first = WindowsUiaBackend::system(), second = WindowsUiaBackend::system();
+    require(!first.owns({}) && !first.owns(std::make_shared<WindowsUiaElement>(1)) && !second.owns(std::make_shared<WindowsUiaElement>(1)), "uia-native.actor-owns-only-its-elements"); first.close(); second.close();
+  });
+  test([] {
+    // Pointer lookup: Windows names the element, so a wide app costs a few reads.
+    HitFixture fixture; for (uint64_t id = 100; id < 500; ++id) fixture.add(id, 1, {0, 0, 5, 5});
+    require(fixture.resolve() == fixture.selected && fixture.tree_reads <= 1 && fixture.security_reads <= 3, "uia-native.hit-asks-windows-first");
+    // A password or disabled field is returned, so that its caller can refuse it.
+    fixture.states[2].password = true; fixture.states[2].enabled = false; require(fixture.resolve() == fixture.selected, "uia-native.hit-reports-a-secure-field");
+    // Windows named the container; the field below it is still found.
+    HitFixture nested; nested.add(3, 2, {12, 12, 10, 10}); nested.states[3].password = true; require(nested.resolve()->identity == 3, "uia-native.hit-looks-below-a-named-container");
+    nested.add(4, 2, {12, 12, 10, 10}); refusal([&] { nested.resolve(); });
+  });
+  test([] {
+    // An answer that cannot be placed in the approved app changes nothing: the old search decides.
+    for (const auto wrong : {"point", "process", "bounds", "parent", "ambiguous"}) {
+      HitFixture fixture; const std::string_view kind(wrong);
+      if (kind == "point") fixture.on = [&](std::string_view operation) { if (operation == "point") throw Failure{L"no_ui_tree", L"fixture point refused"}; };
+      if (kind == "process") { fixture.add(9, 0, {0, 0, 100, 100}); fixture.facts[9].pid = 202; fixture.raw = fixture.normalized = fixture.elements[9]; }
+      if (kind == "bounds") { fixture.add(9, 1, {50, 50, 5, 5}); fixture.raw = fixture.normalized = fixture.elements[9]; }
+      if (kind == "parent") { fixture.add(9, 0, {0, 0, 100, 100}); fixture.raw = fixture.normalized = fixture.elements[9]; }
+      if (kind == "ambiguous") { fixture.add(9, 0, {0, 0, 100, 100}); fixture.raw = fixture.normalized = fixture.elements[9]; fixture.add(3, 1, {10, 10, 20, 20}); refusal([&] { fixture.resolve(); }); continue; }
+      require(fixture.resolve() == fixture.selected && fixture.tree_reads >= 2, "uia-native.hit-falls-back-to-the-search");
+    }
+    HitFixture spent; spent.on = [&](std::string_view operation) { if (operation == "normalize") spent.elapsed = 50; };
+    refusal([&] { spent.resolve(); }); require(spent.tree_reads == 0, "uia-native.hit-spent-ticket-has-no-second-search");
+    HitFixture foreign; foreign.states[2].pid = 202; refusal([&] { foreign.resolve(); });
   });
   test([] {
     PointFixture fixture; fixture.backend.point = {}; fixture.backend.normalize = {};

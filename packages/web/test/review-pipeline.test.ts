@@ -78,7 +78,7 @@ test("the homepage section sits between Privacy and Trust and is labelled Coming
     '<h2 id="code-review-title" class="story-title" data-reveal>Done, judged, then&nbsp;reviewed.</h2>',
   )
   expect(home).toContain(
-    "Soon, turning on code review in the desktop app's settings will send each task you run there that changes files to Vectorscope, Vector's code review agent, once the work is done. With LLM-as-a-judge on, the judge checks the work first.",
+    "Soon Vectorscope can review each task when it's done. With the judge on, that checks it first.",
   )
   expect(home).toContain('<ReviewPipeline id="code-review-diagram" tone="landing" />')
   expect(home).toContain(

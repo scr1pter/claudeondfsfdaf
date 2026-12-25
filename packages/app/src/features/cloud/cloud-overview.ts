@@ -1,4 +1,5 @@
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
+import { desktopErrorText } from "@/utils/desktop-error"
 import type { CloudApi, CloudOverview } from "./cloud-api"
 
 /**
@@ -24,7 +25,7 @@ export function createCloudOverview(input: {
         setOverview(next)
         setError("")
       })
-      .catch((cause) => setError(cause instanceof Error ? cause.message : "Vector Cloud is unavailable right now."))
+      .catch((cause) => setError(desktopErrorText(cause, "Vector Cloud is unavailable right now.")))
   }
 
   createEffect(

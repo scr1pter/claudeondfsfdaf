@@ -3,15 +3,20 @@ import { For, Show, createMemo, createSignal } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Switch } from "@vectordevai/ui/v2/switch-v2"
+import { usePlatform } from "@/context/platform"
+import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { brandProviderName } from "@/utils/provider-brand"
 import { DialogZdrAgreement, useZdrConfirm } from "@/features/zdr/attest-dialog"
 import { useZdrStatus, zdrChange } from "@/features/zdr/use-zdr"
+import { ZdrLogCard } from "@/features/zdr/zdr-log"
+import { surfaceNote } from "./local-model"
 import {
   DESCRIPTION,
   HELD,
   LOCKED,
   NOT_COVERED,
+  SURFACE,
   SWITCH,
   TAG,
   TITLE,
@@ -32,6 +37,8 @@ import "@/features/local/local.css"
 
 export function SettingsZdrV2() {
   const reader = useZdrStatus()
+  const platform = usePlatform()
+  const server = useServer()
   const serverSync = useServerSync()
   const dialog = useDialog()
   const ask = useZdrConfirm()
@@ -148,6 +155,11 @@ export function SettingsZdrV2() {
                 <For each={[...status().problems, ...status().unreadable]}>
                   {(problem) => <p data-slot="local-note">{problem}</p>}
                 </For>
+                <Show
+                  when={surfaceNote({ desktop: platform.platform === "desktop", connection: server.current }, SURFACE)}
+                >
+                  {(note) => <p data-slot="local-muted">{note()}</p>}
+                </Show>
                 <p data-slot="local-muted">{NOT_COVERED}</p>
               </div>
             </div>
@@ -169,6 +181,8 @@ export function SettingsZdrV2() {
                 </Switch>
               </div>
             </div>
+
+            <ZdrLogCard status={status()} client={reader.client()} />
 
             <Show when={legacyText(status())}>
               {(text) => (

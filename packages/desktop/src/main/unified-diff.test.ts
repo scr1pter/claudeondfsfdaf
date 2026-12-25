@@ -99,3 +99,9 @@ describe("CRLF files", () => {
     expect(check.code).toBe(0)
   })
 })
+
+// The app's own reader of these diffs is tested with the same text and the same id.
+test("a part of a file with Windows line ends has the id the review sends", () => {
+  const diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@ x\r\n-one\r\n+two\r\n"
+  expect(parseUnifiedDiff(diff)[0]!.hunks[0]!.id).toBe("hunk-8b4f180c")
+})

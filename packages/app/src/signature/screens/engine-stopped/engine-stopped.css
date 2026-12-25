@@ -1,0 +1,51 @@
+/*
+ * "Vector's engine stopped" (components/engine-stopped.tsx). Board Onboarding, step=error: the full window, a 28 px
+ * tile, one line of 13/18 and a 28 px button, 16 px between them.
+ */
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] {
+  position: fixed;
+  inset: var(--vector-native-chrome-height, 0px) 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  box-sizing: border-box;
+  padding: 24px;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  font: var(--vxs-type-row);
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"],
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] p {
+  margin: 0;
+}
+
+/* The dark glyph and the tile's shadow are the board's own values; no token has them. */
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] [data-part="tile"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--vxs-gradient-brand);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 4px 14px rgba(124, 77, 255, 0.22);
+  color: #0f0d19;
+}
+
+html[data-shell="signature"] [data-vxs-screen="engine-stopped"] svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

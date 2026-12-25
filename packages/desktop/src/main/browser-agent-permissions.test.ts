@@ -45,11 +45,14 @@ const contents = () => {
     setWindowOpenHandler: () => undefined,
     isDestroyed: () => state.closed,
     getURL: () => "",
+    getZoomFactor: () => 1,
+    setZoomFactor: () => undefined,
     getTitle: () => "",
     close: () => {
       state.closed = true
     },
     isLoading: () => false,
+    isFocused: () => false,
     navigationHistory: { canGoBack: () => false, canGoForward: () => false, goBack: () => undefined },
     executeJavaScript: answer,
     // Only the wait helpers run in their own world.
@@ -206,7 +209,7 @@ describe("dialogs over the agent browser", () => {
     view.visible = visible
     return {
       id,
-      tabs: [{ id: "tab_1", view, window }],
+      tabs: [{ id: "tab_1", view, contents: view.webContents, window }],
       active: "tab_1",
       hostWindow: window,
     } as unknown as agent.BrowserContext

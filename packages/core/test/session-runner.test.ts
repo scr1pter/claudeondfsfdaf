@@ -7,10 +7,14 @@ import {
   Model,
   TransportReason,
   InvalidRequestReason,
+  LLMRequest,
   type LLMClientShape,
-  type LLMRequest,
 } from "@vectordevai/llm"
+import * as AnthropicMessages from "@vectordevai/llm/protocols/anthropic-messages"
+import * as BedrockConverse from "@vectordevai/llm/protocols/bedrock-converse"
 import * as OpenAIChat from "@vectordevai/llm/protocols/openai-chat"
+import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
+import { Auth } from "@vectordevai/llm/route"
 import { Database } from "@vectordevai/core/database/database"
 import { makeLocationNode } from "@vectordevai/core/effect/app-node"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -19,6 +23,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { EventV2 } from "@vectordevai/core/event"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { EventTable } from "@vectordevai/core/event/sql"
+import { Integration } from "@vectordevai/core/integration"
 import { Project } from "@vectordevai/core/project"
 import { ProjectTable } from "@vectordevai/core/project/sql"
 import { QuestionV2 } from "@vectordevai/core/question"
@@ -29,6 +34,9 @@ import { Snapshot } from "@vectordevai/core/snapshot"
 import { ContextSnapshotDecodeError } from "@vectordevai/core/session/error"
 import { SessionEvent } from "@vectordevai/core/session/event"
 import { SessionInput } from "@vectordevai/core/session/input"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
+import { SessionV1 } from "@vectordevai/core/v1/session"
 import { SessionMessage } from "@vectordevai/core/session/message"
 import { Prompt } from "@vectordevai/core/session/prompt"
 import { SessionProjector } from "@vectordevai/core/session/projector"
@@ -38,6 +46,7 @@ import { SessionRunner } from "@vectordevai/core/session/runner"
 import * as SessionRunnerLLM from "@vectordevai/core/session/runner/llm"
 import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
+import type { RunBudget } from "@vectordevai/schema/run-budget"
 import { SessionStatusEvent } from "@vectordevai/schema/session-status-event"
 import { ToolRegistry } from "@vectordevai/core/tool/registry"
 import { ApplicationTools } from "@vectordevai/core/tool/application-tools"
@@ -48,6 +57,8 @@ import { Tool } from "@vectordevai/core/tool/tool"
 import {
   SessionContextEpochTable,
   SessionInputTable,
+  MessageTable,
+  PartTable,
   SessionMessageTable,
   SessionTable,
 } from "@vectordevai/core/session/sql"
@@ -59,7 +70,7 @@ import { ReferenceGuidance } from "@vectordevai/core/reference/guidance"
 import { ModelV2 } from "@vectordevai/core/model"
 import { Location } from "@vectordevai/core/location"
 import { ProviderV2 } from "@vectordevai/core/provider"
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream, Tracer } from "effect"
 import { asc, eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
 
@@ -67,6 +78,7 @@ const requests: LLMRequest[] = []
 let response: LLMEvent[] = []
 let responses: LLMEvent[][] | undefined
 let responseStream: Stream.Stream<LLMEvent, LLMError> | undefined
+let refusals: Stream.Stream<LLMEvent, LLMError>[] = []
 let streamGate: Deferred.Deferred<void> | undefined
 let streamStarted: Deferred.Deferred<void> | undefined
 let streamFailure: LLMError | undefined
@@ -81,6 +93,8 @@ const client = Layer.succeed(
     prepare: () => Effect.die("unused"),
     stream: ((request: LLMRequest) => {
       requests.push(request)
+      const refusal = refusals.shift()
+      if (refusal) return refusal
       if (responseStream) {
         const stream = responseStream
         responseStream = undefined
@@ -157,7 +171,7 @@ const echo = Layer.effectDiscard(
   ),
 )
 const echoNode = makeLocationNode({ name: "test/session-runner-tools", layer: echo, deps: [ToolRegistry.node] })
-let modelResolveHook = Effect.void
+let modelResolveHook: Effect.Effect<void, SessionRunnerModel.Error> = Effect.void
 let currentModel = model
 const models = SessionRunnerModel.layerWith((session) =>
   modelResolveHook.pipe(Effect.as(session.model?.id === "replacement" ? replacementModel : currentModel)),
@@ -213,14 +227,20 @@ const skillGuidance = Layer.mock(SkillGuidance.Service, {
     ),
 })
 const referenceGuidance = Layer.mock(ReferenceGuidance.Service, { load: () => Effect.succeed(SystemContext.empty) })
+/** The user's budget.run, as Settings has it now. */
+let budgetRun: RunBudget.Info | undefined
+/** Whether the settings the folder read hold no longer (Config.Interface.outdated). */
+let settingsOutdated: Effect.Effect<boolean> = Effect.succeed(false)
 const config = Layer.succeed(
   Config.Service,
   Config.Service.of({
+    outdated: () => Effect.suspend(() => settingsOutdated),
     entries: () =>
-      Effect.succeed([
+      Effect.sync(() => [
         new Config.Document({
           type: "document",
           info: new Config.Info({
+            ...(budgetRun ? { budget: { run: budgetRun } } : {}),
             compaction: new ConfigCompaction.Info({
               buffer: 3_000,
               keep: new ConfigCompaction.Keep({ tokens: 1_000 }),
@@ -239,6 +259,7 @@ const snapshots = Layer.succeed(
     files: ({ from, to }) => Effect.succeed(from === to ? [] : [RelativePath.make("progress.txt")]),
     diff: () => Effect.succeed([]),
     preview: () => Effect.succeed([]),
+    changed: () => Effect.succeed([]),
     restore: () => Effect.void,
     checkout: () => Effect.void,
   }),
@@ -259,7 +280,8 @@ const execution = Layer.effect(
   Effect.gen(function* () {
     const sessionRunner = yield* SessionRunner.Service
     const coordinator = yield* SessionRunCoordinator.make<SessionV2.ID, SessionRunner.RunError>({
-      drain: (sessionID, force) => sessionRunner.run({ sessionID, force }),
+      drain: (sessionID, force) =>
+        sessionRunner.run({ sessionID, force }).pipe(Effect.catchTag("SessionRunner.OutdatedError", Effect.die)),
     })
     return SessionExecution.Service.of({
       resumeFreeModels: () => Effect.die("Free-model retry is outside this fixture"),
@@ -352,12 +374,14 @@ const setup = Effect.gen(function* () {
   systemUnavailable = false
   systemLoadHook = Effect.void
   modelResolveHook = Effect.void
+  settingsOutdated = Effect.succeed(false)
   currentModel = model
   snapshotVersion = undefined
   skillBaselines.clear()
   responses = undefined
   streamFailure = undefined
   responseStream = undefined
+  refusals = []
   streamGate = undefined
   streamStarted = undefined
   toolExecutionGate = undefined
@@ -965,6 +989,122 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  // Only the engine's own loop holds a planning turn to reading, so this runner must not start one.
+  it.effect("runs nothing for a session that is planning, and leaves its input waiting", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const { db } = yield* Database.Service
+      const session = yield* SessionV2.Service
+      const set = (values: Partial<typeof SessionTable.$inferInsert>) =>
+        db.update(SessionTable).set(values).where(eq(SessionTable.id, sessionID)).run().pipe(Effect.orDie)
+      const held = { permission: "plan_mode", pattern: "*", action: "deny" } as const
+      const cases = [
+        { metadata: { plan: { state: "drafting" } } },
+        { metadata: { plan: { state: "ready" } } },
+        { metadata: null, permission: [held] },
+      ]
+      for (const [index, values] of cases.entries()) {
+        yield* set(values)
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: `Go ${index}` }) })
+        yield* session.resume(sessionID)
+        expect([values, requests.length]).toEqual([values, 0])
+        expect(yield* PlanHold.refusal(db, sessionID)).toContain("Nothing was sent.")
+      }
+      expect(yield* SessionInput.hasPending(db, sessionID, "steer")).toBe(true)
+
+      // Its plan discarded, but what the person wrote last still went to the plan agent.
+      const wrote = (id: string, agent: string, created: number) =>
+        Effect.gen(function* () {
+          yield* db
+            .insert(MessageTable)
+            .values({
+              id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              time_created: created,
+              data: { role: "user", agent, time: { created }, model: { providerID: "p", modelID: "m" } } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+          yield* db
+            .insert(PartTable)
+            .values({
+              id: SessionV1.PartID.make(`prt_${id}`),
+              message_id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              data: {
+                type: "text",
+                text: "Go",
+                ...(agent === "plan" ? { metadata: { [SessionPlan.KEY]: { op: "request" } } } : {}),
+              } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+        })
+      yield* set({ metadata: null, permission: null })
+      yield* wrote("msg_1", "plan", 1)
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(0)
+      expect(yield* PlanHold.refusal(db, sessionID)).toContain("This conversation is still in Plan mode.")
+
+      yield* wrote("msg_2", "build", 2)
+      expect(yield* PlanHold.refusal(db, sessionID)).toBeUndefined()
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+    }),
+  )
+
+  // It is asked before every turn, and the parts of a message hold its files and images.
+  it.effect("reads no message's parts for a conversation that never went to the plan agent", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const { db } = yield* Database.Service
+      yield* Effect.forEach(["msg_1", "msg_2"], (id, created) =>
+        Effect.gen(function* () {
+          yield* db
+            .insert(MessageTable)
+            .values({
+              id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              time_created: created,
+              data: {
+                role: "user",
+                agent: "build",
+                time: { created },
+                model: { providerID: "p", modelID: "m" },
+              } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+          yield* db
+            .insert(PartTable)
+            .values({
+              id: SessionV1.PartID.make(`prt_${id}`),
+              message_id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              data: { type: "file", mime: "image/png", url: `data:image/png;base64,${"A".repeat(1000)}` } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+        }),
+      )
+      const queries: string[] = []
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options)
+          const attribute = span.attribute.bind(span)
+          span.attribute = (key, value) => {
+            if (key === "db.query.text") queries.push(String(value))
+            attribute(key, value)
+          }
+          return span
+        },
+      })
+      expect(yield* PlanHold.refusal(db, sessionID).pipe(Effect.withTracer(tracer))).toBeUndefined()
+      expect(queries.length).toBeGreaterThan(0)
+      expect(queries.filter((query) => query.includes('from "part"'))).toEqual([])
+    }),
+  )
+
   it.effect("persists catalog-priced normalized usage for a completed V2 turn", () =>
     Effect.gen(function* () {
       yield* setup
@@ -1348,6 +1488,50 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  it.effect("offers the explore agent its read-only tools alone, whatever the rules allow", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const database = yield* Database.Service
+      yield* database.db
+        .update(SessionTable)
+        .set({ agent: "explore" })
+        .where(eq(SessionTable.id, sessionID))
+        .run()
+        .pipe(Effect.orDie)
+      const agents = yield* AgentV2.Service
+      yield* agents.transform((editor) =>
+        editor.update(AgentV2.ID.make("explore"), (agent) => {
+          agent.permissions = [
+            { action: "*", resource: "*", effect: "allow" },
+            { action: "webfetch", resource: "*", effect: "deny" },
+          ]
+        }),
+      )
+      const registry = yield* ToolRegistry.Service
+      yield* registry.register(
+        Object.fromEntries(
+          ["read", "grep", "glob", "list", "webfetch", "websearch", "question", "edit", "bash", "mcp_remote"].map(
+            (name) => [
+              name,
+              Tool.make({
+                description: name,
+                input: Schema.Struct({}),
+                output: Schema.String,
+                execute: () => Effect.succeed(name),
+              }),
+            ],
+          ),
+        ),
+      )
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Find the router" }), resume: false })
+      requests.length = 0
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+      expect(requests[0].tools.map((tool) => tool.name)).toEqual(["read", "grep", "glob", "list", "websearch"])
+    }),
+  )
+
   it.effect("keeps a hidden swarm planner on explore after configuration turns explore off", () =>
     Effect.gen(function* () {
       yield* setup
@@ -1684,6 +1868,112 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  // Nobody awaits a woken drain: the desktop reads the idle session, and took a turn with nothing in it for a finished
+  // one.
+  it.effect("records why a model could not run, and answers the next prompt once it can", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const wanted = { providerID: ProviderV2.ID.make("fake"), modelID: ModelV2.ID.make("retired-model") }
+      modelResolveHook = Effect.fail(new SessionRunnerModel.ModelUnavailableError(wanted))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+
+      const exit = yield* session.resume(sessionID).pipe(Effect.exit)
+
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+      expect(requests).toHaveLength(0)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "First" },
+        {
+          type: "assistant",
+          model: { providerID: "fake", id: "retired-model" },
+          content: [],
+          finish: "error",
+          error: { type: "unknown", message: "Model unavailable: fake/retired-model" },
+        },
+      ])
+
+      modelResolveHook = Effect.void
+      response = []
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Second" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+      expect(requests[0]?.messages.map((message) => message.role)).toEqual(["user", "user"])
+    }),
+  )
+
+  it.effect("records a sign-in that could not be renewed with a reason to act on", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.switchModel({
+        sessionID,
+        model: { providerID: ProviderV2.ID.make("fake"), id: ModelV2.ID.make("fake-model") },
+      })
+      modelResolveHook = Effect.fail(new Integration.AuthorizationError({ cause: new Error("Request failed: 401") }))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+
+      const exit = yield* session.resume(sessionID).pipe(Effect.exit)
+
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(Integration.AuthorizationError)
+      expect(requests).toHaveLength(0)
+      expect((yield* session.context(sessionID)).at(-1)).toMatchObject({
+        type: "assistant",
+        content: [],
+        finish: "error",
+        error: { type: "unknown", message: expect.stringContaining("sign in again") },
+      })
+    }),
+  )
+
+  // An automation reads this session once it is idle, and waited for hours when nothing in it said why it stopped.
+  it.effect("records a turn that had no model to run on, and one whose sign-in failed before a model was set", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const none = { providerID: "", id: "" }
+      modelResolveHook = Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID }))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+      const unselected = yield* session.resume(sessionID).pipe(Effect.exit)
+      expect(Exit.isFailure(unselected) && Cause.squash(unselected.cause)).toBeInstanceOf(
+        SessionRunnerModel.ModelNotSelectedError,
+      )
+
+      modelResolveHook = Effect.fail(new Integration.AuthorizationError({ cause: new Error("Request failed: 401") }))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Second" }), resume: false })
+      expect(Exit.isFailure(yield* session.resume(sessionID).pipe(Effect.exit))).toBe(true)
+
+      expect(requests).toHaveLength(0)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "First" },
+        {
+          type: "assistant",
+          model: none,
+          content: [],
+          finish: "error",
+          error: {
+            type: "unknown",
+            message: "No model is available. Connect a provider or choose a model, then send the prompt again.",
+          },
+        },
+        { type: "user", text: "Second" },
+        {
+          type: "assistant",
+          model: none,
+          content: [],
+          finish: "error",
+          error: { type: "unknown", message: expect.stringContaining("sign in again") },
+        },
+      ])
+
+      modelResolveHook = Effect.void
+      response = []
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Third" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+    }),
+  )
+
   it.effect("admits removed context as a chronological System message", () =>
     Effect.gen(function* () {
       yield* setup
@@ -1952,6 +2242,40 @@ describe("SessionRunnerLLM", () => {
       expect(requests[0].generation?.maxTokens).toBe(32_000)
       // Each step ends on a cache breakpoint, so the next step of a tool loop reads it back.
       expect(requests[0].cache).toEqual({ tools: true, system: true, messages: { tail: 2 } })
+    }),
+  )
+
+  it.effect("sets no output limit on OpenAI's own API, and compacts as if it had", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      response = fragmentFixture("text", "text-first", ["Earlier answer"]).completeEvents
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Earlier question" }), resume: false })
+      yield* session.resume(sessionID)
+
+      currentModel = Model.make({
+        id: "gpt-5.5",
+        provider: "openai",
+        route: OpenAIChat.route.with({ limits: { context: 160_000, output: 128_000 } }),
+      })
+      requests.length = 0
+      response = fragmentFixture("text", "text-final", ["Done"]).completeEvents
+      // More than the window has beside the model's whole output, less than it has beside a step's.
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "word ".repeat(80_000) }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+      expect(requests[0].generation?.maxTokens).toBeUndefined()
+
+      requests.length = 0
+      responses = [
+        fragmentFixture("text", "text-summary", ["## Goal\n- Continue"]).completeEvents,
+        fragmentFixture("text", "text-last", ["Done"]).completeEvents,
+      ]
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "word ".repeat(40_000) }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(2)
+      expect(userTexts(requests[0])[0]).toContain("## Goal")
+      expect(requests.map((request) => request.generation?.maxTokens)).toEqual([undefined, undefined])
     }),
   )
 
@@ -2869,6 +3193,193 @@ describe("SessionRunnerLLM", () => {
           text: "Encrypted thought",
           providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "encrypted-state" } },
         },
+      ])
+    }),
+  )
+
+  // One finished step of a tool loop whose thought is signed, then `refused` as the answer to the request behind it.
+  const refuseSignedThinking = (refused: Stream.Stream<LLMEvent, LLMError>[]) =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Think first" }), resume: false })
+      response = [
+        LLMEvent.stepStart({ index: 0 }),
+        LLMEvent.reasoningStart({ id: "reasoning-0" }),
+        LLMEvent.reasoningDelta({ id: "reasoning-0", text: "Signed thought" }),
+        LLMEvent.reasoningEnd({ id: "reasoning-0", providerMetadata: { anthropic: { signature: "sig_1" } } }),
+        LLMEvent.reasoningStart({ id: "reasoning-1" }),
+        LLMEvent.reasoningEnd({ id: "reasoning-1", providerMetadata: { anthropic: { redactedData: "hidden_1" } } }),
+        LLMEvent.reasoningStart({ id: "reasoning-2" }),
+        LLMEvent.reasoningEnd({ id: "reasoning-2", providerMetadata: { openai: { itemId: "rs_1" } } }),
+        LLMEvent.textStart({ id: "text-0" }),
+        LLMEvent.textDelta({ id: "text-0", text: "First answer" }),
+        LLMEvent.textEnd({ id: "text-0" }),
+        LLMEvent.stepFinish({ index: 0, reason: "stop" }),
+        LLMEvent.finish({ reason: "stop" }),
+      ]
+      yield* session.resume(sessionID)
+      requests.length = 0
+      refusals = refused
+      responses = [
+        fragmentFixture("text", "text-again", ["Second answer"]).completeEvents,
+        fragmentFixture("text", "text-third", ["Third answer"]).completeEvents,
+      ]
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Continue" }), resume: false })
+      return session
+    })
+  const thinkingMismatch = (message = "The block is bound to a different conversation") =>
+    new LLMError({
+      module: "test",
+      method: "stream",
+      reason: new InvalidRequestReason({ message, classification: "thinking-mismatch" }),
+    })
+  const signedThoughts = () =>
+    requests.map((request) => JSON.stringify(request.messages).match(/sig_1|hidden_1/g) ?? [])
+
+  for (const refusal of [
+    { name: "answers", stream: Stream.fail(thinkingMismatch()) },
+    {
+      name: "says in its stream",
+      stream: Stream.make(LLMEvent.providerError({ message: "bound elsewhere", classification: "thinking-mismatch" })),
+    },
+  ])
+    it.effect(`goes on without the signed thoughts once the provider ${refusal.name} that they do not fit`, () =>
+      Effect.gen(function* () {
+        const session = yield* refuseSignedThinking([refusal.stream])
+        yield* session.resume(sessionID)
+
+        expect(signedThoughts()).toEqual([["sig_1", "hidden_1"], []])
+        expect(JSON.stringify(requests[1].messages)).toContain("First answer")
+        expect(JSON.stringify(requests[1].messages)).toContain("rs_1")
+        expect(requests[1].messages.at(-1)?.content).toEqual(requests[0].messages.at(-1)?.content)
+        const answered = yield* session.context(sessionID)
+        expect(answered).toMatchObject([
+          { type: "user", text: "Think first" },
+          {
+            type: "assistant",
+            finish: "stop",
+            content: [{ text: "Signed thought" }, {}, {}, { text: "First answer" }],
+          },
+          { type: "user", text: "Continue" },
+          { type: "assistant", finish: "stop", content: [{ type: "text", text: "Second answer" }] },
+        ])
+
+        // The next message, also after the history is built anew from its events, does not bring them back.
+        yield* replaySessionProjection(sessionID)
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "And again" }), resume: false })
+        yield* session.resume(sessionID)
+        expect(signedThoughts()).toEqual([["sig_1", "hidden_1"], [], []])
+      }),
+    )
+
+  // Each message is answered with a thought signed by the word given for it.
+  const thinkingSession = (modelID: string) =>
+    Effect.gen(function* () {
+      yield* setup
+      currentModel = Model.make({ id: modelID, provider: "fake", route: OpenAIChat.route })
+      const session = yield* SessionV2.Service
+      return Effect.fnUntraced(function* (text: string, signature: string) {
+        requests.length = 0
+        response = [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.reasoningStart({ id: "reasoning-0" }),
+          LLMEvent.reasoningDelta({ id: "reasoning-0", text: `Thought ${signature}` }),
+          LLMEvent.reasoningEnd({ id: "reasoning-0", providerMetadata: { anthropic: { signature } } }),
+          LLMEvent.textStart({ id: "text-0" }),
+          LLMEvent.textDelta({ id: "text-0", text: "Done." }),
+          LLMEvent.textEnd({ id: "text-0" }),
+          LLMEvent.stepFinish({ index: 0, reason: "stop" }),
+          LLMEvent.finish({ reason: "stop" }),
+        ]
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text }), resume: false })
+        yield* session.resume(sessionID)
+        expect(requests).toHaveLength(1)
+        return {
+          tools: requests[0].tools.length > 0,
+          signed: requests[0].messages.flatMap((message) =>
+            message.content.flatMap((part) =>
+              part.type === "reasoning" ? [part.providerMetadata?.anthropic?.signature ?? "unsigned"] : [],
+            ),
+          ),
+        }
+      })
+    })
+
+  it.effect("leaves out signed thoughts from before the offered tools changed, for a Claude that checks them", () =>
+    Effect.gen(function* () {
+      const answer = yield* thinkingSession("claude-opus-5-6")
+      expect(yield* answer("hi", "sig_1")).toEqual({ tools: false, signed: [] })
+      expect(yield* answer("fix the login page", "sig_2")).toEqual({ tools: true, signed: ["unsigned"] })
+      expect(yield* answer("fix the start page", "sig_3")).toEqual({ tools: true, signed: ["unsigned", "sig_2"] })
+
+      const registry = yield* ToolRegistry.Service
+      yield* registry.register({
+        late: Tool.make({
+          description: "late",
+          input: Schema.Struct({}),
+          output: Schema.String,
+          execute: () => Effect.succeed("late"),
+        }),
+      })
+      const unsigned = ["unsigned", "unsigned", "unsigned"]
+      expect(yield* answer("fix the search page", "sig_4")).toEqual({ tools: true, signed: unsigned })
+      // None comes back once a later one was written without it: the provider refuses a gap as well.
+      expect(yield* answer("fix the help page", "sig_5")).toEqual({ tools: true, signed: [...unsigned, "sig_4"] })
+    }),
+  )
+
+  it.effect("offers a social message the tools of the work before it while a signed thought holds behind them", () =>
+    Effect.gen(function* () {
+      const answer = yield* thinkingSession("claude-opus-5-6")
+      yield* answer("fix the login page", "sig_1")
+      const tools = requests[0].tools
+      expect(yield* answer("thanks", "sig_2")).toEqual({ tools: true, signed: ["sig_1"] })
+      expect(requests[0].tools).toEqual(tools)
+      expect(requests[0].toolChoice).toBeUndefined()
+      expect(yield* answer("fix the start page", "sig_3")).toEqual({ tools: true, signed: ["sig_1", "sig_2"] })
+    }),
+  )
+
+  it.effect("sends every signed thought to a Claude that does not check what stood in front of it", () =>
+    Effect.gen(function* () {
+      const answer = yield* thinkingSession("claude-opus-5")
+      yield* answer("fix the login page", "sig_1")
+      expect(yield* answer("thanks", "sig_2")).toEqual({ tools: false, signed: ["sig_1"] })
+      expect(yield* answer("fix the start page", "sig_3")).toEqual({ tools: true, signed: ["sig_1", "sig_2"] })
+    }),
+  )
+
+  it.effect("sends a step without the signed thoughts once, and then says what the provider said", () =>
+    Effect.gen(function* () {
+      const failure = thinkingMismatch("Still refused")
+      const session = yield* refuseSignedThinking([Stream.fail(thinkingMismatch()), Stream.fail(failure)])
+
+      expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+      expect(signedThoughts()).toEqual([["sig_1", "hidden_1"], []])
+      expect((yield* session.context(sessionID)).at(-1)).toMatchObject({
+        type: "assistant",
+        finish: "error",
+        error: { message: "Still refused" },
+      })
+    }),
+  )
+
+  it.effect("keeps the signed thoughts when the provider refuses a request for another reason", () =>
+    Effect.gen(function* () {
+      const failure = new LLMError({
+        module: "test",
+        method: "stream",
+        reason: new InvalidRequestReason({ message: "Invalid `signature` in `thinking` block" }),
+      })
+      const session = yield* refuseSignedThinking([Stream.fail(failure)])
+
+      expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "And again" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(signedThoughts()).toEqual([
+        ["sig_1", "hidden_1"],
+        ["sig_1", "hidden_1"],
       ])
     }),
   )
@@ -4205,10 +4716,31 @@ describe("SessionRunnerLLM", () => {
       expect(requests[0]?.toolChoice).toBeUndefined()
       expect(requests[1]?.toolChoice).toMatchObject({ type: "none" })
       expect(requests[1]?.tools).toEqual([])
-      expect(requests[1]?.messages.at(-1)).toMatchObject({
-        role: "assistant",
-        content: [{ type: "text", text: expect.stringContaining("MAXIMUM STEPS REACHED") }],
-      })
+      // What each provider is sent, lowered before anything is compared: a matcher is written into what it matched.
+      const sent = <Body>(route: { model: (input: { id: string }) => Model }) =>
+        LLMClient.prepare<Body>(LLMRequest.update(requests[1]!, { model: route.model({ id: "wire" }) }))
+      const endpoint = { endpoint: { baseURL: "https://provider.test/v1" }, auth: Auth.none }
+      const anthropic = yield* sent<AnthropicMessages.AnthropicMessagesBody>(AnthropicMessages.route.with(endpoint))
+      const openai = yield* sent<OpenAIResponses.OpenAIResponsesBody>(OpenAIResponses.route.with(endpoint))
+      const bedrock = yield* sent<BedrockConverse.BedrockConverseBody>(BedrockConverse.route.with(endpoint))
+      const words = expect.stringContaining("MAXIMUM STEPS REACHED")
+      expect(requests[1]?.messages.at(-1)).toMatchObject({ role: "user", content: [{ type: "text", text: words }] })
+      // The result right behind its call, then the instruction. The cache point before it stands on the last step's
+      // result, so the steps before stay readable.
+      expect(anthropic.body.messages.map((message) => message.role)).toEqual(["user", "assistant", "user", "user"])
+      expect(anthropic.body.messages.slice(1)).toMatchObject([
+        { content: [{ type: "tool_use", id: "call-terminal" }] },
+        { content: [{ type: "tool_result", tool_use_id: "call-terminal", cache_control: { type: "ephemeral" } }] },
+        { content: [{ type: "text", text: words, cache_control: { type: "ephemeral" } }] },
+      ])
+      expect(openai.body.input.slice(-3)).toMatchObject([
+        { type: "function_call", call_id: "call-terminal" },
+        { type: "function_call_output", call_id: "call-terminal" },
+        { role: "user", content: [{ type: "input_text", text: words }] },
+      ])
+      // Converse wants the two sides to take turns, and a tool result is the user's side.
+      expect(bedrock.body.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"])
+      expect(JSON.stringify(bedrock.body.messages.at(-1))).toContain("MAXIMUM STEPS REACHED")
       expect(executions).toEqual(["done"])
       expect(yield* session.context(sessionID)).toMatchObject([
         { type: "user", text: "Finish at the limit" },
@@ -5100,6 +5632,127 @@ describe("SessionRunnerLLM", () => {
       expect(next?.stopped).toBeUndefined()
       const db = (yield* Database.Service).db
       expect(yield* SessionInput.hasPending(db, sessionID, "steer")).toBe(false)
+    }),
+  )
+
+  it.effect("starts the run after a stop under the budget.run of now, and keeps a cap armed for the stopped run", () =>
+    Effect.gen(function* () {
+      yield* setup
+      currentModel = pricedModel()
+      const session = yield* SessionV2.Service
+      const guard = yield* SpendGuard.Service
+      // Each prompt costs $0.50, more than the cap it starts under.
+      const ask = (text: string) =>
+        Effect.gen(function* () {
+          response = pricedTurn({ inputTokens: 1_000, outputTokens: 50_000 })
+          yield* session.prompt({ sessionID, prompt: Prompt.make({ text }), resume: false })
+          yield* session.resume(sessionID)
+          return yield* guard.snapshot(sessionID)
+        })
+      yield* Effect.addFinalizer(() => Effect.sync(() => (budgetRun = undefined)))
+
+      budgetRun = { usd: 0.1 }
+      expect(yield* ask("Stops at the cap")).toMatchObject({ budget: { usd: 0.1 }, stopped: { reason: "cap" } })
+      budgetRun = { usd: 0.3, steps: 20 }
+      expect(yield* ask("After raising it")).toMatchObject({
+        budget: { usd: 0.3, steps: 20 },
+        stopped: { reason: "cap" },
+      })
+      budgetRun = { usd: 0.2 }
+      expect((yield* ask("After lowering it"))?.budget).toEqual({ usd: 0.2 })
+      budgetRun = undefined
+      const free = yield* ask("After removing it")
+      expect(free?.budget).toEqual({})
+      expect(free?.stopped).toBeUndefined()
+
+      // A cap armed for the run itself is not the setting's to change.
+      yield* guard.arm(sessionID, { usd: 0.4 })
+      expect(yield* ask("Under a cap of its own")).toMatchObject({ budget: { usd: 0.4 }, stopped: { reason: "cap" } })
+      budgetRun = { usd: 5 }
+      expect((yield* ask("Still under it"))?.budget).toEqual({ usd: 0.4 })
+    }),
+  )
+
+  // Runs the session until its folder has to open anew, and once more as the folder opened anew does.
+  const overReopening = (between: Effect.Effect<unknown, unknown, SessionV2.Service> = Effect.void) =>
+    Effect.gen(function* () {
+      const runner = yield* SessionRunner.Service
+      const outdated = yield* runner.run({ sessionID, force: true }).pipe(Effect.flip)
+      if (outdated._tag !== "SessionRunner.OutdatedError") return yield* Effect.die(outdated)
+      modelResolveHook = Effect.void
+      settingsOutdated = Effect.succeed(false)
+      yield* between
+      yield* runner.run({ sessionID, force: true, reopened: outdated })
+      return outdated.began
+    })
+  const settingsChanged = new SessionRunnerModel.SettingsChangedError({
+    providerID: ProviderV2.ID.make("fake"),
+    name: "Fake",
+  })
+
+  for (const first of ["queue", "steer"] as const) {
+    it.effect(`each waiting message keeps its own turn and agent when the folder opens anew for a ${first}`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        const agents = yield* AgentV2.Service
+        yield* agents.transform((editor) =>
+          ["careful", "quick", "third"].forEach((id) =>
+            editor.update(AgentV2.ID.make(id), (agent) => {
+              agent.system = `I am ${id}`
+              agent.mode = "primary"
+            }),
+          ),
+        )
+        const say = (text: string, agent: string, delivery: "steer" | "queue") =>
+          session.prompt({ sessionID, prompt: Prompt.make({ text, agent }), delivery, resume: false })
+        yield* say("One", "careful", first)
+        yield* say("Two", "quick", "queue")
+        response = pricedTurn({ inputTokens: 1, outputTokens: 1 })
+        modelResolveHook = Effect.fail(settingsChanged)
+
+        // One that comes while the folder opens waits for the turn that had begun.
+        expect(yield* overReopening(say("Meanwhile", "third", "steer"))).toBe(true)
+
+        expect(requests.map((request) => [userTexts(request), request.system[0]?.text])).toEqual([
+          [["One"], "I am careful"],
+          [["One", "Meanwhile"], "I am third"],
+          [["One", "Meanwhile", "Two"], "I am quick"],
+        ])
+      }),
+    )
+  }
+
+  it.effect("a run that goes on in the folder opened anew keeps what it has used of its limits", () =>
+    Effect.gen(function* () {
+      yield* setup
+      currentModel = pricedModel()
+      const session = yield* SessionV2.Service
+      const guard = yield* SpendGuard.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Work on it" }), resume: false })
+      yield* guard.arm(sessionID, { usd: 5, steps: 4 })
+      responses = ["a", "b", "c", "d", "e", "f", "g"].map((call) =>
+        pricedTurn({ call, inputTokens: 1_000, outputTokens: 1_000 }),
+      )
+      // The approval, and a word from the person, come during the third step.
+      settingsOutdated = Effect.sync(() => requests.length === 3)
+      const speak = session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Go on" }),
+        delivery: "steer",
+        resume: false,
+      })
+      const resolved = { count: 0 }
+      modelResolveHook = Effect.suspend(() => (++resolved.count === 3 ? speak.pipe(Effect.orDie) : Effect.void))
+
+      expect(yield* overReopening()).toBe(false)
+
+      expect(requests).toHaveLength(4)
+      const run = yield* guard.snapshot(sessionID)
+      expect(run).toMatchObject({ steps: 4, budget: { usd: 5, steps: 4 }, stopped: { reason: "steps" } })
+      expect(run?.kinds).toEqual({ priced: 4 })
+      expect(run?.spentUsd).toBeCloseTo(4 * 0.012, 6)
+      expect(yield* guard.running(sessionID)).toBe(false)
     }),
   )
 

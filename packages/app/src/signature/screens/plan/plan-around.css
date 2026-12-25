@@ -1,0 +1,258 @@
+/* Around the Plan pane (U44): the plan above the composer, a step's comment in the composer box, and the plan's rows
+   in the conversation. The pane itself is plan.css. */
+
+/* The old component sheets set geometricPrecision on every element, which draws 13 px text a pixel high. */
+html[data-shell="signature"] [data-vxs-plan],
+html[data-shell="signature"] [data-vxs-plan] * {
+  text-rendering: auto;
+}
+
+/* ---- Above the composer ---- */
+
+html[data-shell="signature"] [data-vxs-plan="dock"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+  background: var(--vxs-main);
+  letter-spacing: 0;
+}
+
+/* Beside a wide pane the column gets very narrow. Approve and run stays whole; Open plan goes while the plan is the
+   pane on show, and the words go while it is another. */
+html[data-shell="signature"] [data-vxs-plan="dock"] {
+  container: vxs-plan-dock / inline-size;
+}
+@container vxs-plan-dock (max-width: 300px) {
+  html[data-shell="signature"] [data-vxs-plan="dock"][data-state="ready"][data-shown] [data-kind="ghost"],
+  html[data-shell="signature"] [data-vxs-plan="dock"][data-state="ready"]:not([data-shown]) > [data-slot] {
+    display: none;
+  }
+  html[data-shell="signature"] [data-vxs-plan="dock"][data-state="ready"]:not([data-shown]) {
+    & > :nth-last-child(2) {
+      margin: 0 auto 0 -8px;
+    }
+    & > :last-child {
+      margin-right: -8px;
+    }
+  }
+}
+
+html[data-shell="signature"] [data-vxs-plan="dock"][data-state="running"] {
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-color: var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-plan="dock"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-plan="dock"][data-state="running"] [data-slot="glyph"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-plan="dock"] [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-plan="dock"][data-state="running"] [data-slot="text"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-plan="dock"] [data-slot="done"] {
+  color: var(--vxs-text);
+}
+
+/* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-plan="dock"][data-vxs-plan] [data-component="vxs-button"] {
+  flex: none;
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-plan="dock"] [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+/* The running dock's small button keeps the 12 px words of the big one. */
+html[data-shell="signature"] [data-vxs-plan="dock"] [data-component="vxs-button"][data-size="20"] {
+  font: 500 12px/16px var(--vxs-font-ui);
+}
+
+/* ---- A step's comment in the composer box ---- */
+
+html[data-shell="signature"] [data-vxs-plan="chip"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  max-width: 100%;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-row-selected);
+  letter-spacing: 0;
+}
+
+html[data-shell="signature"] [data-vxs-plan="chip"] [data-slot="open"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-plan="chip"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-plan="chip"] [data-slot="words"] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-plan="chip"] [data-slot="name"] {
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-plan="chip"] [data-slot="comment"] {
+  max-width: 260px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+/* 20 px to look at, 24 to hit. */
+html[data-shell="signature"] [data-vxs-plan="chip"] [data-slot="remove"] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--vxs-text-2);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-plan="chip"] [data-slot="remove"]::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-plan="chip"] [data-slot="remove"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+/* ---- Rows in the conversation ---- */
+
+html[data-shell="signature"] [data-vxs-plan="row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  box-sizing: border-box;
+  margin: 0 -8px;
+  padding: 4px 8px;
+  font: 400 13px/20px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-plan="row"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-plan="row"][data-kind="approved"] [data-slot="glyph"] {
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-plan="row"] [data-slot="name"] {
+  flex: none;
+  font-weight: 500;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-plan="row"] [data-slot="text"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- The Changes pane while the plan waits ---- */
+
+html[data-shell="signature"] [data-vxs-plan="changes"] {
+  max-width: 300px;
+  margin: 46px auto 0;
+  text-align: center;
+  letter-spacing: 0;
+}
+html[data-shell="signature"] [data-vxs-plan="changes"] p {
+  margin: 4px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-plan="changes"] p[data-slot="title"] {
+  margin: 0;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+/* ---- The pane's badge ---- */
+
+/* A dot waits for the person, in the colour that says so everywhere. Its word is in the menu, not on the chip. */
+html[data-shell="signature"] [data-vxs-part="pane-badge"][data-vxs-part] [data-slot="dot"] {
+  background: var(--vxs-needs);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="panel-chip"]
+  [data-vxs-part="pane-badge"][data-vxs-part]
+  [data-slot="dot"]
+  ~ [data-slot="count"] {
+  display: none;
+}
+
+html[data-shell="signature"]
+  [data-vxs-panels-menu]
+  [data-vxs-part="pane-badge"][data-vxs-part]
+  [data-slot="dot"]
+  ~ [data-slot="count"] {
+  color: var(--vxs-text-2);
+}

@@ -96,6 +96,10 @@ const INVENTORY = {
     stance: "launch",
     why: "Untrusted-repository Git: ProcessIsolation.launch, then execFile(isolated.file).",
   },
+  "packages/core/src/git-programs.ts": {
+    stance: "launch",
+    why: "The Git guard's own reads before another git starts (config --list, ls-files, with fixed arguments): ProcessIsolation.launch, then execFile or spawnSync(isolated.file) of a git found outside the repository, with the environment of the git it speaks for.",
+  },
   "packages/core/src/brain/document/ocr.ts": {
     stance: "launch",
     why: "Document OCR's run(): ProcessIsolation.launch, then spawn(isolated.file).",
@@ -144,10 +148,6 @@ const INVENTORY = {
     stance: "fixed-helper",
     why: "Company-policy readers: plutil, ls -lde, reg.exe and powershell.exe at absolute paths (PLUTIL, LS, REG, POWERSHELL) with minimal environments.",
   },
-  "packages/engine/src/tool/shell/sandbox.ts": {
-    stance: "fixed-helper",
-    why: "probe(): asks the sandbox's own bubblewrap whether it starts here, with fixed arguments that run /bin/sh -c : in it, a PATH-only environment and ten seconds; the binary is root's own, never one in a folder a command may write (bubblewrap()).",
-  },
   "packages/core/src/local-mode/hardware.ts": {
     stance: "fixed-helper",
     why: "Vector Local's hardware read (run()): vm_stat or nvidia-smi with fixed arguments, found with which outside the repository, with the untrusted-child environment.",
@@ -159,6 +159,10 @@ const INVENTORY = {
   "packages/engine/src/lsp/server.ts": {
     stance: "type-only",
     why: "Uses the ChildProcessWithoutNullStreams type; starts servers through lsp/launch.ts and Process.spawn.",
+  },
+  "packages/engine/src/tool/shell/sandbox.ts": {
+    stance: "fixed-helper",
+    why: "probe() runs the root-owned bubblewrap it found on PATH, outside every folder a command may write, once with fixed arguments and an environment of PATH alone to learn whether it can start here; only its exit status is read, and no caller input reaches its argv.",
   },
   "packages/engine/src/tool/shell/windows-process.ts": {
     stance: "windows-holder",
@@ -207,10 +211,6 @@ const INVENTORY = {
   "packages/engine/src/cli/vector-account.ts": {
     stance: "url-opener",
     why: "`vector login`, or the account gate on a person's first interactive run (ensureVectorAccount, refused without a TTY), opens the approval page (browserLogin).",
-  },
-  "packages/engine/src/cli/cmd/invite.ts": {
-    stance: "url-opener",
-    why: "`vector invite --open` opens the owner's page.",
   },
   "packages/engine/src/mcp/sdk.ts": {
     stance: "re-export",
@@ -483,7 +483,7 @@ describe("direct process spawn inventory (spawn review §4, principle 5)", () =>
   test("launch sites decide every process and start only the decided file", async () => {
     const sources = await scanned
     const files = listed("launch")
-    expect(files).toHaveLength(6)
+    expect(files).toHaveLength(7)
     const launches = files.map((file) => {
       const source = sources.find((item) => item.file === file)
       return {

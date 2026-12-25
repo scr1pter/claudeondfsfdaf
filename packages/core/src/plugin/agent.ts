@@ -124,15 +124,7 @@ export const Plugin = define({
     const location = yield* Location.Service
     const worktree = location.directory
     const readonlyExternalDirectory = AgentV2.externalReads
-    const defaults: PermissionV2.Ruleset = [
-      { action: "*", resource: "*", effect: "allow" },
-      { action: "private_network", resource: "*", effect: "ask" },
-      ...readonlyExternalDirectory,
-      { action: "question", resource: "*", effect: "deny" },
-      { action: "plan_enter", resource: "*", effect: "deny" },
-      { action: "plan_exit", resource: "*", effect: "deny" },
-      ...AgentV2.readDefaults,
-    ]
+    const defaults = AgentV2.defaults
 
     yield* ctx.agent.transform((draft) => {
       draft.update(AgentV2.defaultID, (item) => {
@@ -187,8 +179,8 @@ export const Plugin = define({
               { action: "glob", resource: "*", effect: "allow" },
               { action: "webfetch", resource: "*", effect: "allow" },
               { action: "websearch", resource: "*", effect: "allow" },
-              { action: "read", resource: "*", effect: "allow" },
             ],
+            AgentV2.readDefaults,
             readonlyExternalDirectory,
           ),
         )

@@ -24,6 +24,7 @@ import {
   createRemoteRoutes,
   createRemoteTurns,
   projectDirectories,
+  withoutScreen,
   type EngineAnswer,
   type EngineRequest,
 } from "./remote-routes"
@@ -98,6 +99,11 @@ const STREAMED = new Set([
   // A Connect run's progress, so the phone refreshes a review it started, which has no part (model.ts connectRunsChanged).
   "connect.run.updated",
 ])
+
+/** A plan while it is written (SessionPlan.DRAFT_FIELD), which the phone does not draw. */
+const drafted = (event: EngineEvent) =>
+  event.payload.type === "message.part.delta" &&
+  (event.payload.properties as Record<string, unknown> | undefined)?.field === "draft"
 
 export type RemoteSocket = {
   readonly readyState: number
@@ -425,7 +431,7 @@ export function createRemoteLink(deps: LinkDependencies) {
     try {
       for await (const event of deps.engine.events(controller.signal)) {
         turns.observe(event.payload, event.directory)
-        if (state.watching && STREAMED.has(event.payload.type)) await queueEvent(event)
+        if (state.watching && STREAMED.has(event.payload.type) && !drafted(event)) await queueEvent(event)
         if (!state.watching && turns.size === 0) break
       }
     } catch (error) {
@@ -436,7 +442,12 @@ export function createRemoteLink(deps: LinkDependencies) {
 
   const queueEvent = async (event: EngineEvent) => {
     if (!event.directory || !(await directories()).has(event.directory)) return
-    const entry = { directory: event.directory, type: event.payload.type, properties: event.payload.properties }
+    const { type, properties } = event.payload
+    const entry = {
+      directory: event.directory,
+      type,
+      properties: type === "permission.asked" ? withoutScreen(properties) : properties,
+    }
     const text = JSON.stringify(entry)
     const value =
       new TextEncoder().encode(text).byteLength <= EVENT_BYTES

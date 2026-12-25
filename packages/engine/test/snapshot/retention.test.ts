@@ -335,6 +335,8 @@ describe("snapshot retention", () => {
           const step = yield* turn(info.id, dir, "undo.txt", `step ${crypto.randomUUID()}`)
           const edited = `edited ${crypto.randomUUID()}`
           yield* write(file, edited)
+          // One more file by hand, so no step names the folder after the undo either.
+          yield* write(path.join(dir, "side.txt"), `side ${crypto.randomUUID()}`)
           yield* revert.revert({ sessionID: info.id, messageID: step.user })
           expect(yield* read(file)).toBe(original)
           const saved = (yield* session.get(info.id)).revert?.snapshot
@@ -348,6 +350,7 @@ describe("snapshot retention", () => {
           const pins = yield* pinned(gitdir)
           expect(pins.has(unnamed)).toBe(false)
           expect(pins.has(saved)).toBe(true)
+          expect(pins.has((yield* session.get(info.id)).revert?.after ?? "")).toBe(true)
 
           expect((yield* git(gitdir, ["gc", "--prune=now"])).code).toBe(0)
           yield* revert.unrevert({ sessionID: info.id })

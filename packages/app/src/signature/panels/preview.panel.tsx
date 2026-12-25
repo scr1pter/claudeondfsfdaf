@@ -1,7 +1,8 @@
-// Browser: today's preview pane (B16: kept). The id stays `preview`. The icon set's window is a 16 box drawing, so the
+// Browser: the page beside the chat (U20, screens/browser). The id stays `preview`, today's id for the pane. The icon set's window is a 16 box drawing, so the
 // glyph is the boards' own (FRAME 4.6; Simulator 316).
+import { panelKey } from "../registry/panel-key"
 import { definePanel } from "../registry/panels"
-import { PanelSlot } from "../session/panel-slots"
+import { BrowserPane } from "../screens/browser/browser-pane"
 
 export default definePanel({
   id: "preview",
@@ -12,8 +13,10 @@ export default definePanel({
       <path d="M3.5 9.5h17" />
     </svg>
   ),
-  shortcut: "mod+alt+2",
+  shortcut: panelKey(2),
   order: 20,
+  // Both rows of controls whole, with a tab that can be read and closed.
+  least: 320,
   canOpen: (ctx) => !!ctx.session,
-  render: () => <PanelSlot id="preview" />,
+  render: (ctx) => <BrowserPane ctx={ctx} />,
 })

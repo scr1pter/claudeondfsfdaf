@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test, vi } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test, vi } from "bun:test"
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -34,9 +34,10 @@ const ROOT = "ses_root"
 const OTHER = "ses_other"
 const appKey = "app:macos:com.apple.iwork.numbers"
 
-type Reply = { requestID: string; reply: string }
+type Reply = { requestID: string; reply: string; directory?: string }
 const contexts = {
   replies: [] as Reply[],
+  folders: [] as (string | undefined)[],
   aborts: [] as string[],
   toasts: [] as unknown[],
   answer: (_reply: Reply): Promise<unknown> => Promise.resolve(true),
@@ -49,7 +50,8 @@ let stateModule: typeof import("../computer/use-computer-state")
 let fake: typeof import("../computer/fake-platform")
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "computer card Solid DOM fixture",
     setup(build) {
@@ -72,6 +74,7 @@ beforeAll(async () => {
         permission: {
           reply: (input: Reply) => {
             contexts.replies.push({ requestID: input.requestID, reply: input.reply })
+            contexts.folders.push(input.directory)
             return contexts.answer(input)
           },
         },
@@ -91,11 +94,22 @@ beforeAll(async () => {
   stateModule = await import("../computer/use-computer-state")
   fake = await import("../computer/fake-platform")
   ComputerCard = (await import("./computer-card")).ComputerCard
-})
+}
+
+// The browser paints when the test says so: at once, unless it holds the frame back.
+const frames = { held: false, waiting: [] as (() => void)[] }
 
 beforeEach(() => {
   vi.useFakeTimers()
+  frames.held = false
+  frames.waiting = []
+  spyOn(globalThis, "requestAnimationFrame").mockImplementation((paint) => {
+    if (!frames.held) paint(0)
+    if (frames.held) frames.waiting.push(() => paint(0))
+    return 1
+  })
   contexts.replies = []
+  contexts.folders = []
   contexts.aborts = []
   contexts.toasts = []
   contexts.answer = () => Promise.resolve(true)
@@ -170,6 +184,7 @@ function mount(options: { desktop?: boolean; rootID?: string } = {}) {
   const engine = new Set<(event: { sessionID: string; state: unknown }) => void>()
   const opened: unknown[] = []
   const reviewed: unknown[] = []
+  const checks: unknown[] = []
   cleanups.push(
     web.render(() => {
       const value = stateModule.createComputerState({
@@ -179,6 +194,7 @@ function mount(options: { desktop?: boolean; rootID?: string } = {}) {
           return () => engine.delete(cb)
         },
         working: () => true,
+        checkInput: () => checks.push("check"),
       })
       return solid.createComponent(stateModule.ComputerStateContext.Provider, {
         value,
@@ -198,6 +214,7 @@ function mount(options: { desktop?: boolean; rootID?: string } = {}) {
     desktop,
     opened,
     reviewed,
+    checks,
     push: (next: Computer.ComputerState) =>
       options.desktop === false
         ? engine.forEach((cb) => cb({ sessionID: next.holder!.sessionID, state: next }))
@@ -248,6 +265,30 @@ describe("Hands Tasks card", () => {
     click(view.button("Allow"))
     expect(contexts.replies).toEqual([{ requestID: "per_a", reply: "once" }])
     expect(view.button("Always allow")).toBeUndefined()
+  })
+
+  test("a busy page that shows the ask late starts Allow's wait only then", () => {
+    contexts.permission[1](ROOT, [appAsk("per_a")])
+    const view = mount()
+    frames.held = true
+    view.push(asking("per_a"))
+    vi.advanceTimersByTime(5_000)
+    expect(view.button("Allow")!.disabled).toBe(true)
+    frames.waiting.forEach((paint) => paint())
+    vi.advanceTimersByTime(699)
+    expect(view.button("Allow")!.disabled).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(view.button("Allow")!.disabled).toBe(false)
+  })
+
+  test("the answer goes to the folder whose agent waits, not to the open one", () => {
+    contexts.permission[1](ROOT, [appAsk("per_a")])
+    const view = mount()
+    const asked = asking("per_a")
+    view.push({ ...asked, ask: { ...asked.ask!, directory: "/other" } })
+    click(view.button("Deny"))
+    expect(contexts.replies).toEqual([{ requestID: "per_a", reply: "reject" }])
+    expect(contexts.folders).toEqual(["/other"])
   })
 
   test("each request is answered once while its reply is pending", async () => {
@@ -335,17 +376,17 @@ describe("Hands Tasks card", () => {
     const warnings = [...ask.querySelectorAll('[data-variant="warning"]')].map((node) => node.textContent)
     expect(warnings).toEqual([
       t("computer.ask.unverified"),
-      t("computer.ask.category.developer", { name: Hands.NAME, app: "Numbers" }),
+      t("computer.ask.category.developer", { name: Hands.NAME, app: "“Numbers”" }),
       t("computer.ask.builtApp", { repo: "receipts-app" }),
       t("computer.ask.localNetwork"),
     ])
-    expect(ask.textContent).toContain(t("computer.ask.app.body", { app: "Numbers" }))
+    expect(ask.textContent).toContain(t("computer.ask.app.body", { app: "“Numbers”" }))
     expect(view.button("Allow")).toBeDefined()
     // An observe-only grant says so, and a verified ordinary app carries no warning.
     view.push(asking("per_observe"))
     const observe = view.host.querySelector("[data-computer-ask]")!
-    expect(observe.textContent).toContain(t("computer.ask.app.bodyObserve", { app: "Numbers" }))
-    expect(observe.textContent).not.toContain(t("computer.ask.app.body", { app: "Numbers" }))
+    expect(observe.textContent).toContain(t("computer.ask.app.bodyObserve", { app: "“Numbers”" }))
+    expect(observe.textContent).not.toContain(t("computer.ask.app.body", { app: "“Numbers”" }))
     expect(observe.querySelectorAll('[data-variant="warning"]')).toHaveLength(0)
   })
 
@@ -411,6 +452,12 @@ describe("Hands Tasks card", () => {
     view.push(state({ phase: "paused", pause: "input" }))
     expect(view.host.textContent).toContain("Paused — you have control")
     expect(view.button("Take over")).toBeUndefined()
+    // Moving towards Take over pauses the run, so a click that lands on Resume at once was not meant for it.
+    vi.advanceTimersByTime(1_499)
+    expect(view.button("Resume")!.disabled).toBe(true)
+    click(view.button("Resume"))
+    expect(view.commands()).toHaveLength(2)
+    vi.advanceTimersByTime(1)
     click(view.button("Resume"))
     expect(view.commands()).toEqual([
       { method: "command", command: "takeover" },
@@ -418,6 +465,57 @@ describe("Hands Tasks card", () => {
       { method: "command", command: "resume" },
     ])
     expect(contexts.aborts).toEqual([])
+  })
+
+  test("Resume starts over each time it takes the place of Take over, not on a card first shown during a pause", () => {
+    const view = mount()
+    view.push(state())
+    view.push(state({ phase: "paused", pause: "input" }))
+    vi.advanceTimersByTime(1_500)
+    expect(view.button("Resume")!.disabled).toBe(false)
+    view.push(state())
+    view.push(state({ phase: "paused", pause: "input" }))
+    expect(view.button("Resume")!.disabled).toBe(true)
+    vi.advanceTimersByTime(1_500)
+    expect(view.button("Resume")!.disabled).toBe(false)
+    const later = mount()
+    later.push(state({ phase: "paused", pause: "input" }))
+    expect(later.button("Resume")!.disabled).toBe(false)
+    later.push(state())
+    later.push(state({ phase: "paused", pause: "input" }))
+    expect(later.button("Resume")!.disabled).toBe(true)
+  })
+
+  test("a pause that the desktop publishes again and again still gives Resume back after 1.5 s", () => {
+    const view = mount()
+    view.push(state())
+    for (const second of [0, 1]) {
+      view.push(state({ phase: "paused", pause: "input", queue: [] }))
+      expect(view.button("Resume")!.disabled, `${second}`).toBe(true)
+      vi.advanceTimersByTime(1_000)
+    }
+    view.push(state({ phase: "paused", pause: "input", queue: [] }))
+    expect(view.button("Resume")!.disabled).toBe(false)
+  })
+
+  test("a paused run that needs the mouse and keyboard check offers it in place of Resume, which it never presses", () => {
+    const view = mount()
+    view.push(state({ phase: "paused", pause: "locked", problem: "input_check" }))
+    expect(view.button("Resume")).toBeUndefined()
+    click(view.button("Check mouse and keyboard"))
+    expect(view.checks).toEqual(["check"])
+    expect(view.commands()).toEqual([])
+    view.push(state({ phase: "paused", pause: "locked" }))
+    expect(view.button("Check mouse and keyboard")).toBeUndefined()
+    expect(view.button("Resume")).toBeDefined()
+  })
+
+  test("Resume stays available on Windows when it is what starts a fresh helper", () => {
+    const view = mount()
+    view.push(state({ backend: "local-windows", phase: "paused", pause: "helper", problem: "helper_restart" }))
+    expect((view.button("Resume") as HTMLButtonElement).disabled).toBe(false)
+    view.push(state({ backend: "local-windows", phase: "paused", pause: "helper" }))
+    expect((view.button("Resume") as HTMLButtonElement).disabled).toBe(true)
   })
 
   test("when the desktop rejects Stop, the turn of the holder shown at the click is aborted", async () => {
@@ -493,7 +591,7 @@ describe("Hands Tasks card", () => {
   test("secure typing names the app that holds it and says how to continue", () => {
     const view = mount()
     view.push(state({ phase: "paused", pause: "secure_input", secureInputHolder: "1Password" }))
-    expect(view.host.textContent).toContain("Paused — secure typing is on in 1Password")
-    expect(view.host.textContent).toContain("1Password turned on secure keyboard entry")
+    expect(view.host.textContent).toContain("Paused — secure typing is on in “1Password”")
+    expect(view.host.textContent).toContain("“1Password” turned on secure keyboard entry")
   })
 })

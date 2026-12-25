@@ -2,6 +2,7 @@ import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Sc
 import { makeGlobalNode } from "@vectordevai/core/effect/app-node"
 import { EventV2 } from "@vectordevai/core/event"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
+import { Hands } from "@vectordevai/schema/hands"
 import { Computer } from "@vectordevai/schema/computer"
 import { SessionV1 } from "@vectordevai/schema/session-v1"
 import { SessionStatusEvent } from "@vectordevai/schema/session-status-event"
@@ -71,6 +72,10 @@ export interface Interface {
   ) => Effect.Effect<void, ComputerTransport.ComputerError>
   /** Safe within serialized: signal Stop now; the task watcher drains workers and releases the lease. */
   readonly stop: (state: State) => Effect.Effect<void>
+  /** The person stopped the conversation. Say so before its run is aborted: a run that ends by itself aborts too. */
+  readonly halt: (rootSessionID: SessionID) => Effect.Effect<void>
+  /** When the person last stopped the conversation. */
+  readonly haltedAt: (rootSessionID: SessionID) => Effect.Effect<number | undefined>
   /** Call outside serialized: it aborts and waits for the current callback to unwind. */
   readonly release: (rootSessionID: SessionID) => Effect.Effect<void>
   /** Retire before deleting a session so queued or concurrent calls cannot acquire a successor lease. */
@@ -177,6 +182,7 @@ export const layer = Layer.effect(
     const completed = new Map<SessionID, MessageID>()
     const closed = new Map<SessionID, MessageID>()
     const idle = new Set<SessionID>()
+    const halts = new Map<SessionID, number>()
 
     const held = Effect.fn("ComputerSession.held")(function* (rootSessionID: SessionID) {
       const root = roots.get(rootSessionID)
@@ -231,6 +237,7 @@ export const layer = Layer.effect(
       for (const signal of task.signals) signal.removeEventListener("abort", task.abort)
       task.signals.clear()
       const wasStopped = task.state.signal.aborted
+      const stopped = wasStopped && task.stopCode === "stopped"
       task.controller.abort()
       const envelope = { v: Computer.PROTOCOL, ...task.input } as const
       const cleanup = (lease?: number) =>
@@ -241,12 +248,14 @@ export const layer = Layer.effect(
             Effect.catchCause(() => Effect.void),
           )
           if (lease === undefined) return false
-          return yield* transport.request({ ...envelope, command: "release", lease }).pipe(
-            Effect.interruptible,
-            Effect.timeout("5 seconds"),
-            Effect.as(true),
-            Effect.catchCause(() => Effect.succeed(false)),
-          )
+          return yield* transport
+            .request({ ...envelope, command: "release", lease, ...(stopped ? { stopped } : {}) })
+            .pipe(
+              Effect.interruptible,
+              Effect.timeout("5 seconds"),
+              Effect.as(true),
+              Effect.catchCause(() => Effect.succeed(false)),
+            )
         })
       // A journal's native append may be uninterruptible. Release any known held input before joining its worker.
       const immediateLease = task.state.lease
@@ -272,12 +281,12 @@ export const layer = Layer.effect(
           // A retired conversation is being deleted; do not append after its deletion barrier.
           if (!retired.has(task.input.rootSessionID))
             yield* Effect.gen(function* () {
-              if (wasStopped)
+              if (wasStopped && task.stopCode)
                 yield* log.append({
                   rootSessionID: task.input.rootSessionID,
                   call: "control",
                   decision: "stop",
-                  code: task.stopCode ?? "stopped",
+                  code: task.stopCode,
                   ...(task.stopPhase ? { target: task.stopPhase } : {}),
                 })
               yield* log.append({ rootSessionID: task.input.rootSessionID, call: "control", decision: "release" })
@@ -319,8 +328,19 @@ export const layer = Layer.effect(
       completed.delete(rootSessionID)
       closed.delete(rootSessionID)
       idle.delete(rootSessionID)
+      halts.delete(rootSessionID)
       yield* release(rootSessionID)
     })
+
+    const halt = Effect.fn("ComputerSession.halt")(function* (rootSessionID: SessionID) {
+      halts.set(rootSessionID, yield* Clock.currentTimeMillis)
+      const task = roots.get(rootSessionID)?.task
+      if (task) task.stopCode ??= "stopped"
+    })
+
+    const haltedAt = Effect.fn("ComputerSession.haltedAt")((rootSessionID: SessionID) =>
+      Effect.sync(() => halts.get(rootSessionID)),
+    )
 
     const invalidateRoot = Effect.fn("ComputerSession.invalidate")((rootSessionID: SessionID) =>
       Effect.sync(() => {
@@ -477,7 +497,7 @@ export const layer = Layer.effect(
       if (input.rootSessionID !== input.sessionID)
         return yield* new ComputerTransport.ComputerError({
           code: "unavailable",
-          message: "Computer use requires the attended root conversation.",
+          message: `${Hands.NAME} works only in the main conversation, not in a helper's.`,
         })
       if (retired.has(input.rootSessionID)) return yield* stopped()
       if (input.signal?.aborted || input.callSignal?.aborted) return yield* stopped()
@@ -624,6 +644,8 @@ export const layer = Layer.effect(
       start,
       report,
       stop,
+      halt,
+      haltedAt,
       release,
       retire,
     })

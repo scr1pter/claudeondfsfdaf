@@ -72,6 +72,33 @@ function screenshot(index: number, url: string, frame?: { width: number; height:
   return msg
 }
 
+describe("compaction select", () => {
+  it.effect("keeps a newest message that waits for its answer word for word, whatever its size and the setting", () =>
+    Effect.gen(function* () {
+      const asked = (index: number, text: string): SessionV1.WithParts => {
+        const { info, parts } = message(index, text)
+        const from = { providerID: model.providerID, modelID: model.id }
+        return {
+          info: { id: info.id, sessionID, role: "user", agent: "build", model: from, time: { created: index } },
+          parts,
+        }
+      }
+      const messages = [asked(0, "zero"), message(1), asked(2, "x".repeat(400_000))]
+      for (const compaction of [{}, { tail_turns: 0 }]) {
+        const input = { messages, cfg: { compaction }, model }
+        expect(yield* SessionCompaction.select({ ...input, waits: true })).toEqual({
+          head: messages.slice(0, 2),
+          tail_start_id: messages[2]!.info.id,
+        })
+        // A summary that ends the run has nothing to keep for it, nor one whose message has its reply.
+        expect((yield* SessionCompaction.select(input)).tail_start_id).toBeUndefined()
+        const answered = { ...input, messages: [...messages, message(3)], waits: true }
+        expect((yield* SessionCompaction.select(answered)).tail_start_id).not.toBe(messages[2]!.info.id)
+      }
+    }),
+  )
+})
+
 describe("compaction image estimate", () => {
   it.effect("counts visual tokens independently of screenshot transport size across provider conversions", () =>
     Effect.gen(function* () {

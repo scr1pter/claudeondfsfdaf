@@ -31,8 +31,15 @@ export const DEFAULT_URL = process.env.APP_URL ?? "http://127.0.0.1:3000"
 const FREEZE_CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}
 aside.shrink-0[class~="mt-[-6px]"]{display:none!important}`
 
+// The app's surfaces are more purple than the boards' values (ui signature/tokens.css), because the boards take their
+// purple from the wallpaper they stand on. A shot is compared with a board on that wallpaper, so it takes the boards'
+// own values back: everything else stays comparable.
+const BOARD_SURFACES = `html[data-shell="signature"]{--vxs-main:#161519!important;--vxs-sidebar:#201f24!important;--vxs-sidebar-fill:rgba(32,31,36,0.86)!important;--vxs-sidebar-glow:transparent!important;--vxs-raised:#27262c!important;--vxs-menu:#2a292f!important;--vxs-tooltip-bg:#35343b!important}
+html[data-shell="signature"][data-vxs-glass="off"]{--vxs-sidebar-fill:#201f24!important}`
+
 export type ShotInput = {
-  state: Pick<State, "viewport" | "route" | "scenario" | "scenarioOptions" | "storage" | "settings" | "actions" | "masks">
+  state: Pick<State, "viewport" | "route" | "scenario" | "scenarioOptions" | "storage" | "settings" | "actions" | "masks"> &
+    Partial<Pick<State, "launching">>
   out: string
   baseURL?: string
   /** Default true. False shoots the old shell (the baselines). */
@@ -173,9 +180,10 @@ export async function shootApp(inputs: ShotInput[], existing?: Browser): Promise
         })
         const path = state.route in scenario.paths ? scenario.paths[state.route as keyof Scenario["paths"]] : state.route
         await page.goto(path)
-        await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+        // The launch screen goes when the app is ready.
+        if (!state.launching) await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
         await page.evaluate(() => document.fonts.ready)
-        await page.addStyleTag({ content: FREEZE_CSS })
+        await page.addStyleTag({ content: FREEZE_CSS + BOARD_SURFACES })
         if (input.wall) await drawWall(page, input.wall, viewport)
         for (const action of state.actions) await run(page, action)
         // Let the sidebar, transcript and model lists settle: two frames after the last network answer.

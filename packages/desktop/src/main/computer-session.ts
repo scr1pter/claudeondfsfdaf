@@ -42,11 +42,15 @@ type Run = {
   seenHandsAsks: Set<string>
   revision: number
   inputAlive?: boolean
+  /** Steps that wait for the first detection answer of this native session. */
+  detecting: Set<() => void>
   lastInput: number
   lastHeard: number
   watchdog?: unknown
   pausedTimer?: unknown
   pausedAt?: number
+  /** When it last paused, or paused for another reason, on the clock that messages are dated by. */
+  heldAt?: number
   typing?: { generation: number; revision: number; step?: string }
   target?: string
   view: Promise<void>
@@ -66,6 +70,13 @@ const time: SessionClock = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
+/** What a helper must declare before main lets it control the screen. The live detection event is the proof itself. */
+export const FOREGROUND_FEATURES: Record<"macos" | "windows", readonly Computer.HelperFeature[]> = {
+  macos: ["userInput.detect", "stop.esc"],
+  windows: ["userInput.detect"],
+}
+/** How long a new foreground session may take to prove detection. A Mac helper needs up to about half a second. */
+const DETECTION_MS = 1_500
 const LEASE_MS = 10_000
 const WAIT_MS = 60_000
 const RETRY_MS = 10_000
@@ -103,11 +114,19 @@ export function createComputerSession(input: {
     disconnect(): void
     observe?(event: KeepAwakeEvent): void | Promise<void>
   }
-  helper: { setRunActive(active: boolean): void; resume(): Promise<unknown>; isRefreshing?(): boolean }
+  helper: {
+    setRunActive(active: boolean): void
+    resume(): Promise<unknown>
+    isRefreshing?(): boolean
+    onBroken?(callback: () => void): () => void
+  }
   exclusions():
     | { vectorPids: readonly number[]; vectorWindowIds: readonly string[] }
     | Promise<{ vectorPids: readonly number[]; vectorWindowIds: readonly string[] }>
+  /** Rejects when the engine did not hear it. */
   abort(scope: SessionScope, reason: "stopped" | "timeout"): Promise<void>
+  /** A run was stopped, but its turn may go on: the engine did not take the abort, and nobody else says so. */
+  unheard?(scope: SessionScope): void
   keepAwake: {
     update(state: {
       phase: Computer.ComputerPhase
@@ -136,6 +155,10 @@ export function createComputerSession(input: {
     candidate?: Entry
     locked: boolean
     needsResume: boolean
+    /** The running helper said that it cannot recover. */
+    broken: boolean
+    /** True only while Resume retires a helper that cannot recover. */
+    replacing: boolean
     helperEpoch: number
     endTimer?: unknown
     closeTimer?: unknown
@@ -148,9 +171,22 @@ export function createComputerSession(input: {
     pumping: false,
     locked: false,
     needsResume: false,
+    broken: false,
+    replacing: false,
     helperEpoch: 0,
   }
   let nativeWork: Promise<void> = Promise.resolve()
+  const locks = new Set<"lock" | "sleep" | "user">()
+  /**
+   * When the person stopped each conversation, until they write there again. The abort may fail or come late, and a
+   * late helper can wake one.
+   */
+  const stops = new Map<string, number>()
+  /** Stops that wait for the engine's answer; `over` once the turn is known to have ended meanwhile. */
+  const endings = new Set<{ sessionID?: string; over: boolean }>()
+  const over = (sessionID: string) => {
+    for (const ending of endings) if (ending.sessionID === sessionID) ending.over = true
+  }
   const subscribers = new Set<(value: Computer.ComputerState) => void>()
 
   function base(): Computer.ComputerState {
@@ -171,6 +207,12 @@ export function createComputerSession(input: {
       lease: 0,
       reduceMotion: settings.prefs.reduceMotion,
     }
+  }
+
+  function lock(cause: "lock" | "sleep" | "user", on: boolean) {
+    if (on) locks.add(cause)
+    if (!on) locks.delete(cause)
+    state.locked = locks.size > 0
   }
 
   function snapshot() {
@@ -251,14 +293,18 @@ export function createComputerSession(input: {
   }
 
   function recoverHelper() {
-    const epoch = state.helperEpoch
     return new Promise<void>((resolve, reject) => {
       const status = { settled: false }
       const timer = clock.setTimeout(() => {
         status.settled = true
         reject(new ComputerError("unavailable", "The computer helper could not resume."))
       }, 5000)
-      void input.helper.resume().then(
+      // Resume may replace a helper that cannot recover. That exit is the old process's, not the end of this task.
+      state.replacing = true
+      const resuming = input.helper.resume()
+      state.replacing = false
+      const epoch = state.helperEpoch
+      void resuming.then(
         () => {
           if (status.settled) return
           status.settled = true
@@ -268,6 +314,7 @@ export function createComputerSession(input: {
             return
           }
           state.needsResume = false
+          state.broken = false
           resolve()
         },
         () => {
@@ -322,6 +369,13 @@ export function createComputerSession(input: {
   function requireRun(scope: SessionScope) {
     if (!same(scope)) throw new ComputerError("stopped", "This computer lease has ended.")
     return state.run!
+  }
+
+  /** Every change of authority ends a wait for detection at once. */
+  function advance(run: Run) {
+    run.revision++
+    for (const wake of run.detecting) wake()
+    return run.revision
   }
 
   function check(run: Run, revision = run.revision) {
@@ -418,10 +472,22 @@ export function createComputerSession(input: {
     if (notify) publish()
   }
 
+  /**
+   * A pause outlives the run it stands in: only Resume gives the computer back. When the turn ends or the engine is
+   * lost meanwhile, that conversation waits for the person to write again, and those in line are refused, as after Stop.
+   */
+  function hold(run: Run) {
+    if (state.current.phase !== "paused" || run.heldAt === undefined) return
+    const id = run.scope.rootSessionID
+    stops.set(id, Math.max(run.heldAt, stops.get(id) ?? 0))
+    rejectQueue(false)
+  }
+
   function detach(run: Run) {
     if (state.run !== run) return
+    hold(run)
     state.run = undefined
-    run.revision++
+    advance(run)
     state.epoch++
     clearRunTimers(run)
     input.helper.setRunActive(false)
@@ -441,26 +507,13 @@ export function createComputerSession(input: {
       pause: undefined,
       ask: undefined,
       secureInputHolder: undefined,
+      problem: undefined,
       step: undefined,
       escStops: false,
     }
     publish()
-    if (flash) {
-      const epoch = state.epoch
-      void input.overlay.update(snapshot()).catch(() => {
-        if (epoch === state.epoch && !state.run) input.overlay.close()
-      })
-      state.endTimer = clock.setTimeout(() => {
-        if (epoch !== state.epoch || state.run) return
-        input.overlay.fade()
-        state.closeTimer = clock.setTimeout(() => {
-          if (epoch !== state.epoch || state.run) return
-          input.overlay.close()
-          state.current = base()
-          publish()
-        }, Computer.LIMITS.overlayFadeMs)
-      }, 2000)
-    } else {
+    if (flash) showEnd()
+    else {
       clearEndTimers()
       input.overlay.close()
       state.current = base()
@@ -468,6 +521,25 @@ export function createComputerSession(input: {
     }
     void stopped
     void pump()
+  }
+
+  /** The banner says how the run ended, then goes. */
+  function showEnd() {
+    const epoch = state.epoch
+    void input.overlay.update(snapshot()).catch(() => {
+      if (epoch === state.epoch && !state.run) input.overlay.close()
+    })
+    clearEndTimers()
+    state.endTimer = clock.setTimeout(() => {
+      if (epoch !== state.epoch || state.run) return
+      input.overlay.fade()
+      state.closeTimer = clock.setTimeout(() => {
+        if (epoch !== state.epoch || state.run) return
+        input.overlay.close()
+        state.current = base()
+        publish()
+      }, Computer.LIMITS.overlayFadeMs)
+    }, 2000)
   }
 
   async function pump() {
@@ -522,6 +594,7 @@ export function createComputerSession(input: {
             preferenceMode: input.settings.get().prefs.mode,
             handsAsks: new Set(),
             seenHandsAsks: new Set(),
+            detecting: new Set(),
             revision: 0,
             lastInput: clock.now(),
             lastHeard: clock.now(),
@@ -577,6 +650,11 @@ export function createComputerSession(input: {
       key.directory !== request.directory
     )
       return Promise.reject(new ComputerError("failed", "The computer request scope is invalid."))
+    const at = stops.get(request.rootSessionID)
+    if (at !== undefined && !(request.asked !== undefined && request.asked > at))
+      return Promise.reject(new ComputerError("stopped", `The user stopped ${Hands.NAME}.`))
+    // What the engine still answers about that Stop would now read as being about the new message.
+    if (stops.delete(request.rootSessionID)) over(request.rootSessionID)
     const active = state.run
     if (
       active &&
@@ -690,6 +768,24 @@ export function createComputerSession(input: {
     show(run)
   }
 
+  /**
+   * The helper proves detection a moment after a foreground session begins. The session stays paused meanwhile, and
+   * beforeStep still refuses unless the answer was "alive". Outside the native queue, so Stop is never held up.
+   */
+  async function firstDetection(run: Run) {
+    if (state.current.mode !== "foreground" || run.inputAlive !== undefined || !declared(run)) return
+    const answer = Promise.withResolvers<void>()
+    run.detecting.add(answer.resolve)
+    const timer = clock.setTimeout(answer.resolve, DETECTION_MS)
+    await answer.promise
+    clock.clearTimeout(timer)
+    run.detecting.delete(answer.resolve)
+  }
+
+  function declared(run: Run) {
+    return FOREGROUND_FEATURES[run.hello.helper.platform].every((feature) => run.hello.features[feature] === true)
+  }
+
   async function beforeStep(value: SessionScope, metadata?: Computer.ComputerPartMetadata) {
     const run = requireRun(value)
     const revision = run.revision
@@ -733,6 +829,8 @@ export function createComputerSession(input: {
       if (state.run === run && run.revision === revision) void pause("helper")
       throw error instanceof ComputerError ? error : new ComputerError("paused", "The computer helper stopped.")
     }
+    await firstDetection(run)
+    check(run, revision)
     await serial(async () => {
       check(run, revision)
       try {
@@ -746,10 +844,7 @@ export function createComputerSession(input: {
           : new ComputerError("paused", "The screen indicator is unavailable.")
       }
       check(run, revision)
-      if (
-        state.current.mode === "foreground" &&
-        (run.hello.features["userInput.detect"] !== true || run.inputAlive !== true)
-      ) {
+      if (state.current.mode === "foreground" && (!declared(run) || run.inputAlive !== true)) {
         void pause("detection")
         throw new ComputerError("paused", "Physical input detection is unavailable.")
       }
@@ -773,9 +868,11 @@ export function createComputerSession(input: {
   function pause(reason: Computer.PauseReason, holder?: string, ask?: Computer.ComputerState["ask"]) {
     const run = state.run
     if (!run) return Promise.resolve()
+    // The same reason again still ends a Resume that is under way, such as a second lock while it waits.
+    advance(run)
     if (state.current.phase === "paused" && state.current.pause === reason) return Promise.resolve()
-    run.revision++
     run.typing = undefined
+    run.heldAt = wallNow()
     state.current = {
       ...state.current,
       phase: "paused",
@@ -795,22 +892,59 @@ export function createComputerSession(input: {
     return Promise.allSettled([stopped, inhibited]).then(() => {})
   }
 
+  async function refreshHelper(run: Run, revision: number) {
+    await recoverHelper()
+    if (state.run !== run || run.revision !== revision)
+      throw new ComputerError("stopped", "This computer lease has ended.")
+    const hello = await input.backend.hello()
+    if (state.run !== run || run.revision !== revision)
+      throw new ComputerError("stopped", "This computer lease has ended.")
+    run.hello = hello
+    if (state.current.problem !== "helper_restart") return
+    state.current = { ...state.current, problem: undefined }
+    show(run)
+  }
+
+  /**
+   * The person pressed Resume, or, with no task running, started the mouse and keyboard check or pressed Check again.
+   * Only a fresh helper starts in place of one that cannot recover or that ended with its task; a paused task stays
+   * paused. False when there was nothing to replace.
+   */
+  async function recover() {
+    const run = state.run
+    // A replacement that failed to start leaves nothing that is broken, only the paused task that still needs one.
+    // A helper that ended took its task with it: once that task is gone, nobody is left to press Resume.
+    const ended = !run && state.needsResume
+    if (!state.broken && !ended && state.current.problem !== "helper_restart") return false
+    if (run && state.current.phase !== "paused") return false
+    if (state.locked) throw new ComputerError("locked", "The computer is locked.")
+    if (run) await refreshHelper(run, advance(run))
+    else await recoverHelper()
+    return true
+  }
+
+  /** Windows: whether the mouse and keyboard check has to pass before Resume. It only says so, and stays paused. */
+  function inputCheck(required: boolean) {
+    const run = state.run
+    if (!run || state.current.phase !== "paused" || state.broken || state.current.problem === "helper_restart") return
+    const problem = required ? "input_check" : undefined
+    if (state.current.problem === problem) return
+    state.current = { ...state.current, problem }
+    show(run)
+  }
+
   async function resume() {
     const run = state.run
     if (!run || state.current.phase !== "paused") return
     if (state.locked) throw new ComputerError("locked", "The computer is locked.")
-    const revision = ++run.revision
-    if (state.needsResume || state.current.pause === "helper") {
-      await recoverHelper()
-      if (state.run !== run || run.revision !== revision)
-        throw new ComputerError("stopped", "This computer lease has ended.")
-      run.hello = await input.backend.hello()
-    }
+    const revision = advance(run)
+    if (state.needsResume || state.current.pause === "helper") await refreshHelper(run, revision)
     if (state.run !== run || run.revision !== revision)
       throw new ComputerError("stopped", "This computer lease has ended.")
     await endNative(run)
     if (state.run !== run || run.revision !== revision)
       throw new ComputerError("stopped", "This computer lease has ended.")
+    if (state.locked) throw new ComputerError("locked", "The computer is locked.")
     run.pausedAt = undefined
     if (run.pausedTimer !== undefined) clock.clearTimeout(run.pausedTimer)
     run.pausedTimer = undefined
@@ -825,24 +959,32 @@ export function createComputerSession(input: {
       pause: undefined,
       ask: undefined,
       secureInputHolder: undefined,
+      problem: undefined,
     }
     show(run)
+    // A question that is still open is shown again as soon as the run works; the next step waits for its answer.
+    if (snapshot().ask) return
     await beforeStep(run.scope)
   }
 
-  function stop(reason: "stopped" | "timeout" = "stopped") {
+  /**
+   * `problem` says why a run ended that nobody stopped; it is shown until the ended state is cleared. Input has
+   * stopped either way: the answer says whether the engine was told to end the turn too.
+   */
+  function end(reason: "stopped" | "timeout" = "stopped", problem?: "stop_shortcut") {
     const run = state.run
-    rejectQueue()
-    if (!run) return Promise.resolve()
+    rejectQueue(!run)
+    if (!run) return Promise.resolve(true)
+    stops.set(run.scope.rootSessionID, wallNow())
     detach(run)
-    const stopped = halt()
+    const halted = halt()
     void inhibit(run)
     // Native commands were invoked first. Revoke in the same JS turn; an HTTP response never retains authority.
     let abort: Promise<void>
     try {
       abort = input.abort(run.scope, reason)
-    } catch {
-      abort = Promise.resolve()
+    } catch (error) {
+      abort = Promise.reject(error)
     }
     input.grants.endTask(run.scope.rootSessionID, run.scope.directory)
     state.current = {
@@ -852,26 +994,56 @@ export function createComputerSession(input: {
       pause: undefined,
       ask: undefined,
       secureInputHolder: undefined,
+      problem,
       step: undefined,
       escStops: false,
     }
     publish()
+    showEnd()
+    return Promise.allSettled([halted, abort]).then((ended) => ended[1].status === "fulfilled")
+  }
+
+  /** `end`, where nobody waits for the answer: it is said when the turn may go on, by the banner unless a run began. */
+  async function stop(reason?: "stopped" | "timeout", problem?: "stop_shortcut") {
+    const scope = state.run && { ...state.run.scope }
+    const ending = { sessionID: scope?.rootSessionID, over: false }
+    endings.add(ending)
+    const answer = end(reason, problem)
     const epoch = state.epoch
-    void input.overlay.update(snapshot()).catch(() => {
-      if (epoch === state.epoch && !state.run) input.overlay.close()
-    })
-    clearEndTimers()
-    state.endTimer = clock.setTimeout(() => {
-      if (epoch !== state.epoch || state.run) return
-      input.overlay.fade()
-      state.closeTimer = clock.setTimeout(() => {
-        if (epoch !== state.epoch || state.run) return
-        input.overlay.close()
-        state.current = base()
-        publish()
-      }, Computer.LIMITS.overlayFadeMs)
-    }, 2000)
-    return Promise.allSettled([stopped, abort]).then(() => {})
+    const heard = await answer
+    endings.delete(ending)
+    if (heard || ending.over || state.closed || !scope) return heard
+    input.unheard?.(scope)
+    if (epoch !== state.epoch || state.run || !state.connected) return heard
+    state.current = { ...state.current, phase: "stopped", problem: "turn_running" }
+    publish()
+    showEnd()
+    return heard
+  }
+
+  /** Whether that conversation was still waiting; one that has the computer by now is not stopped by this. */
+  function stopSession(sessionID: string) {
+    const waiting = [...queue.values()].filter(
+      (entry) => entry.request.rootSessionID === sessionID || entry.request.sessionID === sessionID,
+    )
+    for (const entry of waiting) {
+      stops.set(entry.request.rootSessionID, wallNow())
+      settle(entry, undefined, new ComputerError("stopped", `The user stopped ${Hands.NAME}.`))
+    }
+    publish()
+    void pump()
+    return Promise.resolve(waiting.length > 0)
+  }
+
+  /**
+   * Stop in the conversation itself, which ends its own turn. Its input stops here first, or its place in the line
+   * goes, and that turn gets no computer again when the engine does not hear the Stop. The next one in line goes on.
+   * It counts also while the turn does something else: its next step would take the computer.
+   */
+  function stopConversation(sessionID: string) {
+    stops.set(sessionID, wallNow())
+    if (state.run?.scope.rootSessionID === sessionID) return retire(state.run, "stopped", false)
+    void stopSession(sessionID)
   }
 
   function disconnect() {
@@ -894,16 +1066,31 @@ export function createComputerSession(input: {
     const run = state.run
     if (!run) return
     const typing = state.current.phase === "waiting" && run.typing?.revision === run.revision ? run.typing : undefined
-    run.revision++
+    advance(run)
     if (typing) typing.revision = run.revision
     void halt()
     const inhibited = inhibit(run)
-    if (state.current.phase === "working") await beforeStep(run.scope)
-    else await inhibited
+    if (state.current.phase === "working") return beforeStep(run.scope)
+    // The banner and the Stop shortcut follow what is published, also while the run waits.
+    show(run)
+    await inhibited
   }
 
   const unlisten = input.overlay.onLost(() => {
     if (state.run) void pause("overlay")
+  })
+  const unbroken = input.helper.onBroken?.(() => {
+    state.needsResume = true
+    state.broken = true
+    const run = state.run
+    if (!run) return
+    run.inputAlive = false
+    // Paused in this same turn, so the uncertain action ends as "paused" and its screenshot and references go.
+    state.current = { ...state.current, problem: "helper_restart" }
+    if (state.current.phase !== "paused") return void pause("helper")
+    // A Resume already under way ends here, so that it cannot clear the reason.
+    advance(run)
+    show(run)
   })
 
   return {
@@ -992,9 +1179,9 @@ export function createComputerSession(input: {
       publish()
       void pump()
     },
-    release(value: SessionScope) {
+    release(value: SessionScope, stopped = false) {
       const run = requireRun(value)
-      retire(run, "done", true)
+      retire(run, stopped ? "stopped" : "done", true)
       return Promise.resolve()
     },
     heartbeat(value: SessionScope) {
@@ -1033,7 +1220,7 @@ export function createComputerSession(input: {
       const owned = state.current.phase === "waiting" && run.typing?.revision === run.revision
       if (state.current.phase !== "working" && !owned) return
       const step = owned ? run.typing?.step : state.current.step
-      const revision = ++run.revision
+      const revision = advance(run)
       run.typing = { generation: revision, revision, step }
       state.current = {
         ...state.current,
@@ -1066,7 +1253,7 @@ export function createComputerSession(input: {
         return false
       const step = run.typing.step
       run.typing = undefined
-      run.revision++
+      advance(run)
       state.current = { ...state.current, phase: "working", step }
       show(run)
       await beforeStep(run.scope)
@@ -1074,21 +1261,18 @@ export function createComputerSession(input: {
     },
     pause,
     resume,
+    recover,
+    inputCheck,
     stop,
-    stopSession(sessionID: string) {
-      for (const entry of [...queue.values()])
-        if (entry.request.rootSessionID === sessionID || entry.request.sessionID === sessionID)
-          settle(entry, undefined, new ComputerError("stopped", `The user stopped ${Hands.NAME}.`))
-      publish()
-      void pump()
-      return Promise.resolve()
-    },
+    end,
+    stopConversation,
+    stopSession,
     transition(phase: Phase, ask?: Computer.ComputerState["ask"]) {
       const run = state.run
       if (!run) return Promise.reject(new ComputerError("stopped", "This computer lease has ended."))
       if (state.current.phase === "paused")
         return Promise.reject(new ComputerError("paused", `Use Resume to continue ${Hands.NAME}.`))
-      run.revision++
+      advance(run)
       run.typing = undefined
       state.current = { ...state.current, phase, ask: ask ? structuredClone(ask) : undefined }
       show(run)
@@ -1118,7 +1302,7 @@ export function createComputerSession(input: {
         await pause("button")
         return
       }
-      run.revision++
+      advance(run)
       if (typing) typing.revision = run.revision
       void halt()
       void inhibit(run)
@@ -1165,6 +1349,8 @@ export function createComputerSession(input: {
           : undefined
         : deletion?.sessionID
       if (deletedID && event.directory) {
+        stops.delete(deletedID)
+        over(deletedID)
         for (const entry of [...queue.values()])
           if (
             entry.request.directory === event.directory &&
@@ -1205,10 +1391,12 @@ export function createComputerSession(input: {
       if (event.payload.type === "session.status" && info && event.directory) {
         const status =
           info.status && typeof info.status === "object" ? (info.status as Record<string, unknown>).type : undefined
-        if (typeof status === "string" && status !== "busy" && status !== "retry")
+        if (typeof status === "string" && status !== "busy" && status !== "retry") {
+          if (typeof info.sessionID === "string") over(info.sessionID)
           for (const entry of [...queue.values()])
             if (entry.request.rootSessionID === info.sessionID && entry.request.directory === event.directory)
               settle(entry, undefined, new ComputerError("stopped", "This computer request has ended."))
+        }
         publish()
         void pump()
       }
@@ -1232,9 +1420,18 @@ export function createComputerSession(input: {
       if (state.run === run && handsReply) await updateGrants()
     },
     helperEvent(event: Computer.HelperEvent) {
-      if (event.event === "locked") state.locked = event.locked
-      if (event.event === "exit") state.helperEpoch++
+      if (event.event === "locked") lock("lock", event.locked)
+      if (event.event === "exit") {
+        state.helperEpoch++
+        state.broken = false
+      }
       const run = state.run
+      if (event.event === "exit" && state.replacing) {
+        state.needsResume = true
+        state.native = undefined
+        if (run) run.inputAlive = undefined
+        return
+      }
       if (!run) {
         if (event.event === "exit" && !input.helper.isRefreshing?.()) {
           state.needsResume = true
@@ -1266,7 +1463,13 @@ export function createComputerSession(input: {
         // Intentional asks, handoffs and permission replacement keep their ordinary paused UX.
         rejectQueue(false)
         retire(run, "stopped", false)
-        try { void input.abort(run.scope, "stopped").catch(() => {}) } catch {}
+        const ending = { sessionID: run.scope.rootSessionID, over: false }
+        endings.add(ending)
+        void Promise.try(() => input.abort(run.scope, "stopped"))
+          .catch(() => {
+            if (!ending.over && !state.closed) input.unheard?.(run.scope)
+          })
+          .finally(() => endings.delete(ending))
         return
       }
       if (event.event === "locked") {
@@ -1279,6 +1482,7 @@ export function createComputerSession(input: {
       }
       if (event.event === "input_detection") {
         run.inputAlive = event.alive
+        for (const wake of run.detecting) wake()
         if (event.alive || state.current.mode !== "foreground") return
         void pause(
           event.reason === "secure_input"
@@ -1292,28 +1496,36 @@ export function createComputerSession(input: {
     },
     powerEvent(name: string) {
       if (["unlock-screen", "screen-saver-stopped", "screensaver-stop"].includes(name)) {
+        // Someone is there and signed in.
+        locks.clear()
         state.locked = false
         return
       }
       if (["lock-screen", "screen-saver-started", "screensaver-start"].includes(name)) {
-        state.locked = true
+        lock("lock", true)
         void pause("locked")
         return
       }
       if (name === "suspend" || name === "user-did-resign-active") {
-        state.locked = true
+        lock(name === "suspend" ? "sleep" : "user", true)
         void pause("suspend")
         return
       }
-      if (name === "resume" || name === "user-did-become-active") state.locked = false
+      // A computer that wakes is still locked until it is unlocked.
+      if (name === "resume") lock("sleep", false)
+      if (name === "user-did-become-active") lock("user", false)
     },
-    engineExit: disconnect,
+    engineExit() {
+      for (const ending of endings) ending.over = true
+      disconnect()
+    },
     disconnect,
     close() {
       if (state.closed) return
       state.closed = true
       disconnect()
       unlisten()
+      unbroken?.()
       subscribers.clear()
       input.keepAwake.close()
     },

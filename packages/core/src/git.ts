@@ -9,6 +9,8 @@ import { FSUtil } from "./fs-util"
 import { AppProcess } from "./process"
 import { makeGlobalNode } from "./effect/app-node"
 import { File } from "./file"
+import { GitGuard } from "./git-guard"
+import { GitStage } from "./git-stage"
 import { KeyedMutex } from "./effect/keyed-mutex"
 import { Egress } from "./local-mode/egress"
 
@@ -335,15 +337,21 @@ const layer = Layer.effect(
       operationName: OperationError["operation"],
       repository: Repository,
       args: string[],
-      options?: { stdin?: string; env?: Record<string, string> },
+      options?: { stdin?: string | Buffer; env?: Record<string, string> },
     ) {
       const result = yield* proc
         .run(
-          ChildProcess.make("git", repositoryArgs(repository, args), {
-            cwd: repository.worktree,
-            env: options?.env,
-            extendEnv: true,
-          }),
+          // A path is one file's own name, so a colon or brackets in it mean nothing else. The ignore check refuses
+          // the option and gets its names with "./" in front instead.
+          ChildProcess.make(
+            "git",
+            repositoryArgs(repository, args[0] === "check-ignore" ? args : ["--literal-pathspecs", ...args]),
+            {
+              cwd: repository.worktree,
+              env: options?.env,
+              extendEnv: true,
+            },
+          ),
           { stdin: options?.stdin },
         )
         .pipe(
@@ -436,6 +444,23 @@ const layer = Layer.effect(
       return repository
     })
 
+    // `git add` looks inside a repository among the files, and a command can make one where a file was listed a moment
+    // ago. With Vector Local on git may not run what is written there (git-stage.ts).
+    const update = Effect.fnUntraced(function* (repository: Repository, files: readonly string[]) {
+      const failed = (message: string) =>
+        new OperationError({ operation: "refresh", directory: repository.worktree, message })
+      const names = GitStage.encode(repository.worktree, files)
+      if (!names) return yield* failed("A file has a name that is not text")
+      const plan = GitStage.plan(repository.worktree, names)
+      const index = plan.folders.length ? (yield* repositoryOperation("refresh", repository, GitStage.INDEX)).text : ""
+      for (const step of plan.commands(Buffer.from(index))) {
+        const refused = GitStage.refused(
+          (yield* repositoryOperation("refresh", repository, step.args, { stdin: step.stdin })).stderr,
+        )
+        if (refused) return yield* failed(refused)
+      }
+    })
+
     const refresh = Effect.fn("Git.index.refresh")(function* (input: {
       repository: Repository
       scope: RelativePath
@@ -458,10 +483,11 @@ const layer = Layer.effect(
       const ignored = input.ignores
         ? new Set(
             (yield* repositoryOperation("refresh", input.ignores, ["check-ignore", "--no-index", "--stdin", "-z"], {
-              stdin: candidates.join("\0") + "\0",
+              stdin: candidates.map((item) => `./${item}\0`).join(""),
             }).pipe(Effect.catch(() => Effect.succeed({ text: "", stderr: "" })))).text
               .split("\0")
-              .filter(Boolean),
+              .filter(Boolean)
+              .map((item) => item.slice(2)),
           )
         : new Set<string>()
       const allowed = candidates.filter((item) => !ignored.has(item))
@@ -488,7 +514,8 @@ const layer = Layer.effect(
           ["rm", "--cached", "-f", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"],
           { stdin: remove.join("\0") + "\0" },
         )
-      if (stage.length)
+      if (stage.length && Egress.policy().enabled) yield* update(input.repository, stage)
+      if (stage.length && !Egress.policy().enabled)
         yield* repositoryOperation(
           "refresh",
           input.repository,
@@ -509,7 +536,7 @@ const layer = Layer.effect(
             cwd: input.repository.worktree,
             extendEnv: true,
           }),
-          { stdin: input.paths.join("\0") + "\0" },
+          { stdin: input.paths.map((item) => `./${item}\0`).join("") },
         )
         .pipe(
           Effect.mapError(
@@ -533,7 +560,7 @@ const layer = Layer.effect(
           .toString("utf8")
           .split("\0")
           .filter(Boolean)
-          .map((file) => RelativePath.make(file)),
+          .map((file) => RelativePath.make(file.slice(2))),
       )
     })
 
@@ -565,6 +592,7 @@ const layer = Layer.effect(
       return (yield* repositoryOperation("list_files", input.repository, [
         "diff",
         "--name-only",
+        "--no-renames",
         "-z",
         input.from,
         input.to,
@@ -701,15 +729,17 @@ const layer = Layer.effect(
       (input: { repository: Repository; files: ReadonlyMap<RelativePath, TreeID> }) =>
         locked(
           input.repository,
-          Effect.forEach(
-            input.files,
-            ([file, tree]) =>
-              Effect.gen(function* () {
-                if (yield* entry(input.repository, tree, file)) {
-                  yield* repositoryOperation("restore", input.repository, ["checkout", tree, "--", file])
-                  return
-                }
-                yield* fs.remove(path.join(input.repository.worktree, file), { recursive: true, force: true }).pipe(
+          Effect.gen(function* () {
+            const absent = yield* Effect.filter(input.files, ([file, tree]) =>
+              entry(input.repository, tree, file).pipe(Effect.map((found) => !found)),
+            )
+            const gone = new Set(absent.map(([file]) => file))
+            // Removed before anything is written: on a disk that takes two spellings for one file, removing the one
+            // would delete what was just written under the other.
+            yield* Effect.forEach(
+              gone,
+              (file) =>
+                fs.remove(path.join(input.repository.worktree, file), { recursive: true, force: true }).pipe(
                   Effect.mapError(
                     (cause) =>
                       new OperationError({
@@ -719,10 +749,18 @@ const layer = Layer.effect(
                         cause,
                       }),
                   ),
-                )
-              }),
-            { discard: true },
-          ),
+                ),
+              { discard: true },
+            )
+            yield* Effect.forEach(
+              input.files,
+              ([file, tree]) =>
+                gone.has(file)
+                  ? Effect.void
+                  : repositoryOperation("restore", input.repository, ["checkout", tree, "--", file]),
+              { discard: true },
+            )
+          }),
         ),
     )
 
@@ -1045,10 +1083,11 @@ export function remoteAddress(remote: string) {
 
 /**
  * Why Vector Local blocks one of Vector's own git requests to `remote` (a URL, as git would use it), or undefined when
- * it may run. Each decision is logged while Vector Local is on; nothing is decided with it off.
+ * it may run. Each request is logged while Vector Local or zero data retention is on; zero data retention alone
+ * refuses none.
  */
 export function remoteRefusal(remote: string) {
-  if (!Egress.policy().enabled) return undefined
+  if (!Egress.recording()) return undefined
   const address = remoteAddress(remote)
   if (address === undefined) return undefined
   const decided = Egress.decide({ source: "git-remote", url: address })
@@ -1058,20 +1097,35 @@ export function remoteRefusal(remote: string) {
 }
 
 /**
+ * Why Vector Local blocks a GitHub CLI command before gh starts, or undefined when it may run. gh is a child process
+ * too, so it is decided as github; one that also fetches or pushes with git is decided as git-remote as well.
+ */
+export function ghRefusal(args: readonly string[]) {
+  if (!Egress.recording() || args[0] === "--version") return undefined
+  const decided = Egress.decide({
+    source: "github",
+    url: "https://api.github.com/",
+    method: args[1] === "create" || args[args.indexOf("--method") + 1] === "POST" ? "POST" : "GET",
+  })
+  if (decided.decision !== "allow") return `Vector Local blocked the GitHub CLI. ${decided.reason}`
+  return args[1] === "checkout" || args.includes("--push") ? remoteRefusal("https://github.com/") : undefined
+}
+
+/**
  * Why Vector Local blocks one of Vector's own git commands before git starts, or undefined when it may run. A command
  * that connects (a fetch, pull, push, clone or ls-remote, a submodule update or add, and a remote update, prune, show
  * or set-head that asks the remote) is decided on every remote it would reach, each read as the URL git would use: a
- * configured remote's name, a slash in it or not, gives its fetch URLs and, for a push, its push URLs, and a URL goes
+ * configured remote's name, a slash in it or not, gives its fetch URLs or, for a push, its push URLs, and a URL goes
  * through `ls-remote --get-url`, so url.insteadOf (an alias such as `gh:org/repo`) applies. A command that names no
  * remote is decided on every remote the repository has, and a fetch or pull that may recurse into submodules on their
  * URLs too. `query` runs a git command that does not connect in the same directory and returns what it printed, or ""
- * when it failed. Nothing is decided with Vector Local off.
+ * when it failed. While only zero data retention is on, the requests are logged and every command runs.
  */
 export const refusal = Effect.fnUntraced(function* (
   args: readonly string[],
   query: (args: string[]) => Effect.Effect<string>,
 ) {
-  if (!Egress.policy().enabled) return undefined
+  if (!Egress.recording()) return undefined
   const command = connects(args)
   if (!command) return undefined
   // The options before the subcommand (-C, -c), so the queries read the same repository and config.
@@ -1085,10 +1139,14 @@ export const refusal = Effect.fnUntraced(function* (
   const urls = (remote: string) =>
     Effect.gen(function* () {
       if (names.includes(remote)) {
-        const fetched = list(yield* git(["remote", "get-url", "--all", remote]))
-        const pushed = command.push ? list(yield* git(["remote", "get-url", "--push", "--all", remote])) : []
-        if (fetched.length + pushed.length > 0) return [...fetched, ...pushed]
+        const found = list(yield* git(["remote", "get-url", ...(command.push ? ["--push"] : []), "--all", remote]))
+        if (found.length > 0) return found
       }
+      // `ls-remote --get-url` answers where a URL is fetched from, and only a push applies url.pushInsteadOf.
+      const pushed = command.push
+        ? rewritten(remote, yield* git(["config", "-z", "--get-regexp", "^url\\..*\\.pushinsteadof$"]))
+        : undefined
+      if (pushed) return [pushed]
       return [(yield* git(["ls-remote", "--get-url", remote])).trim() || remote]
     })
   // A later word that is a remote's name or a URL is decided too, in case an option this does not know took a value.
@@ -1115,10 +1173,17 @@ export const refusal = Effect.fnUntraced(function* (
   return [...new Set(resolved)].map(remoteRefusal).find((reason) => reason !== undefined)
 })
 
-const SUBMODULE_URL = "^submodule\\..*\\.url$"
+/** The URL a push goes to after git's longest matching url.<base>.pushInsteadOf, read from `config -z --get-regexp`. */
+function rewritten(remote: string, config: string) {
+  const rule = config
+    .split("\0")
+    .map((entry) => ({ base: entry.split("\n")[0]!.slice(4, -14), prefix: entry.split("\n")[1] ?? "" }))
+    .filter((entry) => entry.prefix && remote.startsWith(entry.prefix))
+    .toSorted((a, b) => b.prefix.length - a.prefix.length)[0]
+  return rule && rule.base + remote.slice(rule.prefix.length)
+}
 
-// git's own options that take the next argument as their value, before the subcommand.
-const GLOBAL_VALUED = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"])
+const SUBMODULE_URL = "^submodule\\..*\\.url$"
 
 // Options of the subcommands that connect that take the next argument as their value. Any other option is a flag or
 // carries its value after "=".
@@ -1148,7 +1213,7 @@ const VALUED: Readonly<Record<string, ReadonlySet<string>>> = {
  * or a URL, which covers an option this does not know taking a value.
  */
 function connects(args: readonly string[]) {
-  const start = globalEnd(args)
+  const start = GitGuard.subcommandAt(args)
   const subcommand = args[start]
   if (subcommand === undefined) return undefined
   const valued = VALUED[subcommand] ?? new Set<string>()
@@ -1209,12 +1274,6 @@ function connects(args: readonly string[]) {
     return undefined
   }
   return undefined
-}
-
-// Where the subcommand starts: past git's own options, and the value of each that takes one.
-function globalEnd(args: readonly string[]): number {
-  const at = args.findIndex((word, index) => !word.startsWith("-") && !GLOBAL_VALUED.has(args[index - 1] ?? ""))
-  return at < 0 ? args.length : at
 }
 
 /**

@@ -68,9 +68,9 @@ export function beginAutomation(intent: NavigationIntent) {
   intent.userInputAt = 0
 }
 
-export function endAutomation(intent: NavigationIntent, now: number) {
+export function endAutomation(intent: NavigationIntent, now: number, settle = AUTOMATION_SETTLE_MS) {
   intent.driving = Math.max(0, intent.driving - 1)
-  intent.drivenUntil = now + AUTOMATION_SETTLE_MS
+  intent.drivenUntil = now + settle
 }
 
 /**
@@ -85,10 +85,10 @@ export function automationTurn(intent: NavigationIntent) {
       state.held = true
       beginAutomation(intent)
     },
-    end(now: number) {
+    end(now: number, settle?: number) {
       if (!state.held) return
       state.held = false
-      endAutomation(intent, now)
+      endAutomation(intent, now, settle)
     },
   }
 }

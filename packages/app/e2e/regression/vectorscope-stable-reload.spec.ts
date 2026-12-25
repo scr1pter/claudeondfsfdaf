@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
+import { signature, vectorscope } from "../utils/app"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -68,11 +69,22 @@ test("Vectorscope loads pull requests once while the app changes around it in th
   await page.goto(`/${base64Encode(directory)}/session/${first}`)
   await expectSessionTitle(page, "Stable session 1")
   await page.locator('[data-tour="nav-pull-requests"]').click()
-  const panel = page.getByRole("dialog", { name: "Vectorscope" })
-  await expect(panel.getByText("Keep the review pinned to its commit")).toBeVisible()
+  const panel = vectorscope(page)
+  await expect(panel.getByRole("button", { name: /Keep the review pinned to its commit/ }).first()).toBeVisible()
   const calls = () =>
     page.evaluate(() => (window as unknown as { __vectorscopeCalls: { list: number } }).__vectorscopeCalls.list)
-  expect(await calls()).toBe(1)
+  const shell = await signature(page)
+  // The new design's sidebar counts them too, once when the app starts.
+  expect(await calls()).toBe(shell ? 2 : 1)
+
+  // There it is a page, which another session takes the place of. What changes around it is what the app reads every
+  // few seconds: the workspaces its repository is worked out from.
+  if (shell) {
+    await page.waitForTimeout(6_000)
+    expect(await calls()).toBe(2)
+    await expect(panel.getByRole("button", { name: "New pull request" })).toBeEnabled()
+    return
+  }
 
   // Another session of the same project, behind the open panel.
   await page.evaluate(

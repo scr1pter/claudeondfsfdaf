@@ -42,7 +42,7 @@ struct Fixture {
   std::function<void(uint64_t)> on_security;
   std::vector<Dispatcher::Result> results;
   std::unique_ptr<AccessibilityService> service;
-  Fixture(bool approved = true,bool native_commit=false) {
+  Fixture(bool approved = true,bool native_commit=false,const std::function<WindowsUiaBackend(WindowsUiaBackend)>& wrap={}) {
     session.id = L"uia-service"; session.run_epoch = 100; session.observation_epoch = 200; session.revision = 1;
     window.hwnd = reinterpret_cast<HWND>(uintptr_t(42)); window.surface = window.hwnd; window.thread_id = 10; window.surface_thread_id = 10;
     auto& owner = window.owner;
@@ -145,6 +145,7 @@ struct Fixture {
       if(value){++attempts;++writes;nodes.at(expected.element->identity).value=*value;return true;}
       ++performed;last_action=action;return true;
     };
+    if(wrap)backend.uia=wrap(backend.uia);
     service = std::make_unique<AccessibilityService>(std::move(backend)); service->note_session(session);
   }
   void add(const UiaElement& element, std::wstring role, int type, std::wstring name, WindowsRect bounds, bool password, bool editable) {
@@ -204,6 +205,33 @@ struct Fixture {
     for (const auto key : {L"ref", L"elementId", L"name", L"value", L"document", L"layout", L"focusedMenuShortcuts"}) require(!value.HasKey(key), "accessibility.no-content-in-structural-result");
     require(roots == 0 && names.empty() && values.empty() && securities.empty() && point_reads == 0 && focused_reads == 0, "accessibility.structural-never-calls-uia");
   }
+};
+// The production recovery around the fixture's app. The question number `late` gets no answer in time, once.
+struct SlowFixture {
+  struct State { size_t opened = 0, asked = 0, late = 0; std::vector<std::shared_ptr<bool>> alive; bool late_action = false, late_check = false; };
+  std::shared_ptr<State> state = std::make_shared<State>();
+  Fixture fixture;
+  SlowFixture() : fixture(true, true, [shared = state](WindowsUiaBackend app) {
+    return recovering_uia_backend([state = shared, app] {
+      ++state->opened; const auto alive = std::make_shared<bool>(true); state->alive.push_back(alive); auto backend = app;
+      const auto ask = [state, alive] {
+        if (!*alive) throw Failure{L"no_ui_tree", L"fixture worker spent"};
+        if (++state->asked == state->late) { *alive = false; throw Failure{L"no_ui_tree", L"fixture answer late"}; }
+      };
+      backend.root = [app, ask](const auto& window) { ask(); return app.root(window); };
+      backend.security = [app, ask](const auto& element) { ask(); return app.security(element); };
+      backend.name = [app, ask](const auto& element) { ask(); return app.name(element); };
+      backend.children = [app, ask](const auto& element, size_t limit) { ask(); return app.children(element, limit); };
+      backend.commit = [app, ask, state, alive](const auto& observed, const auto& name, std::wstring_view action, const auto& text, const auto& gate) {
+        ask(); const bool result = app.commit(observed, name, action, text, gate);
+        if (state->late_action) { *alive = false; throw Failure{L"changed", L"fixture action unknown"}; }
+        if (state->late_check) state->late = state->asked + 1;
+        return result;
+      };
+      backend.available = [alive] { return *alive; };
+      return backend;
+    }, [] { return uint64_t(1000); });
+  }) {}
 };
 template<class Body> void stale(Body body) {
   try { body(); } catch (const Failure& error) { require(error.code == L"stale_ref" || error.code == L"changed", "accessibility.binder-refusal"); return; }
@@ -490,6 +518,52 @@ size_t run_accessibility_tests() {
       require(fixture.code() == expected && fixture.focused_reads > 0 && fixture.performed == 0 && fixture.writes == 0 && fixture.values[fixture.text->identity] == value_reads &&
           fixture.values[fixture.secure->identity] == 0, "accessibility.localized-paste-checks-real-focus-policy-before-explicit-no-mutation-fallback");
     }
+  });
+  test([] {
+    // One late answer ends that tree and nothing else.
+    SlowFixture slow; auto& fixture = slow.fixture; auto& state = *slow.state;
+    fixture.service->tree(fixture.tree_args(), fixture.context(), fixture.done()); const auto all = fixture.reply().GetNamedArray(L"nodes").Size(); const auto questions = state.asked;
+    require(all == 4 && !fixture.reply().GetNamedBoolean(L"truncated"), "accessibility.slow-app-baseline");
+    size_t partial = 0;
+    for (size_t late = 1; late <= questions; ++late) {
+      SlowFixture next; auto& app = next.fixture; next.state->late = late; app.service->tree(app.tree_args(), app.context(), app.done());
+      if (std::holds_alternative<Reply>(app.results.at(0))) { ++partial; require(app.reply().GetNamedBoolean(L"truncated") && app.reply().GetNamedArray(L"nodes").Size() > 0, "accessibility.late-answer-marks-the-tree-partial"); }
+      else require(app.code() == L"no_ui_tree", "accessibility.late-first-answer-could-not-read");
+      require(next.state->opened == 1 && next.state->asked == late, "accessibility.late-answer-ends-the-walk");
+      app.reset(); app.service->tree(app.tree_args(), app.context(), app.done());
+      require(app.reply().GetNamedArray(L"nodes").Size() == all && next.state->opened == 2, "accessibility.next-tree-reads-again");
+    }
+    require(partial > 0 && partial < questions, "accessibility.both-late-outcomes-were-tried");
+    // The first question about a second window of the app is late: what was read of the first window stays.
+    SlowFixture two; auto& pair = two.fixture; auto second = pair.window; second.hwnd = second.surface = reinterpret_cast<HWND>(uintptr_t(43)); pair.inventory.push_back(second);
+    JsonObject args = pair.tree_args(); args.Remove(L"windowId"); args.Insert(L"pid", JsonValue::CreateNumberValue(pair.window.owner.process.pid));
+    two.state->late = questions + 1; pair.service->tree(args, pair.context(), pair.done());
+    require(two.state->asked == questions + 1 && pair.reply().GetNamedArray(L"nodes").Size() == all && pair.reply().GetNamedBoolean(L"truncated"), "accessibility.late-second-window-keeps-the-first");
+  });
+  test([] {
+    for (const bool check : {false, true}) {
+      SlowFixture slow; auto& fixture = slow.fixture; auto& state = *slow.state; const auto ref = fixture.mint(); fixture.reset();
+      state.late_action = !check; state.late_check = check; fixture.service->set_value(fixture.action(ref, L"value", L"once"), fixture.context(), fixture.done());
+      require(fixture.writes == 1 && state.opened == 1, "accessibility.unknown-action-happened-once"); if (!check) require(fixture.code() == L"changed", "accessibility.unknown-action-is-reported");
+      fixture.reset(); fixture.service->set_value(fixture.action(ref, L"value", L"twice"), fixture.context(), fixture.done()); require(fixture.code() != L"", "accessibility.unknown-action-refuses-the-next");
+      fixture.reset(); fixture.service->tree(fixture.tree_args(), fixture.context(), fixture.done());
+      require(fixture.code() == L"no_ui_tree" && std::get<Failure>(fixture.results[0]).reason == L"action_unconfirmed" && fixture.writes == 1 && state.opened == 1, "accessibility.unknown-action-is-never-crossed");
+    }
+  });
+  test([] {
+    // The app accepted the action. A window that closes, changes or rewrites the text must not read as a plain refusal.
+    for (const int kind : {0, 1, 2}) {
+      Fixture fixture(true, true); const auto ref = fixture.mint(kind == 2 ? L"Plain field" : L"Increment"); fixture.reset();
+      if (kind == 0) fixture.on_provider_prepare = [&] { fixture.inventory.clear(); };
+      if (kind == 1) fixture.on_provider_prepare = [&] { ++fixture.inventory[0].owner.process.creation_time; };
+      if (kind == 2) fixture.on_value = [&] { if (fixture.writes) fixture.nodes[fixture.text->identity].value = L"reformatted"; };
+      if (kind == 2) fixture.service->set_value(fixture.action(ref, L"value", L"new"), fixture.context(), fixture.done());
+      else fixture.service->perform(fixture.action(ref, L"action", L"Invoke"), fixture.context(), fixture.done());
+      require(fixture.code() == L"changed" && std::get<Failure>(fixture.results[0]).reason == L"outcome_unknown" && fixture.performed + fixture.writes == 1, "accessibility.accepted-action-is-never-a-plain-refusal");
+    }
+    // A look at an app with slow menus still answers, without the menus.
+    Fixture slow(true, false, [](WindowsUiaBackend app) { app.menu_shortcuts = [](const auto&) -> std::optional<std::vector<UiaMenuShortcut>> { throw Failure{L"no_ui_tree", L"fixture menus slow"}; }; return app; });
+    slow.service->focused(slow.focus_args(), slow.context(), slow.done()); require(slow.reply().HasKey(L"ref") && !slow.reply().HasKey(L"focusedMenuShortcuts"), "accessibility.slow-menus-are-left-out");
   });
   test([]{
     Fixture fixture(true,true);const auto ref=fixture.mint();fixture.reset();

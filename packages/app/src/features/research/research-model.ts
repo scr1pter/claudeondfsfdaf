@@ -1,4 +1,4 @@
-import type { Message, Part } from "@vectordevai/sdk/v2/client"
+import type { Message, UserMessage, Part } from "@vectordevai/sdk/v2/client"
 import { ResearchConfidence } from "@vectordevai/core/research/confidence"
 import { Research } from "@vectordevai/schema/research"
 import { Option, Schema } from "effect"
@@ -119,15 +119,18 @@ export function scopeLabel(scope: Research.Scope) {
 }
 
 /**
- * The mode a session is in, from the latest message the user sent: Deep research while it went to the research agent.
- * A greeting the quick lane answered on its own (the quick agent without the composer's Quick pick, which sends the
- * Chat size) says nothing about the mode, so the message before it decides.
+ * The latest message the user sent that says which mode the session is in. A greeting the quick lane answered on its own
+ * (the quick agent without the composer's Quick pick, which sends the Chat size) does not.
  */
-export function stickyMode(messages: readonly Message[]): "research" | undefined {
-  const last = messages.findLast(
-    (message) => message.role === "user" && !(message.agent === "quick" && message.size !== "chat"),
+export const modeMessage = (messages: readonly Message[], counts: (message: UserMessage) => boolean = () => true) =>
+  messages.findLast(
+    (message): message is UserMessage =>
+      message.role === "user" && !(message.agent === "quick" && message.size !== "chat") && counts(message),
   )
-  return last?.role === "user" && last.agent === AGENT ? "research" : undefined
+
+/** The mode a session is in: Deep research while its latest message went to the research agent. */
+export function stickyMode(messages: readonly Message[]): "research" | undefined {
+  return modeMessage(messages)?.agent === AGENT ? "research" : undefined
 }
 
 /** Caps a research run takes when the user set none of their own (section 11.2), as the engine applies them. */
@@ -311,6 +314,9 @@ export function planEdits(proposed: Research.Plan, draft: Readonly<Draft>) {
   } satisfies NonNullable<Research.PlanAnswer["plan"]>
 }
 
+/** Why Start waits while words are typed in the plan's reply. */
+export const UNSENT_REPLY = "Send your reply, or clear it to start with this plan."
+
 /** Why the card cannot start yet, in the user's words, or nothing when it can. */
 export function planProblem(draft: Readonly<Draft>) {
   const subquestions = draft.subquestions.map((item) => item.trim()).filter(Boolean)
@@ -384,6 +390,40 @@ export function sessionRuns(parts: readonly Part[]) {
         return typeof runID === "string" && runID ? [runID] : []
       }),
     ),
+  ]
+}
+
+/**
+ * A session's research runs in the order they began, so the last is the one to show: first those that were forgotten or
+ * have run out, then the stored ones by their time, then the new ones the store was not asked for yet.
+ *
+ * The messages alone do not say the order: older ones may not be loaded, and a lead's are in a session of its own.
+ */
+export function orderRuns(input: {
+  /** The runs the loaded messages name. */
+  named: readonly string[]
+  /** The session and its subagents. */
+  lineage: ReadonlySet<string>
+  /** Every run the store has, and the named ones it says it no longer has. */
+  store?: {
+    runs: readonly { id: string; session_id: string; created_at: number }[]
+    gone: ReadonlySet<string>
+  }
+}) {
+  if (!input.store) return [...input.named]
+  const { runs, gone } = input.store
+  const kept = new Set(runs.map((run) => run.id))
+  const absent = input.named.filter((id) => !kept.has(id))
+  // Named after every run the store knows. One named before them came with an older message that loaded just now.
+  const last = input.named.findLastIndex((id) => kept.has(id) || gone.has(id))
+  const fresh = new Set(input.named.slice(last + 1))
+  return [
+    ...absent.filter((id) => !fresh.has(id)),
+    ...runs
+      .filter((run) => input.lineage.has(run.session_id) || input.named.includes(run.id))
+      .toSorted((a, b) => a.created_at - b.created_at)
+      .map((run) => run.id),
+    ...fresh,
   ]
 }
 
@@ -620,6 +660,8 @@ export type OpenSources = {
   readonly runID?: string
   readonly source?: string
   readonly note?: string
+  /** The Signature shell's pane shows the report itself instead of the sources. */
+  readonly view?: "report"
 }
 
 // Sites as research_plan keeps them: trimmed, lowercased, each once.

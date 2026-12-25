@@ -8,6 +8,8 @@ export type DirectoryReviewTarget = { workspaceID: string; directory: string; ba
 export type DirectoryReviewTransport = {
   runs: (signal: AbortSignal) => Promise<readonly Connect.Run[]>
   get: (id: string, signal: AbortSignal) => Promise<Connect.Run>
+  /** Why the workspace's code may not go to a model now, asked right before a start. */
+  refusal?: () => Promise<string | undefined>
   start: () => Promise<Connect.Run>
   pending: (signal: AbortSignal) => Promise<readonly PermissionRequest[]>
   reply: (id: string, reply: "once" | "reject") => Promise<unknown>
@@ -184,6 +186,14 @@ export function createDirectoryReviewController(input: {
       starting = true
       runID = undefined
       update({ busy: true, permission: undefined, error: "", admissionAnswer: undefined })
+      const refusal = input.transport.refusal ? await input.transport.refusal() : undefined
+      if (refusal || !current()) {
+        starting = false
+        // What an event asked for meanwhile comes first: an owner read clears the error.
+        if (dirty) await refresh()
+        update({ busy: false, error: refusal ?? "" })
+        return
+      }
       // Persist only an unpaid uncertainty marker; a list cannot prove a lost POST will never admit later.
       const held = (() => {
         try {

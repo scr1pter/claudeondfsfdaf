@@ -1,5 +1,7 @@
 import { PublicShareRemovalError, SessionDeleteResult } from "@vectordevai/schema/public-share"
 import { PublicSession } from "@vectordevai/schema/public-session"
+import { SessionContext } from "@vectordevai/schema/session-context"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { Permission } from "@/permission"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -42,6 +44,8 @@ export const ListQuery = Schema.Struct({
   roots: Schema.optional(QueryBoolean),
   // Also list Vector's helper sessions (Vectorscope reviews, autocomplete), which are left out by default.
   internal: Schema.optional(QueryBoolean),
+  // False leaves out archived sessions, which are listed by default.
+  archived: Schema.optional(QueryBoolean),
   start: Schema.optional(Schema.NumberFromString),
   search: Schema.optional(Schema.String),
   limit: Schema.optional(Schema.NumberFromString),
@@ -82,6 +86,17 @@ export const PromptPayload = Schema.Struct(Struct.omit(SessionPrompt.PromptInput
 export const CommandPayload = Schema.Struct(Struct.omit(SessionPrompt.CommandInput.fields, ["sessionID"]))
 export const ShellPayload = Schema.Struct(Struct.omit(SessionPrompt.ShellInput.fields, ["sessionID"]))
 export const RevertPayload = Schema.Struct(Struct.omit(SessionRevert.RevertInput.fields, ["sessionID"]))
+export const UnrevertPayload = Schema.Struct(Struct.omit(SessionRevert.UnrevertInput.fields, ["sessionID"]))
+export const RevertChangedQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  messageID: Schema.optional(MessageID),
+})
+export const ModePayload = Schema.Struct({
+  mode: PermissionMode.Mode,
+  // The window's own secret. The engine keeps its hash, and lets only its holder loosen Manual again. Without one the
+  // session can only be started in Manual (Manual.set).
+  key: Schema.optional(Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(256))),
+})
 export const PermissionResponsePayload = Schema.Struct({
   response: PermissionV1.Reply,
 })
@@ -92,6 +107,7 @@ export const SessionPaths = {
   get: `${root}/:sessionID`,
   children: `${root}/:sessionID/children`,
   todo: `${root}/:sessionID/todo`,
+  context: `${root}/:sessionID/context`,
   diff: `${root}/:sessionID/diff`,
   messages: `${root}/:sessionID/message`,
   message: `${root}/:sessionID/message/:messageID`,
@@ -100,6 +116,7 @@ export const SessionPaths = {
   update: `${root}/:sessionID`,
   fork: `${root}/:sessionID/fork`,
   abort: `${root}/:sessionID/abort`,
+  mode: `${root}/:sessionID/mode`,
   share: `${root}/:sessionID/share`,
   init: `${root}/:sessionID/init`,
   summarize: `${root}/:sessionID/summarize`,
@@ -108,6 +125,7 @@ export const SessionPaths = {
   command: `${root}/:sessionID/command`,
   shell: `${root}/:sessionID/shell`,
   revert: `${root}/:sessionID/revert`,
+  revertChanged: `${root}/:sessionID/revert/changed`,
   unrevert: `${root}/:sessionID/unrevert`,
   permissions: `${root}/:sessionID/permissions/:permissionID`,
   deleteMessage: `${root}/:sessionID/message/:messageID`,
@@ -174,6 +192,19 @@ export const SessionApi = HttpApi.make("session")
             identifier: "session.todo",
             summary: "Get session todos",
             description: "Retrieve the todo list associated with a specific session, showing tasks and action items.",
+          }),
+        ),
+        HttpApiEndpoint.get("context", SessionPaths.context, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: described(SessionContext.Info, "What the session's context is made of"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.context",
+            summary: "Get session context",
+            description:
+              "Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.",
           }),
         ),
         HttpApiEndpoint.get("diff", SessionPaths.diff, {
@@ -288,6 +319,20 @@ export const SessionApi = HttpApi.make("session")
             description: "Create a new session by forking an existing session at a specific message point.",
           }),
         ),
+        HttpApiEndpoint.post("mode", SessionPaths.mode, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          payload: ModePayload,
+          success: described(Session.Info, "Session in its new mode"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.mode",
+            summary: "Set the mode",
+            description:
+              "Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again. Without a key, a session that has no mode and in which no agent has answered starts in manual, which the first window to set a mode takes over; any other session stays as it is.",
+          }),
+        ),
         HttpApiEndpoint.post("abort", SessionPaths.abort, {
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,
@@ -332,6 +377,7 @@ export const SessionApi = HttpApi.make("session")
           query: Schema.Struct({
             ...WorkspaceRoutingQuery.fields,
             includeScreenshots: Schema.Literals(["true", "false"]).pipe(Schema.optional),
+            untilMessageID: Schema.String.pipe(Schema.optional),
           }),
           success: PublicSession.Archive,
           error: [ApiNotFoundError, PublicSession.Error],
@@ -350,6 +396,29 @@ export const SessionApi = HttpApi.make("session")
           OpenApi.annotations({
             identifier: "session.shareFlush",
             summary: "Flush updates to an already consented public session",
+          }),
+        ),
+        HttpApiEndpoint.get("shareAutomatic", `${SessionPaths.share}/automatic`, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: PublicSession.Automatic,
+          error: [ApiNotFoundError, PublicSession.Error],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.shareAutomatic",
+            summary: "Whether this account agreed to share future sessions automatically",
+          }),
+        ),
+        HttpApiEndpoint.delete("shareAutomaticStop", `${SessionPaths.share}/automatic`, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: PublicSession.Automatic,
+          error: [ApiNotFoundError, PublicSession.Error],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.shareAutomaticStop",
+            summary: "Take back the consent to share future sessions automatically",
+            description: "Copies that are public already stay until they are removed.",
           }),
         ),
         HttpApiEndpoint.delete("unshare", SessionPaths.share, {
@@ -445,16 +514,31 @@ export const SessionApi = HttpApi.make("session")
               "Revert a specific message in a session, undoing its effects and restoring the previous state.",
           }),
         ),
+        HttpApiEndpoint.get("revertChanged", SessionPaths.revertChanged, {
+          params: { sessionID: SessionID },
+          query: RevertChangedQuery,
+          success: described(SessionRevert.Changed, "Files that changed since the pending undo"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError, SessionBusyError, ConflictError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.revertChanged",
+            summary: "List files changed since an undo",
+            description:
+              "List the files of the pending undo that changed since it. Restoring the messages, or, with a messageID, reverting to that message, leaves these files as they are unless its overwrite list names them.",
+          }),
+        ),
         HttpApiEndpoint.post("unrevert", SessionPaths.unrevert, {
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,
+          payload: [HttpApiSchema.NoContent, UnrevertPayload],
           success: described(Session.Info, "Updated session"),
           error: [HttpApiError.BadRequest, ApiNotFoundError, SessionBusyError, ConflictError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "session.unrevert",
             summary: "Restore reverted messages",
-            description: "Restore all previously reverted messages in a session.",
+            description:
+              "Restore all previously reverted messages in a session. Files that changed since the undo stay as they are, unless overwrite names them.",
           }),
         ),
         HttpApiEndpoint.post("permissionRespond", SessionPaths.permissions, {

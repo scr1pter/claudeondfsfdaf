@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
+import { instructAgent, openLauncher, signature } from "../../utils/app"
 import { expect, newProject, newSession, openProject, sendPrompt, waitForReply } from "../helpers"
-import { bridgeDesktop, desktopTest as test, token, type Desktop } from "./support"
+import { bridgeDesktop, desktopTest as test, hostTile, LAUNCHER, token, type Desktop } from "./support"
 
 // Feature 33, the user's own coding agents (Claude Code and Codex) run by Vector. The desktop app finds their command
 // lines, lists their models, runs them headless in an isolated copy of the repository with the repository's rules in the
@@ -22,14 +23,70 @@ type Workspace = {
 
 const RULE = "Never edit files under generated/."
 
-/** Opens the launcher, then Host locally from its runtime tile, from a session in `project`. */
+type Agent = { name: "Claude Code" | "Codex"; vendor: string }
+
+const CLAUDE: Agent = { name: "Claude Code", vendor: "Anthropic" }
+const CODEX: Agent = { name: "Codex", vendor: "OpenAI" }
+
+/**
+ * Opens the launcher, then Host locally from its runtime tile: a dialog of its own in the old design, the launcher's
+ * second page in the new one. `ready` is an agent of that list that can start.
+ */
 async function openHostLocally(page: Page) {
-  await page.getByRole("button", { name: "New workspace", exact: true }).click()
-  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  await launcher.getByRole("button", { name: /^Host locally: 2 of \d+ ready to start$/ }).click()
-  const agents = page.getByRole("dialog", { name: "Coding agents" })
-  await expect(agents).toBeVisible()
-  return { launcher, agents }
+  const launcher = await openLauncher(page)
+  await hostTile(launcher).click()
+  const agents = page.getByRole("dialog", { name: "Coding agents", exact: true })
+  const list = launcher.getByRole("radiogroup", { name: "Coding agents on this computer", exact: true })
+  await expect(agents.or(list)).toBeVisible()
+  const ready = (agent: Agent) =>
+    agents
+      .getByRole("button", { name: `${agent.name}, ${agent.vendor}, Ready`, exact: true })
+      .or(list.getByRole("radio", { name: `${agent.name}, Ready · your installed command line`, exact: true }))
+  return { launcher, agents, ready }
+}
+
+type Host = Awaited<ReturnType<typeof openHostLocally>>
+type Choice = { agent: Agent; model: string; others?: string[] }
+
+/**
+ * Chooses an agent with one of its own models in the open Host locally, and leaves the launcher with both chosen and
+ * on show. `others` are models its list must hold too.
+ */
+async function useAgent(page: Page, host: Host, choice: Choice) {
+  await host.ready(choice.agent).click()
+  await ((await signature(page)) ? pickInLauncher(page, host, choice) : pickInDialog(host, choice))
+  await expect(
+    host.launcher.getByRole("button", { name: `${choice.agent.name} model: ${choice.model}`, exact: true }),
+  ).toBeVisible()
+}
+
+/** The old design: a page of the dialog for the agent, whose Use button goes back to the launcher. */
+async function pickInDialog(host: Host, choice: Choice) {
+  const name = choice.agent.name
+  await host.agents.getByRole("button", { name: new RegExp(`^${name} model: `) }).click()
+  const models = host.agents.getByRole("radiogroup", { name: `${name} models` })
+  for (const other of choice.others ?? [])
+    await expect(models.getByRole("radio", { name: startsWith(other) })).toBeVisible()
+  await models.getByRole("radio", { name: startsWith(choice.model) }).click()
+  await host.agents.getByRole("button", { name: `Use ${name}`, exact: true }).click()
+  await expect(host.agents).toBeHidden()
+  await expect(host.launcher.getByRole("button", { name: `Host locally: ${name}, Ready`, exact: true })).toBeVisible()
+}
+
+/** The new design: a press on the agent in the launcher's list chooses it, and its row gets the model's button. */
+async function pickInLauncher(page: Page, host: Host, choice: Choice) {
+  await expect(host.ready(choice.agent)).toBeChecked()
+  await host.launcher.getByRole("button", { name: new RegExp(`^${choice.agent.name} model: `) }).click()
+  const models = page.getByRole("dialog", { name: "Choose model", exact: true })
+  for (const other of choice.others ?? [])
+    await expect(models.getByRole("button", { name: startsWith(other) })).toBeVisible()
+  await models.getByRole("button", { name: startsWith(choice.model) }).click()
+  await expect(models).toBeHidden()
+  await expect(host.ready(choice.agent)).toBeChecked()
+}
+
+function startsWith(label: string) {
+  return new RegExp(`^${label.replace(/[()]/g, "\\$&")}`)
 }
 
 /** The last headless run of `cli`: the fake logs --version, status and model probes too. */
@@ -61,29 +118,23 @@ test("Claude Code from Host locally gets the repository's rules, answers in Vect
   // A repository rule, as Vector saves one (the desktop's repo-rules handler): it is written to .vector/RULES.md.
   await stand.call("/rules/save", { args: [{ repositoryPath: project, description: RULE, filePatterns: [] }] })
   expect(readFileSync(path.join(project, ".vector", "RULES.md"), "utf8")).toContain(RULE)
-  await bridgeDesktop(page, stand, ["/src/pages/layout-new.tsx", "/src/features/agents/"])
+  await bridgeDesktop(page, stand, LAUNCHER)
   await openProject(page, project)
   await newSession(page)
   await sendPrompt(page, `Get ready ${hello}`)
   await waitForReply(page, "Ready.")
 
-  const { launcher, agents } = await openHostLocally(page)
+  const host = await openHostLocally(page)
   // Both fakes are found, installed and signed in, through their own --version and status commands.
-  await expect(agents.getByRole("button", { name: "Claude Code, Anthropic, Ready", exact: true })).toBeVisible()
-  await expect(agents.getByRole("button", { name: "Codex, OpenAI, Ready", exact: true })).toBeVisible()
+  await expect(host.ready(CLAUDE)).toBeVisible()
+  await expect(host.ready(CODEX)).toBeVisible()
   expect(stand.cliCalls().filter((call) => call.cli === "claude").map((call) => call.args)).toContainEqual([
     "auth",
     "status",
   ])
-  await agents.getByRole("button", { name: "Claude Code, Anthropic, Ready", exact: true }).click()
-  await agents.getByRole("button", { name: /^Claude Code model: / }).click()
-  await agents.getByRole("radiogroup", { name: "Claude Code models" }).getByRole("radio", { name: /^Sonnet \(latest\)/ }).click()
-  await agents.getByRole("button", { name: "Use Claude Code", exact: true }).click()
-  await expect(agents).toBeHidden()
-  await expect(launcher.getByRole("button", { name: "Host locally: Claude Code, Ready", exact: true })).toBeVisible()
-  await expect(launcher.getByRole("button", { name: "Claude Code model: Sonnet (latest)", exact: true })).toBeVisible()
-  await launcher.getByRole("textbox", { name: "Agent instructions" }).fill(`Write a note ${mission}`)
-  await launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
+  await useAgent(page, host, { agent: CLAUDE, model: "Sonnet (latest)" })
+  await instructAgent(host.launcher, `Write a note ${mission}`)
+  await host.launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
 
   // Its answer shows as a chat.
   const chat = page.getByRole("log", { name: "Claude Code conversation" })
@@ -124,27 +175,21 @@ test("Codex lists its own models in Host locally and runs on the one picked", as
   const mission = token("codex-note")
   await model.queue({ match: hello, text: "Ready." })
   const stand = await desktop.start()
-  await bridgeDesktop(page, stand, ["/src/pages/layout-new.tsx", "/src/features/agents/"])
+  await bridgeDesktop(page, stand, LAUNCHER)
   await openProject(page, project)
   await newSession(page)
   await sendPrompt(page, `Get ready ${hello}`)
   await waitForReply(page, "Ready.")
 
-  const { launcher, agents } = await openHostLocally(page)
-  await agents.getByRole("button", { name: "Codex, OpenAI, Ready", exact: true }).click()
-  await agents.getByRole("button", { name: /^Codex model: / }).click()
+  const host = await openHostLocally(page)
   // The list is what `codex debug models` printed, not Vector's built-in fallback.
-  const models = agents.getByRole("radiogroup", { name: "Codex models" })
-  await expect(models.getByRole("radio", { name: /^GPT Fake Codex/ })).toBeVisible()
-  await models.getByRole("radio", { name: /^GPT Fake Mini/ }).click()
+  await useAgent(page, host, { agent: CODEX, model: "GPT Fake Mini", others: ["GPT Fake Codex"] })
   expect(stand.cliCalls().filter((call) => call.cli === "codex").map((call) => call.args)).toContainEqual([
     "debug",
     "models",
   ])
-  await agents.getByRole("button", { name: "Use Codex", exact: true }).click()
-  await expect(launcher.getByRole("button", { name: "Host locally: Codex, Ready", exact: true })).toBeVisible()
-  await launcher.getByRole("textbox", { name: "Agent instructions" }).fill(`Write a codex note ${mission}`)
-  await launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
+  await instructAgent(host.launcher, `Write a codex note ${mission}`)
+  await host.launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
 
   await expect(page.getByRole("log", { name: "Codex conversation" })).toContainText("Fake Codex wrote codex-note.txt.")
   const workspace = await settled(stand)

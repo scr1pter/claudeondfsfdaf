@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { oneClick, oneKey } from "@/utils/one-press"
 import type { MigrationReview, MigrationState, SqlResult, SupabaseProgress, SupabaseProjects } from "./supabase-api"
 import { createConfirm, failed, PanelHead, type SupabasePanelProps } from "./supabase-ui"
 import "./supabase.css"
@@ -332,7 +333,8 @@ export function SupabaseDatabase(
                     data-variant="primary"
                     type="button"
                     disabled={!organizationName().trim() || Boolean(busy())}
-                    onClick={() => confirm.ask("organization", () => void createOrganization())}
+                    onKeyDown={oneKey}
+                    onClick={oneClick(() => confirm.ask("organization", () => void createOrganization()))}
                   >
                     {busy() === "organization"
                       ? "Creating…"
@@ -385,7 +387,8 @@ export function SupabaseDatabase(
                     data-variant="primary"
                     type="button"
                     disabled={!organization() || Boolean(busy())}
-                    onClick={() => confirm.ask("create", () => void create(organization(), region()))}
+                    onKeyDown={oneKey}
+                    onClick={oneClick(() => confirm.ask("create", () => void create(organization(), region())))}
                   >
                     {busy() === "create"
                       ? "Creating…"
@@ -419,7 +422,8 @@ export function SupabaseDatabase(
                 class="cloud-button"
                 type="button"
                 disabled={Boolean(busy()) || !linkedProject()}
-                onClick={() => confirm.ask("power", () => void pauseOrRestore())}
+                onKeyDown={oneKey}
+                onClick={oneClick(() => confirm.ask("power", () => void pauseOrRestore()))}
               >
                 {busy() === "power"
                   ? "Working…"
@@ -436,7 +440,8 @@ export function SupabaseDatabase(
                 data-variant="danger"
                 type="button"
                 disabled={Boolean(busy())}
-                onClick={() => confirm.ask("unlink", () => void unlink())}
+                onKeyDown={oneKey}
+                onClick={oneClick(() => confirm.ask("unlink", () => void unlink()))}
               >
                 {confirm.armed() === "unlink" ? "Confirm unlink?" : "Unlink"}
               </button>
@@ -452,7 +457,8 @@ export function SupabaseDatabase(
                 class="cloud-button"
                 type="button"
                 disabled={Boolean(busy())}
-                onClick={() => confirm.ask("database-url", () => void writeDatabaseUrl())}
+                onKeyDown={oneKey}
+                onClick={oneClick(() => confirm.ask("database-url", () => void writeDatabaseUrl()))}
               >
                 {confirm.armed() === "database-url" ? "Write the password into .env?" : "Write DATABASE_URL"}
               </button>
@@ -492,7 +498,8 @@ export function SupabaseDatabase(
                 data-variant="danger"
                 type="button"
                 disabled={Boolean(busy())}
-                onClick={() => confirm.ask("rotate", () => void rotate())}
+                onKeyDown={oneKey}
+                onClick={oneClick(() => confirm.ask("rotate", () => void rotate()))}
               >
                 {busy() === "rotate"
                   ? "Rotating…"
@@ -546,7 +553,8 @@ export function SupabaseDatabase(
                     data-variant="danger"
                     type="button"
                     disabled={Boolean(busy())}
-                    onClick={() => confirm.ask("rollback", () => void rollback(candidate().name))}
+                    onKeyDown={oneKey}
+                    onClick={oneClick(() => confirm.ask("rollback", () => void rollback(candidate().name)))}
                   >
                     {confirm.armed() === "rollback" ? `Undo ${candidate().name}?` : "Roll back latest"}
                   </button>

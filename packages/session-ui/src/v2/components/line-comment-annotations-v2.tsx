@@ -23,6 +23,8 @@ type LineCommentControllerV2Props<T extends LineCommentShape> = {
   onDelete?: (comment: T) => void
   renderCommentActions?: (comment: T, controls: { edit: VoidFunction; remove: VoidFunction }) => JSX.Element
   editSubmitLabel?: string
+  /** Pointing at a comment lights its lines, and so does writing one, after which they stay lit. On unless `false`. */
+  lights?: boolean
   /** After a draft or an edit is submitted or cancelled; its textarea has unmounted. */
   onEditorClose?: VoidFunction
 }
@@ -98,6 +100,7 @@ export function createLineCommentControllerV2<T extends LineCommentShape>(props:
   const i18n = useI18n()
   const note = createLineCommentState<string>(props.state)
   const closeEditor = () => {
+    if (props.lights === false) note.select(null)
     note.cancelDraft()
     props.onEditorClose?.()
   }
@@ -151,7 +154,9 @@ export function createLineCommentControllerV2<T extends LineCommentShape>(props:
               }
             : undefined
         },
-        onMouseEnter: () => note.hoverComment(comment.selection),
+        onMouseEnter: () => {
+          if (props.lights !== false) note.hoverComment(comment.selection)
+        },
         onClick: () => {
           if (note.isEditing(comment.id)) return
           note.toggleComment(comment.id, comment.selection)
@@ -191,7 +196,7 @@ export function createLineCommentControllerV2<T extends LineCommentShape>(props:
   const onLineSelected = (range: SelectedLineRange | null) => {
     if (!range) {
       note.select(null)
-      note.cancelDraft()
+      note.closeEmptyDraft()
       return
     }
 
@@ -200,7 +205,7 @@ export function createLineCommentControllerV2<T extends LineCommentShape>(props:
 
   const onLineSelectionEnd = (range: SelectedLineRange | null) => {
     if (!range) {
-      note.cancelDraft()
+      note.closeEmptyDraft()
       return
     }
 

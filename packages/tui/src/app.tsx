@@ -774,9 +774,11 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
             `Allow this repository's settings, skills, plugins, and configured commands from ${status.data.workspace}? Only approve repositories whose code you trust.`,
           )
           if (approved !== true) return
-          const result = await sdk.client.config.trust.approve(undefined, { throwOnError: true }).catch((error) => {
-            toast.show({ message: `Could not trust this repository: ${String(error)}`, variant: "error" })
-          })
+          const result = await sdk.client.config.trust
+            .approve({ fingerprint: status.data.fingerprint }, { throwOnError: true })
+            .catch((error) => {
+              toast.show({ message: `Could not trust this repository: ${String(error)}`, variant: "error" })
+            })
           if (!result) return
           // An untrusted answer is a refusal: the settings changed after Vector read them, and nothing was approved.
           if (!result.data.trusted)

@@ -1,14 +1,17 @@
 import { createEffect, onCleanup } from "solid-js"
 import { useSettings } from "@/context/settings"
+import { signatureByDefault } from "./default.js"
 
 /** localStorage mirror read by public/vector-theme-preload.js before first paint. */
 export const SIGNATURE_MIRROR_KEY = "vector.signature.v1"
+const byDefault = signatureByDefault(import.meta.env.VITE_VECTOR_CHANNEL)
 
 export function readSignatureMirror(storage: Pick<Storage, "getItem"> | undefined = safeStorage()): boolean {
   try {
-    return storage?.getItem(SIGNATURE_MIRROR_KEY) === "1"
+    const saved = storage?.getItem(SIGNATURE_MIRROR_KEY)
+    return saved ? saved === "1" : byDefault
   } catch {
-    return false
+    return byDefault
   }
 }
 
@@ -17,7 +20,8 @@ export function writeSignatureMirror(
   storage: Pick<Storage, "setItem" | "removeItem"> | undefined = safeStorage(),
 ) {
   try {
-    if (on) storage?.setItem(SIGNATURE_MIRROR_KEY, "1")
+    // Off is stored only where a missing mirror reads as on.
+    if (on || byDefault) storage?.setItem(SIGNATURE_MIRROR_KEY, on ? "1" : "0")
     else storage?.removeItem(SIGNATURE_MIRROR_KEY)
   } catch {}
 }

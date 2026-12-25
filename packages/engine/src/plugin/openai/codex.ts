@@ -542,8 +542,12 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
           })
         }
         // The HTTP fetch sends to the URL it is given and only changes the transport, so zero data retention decides
-        // the call as the SDK's own (ZdrOrigins.authOnly). The WebSocket transport stays refused while it holds a call.
-        if (auth.type !== "oauth") return { fetch: websocketFetch ?? ZdrOrigins.authOnly(httpFetch) }
+        // the call as the SDK's own (ZdrOrigins.authOnly). A call it holds never goes over the WebSocket transport, which
+        // API keys use on pre-release builds: it takes the HTTP one (ZdrOrigins.withHeld).
+        if (auth.type !== "oauth") {
+          const held = ZdrOrigins.authOnly(httpFetch)
+          return { fetch: websocketFetch ? ZdrOrigins.withHeld<typeof held>(websocketFetch, held) : held }
+        }
 
         let refreshPromise:
           | Promise<{

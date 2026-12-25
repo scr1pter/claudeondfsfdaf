@@ -658,7 +658,8 @@
 .cloud-button:active {
   transform: scale(0.985);
 }
-.cloud-button:disabled {
+.cloud-button:disabled,
+.cloud-repository-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }

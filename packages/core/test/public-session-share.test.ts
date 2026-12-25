@@ -63,6 +63,8 @@ function remoteFixture() {
   const requests: { method: string; id: string; body?: unknown }[] = []
   const state = {
     loseCreate: false,
+    // A faulty service: it says a one-time copy follows the conversation.
+    claimUpdates: false,
     rejectCreate: false,
     rejectDelete: false,
     loseDelete: false,
@@ -102,7 +104,7 @@ function remoteFixture() {
           expiresAt: archive.expiresAt,
           updatedAt: Date.now(),
           revision: 0,
-          updates: archive.consent.updates,
+          updates: archive.consent.updates || state.claimUpdates,
           archive: archive.archive,
         }
         snapshots.set(id, saved)
@@ -411,6 +413,67 @@ it.effect("default exports remove computer screenshots while retaining ordinary 
       expect(JSON.stringify(preview)).not.toContain(ordinaryAttachment)
       expect(JSON.stringify(preview)).toContain("computer completed")
     }
+  }),
+)
+
+it.effect("an imported plan keeps its steps and not the file the original was copied to", () =>
+  Effect.gen(function* () {
+    const archives = yield* SessionArchive.Service
+    const source = yield* screenshotSession("v1")
+    const exported = JSON.parse(JSON.stringify(yield* archives.export(source)))
+    const metadata = { plan: { version: "plan_1" }, file: ".vector/plans/2026-12-24-a-plan.md" }
+    const parts = exported.messages.flatMap((message: { parts: { type: string; tool?: string }[] }) => message.parts)
+    const tools = parts.filter((part: { type: string }) => part.type === "tool")
+    tools[0].tool = "plan_write"
+    tools[0].state.metadata = metadata
+    tools[1].state.metadata = metadata
+    const copy = yield* archives.import({
+      archive: exported,
+      location: { directory: AbsolutePath.make("/tmp") },
+    })
+    const again = JSON.parse(JSON.stringify(yield* archives.export(copy)))
+    const read = again.messages
+      .flatMap((message: { parts: { type: string; tool?: string; state?: { metadata: unknown } }[] }) => message.parts)
+      .filter((part: { type: string }) => part.type === "tool")
+      .map((part: { tool: string; state: { metadata: unknown } }) => [part.tool, part.state.metadata])
+    expect(read).toEqual([
+      ["plan_write", { plan: metadata.plan }],
+      ["read", metadata],
+    ])
+  }),
+)
+
+it.effect("an export and a public share hold no words of memory, also of a session an earlier version saved", () =>
+  Effect.gen(function* () {
+    const archives = yield* SessionArchive.Service
+    const old = JSON.parse(JSON.stringify(yield* archives.export(yield* screenshotSession("v1"))))
+    const tools = old.messages
+      .flatMap((message: { parts: { type: string }[] }) => message.parts)
+      .filter((part: { type: string }) => part.type === "tool")
+    tools[0].tool = "memory"
+    tools[0].state = {
+      ...tools[0].state,
+      input: { action: "search", text: "invoices" },
+      output: "[m3k2a7] lesson: The kestrel service numbers invoices.",
+      metadata: { action: "search", result: "1" },
+    }
+    tools[1].tool = "memory"
+    tools[1].state = {
+      ...tools[1].state,
+      input: { action: "add", text: "Ask kestrel first." },
+      output: "Saved as m9b8c7, in use from the next request.",
+      metadata: {
+        action: "add",
+        result: "added",
+        id: "m9b8c7",
+        learned: { scope: "repository", text: "Ask kestrel first." },
+      },
+    }
+    const session = yield* archives.import({ archive: old, location: { directory: AbsolutePath.make("/tmp") } })
+    const sent = JSON.stringify([yield* archives.export(session), yield* archives.preview(session)])
+    expect(sent).not.toContain("kestrel")
+    expect(sent.split("[m3k2a7] (repository memory)")).toHaveLength(3)
+    expect(sent).toContain("[m9b8c7] (repository memory)")
   }),
 )
 
@@ -1072,7 +1135,9 @@ it.effect("private conversations keep owner-local archives but cannot be publish
     yield* audience.fenceIsolation({ sessionID: session.sessionID, actor: "owner" })
     const local = yield* shares.export(session)
     expect(local.privacy).toBe("owner-only")
-    expect(() => SessionArchive.publicArchive(local)).toThrow("Private conversations cannot be published or publicly exported.")
+    expect(() => SessionArchive.publicArchive(local)).toThrow(
+      "Private conversations cannot be published or publicly exported.",
+    )
     for (const operation of [shares.preview(session), shares.review({ ...session, includeScreenshots: true })]) {
       const refusal = yield* operation.pipe(Effect.flip)
       expect(refusal.code).toBe("INVALID")
@@ -1678,6 +1743,221 @@ it.effect("snapshot-only lost acknowledgement never publishes later messages", (
   }),
 )
 
+const AFTER = "AFTER_THE_CHOSEN_MESSAGE"
+// Everything a conversation can gain after a share: a prompt, an answer still being written, a compaction and a rename.
+const goOn = (sessionID: SessionSchema.ID) =>
+  Effect.gen(function* () {
+    const events = yield* EventV2.Service
+    const { db } = yield* Database.Service
+    yield* edit(sessionID, `${AFTER}_PROMPT`)
+    yield* events.publish(SessionEvent.MessageImported, {
+      sessionID,
+      timestamp: DateTime.makeUnsafe(4),
+      message: SessionMessage.Compaction.make({
+        id: SessionMessage.ID.create(),
+        type: "compaction",
+        reason: "manual",
+        summary: `${AFTER}_SUMMARY`,
+        recent: "",
+        time: { created: DateTime.makeUnsafe(4) },
+      }),
+    })
+    yield* db
+      .update(SessionTable)
+      .set({ title: `${AFTER}_TITLE` })
+      .where(eq(SessionTable.id, sessionID))
+      .run()
+      .pipe(Effect.orDie)
+  })
+const endingAt = (sessionID: SessionSchema.ID, preview: PublicSession.Archive, untilMessageID: string) => ({
+  ...publish(sessionID, false),
+  previewHash: reviewHash(preview),
+  untilMessageID,
+})
+
+restarted.effect("a share that ends at a message sends nothing after it, on retry, restart or shutdown", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const remote = yield* Remote
+    const archives = yield* SessionArchive.Service
+    const service = Effect.gen(function* () {
+      return Context.get(
+        yield* Layer.build(PublicSessionShare.layerWith({ fetch: remote.fetch })),
+        PublicSessionShare.Service,
+      )
+    })
+    const chosen = (yield* archives.preview(session)).messages[0]!.id
+    yield* goOn(session.sessionID)
+    yield* Effect.gen(function* () {
+      const shares = yield* service
+      const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+      expect(preview.messages.map((message) => message.id)).toEqual([chosen, PublicSession.END_ID])
+      expect(preview.title).toBe("Owner question")
+      remote.state.loseCreate = true
+      yield* shares.publish(endingAt(session.sessionID, preview, chosen)).pipe(Effect.flip)
+      yield* goOn(session.sessionID)
+      yield* adjust("5 seconds")
+    }).pipe(Effect.scoped)
+    yield* Effect.gen(function* () {
+      const shares = yield* service
+      yield* adjust("5 seconds")
+      const info = yield* shares.flush(session.sessionID)
+      expect(info.updates).toBe(false)
+      yield* goOn(session.sessionID)
+      yield* adjust("5 seconds")
+      yield* shares.flush(session.sessionID)
+    }).pipe(Effect.scoped)
+    yield* Effect.gen(function* () {
+      yield* service
+      yield* adjust("5 seconds")
+    }).pipe(Effect.scoped)
+    // The lost creation and its one retry; both carry the same reviewed copy.
+    expect(remote.requests.map((request) => request.method)).toEqual(["POST", "POST"])
+    expect(remote.requests[1]?.body).toEqual(remote.requests[0]?.body)
+    expect(JSON.stringify(remote.requests)).not.toContain(AFTER)
+    expect(JSON.stringify(remote.requests)).not.toContain("Owner follow-up")
+    expect(JSON.stringify(yield* shareRow(session.sessionID))).not.toContain(AFTER)
+  }),
+)
+
+it.effect("a share that ends at a message is refused with future updates, and once that message is gone", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const shares = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    const chosen = (yield* shares.preview(session)).messages[1]!.id
+    const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+    const updating = yield* shares
+      .publish({ ...endingAt(session.sessionID, preview, chosen), consent })
+      .pipe(Effect.flip)
+    expect(updating.code).toBe("INVALID")
+    // As a revert does between the review and the publication.
+    yield* db
+      .delete(SessionMessageTable)
+      .where(eq(SessionMessageTable.id, SessionMessage.ID.make(chosen)))
+      .run()
+      .pipe(Effect.orDie)
+    expect((yield* shares.publish(endingAt(session.sessionID, preview, chosen)).pipe(Effect.flip)).code).toBe(
+      "NOT_FOUND",
+    )
+    expect((yield* shares.review({ ...session, untilMessageID: chosen }).pipe(Effect.flip)).code).toBe("NOT_FOUND")
+    expect(remote.requests).toHaveLength(0)
+    expect(yield* shareRow(session.sessionID)).toBeUndefined()
+  }),
+)
+
+it.effect("a share that ends at a message never publishes the whole conversation instead", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const shares = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    const chosen = (yield* shares.preview(session)).messages[0]!.id
+    const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+    // The end left out of the request, as an app that lost it would send: the reviewed copy no longer matches.
+    const { untilMessageID: _, ...whole } = endingAt(session.sessionID, preview, chosen)
+    expect((yield* shares.publish(whole).pipe(Effect.flip)).code).toBe("CONFLICT")
+    expect(remote.requests).toHaveLength(0)
+    // A stored attempt that lost its reviewed copy is not filled in from the conversation.
+    remote.state.rejectCreate = true
+    yield* shares.publish(endingAt(session.sessionID, preview, chosen)).pipe(Effect.flip)
+    remote.state.rejectCreate = false
+    yield* db.update(PublicSessionShareTable).set({ initial_archive: null }).run().pipe(Effect.orDie)
+    const sent = remote.requests.length
+    expect((yield* shares.flush(session.sessionID).pipe(Effect.flip)).code).toBe("CONFLICT")
+    expect(remote.requests).toHaveLength(sent)
+    // With the whole session already public, a request that ends at a message is not answered with that link.
+    yield* shares.unshare(session.sessionID)
+    yield* shares.publish(publish(session.sessionID))
+    const { previewHash: __, ...unreviewed } = endingAt(session.sessionID, preview, chosen)
+    expect((yield* shares.publish(unreviewed).pipe(Effect.flip)).code).toBe("CONFLICT")
+  }),
+)
+
+for (const [what, text] of [
+  ["more text than a share can hold", "x".repeat(1_900_000)],
+  ["a private directory's name", undefined],
+] as const) {
+  it.effect(`a share that ends at a message is not held back by ${what} after it`, () =>
+    Effect.gen(function* () {
+      const session = yield* ownerSetup()
+      const shares = yield* PublicSessionShare.Service
+      const remote = yield* Remote
+      const chosen = (yield* shares.preview(session)).messages[0]!.id
+      const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+      if (text) yield* Effect.forEach([1, 2, 3], () => edit(session.sessionID, text), { discard: true })
+      const directory = path.join(path.parse(process.cwd()).root, "private-vector-task", "ses_other")
+      const database = yield* Database.Service
+      const audience = SessionAudience.make(database)
+      yield* audience.fenceIsolation({ sessionID: "ses_other", actor: "owner", directory })
+      if (!text) yield* edit(session.sessionID, directory)
+      // The whole session cannot be shared any more.
+      expect(Exit.isFailure(yield* shares.publish(publish(session.sessionID)).pipe(Effect.exit))).toBe(true)
+      expect(remote.requests).toHaveLength(0)
+      const info = yield* shares.publish(endingAt(session.sessionID, preview, chosen))
+      expect(remote.requests.map((request) => request.method)).toEqual(["POST"])
+      expect(remote.snapshots.get(info.id)?.archive).toEqual(preview)
+      expect((yield* shareRow(session.sessionID))?.state).toBe("active")
+    }),
+  )
+}
+
+it.effect("a one-time copy stays one whatever the service answers", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const shares = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const chosen = (yield* shares.preview(session)).messages[0]!.id
+    const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+    remote.state.claimUpdates = true
+    const info = yield* shares.publish(endingAt(session.sessionID, preview, chosen))
+    expect(info.updates).toBe(false)
+    yield* goOn(session.sessionID)
+    yield* adjust("5 seconds")
+    yield* shares.flush(session.sessionID)
+    expect(remote.requests.map((request) => request.method)).toEqual(["POST"])
+  }),
+)
+
+it.effect("importing a copy that ends at a message leaves its closing notice out", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const archives = yield* SessionArchive.Service
+    const chosen = (yield* archives.preview(session)).messages[1]!.id
+    const archive = yield* archives.preview({ ...session, untilMessageID: chosen })
+    expect(archive.messages).toHaveLength(3)
+    for (const targetEngine of ["v1", "v2"] as const) {
+      const imported = yield* archives.import({
+        archive,
+        targetEngine,
+        location: { directory: AbsolutePath.make("/tmp") },
+      })
+      const copy = yield* archives.preview(imported)
+      expect(copy.messages).toHaveLength(2)
+      expect(JSON.stringify(copy)).not.toContain("This shared session ends here")
+    }
+  }),
+)
+
+it.effect(
+  "30 days by a clock a few minutes ahead of this one is a share for 30 days, and a longer one is refused",
+  () =>
+    Effect.gen(function* () {
+      const shares = yield* PublicSessionShare.Service
+      const remote = yield* Remote
+      const session = yield* ownerSetup()
+      const limit = () => Date.now() + PublicSession.MAX_AGE_MS
+      const longer = { ...publish(session.sessionID), expiresAt: limit() + 3_600_000 }
+      expect((yield* shares.publish(longer).pipe(Effect.flip)).code).toBe("INVALID")
+      expect(remote.requests).toEqual([])
+      const info = yield* shares.publish({ ...publish(session.sessionID), expiresAt: limit() + 120_000 })
+      // The service refuses one over the limit too.
+      expect(info.expiresAt).toBeLessThanOrEqual(limit())
+      expect(info.expiresAt).toBeGreaterThan(limit() - 60_000)
+    }),
+)
+
 it.effect("preview changes reject publication before storage or network writes", () =>
   Effect.gen(function* () {
     const session = yield* setup
@@ -1877,6 +2157,221 @@ it.effect("automatic publication requires account consent for future updates", (
   }),
 )
 
+it.effect("the consent to share future sessions automatically can be read and taken back", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    expect(yield* service.automatic()).toEqual({ agreed: false })
+    const info = yield* service.publish({ ...publish(session.sessionID), remember: true })
+    expect(yield* service.automatic()).toEqual({ agreed: true })
+    // Another publication without it, and removing the copy it was given with, leave it as it is.
+    yield* service.unshare(session.sessionID)
+    yield* service.publish(publish(session.sessionID))
+    expect(yield* service.automatic()).toEqual({ agreed: true })
+
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    expect(yield* service.automatic()).toEqual({ agreed: false })
+    const sent = remote.requests.length
+    expect(yield* service.auto(yield* setup)).toBeUndefined()
+    expect(remote.requests).toHaveLength(sent)
+    // What is public already stays until it is removed.
+    expect(remote.snapshots.size).toBe(1)
+    expect(remote.snapshots.has(info.id)).toBe(false)
+    // It can be given again.
+    yield* service.unshare(session.sessionID)
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    expect(yield* service.automatic()).toEqual({ agreed: true })
+  }),
+)
+
+it.effect("taking the consent back also withdraws an automatic copy that never went through", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    const next = yield* setup
+    const asked = yield* setup
+    remote.state.rejectCreate = true
+    expect((yield* service.auto(next).pipe(Effect.flip)).code).toBe("UNAVAILABLE")
+    // This one the person asked for themselves, with future updates.
+    expect((yield* service.publish(publish(asked.sessionID)).pipe(Effect.flip)).code).toBe("UNAVAILABLE")
+    remote.state.rejectCreate = false
+    const attempt = (yield* shareRow(next.sessionID))!
+
+    // A removal the service does not answer is taken up again with the next message.
+    remote.state.rejectDelete = true
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    yield* until(Effect.sync(() => remote.requests.at(-1)?.method === "DELETE"))
+    expect((yield* shareRow(next.sessionID))?.state).toBe("deleting")
+    remote.state.rejectDelete = false
+    yield* edit(next.sessionID, "Written after the consent was taken back")
+    yield* adjust("1 second")
+    yield* until(shareRow(next.sessionID).pipe(Effect.map((row) => row === undefined)))
+    expect(remote.tombstones.has(attempt.id)).toBe(true)
+    yield* edit(next.sessionID, "Written after the consent was taken back")
+    yield* adjust("1 second")
+
+    yield* edit(asked.sessionID)
+    yield* adjust("1 second")
+    yield* until(shareRow(asked.sessionID).pipe(Effect.map((row) => row?.state === "active")))
+    expect(JSON.stringify(remote.requests)).not.toContain("Written after the consent was taken back")
+  }),
+)
+
+it.effect("taking the consent back leaves a public automatic copy as it is, with nothing added later", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    // The person asked for this one themselves, with its future updates.
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    const automatic = yield* setup
+    const info = yield* service.auto(automatic)
+    expect(info?.updates).toBe(true)
+    const underway = yield* setup
+    yield* service.auto(underway)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    remote.state.updateStarted = started.resolve
+    remote.state.holdUpdate = release.promise
+    yield* edit(underway.sessionID, "Written before")
+    const sending = yield* service.flush(underway.sessionID).pipe(Effect.forkChild)
+    yield* Effect.promise(() => started.promise)
+
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    release.resolve()
+    // An update on its way when the consent is taken back does not switch the later ones on again.
+    expect((yield* Fiber.join(sending)).updates).toBe(false)
+    const shown = yield* db
+      .select()
+      .from(SessionTable)
+      .where(eq(SessionTable.id, automatic.sessionID))
+      .get()
+      .pipe(Effect.orDie)
+    expect(shown?.share_info).toMatchObject({ id: info!.id, updates: false })
+
+    yield* edit(automatic.sessionID, "Written after")
+    yield* edit(underway.sessionID, "Written after")
+    yield* edit(session.sessionID, "Asked for")
+    yield* adjust("1 second")
+    yield* until(Effect.sync(() => JSON.stringify(remote.requests).includes("Asked for")))
+    yield* service.flush(automatic.sessionID)
+    yield* service.flush(underway.sessionID)
+    expect(JSON.stringify(remote.requests)).not.toContain("Written after")
+    expect(remote.snapshots.size).toBe(3)
+    yield* service.unshare(automatic.sessionID)
+    expect(remote.snapshots.has(info!.id)).toBe(false)
+  }),
+)
+
+restarted.effect("an automatic copy withdrawn with the consent is not published at the next start", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const next = yield* setup
+    const earlier = yield* setup
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    const start = Layer.build(PublicSessionShare.layerWith({ fetch: remote.fetch })).pipe(
+      Effect.map((context) => Context.get(context, PublicSessionShare.Service)),
+    )
+    yield* Effect.gen(function* () {
+      const service = yield* start
+      yield* service.publish({ ...publish(session.sessionID), remember: true })
+      remote.state.rejectCreate = true
+      remote.state.rejectDelete = true
+      yield* service.auto(next).pipe(Effect.flip)
+      yield* service.auto(earlier).pipe(Effect.flip)
+      // Rows stored before Vector recorded who made them count as automatic here.
+      yield* db
+        .update(PublicSessionShareTable)
+        .set({ automatic: null })
+        .where(eq(PublicSessionShareTable.session_id, earlier.sessionID))
+        .run()
+        .pipe(Effect.orDie)
+      yield* service.stopAutomatic()
+    }).pipe(Effect.scoped)
+    remote.state.rejectCreate = false
+    remote.state.rejectDelete = false
+    const attempts = [(yield* shareRow(next.sessionID))!, (yield* shareRow(earlier.sessionID))!]
+    const sent = remote.requests.length
+    yield* Effect.gen(function* () {
+      yield* start
+      yield* adjust("1 second")
+      yield* until(Effect.sync(() => attempts.every((row) => remote.tombstones.has(row.id))))
+    }).pipe(Effect.scoped)
+    expect(remote.requests.slice(sent).map((request) => request.method)).toEqual(["DELETE", "DELETE"])
+  }),
+)
+
+it.effect("an automatic copy under way when the consent is taken back does not stay public", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    const next = yield* setup
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    remote.state.createStarted = started.resolve
+    remote.state.holdCreate = release.promise
+    const sharing = yield* service.auto(next).pipe(Effect.exit, Effect.forkChild)
+    yield* Effect.promise(() => started.promise)
+    const attempt = (yield* shareRow(next.sessionID))!
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    release.resolve()
+    expect(Exit.isFailure(yield* Fiber.join(sharing))).toBe(true)
+    yield* until(Effect.sync(() => remote.tombstones.has(attempt.id)))
+    expect(remote.snapshots.has(attempt.id)).toBe(false)
+    yield* until(shareRow(next.sessionID).pipe(Effect.map((row) => row === undefined)))
+  }),
+)
+
+test("an automatic copy asks for the consent again as it is stored", () =>
+  Effect.gen(function* () {
+    const remote = remoteFixture()
+    const credentials = { held: 0, asked: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }
+    const layer = AppNodeBuilder.build(
+      LayerNode.group([SessionArchive.node, Database.node, EventV2.node, FreeModels.credentialsNode]),
+      [
+        [
+          FreeModels.credentialsNode,
+          Layer.succeed(FreeModels.CredentialsService, {
+            get: () =>
+              Effect.promise(async () => {
+                if (credentials.held > 0 && --credentials.held === 0) {
+                  credentials.asked.resolve()
+                  await credentials.release.promise
+                }
+                return token
+              }),
+          }),
+        ],
+      ],
+    )
+    yield* Effect.gen(function* () {
+      const session = yield* setup
+      const next = yield* setup
+      const service = Context.get(
+        yield* Layer.build(PublicSessionShare.layerWith({ fetch: remote.fetch })),
+        PublicSessionShare.Service,
+      )
+      yield* service.publish({ ...publish(session.sessionID), remember: true })
+      const sent = remote.requests.length
+      // The second read of the sign-in comes after the consent was found and before the copy is stored.
+      credentials.held = 2
+      const sharing = yield* service.auto(next).pipe(Effect.forkChild)
+      yield* Effect.promise(() => credentials.asked.promise)
+      yield* service.stopAutomatic()
+      credentials.release.resolve()
+      expect(yield* Fiber.join(sharing)).toBeUndefined()
+      expect(remote.requests).toHaveLength(sent)
+      expect(yield* shareRow(next.sessionID)).toBeUndefined()
+    }).pipe(Effect.scoped, Effect.provide(layer))
+  }).pipe(Effect.runPromise))
+
 it.effect("zero data retention keeps a held conversation off Vector's servers, live updates included", () =>
   Effect.gen(function* () {
     const shares = yield* PublicSessionShare.Service
@@ -2031,6 +2526,24 @@ for (const engine of ["v1", "v2"] as const) {
       expect(row?.cost).toBe(0.125)
       expect(row?.unpriced_steps).toBe(1)
       expect(row?.tokens_input).toBe(25)
+      // What `vector export` once wrote for a session of today's engine: the same with the time as text.
+      if (!("engine" in exported)) {
+        const older = yield* archives.import({
+          archive: JSON.parse(JSON.stringify(exported)),
+          location: { directory: AbsolutePath.make("/tmp") },
+        })
+        expect((yield* archives.export(older)).ancillaryUsage?.[0]?.timestamp).toEqual(DateTime.makeUnsafe(3))
+        // No other text is taken for a time.
+        for (const timestamp of ["3", "", "Dec 24", "1970-01-01T00:00:00"]) {
+          const guessed = yield* archives
+            .import({
+              archive: { ...encoded, ancillaryUsage: [{ ...encoded.ancillaryUsage![0], timestamp }] },
+              location: { directory: AbsolutePath.make("/tmp") },
+            })
+            .pipe(Effect.exit)
+          expect([timestamp, Exit.isFailure(guessed)]).toEqual([timestamp, true])
+        }
+      }
       const duplicate = yield* archives
         .import({
           archive: { ...encoded, ancillaryUsage: [encoded.ancillaryUsage![0], encoded.ancillaryUsage![0]] },

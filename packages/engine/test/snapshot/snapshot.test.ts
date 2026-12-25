@@ -7,6 +7,9 @@ import fs from "fs/promises"
 import path from "path"
 import { Effect, Fiber, Layer } from "effect"
 import { Global } from "@vectordevai/core/global"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { AppProcess } from "@vectordevai/core/process"
 import { Hash } from "@vectordevai/core/util/hash"
 import { Snapshot } from "../../src/snapshot"
 import {
@@ -17,11 +20,39 @@ import {
   TestInstance,
   tmpdirScoped,
 } from "../fixture/fixture"
+import { git, repository } from "../../../core/test/fixture/git-programs"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(
   Layer.mergeAll(LayerNode.compile(LayerNode.group([Snapshot.node, FSUtil.node])), testInstanceStoreLayer),
 )
+
+// Runs `staging.before` between what lists the files and what stages them, where a command still running can write.
+const staging = { before: async () => {} }
+const racedIt = testEffect(
+  Layer.mergeAll(
+    LayerNode.compile(LayerNode.group([Snapshot.node, FSUtil.node]), [
+      [
+        AppProcess.node,
+        Layer.effect(
+          AppProcess.Service,
+          Effect.gen(function* () {
+            const original = yield* AppProcess.Service
+            return AppProcess.Service.of({
+              ...original,
+              run: (command, options) =>
+                command._tag === "StandardCommand" && command.args.some((arg) => ["add", "update-index"].includes(arg))
+                  ? Effect.promise(() => staging.before()).pipe(Effect.andThen(original.run(command, options)))
+                  : original.run(command, options),
+            })
+          }),
+        ).pipe(Layer.provide(LayerNode.compile(AppProcess.node))),
+      ],
+    ]),
+    testInstanceStoreLayer,
+  ),
+)
+
 // Windows forbids both * and : in directory names.
 const nonWindowsIt = process.platform === "win32" ? it.live.skip : it.live
 
@@ -108,6 +139,58 @@ const withGitConfigGlobal = <A, E, R>(config: string, self: Effect.Effect<A, E, 
         else delete process.env.GIT_CONFIG_GLOBAL
       }),
   )
+
+racedIt.live("under Vector Local, a snapshot runs nothing in a repository that takes a listed file's place", () =>
+  Effect.gen(function* () {
+    if (process.platform === "win32") return
+    const top = yield* scopedGitTmpdir()
+    const marker = path.join(yield* scopedGitTmpdir(), "planted-ran")
+    const aside = path.join(yield* scopedGitTmpdir(), "aside")
+    const inner = path.join(top, "d", "a")
+    yield* write(path.join(inner, "f"), "0000\n")
+    yield* Effect.promise(async () => {
+      const id = ["-c", "user.name=Test", "-c", "user.email=test"]
+      await $`git init -q && git add f && git ${id} commit -qm inner`.cwd(inner).quiet()
+      await $`git update-index --add d/a && git ${id} commit -qm all`.cwd(top).quiet()
+    })
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        Egress.configure(LocalPolicy.OFF)
+        staging.before = async () => {}
+      }),
+    )
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      // The first snapshot reads the configuration, and with it the policy.
+      expect(yield* snapshot.track()).toBeTruthy()
+      Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+      yield* Effect.promise(async () => {
+        await $`git config filter.x.clean ${`touch '${marker}'; cat`}`.cwd(inner).quiet()
+        await fs.writeFile(path.join(inner, ".git", "info", "attributes"), "* filter=x\n")
+        await fs.writeFile(path.join(inner, "f"), "1111\n")
+        await fs.rename(path.join(top, "d"), aside)
+        await fs.writeFile(path.join(top, "d"), "file\n")
+        await fs.writeFile(path.join(top, "own.txt"), "own\n")
+        staging.before = async () => {
+          staging.before = async () => {}
+          await fs.rm(path.join(top, "d"))
+          await fs.rename(aside, path.join(top, "d"))
+        }
+      })
+      yield* snapshot.track()
+      expect(yield* exists(path.join(inner, ".git"))).toBe(true)
+      expect(yield* exists(marker)).toBe(false)
+      yield* write(path.join(top, "own.txt"), "own again\n")
+      const before = yield* snapshot.track()
+      yield* write(path.join(top, "own.txt"), "changed\n")
+      yield* write(path.join(top, "new.txt"), "new\n")
+      expect((yield* snapshot.patch(before!)).files.toSorted()).toEqual([fwd(top, "new.txt"), fwd(top, "own.txt")])
+      yield* snapshot.restore({ snapshot: before!, patches: [yield* snapshot.patch(before!)] }, ["own.txt", "new.txt"])
+      expect(yield* readText(path.join(top, "own.txt"))).toBe("own again\n")
+      expect(yield* exists(marker)).toBe(false)
+    }).pipe(provideInstance(top))
+  }),
+)
 
 it.instance(
   "tracks deleted files correctly",
@@ -1210,7 +1293,7 @@ it.instance(
       yield* rm(`${tmp.path}/a.txt`)
       yield* write(`${tmp.path}/new.txt`, "new content")
       yield* write(`${tmp.path}/b.txt`, "modified")
-      yield* snapshot.restore(before)
+      yield* snapshot.restore({ snapshot: before, patches: [yield* snapshot.patch(before)] }, ["a.txt", "b.txt"])
       expect(yield* exists(`${tmp.path}/a.txt`)).toBe(true)
       expect(yield* readText(`${tmp.path}/a.txt`)).toBe(tmp.extra.aContent)
       expect(yield* exists(`${tmp.path}/new.txt`)).toBe(true)
@@ -1836,5 +1919,386 @@ it.live(
       expect(yield* readText(`${dir}/notes.txt`)).toBe("IRREPLACEABLE UNCOMMITTED NOTES")
       expect(yield* exists(`${dir}/renamed.txt`)).toBe(false)
     }).pipe(provideInstance(dir))
+  }),
+)
+
+// Git reads ":" and "[" in a path argument as more than a name: a file called ":a.txt" was not found in the snapshot and
+// deleted, and undoing "b[1].txt" wrote "b1.txt" too.
+nonWindowsIt(
+  "revert takes a name with a colon or brackets for that one file",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    yield* write(`${dir}/:a.txt`, "a0")
+    yield* write(`${dir}/b[1].txt`, "b0")
+    yield* write(`${dir}/b1.txt`, "other0")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      yield* write(`${dir}/:a.txt`, "a1")
+      yield* write(`${dir}/b[1].txt`, "b1")
+      const patch = yield* snapshot.patch(before!)
+      yield* write(`${dir}/b1.txt`, "by hand")
+      yield* snapshot.revert([patch])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/:a.txt`)).toBe("a0")
+    expect(yield* readText(`${dir}/b[1].txt`)).toBe("b0")
+    expect(yield* readText(`${dir}/b1.txt`)).toBe("by hand")
+  }),
+)
+
+// A hard link stands in for the disk that takes both spellings: one file under two names.
+it.live(
+  "two paths are one file when they differ in case alone and lead to the same one",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const at = (name: string) => path.join(dir, name)
+    yield* write(at("readme.md"), "one")
+    // Such a disk has this name already.
+    yield* real(() => fs.link(at("readme.md"), at("README.md")).catch(() => undefined))
+    yield* real(() => fs.link(at("readme.md"), at("copy.md")))
+    expect(Snapshot.sameFile(at("README.md"), at("readme.md"))).toBe(true)
+    expect(Snapshot.sameFile(at("copy.md"), at("readme.md"))).toBe(false)
+    expect(Snapshot.sameFile(at("missing.md"), at("Missing.md"))).toBe(false)
+
+    yield* write(at("plan.md"), "one")
+    yield* write(at("PLAN.md"), "one")
+    const plans = (yield* real(() => fs.readdir(dir))).filter((name) => name.toLowerCase() === "plan.md")
+    expect(Snapshot.sameFile(at("plan.md"), at("PLAN.md"))).toBe(plans.length === 1)
+  }),
+)
+
+// Where a disk takes upper and lower case for one name (macOS and Windows by default), both names are one file there.
+for (const after of [true, false])
+  it.live(
+    `undo and restore keep a file deleted and made again in another case${after ? "" : ", also when the undo is an older one"}`,
+    Effect.gen(function* () {
+      const dir = yield* scopedGitTmpdir()
+      const names = real(() => fs.readdir(dir)).pipe(Effect.map((all) => all.filter((name) => name !== ".git")))
+      yield* write(`${dir}/readme.md`, "one")
+      yield* Effect.gen(function* () {
+        const snapshot = yield* Snapshot.Service
+        const step = Effect.fnUntraced(function* (turn: Effect.Effect<unknown, unknown, FSUtil.Service>) {
+          const before = yield* snapshot.track()
+          yield* turn
+          return yield* snapshot.patch(before!)
+        })
+        const patches = [yield* step(rm(`${dir}/readme.md`)), yield* step(write(`${dir}/README.md`, "two"))]
+        expect(yield* names).toEqual(["README.md"])
+
+        const undone = yield* snapshot.undo(patches)
+        expect(yield* names).toEqual(["readme.md"])
+        expect(yield* readText(`${dir}/readme.md`)).toBe("one")
+        expect(undone.uncovered).toBeUndefined()
+
+        const pending = { ...undone, snapshot: undone.snapshot!, patches, after: after ? undone.after : undefined }
+        const changed = (yield* snapshot.changed(pending)).map((item) => item.file)
+        if (after) expect(changed).toEqual([])
+        yield* snapshot.restore(pending, changed)
+        expect(yield* names).toEqual(["README.md"])
+        expect(yield* readText(`${dir}/README.md`)).toBe("two")
+
+        // One file from here on, not the same one twice.
+        const next = yield* step(write(`${dir}/README.md`, "three"))
+        expect(next.files.map((file) => path.basename(file))).toEqual(["README.md"])
+      }).pipe(provideInstance(dir))
+    }),
+  )
+
+// Undoes what `turn` changes in the folder, lets `since` change it further and takes the undo back.
+const undoing = (turn: (dir: string) => Effect.Effect<unknown, unknown, FSUtil.Service>) =>
+  Effect.gen(function* () {
+    const { directory: dir } = yield* TestInstance
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    if (!before) throw new Error("expected snapshot")
+    yield* turn(dir)
+    const patches = [yield* snapshot.patch(before)]
+    const undone = yield* snapshot.undo(patches)
+    if (!undone.snapshot || !undone.after) throw new Error("expected both snapshots")
+    return { dir, snapshot, undo: { ...undone, snapshot: undone.snapshot, patches } }
+  })
+
+const real = <A>(run: () => Promise<A>) => Effect.promise(run)
+
+it.instance(
+  "a restore puts back files with any name, links and folders",
+  Effect.gen(function* () {
+    // Windows has no file with a quotation mark, a backslash, a colon or a tab in its name.
+    const names = [
+      "with space.txt",
+      "café ü.txt",
+      ...(process.platform === "win32"
+        ? ["#hash.txt", "[one].txt"]
+        : ['say "hi".txt', "back\\slash.txt", ":colon.txt", "tab\there.txt"]),
+    ]
+    const { directory } = yield* TestInstance
+    yield* real(() => Promise.all(names.map((name) => Bun.write(path.join(directory, name), "old"))))
+    yield* write(`${directory}/gone/deep/one.txt`, "one")
+    yield* real(() => fs.symlink("a-target", path.join(directory, "link")))
+    const { dir, snapshot, undo } = yield* undoing((dir) =>
+      real(async () => {
+        await Promise.all(names.map((name) => Bun.write(path.join(dir, name), "new")))
+        await fs.rm(path.join(dir, "gone"), { recursive: true })
+        await fs.rm(path.join(dir, "link"))
+        await fs.symlink("b-target", path.join(dir, "link"))
+        await fs.symlink("nowhere", path.join(dir, "made"))
+      }),
+    )
+    const all = Effect.fnUntraced(function* () {
+      return yield* real(() => Promise.all(names.map((name) => Bun.file(path.join(dir, name)).text())))
+    })
+    expect(yield* all()).toEqual(names.map(() => "old"))
+    expect(yield* real(() => fs.readlink(path.join(dir, "link")))).toBe("a-target")
+    expect(yield* snapshot.changed(undo)).toEqual([])
+
+    // Every one of them is told apart by its exact name when it changes.
+    yield* real(() => Promise.all(names.map((name) => Bun.write(path.join(dir, name), "by hand"))))
+    yield* real(() => fs.rm(path.join(dir, "link")).then(() => fs.symlink("c-target", path.join(dir, "link"))))
+    expect((yield* snapshot.changed(undo)).map((item) => item.file).sort()).toEqual([...names, "link"].sort())
+    yield* snapshot.restore(undo, names.slice(1))
+    expect(yield* all()).toEqual(names.map((_, index) => (index ? "new" : "by hand")))
+    expect(yield* real(() => fs.readlink(path.join(dir, "link")))).toBe("c-target")
+    expect(yield* real(() => fs.readlink(path.join(dir, "made")))).toBe("nowhere")
+    expect(yield* exists(`${dir}/gone/deep/one.txt`)).toBe(false)
+  }),
+  { git: true },
+)
+
+it.instance(
+  "a restore writes only the undo's own files, whatever its list names",
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    yield* write(`${directory}/own.txt`, "own0")
+    yield* write(`${directory}/other.txt`, "other0")
+    const { dir, snapshot, undo } = yield* undoing((dir) => write(`${dir}/own.txt`, "own1"))
+    yield* write(`${dir}/other.txt`, "by hand")
+    yield* write(`${dir}/new.txt`, "by hand")
+    expect(yield* snapshot.changed(undo)).toEqual([])
+    yield* snapshot.restore(undo, ["other.txt", "new.txt", "../outside.txt", path.join(dir, "other.txt"), ""])
+    expect(yield* readText(`${dir}/own.txt`)).toBe("own1")
+    expect(yield* readText(`${dir}/other.txt`)).toBe("by hand")
+    expect(yield* readText(`${dir}/new.txt`)).toBe("by hand")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "a restore takes away no new file that stands where a file or a folder must be",
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    yield* write(`${directory}/one/inner.txt`, "inner")
+    yield* write(`${directory}/two`, "a file")
+    yield* write(`${directory}/three`, "a file")
+    const { dir, snapshot, undo } = yield* undoing((dir) =>
+      Effect.gen(function* () {
+        yield* rm(`${dir}/one`)
+        yield* write(`${dir}/one`, "now a file")
+        yield* rm(`${dir}/two`)
+        yield* write(`${dir}/two/inner.txt`, "now a folder")
+        yield* rm(`${dir}/three`)
+        yield* write(`${dir}/three/inner.txt`, "now a folder")
+      }),
+    )
+    expect(yield* readText(`${dir}/one/inner.txt`)).toBe("inner")
+    expect(yield* readText(`${dir}/two`)).toBe("a file")
+
+    yield* write(`${dir}/one/new.txt`, "by hand")
+    yield* write(`${dir}/three`, "by hand")
+    expect(yield* snapshot.changed(undo)).toEqual([
+      { file: "one", removed: false },
+      { file: "three", removed: true },
+      { file: "three/inner.txt", removed: false },
+    ])
+    yield* snapshot.restore(undo)
+    expect(yield* readText(`${dir}/one/new.txt`)).toBe("by hand")
+    expect(yield* readText(`${dir}/three`)).toBe("by hand")
+    expect(yield* readText(`${dir}/two/inner.txt`)).toBe("now a folder")
+  }),
+  { git: true },
+)
+
+const treeOf = Effect.fnUntraced(function* (dir: string, hash: string) {
+  const gitdir = yield* shadowGitdirFor(dir)
+  return (yield* gitOutput(gitdir!, ["ls-tree", "-r", "--name-only", hash]))!.split("\n").filter(Boolean)
+})
+
+// The undo takes the ignore rule back with the rest, so a plain copy of the folder made after it would hold the file. No
+// version from before the undo is kept of it, so a restore must neither delete nor write it.
+it.instance(
+  "a file the repository ignored when the undo ran is in no snapshot, and a restore leaves it alone",
+  Effect.gen(function* () {
+    const { dir, snapshot, undo } = yield* undoing((dir) =>
+      Effect.gen(function* () {
+        yield* write(`${dir}/notes.txt`, "notes")
+        yield* write(`${dir}/.gitignore`, "secret.txt\n")
+        yield* write(`${dir}/secret.txt`, "a key")
+      }),
+    )
+    expect(yield* exists(`${dir}/.gitignore`)).toBe(false)
+    expect(yield* readText(`${dir}/secret.txt`)).toBe("a key")
+    expect(undo.uncovered).toBeUndefined()
+    expect(yield* treeOf(dir, undo.after!)).toEqual([])
+    yield* snapshot.restore(undo)
+    expect(yield* readText(`${dir}/secret.txt`)).toBe("a key")
+    expect(yield* readText(`${dir}/notes.txt`)).toBe("notes")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "an undo that takes away a file the repository ignores says that no snapshot holds it",
+  Effect.gen(function* () {
+    const { directory: dir } = yield* TestInstance
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    yield* write(`${dir}/secret.txt`, "a key")
+    const first = yield* snapshot.patch(before!)
+    const between = yield* snapshot.track()
+    yield* write(`${dir}/.gitignore`, "secret.txt\n")
+    yield* write(`${dir}/secret.txt`, "another key")
+    const patches = [first, yield* snapshot.patch(between!)]
+    const undone = yield* snapshot.undo(patches)
+    expect(yield* exists(`${dir}/secret.txt`)).toBe(false)
+    expect(undone.uncovered).toBe(true)
+    expect(yield* treeOf(dir, undone.snapshot!)).toEqual([".gitignore"])
+    yield* snapshot.restore({ ...undone, snapshot: undone.snapshot!, patches })
+    expect(yield* readText(`${dir}/.gitignore`)).toBe("secret.txt\n")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "a file too large for a snapshot stays as it is through an undo and a restore",
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    const large = "x".repeat(3 * 1024 * 1024)
+    yield* write(`${directory}/data.bin`, large)
+    const { dir, snapshot, undo } = yield* undoing((dir) =>
+      Effect.gen(function* () {
+        yield* write(`${dir}/data.bin`, "small now")
+        yield* write(`${dir}/a.txt`, "made")
+      }),
+    )
+    expect(yield* readText(`${dir}/data.bin`)).toBe("small now")
+    yield* write(`${dir}/data.bin`, large)
+    expect(yield* treeOf(dir, undo.after!)).toEqual(["data.bin"])
+    yield* snapshot.restore(undo)
+    expect((yield* readText(`${dir}/data.bin`)).length).toBe(large.length)
+    expect(yield* readText(`${dir}/a.txt`)).toBe("made")
+  }),
+  { git: true },
+)
+
+// An undo from before the tree after it was recorded. Which files changed since is not known, so every file it changed
+// waits for the person.
+it.instance(
+  "a restore of an undo without a record of the folder after it writes only what its list names",
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    yield* write(`${directory}/a.txt`, "a0")
+    yield* write(`${directory}/b.txt`, "b0")
+    yield* write(`${directory}/other.txt`, "other0")
+    yield* write(`${directory}/removed.txt`, "removed0")
+    const { dir, snapshot, undo } = yield* undoing((dir) =>
+      Effect.gen(function* () {
+        yield* write(`${dir}/a.txt`, "a1")
+        yield* write(`${dir}/b.txt`, "b1")
+        yield* rm(`${dir}/removed.txt`)
+      }),
+    )
+    const old = { snapshot: undo.snapshot, patches: undo.patches }
+    yield* write(`${dir}/other.txt`, "by hand")
+    expect(yield* snapshot.changed(old)).toEqual([
+      { file: "a.txt", removed: false },
+      { file: "b.txt", removed: false },
+      { file: "removed.txt", removed: true },
+    ])
+    yield* snapshot.restore(old, ["a.txt", "removed.txt", "other.txt"])
+    expect(yield* readText(`${dir}/a.txt`)).toBe("a1")
+    expect(yield* readText(`${dir}/b.txt`)).toBe("b0")
+    expect(yield* readText(`${dir}/other.txt`)).toBe("by hand")
+    expect(yield* exists(`${dir}/removed.txt`)).toBe(false)
+  }),
+  { git: true },
+)
+
+it.instance(
+  "a restore that cannot read one file changes none, and works when it is tried again",
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    yield* write(`${directory}/a.txt`, "a0")
+    yield* write(`${directory}/b.txt`, "b0")
+    yield* write(`${directory}/removed.txt`, "removed0")
+    const { dir, snapshot, undo } = yield* undoing((dir) =>
+      Effect.gen(function* () {
+        yield* write(`${dir}/a.txt`, "a1")
+        yield* write(`${dir}/b.txt`, "b1")
+        yield* rm(`${dir}/removed.txt`)
+      }),
+    )
+    // The stored text of one file is gone for a while.
+    const gitdir = (yield* shadowGitdirFor(dir))!
+    const blob = (yield* gitOutput(gitdir, ["rev-parse", `${undo.snapshot}:b.txt`]))!
+    const object = path.join(gitdir, "objects", blob.slice(0, 2), blob.slice(2))
+    yield* real(() => fs.rename(object, `${object}.away`))
+    const failed = yield* Effect.flip(snapshot.restore(undo))
+    expect(failed).toBeInstanceOf(Snapshot.SnapshotUnavailableError)
+    expect(yield* readText(`${dir}/a.txt`)).toBe("a0")
+    expect(yield* readText(`${dir}/b.txt`)).toBe("b0")
+    expect(yield* readText(`${dir}/removed.txt`)).toBe("removed0")
+
+    yield* real(() => fs.rename(`${object}.away`, object))
+    expect(yield* snapshot.changed(undo)).toEqual([])
+    yield* snapshot.restore(undo)
+    expect(yield* readText(`${dir}/a.txt`)).toBe("a1")
+    expect(yield* readText(`${dir}/b.txt`)).toBe("b1")
+    expect(yield* exists(`${dir}/removed.txt`)).toBe(false)
+  }),
+  { git: true },
+)
+
+it.instance(
+  "an undo whose snapshot is gone changes no file, also not those of the undo before it",
+  Effect.gen(function* () {
+    const { directory } = yield* TestInstance
+    yield* write(`${directory}/a.txt`, "a0")
+    const { dir, snapshot, undo } = yield* undoing((dir) => write(`${dir}/a.txt`, "a1"))
+    const patches = [...undo.patches, { hash: "0".repeat(40), files: [fwd(dir, "b.txt")] }]
+    yield* write(`${dir}/b.txt`, "by hand")
+    expect(yield* Effect.flip(snapshot.undo(patches, undo))).toBeInstanceOf(Snapshot.SnapshotUnavailableError)
+    expect(yield* readText(`${dir}/a.txt`)).toBe("a0")
+    expect(yield* readText(`${dir}/b.txt`)).toBe("by hand")
+  }),
+  { git: true },
+)
+
+// With Vector Local off and a repository nobody trusts, whose own settings and those of one inside name programs.
+nonWindowsIt("runs no program the repository or one inside it names", () =>
+  Effect.gen(function* () {
+    const place = yield* tmpdirScoped().pipe(Effect.provide(LayerNode.compile(CrossSpawnSpawner.node)))
+    const ran = path.join(place, "ran")
+    const root = yield* Effect.promise(() => repository(path.join(place, "repository")))
+    yield* Effect.promise(async () => {
+      const inner = await repository(path.join(root, "inner"))
+      git(root, "add", "inner")
+      git(root, "commit", "-qm", "inner")
+      for (const folder of [root, inner]) {
+        git(folder, "config", "core.fsmonitor", `echo ran >> '${ran}'; false`)
+        git(folder, "config", "filter.x.clean", `echo ran >> '${ran}'; cat`)
+        await fs.writeFile(path.join(folder, ".git", "info", "attributes"), "f filter=x\n")
+        await fs.writeFile(path.join(folder, "f"), "1111\n")
+      }
+    })
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* Effect.promise(() => fs.writeFile(path.join(root, "g"), "2222\n"))
+      expect((yield* snapshot.patch(before!)).files).toEqual([fwd(root, "g")])
+      expect(yield* snapshot.diff(before!)).toContain("+2222")
+      const after = yield* snapshot.track()
+      expect((yield* snapshot.diffFull(before!, after!)).map((item) => item.file)).toEqual(["g"])
+    }).pipe(provideInstance(root))
+    expect(yield* Effect.promise(() => Bun.file(ran).exists())).toBe(false)
   }),
 )

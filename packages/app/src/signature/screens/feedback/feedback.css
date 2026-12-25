@@ -1,0 +1,64 @@
+/*
+ * Send feedback (More board, lines 980 to 1005): the field, its note and the send button, whose resting state the board
+ * draws as a grey pill rather than a faded one. Every selector starts with html[data-shell="signature"].
+ */
+html[data-shell="signature"] [data-vxs-dialog="feedback"] textarea {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  outline: none;
+  resize: none;
+  background: var(--vxs-row-hover);
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="feedback"] textarea::placeholder {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="feedback"] textarea:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="feedback"] [data-part="note"],
+html[data-shell="signature"] [data-vxs-dialog="feedback"] [data-part="error"] {
+  margin: 8px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="feedback"] [data-part="error"] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="feedback"] [data-part="send"] {
+  height: 28px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--vxs-text);
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-main);
+  cursor: default;
+  transition: background-color var(--vxs-dur-select);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="feedback"] [data-part="send"]:hover {
+  background: #ffffff;
+}
+
+html[data-shell="signature"] [data-vxs-dialog="feedback"] [data-part="send"]:disabled {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="feedback"] [data-part="send"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}

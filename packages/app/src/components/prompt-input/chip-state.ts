@@ -2,13 +2,16 @@
 // truth: the access mode (Manual, Plan, Full access), the effort level, the speed, and what the send button does.
 // The pure rules sit beside the reactive wrappers, so they are tested without a browser.
 
-import type { Message } from "@vectordevai/sdk/v2/client"
+import type { Message, Part } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, on, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { modelVariantDescription, modelVariantLabel } from "@/context/model-variant"
+import type { ManualAsks } from "@/context/permission"
 import {
+  AGENT,
   MODES,
   browserStorage,
+  modeMessage,
   modesFor,
   rememberMode,
   rememberedMode,
@@ -29,6 +32,7 @@ export const COMPOSER_MODES: readonly {
   readonly label: string
   readonly description: string
   readonly dot: string
+  readonly disabled?: boolean
 }[] = [
   {
     id: "manual",
@@ -45,6 +49,19 @@ export const COMPOSER_MODES: readonly {
   },
 ]
 
+// What Manual says where it does not ask by itself.
+const MANUAL_ABOUT = {
+  rules: "Ask only where your permission settings say so",
+  nothing: "Your settings file allows everything without asking",
+}
+
+// What the box says beside its mode until the engine has answered.
+const MODE_PENDING = {
+  manual: "Switching to Manual…",
+  full: "Switching to Full access…",
+  reading: "Checking the mode…",
+}
+
 /** The mode is derived, never stored: plan mode wins over auto-accept. */
 export function composerModeOf(plan: boolean, accepting: boolean): ComposerMode {
   if (plan) return "plan"
@@ -60,28 +77,44 @@ export function createComposerMode(input: {
   plan: Accessor<boolean>
   setPlan: (enabled: boolean) => void
   accepting: Accessor<boolean>
-  /** Flips auto-accept for the session, or for the directory before a session exists. */
-  toggleAccepting: () => void
+  /** What the person chose, where the engine has yet to take it; `accepting` when left out. */
+  wanted?: Accessor<boolean>
+  /** Sets auto-accept for the session, or for the directory before a session exists. */
+  toggleAccepting: (enabled: boolean) => void
+  /** What Manual asks here; "mode" when left out. */
+  asks?: Accessor<ManualAsks>
+  /** What the mode on screen waits for, as the permission context says it. */
+  pending?: Accessor<keyof typeof MODE_PENDING | undefined>
 }) {
-  const value = createMemo(() => composerModeOf(input.plan(), input.accepting()))
-  const setFullAccess = (enabled: boolean) => {
-    if (input.accepting() === enabled) return
-    input.toggleAccepting()
-  }
+  const asks = () => input.asks?.() ?? "mode"
+  const value = createMemo(() => composerModeOf(input.plan(), input.accepting() || asks() === "nothing"))
+  const options = createMemo(() => {
+    const manual = asks()
+    if (manual === "mode") return COMPOSER_MODES
+    return COMPOSER_MODES.map((mode) =>
+      mode.id === "manual" ? { ...mode, description: MANUAL_ABOUT[manual], disabled: manual === "nothing" } : mode,
+    )
+  })
   return {
-    options: COMPOSER_MODES,
+    options,
     value,
-    meta: createMemo(() => COMPOSER_MODES.find((mode) => mode.id === value()) ?? COMPOSER_MODES[0]!),
+    meta: createMemo(() => options().find((mode) => mode.id === value()) ?? options()[0]!),
+    /** Words for the busy mark, while the mode on screen is not the engine's last word. */
+    busy: createMemo(() => {
+      const pending = input.pending?.()
+      return pending && value() !== "plan" && asks() !== "nothing" ? MODE_PENDING[pending] : undefined
+    }),
     set(mode: ComposerMode) {
       const target = composerModeTarget(mode)
       // Plan leaves full access first, and full access leaves plan first, so the two are never on together.
       if (target.plan) {
-        setFullAccess(false)
+        if (input.accepting() || input.wanted?.()) input.toggleAccepting(false)
         input.setPlan(true)
         return
       }
       input.setPlan(false)
-      setFullAccess(target.accepting)
+      // A pick is passed on even where the box says that mode already: nobody may have told the engine.
+      input.toggleAccepting(target.accepting)
     },
   }
 }
@@ -193,6 +226,28 @@ export function chosenSpeed(input: {
 }
 
 /**
+ * A speed picked here, at `at` on this computer's clock. `after`: when the engine had written the last message of the conversation by then, if they had
+ * been read. The time and not the ID: older ones are read later, the last can be undone, and an ID need not sort by time.
+ */
+export type SpeedPick = { speed: Mode; at: number; after?: number }
+
+/**
+ * When the person said a message that this window sends, or that left the queue all windows of this computer share: it
+ * can leave after another pick. 0 for one said in this window, which never undoes a pick made in it.
+ */
+export const saidAt = new Map<string, number>()
+
+/** Notes a message this window sends, before it is on screen. What was queued in another window is noted already. */
+export const sendsHere = (messageID: string) => void (saidAt.has(messageID) || saidAt.set(messageID, 0))
+
+/** A message the engine wrote to go on with a run, and a command line, say nothing about the speed. */
+const asks = (parts: readonly Part[] | undefined) =>
+  !!parts?.some((part) => part.type !== "compaction" && !(part.type === "text" && part.synthetic))
+
+// The speed each session was started with. Its page has another composer than the one its first message was written in.
+const begun = new Map<string, SpeedPick>()
+
+/**
  * The speed is per session. Deep research is sticky: a session whose latest request went to the research agent stays
  * in it, and a new session starts in it when it was the last mode picked in this repository. Normal, Quick and Fast
  * last until the composer changes session.
@@ -203,23 +258,56 @@ export function createSpeed(input: {
   /** The selected model runs on a server someone hosts: Fast is hidden and sent as Normal. */
   hosted: Accessor<boolean>
   research: Accessor<boolean>
-  messages: (sessionID: string) => readonly Message[]
+  /** Nothing until they are read. */
+  messages: (sessionID: string) => readonly Message[] | undefined
   /** Terminal mode: research is off while the draft is a shell command. */
   shell: Accessor<boolean>
   storage?: () => ModeStorage | undefined
+  /** The new design (`on`): what was picked here before the page was built again. */
+  left?: {
+    on: () => boolean
+    get: () => SpeedPick | undefined
+    set: (pick: SpeedPick | undefined) => void
+    parts: (messageID: string) => readonly Part[] | undefined
+  }
 }) {
   const storage = input.storage ?? browserStorage
-  const [picked, setPicked] = createStore<Record<string, Mode>>({})
+  const [picked, setPicked] = createStore<Record<string, SpeedPick | undefined>>({})
   const key = () => input.sessionID() ?? `new:${input.directory()}`
+  // A phone or another window can go on in the conversation. Its newer message then says whether this is Deep research,
+  // which runs long and costs more than an answer, and not what was picked here before it.
+  const chosen = () => {
+    const pick = picked[key()] ?? input.left?.get() ?? begun.get(key())
+    const sessionID = input.sessionID()
+    const left = input.left
+    if (pick?.after === undefined || !sessionID || !left?.on()) return pick?.speed
+    const after = pick.after
+    // Its parts come after a message: until then nothing says who wrote it.
+    const newer = modeMessage(
+      input.messages(sessionID) ?? [],
+      (message) =>
+        message.time.created > after && (saidAt.get(message.id) ?? Infinity) > pick.at && asks(left.parts(message.id)),
+    )
+    if (!newer) return pick.speed
+    return (pick.speed === "research") === (newer.agent === AGENT) ? pick.speed : undefined
+  }
   const value = createMemo<Mode>(() => {
     const sessionID = input.sessionID()
     return chosenSpeed({
-      picked: picked[key()],
+      picked: chosen(),
       sessionID,
-      messages: sessionID ? input.messages(sessionID) : [],
+      messages: (sessionID && input.messages(sessionID)) || [],
       remembered: sessionID ? undefined : rememberedMode(storage(), input.directory()),
       hosted: input.hosted(),
     })
+  })
+  // A pick that gave way is over. The list can be dropped and only its end read again, and then nothing says so any more.
+  createEffect(() => {
+    const id = input.sessionID()
+    if (!id || chosen() !== undefined) return
+    begun.delete(id)
+    input.left?.set(undefined)
+    setPicked(id, undefined)
   })
   // The first message of a new session gives this composer its session: the mode picked for it stays.
   createEffect(
@@ -227,8 +315,8 @@ export function createSpeed(input: {
       input.sessionID,
       (id, previous) => {
         if (!id || previous !== undefined) return
-        const chosen = picked[`new:${input.directory()}`]
-        if (chosen && !picked[id]) setPicked(id, chosen)
+        const pick = picked[`new:${input.directory()}`]
+        if (pick && !picked[id]) setPicked(id, { ...pick })
       },
       { defer: true },
     ),
@@ -237,8 +325,23 @@ export function createSpeed(input: {
     modes: createMemo(() => modesFor(input.hosted(), input.research())),
     value,
     meta: createMemo(() => MODES.find((mode) => mode.id === value()) ?? MODES[0]!),
+    /** Whether it holds before the session's messages are read, which can say that it is in Deep research. */
+    known: () => chosen() !== undefined,
+    /** The first message has made its session: the speed it goes out with stays. */
+    begin: (sessionID: string) =>
+      void begun.set(sessionID, { speed: picked[key()]?.speed ?? value(), at: Date.now(), after: 0 }),
     set(mode: Mode) {
-      setPicked(key(), mode)
+      const sessionID = input.sessionID()
+      const messages = sessionID ? input.messages(sessionID) : []
+      // One of this window's own can still have the time of its clock, which need not be the engine's.
+      const after = messages?.reduce(
+        (last, message) => (saidAt.has(message.id) ? last : Math.max(last, message.time.created)),
+        0,
+      )
+      const pick = { speed: mode, at: Date.now(), after }
+      begun.delete(key())
+      setPicked(key(), pick)
+      input.left?.set(pick)
       rememberMode(storage(), input.directory(), mode)
     },
     researching: createMemo(() => value() === "research" && !input.shell()),

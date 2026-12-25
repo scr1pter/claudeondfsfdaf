@@ -33,8 +33,19 @@ export type ProjectMeta = {
   }
 }
 
+/** What a queued message can need of its folder before it goes out. */
+export type FolderNeed = "agent" | "command" | "config" | "permission" | "question" | "status"
+
 export type State = {
   status: "loading" | "partial" | "complete"
+  /** What the engine has answered so far, where the `_read` below are also set once a request failed. */
+  known?: { [need in FolderNeed]?: boolean }
+  /** The folder's own config was read, or could not be. */
+  config_read?: boolean
+  /** Whether `session_status` was read, so that a session without one is known to be idle. */
+  status_read?: boolean
+  /** The folder's agents were read, or could not be. */
+  agent_read?: boolean
   agent: Agent[]
   command: Command[]
   reference: ReferenceInfo[]
@@ -49,6 +60,11 @@ export type State = {
   path: Path
   session: Session[]
   sessionTotal: number
+  /**
+   * The root sessions that are not archived. `sessionTotal` misses some archived in another window and counts others
+   * out again at each update; today's sidebar keeps that number, the new one reads this.
+   */
+  sessionCount: number
   session_status: {
     [sessionID: string]: SessionStatus
   }
@@ -138,7 +154,9 @@ export type DisposeCheck = {
 export type RootLoadArgs = {
   directory: string
   limit: number
-  list: (query: { directory: string; roots: true; limit?: number }) => Promise<{ data?: Session[] }>
+  /** Asks the engine to leave archived sessions out. One that does not know the option sends them all the same. */
+  active?: boolean
+  list: (query: { directory: string; roots: true; archived?: false; limit?: number }) => Promise<{ data?: Session[] }>
 }
 
 export type RootLoadResult = {

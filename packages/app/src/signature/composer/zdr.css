@@ -1,0 +1,81 @@
+/*
+ * Zero data retention in the Signature composer (U56.3): the notice card under the box while the picked model is
+ * refused, and the second line of the model chip's tooltip. The card is the Models board's notice: 8 by 10 padding,
+ * radius 8, a hairline, the amber diamond and 12/16 text.
+ */
+
+html[data-shell="signature"] [data-vxs-composer="zdr"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  box-sizing: border-box;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-live-fill);
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+}
+
+/* The notes that can follow it (a free model's training, the computer reader) bring their own 8 px. */
+html[data-shell="signature"] [data-vxs-composer="zdr"]:last-child {
+  margin-bottom: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="zdr"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 16px;
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-composer="zdr"] [data-slot="body"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="zdr"] [data-slot="text"] {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-composer="zdr"] [data-slot="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* A long model name is cut short rather than wider than the card. */
+html[data-shell="signature"] [data-vxs-composer="zdr"] [data-component="vxs-button"] {
+  max-width: 100%;
+}
+
+html[data-shell="signature"] [data-vxs-composer="zdr"] [data-slot="label"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-component="vxs-tooltip"] [data-slot="zdr"] {
+  display: block;
+  color: var(--vxs-text-2);
+}
+
+/* What the chip's menu says above its rows. */
+html[data-shell="signature"] [data-vxs-chips="retention"] [data-slot="about"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-chips="retention"] [data-slot="about"] strong {
+  font-weight: 500;
+  color: var(--vxs-text);
+}

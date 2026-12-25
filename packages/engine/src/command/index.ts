@@ -3,7 +3,7 @@ import path from "path"
 import { InstanceState } from "@/effect/instance-state"
 import { EffectBridge } from "@/effect/bridge"
 import type { InstanceContext } from "@/project/instance-context"
-import { Effect, Layer, Context, Schema } from "effect"
+import { Effect, Layer, Context, Schema, SynchronizedRef } from "effect"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ReviewMcp } from "@/review/mcp"
@@ -17,6 +17,8 @@ import { LegacyEvent } from "@vectordevai/schema/legacy-event"
 import { TaskSize } from "@vectordevai/schema/task-size"
 
 type State = {
+  /** The MCP servers connected when the commands were read, by name. */
+  clients: Effect.Success<ReturnType<MCP.Interface["clients"]>>
   commands: Record<string, Info>
 }
 
@@ -42,6 +44,8 @@ export type Info = Omit<Schema.Schema.Type<typeof Info>, "template"> & {
   template: Promise<string> | string
   /** A skill pulled from a skills URL: its text came from the web. */
   remote?: boolean
+  /** A command whose template the repository wrote. */
+  repository?: boolean
 }
 
 export function hints(template: string) {
@@ -78,6 +82,7 @@ const layer = Layer.effect(
 
     const init = Effect.fn("Command.state")(function* (ctx: InstanceContext, restricted = false) {
       const cfg = yield* config.get()
+      const repository = yield* config.repositoryCommands()
       const bridge = yield* EffectBridge.make()
       const commands: Record<string, Info> = {}
 
@@ -124,12 +129,16 @@ const layer = Layer.effect(
             return command.template
           },
           subtask: command.subtask,
+          ...(repository.has(name) ? { repository: true } : {}),
           ...(command.size ? { size: command.size } : {}),
           hints: hints(command.template),
         }
       }
 
-      for (const [name, prompt] of Object.entries(yield* MCP.modelCatalog(mcp, restricted).prompts())) {
+      const catalog = MCP.modelCatalog(mcp, restricted)
+      // Copied before their prompts are read, so a server that comes or goes meanwhile makes this list a stale one.
+      const clients = { ...(yield* catalog.clients()) }
+      for (const [name, prompt] of Object.entries(yield* catalog.prompts())) {
         commands[name] = {
           name,
           source: "mcp",
@@ -182,20 +191,43 @@ const layer = Layer.effect(
       }
 
       return {
+        clients,
         commands,
       }
     })
 
-    const state = yield* InstanceState.make<State>((ctx) => init(ctx))
+    const state = yield* InstanceState.make((ctx) => Effect.flatMap(init(ctx), (built) => SynchronizedRef.make(built)))
 
     // Keep separate caches: a command list initialized for an ordinary session contains live prompt templates.
-    const reviewState = yield* InstanceState.make<State>((ctx) => init(ctx, true))
-    const forSession = (internal?: string) =>
-      Effect.gen(function* () {
-        return yield* InstanceState.get(
-          ReviewMcp.restrictsModel(internal) || (yield* ReviewMcp.blocked) ? reviewState : state,
+    const reviewState = yield* InstanceState.make((ctx) =>
+      Effect.flatMap(init(ctx, true), (built) => SynchronizedRef.make(built)),
+    )
+    // The list follows the project's MCP servers: once one was added, connected, disabled or removed, or its connection
+    // closed, the connected clients are no longer the ones it was read from, and it is read again.
+    const forProject = Effect.fnUntraced(
+      function* (restricted: boolean) {
+        const ctx = yield* InstanceState.context
+        const built = yield* InstanceState.get(restricted ? reviewState : state)
+        return yield* SynchronizedRef.updateAndGetEffect(built, (current) =>
+          Effect.flatMap(MCP.modelCatalog(mcp, restricted).clients(), (clients) =>
+            sameClients(current.clients, clients) ? Effect.succeed(current) : init(ctx, restricted),
+          ),
         )
-      })
+      },
+      // Whichever session asks, the shared list holds the project's servers alone, and all of them.
+      Effect.provideService(MCP.ForSession, undefined),
+      Effect.provideService(MCP.Running, undefined),
+    )
+    const forSession = Effect.fnUntraced(function* (internal?: string) {
+      const restricted = ReviewMcp.restrictsModel(internal) || (yield* ReviewMcp.blocked)
+      const project = yield* forProject(restricted)
+      if (!(yield* MCP.ForSession)) return project
+      // A session given servers of its own has their prompts too, and one zero data retention keeps off the web lacks the
+      // remote ones': read for it each time and never shared.
+      const clients = yield* MCP.modelCatalog(mcp, restricted).clients()
+      if (sameClients(project.clients, clients)) return project
+      return yield* init(yield* InstanceState.context, restricted)
+    })
 
     const get = Effect.fn("Command.get")(function* (name: string, internal?: string) {
       const s = yield* forSession(internal)
@@ -210,6 +242,11 @@ const layer = Layer.effect(
     return Service.of({ get, list })
   }),
 )
+
+function sameClients(left: State["clients"], right: State["clients"]) {
+  const names = Object.keys(left)
+  return names.length === Object.keys(right).length && names.every((name) => left[name] === right[name])
+}
 
 export const node = LayerNode.make({
   service: Service,

@@ -85,6 +85,13 @@ export const OncallGlyph = () => (
   </Line>
 )
 
+/** Computer use (Commands 176), 12 px on a Live row. */
+export const HandsGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M6.25 10.4167V4.79167C6.25 4.10131 6.80964 3.54167 7.5 3.54167C8.19036 3.54167 8.75 4.10131 8.75 4.79167V9.375M8.75 9.375V3.33333C8.75 2.64298 9.30964 2.08333 10 2.08333C10.6904 2.08333 11.25 2.64298 11.25 3.33333V9.375M11.25 9.375V4.375C11.25 3.68464 11.8096 3.125 12.5 3.125C13.1904 3.125 13.75 3.68464 13.75 4.375V11.0417M6.25 10.4167L5.06548 9.0625C4.60869 8.54045 3.81466 8.48795 3.29261 8.94474C2.81015 9.36689 2.73068 10.0886 3.10988 10.6061L6.0418 14.6074C6.98377 15.8929 8.48125 16.6667 10.0751 16.6667H11.25M13.3333 12.9167L17.9167 14.5833L15.8333 15.4167L15 17.5L13.3333 12.9167Z" />
+  </svg>
+)
+
 export const VectorscopeGlyph = (props: { size?: number }) => (
   <Line size={props.size ?? 16}>
     <circle cx="12" cy="12" r="7.5" />
@@ -173,7 +180,7 @@ export const ConnectedGlyph = () => (
 /** The 14 px progress ring: a faint track and an accent arc for the share done. */
 export const ProgressRingGlyph = (props: { share: number }) => (
   <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-    <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--vxs-hairline-strong)" stroke-width="2" />
+    <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--vxs-track)" stroke-width="2" />
     <circle
       cx="7"
       cy="7"

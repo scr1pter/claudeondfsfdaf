@@ -1,4 +1,5 @@
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js"
+import { oneClick, oneKey } from "@/utils/one-press"
 import type { AuthProviderName, AuthSettings, AuthUser } from "./supabase-api"
 import { createConfirm, failed, formatWhen, NotLinked, PanelHead, type SupabasePanelProps } from "./supabase-ui"
 import "./supabase.css"
@@ -380,7 +381,8 @@ export function SupabaseAuth(props: SupabasePanelProps & { icon: JSX.Element }) 
                     data-variant="danger"
                     type="button"
                     disabled={Boolean(busy())}
-                    onClick={() => confirm.ask(`user-${user.id}`, () => void remove(user))}
+                    onKeyDown={oneKey}
+                    onClick={oneClick(() => confirm.ask(`user-${user.id}`, () => void remove(user)))}
                   >
                     {confirm.armed() === `user-${user.id}` ? "Delete for good?" : "Delete"}
                   </button>

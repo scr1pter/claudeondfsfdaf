@@ -40,6 +40,7 @@ export function DialogMessage(props: {
               sessionID: props.sessionID,
               messageID: msg.id,
               busy: (sync.data.session_status?.[props.sessionID]?.type ?? "idle") !== "idle",
+              pending: !!sync.session.get(props.sessionID)?.revert,
               toast,
               done: () =>
                 props.setPrompt?.(

@@ -1,5 +1,6 @@
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "../utils/test"
 import { reviewRun } from "../../src/features/connect/test-fixture"
+import { openSidebarEntry, signature } from "../utils/app"
 import { directory, rootID, setup } from "../utils/multiagent"
 
 const isolated = `${directory}/isolated-fixture`
@@ -92,11 +93,21 @@ function ask() {
 }
 
 async function openDashboard(page: Page) {
-  await page.getByRole("button", { name: "Agent Dashboard", exact: true }).click()
-  const dashboard = page.getByRole("dialog", { name: "Agent Dashboard" })
-  await expect(dashboard.getByRole("button", { name: /^Open Review the isolated parser:/ })).toBeVisible()
+  const entry = { name: "Agent Dashboard", exact: true }
+  await openSidebarEntry(page, page.getByRole("button", entry).or(page.getByRole("menuitem", entry)))
+  // A sheet in the old design, a page in the new one.
+  const place = { name: "Agent Dashboard", exact: true }
+  const dashboard = page.getByRole("dialog", place).or(page.getByRole("region", place))
+  await expect(
+    dashboard.getByRole("button", { name: /^Open (Review the isolated parser:|Implement the isolated parser,)/ }),
+  ).toBeVisible()
   return dashboard
 }
+
+const reviewOf = (dashboard: Locator) => dashboard.getByRole("region", { name: /^Vector[Ss]cope workspace review$/ })
+const START = /^Review with Vector[Ss]cope$/
+const ALLOW = /^Allow( once)?$/
+const RUNNING = /Review in progress|Queued for Vectorscope/
 
 test("default-off and older engines mount the real workspace card without connect calls", async ({ page }) => {
   const app = await setup(page, { capabilities: {} })
@@ -108,8 +119,8 @@ test("default-off and older engines mount the real workspace card without connec
   })
   await app.open()
   const dashboard = await openDashboard(page)
-  await expect(dashboard.locator('[data-component="directory-review"]')).toHaveCount(0)
-  await expect(dashboard.getByRole("button", { name: "Review with VectorScope" })).toHaveCount(0)
+  await expect(reviewOf(dashboard)).toHaveCount(0)
+  await expect(dashboard.getByRole("button", { name: START })).toHaveCount(0)
   expect(calls).toEqual([])
 })
 
@@ -147,11 +158,11 @@ test("the actual card reconciles early consent, sends one explicit once reply an
   })
   await app.open()
   const dashboard = await openDashboard(page)
-  const card = dashboard.locator('[data-component="directory-review"]')
-  await card.getByRole("button", { name: "Review with VectorScope" }).click()
-  await expect(card.getByRole("button", { name: "Allow once" })).toBeVisible()
+  const card = reviewOf(dashboard)
+  await card.getByRole("button", { name: START }).click()
+  await expect(card.getByRole("button", { name: ALLOW })).toBeVisible()
   expect(requests.filter((request) => request.path.endsWith("/reply"))).toEqual([])
-  await card.getByRole("button", { name: "Allow once" }).click()
+  await card.getByRole("button", { name: ALLOW }).click()
   await expect(card).toContainText("Incomplete review")
   await expect(card).toContainText(reviewRun().result!.summary)
   await expect(card).toContainText("Usage unavailable")
@@ -209,7 +220,7 @@ test("same-SDK authority changes remove private directory findings before fresh 
   })
   await app.open()
   const dashboard = await openDashboard(page)
-  const card = dashboard.locator('[data-component="directory-review"]')
+  const card = reviewOf(dashboard)
   await expect(card).toContainText("Private directory receipt")
   await expect(card).toContainText("$0.17")
   mode = "old"
@@ -258,9 +269,9 @@ test("a lost review response persists one opaque unpaid request and only explici
   })
   await app.open()
   let dashboard = await openDashboard(page)
-  await dashboard.getByRole("button", { name: "Review with VectorScope", exact: true }).click()
+  await dashboard.getByRole("button", { name: START }).click()
   await expect(dashboard.getByRole("button", { name: "Retry review start", exact: true })).toBeEnabled()
-  await expect(dashboard.getByRole("button", { name: "Review with VectorScope", exact: true })).toBeDisabled()
+  await expect(dashboard.getByRole("button", { name: START })).toBeDisabled()
   const saved = await page.evaluate(() =>
     Object.entries(sessionStorage).filter(([key]) => key.startsWith("connect.directory-admission.")),
   )
@@ -276,21 +287,17 @@ test("a lost review response persists one opaque unpaid request and only explici
     throw new Error("Missing local saved request timestamp")
   expect(marker).toEqual({ ...request, savedAt: expect.any(Number) })
   expect(Number.isSafeInteger(marker.savedAt)).toBe(true)
-  await expect(dashboard.locator('[data-component="directory-review-retry-warning"]')).toContainText(
-    "can start a new review",
-  )
+  await expect(reviewOf(dashboard).getByRole("status").filter({ hasText: "can start a new review" })).toBeVisible()
   await page.evaluate(([key, raw]) => {
     sessionStorage.setItem(key, JSON.stringify({ ...JSON.parse(raw), savedAt: Date.now() - 24 * 60 * 60_000 }))
   }, saved[0])
   await page.reload()
   dashboard = await openDashboard(page)
-  await expect(dashboard.getByRole("button", { name: "Review with VectorScope", exact: true })).toBeDisabled()
-  await expect(dashboard.locator('[data-component="directory-review-retry-warning"]')).toContainText(
-    "at least 24 hours old",
-  )
+  await expect(dashboard.getByRole("button", { name: START })).toBeDisabled()
+  await expect(reviewOf(dashboard).getByRole("status").filter({ hasText: "at least 24 hours old" })).toBeVisible()
   expect(bodies).toHaveLength(1)
   await dashboard.getByRole("button", { name: "Retry review start", exact: true }).click()
-  await expect(dashboard.locator('[data-component="directory-review"]')).toContainText("Review in progress")
+  await expect(reviewOf(dashboard)).toContainText(RUNNING)
   expect(bodies).toHaveLength(2)
   expect(bodies[1]).toEqual(bodies[0])
   await expect(dashboard.getByRole("button", { name: "Retry review start", exact: true })).toHaveCount(0)
@@ -312,7 +319,7 @@ for (const mutation of ["remove", "replace"] as const)
     })
     await app.open()
     const dashboard = await openDashboard(page)
-    await dashboard.getByRole("button", { name: "Review with VectorScope", exact: true }).click()
+    await dashboard.getByRole("button", { name: START }).click()
     const retry = dashboard.getByRole("button", { name: "Retry review start", exact: true })
     await expect(retry).toBeEnabled()
     expect(bodies).toHaveLength(1)
@@ -327,7 +334,7 @@ for (const mutation of ["remove", "replace"] as const)
     }, mutation)
     await retry.click()
     await expect(dashboard).toContainText("This review start cannot be tracked safely")
-    await expect(dashboard.getByRole("button", { name: "Review with VectorScope", exact: true })).toBeDisabled()
+    await expect(dashboard.getByRole("button", { name: START })).toBeDisabled()
     expect(bodies).toHaveLength(1)
   })
 
@@ -355,9 +362,9 @@ test("a consumed review key is cleared and only an explicit new start sends a fr
     page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("connect.directory-admission.")))
   await app.open()
   const dashboard = await openDashboard(page)
-  const card = dashboard.locator('[data-component="directory-review"]')
+  const card = reviewOf(dashboard)
   const retry = card.getByRole("button", { name: "Retry review start", exact: true })
-  await card.getByRole("button", { name: "Review with VectorScope", exact: true }).click()
+  await card.getByRole("button", { name: START }).click()
   await expect(retry).toBeEnabled()
   await retry.click()
   await expect(card).toContainText(pending)
@@ -369,7 +376,7 @@ test("a consumed review key is cleared and only an explicit new start sends a fr
   // The label exists only once the start is no longer busy, so its own refresh has finished.
   const fresh = card.getByRole("button", { name: "Start a new review", exact: true })
   await expect(fresh).toBeEnabled()
-  await expect(card.getByRole("button", { name: "Review with VectorScope", exact: true })).toHaveCount(0)
+  await expect(card.getByRole("button", { name: START })).toHaveCount(0)
   expect(await saved()).toEqual([])
   const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/runs"))
   await card.getByRole("button", { name: "Refresh review", exact: true }).click()
@@ -386,7 +393,7 @@ test("a consumed review key is cleared and only an explicit new start sends a fr
   expect(bodies[1]).toEqual(bodies[0])
   expect(bodies[2]).toEqual(bodies[0])
   await fresh.click()
-  await expect(card).toContainText("Review in progress")
+  await expect(card).toContainText(RUNNING)
   expect(bodies).toHaveLength(4)
   expect(bodies[3]).toEqual({
     requestKey: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i),
@@ -412,7 +419,7 @@ test("completed Codium directory review shows canonical plan usage without manuf
   )
   await app.open()
   const dashboard = await openDashboard(page)
-  const card = dashboard.locator('[data-component="directory-review"]')
+  const card = reviewOf(dashboard)
   await expect(card).toContainText("Plan usage")
   await expect(card).not.toContainText("$0.00")
 })
@@ -440,14 +447,19 @@ test("reload recovers pending consent; closing observation does not stop and Can
   })
   await app.open()
   let dashboard = await openDashboard(page)
-  await expect(dashboard.getByRole("button", { name: "Allow once" })).toBeVisible()
+  await expect(dashboard.getByRole("button", { name: ALLOW })).toBeVisible()
   await dashboard.getByRole("button", { name: "Close Agent Dashboard" }).click()
   expect(stops).toEqual([])
   await page.reload()
   dashboard = await openDashboard(page)
-  await expect(dashboard.getByRole("button", { name: "Reject", exact: true })).toBeVisible()
+  await expect(dashboard.getByRole("button", { name: /^(Reject|Not now)$/ })).toBeVisible()
+  // In the new design the question comes first, and Cancel review once it is answered.
+  if (await signature(page)) {
+    await expect(dashboard.getByRole("button", { name: "Cancel review", exact: true })).toHaveCount(0)
+    await dashboard.getByRole("button", { name: ALLOW }).click()
+  }
   await dashboard.getByRole("button", { name: "Cancel review", exact: true }).click()
-  await expect(dashboard.locator('[data-component="directory-review"]')).toContainText("Review cancelled")
+  await expect(reviewOf(dashboard)).toContainText("Review cancelled")
   expect(stops).toEqual([isolated])
 })
 
@@ -464,10 +476,10 @@ test("guest owner reads hide the action; cross-directory permission metadata nev
   })
   await app.open()
   const dashboard = await openDashboard(page)
-  await expect(dashboard.locator('[data-component="directory-review"]')).toHaveCount(0)
+  await expect(reviewOf(dashboard)).toHaveCount(0)
   guest = false
   await dashboard.getByRole("button", { name: "Close Agent Dashboard" }).click()
   const reopened = await openDashboard(page)
-  await expect(reopened.locator('[data-component="directory-review"]')).toContainText("Review in progress")
-  await expect(reopened.getByRole("button", { name: "Allow once" })).toHaveCount(0)
+  await expect(reviewOf(reopened)).toContainText(RUNNING)
+  await expect(reopened.getByRole("button", { name: ALLOW })).toHaveCount(0)
 })

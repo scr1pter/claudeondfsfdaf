@@ -1,10 +1,16 @@
 // Frame copy (U07): sidebar shell, header placeholder, frame commands. Short, plain, sentence case.
 export const frame = {
   "vxs.frame.sidebar": "Vector sidebar",
+  "vxs.frame.draft.serverAway": "The server of this draft is not running. Your words are kept and come back with it.",
   "vxs.frame.sidebarCollapsed": "Vector sidebar, collapsed",
   "vxs.frame.sidebar.hide": "Hide sidebar",
   "vxs.frame.sidebar.show": "Show sidebar",
+  "vxs.frame.sidebar.showUpdate": "Show sidebar, an update is ready",
   "vxs.frame.back": "Back",
+  "vxs.frame.failed.page": "This page could not be shown.",
+  "vxs.frame.failed.pane": "This pane could not be shown.",
+  "vxs.frame.failed.again": "Try again",
+  "vxs.frame.failed.leave": "Go to New session",
   "vxs.frame.forward": "Forward",
   "vxs.frame.newSession": "New session",
   "vxs.frame.group.general": "General",
@@ -12,6 +18,8 @@ export const frame = {
   "vxs.frame.group.developer": "Developer",
   "vxs.frame.command.sidebarToggle": "Toggle sidebar",
   "vxs.frame.command.sessionNew": "New session",
+  "vxs.frame.command.repositoryOpen": "Open repository",
+  "vxs.frame.command.workspaceNew": "New workspace",
   "vxs.frame.command.sessionPrevious": "Previous session",
   "vxs.frame.command.sessionNext": "Next session",
   "vxs.frame.command.projectPrevious": "Previous repository",
@@ -19,5 +27,5 @@ export const frame = {
   "vxs.frame.command.agentEditor": "Agent or Editor",
   "vxs.frame.command.live": "Live",
   "vxs.frame.command.signatureToggle": "Signature: toggle (dev)",
-  "vxs.frame.place.missing": "This page is not available.",
+  "vxs.frame.toasts": "Notifications",
 }

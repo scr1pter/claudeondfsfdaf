@@ -216,9 +216,12 @@ describe("plugin.codex", () => {
 
     expect(disabledOptions.fetch).toBeFunction()
     expect(enabledOptions.fetch).toBeFunction()
-    // Zero data retention decides the HTTP transport's calls as the SDK's own; the WebSocket stays a forwarding fetch.
+    // Zero data retention decides the HTTP transport's calls as the SDK's own; the WebSocket stays a forwarding fetch,
+    // and a call it holds takes the HTTP one instead.
     expect(ZdrOrigins.isAuthOnly(disabledOptions.fetch)).toBe(true)
     expect(ZdrOrigins.isAuthOnly(enabledOptions.fetch)).toBe(false)
+    expect(ZdrOrigins.heldFetch(disabledOptions.fetch)).toBe(disabledOptions.fetch)
+    expect(ZdrOrigins.isAuthOnly(ZdrOrigins.heldFetch(enabledOptions.fetch))).toBe(true)
     await enabled.dispose?.()
   })
 

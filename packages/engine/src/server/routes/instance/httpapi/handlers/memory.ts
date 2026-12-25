@@ -189,6 +189,8 @@ export const memoryHandlers = HttpApiBuilder.group(InstanceHttpApi, "memory", (h
     const importMemory = Effect.fn("MemoryHttpApi.import")(function* (ctx: { payload: { text: string } }) {
       if (ctx.payload.text.length > IMPORT_CHARS)
         return yield* refused("Vector imports at most 2 MB at a time.", "limit")
+      const problem = BrainExport.problem(ctx.payload.text)
+      if (problem) return yield* refused(BrainExport.PROBLEM[problem], problem)
       return yield* BrainExport.importText({ brain, skills, place: yield* instruction.place(), text: ctx.payload.text })
     })
 

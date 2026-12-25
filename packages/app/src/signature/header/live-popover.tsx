@@ -8,11 +8,17 @@ import {
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
 import { useNavigate } from "@solidjs/router"
-import { createEffect, createSignal, For, on, Show } from "solid-js"
+import { createEffect, createSignal, on, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { showAsk } from "../composer/ask-on-screen"
 import { useLiveItems } from "../data/live-items"
+import { useFrameContext } from "../frame/frame-context"
+import { handToPage } from "../frame/hand-focus"
 import { liveRequests } from "../frame/nav-order"
 import { useShellSidebar } from "../frame/stores"
+import { windowCovered } from "../frame/window-cover"
+import { useShortcuts } from "../sidebar/keys"
+import { Keyed } from "../sidebar/tree/keyed"
 import { liveTip } from "./live-model"
 
 /** The needs-you diamond (FRAME 3.2). */
@@ -43,17 +49,23 @@ export function LiveOrbit(props: { size: number; spin?: boolean }) {
 export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
   const sidebar = useShellSidebar()
   return (
-    <Show when={sidebar.mode() !== "expanded"}>
+    <Show when={sidebar.mode() !== "expanded" || windowCovered()}>
       <LivePillButton anchor={props.anchor} />
     </Show>
   )
 }
 
 function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
+  const ctx = useFrameContext()
+  const shortcuts = useShortcuts()
   const language = useLanguage()
   const navigate = useNavigate()
   const live = useLiveItems()
   const [open, setOpen] = createSignal(false)
+  // The ask of a session that is on screen takes the focus once the list has closed, or the pill would get it back.
+  let picked: string | undefined
+  // A dialog opens once the pill has the focus back, so that it can return it there.
+  let after: (() => void) | undefined
   const counts = () => live.summary()
   const show = () => live.items().length > 0
   const aria = () =>
@@ -73,6 +85,11 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
     ),
   )
 
+  // The last item took the list with it: the next one must not bring it back by itself.
+  createEffect(() => {
+    if (!show()) setOpen(false)
+  })
+
   return (
     <Show when={show()}>
       <VxsPopover
@@ -88,7 +105,7 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
           data-component="vxs-header-control"
           data-vxs-part="live-pill"
           aria-label={aria()}
-          title={`${language.t("vxs.header.live")}  ⌘⇧L`}
+          title={shortcuts.tip(language.t("vxs.header.live"), "live")}
         >
           <span data-vxs-part="live-glyph" data-state="needs">
             <LiveDiamond size={10} />
@@ -107,6 +124,12 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
           aria-label={language.t("vxs.header.live")}
           data-vxs-header-surface
           data-vxs-live-popover
+          onCloseAutoFocus={(event: Event) => {
+            if (showAsk(picked)) event.preventDefault()
+            picked = undefined
+            if (after) setTimeout(after)
+            after = undefined
+          }}
         >
           <div data-vxs-part="live-head">
             <span data-vxs-part="live-title">{language.t("vxs.header.live")}</span>
@@ -133,7 +156,7 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
             </VxsPopoverCloseButton>
           </div>
           <ul data-vxs-part="live-list">
-            <For each={live.items()}>
+            <Keyed each={live.items()} by={(item) => item.key}>
               {(item) => (
                 <li>
                   <button
@@ -141,35 +164,41 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
                     data-component="vxs-header-control"
                     data-focus-ring="inset"
                     data-vxs-part="live-row"
-                    data-state={item.state}
+                    data-state={item().state}
                     title={liveTip(
-                      { title: item.title, state: item.state, age: item.time },
+                      { title: item().title, state: item().state, age: item().time },
                       language.t(
-                        item.state === "needs" ? "vxs.header.live.status.needs" : "vxs.header.live.status.running",
+                        item().state === "needs" ? "vxs.header.live.status.needs" : "vxs.header.live.status.running",
                       ),
                     )}
                     onClick={() => {
+                      const href = item().href
+                      picked = item().state === "needs" ? href : undefined
+                      after = item().open
                       setOpen(false)
-                      // A review or a cloud run has no page of its own yet: its row only closes the list.
-                      if (item.href) navigate(item.href)
+                      if (!href) return
+                      // An ask takes the focus by itself (above).
+                      if (picked) return navigate(href)
+                      // From Settings this list goes with the page it was on.
+                      handToPage(() => navigate(href))
                     }}
                   >
                     <span data-vxs-part="live-row-glyph">
-                      <Show when={item.state === "needs"} fallback={<LiveOrbit size={12} />}>
+                      <Show when={item().state === "needs"} fallback={<LiveOrbit size={12} />}>
                         <LiveDiamond size={12} />
                       </Show>
                     </span>
-                    <span data-vxs-part="live-row-title">{item.title}</span>
+                    <span data-vxs-part="live-row-title">{item().title}</span>
                     <Show
-                      when={item.state === "needs"}
-                      fallback={<span data-vxs-part="live-row-time">{item.time}</span>}
+                      when={item().state === "needs"}
+                      fallback={<span data-vxs-part="live-row-time">{item().time}</span>}
                     >
                       <span data-vxs-part="live-row-review">{language.t("vxs.header.live.review")}</span>
                     </Show>
                   </button>
                 </li>
               )}
-            </For>
+            </Keyed>
           </ul>
         </VxsPopoverContent>
       </VxsPopover>

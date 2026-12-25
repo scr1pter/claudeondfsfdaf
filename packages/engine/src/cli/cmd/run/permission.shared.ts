@@ -15,6 +15,7 @@
 // the request, delegating to tool.ts for tool-specific formatting.
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { PermissionV2 } from "@vectordevai/core/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { canApproveOnce, connectedWriteDetails, oneTimePermissionReply } from "@vectordevai/tui/connect-presentation"
 import type { PermissionReply } from "./types"
 import { toolPath, toolPermissionInfo } from "./tool"
@@ -99,7 +100,13 @@ export function permissionOptions(state: PermissionBodyState): PermissionOption[
   return []
 }
 
+/** What the prompt shows of a request, with the characters a terminal would act on or hide spelled out. */
 export function permissionInfo(request: PermissionRequest): PermissionInfo {
+  const info = describe(request)
+  return { ...info, title: PermissionPolicy.readable(info.title), lines: info.lines.map(PermissionPolicy.readable) }
+}
+
+function describe(request: PermissionRequest): PermissionInfo {
   const write = connectedWriteDetails(request)
   if (write) {
     return {
@@ -114,7 +121,8 @@ export function permissionInfo(request: PermissionRequest): PermissionInfo {
   const input = data(request)
   const info = toolPermissionInfo(request.permission, input, dict(request.metadata), pats)
   if (info) {
-    return info
+    const link = PermissionPolicy.readLink(request)
+    return link ? { ...info, lines: [...info.lines, `${link.name} is a link to ${link.target}`] } : info
   }
 
   if (request.permission === "external_directory") {
@@ -150,7 +158,8 @@ export function permissionAlwaysLines(request: PermissionRequest): string[] {
 
   return [
     "This will allow the following patterns until Vector is restarted.",
-    ...request.always.map((item) => `- ${item}`),
+    ...request.always.map((item) => `- ${PermissionPolicy.readable(item)}`),
+    ...(PermissionPolicy.allowsByName(request.permission, request.always) ? [PermissionPolicy.BY_NAME_ASKS] : []),
   ]
 }
 

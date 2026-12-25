@@ -1,0 +1,692 @@
+/* Settings › GitHub (U39B): sizes are the Settings-More board's. The run dialog is portalled, so it has its own class. */
+html[data-shell="signature"] [data-vxs-github] code,
+html[data-shell="signature"] .vxs-github-run code {
+  font: 400 11px/16px var(--vxs-font-mono);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="warning"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The code face sits lower than the words around it; its line must not make theirs taller. */
+html[data-shell="signature"] [data-vxs-github] code[data-part="repository"] {
+  line-height: 1;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="diamond"],
+html[data-shell="signature"] .vxs-github-run [data-part="diamond"] {
+  flex: none;
+  width: 6.67px;
+  height: 6.67px;
+  margin: 0 1.67px;
+  border-radius: 1.25px;
+  background: var(--vxs-needs);
+  transform: rotate(45deg);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-component="vxs-button"][data-kind="ghost"][data-size="24"],
+html[data-shell="signature"] [data-vxs-github] [data-part="link"],
+html[data-shell="signature"] .vxs-github-run [data-part="link"] {
+  padding: 0 8px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-component="vxs-button"][data-kind="ghost"][data-size="28"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-component="vxs-button"][data-kind="primary"] {
+  padding: 0 12px;
+  font-weight: 600;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="link"],
+html[data-shell="signature"] .vxs-github-run [data-part="link"] {
+  flex: none;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="link"]:hover,
+html[data-shell="signature"] .vxs-github-run [data-part="link"]:hover {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="accent"] {
+  font-weight: 500;
+  color: var(--vxs-accent-text);
+  text-decoration: none;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="accent"]:hover {
+  text-decoration: underline;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="line"] {
+  margin: 0;
+  padding: 12px 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+/* "Open on GitHub", right under the buttons. */
+html[data-shell="signature"] [data-vxs-github] [data-part="line"]:has(> [data-part="accent"]) {
+  padding: 4px 0 16px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="none"] {
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--vxs-hairline);
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="error"],
+html[data-shell="signature"] .vxs-github-run [data-part="error"] {
+  margin: 8px 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="device"] {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+/* Bind repository and, while it waits, Check again before it. */
+html[data-shell="signature"]
+  [data-vxs-github]
+  [data-vxs-settings="row"]:has([data-part="warning"])
+  > [data-part="control"] {
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="own-key"] {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="own-key"] > p {
+  margin: 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="fields"] {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 12px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="fields"] label > span {
+  display: block;
+  margin-bottom: 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="field"],
+html[data-shell="signature"] .vxs-github-run [data-part="field"] {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  outline: none;
+  transition: border-color 120ms;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"]:not([data-vector-high-contrast="true"])
+    [data-vxs-github]
+    input[data-part="field"]:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-github] input[data-part="field"] {
+  height: 28px;
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="field"]:focus,
+html[data-shell="signature"] .vxs-github-run [data-part="field"]:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="checks"] {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="setup-actions"] {
+  padding: 12px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="end"] {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="preview"] {
+  margin-top: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="preview"] h3 {
+  margin: 0;
+  font: 500 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="preview"] pre {
+  box-sizing: content-box;
+  max-height: 164px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--vxs-code);
+  white-space: pre;
+  font: 400 11px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="preview"] h4 {
+  margin: 12px 0 6px;
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="preview"] ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="preview"] li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="preview"] li > code {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="preview"] li > span {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="cron"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="binding"] {
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="binding"] + [data-part="binding"] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="main"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="glyph"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="main"] > [data-part="text"],
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] [data-part="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="binding"] [data-part="name"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="badge"] {
+  flex: none;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 9px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="meta"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="binding"] [data-part="meta"] {
+  margin-top: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="confirm"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0 28px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="confirm"] > span {
+  flex: 1;
+  min-width: 200px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="confirm"] [data-kind="danger"] {
+  padding: 0 10px;
+  font-weight: 500;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 7px 8px 7px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] > li + li {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] [data-part="name"] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="mark"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="mark"][data-tone="running"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="mark"][data-tone="failed"] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] ul,
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] pre {
+  list-style: none;
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--vxs-code);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] pre {
+  display: block;
+  white-space: pre-wrap;
+  font: 400 11px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] li {
+  display: flex;
+  gap: 10px;
+  font: var(--vxs-type-line2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] li > span {
+  flex: none;
+  width: 52px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] li > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] [data-part="end"] {
+  margin-top: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-github-check] {
+  position: relative;
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 15px;
+}
+
+html[data-shell="signature"] [data-vxs-github-check] [data-part="box"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--vxs-text-3);
+  border-radius: 4px;
+  color: #ffffff;
+  transition: background-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-github-check] [data-part="box"][data-checked] {
+  border-color: var(--vxs-accent-strong);
+  background: var(--vxs-accent-strong);
+}
+
+html[data-shell="signature"] [data-vxs-github-check][data-disabled] {
+  opacity: 0.45;
+}
+
+html[data-shell="signature"] [data-vxs-github-check]:focus-within [data-part="box"] {
+  outline: var(--vxs-focus-width) solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-github-check] [data-part="label"] {
+  display: block;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-github-check] [data-part="label"]::after {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="description"] strong {
+  font-weight: 600;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="description"] a {
+  color: inherit;
+  text-decoration: none;
+  cursor: default;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="description"] a:hover {
+  text-decoration: underline;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="public"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(226, 171, 87, 0.3);
+  border-radius: 8px;
+  background: rgba(226, 171, 87, 0.08);
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="task"] {
+  display: block;
+  margin: 16px 0 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-github-run textarea[data-part="field"] {
+  padding: 6px 10px;
+  resize: none;
+  font: 400 13px/20px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] .vxs-github-run form > [data-vxs-github-check] {
+  align-items: flex-start;
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-vxs-github-check] [data-part="box"] {
+  margin-top: 2px;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-vxs-github-check] [data-part="description"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-github-run .vxs-github-indent {
+  margin: 10px 0 0 24px;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="brain"] {
+  margin: 10px 0 0 24px;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="counts"] {
+  font: var(--vxs-type-line2);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-github-run pre {
+  max-height: 160px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--vxs-code);
+  white-space: pre-wrap;
+  font: 400 11px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="brain"] > p {
+  margin: 6px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="brain"] > [data-vxs-github-check] {
+  align-items: flex-start;
+  margin-top: 10px;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="sent"] {
+  margin: 16px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-part="sent"] > svg {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-vxs-orbit] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 1.6s linear infinite;
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] .vxs-github-run [data-vxs-orbit],
+html[data-shell="signature"][data-vector-reduce-animations="true"] .vxs-github-run [data-vxs-orbit] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] .vxs-github-run [data-vxs-orbit] {
+    animation: none;
+  }
+}
+
+/* Under the words, not under the ring. */
+html[data-shell="signature"] .vxs-github-run [data-part="link"][data-sent] {
+  margin: 6px 0 0 12px;
+}
+
+html[data-shell="signature"] .vxs-github-run [data-component="vxs-button"][data-kind="ghost"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-github-run [data-component="vxs-button"][data-kind="primary"] {
+  padding: 0 12px;
+  font-weight: 600;
+}
+
+@container vxs-settings-page (max-width: 439px) {
+  html[data-shell="signature"] [data-vxs-github] [data-part="fields"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-github] [data-part="field"],
+  html[data-shell="signature"] .vxs-github-run [data-part="field"],
+  html[data-shell="signature"] [data-vxs-github-check] [data-part="box"] {
+    transition: none;
+  }
+}
+
+/* "Run with" is a 48 px row on the board, not the 56 px of a row with a description. */
+html[data-shell="signature"] [data-vxs-github] [data-section="vxs.settings.github.setup"] [data-vxs-settings="row"] {
+  min-height: 48px;
+  padding: 10px 0;
+}
+
+/* The board draws a primary button that cannot be pressed as a faint fill, not a faded light one. */
+html[data-shell="signature"]
+  :is([data-vxs-github], .vxs-github-run)
+  [data-component="vxs-button"][data-kind="primary"]:disabled {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--vxs-text-disabled);
+  opacity: 1;
+}
+
+/* The board gives a check in the run dialog a 21 px line. */
+html[data-shell="signature"] .vxs-github-run [data-vxs-github-check] {
+  min-height: 21px;
+}
+
+/* The board draws this footer's line as an inset shadow, so it adds no height. */
+html[data-shell="signature"] .vxs-github-run [data-vxs="dialog-footer"] {
+  border-top: 0;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+/* A way in that the board does not draw: quiet until the row has the pointer or the keyboard. */
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] [data-part="more"] {
+  opacity: 0;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:hover [data-part="more"],
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:has(:focus-visible) [data-part="more"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  html[data-shell="signature"] [data-vxs-github] [data-part="runs"] [data-part="more"] {
+    opacity: 1;
+  }
+}
+
+/* The options button takes no height of its own, so the section head stays the board's. */
+html[data-shell="signature"] [data-vxs-github] [data-part="options"] {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-block: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="options"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] ul + pre {
+  margin-top: 8px;
+}

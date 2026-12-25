@@ -1,3 +1,4 @@
+import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Dialog as DialogV2, DialogBody, DialogHeader, DialogTitleGroup } from "@vectordevai/ui/v2/dialog-v2"
 import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
@@ -5,71 +6,31 @@ import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { TextInputV2 } from "@vectordevai/ui/v2/text-input-v2"
 import { Switch as SwitchV2 } from "@vectordevai/ui/v2/switch-v2"
 import { ProviderIcon } from "@vectordevai/ui/provider-icon"
-import { useFilteredList } from "@vectordevai/ui/hooks"
 import { For, Show, type Component } from "solid-js"
-import { useLocal } from "@/context/local"
-import { useModels } from "@/context/models"
-import { popularProviders } from "@/hooks/use-providers"
 import { useLanguage } from "@/context/language"
-import { useDialog } from "@vectordevai/ui/context/dialog"
-import { DialogSelectProvider } from "./dialog-select-provider"
-import { decode64 } from "@/utils/base64"
-import { brandProviderName, isHiddenProvider, modelDisplayName } from "@/utils/provider-brand"
+import { SignatureManageModels } from "@/signature/composer/model-picker/manage"
+import { useSignature } from "@/signature/flag"
+import { brandProviderName, modelDisplayName } from "@/utils/provider-brand"
+import { useManageModels, type ManagedModel } from "./manage-models-parts"
 import { SettingsListV2 } from "./settings-v2/parts/list"
 import { SettingsRowV2 } from "./settings-v2/parts/row"
 import "./settings-v2/settings-v2.css"
 
-type ModelItem = ReturnType<ReturnType<typeof useLocal>["model"]["list"]>[number]
-
-const groupOf = (item: ModelItem) => item.provider.id
-const groupName = (_category: string, item: ModelItem) => brandProviderName(item.provider.id, item.provider.name)
+const groupName = (_category: string, item: ManagedModel) => brandProviderName(item.provider.id, item.provider.name)
 
 export const DialogManageModelsV2: Component = () => {
-  // Works both inside a project (chat) and at the shell level (e.g. Parallel
-  // Workspaces), where the directory-scoped Local context does not exist.
-  const local = (() => {
-    try {
-      return useLocal()
-    } catch {
-      return undefined
-    }
-  })()
-  const models = useModels()
-  const language = useLanguage()
-  const dialog = useDialog()
-  const directory = () => (local ? decode64(local.slug()) : undefined)
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<DialogManageModels />}>
+      <SignatureManageModels />
+    </Show>
+  )
+}
 
-  const handleConnectProvider = () => {
-    dialog.show(() => <DialogSelectProvider directory={directory} />)
-  }
-  const visibleModels = () => models.list().filter((x) => !isHiddenProvider(x.provider.id, x.provider))
-  const groupList = (category: string) => visibleModels().filter((x) => groupOf(x) === category)
-  const groupVisible = (category: string) =>
-    groupList(category).every((x) => models.visible({ modelID: x.id, providerID: x.provider.id }))
-  const setGroupVisibility = (category: string, checked: boolean) => {
-    groupList(category).forEach((x) => {
-      models.setVisibility({ modelID: x.id, providerID: x.provider.id }, checked)
-    })
-  }
-  const setModelVisibility = (item: ModelItem, checked: boolean) => {
-    models.setVisibility({ modelID: item.id, providerID: item.provider.id }, checked)
-  }
-  const list = useFilteredList<ModelItem>({
-    items: visibleModels,
-    key: (x) => `${x.provider.id}:${x.id}`,
-    filterKeys: ["provider.name", "name", "id"],
-    sortBy: (a, b) => a.name.localeCompare(b.name),
-    groupBy: groupOf,
-    sortGroupsBy: (a, b) => {
-      const aRank = popularProviders.indexOf(a.category)
-      const bRank = popularProviders.indexOf(b.category)
-      const aPopular = aRank >= 0
-      const bPopular = bRank >= 0
-      if (aPopular && !bPopular) return -1
-      if (!aPopular && bPopular) return 1
-      return aRank - bRank
-    },
-  })
+const DialogManageModels: Component = () => {
+  const language = useLanguage()
+  const manage = useManageModels()
+  const list = manage.search
 
   return (
     <DialogV2 size="large" variant="settings" class="settings-v2-dialog">
@@ -78,7 +39,7 @@ export const DialogManageModelsV2: Component = () => {
           title={language.t("dialog.model.manage")}
           description={language.t("dialog.model.manage.description")}
         />
-        <ButtonV2 variant="neutral" icon="plus" onClick={handleConnectProvider}>
+        <ButtonV2 variant="neutral" icon="plus" onClick={manage.connect}>
           {language.t("command.provider.connect")}
         </ButtonV2>
       </DialogHeader>
@@ -145,8 +106,8 @@ export const DialogManageModelsV2: Component = () => {
                         <div>
                           <SwitchV2
                             class="mr-6"
-                            checked={groupVisible(group.category)}
-                            onChange={(checked) => setGroupVisibility(group.category, checked)}
+                            checked={manage.groupVisible(group.category)}
+                            onChange={(checked) => manage.setGroupVisibility(group.category, checked)}
                             hideLabel
                           >
                             {groupName(group.category, group.items[0])}
@@ -156,11 +117,14 @@ export const DialogManageModelsV2: Component = () => {
                       <SettingsListV2>
                         <For each={group.items}>
                           {(item) => (
-                            <SettingsRowV2 title={modelDisplayName(item)} description="">
+                            <SettingsRowV2
+                              title={modelDisplayName(item)}
+                              description={freeModelTrainingLabel(item) ?? ""}
+                            >
                               <div>
                                 <SwitchV2
-                                  checked={models.visible({ modelID: item.id, providerID: item.provider.id })}
-                                  onChange={(checked) => setModelVisibility(item, checked)}
+                                  checked={manage.visible(item)}
+                                  onChange={(checked) => manage.setModelVisibility(item, checked)}
                                   hideLabel
                                 >
                                   {modelDisplayName(item)}

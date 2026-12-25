@@ -216,8 +216,9 @@ export function pageVisibleText(input: { root: string; masks: Mask[]; origin: { 
     )
       continue
     blanked.push({ node, value: node.nodeValue })
-    node.nodeValue = ""
   }
+  // Emptied only once every text is measured: an emptied one can collapse its box and move the texts after it.
+  for (const item of blanked) item.node.nodeValue = ""
   const text = root.innerText
   for (const item of blanked) item.node.nodeValue = item.value
   return text
@@ -397,7 +398,7 @@ export async function compareImages(
     const result = await page.evaluate(pageCompare, {
       board: dataUrl(boardPng),
       app: dataUrl(appPng),
-      masks: [...(options.masks ?? []), ...builtIn],
+      masks: [...(options.masks ?? []).filter((mask) => !mask.words), ...builtIn],
       tolerance: TOLERANCE,
       grow: GROW,
       maxRatio: MAX_RATIO,

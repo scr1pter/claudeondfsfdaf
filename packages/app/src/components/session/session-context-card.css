@@ -1,0 +1,370 @@
+/*
+ * What fills the context (.vector-context-card-*), in the space of a pop-up.
+ *
+ * Only --vx-* tokens for surfaces and text: Tailwind's white/black utilities render nothing in this app. The five kinds
+ * that usually take the most have a colour of their own, checked pair by pair to stay apart with the common colour
+ * vision deficiencies on --vx-surface-raised, in both themes. The rest share one grey, and the names say which is which.
+ */
+
+.vector-context-card {
+  --ctx-prompts: #3772bb;
+  --ctx-tools: #e06623;
+  --ctx-mcp: #4fb092;
+  --ctx-replies: #ca4b85;
+  --ctx-results: #9973ef;
+  --ctx-other: #96909d;
+  --ctx-reserved: #65606b;
+  --ctx-free: #413c48;
+  /* The bare muted token is too dim for small text on a raised surface. */
+  --ctx-quiet: color-mix(in srgb, var(--vx-text-muted) 30%, var(--vx-text-subtle));
+  /* The buttons and the choice are written in the card's own text colour. */
+  --v2-text-text-base: var(--vx-text);
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  padding: 7px 15px 13px;
+  color: var(--vx-text);
+  font-size: 13px;
+  line-height: 17px;
+}
+
+:root[data-vector-theme="light"] .vector-context-card {
+  --ctx-prompts: #2a72d4;
+  --ctx-tools: #bc5a29;
+  --ctx-mcp: #41a083;
+  --ctx-replies: #9a1a5d;
+  --ctx-results: #6337af;
+  --ctx-other: #8d8896;
+  --ctx-reserved: #bab5c1;
+  --ctx-free: #e4e1ea;
+}
+
+.vector-context-card > * {
+  flex: none;
+}
+
+.vector-context-card :is(h2, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+
+.vector-context-card ul {
+  list-style: none;
+}
+
+.vector-context-card [data-part="prompts"] {
+  --ctx-part: var(--ctx-prompts);
+}
+.vector-context-card [data-part="tools"] {
+  --ctx-part: var(--ctx-tools);
+}
+.vector-context-card [data-part="mcp"] {
+  --ctx-part: var(--ctx-mcp);
+}
+.vector-context-card [data-part="replies"] {
+  --ctx-part: var(--ctx-replies);
+}
+.vector-context-card [data-part="results"] {
+  --ctx-part: var(--ctx-results);
+}
+.vector-context-card [data-part="other"] {
+  --ctx-part: var(--ctx-other);
+}
+.vector-context-card [data-part="reserved"] {
+  --ctx-part: var(--ctx-reserved);
+}
+.vector-context-card [data-part="free"] {
+  --ctx-part: var(--ctx-free);
+}
+
+.vector-context-card .vector-context-card-title {
+  color: var(--vx-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.vector-context-card-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.vector-context-card-line[data-end] {
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.vector-context-card-quiet,
+.vector-context-card-note {
+  color: var(--ctx-quiet);
+}
+
+.vector-context-card-total {
+  margin-top: 12px;
+}
+
+.vector-context-card-used {
+  min-width: 0;
+}
+
+.vector-context-card-bar {
+  display: flex;
+  height: 4px;
+  gap: 1px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.vector-context-card-bar > span {
+  min-width: 1px;
+  flex-basis: 0;
+  border-radius: 1px;
+  background: var(--ctx-part);
+}
+
+.vector-context-card-limit {
+  min-height: 24px;
+  margin-top: 7px;
+}
+
+.vector-context-card .vector-context-card-limit + .vector-context-card-note {
+  margin-top: 4px;
+}
+
+/* A model without a window has no line about auto-compact between the two. */
+.vector-context-card .vector-context-card-bar + .vector-context-card-note {
+  margin-top: 7px;
+}
+
+.vector-context-card > .vector-context-card-scroll {
+  min-height: 96px;
+  flex: 0 1 auto;
+  margin: 6px -15px 0;
+  padding: 0 15px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: auto;
+}
+
+.vector-context-card-row,
+.vector-context-card-item {
+  display: grid;
+  width: 100%;
+  min-height: 24px;
+  grid-template-columns: 24px minmax(0, 1fr) auto 56px;
+  align-items: center;
+  text-align: left;
+}
+
+button.vector-context-card-row {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+button.vector-context-card-row:hover > * {
+  color: var(--vx-text);
+}
+
+button.vector-context-card-row:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.vector-context-card-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2.5px;
+  background: var(--ctx-part);
+}
+
+.vector-context-card-name {
+  min-width: 0;
+  grid-column: 2;
+  color: var(--ctx-quiet);
+  overflow-wrap: anywhere;
+}
+
+/* Not on the names: tabular figures widen the hyphens in them. */
+.vector-context-card-tokens,
+.vector-context-card-share {
+  font-variant-numeric: tabular-nums;
+}
+
+.vector-context-card-tokens {
+  grid-column: 3;
+  padding-left: 8px;
+  color: var(--ctx-quiet);
+  text-align: right;
+}
+
+.vector-context-card-share {
+  grid-column: 4;
+  text-align: right;
+}
+
+.vector-context-card-lists {
+  margin-top: 6px;
+}
+
+button.vector-context-card-row > .vector-context-card-tokens,
+.vector-context-card-item > .vector-context-card-tokens {
+  grid-column: 4;
+}
+
+.vector-context-card-chevron {
+  width: 14px;
+  height: 14px;
+  margin-left: -2px;
+  color: var(--ctx-quiet);
+  transition: transform 120ms var(--vx-ease);
+}
+
+[aria-expanded="true"] > .vector-context-card-chevron {
+  transform: rotate(90deg);
+}
+
+.vector-context-card-lists ul {
+  padding-bottom: 4px;
+}
+
+.vector-context-card-lists ul[hidden] {
+  display: none;
+}
+
+.vector-context-card-item {
+  padding-block: 2px;
+}
+
+.vector-context-card-item > .vector-context-card-name {
+  color: var(--vx-text);
+}
+
+.vector-context-card-item small {
+  margin-left: 6px;
+  color: var(--ctx-quiet);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.vector-context-card .vector-context-card-toggle {
+  height: 20px;
+  grid-column: 3;
+  padding: 0 6px;
+  margin-left: 6px;
+  color: var(--ctx-quiet);
+  font-size: 12px;
+}
+
+.vector-context-card .vector-context-card-toggle:hover {
+  color: var(--vx-text);
+}
+
+.vector-context-card [data-component="button-v2"][aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.vector-context-card-footer {
+  min-height: 24px;
+  margin-top: 12px;
+}
+
+.vector-context-card-footer > :first-child {
+  min-width: 0;
+}
+
+.vector-context-card [data-component="button-v2"] {
+  flex: none;
+  white-space: nowrap;
+}
+
+.vector-context-card-footer > [data-component="tooltip-v2-trigger"] {
+  flex: none;
+}
+
+.vector-context-card .vector-context-card-last {
+  align-items: flex-end;
+  margin-top: 12px;
+}
+
+/* Each sentence stays whole: a narrow line breaks between them. */
+.vector-context-card-last > .vector-context-card-note > span {
+  display: inline-block;
+}
+
+.vector-context-card .vector-context-card-details {
+  height: 21px;
+  flex: none;
+  padding: 0 6px;
+  margin: -2px -6px -2px 0;
+  color: var(--ctx-quiet);
+  font-size: 12px;
+}
+
+.vector-context-card .vector-context-card-details:hover {
+  color: var(--vx-text);
+}
+
+.vector-context-card-state {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.vector-context-card-loading {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0 6px;
+}
+
+.vector-context-card-loading > span {
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ctx-free);
+  animation: vector-context-card-pulse 1.4s ease-in-out infinite;
+}
+
+.vector-context-card-loading > span:first-child {
+  width: 35%;
+}
+
+.vector-context-card-loading > span:nth-child(2) {
+  height: 4px;
+}
+
+.vector-context-card-loading > span:last-child {
+  width: 70%;
+}
+
+@keyframes vector-context-card-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (forced-colors: active) {
+  .vector-context-card-bar > span,
+  .vector-context-card-swatch {
+    forced-color-adjust: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vector-context-card-chevron {
+    transition: none;
+  }
+
+  .vector-context-card-loading > span {
+    animation: none;
+  }
+}

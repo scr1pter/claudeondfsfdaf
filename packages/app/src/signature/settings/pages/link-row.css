@@ -1,0 +1,38 @@
+/* A row that opens another place (U39B, U42A): sizes are the Settings boards'. */
+html[data-shell="signature"] [data-vxs-link-row] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-link-row] [data-part="glyph"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-link-row] [data-part="words"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-link-row] [data-part="name"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-link-row] [data-part="meta"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-link-row] [data-component="vxs-button"][data-kind="ghost"]:not(:hover) {
+  color: var(--vxs-text-2);
+}

@@ -8,6 +8,7 @@
 import type { Page, Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer, type MockServerConfig } from "../../utils/mock-server"
+import { answerMemory } from "./memory"
 
 /** The clock every shot runs on. Session times below are offsets from it. */
 export const NOW = Date.parse("2026-12-09T10:00:00.000Z")
@@ -69,21 +70,96 @@ export const WARN_ID = "ses_warn"
 export const WARN_TITLE = "Warn on review model evidence"
 
 export const sessions: SessionRow[] = [
-  { id: "ses_recheck", project: "proj_vector", title: "Recheck keyboard focus across menu reads", state: "running", ago: 12 },
-  { id: "ses_swarm2", project: "proj_vector", title: "Swarm worker 2", state: "running", ago: 2, add: 142, del: 18, parent: "ses_recheck" },
-  { id: "ses_hands_review", project: "proj_vector", title: "Review: Hands Windows fixes", state: "ready", ago: 12, parent: "ses_recheck" },
+  {
+    id: "ses_recheck",
+    project: "proj_vector",
+    title: "Recheck keyboard focus across menu reads",
+    state: "running",
+    ago: 12,
+  },
+  {
+    id: "ses_swarm2",
+    project: "proj_vector",
+    title: "Swarm worker 2",
+    state: "running",
+    ago: 2,
+    add: 142,
+    del: 18,
+    parent: "ses_recheck",
+  },
+  {
+    id: "ses_hands_review",
+    project: "proj_vector",
+    title: "Review: Hands Windows fixes",
+    state: "ready",
+    ago: 12,
+    parent: "ses_recheck",
+  },
   { id: WARN_ID, project: "proj_vector", title: WARN_TITLE, state: "ready", ago: 5, add: 318, del: 32 },
-  { id: "ses_packaging", project: "proj_vector", title: "Give the packaging dry-run a Windows-sized limit", state: "failed", ago: 120, line2: "Checks failed · 3" },
-  { id: "ses_installer", project: "proj_vector", title: "Shorten Windows installer progress copy", state: "done", ago: 180, unread: true },
-  ...["Tidy the release notes script", "Cache the lint results", "Rename the sync helpers", "Trim the launch screen", "Check the update channel", "Move the shortcuts table", "Fix the dock spacing"].map(
-    (title, index): SessionRow => ({ id: `ses_older_${index}`, project: "proj_vector", title, state: "done", ago: 1500 + index * 90 }),
+  {
+    id: "ses_packaging",
+    project: "proj_vector",
+    title: "Give the packaging dry-run a Windows-sized limit",
+    state: "failed",
+    ago: 120,
+    line2: "Checks failed · 3",
+  },
+  {
+    id: "ses_installer",
+    project: "proj_vector",
+    title: "Shorten Windows installer progress copy",
+    state: "done",
+    ago: 180,
+    unread: true,
+  },
+  ...[
+    "Tidy the release notes script",
+    "Cache the lint results",
+    "Rename the sync helpers",
+    "Trim the launch screen",
+    "Check the update channel",
+    "Move the shortcuts table",
+    "Fix the dock spacing",
+  ].map(
+    (title, index): SessionRow => ({
+      id: `ses_older_${index}`,
+      project: "proj_vector",
+      title,
+      state: "done",
+      ago: 1500 + index * 90,
+    }),
   ),
-  { id: "ses_p8", project: "proj_codium", title: "Fix Codium P8 CI", state: "needs", ago: 2, line2: "Wants to run pnpm install --frozen-lockfile" },
-  ...["Port the hover cards", "Check the Windows click path", "Add the scroll step", "Trim the Hands copy", "Retry the focus step"].map(
-    (title, index): SessionRow => ({ id: `ses_hands_${index}`, project: "proj_hands", title, state: "done", ago: 2000 + index * 60 }),
+  {
+    id: "ses_p8",
+    project: "proj_codium",
+    title: "Fix Codium P8 CI",
+    state: "needs",
+    ago: 2,
+    line2: "Wants to run pnpm install --frozen-lockfile",
+  },
+  ...[
+    "Port the hover cards",
+    "Check the Windows click path",
+    "Add the scroll step",
+    "Trim the Hands copy",
+    "Retry the focus step",
+  ].map(
+    (title, index): SessionRow => ({
+      id: `ses_hands_${index}`,
+      project: "proj_hands",
+      title,
+      state: "done",
+      ago: 2000 + index * 60,
+    }),
   ),
   ...["Upgrade the site’s framework on vectordev.ai", "Fix the pricing table"].map(
-    (title, index): SessionRow => ({ id: `ses_site_${index}`, project: "proj_site", title, state: "done", ago: 3000 + index * 60 }),
+    (title, index): SessionRow => ({
+      id: `ses_site_${index}`,
+      project: "proj_site",
+      title,
+      state: "done",
+      ago: 3000 + index * 60,
+    }),
   ),
 ]
 
@@ -176,12 +252,24 @@ function transcript(id: string, busy: boolean, directory: string) {
   const times = { start: t0 + 1000, end: t0 + 2000 }
   return [
     {
-      info: { id: user, sessionID: id, role: "user", time: { created: t0 }, summary: { diffs: [] }, agent: "build", model },
+      info: {
+        id: user,
+        sessionID: id,
+        role: "user",
+        time: { created: t0 },
+        summary: { diffs: [] },
+        agent: "build",
+        model,
+      },
       parts: [
-        part("user_text", {
-          type: "text",
-          text: "Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.",
-        }, user),
+        part(
+          "user_text",
+          {
+            type: "text",
+            text: "Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.",
+          },
+          user,
+        ),
       ],
     },
     {
@@ -200,27 +288,64 @@ function transcript(id: string, busy: boolean, directory: string) {
         tokens: { input: 100, output: 200, reasoning: 0, cache: { read: 0, write: 0 } },
       },
       parts: [
-        part("a_text1", { type: "text", text: "I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel." }, assistant),
-        tool("a_grep", "grep", { pattern: "evidence" }, { status: "completed", output: "2 matches", title: "evidence", metadata: {}, time: times }),
-        tool("a_read", "read", { filePath: "packages/app/src/vectorscope/findings.ts" }, {
-          status: "error",
-          error: "File not found: packages/app/src/vectorscope/findings.ts",
-          metadata: {},
-          time: times,
-        }),
+        part(
+          "a_text1",
+          {
+            type: "text",
+            text: "I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.",
+          },
+          assistant,
+        ),
+        tool(
+          "a_grep",
+          "grep",
+          { pattern: "evidence" },
+          { status: "completed", output: "2 matches", title: "evidence", metadata: {}, time: times },
+        ),
+        tool(
+          "a_read",
+          "read",
+          { filePath: "packages/app/src/vectorscope/findings.ts" },
+          {
+            status: "error",
+            error: "File not found: packages/app/src/vectorscope/findings.ts",
+            metadata: {},
+            time: times,
+          },
+        ),
         part("a_text2", { type: "text", text: "That path moved; findings are built in `ai-review.ts`." }, assistant),
-        tool("a_shell", "bash", { command: "pnpm --filter @vector/app typecheck" }, {
-          status: busy ? "running" : "completed",
-          ...(busy ? { title: "pnpm --filter @vector/app typecheck", metadata: { command: "pnpm --filter @vector/app typecheck", output: "" }, time: { start: t0 + 3000 } } : {
-            output: "passed",
-            title: "pnpm --filter @vector/app typecheck",
-            metadata: { command: "pnpm --filter @vector/app typecheck", output: "passed" },
-            time: { start: t0 + 3000, end: t0 + 44_000 },
-          }),
-        }),
+        tool(
+          "a_shell",
+          "bash",
+          { command: "pnpm --filter @vector/app typecheck" },
+          {
+            status: busy ? "running" : "completed",
+            ...(busy
+              ? {
+                  title: "pnpm --filter @vector/app typecheck",
+                  metadata: { command: "pnpm --filter @vector/app typecheck", output: "" },
+                  time: { start: t0 + 3000 },
+                }
+              : {
+                  output: "passed",
+                  title: "pnpm --filter @vector/app typecheck",
+                  metadata: { command: "pnpm --filter @vector/app typecheck", output: "passed" },
+                  time: { start: t0 + 3000, end: t0 + 44_000 },
+                }),
+          },
+        ),
         ...(busy
           ? []
-          : [part("a_text3", { type: "text", text: "Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence." }, assistant)]),
+          : [
+              part(
+                "a_text3",
+                {
+                  type: "text",
+                  text: "Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence.",
+                },
+                assistant,
+              ),
+            ]),
       ],
     },
   ]
@@ -282,7 +407,8 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
     setup: async (page) => {
       // The mock answers one project and one session list for every directory; these answer per directory.
       // Only data requests: a page address can end in /session too.
-      const data = (route: Route) => route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+      const data = (route: Route) =>
+        route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
       await page.route(/\/project(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()
         return route.fulfill({
@@ -324,8 +450,44 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
   }
 }
 
+/** What the opened session changed and nobody has committed yet: the header counts the checkout's files. */
+function uncommitted(scenario: Scenario, events: unknown[]) {
+  const id = scenario.paths.session.split("/").at(-1)
+  const sent = (events as { payload: { type: string; properties: { sessionID?: string; diff?: unknown[] } } }[]).find(
+    (event) => event.payload.type === "session.diff" && event.payload.properties.sessionID === id,
+  )
+  const summary = scenario.mock.sessions.find((session) => session.id === id)?.summary as { files: number } | undefined
+  return (
+    sent?.payload.properties.diff ??
+    Array.from({ length: summary?.files ?? 0 }, (_, index) => ({
+      file: `src/changed-${index + 1}.ts`,
+      additions: 0,
+      deletions: 0,
+      status: "modified",
+    }))
+  )
+}
+
 /** Registers the fake backend and the scenario's extra routes on a page. Call before `page.goto`. */
 export async function installScenario(page: Page, scenario: Scenario, baseURL: string) {
-  await mockVectorServer(page, { ...scenario.mock, baseURL })
+  // The engine sends every agent with its rules, which Settings › Permissions reads.
+  const agents = (scenario.mock.agents ?? [{ name: "build", mode: "primary" }]).map((agent) => ({
+    permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    options: {},
+    ...(agent as object),
+  }))
+  // Some scenarios give each event once, so what is read here is still the page's first answer.
+  const read = scenario.mock.events
+  const first = [...(read?.() ?? [])]
+  const vcsStatus =
+    scenario.mock.vcsStatus ?? (scenario.mock.vcsDiff?.length ? scenario.mock.vcsDiff : uncommitted(scenario, first))
+  await mockVectorServer(page, {
+    ...scenario.mock,
+    ...(read ? { events: () => (first.length ? first.splice(0) : read()) } : {}),
+    vcsStatus,
+    agents,
+    baseURL,
+  })
+  await answerMemory(page)
   await scenario.setup?.(page, baseURL)
 }

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { resetPhoneAlerts, sendPhoneAlert, type PhoneAlert } from "@/context/phone-alerts"
-import type { Platform } from "@/context/platform"
+import type { Platform, UsageAlertsPlatform } from "@/context/platform"
 import type { QuietHours } from "@/context/settings"
 import { codiumChanged, codiumTurnEnded, type VectorAccountPlatform } from "@/vector-account"
-import { sendUsageAlert, watchUsageAlerts } from "./codium-usage-alert"
+import { onUsageAlert, sendUsageAlert, watchUsageAlerts } from "./codium-usage-alert"
 import { usageShare } from "./settings-v2/codium-usage-model"
 
 type Plan = NonNullable<ModelPlanStatus.Status["plan"]>
@@ -48,8 +48,22 @@ const both = { desktop: true, phone: true }
 const desktopOnly = { desktop: true, phone: false }
 const off = { desktop: false, phone: false }
 
+/** What the desktop's main process remembers of the alerts sent (usage-alerts.ts), for every window and every start. */
+function memory(sent = new Set<string>()): UsageAlertsPlatform {
+  return {
+    claim: async (key) => {
+      if (sent.has(key)) return false
+      sent.add(key)
+      return true
+    },
+    release: async (key) => {
+      sent.delete(key)
+    },
+  }
+}
+
 /**
- * One app window: its alert state, a desktop `notify` that rejects (never throws) while `fails` says so, and the real
+ * One app window: what main remembers, a desktop `notify` that rejects (never throws) while `fails` says so, and the real
  * `sendPhoneAlert` over a fake phone sender, so `phone` holds what `platform.phoneAlerts.send` was handed. `quiet` is
  * the quiet hours `sendPhoneAlert` reads at each send.
  */
@@ -62,7 +76,6 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
     options?: { force?: boolean }
     delivered: boolean
   }[] = []
-  const sent = { periods: new Set<string>(), phone: new Set<string>() }
   const choices = { quiet: null as QuietHours | null }
   const platform = {
     notify: async (title: string, description?: string, href?: string, options?: { force?: boolean }) => {
@@ -78,8 +91,11 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
         return { sent: true as const }
       },
     },
+    usageAlerts: memory(),
     vectorAccount: { codium: async () => listed },
-  } satisfies Pick<Platform, "notify" | "phoneAlerts"> & { vectorAccount: Pick<VectorAccountPlatform, "codium"> }
+  } satisfies Pick<Platform, "notify" | "phoneAlerts" | "usageAlerts"> & {
+    vectorAccount: Pick<VectorAccountPlatform, "codium">
+  }
   return {
     phone,
     desktop,
@@ -95,7 +111,6 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
         identity: account ?? undefined,
         desktop: switches.desktop,
         phone: switches.phone,
-        sent,
         platform,
         // `sendPhoneAlert` takes the whole `Platform`; the fake above is checked against the parts it reads.
         sendPhone: (alert) =>
@@ -245,13 +260,54 @@ describe("the Codium 80% usage alert", () => {
     expect(phoneFirst.phone).toHaveLength(1)
     expect(phoneFirst.desktop).toHaveLength(0)
   })
+
+  test("the Signature shell hears of it once a period, with the same switch and threshold", async () => {
+    const heard = { times: 0 }
+    const stop = onUsageAlert(() => void heard.times++)
+    const card = app([true, true])
+    await card.read(status(0.21))
+    await card.read(status(0.19), off)
+    // Beside this computer's notification, so not for someone who only has the phone alert on.
+    await app().read(status(0.19), { desktop: false, phone: true })
+    expect(heard.times).toBe(0)
+    // Said once, while the notification that failed is tried again.
+    await card.read(status(0.19))
+    await card.read(status(0.18))
+    await card.read(status(0.17))
+    expect(heard.times).toBe(1)
+    expect(card.desktop).toHaveLength(3)
+    // The next billing period, and another account.
+    await card.read(status(0.1, { renewsAt: 1_802_600_000_000 }))
+    expect(heard.times).toBe(2)
+    await card.read(status(0.1), both, "account-b")
+    expect(heard.times).toBe(3)
+    stop()
+    await card.read(status(0.1), both, "account-c")
+    expect(heard.times).toBe(3)
+  })
+
+  test("phone only: an alert quiet hours held back goes at a later read, since nothing went for the period", async () => {
+    const card = app()
+    card.choices.quiet = lunch
+    await card.read(status(0.19), { desktop: false, phone: true })
+    expect(card.phone).toEqual([])
+    card.choices.quiet = null
+    await card.read(status(0.18), { desktop: false, phone: true })
+    await card.read(status(0.17), { desktop: false, phone: true })
+    expect(card.phone).toEqual([{ event: "usage", title: PHONE_TITLE }])
+    expect(card.desktop).toEqual([])
+  })
 })
 
 /**
  * The app-wide watcher over the real Codium turn and plan-change hooks: a fake desktop account whose plan read is
  * counted, its notifications and phone sends recorded, and timers run when the test says.
  */
-function watched(switches: { desktop: boolean; phone: boolean }, read: () => ModelPlanStatus.Status) {
+function watched(
+  switches: { desktop: boolean; phone: boolean },
+  read: () => ModelPlanStatus.Status,
+  usageAlerts = memory(),
+) {
   const desktop: string[] = []
   const phone: PhoneAlert[] = []
   const reads = { codium: 0 }
@@ -266,6 +322,7 @@ function watched(switches: { desktop: boolean; phone: boolean }, read: () => Mod
         return { sent: true as const }
       },
     },
+    usageAlerts,
     vectorAccount: {
       codium: async () => {
         reads.codium++
@@ -285,7 +342,6 @@ function watched(switches: { desktop: boolean; phone: boolean }, read: () => Mod
         alert,
         noon,
       ),
-    sent: { periods: new Set<string>(), phone: new Set<string>() },
     schedule: (callback, ms) => {
       timers.push({ callback, ms })
       return timers.length as unknown as ReturnType<typeof setTimeout>
@@ -305,6 +361,21 @@ function watched(switches: { desktop: boolean; phone: boolean }, read: () => Mod
     },
   }
 }
+
+test("the chat card and the browser's own window, second copies of the app, stay silent", async () => {
+  const root = document.documentElement
+  for (const copy of ["chat", "browser"]) {
+    root.dataset.vxsSurface = copy
+    const window = app()
+    await window.read(status(0.1))
+    expect(window.desktop).toHaveLength(0)
+    expect(window.phone).toHaveLength(0)
+  }
+  delete root.dataset.vxsSurface
+  const main = app()
+  await main.read(status(0.1))
+  expect(main.desktop).toHaveLength(1)
+})
 
 describe("the 80% usage alert without Settings open", () => {
   const at85 = () => status(0.15, {}, { listed: ["alerts"], entitlements: { rank: 3 } })
@@ -353,6 +424,20 @@ describe("the 80% usage alert without Settings open", () => {
     app.stop()
   })
 
+  test("the Signature shell hears of what the app's own check finds, with Settings closed", async () => {
+    const heard = { times: 0 }
+    const stop = onUsageAlert(() => void heard.times++)
+    const app = watched(both, () => status(0.1, {}, { listed: ["alerts"], entitlements: { rank: 3 } }))
+    codiumTurnEnded()
+    await app.elapse()
+    codiumTurnEnded()
+    await app.elapse()
+    expect(app.desktop).toHaveLength(1)
+    expect(heard.times).toBe(1)
+    app.stop()
+    stop()
+  })
+
   test("below 80% used it reads and sends nothing", async () => {
     const app = watched(both, () => status(0.5, {}, { listed: ["alerts"], entitlements: { rank: 3 } }))
     codiumTurnEnded()
@@ -363,10 +448,35 @@ describe("the 80% usage alert without Settings open", () => {
     app.stop()
   })
 
-  test("Settings → Usage and the watcher share one dedupe", async () => {
-    const source = await Bun.file(`${import.meta.dir}/settings-vector-codium.tsx`).text()
-    expect(source).toContain("sent: usageAlertsSent,")
+  test("two windows and a restart in the same billing period send it once", async () => {
+    const sent = new Set<string>()
+    const windows = [watched(both, at85, memory(sent)), watched(both, at85, memory(sent))]
+    codiumTurnEnded()
+    await Promise.all(windows.map((window) => window.elapse()))
+    expect(windows.map((window) => window.reads.codium > 0)).toEqual([true, true])
+    expect(windows.flatMap((window) => window.desktop)).toEqual([DESKTOP_TITLE])
+    expect(windows.flatMap((window) => window.phone)).toEqual([{ event: "usage", title: PHONE_TITLE }])
+    windows.forEach((window) => window.stop())
+    // Vector starts again: main reads what it kept, and the next turn in this period sends nothing.
+    const restarted = watched(both, at85, memory(sent))
+    codiumTurnEnded()
+    await restarted.elapse()
+    expect(restarted.reads.codium).toBeGreaterThan(0)
+    expect(restarted.desktop).toEqual([])
+    expect(restarted.phone).toEqual([])
+    restarted.stop()
+  })
+
+  test("Settings → Usage and the watcher share one memory: the platform's", async () => {
+    const app = watched(both, at85)
+    codiumTurnEnded()
+    await app.elapse()
+    expect(app.desktop).toEqual([DESKTOP_TITLE])
+    // A Windows checkout has CRLF.
+    const source = (await Bun.file(`${import.meta.dir}/use-codium-status.ts`).text()).replaceAll("\r\n", "\n")
+    expect(source.slice(source.indexOf("sendUsageAlert({"))).toMatch(/^sendUsageAlert\(\{[^}]*\n {6}platform,\n/)
     const layout = await Bun.file(`${import.meta.dir}/../pages/layout-new.tsx`).text()
     expect(layout).toContain("watchUsageAlerts({")
+    app.stop()
   })
 })

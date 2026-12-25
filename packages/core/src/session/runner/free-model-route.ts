@@ -1,6 +1,6 @@
 import { Effect, Stream } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
-import { HttpOptions, LLMRequest, LLMError, InvalidRequestReason } from "@vectordevai/llm"
+import { type GenerationOptionsFields, HttpOptions, LLMRequest, LLMError, InvalidRequestReason } from "@vectordevai/llm"
 import { OpenAICompatibleChat } from "@vectordevai/llm/protocols/openai-compatible-chat"
 import { Auth } from "@vectordevai/llm/route"
 import { freeModelRequest, serializeFreeModelRequest } from "../../free-model-request"
@@ -14,6 +14,7 @@ export function freeModelRoute(
   client: FreeModels.Service["Service"],
   credentials: FreeModels.CredentialsService["Service"],
   guest: Effect.Effect<boolean>,
+  generation?: GenerationOptionsFields,
 ) {
   const transport = OpenAICompatibleChat.route.transport
   return OpenAICompatibleChat.route
@@ -21,6 +22,7 @@ export function freeModelRoute(
       provider: model.providerID,
       endpoint: { baseURL: "https://vectordev.ai", path: "/api/free-models/chat" },
       limits: { context: model.limit.context, output: model.limit.output },
+      generation,
       transport: {
         ...transport,
         prepare: (input) =>

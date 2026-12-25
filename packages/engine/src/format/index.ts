@@ -130,7 +130,7 @@ const layer = Layer.effect(
 
         // Formatters load the project's own code (a prettier.config.js and its plugins, mix.exs, a .rubocop.yml
         // `require`), so even a user-level `formatter` setting runs them only once the project is trusted.
-        if (!(yield* config.trust()).trusted) {
+        if (!(yield* config.running()).trusted) {
           yield* Effect.logWarning("formatters stay off until the workspace is trusted")
           return {
             formatters,

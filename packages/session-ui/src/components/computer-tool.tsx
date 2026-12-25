@@ -6,15 +6,21 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useI18n } from "@vectordevai/ui/context/i18n"
 import { Icon } from "@vectordevai/ui/icon"
 import { ImagePreview } from "@vectordevai/ui/image-preview"
+import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
 import { useData } from "../context"
+import { vxsCopy } from "../signature/copy"
 import {
   agentNote,
+  computerNeedsVision,
   computerRing,
+  computerRunLine,
   computerRunTitle,
   computerShot,
   computerStepStatus,
   computerSteps,
+  computerThumbs,
   type Translate,
 } from "./computer-labels"
 import { isComputerTool } from "./message-part-group"
@@ -36,12 +42,20 @@ export function ComputerRunCard(props: {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onSizeChange?: () => void
+  /**
+   * Signature only: what the desktop says the run is doing right now, while this card is the run it holds. `held`
+   * means it waits for the person. Without it the row reads the run's own parts.
+   */
+  live?: { text?: string; held: boolean }
+  /** Signature only: opens the model picker. Given while the chosen model cannot see pictures and this is the last turn. */
+  onChooseModel?: () => void
   /** The turn's copy button, details and reply footer, when the turn's copy target is a note in this run. */
   footer?: JSX.Element
 }) {
   const i18n = useI18n()
   const data = useData()
   const dialog = useDialog()
+  const vxs = useSignatureAppearance()
   const t: Translate = (key, params) => i18n.t(key, { name: Hands.NAME, ...params })
   const [localOpen, setLocalOpen] = createSignal(false)
   const open = () => props.open ?? localOpen()
@@ -88,17 +102,34 @@ export function ComputerRunCard(props: {
     <div data-component="computer-run" data-timeline-part-ids={props.parts.map((part) => part.id).join(",")}>
       <Collapsible open={open()} onOpenChange={handleOpenChange} variant="ghost" class="tool-collapsible">
         <Collapsible.Trigger>
-          <div data-slot="computer-run-trigger">
-            <Icon name="hands" size="small" />
-            <span data-slot="computer-run-title" class="text-14-medium text-text-strong">
-              <Show when={active()} fallback={title()}>
-                <TextShimmer text={title()} active />
-              </Show>
-            </span>
-            <Collapsible.Arrow />
-          </div>
+          <Show
+            when={vxs()}
+            fallback={
+              <div data-slot="computer-run-trigger">
+                <Icon name="hands" size="small" />
+                <span data-slot="computer-run-title" class="text-14-medium text-text-strong">
+                  <Show when={active()} fallback={title()}>
+                    <TextShimmer text={title()} active />
+                  </Show>
+                </span>
+                <Collapsible.Arrow />
+              </div>
+            }
+          >
+            <SignatureRow tools={tools()} active={active()} live={props.live} t={t} />
+          </Show>
         </Collapsible.Trigger>
-        <Show when={!open()}>
+        <Show when={vxs() && !open()}>
+          <SignatureThumbs tools={tools()} t={t} preview={preview} />
+        </Show>
+        <Show when={vxs() && computerNeedsVision(tools()) && props.onChooseModel}>
+          {(choose) => (
+            <button type="button" data-slot="vxs-hands-model" onClick={() => choose()()}>
+              {vxsCopy.handsChooseModel}
+            </button>
+          )}
+        </Show>
+        <Show when={!vxs() && !open()}>
           <div data-slot="computer-run-peek">
             <Show when={latest()}>
               {(item) => (
@@ -155,6 +186,61 @@ export function ComputerRunCard(props: {
       </Collapsible>
       {props.footer}
     </div>
+  )
+}
+
+/** The run's one line under Signature (Commands state=running): glyph, name, what it does now, and what it counts. */
+function SignatureRow(props: {
+  tools: readonly ToolPart[]
+  active: boolean
+  live?: { text?: string; held: boolean }
+  t: Translate
+}) {
+  const line = createMemo(() => computerRunLine(props.tools, props))
+  return (
+    <div data-slot="vxs-hands-row" data-state={line().state}>
+      <span data-slot="vxs-hands-glyph" aria-hidden="true">
+        <VxsIcon name="hands" size={14} />
+      </span>
+      <span data-slot="vxs-hands-name">{Hands.NAME}</span>
+      <span data-slot="vxs-hands-step">{line().state === "stopped" ? vxsCopy.handsStopped : line().text}</span>
+      <span data-slot="vxs-hands-total">{line().total}</span>
+    </div>
+  )
+}
+
+/** The run's last two pictures, each named after its step. */
+function SignatureThumbs(props: {
+  tools: readonly ToolPart[]
+  t: Translate
+  preview: (part: ToolPart, image: FilePart) => void
+}) {
+  const thumbs = createMemo(() => computerThumbs(props.tools, props.t))
+  return (
+    <Show when={thumbs().length}>
+      <div data-slot="vxs-hands-thumbs">
+        <Index each={thumbs()}>
+          {(thumb) => (
+            <Show
+              when={thumb().image}
+              fallback={<span data-slot="computer-run-removed">{props.t("ui.tool.computer.screenshotRemoved")}</span>}
+            >
+              {(image) => (
+                <button
+                  type="button"
+                  data-slot="vxs-hands-thumb"
+                  aria-label={vxsCopy.handsStep(thumb().step, thumb().label)}
+                  title={vxsCopy.handsStep(thumb().step, thumb().label)}
+                  onClick={() => props.preview(thumb().part, image())}
+                >
+                  <img src={image().url} alt="" width={94} height={58} decoding="async" />
+                </button>
+              )}
+            </Show>
+          )}
+        </Index>
+      </div>
+    </Show>
   )
 }
 

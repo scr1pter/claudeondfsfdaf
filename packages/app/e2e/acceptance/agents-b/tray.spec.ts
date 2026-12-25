@@ -1,5 +1,16 @@
-import { expect, lastUserText, newProject, openProject } from "../helpers"
-import { bridgeDesktop, desktopTest as test, nextAt, shareScriptedProvider, token } from "./support"
+import { signature } from "../../utils/app"
+import { expect, lastUserText, newProject, newSession, openProject, sendPrompt, waitForReply } from "../helpers"
+import {
+  bridgeDesktop,
+  desktopTest as test,
+  nextAt,
+  openAutomations,
+  openSessionID,
+  SCHEDULER,
+  sessionMessages,
+  shareScriptedProvider,
+  token,
+} from "./support"
 
 // Feature 39, Background mode and the tray, which only the desktop app has. The desktop stand-in runs the desktop's own
 // tray menu (tray.ts), background-mode decision (background-mode.ts) and scheduler, wired as the desktop's index.ts
@@ -39,7 +50,9 @@ test("the tray counts armed automations, pauses and resumes them all, and keeps 
   ])
 
   const soon = new Date(Date.now() + 2 * 3_600_000)
-  await create("Nightly tests", nextAt(9), { kind: "daily", time: "09:00" })
+  // Later than the one-off at any time of day: at a fixed hour it would be the next one, minutes away, once a day.
+  const daily = nextAt((new Date().getHours() + 5) % 24)
+  await create("Nightly tests", daily, { kind: "daily", time: `${String(daily.getHours()).padStart(2, "0")}:00` })
   await create("One-off cleanup", soon, { kind: "once", at: soon.toISOString() })
   const armed = await stand.call<Tray>("/tray")
   expect(armed.tooltip).toMatch(/^Vector — 2 scheduled tasks armed · next in \d+h/)
@@ -66,9 +79,21 @@ test("the tray counts armed automations, pauses and resumes them all, and keeps 
     reason: "Nothing scheduled",
     quitCalls: 1,
   })
-  await bridgeDesktop(page, stand, ["/src/features/scheduled/automations.tsx"])
+  await bridgeDesktop(page, stand, SCHEDULER)
   await openProject(page, project)
-  await expect(page.locator("[data-vector-home-automations]")).toContainText("0 automations on schedule · 2 paused")
+  // Home's section counts what still runs beside what is paused; the new design's screen counts all of them.
+  const place = (await signature(page))
+    ? {
+        count: (await openAutomations(page)).locator("header"),
+        paused: "2 scheduled · 2 paused",
+        armed: /2 scheduled(?! ·)/,
+      }
+    : {
+        count: page.locator("[data-vector-home-automations]"),
+        paused: "0 automations on schedule · 2 paused",
+        armed: "2 automations on schedule",
+      }
+  await expect(place.count).toContainText(place.paused)
 
   // Resume all re-arms both.
   const resumed = await stand.call<Tray>("/tray/click", { label: "Resume all scheduled tasks" })
@@ -78,7 +103,7 @@ test("the tray counts armed automations, pauses and resumes them all, and keeps 
     false,
   ])
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-  await expect(page.locator("[data-vector-home-automations]")).toContainText("2 automations on schedule")
+  await expect(place.count).toContainText(place.armed)
 
   // The tray icon and Open Vector bring the window back.
   await stand.call("/tray/click", { label: "icon" })
@@ -151,4 +176,73 @@ test("Background mode Never quits with the last window when nothing is running, 
     reason: "Background mode is off",
     quitCalls: 1,
   })
+})
+
+test("closing the last window during an agent's turn keeps Vector running until the turn ends, then it quits", async ({
+  page,
+  model,
+  desktop,
+}) => {
+  const project = await newProject("tray-turn")
+  const stand = await desktop.start()
+  await model.queue({ text: "Finished after the window closed.", hold: 8_000 })
+  await openProject(page, project)
+  await newSession(page)
+  await sendPrompt(page, "Take your time over this one")
+  const session = await openSessionID(page)
+  await expect.poll(async () => (await stand.call<Tray>("/tray")).tooltip).toBe("Vector — 1 agent working")
+
+  // Never means Vector does not idle in the background; the turn is not idling, and no scheduled task holds Vector.
+  await stand.call("/background/preference", { value: "never" })
+  expect(await stand.call<Closing>("/app/window-all-closed")).toMatchObject({
+    keepAlive: true,
+    reason: "1 agent working",
+    quitCalls: 0,
+  })
+  await waitForReply(page, "Finished after the window closed.")
+  expect(JSON.stringify(await sessionMessages(session))).toContain("Finished after the window closed.")
+  await expect.poll(async () => (await stand.call<{ quitCalls: number }>("/app")).quitCalls).toBe(1)
+})
+
+test("a scheduled task that ends with no window open leaves Vector running for its notification's click", async ({
+  model,
+  desktop,
+}) => {
+  const project = await newProject("tray-notice")
+  const task = token("tray-notice")
+  await model.queue({ match: task, text: "Ran with no window open.", hold: 4_000 })
+  shareScriptedProvider()
+  const stand = await desktop.start()
+  await stand.call("/background/preference", { value: "never" })
+  await stand.call("/scheduled/create", {
+    args: [
+      {
+        title: "Morning lint",
+        prompt: `Lint the repository ${task}`,
+        recurrence: { kind: "daily", time: "09:00" },
+        model: MODEL,
+        directory: project,
+        runAt: nextAt(9).toISOString(),
+      },
+    ],
+  })
+  await stand.call("/tray/click", { label: "Run scheduled task now" })
+  await expect.poll(async () => (await model.hits()).filter((hit) => lastUserText(hit.body).includes(task)).length).toBe(1)
+  expect(await stand.call<Closing>("/app/window-all-closed")).toMatchObject({
+    keepAlive: true,
+    reason: "1 background run in progress",
+    quitCalls: 0,
+  })
+
+  await expect
+    .poll(() => stand.call("/tray/notifications"), { timeout: 60_000 })
+    .toEqual([{ title: "Morning lint finished", body: "Open Vector to read the transcript." }])
+  // Without the notification to answer, "Never" would quit now.
+  await expect
+    .poll(async () => (await stand.call<Tray>("/tray")).tooltip)
+    .toBe("Vector — A scheduled task just finished")
+  await stand.call("/tray/notifications/click")
+  expect(await stand.call("/app")).toEqual({ quitCalls: 0, opened: 1 })
+  // The person has seen it: closing the window now quits.
+  expect(await stand.call<Closing>("/app/window-all-closed")).toMatchObject({ keepAlive: false, quitCalls: 1 })
 })

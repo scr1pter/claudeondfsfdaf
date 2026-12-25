@@ -1,0 +1,55 @@
+# Vector's shell integration for PowerShell. It marks where each command the user runs starts and ends, so Vector's
+# terminal can say which one failed. PowerShell reads it after the user's own profile. Nothing the user owns is changed.
+# The marks go to the terminal alone, and Vector takes them out of what it shows.
+
+param([string] $Nonce)
+
+if (-not $Nonce) { return }
+$global:__VectorShell = @{ Nonce = $Nonce; Running = $false; Error = $null }
+
+# Without the line editor nothing says when a command starts, and a restricted session cannot write a mark.
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { return }
+if (-not (Test-Path Function:\PSConsoleHostReadLine)) { return }
+
+$global:__VectorShell.Prompt = $function:prompt
+$global:__VectorShell.ReadLine = $function:PSConsoleHostReadLine
+
+function global:__VectorField([string] $text) {
+  $text.Replace('\', '\\').Replace(';', '\x3b').Replace("`r", '').Replace("`n", '\x0a').Replace([string][char]27, '\x1b').Replace([string][char]7, '\x07')
+}
+
+function global:__VectorMark([string] $mark) {
+  [Console]::Write([string][char]27 + ']633;' + $global:__VectorShell.Nonce + ';' + $mark + [char]7)
+}
+
+function global:prompt {
+  $ok = $global:?
+  $native = $global:LASTEXITCODE
+  if ($global:__VectorShell.Running) {
+    $global:__VectorShell.Running = $false
+    $last = if ($global:Error.Count) { $global:Error[0] } else { $null }
+    $code = if ($ok) { 0 }
+    # Ctrl+C.
+    elseif ((Get-History -Count 1).ExecutionStatus -eq 'Stopped') { 130 }
+    # A command of PowerShell's own failed: it has an error and no exit code, and LASTEXITCODE is an earlier program's.
+    elseif ($null -ne $last -and -not [object]::ReferenceEquals($last, $global:__VectorShell.Error) -and $last.FullyQualifiedErrorId -notlike 'NativeCommand*' -and $last.FullyQualifiedErrorId -ne 'ProgramExitedWithNonZeroCode') { 1 }
+    elseif ($native) { $native }
+    else { 1 }
+    __VectorMark "D;$code"
+  }
+  $global:LASTEXITCODE = $native
+  # The user's prompt finds the last command's outcome as it was.
+  if (-not $ok) { Write-Error 'failed' -ErrorAction Ignore }
+  & $global:__VectorShell.Prompt
+}
+
+function global:PSConsoleHostReadLine {
+  $line = & $global:__VectorShell.ReadLine
+  if (-not [string]::IsNullOrWhiteSpace($line)) {
+    $global:__VectorShell.Running = $true
+    $global:__VectorShell.Error = if ($global:Error.Count) { $global:Error[0] } else { $null }
+    $text = if ($line.Length -gt 4096) { $line.Substring(0, 4096) } else { $line }
+    __VectorMark ('C;' + (__VectorField $text) + ';' + (__VectorField $PWD.ProviderPath) + ';1')
+  }
+  $line
+}

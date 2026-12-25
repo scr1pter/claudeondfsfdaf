@@ -1,0 +1,227 @@
+/* A failed terminal command: the bar under the terminal, its reference in the composer and the preview of what will be
+   sent. Built from Vector's --vx-* tokens so it follows the theme. Red marks the exit code alone. */
+
+[data-component="terminal-failure-bar"] {
+  container: terminal-failure / inline-size;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  overflow: hidden;
+  padding: 4px 8px 4px 12px;
+  border-top: 1px solid var(--vx-line);
+  background: var(--background-stronger);
+  color: var(--vx-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+[data-component="terminal-failure-bar"] > [data-component="icon"] {
+  flex: none;
+  color: var(--vx-red);
+}
+
+[data-slot="terminal-failure-summary"] {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+[data-slot="terminal-failure-summary"] [data-slot="terminal-failure-command"],
+[data-slot="terminal-failure-chip"] [data-slot="terminal-failure-command"] {
+  overflow: hidden;
+  min-width: 0;
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="terminal-failure-code"] {
+  flex: none;
+  color: var(--vx-red);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+[data-action="terminal-failure-send"] {
+  flex: none;
+}
+
+[data-slot="terminal-failure-keybind"] {
+  color: var(--vx-text-muted);
+  font: inherit;
+  font-size: 11px;
+}
+
+[data-action="terminal-failure-dismiss"],
+[data-action="prompt-terminal-failure-remove"] {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--vx-text-muted);
+  cursor: pointer;
+}
+
+[data-action="terminal-failure-dismiss"]:hover,
+[data-action="prompt-terminal-failure-remove"]:hover {
+  background: var(--vx-control);
+  color: var(--vx-text);
+}
+
+[data-component="terminal-failure-chips"] {
+  container: terminal-failure-chips / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px 0;
+}
+
+[data-slot="terminal-failure-chip"] {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  border: 1px solid var(--vx-line-strong);
+  border-radius: 8px;
+  background: var(--vx-control);
+  color: var(--vx-text);
+}
+
+[data-action="prompt-terminal-failure"] {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 420px;
+  height: 100%;
+  overflow: hidden;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+[data-action="prompt-terminal-failure"] > [data-component="icon"] {
+  flex: none;
+  color: var(--vx-text-muted);
+}
+
+[data-action="prompt-terminal-failure"]:hover [data-slot="terminal-failure-command"] {
+  text-decoration: underline;
+  text-decoration-color: var(--vx-line-strong);
+  text-underline-offset: 3px;
+}
+
+:is(
+  [data-action="terminal-failure-dismiss"],
+  [data-action="prompt-terminal-failure"],
+  [data-action="prompt-terminal-failure-remove"],
+  .vector-terminal-failure-dialog__body pre
+):focus-visible {
+  outline: 2px solid var(--vx-purple);
+  outline-offset: -1px;
+}
+
+/* The command says more than its code, which the reference's name and its preview still give. */
+@container terminal-failure-chips (max-width: 180px) {
+  [data-slot="terminal-failure-code"] {
+    display: none;
+  }
+}
+
+@container terminal-failure (max-width: 460px) {
+  [data-slot="terminal-failure-keybind"] {
+    display: none;
+  }
+}
+
+[data-component="dialog-v2"] [data-slot="dialog-container"]:has(.vector-terminal-failure-dialog) {
+  width: min(680px, calc(100vw - 24px));
+}
+
+.vector-terminal-failure-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  max-height: min(70vh, 680px);
+  padding: 0 20px 8px;
+  overflow-y: auto;
+  color: var(--vx-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.vector-terminal-failure-dialog__body dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.vector-terminal-failure-dialog__body :is(dt, h3) {
+  margin: 0;
+  color: var(--vx-text-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.vector-terminal-failure-dialog__body dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.vector-terminal-failure-dialog__body
+  :is([data-slot="terminal-failure-command"], [data-slot="terminal-failure-folder"]) {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.vector-terminal-failure-dialog__body section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.vector-terminal-failure-dialog__body pre {
+  min-height: 0;
+  max-height: min(46vh, 440px);
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--vx-line);
+  border-radius: 8px;
+  background: var(--vx-canvas);
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+[data-slot="terminal-failure-empty"] {
+  margin: 0;
+  color: var(--vx-text-muted);
+}

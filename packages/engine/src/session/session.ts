@@ -1,4 +1,5 @@
 import { SessionAccounting } from "@vectordevai/core/session/accounting"
+import { ZdrMark } from "@vectordevai/core/session/zdr-mark"
 import { ShareNext } from "@/share/share-next"
 import { PublicShareRemovalError, publicShareWarning } from "@vectordevai/schema/public-share"
 import { PublicSession } from "@vectordevai/schema/public-session"
@@ -16,6 +17,8 @@ import type { ProviderMetadata, Usage } from "@vectordevai/llm"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Database } from "@vectordevai/core/database/database"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventV2 } from "@vectordevai/core/event"
 import { EventTable } from "@vectordevai/core/event/sql"
@@ -34,11 +37,13 @@ import { like } from "drizzle-orm"
 import { sql } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
 import { lt } from "drizzle-orm"
+import { max } from "drizzle-orm"
 import { or } from "drizzle-orm"
 import type { SQL } from "drizzle-orm"
 import { MessageTable, PartTable, SessionMessageTable, SessionTable } from "@vectordevai/core/session/sql"
 import { subagentTokens } from "@vectordevai/core/session/info"
 import { ProjectTable } from "@vectordevai/core/project/sql"
+import { SessionLive } from "./live"
 import { MessageV2 } from "./message-v2"
 import type { InstanceContext } from "../project/instance-context"
 import { InstanceState } from "@/effect/instance-state"
@@ -60,6 +65,10 @@ import { TaskPlace } from "@/task/place"
 import { TaskJobs } from "@/task/jobs"
 import { InstanceRef } from "@/effect/instance-ref"
 import { SessionCleanup } from "./cleanup"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
+import { SessionMode } from "@vectordevai/core/session/mode"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
+import { PlanSummary } from "./plan-summary"
 import { ReviewLifecycle } from "@/review/lifecycle"
 import { ZdrState } from "@/zdr/state"
 import { Billing } from "@vectordevai/schema/billing"
@@ -91,6 +100,9 @@ export function fromRow(row: SessionRow): Info {
         messageID: MessageID.make(row.revert.messageID),
         partID: row.revert.partID ? PartID.make(row.revert.partID) : undefined,
         snapshot: row.revert.snapshot,
+        after: row.revert.after,
+        kept: row.revert.kept && [...row.revert.kept],
+        uncovered: row.revert.uncovered,
         diff: row.revert.diff,
       }
     : undefined
@@ -187,6 +199,9 @@ export function toRow(info: Info) {
           messageID: SessionMessage.ID.make(info.revert.messageID),
           partID: info.revert.partID,
           snapshot: info.revert.snapshot,
+          after: info.revert.after,
+          kept: info.revert.kept,
+          uncovered: info.revert.uncovered,
           diff: info.revert.diff,
         }
       : null,
@@ -206,6 +221,13 @@ function getForkedTitle(title: string): string {
     return `${base} (fork #${num + 1})`
   }
   return `${title} (fork #1)`
+}
+
+/** The conversation an agent the desktop runs in a workspace of its own was started from, as its session names it. */
+function startedFrom(metadata: typeof Metadata.Type | undefined) {
+  const vector = metadata?.vector
+  if (!vector || typeof vector !== "object" || !("kind" in vector) || vector.kind !== "parallel-agent") return undefined
+  return "parentSessionId" in vector && typeof vector.parentSessionId === "string" ? vector.parentSessionId : undefined
 }
 
 function sessionPath(worktree: string, cwd: string) {
@@ -250,6 +272,9 @@ const Revert = Schema.Struct({
   messageID: MessageID,
   partID: optional(PartID),
   snapshot: optional(Schema.String),
+  after: optional(Schema.String),
+  kept: optional(Schema.Array(Schema.String)),
+  uncovered: optional(Schema.Boolean),
   diff: optional(Schema.String),
 })
 
@@ -440,6 +465,8 @@ export type ListInput = {
   roots?: boolean
   // Also list Vector's helper sessions, which are left out by default.
   internal?: boolean
+  // False leaves out archived sessions, which are listed by default, so that they do not fill the limit.
+  archived?: boolean
   start?: number
   search?: string
   limit?: number
@@ -609,6 +636,8 @@ export interface Interface {
   ) => Effect.Effect<Info>
   readonly fork: (input: { sessionID: SessionID; messageID?: MessageID }) => Effect.Effect<Info, NotFound>
   readonly touch: (sessionID: SessionID) => Effect.Effect<void>
+  /** Has everyone read again what belongs to the session. Unlike `touch` it leaves its place in the lists. */
+  readonly tell: (sessionID: SessionID) => Effect.Effect<void>
   readonly get: (id: SessionID) => Effect.Effect<Info, NotFound>
   /** The durable audience of a contributor, including its fork family and deleted session ids. */
   readonly isOwnerOnly: SessionAudience.Interface["isPrivate"]
@@ -655,6 +684,8 @@ export interface Interface {
     field: string
     delta: string
   }) => Effect.Effect<void>
+  /** The session's message ID that sorts last. A message stored after it takes `MessageID.after` of it. */
+  readonly newestMessageID: (sessionID: SessionID) => Effect.Effect<MessageID | undefined>
   /** Finds the first message matching the predicate, searching newest-first. */
   readonly findMessage: (
     sessionID: SessionID,
@@ -734,7 +765,8 @@ const layer: Layer.Layer<
         title: input.title ?? (input.parentID ? childTitlePrefix : parentTitlePrefix) + new Date().toISOString(),
         agent: input.agent,
         model: input.model,
-        metadata: input.metadata,
+        // The plan's summary is worked out from the session's own messages, never handed to it.
+        metadata: PlanSummary.without(input.metadata),
         permission: input.permission ? [...input.permission] : undefined,
         cost: 0,
         tokens: EmptyTokens,
@@ -743,7 +775,8 @@ const layer: Layer.Layer<
           updated: Date.now(),
         },
       }
-      yield* Effect.logInfo("created", result)
+      // Never the title or metadata: they carry the person's words, and the log outlives a deleted session.
+      yield* Effect.logInfo("created", { sessionID: id, parentID: input.parentID, projectID: ctx.project.id })
 
       yield* events
         .publish(
@@ -982,6 +1015,7 @@ const layer: Layer.Layer<
           part: structuredClone(part),
           time: Date.now(),
         })
+        SessionLive.stored(part)
         return event.data.part as T
       }).pipe(Effect.withSpan("Session.updatePart"))
 
@@ -999,12 +1033,7 @@ const layer: Layer.Layer<
         .get()
         .pipe(Effect.orDie)
       if (!row) return
-      return {
-        ...row.data,
-        id: row.id,
-        sessionID: row.session_id,
-        messageID: row.message_id,
-      } as SessionV1.Part
+      return MessageV2.part(row)
     })
 
     const create = Effect.fn("Session.create")(function* (
@@ -1022,10 +1051,9 @@ const layer: Layer.Layer<
     ) {
       const ctx = yield* InstanceState.context
       const workspace = yield* InstanceState.workspaceID
-      // A child of a session that has sent under zero data retention is held as its parent is (ZdrState.METADATA).
-      const held = input?.parentID
-        ? Option.getOrUndefined(yield* get(input.parentID).pipe(Effect.option))?.metadata?.[ZdrState.METADATA]
-        : undefined
+      // A child of a session that has sent under zero data retention is held as its parent is (ZdrState.METADATA), and so
+      // is an agent the desktop starts from a conversation, which names it instead of being its child.
+      const held = yield* ZdrMark.inherited(db, input?.parentID ?? startedFrom(input?.metadata))
       return yield* createNext({
         actor,
         parentID: input?.parentID,
@@ -1035,7 +1063,7 @@ const layer: Layer.Layer<
         title: input?.title,
         agent: input?.agent,
         model: input?.model,
-        metadata: held === undefined ? input?.metadata : { ...input?.metadata, [ZdrState.METADATA]: held },
+        metadata: held ? { ...input?.metadata, ...held } : input?.metadata,
         permission: input?.permission,
         workspaceID: input?.workspaceID ?? workspace,
       })
@@ -1045,7 +1073,9 @@ const layer: Layer.Layer<
       const ctx = yield* InstanceState.context
       const original = yield* get(input.sessionID)
       const title = getForkedTitle(original.title)
-      const metadata = structuredClone(original.metadata)
+      const mark = yield* SessionMode.stored(db, original.id)
+      // A copy of a helper has no conversation above it to follow, so the copy carries the mode in force itself.
+      const metadata = structuredClone(mark ? { ...original.metadata, [PermissionMode.KEY]: mark } : original.metadata)
       // A copy of a subagent fork is no fork: it does not inherit its parent's conversation (5.E.3).
       const subagent = metadata?.subagent
       if (subagent && typeof subagent === "object" && !Array.isArray(subagent) && "fork" in subagent)
@@ -1057,13 +1087,18 @@ const layer: Layer.Layer<
         workspaceID: original.workspaceID,
         title,
         metadata,
+        // A copy of a planning conversation's helper stays held to reading, as the helper is (PlanHold.RULE).
+        ...(PlanHold.held(original.permission) ? { permission: [PlanHold.RULE] } : {}),
       })
       yield* SessionAccounting.invalidate(db, session.id)
-      const msgs = yield* messages({ sessionID: input.sessionID })
+      const all = yield* messages({ sessionID: input.sessionID })
+      const order = input.messageID ? MessageOrder.to(all, input.messageID) : undefined
+      const left = order ? all.filter((msg) => order(msg) < 0) : all
+      const reopened = new Set(MessageV2.reopened(all, left))
+      const msgs = left.filter((msg) => !reopened.has(msg))
       const idMap = new Map<string, MessageID>()
 
       for (const msg of msgs) {
-        if (input.messageID && msg.info.id >= input.messageID) break
         const newID = MessageID.ascending()
         idMap.set(msg.info.id, newID)
 
@@ -1078,7 +1113,7 @@ const layer: Layer.Layer<
           ...(parentID && { parentID }),
         })
 
-        for (const part of msg.parts) {
+        for (const part of msg.parts.map(MemoryWords.leaving)) {
           const p: SessionV1.Part = {
             ...(part.type === "step-finish"
               ? {
@@ -1096,9 +1131,13 @@ const layer: Layer.Layer<
           if (p.type === "compaction" && p.tail_start_id) {
             p.tail_start_id = idMap.get(p.tail_start_id)
           }
+          const repeats = p.type === "text" ? p.metadata?.[MessageV2.REPLAY] : undefined
+          if (p.type === "text" && typeof repeats === "string" && idMap.has(repeats))
+            p.metadata = { ...p.metadata, [MessageV2.REPLAY]: idMap.get(repeats) }
           yield* updatePart(p)
         }
       }
+      yield* PlanSummary.sync({ get, messages, setMetadata }, session.id)
       return yield* get(session.id)
     })
 
@@ -1108,13 +1147,9 @@ const layer: Layer.Layer<
         const next = {
           ...current,
           ...info,
-          time: info.time
-            ? {
-                ...current.time,
-                ...info.time,
-                archived: info.time.archived === null ? undefined : (info.time.archived ?? current.time.archived),
-              }
-            : current.time,
+          // The session can be archived or unarchived between the read above and the write below. Only an update that
+          // archives it names an archive time; without one the stored time stays as it is.
+          time: { ...current.time, ...info.time, archived: info.time?.archived ?? undefined },
           share: info.share === null ? undefined : info.share ? { ...current.share, ...info.share } : current.share,
           summary: info.summary === null ? undefined : (info.summary ?? current.summary),
           revert: info.revert === null ? undefined : (info.revert ?? current.revert),
@@ -1131,6 +1166,10 @@ const layer: Layer.Layer<
 
     const touch = Effect.fn("Session.touch")(function* (sessionID: SessionID) {
       yield* patch(sessionID, { time: { updated: Date.now() } }).pipe(Effect.orDie)
+    })
+
+    const tell = Effect.fn("Session.tell")(function* (sessionID: SessionID) {
+      yield* patch(sessionID, {}).pipe(Effect.orDie)
     })
 
     const setTitle = Effect.fn("Session.setTitle")(function* (input: { sessionID: SessionID; title: string }) {
@@ -1267,7 +1306,21 @@ const layer: Layer.Layer<
       field: string
       delta: string
     }) {
-      yield* events.publish(MessageV2.Event.PartDelta, input)
+      yield* events.publish(
+        MessageV2.Event.PartDelta,
+        input.field === "text" ? { ...input, at: SessionLive.add(input.partID, input.delta) } : input,
+      )
+    })
+
+    const newestMessageID: Interface["newestMessageID"] = Effect.fn("Session.newestMessageID")(function* (sessionID) {
+      const row = yield* db
+        .select({ id: max(MessageTable.id) })
+        .from(MessageTable)
+        // Every ID made from a time sorts before "msg_g".
+        .where(and(eq(MessageTable.session_id, sessionID), lt(MessageTable.id, MessageID.make("msg_g"))))
+        .get()
+        .pipe(Effect.orDie)
+      return row?.id ? MessageID.make(row.id) : undefined
     })
 
     /** Finds the first message matching the predicate, searching newest-first. */
@@ -1296,6 +1349,7 @@ const layer: Layer.Layer<
       create,
       fork,
       touch,
+      tell,
       get,
       isOwnerOnly: audience.isPrivate,
       setTitle,
@@ -1318,6 +1372,7 @@ const layer: Layer.Layer<
       updatePart,
       getPart,
       updatePartDelta,
+      newestMessageID,
       findMessage,
     })
   }),
@@ -1720,6 +1775,9 @@ function listByProject(
   // Vector's helper sessions are reached through the session or surface that launched them, never listed.
   if (!input.internal) {
     conditions.push(isNull(SessionTable.internal))
+  }
+  if (input.archived === false) {
+    conditions.push(isNull(SessionTable.time_archived))
   }
   if (input.start) {
     conditions.push(gte(SessionTable.time_updated, input.start))

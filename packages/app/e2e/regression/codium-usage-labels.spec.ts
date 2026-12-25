@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -86,6 +86,7 @@ for (const mixed of [false, true]) {
           tokens,
           codiumSteps: 1,
           unpricedSteps: 1,
+          tokensOwnOnly: true,
         },
       ],
       pageMessages: () => ({
@@ -114,19 +115,24 @@ for (const mixed of [false, true]) {
     await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
     await expectSessionTitle(page, title)
 
-    const pill = page.locator('[data-component="session-cost-readout"]')
+    // The new design's pill is a button whose name says the figures too.
+    const pill = page
+      .locator('[data-component="session-cost-readout"]')
+      .or(page.getByRole("button", { name: /^Session usage: / }))
     await expect(pill).toBeVisible()
     await expect(pill).not.toContainText(/99,?000|100,?000|200,?000|cost unknown|unpriced/i)
+    await expect(pill).not.toHaveAttribute("aria-label", /99,?000|100,?000|200,?000|cost unknown|unpriced/i)
     if (mixed) {
       await expect(pill).toContainText("$0.12 + Codium")
       await expect(pill).toContainText("48.2k + Codium")
     } else {
       await expect(pill).toHaveText("Codium")
       await expect(pill).not.toContainText(/\d|\$/)
+      await expect(pill).not.toHaveAttribute("aria-label", /\d|\$/)
     }
 
     await pill.hover()
-    const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Session cost" })
+    const tooltip = page.getByRole("tooltip").filter({ hasText: "Session cost" })
     await expect(tooltip).toBeVisible()
     await expect(tooltip).not.toContainText(/99,?000|100,?000|200,?000|cost unknown|unpriced/i)
     if (mixed) {
@@ -139,17 +145,25 @@ for (const mixed of [false, true]) {
 
     const context = page.getByRole("button", { name: "View context usage", exact: true }).first()
     await context.hover()
-    const contextTip = page
-      .locator('[data-component="tooltip-v2"]')
-      .filter({ has: page.getByText("Usage", { exact: true }) })
+    const contextTip = page.getByRole("tooltip").filter({ has: page.getByText("Usage", { exact: true }) })
     await expect(contextTip).toBeVisible()
     await expect(contextTip).toContainText("50%")
     await expect(contextTip).not.toContainText(/99,?000|100,?000|200,?000/)
+    // The share of the context window is the one figure a Codium session may show.
+    if (!mixed) await expect(contextTip).not.toContainText(/\$|\d{2,}(?!%)/)
     await context.click()
+    const popup = page.getByRole("dialog", { name: "Context", exact: true })
+    await expect(popup).toContainText("50% used")
+    await expect(popup).not.toContainText(/99,?000|100,?000|200,?000|99K|100K|200K|\$/)
+    await popup.getByRole("button", { name: "Session details" }).click()
     const ledger = page
       .locator("section")
       .filter({ has: page.getByRole("heading", { name: "Live task ledger", exact: true }) })
+      .or(page.locator("[data-vxs-context]"))
     await expect(ledger).toBeVisible()
+    // The new design's pane keeps this list folded.
+    const folded = ledger.getByRole("button", { name: "Session details", expanded: false })
+    if (await folded.isVisible()) await folded.click()
     await expect(ledger).toContainText("50%")
     await expect(ledger.getByText("Context limit", { exact: true })).toHaveCount(0)
     await expect(ledger).not.toContainText(/99,?000|100,?000|200,?000|cost unknown|unpriced/i)
@@ -163,6 +177,10 @@ for (const mixed of [false, true]) {
       await expect(ledger.getByText("Output tokens", { exact: true })).toHaveCount(0)
       await expect(ledger.getByText("Chat input tokens", { exact: true })).toHaveCount(0)
       await expect(ledger.getByText("Chat output tokens", { exact: true })).toHaveCount(0)
+      // The chat's own total leaves Codium's tokens out, so the shares are the latest turn's and not 0% each.
+      await expect(ledger).toContainText("Mix of the latest measured turn.")
+      await expect(ledger).toContainText("Input 99.0%")
+      await expect(ledger).toContainText("Output 1.0%")
     }
   })
 }

@@ -77,7 +77,7 @@ export type BoardShot = {
 }
 
 const canvas = resolve(import.meta.dir, "../../../../docs/vector/design/signature/canvas")
-const runtimePath = () => {
+export const runtimePath = () => {
   if (process.env.VECTOR_CANVAS_RUNTIME) return process.env.VECTOR_CANVAS_RUNTIME
   const real = join(homedir(), ".cache/vector-canvas-runtime/support.js")
   return existsSync(real) ? real : join(import.meta.dir, "board-runtime.js")
@@ -150,7 +150,7 @@ export function prepareBoard(board: string, values: Record<string, string> = {})
 }
 
 /** The window element: the one rounded box with a max-width and a z-index of 1 (every board draws it the same way). */
-const WINDOW = 'div[style*="max-width"][style*="min-height"][style*="border-radius: 12px"][style*="z-index: 1"]'
+export const WINDOW = 'div[style*="max-width"][style*="min-height"][style*="border-radius: 12px"][style*="z-index: 1"]'
 
 /**
  * Pins the board's sidebar to whole pixels, draws it afresh and returns that width. The expanded sidebar is 383 px, but
@@ -162,7 +162,7 @@ const WINDOW = 'div[style*="max-width"][style*="min-height"][style*="border-radi
  * fraction of a pixel off from where the layout puts it, 5% of the sidebar's pixels on the Chat board. Taking the
  * sidebar out of the page and putting it back makes Chrome build its layers again. Scroll offsets are kept.
  */
-function pinSidebar(selector: string) {
+export function pinSidebar(selector: string) {
   const nav = document.querySelector(selector)?.querySelector<HTMLElement>(":scope > nav")
   if (!nav) return undefined
   const width = nav.getBoundingClientRect().width
@@ -183,8 +183,9 @@ function pinSidebar(selector: string) {
 /**
  * Keeps a pane docked beside the chat in the window. Where the 383 px sidebar leaves too little room for both, the
  * board's row wraps and draws the pane below the chat; the app never wraps that row.
+ * The pane keeps the width the board gives it (its flex-basis), as in the app: the chat gives way, not the pane.
  */
-function keepPaneBeside(selector: string) {
+export function keepPaneBeside(selector: string) {
   const inFlow = (item: Element) => ["static", "relative"].includes(getComputedStyle(item).position)
   for (const pane of document.querySelector(selector)?.querySelectorAll<HTMLElement>("aside") ?? []) {
     const row = pane.parentElement
@@ -196,7 +197,9 @@ function keepPaneBeside(selector: string) {
       const box = item.getBoundingClientRect()
       return item !== pane && inFlow(item) && box.height > 0 && box.width > 0 && top >= box.bottom
     })
-    if (wrapped) row.style.flexWrap = "nowrap"
+    if (!wrapped) continue
+    row.style.flexWrap = "nowrap"
+    if (getComputedStyle(pane).flexBasis.endsWith("px")) pane.style.flexShrink = "0"
   }
 }
 
@@ -271,7 +274,7 @@ function grow(input: { selector: string; by: number }) {
 }
 
 /** Stops any full-height wrapping row whose child has outgrown it from wrapping; says how many there were. */
-function dockStage(selector: string) {
+export function dockStage(selector: string) {
   const window = document.querySelector<HTMLElement>(selector)
   if (!window) return 0
   const overrun = Array.from(window.querySelectorAll<HTMLElement>("*")).filter(

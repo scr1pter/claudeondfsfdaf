@@ -49,6 +49,7 @@ export type Pill = {
 // administrator, macOS version, helper failure, no desktop backend) only has its sentence, as in the send gate.
 const FIXABLE = new Set<ComputerOnboarding.BlockedKey>([
   "computer.onboarding.checkFailed",
+  "computer.availability.elevationUnchecked",
   "computer.onboarding.windows.captureBlocked",
 ])
 

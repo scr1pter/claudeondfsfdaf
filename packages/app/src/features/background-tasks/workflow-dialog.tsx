@@ -1,45 +1,14 @@
-import { For, Match, Show, Switch, createMemo, createResource, createSignal } from "solid-js"
-import { createStore } from "solid-js/store"
+import { For, Match, Show, Switch, createMemo } from "solid-js"
 import { Button } from "@vectordevai/ui/button"
-import { useDialog } from "@vectordevai/ui/context/dialog"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
+import { useSignature } from "@/signature/flag"
+import { WorkflowDialog } from "@/signature/screens/workflows/dialogs/workflow"
 import { backgroundTasksPane } from "./background-tasks-state"
-import {
-  busyMessage,
-  ceilingsLine,
-  inputFields,
-  parseInputs,
-  savedEntries,
-  savedRequest,
-  stageLine,
-  startRequest,
-  validateRequest,
-  workflowFailure,
-  type Issue,
-  type Plan,
-  type Saved,
-  type WorkflowClient,
-} from "./workflow-model"
-
-/*
- * The plan as the workflow permission dock and the /workflow form show it (5.I.4): title, every ceiling, one line per
- * stage. Plain text only: a model may have written every string in it (I13).
- */
-export function WorkflowPlanView(props: { plan: Plan; delegated?: { usd?: number } }) {
-  return (
-    <div data-component="workflow-plan" class="flex min-w-0 flex-col gap-1">
-      <div class="text-13-medium text-text-strong break-words">{props.plan.title}</div>
-      <div data-slot="workflow-plan-ceilings" class="text-12-regular text-text-weak break-words">
-        {ceilingsLine(props.plan, props.delegated)}
-      </div>
-      <ol class="flex min-w-0 flex-col gap-0.5 pl-4 list-decimal text-12-regular text-text-base">
-        <For each={props.plan.stages}>{(stage) => <li class="break-words">{stageLine(stage)}</li>}</For>
-      </ol>
-    </div>
-  )
-}
+import { createSavedWorkflow, type SavedWorkflowProps } from "./saved-workflow"
+import { inputFields, workflowFailure, type Issue } from "./workflow-model"
+import { WorkflowPlanView } from "./workflow-plan-view"
 
 function IssueList(props: { issues: readonly Issue[]; tone: "error" | "warning" }) {
   return (
@@ -62,110 +31,38 @@ function IssueList(props: { issues: readonly Issue[]; tone: "error" | "warning" 
   )
 }
 
+/** Every opener of the saved-workflow form comes through here; the Signature shell draws its own. */
+export function DialogWorkflow(props: SavedWorkflowProps) {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<SavedWorkflow {...props} />}>
+      <WorkflowDialog {...props} />
+    </Show>
+  )
+}
+
 /**
  * `/workflow` (5.I.4): lists the trusted saved workflows, opens a form for the chosen one's inputs, checks it with
  * route 8 and shows the plan above Run, then starts it with route 9 while the session is idle. While the session
  * works, or when the engine answers busy, it puts "Run the saved workflow …" into the composer instead, so the agent
  * runs it with the workflow tool (and its approval card) when it reads the message.
  */
-export function DialogWorkflow(props: {
-  client: WorkflowClient
-  sessionID: string
-  /** A saved workflow to open the form for, from `/workflow <name>`. */
-  name?: string
-  busy: () => boolean
-  compose: (text: string) => void
-}) {
-  const dialog = useDialog()
-  const [list] = createResource(async () => savedEntries(await savedRequest(props.client)))
-  const [picked, setPicked] = createSignal<string | undefined>(props.name)
-  const selected = createMemo(() => list()?.find((item) => item.name === picked()))
-  const [values, setValues] = createStore<Record<string, string>>({})
-  const [state, setState] = createStore<{
-    checking: boolean
-    starting: boolean
-    plan?: Plan
-    issues: readonly Issue[]
-    warnings: readonly Issue[]
-    error?: string
-  }>({ checking: false, starting: false, issues: [], warnings: [] })
-
-  const reset = () => setState({ plan: undefined, issues: [], warnings: [], error: undefined })
-  const pick = (item: Saved) => {
-    setPicked(item.name)
-    setValues({})
-    reset()
-  }
-  const back = () => {
-    setPicked(undefined)
-    reset()
-  }
-  const change = (name: string, value: string) => {
-    setValues(name, value)
-    // A plan checked for other values no longer describes what Run would start.
-    setState({ plan: undefined, issues: [], warnings: [], error: undefined })
-  }
-
-  const inputs = () => {
-    const item = selected()
-    return item ? parseInputs(item, values) : undefined
-  }
-
-  const check = async () => {
-    const item = selected()
-    const parsed = inputs()
-    if (!item || !parsed || state.checking) return
-    if (!parsed.ok) return setState({ issues: parsed.issues, plan: undefined })
-    setState({ checking: true, error: undefined })
-    const result = await validateRequest({ client: props.client, name: item.name, inputs: parsed.inputs }).catch(
-      (error: unknown) => {
-        const failure = workflowFailure(error)
-        setState({ error: failure.message, issues: failure.issues ?? [] })
-        return undefined
-      },
-    )
-    setState({
-      checking: false,
-      ...(result
-        ? { plan: result.ok ? result.plan : undefined, issues: result.issues, warnings: result.warnings }
-        : {}),
-    })
-  }
-
-  const compose = (name: string, values: Record<string, unknown>) => {
-    props.compose(busyMessage(name, values))
-    dialog.close()
-    showToast({
-      title: "Vector is working",
-      description: "The request to run this workflow is in the composer. Send it, and the agent runs it.",
-    })
-  }
-
-  const run = async () => {
-    const item = selected()
-    const parsed = inputs()
-    if (!item || !parsed?.ok || !state.plan || state.starting) return
-    if (props.busy()) return compose(item.name, parsed.inputs as Record<string, unknown>)
-    setState({ starting: true, error: undefined })
-    const result = await startRequest({
-      client: props.client,
-      sessionID: props.sessionID,
-      name: item.name,
-      inputs: parsed.inputs,
-    })
-    setState("starting", false)
-    if (result.ok) {
-      dialog.close()
+function SavedWorkflow(props: SavedWorkflowProps) {
+  const form = createSavedWorkflow(props, {
+    started: (title) =>
       showToast({
-        title: `Workflow started: ${result.title}`,
+        title: `Workflow started: ${title}`,
         description: "Its stages show in Background tasks. Vector tells you when it ends.",
         actions: [{ label: "Show tasks", onClick: () => backgroundTasksPane.open() }],
-      })
-      return
-    }
-    if (result.kind === "busy") return compose(item.name, parsed.inputs as Record<string, unknown>)
-    setState({ error: result.message, issues: result.issues ?? state.issues })
-  }
+      }),
+    composed: () =>
+      showToast({
+        title: "Vector is working",
+        description: "The request to run this workflow is in the composer. Send it, and the agent runs it.",
+      }),
+  })
+  const { list, picked, values, state, pick, back, change, check, run } = form
+  const selected = createMemo(form.selected)
 
   return (
     <Dialog

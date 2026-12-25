@@ -1,9 +1,11 @@
 // One session row (FRAME 3.8; More 256-281): the status glyph, the title, the meta (diff counts or age, the unread
 // dot), an optional second line, a child's connector, and the hover actions that take the meta's place. The Live strip
 // draws its items with it too (Chat 166-220): an item's own row shows its kind and time or, when it needs you, Review.
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createSignal, Match, onCleanup, Show, Switch } from "solid-js"
+import { showAsk } from "../../composer/ask-on-screen"
 import { useFrameContext } from "../../frame/frame-context"
-import { CloudGlyph, VectorscopeGlyph } from "../glyphs"
+import { CloudGlyph, HandsGlyph, VectorscopeGlyph } from "../glyphs"
 import { RowActions } from "../menus/row"
 import { StateGlyph } from "./glyphs"
 import { connector, rowHeight, rowLabel, rowTip, type TreeRow } from "./model"
@@ -19,7 +21,9 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
   const density = () => (props.strip ? "default" : props.tree.view().density)
   const trunk = () => connector(props.row.pos, rowHeight(density(), props.row.line2 ? 2 : 1))
   const pick = () => {
-    if (props.row.href) ctx.navigate(props.row.href)
+    if (props.row.live?.review && showAsk(props.row.href)) return
+    if (props.row.href) return ctx.navigate(props.row.href)
+    props.row.open?.()
   }
   const menu = (value: boolean) => {
     setOpen(value)
@@ -40,6 +44,13 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
       data-open={open() ? "" : undefined}
       onPointerEnter={() => setArmed(true)}
       onFocusIn={() => setArmed(true)}
+      // A right click and the menu key: the same menu, at the same place.
+      onContextMenu={(event) => {
+        if (!props.row.directory || !event.currentTarget.contains(event.target)) return
+        event.preventDefault()
+        setArmed(true)
+        menu(true)
+      }}
     >
       <Show when={props.row.level > 0}>
         <span aria-hidden="true" data-slot="trunk" style={{ top: `${trunk().top}px`, height: `${trunk().height}px` }} />
@@ -55,9 +66,10 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
         data-level={props.row.level}
         data-lines={props.row.line2 ? 2 : 1}
         data-emphasis={props.row.emphasis ? "" : undefined}
+        data-archived={props.row.archived ? "" : undefined}
         aria-current={props.row.selected ? "page" : undefined}
-        aria-label={rowLabel(props.row, word(), ctx.t("vxs.tree.row.unread"))}
-        title={rowTip(props.row, word())}
+        aria-label={rowLabel(props.row, word(), ctx.t("vxs.tree.row.unread"), props.tree.word("archived"))}
+        title={rowTip(props.row, word(), props.tree.word("archived"))}
         onClick={pick}
       >
         <span data-slot="glyph">
@@ -74,6 +86,12 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
                   </Match>
                   <Match when={props.row.live?.kind === "cloud"}>
                     <CloudGlyph />
+                  </Match>
+                  <Match when={props.row.live?.kind === "hands"}>
+                    <HandsGlyph />
+                  </Match>
+                  <Match when={props.row.live?.kind === "web"}>
+                    <VxsIcon name="globe" size={12} />
                   </Match>
                 </Switch>
                 <Show when={props.row.diff}>
@@ -107,6 +125,7 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
               title={props.row.title}
               directory={directory()}
               href={props.row.href}
+              strip={props.strip}
               anchor={button}
               open={open()}
               onOpenChange={menu}

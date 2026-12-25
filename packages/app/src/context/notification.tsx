@@ -13,6 +13,8 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import { decode64 } from "@/utils/base64"
 import { EventSessionError } from "@vectordevai/sdk/v2"
 import { Persist, persisted } from "@/utils/persist"
+import { isPluginFailure } from "@/signature/screens/session-dialogs/plugin-failures"
+import { deniedError } from "@/signature/session/denied-turn"
 import { playSoundById } from "@/utils/sound"
 import { useGlobal } from "./global"
 import { ServerConnection, useServer } from "./server"
@@ -24,7 +26,13 @@ import { showToast } from "@/utils/toast"
 import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 import { codiumActions, codiumErrorText } from "@/components/codium-error"
 import { useCodiumPurchase } from "@/components/codium-purchase"
-import { createNotificationEventGate, sessionNotificationAllowed } from "./notification-event-gate"
+import {
+  createNotificationEventGate,
+  createRepeatGate,
+  eventInView,
+  sessionNotificationAllowed,
+  stoppedByPerson,
+} from "./notification-event-gate"
 import { alertTitle, sendPhoneAlert } from "./phone-alerts"
 import { createHelperPhoneAlerts } from "./helper-phone-alert"
 
@@ -63,6 +71,7 @@ type NotificationIndex = {
 }
 
 const MAX_NOTIFICATIONS = 500
+const ERROR_TOAST_MS = 10_000
 const NOTIFICATION_TTL_MS = 1000 * 60 * 60 * 24 * 30
 
 function pruneNotifications(list: Notification[]) {
@@ -246,6 +255,8 @@ function createServerNotificationState(input: {
 
   const meta = { pruned: false, disposed: false }
   const admitCompletionEvent = createNotificationEventGate()
+  // One toast at a time for an error of no session, such as a plugin that failed in each folder the engine loaded.
+  const admitProjectError = createRepeatGate(ERROR_TOAST_MS)
 
   const updateUnseen = (scope: "session" | "project", key: string, unseen: Notification[]) => {
     setIndex(scope, "unseen", key, unseen)
@@ -319,26 +330,31 @@ function createServerNotificationState(input: {
     })
   }
 
+  // An event has no Solid owner, so the lookup brings its own: what it opened for the project goes with it.
   const lookup = async (directory: string, sessionID?: string) => {
-    if (!sessionID) return undefined
-    const sync = serverSync().ensureDirSyncContext(directory)
-    const session = sync.session.get(sessionID)
-    if (session) return session
-    return sync.session
-      .sync(sessionID)
-      .then(() => sync.session.get(sessionID))
-      .catch(() => undefined)
+    if (!sessionID || serverSync().session.deleted(sessionID)) return undefined
+    return createRoot((dispose) => {
+      const sync = serverSync().ensureDirSyncContext(directory)
+      const session = sync.session.get(sessionID)
+      if (session) {
+        dispose()
+        return session
+      }
+      return sync.session
+        .sync(sessionID)
+        .then(() => sync.session.get(sessionID))
+        .catch(() => undefined)
+        .finally(dispose)
+    })
   }
 
-  const viewedInCurrentSession = (directory: string, sessionID?: string) => {
-    if (!input.active()) return false
-    const activeDirectory = currentDirectory()
-    const activeSession = currentSession()
-    if (!activeSession) return false
-    if (!sessionID) return false
-    if (activeDirectory && directory !== activeDirectory) return false
-    return sessionID === activeSession
-  }
+  const inView = (directory: string, sessionID?: string) =>
+    eventInView(
+      { active: input.active(), directory: currentDirectory(), session: currentSession() },
+      directory,
+      sessionID,
+    )
+  const viewedInCurrentSession = (directory: string, sessionID?: string) => !!sessionID && inView(directory, sessionID)
 
   const handleSessionIdle = (directory: string, event: { properties: { sessionID?: string } }, time: number) => {
     const sessionID = event.properties.sessionID
@@ -347,7 +363,8 @@ function createServerNotificationState(input: {
       if (!session) return
       if (!sessionNotificationAllowed(sessionID, session)) return
 
-      if (settings.sounds.agentEnabled()) {
+      // A second copy of the app hears the same events: only the main window makes a sound.
+      if (!platform.surface && settings.sounds.agentEnabled()) {
         void playSoundById(settings.sounds.agent())
       }
 
@@ -360,16 +377,21 @@ function createServerNotificationState(input: {
       })
 
       const href = `/${base64Encode(directory)}/session/${sessionID}`
+      const data = serverSync().session.data
+      const stopped = stoppedByPerson(data.message[session.id], data.part)
       if (settings.notifications.agent()) {
-        void platform.notify(language.t("notification.session.responseReady.title"), session.title ?? sessionID, href, {
-          force: true,
-        })
+        void platform.notify(
+          language.t(stopped ? "notification.session.stopped.title" : "notification.session.responseReady.title"),
+          session.title ?? sessionID,
+          href,
+          { force: true },
+        )
       }
       // The paired phones hear of it too, unless the person is looking at this session here (WP A41).
       if (!viewedInCurrentSession(directory, sessionID))
         void sendPhoneAlert(platform, settings.notifications, {
           event: "finished",
-          title: alertTitle("Finished", session.title),
+          title: alertTitle(stopped ? "Stopped" : "Finished", session.title),
           route: "sessions",
         })
     })
@@ -397,12 +419,17 @@ function createServerNotificationState(input: {
     event: { properties: { sessionID?: string; error?: EventSessionError["properties"]["error"] } },
     time: number,
   ) => {
+    // The engine reports a stopped run this way too. That is no error: the person stopped it, and the chat says so.
+    if (event.properties.error?.name === "MessageAbortedError") return
+    // Nor is the person's own Deny, which the chat says in its own words.
+    const reason = event.properties.error?.data?.message
+    if (settings.shell.signature() && typeof reason === "string" && deniedError(reason)) return
     const sessionID = event.properties.sessionID
     void lookup(directory, sessionID).then((session) => {
       if (meta.disposed) return
       if (!sessionNotificationAllowed(sessionID, session)) return
 
-      if (settings.sounds.errorsEnabled()) {
+      if (!platform.surface && settings.sounds.errorsEnabled()) {
         void playSoundById(settings.sounds.errors())
       }
 
@@ -420,19 +447,25 @@ function createServerNotificationState(input: {
         session: sessionID ?? "global",
         error,
       })
-      const href = sessionID ? `/${base64Encode(directory)}/session/${sessionID}` : `/${base64Encode(directory)}`
+      const href = `/${base64Encode(directory)}/session${sessionID ? `/${sessionID}` : ""}`
       if (
-        viewedInCurrentSession(directory, sessionID) &&
+        // The main window tells it: the browser's own copies stand over the page or the chat.
+        !platform.surface &&
+        inView(directory, sessionID) &&
         !freeModelsLimitNotice(error) &&
         // A refused prompt is also the failed send's reply, which the composer shows.
-        (!sessionID || showSessionErrorOnce("event", sessionID, description))
+        (sessionID ? showSessionErrorOnce("event", sessionID, description) : admitProjectError(description))
       ) {
         const codium = ModelPlanStatus.failureAction(error)
         showToast({
-          title: language.t("notification.session.error.title"),
+          title: language.t(
+            settings.shell.signature() && !sessionID && isPluginFailure(description)
+              ? "vxs.dialogs.status.pluginFailed"
+              : "notification.session.error.title",
+          ),
           description: codium ? codiumErrorText(description, platform) : description,
           variant: "error",
-          duration: 10_000,
+          duration: ERROR_TOAST_MS,
           // A Codium notice offers what fixes it, such as Update card or signing in to Vector again; its gateway code
           // tells a subscriber's used-up month from no plan at all.
           ...(codium
@@ -467,6 +500,7 @@ function createServerNotificationState(input: {
       return
     }
     if (event.type === "tui.toast.show") {
+      if (platform.surface) return
       showToast({
         title: event.properties.title,
         description: event.properties.message,

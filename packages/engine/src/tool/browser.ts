@@ -10,11 +10,15 @@ import { ResearchStore } from "@vectordevai/core/research/store"
 import { WebFetchRequest } from "@vectordevai/core/util/webfetch-request"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 
+import { Config } from "@/config/config"
+import { Permission } from "@/permission"
 import { SessionCleanup } from "@/session/cleanup"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { BrowserBridge } from "./browser-bridge"
 import { Tool } from "./tool"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import type { Provider } from "@/provider/provider"
+import { ZdrLog } from "@/zdr/log"
 import { ZdrState } from "@/zdr/state"
 import { Question } from "../question"
 import { MessageID } from "../session/schema"
@@ -121,6 +125,10 @@ export type BrowserReport = {
    * run of text in it apart when there is more than one, and whether the page marks it as part of a cookie banner.
    */
   target?: { found: boolean; label: string; names?: string[]; cookieBanner?: boolean }
+  /** inspectDom: how often what was allowed here had been taken back by then, as an import of sign-ins does. */
+  forgotten?: number
+  /** inspectDom: whether the page's site is on this computer, or was opened by the user or with their approval. */
+  approved?: boolean
   diagnostics?: {
     consoleCount: number
     runtimeErrorCount: number
@@ -180,10 +188,27 @@ export type BrowserReport = {
       tabIndex?: number
     }
   }
-  tabs?: { id: string; url: string; title: string; active: boolean; loading: boolean }[]
+  tabs?: {
+    id: string
+    url: string
+    title: string
+    active: boolean
+    loading: boolean
+    /** Who opened the page's site here: the agent only after its asks. Absent once that was taken back. */
+    by?: "agent" | "user"
+    /** Set by judgedOnly, and then all that is told of the page. */
+    host?: string
+  }[]
   activeTab?: string
+  /** Set by judgedOnly for the page in front, and then all that is told of it. */
+  host?: string
   /** JavaScript dialogs the page opened since the last report, all answered automatically (dismissed). */
-  dialogs?: { type: "alert" | "confirm" | "prompt" | "beforeunload"; message: string; url: string; at: string }[]
+  dialogs?: {
+    type: "alert" | "confirm" | "prompt" | "print" | "beforeunload"
+    message: string
+    url: string
+    at: string
+  }[]
   /** readLogs: the active tab's request log, oldest first, at most 200. */
   network?: {
     method: string
@@ -250,13 +275,24 @@ const UNCHECKED = new Set<Params["action"]>(["open_url", "open_tab", "close", "l
 // Actions on one element, named by a ref or a selector.
 const TARGETED = new Set<Params["action"]>(["click", "type", "hover", "select_option"])
 // Actions that act on the page, so they run only while it is still the page the asks judged (B17).
-const DRIVING = new Set<Params["action"]>(["click", "type", "press", "select_option", "hover", "scroll"])
+const DRIVING = new Set<Params["action"]>([
+  "click",
+  "type",
+  "press",
+  "select_option",
+  "hover",
+  "scroll",
+  "reload",
+  "back",
+  "forward",
+])
 const TAB_ACTIONS = new Set<Params["action"]>(["list_tabs", "open_tab", "switch_tab", "close_tab"])
 const CONSOLE_LEVELS: Record<string, number> = { debug: 0, log: 1, info: 1, warn: 2, error: 3 }
 const DIALOG_ANSWERS = {
   alert: "closed",
   confirm: "answered Cancel",
   prompt: "answered Cancel",
+  print: "not opened, nothing was printed",
   beforeunload: "left the page",
 }
 const HTML_CHUNK = 8_000
@@ -305,8 +341,8 @@ export function formatReport(
   const networkErrors = report.networkErrors?.slice(-8) ?? []
   const tabs = report.tabs ?? []
   const text = [
-    `Page: ${report.title || "Untitled"}`,
-    `URL: ${safeReportUrl(report.finalUrl) || "No page open"}`,
+    `Page: ${report.host || report.title || "Untitled"}`,
+    report.host ? undefined : `URL: ${safeReportUrl(report.finalUrl) || "No page open"}`,
     report.settled
       ? `Page settled after ${report.settled.waitedMs} ms${report.settled.navigated ? ", on a new page" : ""}${report.settled.idle ? "" : ", with requests still running"}`
       : undefined,
@@ -344,10 +380,10 @@ export function formatReport(
           tabs
             .map(
               (tab) =>
-                `- ${tab.id}${tab.active ? " (active)" : ""}${tab.loading ? " (loading)" : ""} ${tab.title || "Untitled"} — ${safeReportUrl(tab.url) || "no page"}`,
+                `- ${tab.id}${tab.active ? " (active)" : ""}${tab.loading ? " (loading)" : ""} ${tab.host || `${tab.title || "Untitled"} — ${safeReportUrl(tab.url) || "no page"}`}`,
             )
             .join("\n") || "No tabs open."
-        }`
+        }${tabs.some((tab) => tab.host) ? `\n${HOST_ONLY}` : ""}`
       : undefined,
     report.pageErrors.length
       ? `Runtime errors:\n${report.pageErrors
@@ -506,11 +542,26 @@ const COOKIE_BANNER = /cookie|onetrust|cookiebot|didomi|usercentrics|\bcc-(?:all
 // break sent as a key is Enter too: Electron sends "\r" as the Return key.
 const ACTIVATING_KEYS = new Set(["enter", "return", "numpadenter", "space", "spacebar", " ", "\r", "\n", "\r\n"])
 
+// Characters that show as nothing or as a blank, or that reorder what follows them: controls, bidirectional marks,
+// fillers and every space.
+const UNSEEN = /[\p{C}\p{Default_Ignorable_Code_Point}\s\u2800]+/gu
+// Quotation marks and what looks like one (primes, accents, ornaments), but an apostrophe inside a word is none.
+const QUOTES =
+  /(?!(?<=\p{L})['\u2019]\p{L})[\p{Quotation_Mark}`\u00b4\u02ba\u02dd\u02ee\u05f4\u2032-\u2037\u2057\u275b-\u2760\u{1f676}-\u{1f678}]/gu
+
+// Words a page wrote, or the model from it, as an ask quotes them: they cannot end the quote around them, hide or
+// reorder what the ask says after them, or push it far away.
+function quotable(text = "") {
+  const shown = text.replace(UNSEEN, " ").replace(QUOTES, "").replace(/ +/g, " ").trim()
+  return Array.from(shown).slice(0, 80).join("").trimEnd()
+}
+
 export function describeSensitiveBrowserAction(
   params: Pick<Params, "action" | "key" | "selector" | "text" | "ref" | "values">,
   report: BrowserReport | undefined,
 ) {
   const dashboard = cloudDashboard(report?.finalUrl)
+  const site = (report && URL.canParse(report.finalUrl) && new URL(report.finalUrl).host) || "an external page"
   if (params.action === "press" && params.key) {
     const key = params.key.replace(/\r\n|\r|\n/g, "Enter").trim() || "Space"
     // The key comes last: `Control+Enter`, or `Control++` for the plus key itself.
@@ -522,7 +573,7 @@ export function describeSensitiveBrowserAction(
           .at(-1) ?? "",
       )
     ) {
-      return `Press ${key} on an external page, which may submit the active form or press the focused button`
+      return `Press ${key} on ${site}, which may submit the active form or press the focused button`
     }
     if (dashboard)
       return `Press ${key} on the ${dashboard} dashboard, where a key can confirm a release or settings action`
@@ -531,10 +582,10 @@ export function describeSensitiveBrowserAction(
   // Typing a line break presses Enter (sendInputEvent), which submits a form like a press does. A tab presses Tab, which
   // moves focus to the next control, where a space after it presses a button.
   if (params.action === "type" && /[\r\n]/.test(params.text ?? "")) {
-    return "Type text with a line break on an external page, which presses Enter and may submit the active form"
+    return `Type text with a line break on ${site}, which presses Enter and may submit the active form`
   }
   if (params.action === "type" && params.text?.includes("\t")) {
-    return "Type text with a tab on an external page, which moves to the next control, where the text after it may press a button"
+    return `Type text with a tab on ${site}, which moves to the next control, where the text after it may press a button`
   }
   // One target per call, as the action itself picks it: a ref wins over a selector, and "" is neither.
   const ref = params.ref || undefined
@@ -545,8 +596,8 @@ export function describeSensitiveBrowserAction(
   const resolved = report?.target?.found ? report.target.label : undefined
   // A choice in a dashboard's select can pick the branch, region or plan a release or setting goes to.
   if (params.action === "select_option" && dashboard) {
-    const choice = params.values?.length ? params.values.join(", ") : "an option"
-    return `Select ${choice}${resolved ? ` in ${resolved.slice(0, 80)}` : ""} on the ${dashboard} dashboard, where a choice can change the ${dashboard} project`
+    const list = quotable(resolved)
+    return `Select ${quotable(params.values?.join(", ")) || "an option"}${list ? ` in ${list}` : ""} on the ${dashboard} dashboard, where a choice can change the ${dashboard} project`
   }
   if (params.action !== "click" || !chosen) return
   const target = selector
@@ -554,8 +605,8 @@ export function describeSensitiveBrowserAction(
     : undefined
   const label = [target?.text, target?.role, target?.type, resolved, selector].filter(Boolean).join(" ")
   // The ask names what the click presses: a selector can also match part of another element's selector in the summary.
-  const name = resolved?.slice(0, 80) || target?.text?.trim() || chosen
-  if (SENSITIVE_ACTION.test(label)) return `Click ${name} on an external page`
+  const name = quotable(resolved) || quotable(target?.text) || quotable(chosen)
+  if (SENSITIVE_ACTION.test(label)) return `Click “${name}” on ${site}`
   // Each place one of the element's names begins, or its text, or the text after an icon or mark it starts with, read on
   // to the end, as the desktop reports them: a title, an image's alt or an icon's ligature ahead of the visible Comment
   // or Post starts the label, not the command. The desktop never splits ordinary text, so a count or a heading in a span
@@ -572,11 +623,11 @@ export function describeSensitiveBrowserAction(
   const banner =
     report?.target?.cookieBanner === true || COOKIE_BANNER.test([resolved, own?.text, own?.selector].join(" "))
   if (names.some((item) => SENSITIVE_COMMAND.test(item) || (!banner && CONSENT.test(item))))
-    return `Click ${name} on an external page`
+    return `Click “${name}” on ${site}`
   // On the Vercel and Supabase dashboards almost any button can change the
   // account the vector_cloud prompts protect, so every click there asks.
   if (dashboard) {
-    return `Click ${name} on the ${dashboard} dashboard, where a click can deploy, promote, roll back or change the ${dashboard} project`
+    return `Click “${name}” on the ${dashboard} dashboard, where a click can deploy, promote, roll back or change the ${dashboard} project`
   }
 }
 
@@ -625,6 +676,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
     const store = Option.getOrUndefined(yield* Effect.serviceOption(ResearchStore.Service))
     // Present wherever the registry builds the tools (the terminal tool requires it there).
     const guests = Option.getOrUndefined(yield* Effect.serviceOption(FreeModelGuests.Service))
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
     return {
       description: DESCRIPTION,
       parameters: Parameters,
@@ -633,8 +685,10 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
           const params = normalize(input)
           // Not offered while zero data retention keeps the web off; a step that began before it was set reaches no more
           // pages, though its browser may still be closed.
-          if (params.action !== "close" && ZdrState.webOff())
+          if (params.action !== "close" && ZdrState.webOff(ctx.sessionID)) {
+            ZdrLog.refusedWeb({ source: "agent-browser", tool: "browser", url: params.url, sessionID: ctx.sessionID })
             return { title: "Not done", output: ZdrState.WEB_OFF, metadata: { url: "", action: params.action } }
+          }
           // The browser is the user's own: one profile for Preview and every session, which keeps the sign-ins a
           // handoff or the user's own browsing leave there. In a session an invited guest has acted in, what it reads
           // would reach the transcript the guest sees, and Full access would answer its asks alone, as the terminal
@@ -677,14 +731,18 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
               )
           if (handed && (!current || comparable(handed) !== comparable(current.finalUrl)))
             return { title: "Not done", output: AFTER_HANDOFF, metadata: { url: "", action: params.action } }
-          if (current && !current.ok) return notDone(params, current)
+          if (current && !current.ok) return notDone(params, yield* judgedOnly(current, ctx))
           const targetUrl =
             params.action === "open_url" || params.action === "open_tab" ? params.url : current?.finalUrl
-          // Reading a page the user handed over asks nothing more: they chose it and pressed Continue.
-          const external = Boolean(targetUrl && !isLocalUrl(targetUrl)) && !(lead && READING.has(params.action))
+          // Reading a page the user handed over asks nothing more: they chose it and pressed Continue. An import of the
+          // site's sign-ins since takes that back, and a site that is blocked stays blocked.
+          const chosen = handed !== undefined && current?.approved !== false
+          const external =
+            Boolean(targetUrl && !isLocalUrl(targetUrl)) &&
+            (!chosen || (yield* blocked(new URL(targetUrl!).origin, ctx)))
           if (external) yield* approve(params, ctx, targetUrl!, current)
 
-          const done = yield* Effect.promise(() =>
+          const answer = yield* Effect.promise(() =>
             bridgeRequest(
               {
                 contextId: ctx.sessionID,
@@ -716,10 +774,12 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
                       ? new URL(current.finalUrl).origin
                       : ""
                     : undefined,
+                expectForgotten: current?.forgotten,
                 // The sensitive check read the element's names apart and the page's cookie banner mark too, and
                 // another element with the same name can take a selector's first match in between.
-                ...(params.action === "click" && current?.target?.found
+                ...(params.action === "click" && current?.target
                   ? {
+                      // One that was not there has no name (""), so what comes in its place meanwhile is refused.
                       expectLabel: current.target.label,
                       expectNames: current.target.names ?? [],
                       expectCookieBanner: current.target.cookieBanner === true,
@@ -729,12 +789,19 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
               ctx.abort,
             ),
           )
+          const done = yield* judgedOnly(answer, ctx, targetUrl)
           // The page check before the action takes the dialogs the page answered since the last call, and the desktop
           // reports each once: they reach the model with this action's own.
           const report = current?.dialogs?.length
             ? { ...done, dialogs: [...current.dialogs, ...(done.dialogs ?? [])] }
             : done
           if (!report.ok) return notDone(params, report)
+          if (!judgedPage(answer.finalUrl, targetUrl))
+            return {
+              title: `${params.action.replaceAll("_", " ")} — ${report.host || report.title || safeReportUrl(report.finalUrl)}`,
+              output: `${NOT_JUDGED}\n${formatReport(report, { action: params.action })}`,
+              metadata: { url: safeReportUrl(report.finalUrl), action: params.action },
+            }
           if (READING.has(params.action)) return yield* reading(params, ctx, report, lead)
           // A capture of a view that has nothing painted yet is a data URL with no image in it.
           const shot = params.action === "screenshot" && /^data:[^,]*,./.test(report.screenshotDataUrl)
@@ -769,16 +836,22 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         // web an address the agent chose that is new asks each time.
         webAccess("agent-browser", targetUrl)
         const after = opening && (yield* newAddress(targetUrl, ctx))
-        yield* ctx.ask({
-          permission: opening ? "browser_external" : "browser_interact",
-          patterns: [after ? `${PermissionPolicy.AFTER_WEB}${targetUrl}` : origin],
-          always: after ? [] : [origin],
-          metadata: {
-            action: params.action,
-            url: targetUrl,
-            ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}),
-          },
-        })
+        // The ask for a new address names the whole address, which a rule that blocks the site does not match: a
+        // blocked site is refused here, on its own name, and never asked about.
+        if (after && (yield* denied("browser_external", origin, ctx)))
+          yield* ctx.ask({ permission: "browser_external", patterns: [origin], always: [], metadata: {} })
+        const reading = !opening && (READING.has(params.action) || params.action === "screenshot")
+        if (!reading || !(yield* readOnly(origin, ctx)))
+          yield* ctx.ask({
+            permission: opening ? "browser_external" : "browser_interact",
+            patterns: [after ? `${PermissionPolicy.AFTER_WEB}${targetUrl}` : origin],
+            always: after ? [] : [origin],
+            metadata: {
+              action: params.action,
+              url: targetUrl,
+              ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}),
+            },
+          })
         const sensitive = describeSensitiveBrowserAction(params, current)
         if (sensitive) {
           yield* ctx.ask({
@@ -788,6 +861,96 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
             metadata: { action: params.action, url: targetUrl, description: sensitive },
           })
         }
+      })
+    }
+
+    function denied(permission: string, pattern: string, ctx: Tool.Context) {
+      return ctx.deniedResources
+        ? ctx.deniedResources({ permission, patterns: [pattern] }).pipe(Effect.map((found) => found.length > 0))
+        : Effect.succeed(false)
+    }
+
+    // Whether nothing may be done on a site: by the rules this run began with, or by what Settings says since.
+    function blocked(origin: string, ctx: Tool.Context) {
+      return Effect.gen(function* () {
+        if (yield* denied("browser_interact", origin, ctx)) return true
+        if (!config) return false
+        const own = Permission.fromConfig((yield* config.getGlobal()).permission ?? {})
+        return Permission.evaluate("browser_interact", origin, own).action === "deny"
+      })
+    }
+
+    // "Read only" (Settings › Browser) refuses acting on a site and still lets the page be read and captured. It is
+    // honoured only as the person's own global config says it: `browser:read` allow (a name no tool of a server can
+    // take) beside their own refusal to act and their own leave to open. A repository, an agent or a session cannot
+    // grant it, and without it a refusal covers reading, as it always has. A refusal to act that is not one of their own
+    // (a company's, a repository's, an agent's, a session's) covers reading too.
+    function readOnly(origin: string, ctx: Tool.Context) {
+      return Effect.gen(function* () {
+        if (!config) return false
+        if (Config.lockedKeys().includes("permission")) return false
+        const own = Permission.fromConfig((yield* config.getGlobal()).permission ?? {})
+        const read = own.findLast((rule) => rule.permission === "browser:read" && Wildcard.match(origin, rule.pattern))
+        if (read?.action !== "allow") return false
+        if (Permission.evaluate("browser_interact", origin, own).action !== "deny") return false
+        if (Permission.evaluate("browser_external", origin, own).action !== "allow") return false
+        // The refusal must also be the one in effect: a later "ask" from elsewhere keeps its question.
+        if (!ctx.denyRules || !(yield* denied("browser_interact", origin, ctx))) return false
+        const theirs = (yield* ctx.denyRules("browser_interact", origin)).every((rule) =>
+          own.some(
+            (item) => item.action === "deny" && item.permission === rule.permission && item.pattern === rule.pattern,
+          ),
+        )
+        return theirs && !(yield* denied("browser_external", origin, ctx))
+      })
+    }
+
+    // Whether more than the host of a page may be told when nothing was asked about it for this action: the agent was
+    // let onto its site here, or looking at it asks nothing. Never on a site that is blocked by now.
+    function known(url: string, by: "agent" | "user" | undefined, ctx: Tool.Context) {
+      return Effect.gen(function* () {
+        const origin = originOf(url)
+        if (!origin) return false
+        if (yield* readOnly(origin, ctx)) return true
+        if (yield* blocked(origin, ctx)) return false
+        if (by === "agent") return true
+        if (!ctx.allowedResources) return false
+        return (yield* ctx.allowedResources({ permission: "browser_interact", patterns: [origin] })).length > 0
+      })
+    }
+
+    // A report as the asks allow it: whole for a page on this computer or on the site they judged. An action can also
+    // end on another site's page, which the user or an earlier approval opened: a tab that is picked, listed beside or
+    // left after a close, a step back, a redirect from this computer. Nothing it shows is told, since looking at it asks
+    // first, and its address and title only where `known` says so. The other tabs are held to the same.
+    function judgedOnly(report: BrowserReport, ctx: Tool.Context, judged?: string) {
+      return Effect.gen(function* () {
+        const tabs = report.tabs
+          ? yield* Effect.forEach(report.tabs, (tab) =>
+              Effect.gen(function* () {
+                if (judgedPage(tab.url, judged) || (yield* known(tab.url, tab.by, ctx))) return tab
+                return { ...tab, url: "", title: "", host: hostOnly(tab.url, tab.by) }
+              }),
+            )
+          : undefined
+        if (judgedPage(report.finalUrl, judged)) return tabs ? { ...report, tabs } : report
+        const front = report.tabs?.find((tab) => tab.active && originOf(tab.url) === originOf(report.finalUrl))
+        const named = yield* known(report.finalUrl, front?.by, ctx)
+        const left: BrowserReport = {
+          ok: report.ok,
+          // It can say where the page tried to go.
+          error: named ? report.error : report.error?.replace(ADDRESS, (url) => originOf(url) ?? "an address"),
+          finalUrl: named ? report.finalUrl : (originOf(report.finalUrl) ?? ""),
+          title: named ? report.title : "",
+          ...(named ? {} : { host: hostOnly(report.finalUrl, front?.by) }),
+          description: "",
+          screenshotDataUrl: "",
+          console: [],
+          pageErrors: [],
+          tabs,
+          activeTab: report.activeTab,
+        }
+        return left
       })
     }
 
@@ -812,7 +975,12 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
               ctx.abort,
             ),
           )
-          if (!opened.ok) return { ...notDone(params, opened), title: "Not handed off", metadata: metadata() }
+          if (!opened.ok)
+            return {
+              ...notDone(params, yield* judgedOnly(opened, ctx, address)),
+              title: "Not handed off",
+              metadata: metadata(),
+            }
         }
         const reason = params.reason?.trim()
         const answers = yield* question
@@ -848,7 +1016,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         const reached = yield* Effect.promise(() =>
           bridgeRequest({ contextId: ctx.sessionID, command: "inspectDom" }, ctx.abort),
         )
-        if (!reached.ok) return { ...notDone(params, reached), metadata: metadata() }
+        if (!reached.ok) return { ...notDone(params, yield* judgedOnly(reached, ctx)), metadata: metadata() }
         // Redacted for the transcript too: the page reached after a sign-in often carries its code or token (B18).
         const url = safeReportUrl(reached.finalUrl)
         return {
@@ -1022,6 +1190,33 @@ function normalize(params: Params): Params {
     tab: params.tab || undefined,
     filter: params.filter || undefined,
   }
+}
+
+// A web address inside a sentence, without the sentence's own mark after it.
+const ADDRESS = /\bhttps?:\/\/[^\s"'<>]*[^\s"'<>.,:;)]/gi
+
+export const HOST_ONLY =
+  "A tab with only a host is on a site you were not let onto yet. To look at it, switch to it and use observe or read, which asks the user."
+
+export const NOT_JUDGED =
+  "This page is on a site nothing was asked about for this action, so what it shows is left out. Use observe or read to look at it."
+
+// Whether what a page shows may be told: it is on this computer or on the site the asks judged, or no page is open.
+function judgedPage(url: string, judged?: string) {
+  if (!url || url === "about:blank" || isLocalUrl(url)) return true
+  const origin = originOf(url)
+  return origin !== undefined && judged !== undefined && origin === originOf(judged)
+}
+
+function originOf(url: string) {
+  const origin = URL.canParse(url) ? new URL(url).origin : "null"
+  return origin === "null" ? undefined : origin
+}
+
+// A page as its host alone, and whether the user opened it, which with its place among the tabs tells it apart.
+function hostOnly(url: string, by?: "agent" | "user") {
+  const origin = originOf(url)
+  return `${origin ? new URL(origin).host : "a page"}${by === "user" ? ", opened by the user" : ""}`
 }
 
 // A command the browser could not do: its error, then the report, so what the page logged and requested still reaches

@@ -57,12 +57,12 @@ import {
 // promptsDigest catches a change to the text of the core prompts and output schemas without a bump, since it renders
 // every section a prompt can have; it cannot see a runner filling those inputs differently or a change to the prompts'
 // length limits.
-export const REVIEW_PIPELINE_REVISION = 6
+export const REVIEW_PIPELINE_REVISION = 7
 
 // A digest of the pipeline's sources (REVIEW_PIPELINE_FILES in core test/review/model-evidence.test.ts), which that
 // test pins, so CI fails when one of them changes and nobody decided whether REVIEW_PIPELINE_REVISION goes up. When it
 // fails: bump the revision if the change alters what a review finds or posts, then set this to the digest it prints.
-export const REVIEW_PIPELINE_SOURCES = "f413b451d1761937"
+export const REVIEW_PIPELINE_SOURCES = "95c75b13f7f8d2a9"
 
 // The longest a certificate may run from its approval. The plan asks for an expiry and sets none; a hosted model can
 // change underneath its id, so the evidence is re-earned on this cadence.
@@ -240,8 +240,8 @@ const CANONICAL_PRIOR: PriorFinding = {
 
 // Every optional input set, so every section a prompt renders only when it has something to show is in the digest:
 // the pull request's title, body and commits, open findings, the diff and the files left out of it, annotated and
-// exact head files, related code, CI checks, linked requirements, history, comments, the team's dismissals, the
-// repository's instructions and review rules, and an incremental review's focus and settled files.
+// exact head files, related code, CI checks, linked requirements, history, comments, the owner's notes, the team's
+// dismissals, the repository's instructions and review rules, and an incremental review's focus and settled files.
 const POPULATED_INPUT: PromptInput = {
   ...CANONICAL_INPUT,
   baseRef: "main",
@@ -269,6 +269,10 @@ const POPULATED_INPUT: PromptInput = {
     { category: "bug", dir: "src", words: ["example"] },
   ],
   humanComments: [{ author: "example", association: "MEMBER", path: "src/example.ts", line: 1, body: "Example." }],
+  ownerNotes: [
+    { author: "example", path: "src/example.ts", body: "Example." },
+    { author: "example", body: "Example." },
+  ],
   prior: [CANONICAL_PRIOR],
   settled: ["src/settled.ts"],
 }

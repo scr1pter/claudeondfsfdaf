@@ -5,6 +5,7 @@ import { createVectorClient } from "@vectordevai/sdk/v2/client"
 import { reviewVerdict } from "@vectordevai/core/review/verdict"
 import { hash } from "@vectordevai/core/util/encode"
 import { localReviewController, localReviewTransport, type LocalReviewAPI, type LocalReviewState } from "./local-review"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 const parentID = SessionID.make("ses_local_app_parent")
 const runID = SessionID.make("ses_local_app_run")
@@ -201,6 +202,49 @@ describe("engine-owned local review controller", () => {
     f.controller.dispose()
   })
 
+  test("a review started here joins the existing runs, newest first, and its status there follows it", async () => {
+    const older = { ...summary({ ...info(), status: "completed", canStop: false }), runID: SessionID.make("ses_older") }
+    const f = fixture({ list: async () => ({ runs: [older] }) })
+    const listed = () => f.state().runs.map((run) => [run.runID, run.status])
+    await f.controller.check()
+    await f.controller.start("working-tree")
+    expect(listed()).toEqual([
+      [runID, "running"],
+      [older.runID, "completed"],
+    ])
+    await f.controller.refresh()
+    await f.controller.stop()
+    expect(listed()).toEqual([
+      [runID, "cancelled"],
+      [older.runID, "completed"],
+    ])
+    f.controller.dispose()
+  })
+
+  test("a run that Retry brought back is listed once when the engine's next page has it too", async () => {
+    const other = { ...request, requestID: "request_local_app_2" }
+    const newer = { ...summary(info(other, "completed")), runID: SessionID.make("ses_newer") }
+    const f = fixture({
+      start: async (value) => {
+        f.calls.start.push(value)
+        if (f.calls.start.length === 1) throw new Error("lost")
+        return info(value)
+      },
+    })
+    const listed = () => f.state().runs.map((run) => run.runID)
+    await f.controller.check()
+    await f.controller.start("working-tree")
+    expect(f.state().uncertain).toBe(true)
+    f.api.list = async (cursor) => (cursor ? { runs: [summary()] } : { runs: [newer], next: "ses_history_next" })
+    await f.controller.check()
+    await f.controller.retry()
+    expect(listed()).toEqual([runID, newer.runID])
+    await f.controller.check(true)
+    expect(f.state().error).toBe("")
+    expect(listed()).toEqual([newer.runID, runID])
+    f.controller.dispose()
+  })
+
   test("a late target proof after navigation cannot submit model work", async () => {
     const gate = Promise.withResolvers<ReviewRun.Target>(),
       f = fixture()
@@ -304,23 +348,33 @@ describe("actual generated SDK local review transport", () => {
       parentID: undefined as string | undefined,
       internal: undefined as string | undefined,
     }
+    let zdr: Record<string, unknown> = {}
     const client = createVectorClient({
       baseUrl: "http://fixture.invalid",
       fetch: async (input) => {
         const value = input instanceof Request ? input : new Request(input)
         const path = new URL(value.url).pathname
         requests.push({ method: value.method, path, ...(value.method === "POST" ? { body: await value.json() } : {}) })
+        if (path === "/zdr") return Response.json(zdr)
+        if (path === "/experimental/capabilities")
+          return Response.json({ backgroundSubagents: true, zeroDataRetention: true })
         return Response.json(path.endsWith("/target") ? target : path.endsWith("/review") ? info() : session)
       },
     })
     const api = localReviewTransport(client, { parentID, directory: "/repo", projectID: "project" })
     const signal = new AbortController().signal
+    // A review asks a model, so none starts before the engine has said whether zero data retention is on.
+    await expect(api.start(request, signal)).rejects.toThrow(ZDR_UNKNOWN)
+    expect(requests.some((value) => value.method === "POST")).toBe(false)
+    zdr = { enabled: false, models: [], held: [] }
+    requests.length = 0
     expect(await api.verify(signal)).toEqual(target)
     await api.start(request, signal)
     expect(requests.map((value) => value.path)).toEqual([
       `/session/${parentID}`,
       `/experimental/session/${parentID}/review/target`,
       `/session/${parentID}`,
+      "/zdr",
       `/experimental/session/${parentID}/review`,
     ])
     expect(requests.at(-1)?.body).toEqual(request)

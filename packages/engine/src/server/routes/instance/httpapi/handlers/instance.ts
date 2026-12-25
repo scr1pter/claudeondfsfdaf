@@ -3,8 +3,11 @@ import { Command } from "@/command"
 import * as InstanceState from "@/effect/instance-state"
 import { Format } from "@/format"
 import { Global } from "@vectordevai/core/global"
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Redaction } from "@vectordevai/core/redaction"
+import { RequestOwner } from "@vectordevai/server/request-owner"
 import { LSP } from "@/lsp/lsp"
+import { MCP } from "@/mcp"
 import { Vcs } from "@/project/vcs"
 import { SessionStatus } from "@/session/status"
 import { Skill } from "@/skill"
@@ -13,7 +16,13 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { InstanceHttpApi } from "../api"
-import { ApiVcsApplyError, ApiVcsCommitError, ApiVcsSwitchError } from "../groups/instance"
+import {
+  ApiVcsApplyError,
+  ApiVcsCommitError,
+  ApiVcsReadError,
+  ApiVcsSwitchError,
+  CommandQuery,
+} from "../groups/instance"
 import { markInstanceForDisposal } from "../lifecycle"
 
 export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance", (handlers) =>
@@ -49,18 +58,23 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       return { branch, default_branch }
     })
 
-    const getVcsStatus = Effect.fn("InstanceHttpApi.vcsStatus")(function* () {
-      return yield* vcs.status()
+    const read = <A>(result: Effect.Effect<A, Vcs.ReadError>) =>
+      result.pipe(
+        Effect.mapError((error) => new ApiVcsReadError({ name: "VcsReadError", data: { message: error.message } })),
+      )
+
+    const getVcsStatus = Effect.fn("InstanceHttpApi.vcsStatus")(function* (ctx: { query: { stats?: boolean } }) {
+      return yield* read(vcs.status({ stats: ctx.query.stats }))
     })
 
     const getVcsDiff = Effect.fn("InstanceHttpApi.vcsDiff")(function* (ctx: {
       query: { mode: Vcs.Mode; context?: number }
     }) {
-      return yield* vcs.diff(ctx.query.mode, { context: ctx.query.context })
+      return yield* read(vcs.diff(ctx.query.mode, { context: ctx.query.context }))
     })
 
     const getVcsDiffRaw = Effect.fn("InstanceHttpApi.vcsDiffRaw")(function* () {
-      return yield* vcs.diffRaw()
+      return yield* read(vcs.diffRaw())
     })
 
     const applyVcs = Effect.fn("InstanceHttpApi.vcsApply")(function* (ctx: { payload: Vcs.ApplyInput }) {
@@ -122,14 +136,23 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       )
     })
 
-    const getCommand = Effect.fn("InstanceHttpApi.command")(function* () {
-      return yield* command.list()
+    const getCommand = Effect.fn("InstanceHttpApi.command")(function* (ctx: { query: typeof CommandQuery.Type }) {
+      const session = (yield* RequestOwner.owner) ? ctx.query.sessionID : undefined
+      return yield* command
+        .list()
+        .pipe(Effect.provideService(MCP.ForSession, session), Effect.provideService(MCP.Running, session))
     })
 
-    // Agent options come from config and can carry keys. Every client of the
-    // server reads this list, including guests invited with `vector invite`.
+    // Agent options come from config and can carry keys, and every client of
+    // the server reads this list.
     const getAgent = Effect.fn("InstanceHttpApi.agent")(function* () {
-      return (yield* agent.list()).map((item) => ({ ...item, options: Redaction.redact(item.options) }))
+      const hidden = (yield* RequestOwner.owner) ? SiteRules.single : SiteRules.names
+      return (yield* agent.list()).map((item) => ({
+        ...item,
+        options: Redaction.redact(item.options),
+        // The config says the owner's sites in Vector's browser once, and a guest learns nothing of them, as there.
+        permission: item.permission.filter((rule) => !hidden(rule.permission, rule.pattern)),
+      }))
     })
 
     const getSkill = Effect.fn("InstanceHttpApi.skill")(function* () {
@@ -145,9 +168,7 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       return path.resolve(directory, file)
     })
 
-    const lspDiagnostics = Effect.fn("InstanceHttpApi.lspDiagnostics")(function* (ctx: {
-      payload: { file: string }
-    }) {
+    const lspDiagnostics = Effect.fn("InstanceHttpApi.lspDiagnostics")(function* (ctx: { payload: { file: string } }) {
       const file = yield* resolveLspFile(ctx.payload.file)
       yield* lsp.touchFile(file, "document")
       const diagnostics = yield* lsp.diagnostics()
@@ -165,33 +186,25 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       return normalizeHover(raw)
     })
 
-    const lspDefinition = Effect.fn("InstanceHttpApi.lspDefinition")(function* (ctx: {
-      payload: LSP.Request
-    }) {
+    const lspDefinition = Effect.fn("InstanceHttpApi.lspDefinition")(function* (ctx: { payload: LSP.Request }) {
       return normalizeLocations(
         yield* lsp.definition({ ...ctx.payload, file: yield* resolveLspFile(ctx.payload.file) }),
       )
     })
 
-    const lspReferences = Effect.fn("InstanceHttpApi.lspReferences")(function* (ctx: {
-      payload: LSP.Request
-    }) {
+    const lspReferences = Effect.fn("InstanceHttpApi.lspReferences")(function* (ctx: { payload: LSP.Request }) {
       return normalizeLocations(
         yield* lsp.references({ ...ctx.payload, file: yield* resolveLspFile(ctx.payload.file) }),
       )
     })
 
-    const lspSymbols = Effect.fn("InstanceHttpApi.lspSymbols")(function* (ctx: {
-      payload: { file: string }
-    }) {
+    const lspSymbols = Effect.fn("InstanceHttpApi.lspSymbols")(function* (ctx: { payload: { file: string } }) {
       const file = yield* resolveLspFile(ctx.payload.file)
       yield* lsp.touchFile(file)
       return yield* lsp.documentSymbol(pathToFileURL(file).href)
     })
 
-    const lspRename = Effect.fn("InstanceHttpApi.lspRename")(function* (ctx: {
-      payload: LSP.RenameRequest
-    }) {
+    const lspRename = Effect.fn("InstanceHttpApi.lspRename")(function* (ctx: { payload: LSP.RenameRequest }) {
       const result = lsp.rename
         ? yield* lsp.rename({
             ...ctx.payload,
@@ -280,7 +293,8 @@ function normalizeLocations(value: unknown): LSP.Location[] {
   return items.flatMap((entry) => {
     const item = record(entry)
     if (!item) return []
-    const uri = typeof item.uri === "string" ? item.uri : typeof item.targetUri === "string" ? item.targetUri : undefined
+    const uri =
+      typeof item.uri === "string" ? item.uri : typeof item.targetUri === "string" ? item.targetUri : undefined
     const targetRange = range(item.range) ?? range(item.targetSelectionRange) ?? range(item.targetRange)
     if (!uri || !targetRange) return []
     return [{ uri, range: targetRange }]

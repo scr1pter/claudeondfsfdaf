@@ -28,7 +28,8 @@ function fakeCloud() {
       overview: async (directory: string) => {
         requests.push(directory)
         const found = state.get(directory)
-        if (!found) throw new Error("Vector Cloud could not read this project.")
+        if (!found)
+          throw new Error("Error invoking remote method 'cloud-overview': Error: Vector did not run git here.")
         return found
       },
       onChange: (listener: () => void) => {
@@ -74,7 +75,7 @@ describe("live cloud overview", () => {
     setDirectory("/work/other")
     await settle()
     expect(live.overview()).toBeUndefined()
-    expect(live.error()).toBe("Vector Cloud could not read this project.")
+    expect(live.error()).toBe("Vector did not run git here.")
     cloud.state.set("/work/other", snapshot("/work/other"))
     await live.refresh()
     expect(live.overview()?.projectPath).toBe("/work/other")

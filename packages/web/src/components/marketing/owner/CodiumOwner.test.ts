@@ -15,7 +15,7 @@ const react = new Bun.Transpiler({
 Bun.plugin({
   name: "owner React island",
   setup(build) {
-    build.onLoad({ filter: /components\/marketing\/(owner|account)\/[^/]+\.tsx$/ }, async (args) => ({
+    build.onLoad({ filter: /components[\\/]marketing[\\/](owner|account)[\\/][^\\/]+\.tsx$/ }, async (args) => ({
       contents: react.transformSync(await Bun.file(args.path).text()),
       loader: "js",
     }))

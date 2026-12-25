@@ -94,7 +94,6 @@ describe("subscription configuration", () => {
       "deepseek/deepseek-v4.1-flash-1017",
       "anthropic/claude-haiku-5.5",
       "openai/gpt-6-luna",
-      "moonshotai/kimi-k3.1-pro",
       "google/gemini-4-argon",
     ])
     expect(publicModelPlans().catalogUpdated).toBe("2026-10-23")
@@ -134,17 +133,14 @@ describe("subscription configuration", () => {
       [30, 300],
       [60, 600],
       [5, 50],
-      [5, 50],
     ])
   })
-  test("captured premium models reserve their native window and reply at every captured rate tier", () => {
+  test("a premium model reserves the most its largest request can cost, twice where a second attempt may follow", () => {
     delete process.env.MODEL_PLAN_MODELS_JSON
-    for (const id of ["moonshotai/kimi-k3.1-pro", "google/gemini-4-argon"]) {
-      const model = configuredPlanModels().find((model) => model.id === id)!
-      expect(modelPlanRequestCredits(model, "vector-50")).toBe(2.179072)
-      expect(modelPlanRequestCredits(model, "vector-100")).toBe(4.358144)
-      expect(model.description).toContain("Uses credits faster")
-    }
+    const model = configuredPlanModels().find((model) => model.id === "google/gemini-4-argon")!
+    expect(modelPlanRequestCredits(model, "vector-10")).toBe(1.239447)
+    expect(modelPlanRequestCredits(model, "vector-100")).toBe(2.478894)
+    expect(model.description).toContain("Uses your plan faster")
   })
   test("markup is configurable and never rounds credits above the purchased allowance", () => {
     names.forEach((name) => delete process.env[name])
@@ -349,10 +345,37 @@ describe("gateway request policy", () => {
       }
       if (model.id === "google/gemini-4-argon") {
         expect(JSON.stringify(body.messages)).toContain('"cache_control":{"type":"ephemeral"}')
+        expect(JSON.stringify(body.messages)).not.toContain("prompt_cache_breakpoint")
         expect(body).not.toHaveProperty("prompt_cache_options")
       }
       if (!model.explicitCache) expect(JSON.stringify(body)).not.toContain("cache_control")
     }
+  })
+
+  test("Gemini gets one cache marker, at the end of the conversation; the other models keep all of theirs", () => {
+    const models = configuredPlanModels({ tiered: true })
+    const conversation = [
+      { role: "system", content: "Stable instructions" },
+      { role: "system", content: "Per-session context" },
+      { role: "user", content: "Fix it" },
+      { role: "assistant", content: "Reading" },
+      { role: "tool", tool_call_id: "call", content: "source" },
+      // Without text of its own a message cannot carry a marker.
+      { role: "assistant", content: "" },
+    ]
+    const marked = (model: string, messages: readonly Record<string, unknown>[]) =>
+      modelPlanRequest({ model, messages }, models).messages.flatMap((message, index) =>
+        /cache_control|prompt_cache_breakpoint/.test(JSON.stringify(message)) ? [index] : [],
+      )
+    const gemini = models.filter((model) => model.lab === "google")
+    expect(gemini).toHaveLength(3)
+    for (const model of gemini) {
+      expect({ id: model.id, marked: marked(model.id, conversation) }).toEqual({ id: model.id, marked: [4] })
+      expect(marked(model.id, conversation.slice(0, 3))).toEqual([2])
+      expect(marked(model.id, conversation.slice(5))).toEqual([])
+    }
+    for (const model of models.filter((model) => model.explicitCache && model.lab !== "google"))
+      expect({ id: model.id, marked: marked(model.id, conversation) }).toEqual({ id: model.id, marked: [0, 1, 2, 4] })
   })
 
   test("refuses earlier reasoning that is not text or a list of reasoning blocks", () => {

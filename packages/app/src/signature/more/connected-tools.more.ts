@@ -1,5 +1,4 @@
-// More › Connected tools: shown while the connected workspace is on. Today its screen lives in Settings, so the row
-// opens Settings until the Connections screen unit takes this file over.
+// More › Connected tools: the Connections screen. Shown while the connected workspace is on.
 import { sidebarFacts } from "../data/sidebar-facts"
 import { defineMoreRow } from "../registry/more"
 
@@ -9,5 +8,5 @@ export default defineMoreRow({
   glyph: "connected",
   order: 50,
   visible: () => sidebarFacts().connected === true,
-  open: (ctx) => ctx.bridge.open.settings(),
+  open: (ctx) => ctx.openPlace("connections"),
 })

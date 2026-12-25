@@ -259,7 +259,12 @@ export function formatUnknownError(error: unknown): string {
   }
 
   if (error && typeof error === "object") {
-    const value = error as { message?: unknown; name?: unknown }
+    const value = error as { message?: unknown; name?: unknown; data?: { message?: unknown } }
+    // An error of the engine keeps its words in `data`.
+    if (typeof value.data?.message === "string" && value.data.message.trim()) {
+      return value.data.message
+    }
+
     if (typeof value.message === "string" && value.message.trim()) {
       return value.message
     }
@@ -884,7 +889,8 @@ function createLayer(input: StreamInput) {
 
         const applyEvent = Effect.fn("RunStreamTransport.applyEvent")(function* (event: Event) {
           if (event.type === "message.part.delta" && event.properties.sessionID === input.sessionID) {
-            if (replayedParts.has(event.properties.partID)) {
+            // An engine that says where the words belong needs no guess.
+            if (event.properties.at === undefined && replayedParts.has(event.properties.partID)) {
               const seen = state.data.text.get(event.properties.partID) ?? ""
               if (seen.endsWith(event.properties.delta)) {
                 return
@@ -1235,6 +1241,9 @@ function createLayer(input: StreamInput) {
             ],
           }
           const command = next.prompt.command
+          // What the engine refuses starts no run, so nothing else would end this turn.
+          const accepted = (result: { error?: unknown }) =>
+            result.error === undefined ? Effect.void : Effect.fail(result.error)
           const send =
             next.prompt.mode === "shell"
               ? Effect.sync(() => {
@@ -1302,6 +1311,7 @@ function createLayer(input: StreamInput) {
                           { signal: turn.signal },
                         ),
                       ).pipe(
+                        Effect.flatMap(accepted),
                         Effect.tap(() =>
                           Effect.sync(() => {
                             input.trace?.write("send.command.ok", {
@@ -1329,6 +1339,7 @@ function createLayer(input: StreamInput) {
                         }),
                       ),
                     ),
+                    Effect.flatMap(accepted),
                     Effect.tap(() =>
                       Effect.sync(() => {
                         input.trace?.write("send.prompt.ok", {

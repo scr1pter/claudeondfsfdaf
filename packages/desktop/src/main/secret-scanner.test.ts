@@ -153,6 +153,19 @@ describe("workspace secret scanner", () => {
     ])
   })
 
+  test("a file below what the repository has as a file is new, and read", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vector-secret-"))
+    roots.push(root)
+    await mkdir(join(root, "isolated", "thing"), { recursive: true })
+    await mkdir(join(root, "source"))
+    await writeFile(join(root, "source", "thing"), "a file")
+    await writeFile(join(root, "isolated", "thing", "in.txt"), "plain")
+    const scan = () => scanChangedSecrets(join(root, "source"), join(root, "isolated"), ["thing/in.txt"])
+    expect(await scan()).toEqual([])
+    await writeFile(join(root, "isolated", "thing", "in.txt"), "-----BEGIN PRIVATE KEY-----")
+    expect(await scan()).toHaveLength(1)
+  })
+
   test("fails closed when changed-file metadata cannot be read", async () => {
     const root = await mkdtemp(join(tmpdir(), "vector-secret-"))
     roots.push(root)

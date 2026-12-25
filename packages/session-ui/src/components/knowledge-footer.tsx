@@ -26,9 +26,12 @@ export function KnowledgeFooter(props: { parts: readonly PartType[] }) {
         .then((found) => new Map(found.map((card) => [card.id, card] as const)))
         .catch(() => new Map<string, KnowledgeCard>()),
   )
+  // Read only once resolved: reading a resource still loading for the first time suspends the whole page, which draws it
+  // anew and closes this footer again.
+  const known = () => (cards.state === "ready" || cards.state === "refreshing" ? cards.latest : undefined)
   const summary = createMemo(() => {
     const current = recall()
-    return current ? used(current, cards.latest ?? new Map()) : undefined
+    return current ? used(current, known() ?? new Map()) : undefined
   })
 
   return (

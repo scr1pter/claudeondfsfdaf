@@ -39,6 +39,7 @@ import {
 import type { LinkDependencies, RemoteLink, RemoteState, RemoteStatus } from "./remote-link"
 import type { GithubAccess } from "./github-api"
 import { tokenClaims } from "./vector-account"
+import { zdrHold } from "./zdr-hold"
 
 // Vector everywhere in the running app (VE-21, R-C2, R-C3): the jobs subscriber Vector Remote's link takes, and the
 // runner behind it. Electron-free, so its tests run under Bun; remote-runtime.ts supplies the Electron pieces.
@@ -90,7 +91,10 @@ export type EverywhereJobsDeps = {
   readonly ledger?: JobLedger
   /** The jobs service's address and fetcher. Default vectordev.ai through Egress. */
   readonly service?: { readonly url?: string; readonly fetcher?: typeof fetch }
-  /** The fetcher for the engine's config route, its two capability probes and the unattended worktree adapter. */
+  /**
+   * The fetcher for the engine's config route, its two capability probes, the unattended worktree adapter and its zero
+   * data retention status.
+   */
   readonly fetcher?: typeof fetch
   readonly git?: RunnerDeps["git"]
   readonly githubAccess?: () => Promise<GithubAccess | undefined>
@@ -175,7 +179,7 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
     deps.git ??
     // No identity and no authentication: a commit refuses and git sends no sign-in, until the push path is wired.
     ((directory, repository, signal) =>
-      createEverywhereGit({ directory, repository, signal, identity: { name: "", email: "" } }))
+      createEverywhereGit({ directory, repository, signal, refused: log, identity: { name: "", email: "" } }))
   const state: {
     link?: EverywhereLink
     started: boolean
@@ -385,6 +389,8 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
     // Publication ports stay closed until a separate writer-authority proof is available.
     privateRepository: async () => false,
     openPr: async () => undefined,
+    zdrHold: (session) =>
+      zdrHold(async () => ({ ...deps.engine, username: "vector" }), session, deps.fetcher),
     now,
     localPolicy: deps.localPolicy,
     log: deps.log ? log : undefined,

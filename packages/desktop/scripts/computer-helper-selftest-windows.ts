@@ -17,7 +17,7 @@ import {
   type HelperArchitecture,
   type HelperManifest,
 } from "./build-computer-helper"
-import { EXECUTABLE_NAMES } from "./channel-ids"
+import { WINDOWS_EXECUTABLE_NAMES } from "./channel-ids"
 import { generateIdentitySources, readIdentity } from "./computer-helper-identity"
 import {
   WindowsCheckFailure,
@@ -544,7 +544,7 @@ export async function createWindowsVerifiedFixture(
     const temporary = await realpath(created)
     const helper = path.join(temporary, "resources/computer", path.basename(files.bin))
     const target = path.join(path.dirname(helper), "tests", WINDOWS_TEST_ARTIFACTS.target)
-    const caller = path.join(temporary, `${EXECUTABLE_NAMES[files.channel]}.exe`)
+    const caller = path.join(temporary, `${WINDOWS_EXECUTABLE_NAMES[files.channel]}.exe`)
     await mkdir(path.dirname(target), { recursive: true })
     await copyFile(files.bin, helper)
     await copyFile(files.caller, caller)

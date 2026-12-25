@@ -7,7 +7,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
  * blocks whatever the user allows.
  *
  * Two Vector Cloud paths do not come through here. The Vercel CLI that a publish runs (publish.ts) is a program of its
- * own, and Vector Local does not see its connections. The window that checks a release in a browser
+ * own, whose connections Vector Local does not see: publish.ts asks once before it starts. The window that checks a release in a browser
  * (cloud-browser-check.ts) has a session of its own, and Vector Local decides its requests as unlabelled.
  */
 export function cloudFetch(input: string | URL | Request, init?: RequestInit) {

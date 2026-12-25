@@ -23,7 +23,7 @@ Written 2026-12-08 against branch `redesign` (same commit as `origin/main`). All
 | `test:e2e:viewer` | `playwright test --config e2e/public-viewer.playwright.config.ts` | Builds `packages/web` and serves the public share viewer. Unrelated to the frame. |
 | `test:stability` | `bun test ./e2e/performance/unit/visual-stability.test.ts && playwright test --config e2e/performance/timeline-stability/playwright.config.ts` | 13 timeline-stability specs, one worker. |
 | `test:bench` | `bun test ./e2e/performance/unit && playwright test --config e2e/performance/playwright.config.ts` | Navigation and timeline benchmarks (5 specs in `e2e/performance/timeline/`). Runs only with `VECTOR_PERFORMANCE=1` in the main config. |
-| `typecheck` / `typecheck:e2e` | `tsgo -b` / `tsgo -p e2e/tsconfig.json` | `e2e/tsconfig.json` lists specs by name (about 50 regression specs, all of `utils/**`). A new spec that should be type-checked has to be added to its `include`. |
+| `typecheck` / `typecheck:e2e` | `tsgo -b` / `tsgo -p e2e/tsconfig.json` | `e2e/tsconfig.json` covers every file under `e2e` (U53B); a new spec needs no entry. |
 | `build`, `serve` | `vite build`, `vite preview` | Production web build. `build:phone` builds the separate phone app (`src/phone`). |
 
 Other app tests that matter to a redesign: `packages/ui` and `packages/session-ui` each run `bun test src --only-failures` (turbo task `@vectordevai/ui#test`, `@vectordevai/session-ui#test`). `packages/session-ui/src/v2/components/session-review-v2.*` is the review panel the specs select.
@@ -211,7 +211,7 @@ Required or not: `GET /branches/main/protection` answered "Branch not protected"
 
 - `.husky/pre-push` runs `bun typecheck` (turbo, all packages) and checks the Bun version.
 - Playwright runs `forbidOnly` in CI.
-- `e2e/tsconfig.json` only type-checks the specs it lists; a spec outside that list is not type-checked by CI.
+- `e2e/tsconfig.json` type-checks every file under `e2e` (U53B).
 - Redesign PRs that edit `packages/app/src/**` also trigger `unit` and `e2e` on both OSes, so run time per push is about 40 minutes. Large selector churn will fail many specs at once: update them in the same PR as the markup change.
 
 ## 6. Verification loop

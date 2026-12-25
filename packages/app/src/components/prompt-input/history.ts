@@ -13,6 +13,8 @@ export type PromptHistoryComment = {
   time: number
   origin?: "review" | "file"
   preview?: string
+  /** Set on lines asked to be redone, which are no comment in the review. */
+  diff?: string
 }
 
 export type PromptHistoryEntry = {
@@ -22,12 +24,19 @@ export type PromptHistoryEntry = {
 
 export type PromptHistoryStoredEntry = Prompt | PromptHistoryEntry
 
-export function canNavigateHistoryAtCursor(direction: "up" | "down", text: string, cursor: number, inHistory = false) {
+/** `waiting`: a picture or a comment stands in the box, which a message from the history would take out of it. */
+export function canNavigateHistoryAtCursor(
+  direction: "up" | "down",
+  text: string,
+  cursor: number,
+  inHistory = false,
+  waiting = false,
+) {
   const position = Math.max(0, Math.min(cursor, text.length))
   const atStart = position === 0
   const atEnd = position === text.length
   if (inHistory) return atStart || atEnd
-  if (direction === "up") return position === 0 && text.length === 0
+  if (direction === "up") return position === 0 && text.length === 0 && !waiting
   return position === text.length
 }
 
@@ -106,6 +115,7 @@ function isCommentEqual(commentA: PromptHistoryComment, commentB: PromptHistoryC
     commentA.comment === commentB.comment &&
     commentA.origin === commentB.origin &&
     commentA.preview === commentB.preview &&
+    commentA.diff === commentB.diff &&
     commentA.selection.start === commentB.selection.start &&
     commentA.selection.end === commentB.selection.end &&
     commentA.selection.side === commentB.selection.side &&
@@ -113,7 +123,7 @@ function isCommentEqual(commentA: PromptHistoryComment, commentB: PromptHistoryC
   )
 }
 
-function isPromptEqual(promptA: PromptHistoryStoredEntry, promptB: PromptHistoryStoredEntry) {
+export function isPromptEqual(promptA: PromptHistoryStoredEntry, promptB: PromptHistoryStoredEntry) {
   const entryA = normalizePromptHistoryEntry(promptA)
   const entryB = normalizePromptHistoryEntry(promptB)
   if (entryA.prompt.length !== entryB.prompt.length) return false

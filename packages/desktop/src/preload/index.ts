@@ -3,6 +3,7 @@ import type { ElectronAPI, WslServersEvent } from "./types"
 import { vercelPreloadApi } from "./cloud-vercel"
 import { returnedBrainPreloadApi } from "./github-agents-returned"
 import type { UpdaterState } from "@vectordevai/app/updater"
+import { APP_NAMES } from "../shared/app-names"
 
 const updaterCallbacks = new Set<(state: UpdaterState) => void>()
 let updaterState: UpdaterState | undefined
@@ -11,6 +12,12 @@ const updaterHandler = (_: unknown, state: UpdaterState) => {
   updaterState = state
   updaterCallbacks.forEach((callback) => callback(state))
 }
+
+// Many parts of the window follow the account, more than Electron takes for one channel without a warning of a leak.
+const accountCallbacks = new Set<{ run: Parameters<ElectronAPI["vectorAccount"]["onChange"]>[0] }>()
+const accountHandler = (_: unknown, status: Parameters<Parameters<ElectronAPI["vectorAccount"]["onChange"]>[0]>[0]) =>
+  // A copy: a part that is drawn anew by the change it is told of follows again, and must not be told twice.
+  [...accountCallbacks].forEach((callback) => callback.run(status))
 
 let taskBoardSubscribers = 0
 let researchWatchers = 0
@@ -95,6 +102,10 @@ const api: ElectronAPI = {
   phoneAlerts: {
     send: (alert) => ipcRenderer.invoke("phone-alert-send", alert),
   },
+  usageAlerts: {
+    claim: (key) => ipcRenderer.invoke("usage-alert-claim", key),
+    release: (key) => ipcRenderer.invoke("usage-alert-release", key),
+  },
   everywherePreferences: {
     read: () => ipcRenderer.invoke("everywhere-preferences-read"),
     update: (input) => ipcRenderer.invoke("everywhere-preferences-update", input),
@@ -126,8 +137,20 @@ const api: ElectronAPI = {
   hosted: {
     request: (input) => ipcRenderer.invoke("hosted-request", input),
     liveView: (input) => ipcRenderer.invoke("hosted-live-view", input),
+    endControl: (id) => ipcRenderer.invoke("hosted-control-end", id),
     files: (input) => ipcRenderer.invoke("hosted-files", input),
     open: (input) => ipcRenderer.invoke("hosted-open", input),
+    pane: {
+      open: (input) => ipcRenderer.invoke("hosted-pane-open", input),
+      place: (input) => ipcRenderer.send("hosted-pane-place", input),
+      focus: (id) => ipcRenderer.send("hosted-pane-focus", id),
+      close: (id) => ipcRenderer.send("hosted-pane-close", id),
+      onChange: (callback) => {
+        const handler = (_event: unknown, state: Parameters<typeof callback>[0]) => callback(state)
+        ipcRenderer.on("hosted-pane-changed", handler)
+        return () => ipcRenderer.removeListener("hosted-pane-changed", handler)
+      },
+    },
   },
   askHelpAssistant: (input) => ipcRenderer.invoke("help-assistant-ask", input),
   agentTeams: {
@@ -152,7 +175,7 @@ const api: ElectronAPI = {
   },
   localMemory: {
     read: () => ipcRenderer.invoke("local-memory-read"),
-    write: (content) => ipcRenderer.invoke("local-memory-write", content),
+    write: (content, expected) => ipcRenderer.invoke("local-memory-write", content, expected),
     clear: () => ipcRenderer.invoke("local-memory-clear"),
   },
   repoRules: {
@@ -186,6 +209,7 @@ const api: ElectronAPI = {
     read: (projectPath) => ipcRenderer.invoke("failure-memory-read", projectPath),
     clear: (projectPath) => ipcRenderer.invoke("failure-memory-clear", projectPath),
   },
+  appName: APP_NAMES[import.meta.env.VECTOR_CHANNEL],
   consumeInitialDeepLinks: () => ipcRenderer.invoke("consume-initial-deep-links"),
   deepLinksHandled: (urls) => ipcRenderer.send("deep-links-handled", urls),
   getDefaultServerUrl: () => ipcRenderer.invoke("get-default-server-url"),
@@ -231,6 +255,16 @@ const api: ElectronAPI = {
     permissions: () => ipcRenderer.invoke("computer-permissions"),
     recheck: () => ipcRenderer.invoke("computer-recheck"),
     inputSetup: (action) => ipcRenderer.invoke("computer-input-setup", action),
+    onSetupRequest: (cb) => {
+      const handler = () =>
+        void ipcRenderer.invoke("computer-setup-take").then(
+          (request?: Parameters<typeof cb>[0]) => request && cb(request),
+          () => {},
+        )
+      ipcRenderer.on("computer-setup-request", handler)
+      handler()
+      return () => ipcRenderer.removeListener("computer-setup-request", handler)
+    },
     openPane: (id) => ipcRenderer.invoke("computer-open-pane", id),
     reset: (id) => ipcRenderer.invoke("computer-reset", id),
     apps: (query) => ipcRenderer.invoke("computer-apps", query),
@@ -239,6 +273,7 @@ const api: ElectronAPI = {
     block: (app) => ipcRenderer.invoke("computer-block", { key: app.key, name: app.name }),
     unblock: (key) => ipcRenderer.invoke("computer-unblock", key),
     deleteScreenshots: () => ipcRenderer.invoke("computer-delete-screenshots"),
+    appearance: (skin) => ipcRenderer.invoke("computer-appearance", skin),
   },
   onComputerOpen: (cb) => {
     const handler = (_: unknown, href: string) => cb(href)
@@ -273,7 +308,7 @@ const api: ElectronAPI = {
   showWindow: () => ipcRenderer.invoke("show-window"),
   relaunch: () => ipcRenderer.send("relaunch"),
   getZoomFactor: () => ipcRenderer.invoke("get-zoom-factor"),
-  setZoomFactor: (factor) => ipcRenderer.invoke("set-zoom-factor", factor),
+  setZoomFactor: (factor, scale) => ipcRenderer.invoke("set-zoom-factor", factor, scale),
   getUsageSharing: () => ipcRenderer.invoke("get-usage-sharing"),
   setUsageSharing: (enabled) => ipcRenderer.invoke("set-usage-sharing", enabled),
   getBackgroundMode: () => ipcRenderer.invoke("get-background-mode"),
@@ -291,9 +326,18 @@ const api: ElectronAPI = {
     return () => ipcRenderer.removeListener("zoom-factor-changed", handler)
   },
   setTitlebar: (theme) => ipcRenderer.invoke("set-titlebar", theme),
+  windowMaterial: {
+    set: (design) => ipcRenderer.invoke("set-window-design", design),
+    onChange: (cb) => {
+      const handler = (_: unknown, material: Parameters<typeof cb>[0]) => cb(material)
+      ipcRenderer.on("window-material", handler)
+      return () => ipcRenderer.removeListener("window-material", handler)
+    },
+  },
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
   runBrowserAgent: (input) => ipcRenderer.invoke("browser-agent-command", input),
+  readBrowserAgentLogs: (contextId, tabId) => ipcRenderer.invoke("browser-agent-logs", contextId, tabId),
   prepareAgentTask: (root, task) => ipcRenderer.invoke("agent-task-prepare", root, task),
   onBrowserAgentPageEvent: (cb) => {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
@@ -305,6 +349,35 @@ const api: ElectronAPI = {
     ipcRenderer.on("browser-agent-activity", handler)
     return () => ipcRenderer.removeListener("browser-agent-activity", handler)
   },
+  previewInspect: (input) => ipcRenderer.invoke("preview-inspect-command", input),
+  onPreviewInspect: (cb) => {
+    const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+    ipcRenderer.on("preview-inspect-event", handler)
+    return () => ipcRenderer.removeListener("preview-inspect-event", handler)
+  },
+  browserWindow: {
+    open: (input) => ipcRenderer.invoke("browser-window-open", input),
+    close: (contextId) => ipcRenderer.invoke("browser-window-close", contextId),
+    list: () => ipcRenderer.invoke("browser-window-list"),
+    onChange: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window", handler)
+      return () => ipcRenderer.removeListener("browser-window", handler)
+    },
+    showChat: (href) => ipcRenderer.invoke("browser-window-chat", href),
+    onShow: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window-show", handler)
+      return () => ipcRenderer.removeListener("browser-window-show", handler)
+    },
+    chatCard: (input) => ipcRenderer.invoke("browser-chat-card", input),
+    stepPill: (pill) => ipcRenderer.invoke("browser-step-pill", pill),
+  },
+  browserData: {
+    sites: () => ipcRenderer.invoke("browser-data-sites"),
+    clear: (site) => ipcRenderer.invoke("browser-data-clear", site),
+    remember: (on) => ipcRenderer.invoke("browser-data-remember", on),
+  },
   parallelWorkspaces: {
     list: (scope) => ipcRenderer.invoke("parallel-workspaces-list", scope),
     create: (input) => ipcRenderer.invoke("parallel-workspaces-create", input),
@@ -314,13 +387,14 @@ const api: ElectronAPI = {
     repair: (id) => ipcRenderer.invoke("parallel-workspaces-repair", id),
     setRuntimeModel: (id, model) => ipcRenderer.invoke("parallel-workspaces-set-runtime-model", id, model),
     stop: (id) => ipcRenderer.invoke("parallel-workspaces-stop", id),
-    merge: (id, force, commit) => ipcRenderer.invoke("parallel-workspaces-merge", id, force, commit),
+    merge: (id, force, commit, expected) =>
+      ipcRenderer.invoke("parallel-workspaces-merge", id, force, commit, expected),
     mainDiff: (sourcePath) => ipcRenderer.invoke("parallel-workspaces-main-diff", sourcePath),
-    pullRequest: (id) => ipcRenderer.invoke("parallel-workspaces-pull-request", id),
-    mergeSelection: (id, selection, force) =>
-      ipcRenderer.invoke("parallel-workspaces-merge-selection", id, selection, force),
+    pullRequest: (id, expected) => ipcRenderer.invoke("parallel-workspaces-pull-request", id, expected),
+    mergeSelection: (id, selection, force, expected) =>
+      ipcRenderer.invoke("parallel-workspaces-merge-selection", id, selection, force, expected),
     discard: (id) => ipcRenderer.invoke("parallel-workspaces-discard", id),
-    remove: (id) => ipcRenderer.invoke("parallel-workspaces-remove", id),
+    remove: (id, shown) => ipcRenderer.invoke("parallel-workspaces-remove", id, shown),
   },
   researchWatch: {
     list: () => ipcRenderer.invoke("research-watch-list"),
@@ -354,8 +428,9 @@ const api: ElectronAPI = {
     create: (input) => ipcRenderer.invoke("swarm-runs-create", input),
     resume: (id) => ipcRenderer.invoke("swarm-runs-resume", id),
     stop: (id) => ipcRenderer.invoke("swarm-runs-stop", id),
-    merge: (id, force) => ipcRenderer.invoke("swarm-runs-merge", id, force),
-    mergeSelection: (id, selection, force) => ipcRenderer.invoke("swarm-runs-merge-selection", id, selection, force),
+    merge: (id, force, expected) => ipcRenderer.invoke("swarm-runs-merge", id, force, expected),
+    mergeSelection: (id, selection, force, expected) =>
+      ipcRenderer.invoke("swarm-runs-merge-selection", id, selection, force, expected),
     discard: (id) => ipcRenderer.invoke("swarm-runs-discard", id),
   },
   backgroundTasks: {
@@ -442,9 +517,13 @@ const api: ElectronAPI = {
     deleteAccount: (email) => ipcRenderer.invoke("vector-account-delete", email),
     roadmap: (request) => ipcRenderer.invoke("vector-account-roadmap", request),
     onChange: (callback) => {
-      const handler = (_event: unknown, status: Parameters<typeof callback>[0]) => callback(status)
-      ipcRenderer.on("vector-account-changed", handler)
-      return () => ipcRenderer.removeListener("vector-account-changed", handler)
+      const entry = { run: callback }
+      if (accountCallbacks.size === 0) ipcRenderer.on("vector-account-changed", accountHandler)
+      accountCallbacks.add(entry)
+      return () => {
+        if (!accountCallbacks.delete(entry) || accountCallbacks.size > 0) return
+        ipcRenderer.removeListener("vector-account-changed", accountHandler)
+      }
     },
   },
   github: {
@@ -508,6 +587,19 @@ const api: ElectronAPI = {
   },
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
+  importSignins: {
+    supported: process.platform === "darwin",
+    imported: () => ipcRenderer.invoke("import-signins-imported"),
+    listProfiles: () => ipcRenderer.invoke("import-signins-profiles"),
+    listSites: (profile) => ipcRenderer.invoke("import-signins-sites", profile),
+    // Only shortly after a click or a key press, which Chromium records and a script cannot make up.
+    importSites: async (input) =>
+      navigator.userActivation.isActive
+        ? ipcRenderer.invoke("import-signins-import", input)
+        : { ok: false, reason: "failed" },
+    removeImported: () => ipcRenderer.invoke("import-signins-remove"),
+  },
+  captureArtifact: (input) => ipcRenderer.invoke("artifact-capture", input),
 }
 
 contextBridge.exposeInMainWorld("api", api)

@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test"
 
-const emptyList = new Set(["/skill", "/command", "/lsp", "/formatter", "/vcs/status", "/vcs/diff"])
+const emptyList = new Set(["/skill", "/command", "/lsp", "/formatter", "/vcs/status", "/vcs/diff", "/find/file"])
 const emptyObject = new Set(["/global/config", "/config", "/provider/auth", "/mcp"])
 
 const REPLY = Symbol("mock reply")
@@ -53,7 +53,7 @@ export type MockCapture = {
   tasks: MockRequest[]
   /** Posts to the workflow routes. */
   workflow: MockRequest[]
-  /** Posts to `/session/:id/…`: abort, prompt_async, shell, command, permission replies. */
+  /** Posts to `/session/:id/…`: abort, prompt_async, shell, command, mode, permission replies. */
   session: MockRequest[]
 }
 
@@ -178,6 +178,21 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
     "/agent": config.agents ?? [{ name: "build", mode: "primary" }],
     "/vcs": { branch: "main", default_branch: "main" },
     "/session": config.sessions,
+    // Zero data retention is off. The app asks this of an engine whose flags it could not read, and sends nothing to one
+    // that does not say.
+    "/zdr": {
+      enabled: false,
+      web: false,
+      attested: [],
+      forced: false,
+      locked: false,
+      held: [],
+      problems: [],
+      unreadable: [],
+      legacy: [],
+      review: { privacy: "standard", attested: [] },
+      models: [],
+    },
   }
   const targetPort = config.serverPort ?? process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
   const appURL = new URL(
@@ -199,7 +214,7 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
     "/pty",
     // The multi-agent routes. Unconfigured, they fall through as before.
     "/experimental/[^?]+",
-    "/session/[^/?]+/(?:abort|prompt_async|shell|command|permissions/[^/?]+)",
+    "/session/[^/?]+/(?:abort|prompt_async|shell|command|mode|permissions/[^/?]+)",
   ]
   // A serializable matcher lets Playwright bypass the test worker for Vite's asset graph.
   // URL predicates and catchalls would dispatch hundreds of unnecessary route/fallback RPCs.
@@ -254,7 +269,9 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
         if (result !== undefined) return answer(result)
       } else if (segments[1] === "capabilities" && segments.length === 2) {
         const flags = typeof config.capabilities === "function" ? config.capabilities() : config.capabilities
-        return flags === undefined ? json(route, { error: "Not found" }, undefined, 404) : answer(flags)
+        if (flags === undefined) return json(route, { error: "Not found" }, undefined, 404)
+        // Every engine with the route reports this one; without it the app takes the answer for something else's.
+        return answer(isReply(flags) ? flags : { backgroundSubagents: false, ...flags })
       } else if (segments[1] === "session" && segments.length >= 4) {
         const sessionID = segments[2]!
         const action = taskAction(method, segments.slice(3))
@@ -283,10 +300,13 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
         (typeof config.sessionStatus === "function" ? config.sessionStatus() : config.sessionStatus) ?? {},
       )
     if (path === "/vcs/diff" && config.vcsDiff) return json(route, config.vcsDiff)
-    if (path === "/vcs/status" && config.vcsStatus)
-      return json(route, typeof config.vcsStatus === "function" ? config.vcsStatus() : config.vcsStatus)
+    // Both name the same files, as an engine does: a test that gives the changes alone has them counted too.
+    const changed = config.vcsStatus ?? config.vcsDiff
+    if (path === "/vcs/status" && changed) return json(route, typeof changed === "function" ? changed() : changed)
     if (path === "/file" && config.fileList)
       return json(route, await config.fileList(url.searchParams.get("path") ?? ""))
+    // Sending in a conversation first asks whether its folder is still there; an empty one is.
+    if (path === "/file") return json(route, [])
     if (path === "/file/content" && config.fileContent)
       return json(route, await config.fileContent(url.searchParams.get("path") ?? ""))
     if (path === "/config" && config.directoryConfig !== undefined) return json(route, config.directoryConfig)
@@ -299,6 +319,15 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
     if (sessionMatch) {
       const session = config.sessions.find((s) => s.id === sessionMatch[1])
       return json(route, session ?? {})
+    }
+
+    // The message box's mode stays with the conversation, as the engine keeps it.
+    const modeMatch = path.match(/^\/session\/([^/]+)\/mode$/)
+    if (modeMatch) {
+      const session = config.sessions.find((s) => s.id === modeMatch[1])
+      if (!session) return json(route, { error: "Not found" }, undefined, 404)
+      const mark = { mode: record(request().body)?.mode, by: "the window's key" }
+      return json(route, Object.assign(session, { metadata: { ...record(session.metadata), "vector.mode": mark } }))
     }
 
     const todoMatch = path.match(/^\/session\/([^/]+)\/todo$/)

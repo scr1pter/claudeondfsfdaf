@@ -20,6 +20,8 @@ export interface FilteredListProps<T> {
    * moved to while it is still listed, instead of selecting the first row again.
    */
   keepActive?: boolean
+  /** The most rows the list draws. The arrow keys and Enter reach no row beyond them. */
+  limit?: number
 }
 
 export function useFilteredList<T>(props: FilteredListProps<T>) {
@@ -64,7 +66,7 @@ export function useFilteredList<T>(props: FilteredListProps<T>) {
     return pipe(
       grouped.latest || [],
       flatMap((x) => x.items),
-    )
+    ).slice(0, props.limit)
   })
 
   function initialActive() {

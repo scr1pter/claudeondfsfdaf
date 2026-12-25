@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -285,6 +286,11 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "此處僅能附加圖片、PDF 或文字檔案。",
   "prompt.toast.modelAgentRequired.title": "請選擇代理程式和模型",
   "prompt.toast.modelAgentRequired.description": "傳送提示前請先選擇代理程式和模型。",
+  "prompt.zdr.waiting":
+    "尚未傳送。Vector 正在檢查零資料保留允許哪些內容，確認後會傳送你的訊息。如果你在此之前修改了訊息，請重新傳送。",
+  "prompt.zdr.unknown.title": "你的訊息未傳送",
+  "prompt.zdr.unknown.description": "Vector 無法確定零資料保留是否已開啟，因此你的訊息留在這裡。再次傳送即可重新檢查。",
+  "prompt.zdr.dropped.description": "Vector 當時仍在進行傳送前檢查。它還在你撰寫時所在的訊息框裡，你可以再次傳送。",
   "prompt.toast.worktreeCreateFailed.title": "建立工作樹失敗",
   "prompt.toast.sessionCreateFailed.title": "建立工作階段失敗",
   "prompt.toast.shellSendFailed.title": "傳送 shell 命令失敗",
@@ -307,6 +313,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector 已在你的瀏覽器中開啟登入頁面。核准後，瀏覽器會前往一個無法載入的頁面，因為 Vector 的引擎在另一台電腦上執行。請從網址列複製該頁面的完整網址並貼到這裡。",
   "mcp.signIn.field": "未能載入的頁面網址",
+  "mcp.signIn.noBrowser": "Vector 無法開啟瀏覽器。請在這台電腦上開啟此連結以登入：{{url}}",
+  "mcp.signIn.open": "開啟登入頁面",
   "mcp.signIn.openAgain": "重新開啟登入頁面",
   "mcp.signIn.finish": "完成登入",
   "mcp.signIn.problem.invalid": "這不是網址。請貼上瀏覽器網址列中的完整網址。",
@@ -424,10 +432,14 @@ export const dict = {
   "toast.workspace.disabled.description": "側邊欄只顯示主工作樹",
 
   "toast.permissions.autoaccept.on.title": "正在自動接受權限",
-  "toast.permissions.autoaccept.on.description":
-    "權限請求將被自動批准。Vector Cloud 帳戶變更、敏感的瀏覽器操作、電腦操作和重複的工具呼叫仍會請求確認。",
+  "toast.permissions.autoaccept.on.description": `權限請求將被自動批准。Vector Cloud 帳戶變更、敏感的瀏覽器操作、${Hands.NAME}和重複的工具呼叫仍會請求確認。`,
   "toast.permissions.autoaccept.off.title": "已停止自動接受權限",
   "toast.permissions.autoaccept.off.description": "權限請求將需要批准",
+  "toast.permissions.mode.failed.title": "Vector 無法變更模式",
+  "toast.permissions.mode.unknown.description":
+    "Vector 無法確認此處在編輯和執行命令前是否會先詢問。未傳送或變更任何內容。請再試一次。",
+  "toast.permissions.mode.refused.description":
+    "此對話已在另一個視窗或另一台電腦上設為 Manual。請在該處變更，或開始新的對話。",
 
   "toast.model.none.title": "未選擇模型",
   "toast.model.none.description": "請先連線提供者以總結此工作階段",
@@ -779,7 +791,7 @@ export const dict = {
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新權限失敗",
   "settings.permissions.page.description":
-    "此資料夾中 {{agent}} 代理的每個工具規則，來自你的設定和 Vector 的預設值。要變更規則，請編輯設定檔中的 permission。",
+    "此資料夾中 {{agent}} 代理的每個工具規則，來自你的設定和 Vector 的預設值。要變更規則，請編輯設定檔中的 permission。在 Manual 模式下，凡是你自己的設定檔未允許的編輯和指令，Vector 也會先詢問。",
   "settings.permissions.approved.title": "永遠允許",
   "settings.permissions.approved.description":
     "你在此資料夾中回答「永遠允許」的項目。在你結束 Vector 之前都會保持允許。移除某項後會再次詢問。",
@@ -843,6 +855,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "在 shell 沙箱之外執行 shell 指令。「永遠允許」會讓之後每條無法放入沙箱的指令都不經詢問在沙箱之外執行",
   "settings.permissions.tool.unsandboxed_terminal.description": "在 shell 沙箱之外開啟終端機。每次都會詢問",
+  "session.permission.read.link": "{{name}} 是指向 {{target}} 的連結",
   "session.permission.unsandboxed.command": "指令",
 
   "session.delete.failed.title": "刪除工作階段失敗",

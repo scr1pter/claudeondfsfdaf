@@ -1,11 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import {
   clearQuitRequest,
+  countRun,
+  createWorkWatch,
   decideBackgroundMode,
   isQuitRequested,
   parseBackgroundModePreference,
   requestQuit,
+  runsInProgress,
+  watchWithoutWindows,
+  workInProgress,
   type BackgroundModePreference,
+  type BackgroundWorkState,
 } from "./background-mode"
 
 const NOW = Date.parse("2026-08-19T12:00:00.000Z")
@@ -15,7 +21,13 @@ const decide = (input: {
   preference: BackgroundModePreference
   armedTasks: number
   inFlightRuns: number
+  agents?: number
+  agentsWaiting?: number
   everywhereWaiting?: boolean
+  agentsWorking?: boolean
+  settling?: string
+  terminalAgents?: number
+  noticeShown?: boolean
   platform: NodeJS.Platform
   quitRequested?: boolean
   nextRunAt?: number
@@ -23,7 +35,10 @@ const decide = (input: {
 
 test("waiting for Everywhere jobs keeps auto mode resident until the owner quits or disables background mode", () => {
   const state = { armedTasks: 0, inFlightRuns: 0, everywhereWaiting: true, platform: "linux" } as const
-  expect(decide({ ...state, preference: "auto" })).toEqual({ keepAlive: true, reason: "Waiting for Vector everywhere jobs" })
+  expect(decide({ ...state, preference: "auto" })).toEqual({
+    keepAlive: true,
+    reason: "Waiting for Vector everywhere jobs",
+  })
   expect(decide({ ...state, preference: "never" }).keepAlive).toBe(false)
   expect(decide({ ...state, preference: "auto", quitRequested: true }).keepAlive).toBe(false)
 })
@@ -209,5 +224,214 @@ describe("the preference Settings saves", () => {
     for (const value of ["ALWAYS", " never", "", "off", 1, true, null, undefined, {}, ["auto"]]) {
       expect(parseBackgroundModePreference(value)).toBeUndefined()
     }
+  })
+})
+
+describe("work that no scheduled task started", () => {
+  const none = { armedTasks: 0, inFlightRuns: 0 } as const
+
+  test("a turn, a workspace's run or an accepted job keeps Vector until it ends, under every preference", () => {
+    for (const platform of PLATFORMS)
+      for (const preference of ["auto", "always", "never"] as const)
+        expect(decide({ ...none, preference, platform, agentsWorking: true })).toEqual({
+          keepAlive: true,
+          reason: "An agent is working",
+        })
+    // An accepted Vector everywhere job finishes under Never; waiting for the next one does not hold Vector there.
+    const taking = { ...none, preference: "never", platform: "linux", everywhereWaiting: true } as const
+    expect(decide({ ...taking, agentsWorking: true }).keepAlive).toBe(true)
+    expect(decide({ ...taking, agentsWorking: false }).keepAlive).toBe(false)
+    expect(
+      decide({ ...none, preference: "auto", platform: "linux", agentsWorking: true, quitRequested: true }),
+    ).toEqual({ keepAlive: false, reason: "Quitting Vector" })
+  })
+
+  test("a finished task's notification holds a Vector that would quit, and changes no other reason", () => {
+    const shown = { ...none, noticeShown: true, platform: "linux" } as const
+    for (const preference of ["auto", "never"] as const)
+      expect(decide({ ...shown, preference })).toEqual({ keepAlive: true, reason: "A scheduled task just finished" })
+    expect(decide({ ...shown, preference: "always" }).reason).toBe("Idle · staying resident")
+    expect(decide({ ...shown, preference: "auto", armedTasks: 1 }).reason).toBe("1 scheduled task armed")
+    expect(decide({ ...shown, preference: "auto", quitRequested: true }).keepAlive).toBe(false)
+  })
+
+  test("a counted run is in progress until it ends, however it ends", async () => {
+    const [finishes, fails] = [Promise.withResolvers<string>(), Promise.withResolvers<string>()]
+    const [first, second] = [countRun(finishes.promise), countRun(fails.promise)]
+    expect(runsInProgress()).toBe(true)
+    finishes.resolve("done")
+    expect(await first).toBe("done")
+    expect(runsInProgress()).toBe(true)
+    fails.reject(new Error("the run failed"))
+    await expect(second).rejects.toThrow("the run failed")
+    expect(runsInProgress()).toBe(false)
+  })
+})
+
+describe("with no window open", () => {
+  // `at` answers the n-th question about the work under way in place of `state`.
+  function resident(
+    state: Partial<BackgroundWorkState>,
+    preference: BackgroundModePreference = "never",
+    at?: (look: number) => Partial<BackgroundWorkState>,
+  ) {
+    const app = {
+      state: { armedTasks: 0, inFlightRuns: 0, ...state } as BackgroundWorkState,
+      windowless: true,
+      quits: 0,
+      reasons: [] as string[],
+      looks: 0,
+    }
+    const watch = watchWithoutWindows({
+      windowless: () => app.windowless,
+      state: () => {
+        app.looks++
+        return { ...app.state, ...at?.(app.looks) }
+      },
+      quit: () => void app.quits++,
+      decided: (status) => void app.reasons.push(status.reason),
+      decide: async (work) => decide({ ...work, preference, platform: "linux" }),
+      everyMs: 5,
+    })
+    const looked = async (times: number) => {
+      const target = app.looks + times
+      while (app.looks < target) await Bun.sleep(1)
+    }
+    return { app, watch, looked }
+  }
+
+  test("nothing at work quits at once", async () => {
+    const { app, watch } = resident({})
+    await watch.settle()
+    expect(app.quits).toBe(1)
+  })
+
+  test("a turn holds Vector until it ends, and it quits after two quiet looks", async () => {
+    const { app, watch, looked } = resident({ agentsWorking: true })
+    await watch.settle()
+    await looked(5)
+    expect(app.quits).toBe(0)
+    app.state = { ...app.state, agentsWorking: false }
+    while (!app.quits) await Bun.sleep(1)
+    expect(app.reasons).toEqual(["An agent is working", "Background mode is off"])
+    // It looks no more once it decided.
+    const looks = app.looks
+    await Bun.sleep(30)
+    expect(app.looks).toBe(looks)
+    expect(app.quits).toBe(1)
+  })
+
+  test("the gap between one turn and the next does not quit", async () => {
+    // Two questions while it decides, then every other look finds the session idle.
+    const { app, watch, looked } = resident({}, "never", (look) => ({ agentsWorking: look < 3 || look % 2 === 0 }))
+    await watch.settle()
+    await looked(8)
+    expect(app.quits).toBe(0)
+    watch.stop()
+  })
+
+  test("a turn that ends with a task armed leaves Vector resident", async () => {
+    const { app, watch } = resident({ agentsWorking: true, armedTasks: 1 }, "auto")
+    await watch.settle()
+    app.state = { ...app.state, agentsWorking: false }
+    while (app.reasons.length < 2) await Bun.sleep(1)
+    expect(app.reasons[1]).toBe("1 scheduled task armed")
+    expect(app.quits).toBe(0)
+  })
+
+  test("a window opened again ends the watch, and one opened while it decides keeps Vector", async () => {
+    const { app, watch } = resident({ agentsWorking: true })
+    await watch.settle()
+    app.windowless = false
+    app.state = { ...app.state, agentsWorking: false }
+    await Bun.sleep(40)
+    expect(app.quits).toBe(0)
+    app.windowless = true
+    const deciding = watch.settle()
+    app.windowless = false
+    await deciding
+    expect(app.quits).toBe(0)
+  })
+
+  test("what keeps Vector without any work, such as Always, is not watched", async () => {
+    const { app, watch } = resident({}, "always")
+    await watch.settle()
+    const looks = app.looks
+    await Bun.sleep(30)
+    expect(app.looks).toBe(looks)
+    expect(app.quits).toBe(0)
+  })
+})
+
+describe("agents at work", () => {
+  test("closing the last window never stops one, on any platform and with every preference", () => {
+    for (const platform of PLATFORMS)
+      for (const preference of ["auto", "always", "never"] as const)
+        for (const agentsWaiting of [0, 1])
+          expect(
+            decide({ preference, armedTasks: 0, inFlightRuns: 0, agents: 1, agentsWaiting, platform }).keepAlive,
+          ).toBe(true)
+    expect(
+      decide({ preference: "auto", armedTasks: 0, inFlightRuns: 0, agents: 1, platform: "linux", quitRequested: true })
+        .keepAlive,
+    ).toBe(false)
+  })
+
+  test("says how many work and how many wait, and counts a scheduled run once", () => {
+    const line = (agents: number, agentsWaiting = 0, inFlightRuns = 0) =>
+      workInProgress({ armedTasks: 0, inFlightRuns, agents, agentsWaiting })
+    expect(line(0)).toBeUndefined()
+    expect(line(1)).toBe("1 agent working")
+    expect(line(3, 1)).toBe("3 agents working, 1 waiting for an answer")
+    expect(line(1, 1)).toBe("1 agent waiting for an answer")
+    expect(line(1, 0, 1)).toBe("1 background run in progress")
+    expect(line(2, 0, 1)).toBe("2 agents working")
+  })
+
+  test("a merge being written and an agent open in a terminal keep Vector, and quitting asks about them", () => {
+    const merging = { settling: "An agent's work is being merged" }
+    for (const [state, reason] of [
+      [merging, "An agent's work is being merged"],
+      [{ terminalAgents: 1 }, "1 agent open in a terminal"],
+      [{ terminalAgents: 2 }, "2 agents open in a terminal"],
+      [{ ...merging, terminalAgents: 2 }, "An agent's work is being merged"],
+      [{ ...merging, agents: 1 }, "1 agent working"],
+    ] as const) {
+      const work = { armedTasks: 0, inFlightRuns: 0, ...state }
+      expect(workInProgress(work)).toBe(reason)
+      for (const platform of PLATFORMS)
+        expect(decide({ ...work, preference: "never", platform })).toEqual({ keepAlive: true, reason })
+    }
+    expect(workInProgress({ armedTasks: 0, inFlightRuns: 0, terminalAgents: 0 })).toBeUndefined()
+  })
+
+  test("without a window it decides again only after a pause, and never while a window is open", async () => {
+    const seen = { windows: 0, settled: 0 }
+    const watch = createWorkWatch({ windows: () => seen.windows, settle: () => seen.settled++, pauseMs: 40 })
+    watch.changed()
+    await Bun.sleep(20)
+    watch.changed()
+    await Bun.sleep(25)
+    expect(seen.settled).toBe(0)
+    await Bun.sleep(40)
+    expect(seen.settled).toBe(1)
+    watch.changed()
+    seen.windows = 1
+    await Bun.sleep(60)
+    watch.changed()
+    await Bun.sleep(60)
+    expect(seen.settled).toBe(1)
+  })
+
+  test("closing the last window decides at once, but gives work that ended just now the pause", async () => {
+    const seen = { settled: 0 }
+    const watch = createWorkWatch({ windows: () => 0, settle: () => seen.settled++, pauseMs: 40 })
+    watch.closed()
+    expect(seen.settled).toBe(1)
+    watch.changed()
+    watch.closed()
+    expect(seen.settled).toBe(1)
+    await Bun.sleep(80)
+    expect(seen.settled).toBe(2)
   })
 })

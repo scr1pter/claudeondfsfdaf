@@ -13,6 +13,16 @@ describe("desktop updater policy", () => {
     expect(updaterEnabled({ packaged: true, channel: "prod", override: "0" })).toBe(false)
   })
 
+  test("a practice build never looks for an update, whatever its channel or the environment says", () => {
+    for (const channel of ["prod", "beta"] as const)
+      for (const override of [undefined, "1", "true"])
+        expect(updaterPolicy({ packaged: true, channel, override, practice: true })).toEqual({
+          enabled: false,
+          reason: "practice-build",
+        })
+    expect(updaterEnabled({ packaged: true, channel: "prod", practice: false })).toBe(true)
+  })
+
   test("reports why an update channel is unavailable", () => {
     expect(updaterPolicy({ packaged: false, channel: "prod" })).toEqual({
       enabled: false,

@@ -1,0 +1,61 @@
+/*
+ * What the More board's dialogs share (lines 911 to 1059), on top of the dialog recipe. Every selector starts with
+ * html[data-shell="signature"].
+ */
+html[data-shell="signature"] [data-vxs-dialog],
+html[data-shell="signature"] [data-vxs-dialog] * {
+  text-rendering: auto;
+}
+
+/* The board's layer is 30 to 70. These hold the keyboard, so they stand over today's Editor (140) and sheets (160) as
+   well, under the quick tour (220) and the toasts (1000). */
+html[data-shell="signature"] [data-vxs][data-vxs-over-stage] {
+  z-index: 200;
+}
+
+html[data-shell="signature"] [data-vxs-dialog] {
+  letter-spacing: 0;
+  cursor: default;
+  /* A dialog may lie over the header, which moves the window on the desktop. */
+  app-region: no-drag;
+}
+
+/* The board draws the line inside the footer's 52 px. */
+html[data-shell="signature"] [data-vxs-dialog] > [data-part="footer"] {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+/* The dialog itself takes the focus where nothing in it should; the frame around it is mark enough. */
+html[data-shell="signature"] [data-vxs-dialog]:focus-visible {
+  outline: none;
+}
+
+/* The board's fields mark the focus with their border alone. The app's own ring is an !important in
+   `@layer components` (index.css), which only one in an earlier layer beats. */
+@layer base {
+  html[data-shell="signature"] :is([data-vxs-dialog="feedback"], [data-vxs-help]) textarea:focus-visible {
+    outline: none !important;
+  }
+}
+
+/* Restart to update: a question, so it has no close button and its words sit closer to its title. */
+html[data-shell="signature"] [data-vxs-dialog="update"] > [data-part="question"] {
+  padding: 16px 16px 12px;
+}
+
+html[data-shell="signature"] [data-vxs-dialog="update"] [data-part="title"] {
+  margin: 0;
+  font: 600 15px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="update"] [data-part="description"] {
+  margin: 4px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}

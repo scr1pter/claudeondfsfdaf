@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect } from "bun:test"
+import { beforeEach, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
 import { parse } from "jsonc-parser"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
-import { HELD, NEEDS_TERMINAL, NOT_COVERED } from "../../src/cli/cmd/zdr"
+import type { LocalMode } from "@vectordevai/schema/local-mode"
+import { HELD, NEEDS_TERMINAL, NOT_COVERED, NOT_LOGGED, SURFACE, surface } from "../../src/cli/cmd/zdr"
 import { AGENT_REFUSAL } from "../../src/zdr/state"
 import { cliIt } from "../lib/cli-process"
 import { testProviderConfig } from "../lib/test-provider"
@@ -41,6 +42,37 @@ const confirmed = (home: string) => {
 }
 
 describe("vector zdr", () => {
+  // A Vector the desktop app starts (its built-in terminal, its agents' commands) reads and changes the app's own
+  // setting, so the terminal's note would be wrong there.
+  test("says the settings are the terminal's own only outside the desktop app", () => {
+    expect(surface("cli")).toBe(SURFACE)
+    expect(surface("desktop")).toBeUndefined()
+  })
+
+  cliIt.live(
+    "a zdr block in ~/.vector/vector.json turns it on, and its agreements are reported as not used",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        const shared = path.join(home, ".vector", "vector.json")
+        mkdirSync(path.dirname(shared), { recursive: true })
+        writeFileSync(
+          shared,
+          JSON.stringify({
+            zdr: { enabled: true, attested: [{ id: "anthropic", operator: "Anthropic", attestedAt: "2026-12-01" }] },
+          }),
+        )
+        const json = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(json, 0)
+        expect(JSON.parse(json.stdout)).toMatchObject({ policy: { enabled: true, attested: [] }, held: [] })
+        const text = yield* vector.spawn(["zdr", "status"])
+        vector.expectExit(text, 0)
+        expect(text.stderr).toContain("Zero data retention is on.")
+        expect(text.stderr).toContain(`${shared} can only make zero data retention stricter`)
+        expect(text.stderr).toContain(SURFACE)
+      }),
+    60_000,
+  )
+
   cliIt.live(
     "status counts the models it keeps and gives each provider a row, as the settings tab does",
     ({ vector, home }) =>
@@ -183,6 +215,101 @@ describe("vector zdr", () => {
   )
 
   cliIt.live(
+    "the network log lists a model call, and no request of its own for the connection opened ahead of it",
+    ({ vector, llm }) =>
+      Effect.gen(function* () {
+        // With Vector Local on the CLI runs under the guard itself, not the test's; Bun opens no connection ahead
+        // while a proxy is set.
+        const env = {
+          VECTOR_CONFIG_CONTENT: JSON.stringify(testProviderConfig(llm.url)),
+          VECTOR_LOCAL: "1",
+          VECTOR_LOCAL_POLICY: JSON.stringify({ endpoints: [new URL(llm.url).origin] }),
+          ...Object.fromEntries(
+            ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].map((name) => [
+              name,
+              "",
+            ]),
+          ),
+        }
+        yield* llm.text("ok", { usage: { input: 1, output: 1 } })
+        vector.expectExit(yield* vector.run("hello", { env }), 0)
+
+        const log = yield* vector.spawn(["local", "log", "--json"])
+        vector.expectExit(log, 0)
+        const sent = (JSON.parse(log.stdout) as LocalMode.Event[]).filter(
+          (event) => event.origin === new URL(llm.url).origin,
+        )
+        expect(sent.length).toBeGreaterThan(0)
+        expect(sent.filter((event) => event.source === "unlabelled")).toEqual([])
+      }),
+    120_000,
+  )
+
+  cliIt.live(
+    "vector zdr log lists what it sent and refused, and says what the log can't",
+    ({ vector, home, llm }) =>
+      Effect.gen(function* () {
+        const base = testProviderConfig(llm.url)
+        const acme = {
+          name: "Acme",
+          npm: "@ai-sdk/openai-compatible",
+          env: [],
+          models: { coder: { name: "Coder", limit: { context: 100_000, output: 10_000 } } },
+          options: { apiKey: "test-key", baseURL: "https://models.invalid/v1" },
+        }
+        const env = {
+          VECTOR_CONFIG_CONTENT: JSON.stringify({ ...base, provider: { ...base.provider, acme } }),
+        }
+        // Nothing is listed while it is off.
+        yield* llm.text("ok", { usage: { input: 1, output: 1 } })
+        vector.expectExit(yield* vector.run("hello", { env }), 0)
+        const off = yield* vector.spawn(["zdr", "log", "--json"])
+        vector.expectExit(off, 0)
+        expect(JSON.parse(off.stdout)).toEqual([])
+
+        vector.expectExit(yield* vector.spawn(["zdr", "on"]), 0)
+        yield* llm.text("ok", { usage: { input: 1, output: 1 } })
+        vector.expectExit(yield* vector.run("hello", { env }), 0)
+        const refused = yield* vector.run("hello", { env, model: "acme/coder" })
+        expect(refused.exitCode).not.toBe(0)
+        expect(refused.stderr).toContain(
+          "Vector has no record that your agreement with Acme covers zero data retention",
+        )
+
+        const log = yield* vector.spawn(["zdr", "log", "--json"])
+        vector.expectExit(log, 0)
+        const events = JSON.parse(log.stdout) as LocalMode.Event[]
+        expect(events).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              origin: new URL(llm.url).origin,
+              decision: "allow",
+              agent: expect.any(String),
+              settings: ["zdr"],
+              zdr: expect.objectContaining({ decision: "allow", rule: "this-computer" }),
+            }),
+          ]),
+        )
+        expect(events.find((event) => event.decision === "block")).toMatchObject({
+          origin: "https://models.invalid",
+          provider: "Acme",
+          zdr: { rule: "refused", refusal: "unattested-provider" },
+        })
+        const text = yield* vector.spawn(["zdr", "log", "--blocked"])
+        vector.expectExit(text, 0)
+        expect(text.stderr).toMatch(/https:\/\/models\.invalid .*Acme · \S+ · Vector has no record/)
+        expect(text.stderr).toContain("Vector has no record that your agreement with Acme covers zero data retention")
+        expect(text.stderr).not.toContain(new URL(llm.url).origin)
+        expect(text.stderr).toContain(NOT_LOGGED)
+        // Vector Local was never on, so its log has none of these.
+        const local = yield* vector.spawn(["local", "log", "--json"])
+        vector.expectExit(local, 0)
+        expect(JSON.parse(local.stdout)).toEqual([])
+      }),
+    60_000,
+  )
+
+  cliIt.live(
     "records an agreement only with a yes at a terminal, refuses one that is incomplete, and removes one at once",
     ({ vector, home }) =>
       Effect.gen(function* () {
@@ -193,6 +320,12 @@ describe("vector zdr", () => {
           "The agreement with google-vertex has no --project, the Google Cloud project ID",
         )
         expect(vertex.stderr).toContain("so nothing was added.")
+        const attest = ["zdr", "attest", "anthropic", "--operator", "Anthropic"]
+        const region = yield* vector.spawn([...attest, "--region", "eu"])
+        vector.expectExit(region, 1)
+        expect(region.stderr).toContain(
+          "The agreement with anthropic names a region, which Vector can check only on OpenRouter, so it covers no request to another provider. Nothing was added.",
+        )
         const unnamed = yield* vector.spawn(["zdr", "attest", "anthropic"])
         vector.expectExit(unnamed, 1)
         expect(unnamed.stderr).toContain("Say who processes the data with --operator")

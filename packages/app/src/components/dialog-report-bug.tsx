@@ -1,3 +1,4 @@
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { createEffect, createSignal, on, Show } from "solid-js"
 
 type ReportBugApi = {
@@ -9,10 +10,15 @@ type ReportBugApi = {
 
 // Desktop routes through the main process; the web build has no window.api and
 // can reach the endpoint directly since it is served from the same origin.
-async function submitReport(input: {
-  message: string
-  email?: string
-}): Promise<{ delivered: boolean; tracked?: boolean; error?: string }> {
+// A report is a person's words on their way to vectordev.ai, which no zero data
+// retention agreement covers, so `hold` is asked first (the desktop's main
+// process asks its own engine again) and the words stay in the box.
+export async function submitReport(
+  input: { message: string; email?: string },
+  hold: () => Promise<ZdrCopy.Hold | undefined>,
+): Promise<{ delivered: boolean; tracked?: boolean; error?: string }> {
+  const held = await hold()
+  if (held) return { delivered: false, error: ZdrCopy.outside("bug-report", held) }
   const api = (globalThis.window as unknown as { api?: ReportBugApi } | undefined)?.api
   if (api?.reportBug)
     return api.reportBug(input).catch(() => ({ delivered: false, error: "Vector could not reach the report service." }))
@@ -35,7 +41,13 @@ async function submitReport(input: {
     : { delivered: false, error: "Vector could not confirm report delivery. Your draft is still here." }
 }
 
-export function DialogReportBug(props: { open: boolean; onClose: () => void; initialMessage?: string }) {
+export function DialogReportBug(props: {
+  open: boolean
+  onClose: () => void
+  initialMessage?: string
+  /** Why zero data retention keeps the report here, asked right before it is sent. */
+  hold: () => Promise<ZdrCopy.Hold | undefined>
+}) {
   const [message, setMessage] = createSignal("")
   const [email, setEmail] = createSignal("")
   const [sending, setSending] = createSignal(false)
@@ -70,7 +82,7 @@ export function DialogReportBug(props: { open: boolean; onClose: () => void; ini
     if (!message().trim() || message().length > 8_000 || sending()) return
     setSending(true)
     setError(undefined)
-    const result = await submitReport({ message: message().trim(), email: email().trim() || undefined })
+    const result = await submitReport({ message: message().trim(), email: email().trim() || undefined }, props.hold)
     setSending(false)
     if (!result.delivered) {
       setError(result.error ?? "The report could not be delivered.")

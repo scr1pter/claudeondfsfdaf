@@ -62,6 +62,7 @@ import {
   embeddedLabel,
   megabytes,
   modelHeadline,
+  modelProblem,
   modelLicense,
   modelOffer,
   modelPolling,
@@ -484,7 +485,9 @@ describe("documents page model", () => {
     expect(REPOSITORY_DOCS).toContain("not private")
     expect(REPOSITORY_DOCS).toContain("shared like the repository's memory")
     expect(DROP.private).toStartWith("Documents you add")
-    expect(visibilityLabel("repository")).toContain("also with guests")
+    expect(visibilityLabel("repository")).toBe(
+      "Part of this repository, so it is used like the repository's own files.",
+    )
   })
 
   test("says what a record is linked to, how, and whether the code still says it", () => {
@@ -880,6 +883,14 @@ describe("the search model card", () => {
       "The model cannot be used on this computer: it gave other vectors. Until then Vector searches by keywords and code links.",
     )
     expect(modelHeadline(undefined)).toContain("not available")
+    const error = "Vector could not download tokenizer.json: Hugging Face: huggingface.co could not be reached"
+    expect(modelProblem({ state: "absent", error })).toBe(
+      `${error}. Nothing was installed. You can try the download again.`,
+    )
+    expect(modelProblem({ state: "absent" })).toBeUndefined()
+    expect(modelProblem({ state: "downloading", error })).toBeUndefined()
+    // The headline says why a model that failed its check is not used.
+    expect(modelProblem({ state: "failed", error })).toBeUndefined()
     expect(modelOffer(arctic)).toBe(
       "Search by meaning: a one-time 24 MB download, then it runs on this computer with no network.",
     )

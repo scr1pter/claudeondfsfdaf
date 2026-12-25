@@ -29,16 +29,39 @@ export function sessionTreeIDs(sessions: readonly { id: string; parentID?: strin
   return removed
 }
 
+/**
+ * What leaves the list when a session is archived: the session and its helpers, except a helper that still works or
+ * waits for an answer (`busy`) and the helpers between it and the session. The chat finds a helper's request by walking
+ * down the list, so without them it would not find an open question once the session is back.
+ */
+export function archivedTreeIDs(
+  sessions: readonly { id: string; parentID?: string }[],
+  sessionID: string,
+  busy: (id: string) => boolean,
+) {
+  const tree = [...sessionTreeIDs(sessions, sessionID)]
+  const parents = new Map(sessions.map((item) => [item.id, item.parentID]))
+  const stays = new Set<string>()
+  const stay = (id: string | undefined): void => {
+    if (!id || id === sessionID || stays.has(id)) return
+    stays.add(id)
+    stay(parents.get(id))
+  }
+  tree.filter(busy).forEach((id) => stay(id))
+  return new Set(tree.filter((id) => !stays.has(id)))
+}
+
 /** The session to show after one leaves the list: the next one, else the one before it. */
 export function sessionAfterRemoval<T extends { id: string }>(sessions: readonly T[], sessionID: string) {
   const index = sessions.findIndex((s) => s.id === sessionID)
   return index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
 }
 
-export type SessionActivity = { status: "testing" | "working" | "ready"; label: string }
+export type SessionActivity = { status: "waiting" | "testing" | "working" | "ready"; label: string }
 
-/** The header's status word: a running verification wins over a working agent. */
-export function sessionActivity(input: { testing: boolean; working: boolean }): SessionActivity {
+/** The header's status word: a question for the person wins over a running verification, and that over a working agent. */
+export function sessionActivity(input: { waiting: boolean; testing: boolean; working: boolean }): SessionActivity {
+  if (input.waiting) return { status: "waiting", label: "Waiting for you" }
   if (input.testing) return { status: "testing", label: "Testing" }
   if (input.working) return { status: "working", label: "Agent working" }
   return { status: "ready", label: "Ready" }

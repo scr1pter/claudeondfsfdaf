@@ -59,6 +59,18 @@ describe("computer onboarding lifecycle", () => {
     ])
   })
 
+  test("consent promises the key that stops it: the Stop shortcut on a Mac, where Esc stays the person's", async () => {
+    const mac = createFakeComputer({ permissions: healthy })
+    await mac.setPrefs({ stopChord: "Command+Shift+F9" })
+    const own = controller(mac).setup
+    expect(own.stopKey()).toBe("⌘⇧Esc")
+    await own.start()
+    expect(own.stopKey()).toBe("⌘⇧F9")
+    const pc = controller(createFakeComputer({ state: { backend: "local-windows" }, permissions: windows })).setup
+    await pc.start()
+    expect(pc.stopKey()).toBe("Esc")
+  })
+
   test("coalesces poll/focus/manual probes and stops them when closing starts", async () => {
     const pending = Promise.withResolvers<Computer.PermissionsView>()
     const fake = createFakeComputer({ permissions: denied })

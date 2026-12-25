@@ -8,6 +8,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { OpenFolders } from "@vectordevai/core/open-folders"
 import { RipgrepBinary } from "@vectordevai/core/ripgrep/binary"
 
 test("ripgrep preparation retries after its first caller is interrupted", async () => {
@@ -170,6 +171,35 @@ test.skipIf(process.platform === "win32")("ripgrep never comes from a PATH folde
   await fs.rm(root, { recursive: true, force: true })
   expect(found.startsWith(repo)).toBe(false)
 })
+
+// The lookup is kept for the life of the process, and a folder opened after it may be the one that holds the rg it found.
+test.skipIf(process.platform === "win32")(
+  "ripgrep is looked up again once its folder is a project Vector has open",
+  async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "vector-rg-")))
+    const [project, tools] = ["project", "tools"].map((name) => path.join(root, name))
+    const bin = path.join(project, "node_modules", ".bin")
+    for (const dir of [bin, tools]) {
+      await fs.mkdir(dir, { recursive: true })
+      await fs.writeFile(path.join(dir, "rg"), "#!/bin/sh\n", { mode: 0o755 })
+    }
+    const before = process.env.PATH
+    process.env.PATH = [bin, tools].join(path.delimiter)
+    const found = await Effect.runPromise(
+      Effect.gen(function* () {
+        const binary = yield* RipgrepBinary.Service
+        const first = yield* binary.filepath
+        OpenFolders.add(project)
+        return [first, yield* binary.filepath, yield* binary.filepath]
+      }).pipe(
+        Effect.provide(LayerNode.compile(RipgrepBinary.node)),
+        Effect.ensuring(Effect.sync(() => (process.env.PATH = before))),
+      ),
+    )
+    await fs.rm(root, { recursive: true, force: true })
+    expect(found).toEqual([bin, tools, tools].map((dir) => path.join(dir, "rg")))
+  },
+)
 
 function withFileLookup(isFile: FSUtil.Interface["isFile"]) {
   return Layer.effect(

@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test"
 import { Wildcard } from "@/util/wildcard"
+import { match, overlap, sharing } from "@vectordevai/core/util/wildcard"
 
 test("match handles glob tokens", () => {
   expect(Wildcard.match("file1.txt", "file?.txt")).toBe(true)
@@ -25,6 +26,20 @@ test("match with trailing space+wildcard matches command with or without args", 
   expect(Wildcard.match("git status", "git *")).toBe(true)
   expect(Wildcard.match("git", "git *")).toBe(true)
   expect(Wildcard.match("git commit -m foo", "git *")).toBe(true)
+})
+
+test("a row of stars matches as one does, and is quick to say no", () => {
+  const started = performance.now()
+  const stars = "*".repeat(40)
+  for (const matches of [Wildcard.match, match]) {
+    expect(matches("https://a.example", `${stars}https://a.example`)).toBe(true)
+    expect(matches("https://some.other.example/with/a/longer/address", `${stars}https://a.example`)).toBe(false)
+    expect(matches("src/a/b.ts", "src/**")).toBe(true)
+    expect(matches("ls", "ls **")).toBe(false)
+    expect(matches("https://some.other.example/with/a/longer/address", `https://${"*?".repeat(30)}!`)).toBe(false)
+    expect(matches("https://some.other.example/with/a/longer/address", `https://${"*?".repeat(30)}s`)).toBe(true)
+  }
+  expect(performance.now() - started).toBeLessThan(500)
 })
 
 test("all picks the most specific pattern", () => {
@@ -87,4 +102,19 @@ test("match handles case-insensitivity on Windows", () => {
     // Unix paths are case-sensitive
     expect(Wildcard.match("/users/test/file", "/Users/test/*")).toBe(false)
   }
+})
+
+test("overlap names what two patterns both match", () => {
+  expect(overlap("git *", "* --force")).toEqual(["git --force", "git * --force"])
+  expect(overlap("src/*", "src/a.ts")).toEqual(["src/a.ts"])
+  expect(overlap("https://*.one.example", "https://*.two.example")).toEqual([])
+  expect(overlap("ls *", "ls")).toEqual(["ls"])
+  expect(overlap("*a*b*c*d*", "*w*x*y*z*")).toBeUndefined()
+})
+
+test("sharing finds the patterns of a list that may match the same", () => {
+  const find = sharing(["git *", "npm *", "*", "git status", "* --force"])
+  expect(find("git push")).toEqual([0, 2])
+  expect(find("git status")).toEqual([0, 2, 3])
+  expect(find("git *", 1)).toEqual([2, 3, 4])
 })

@@ -5,6 +5,7 @@ import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { LocalEvent } from "@vectordevai/schema/local-event"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalDetect } from "@vectordevai/core/local-mode/detect"
+import { EgressLine } from "@vectordevai/core/local-mode/line"
 import { LocalHardware } from "@vectordevai/core/local-mode/hardware"
 import { LocalProbe } from "@vectordevai/core/local-mode/probe"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
@@ -54,9 +55,9 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
     })
 
     const egress = Effect.fn("LocalHttpApi.egress")(function* (ctx: {
-      query: { since?: number; session?: string; blocked?: boolean }
+      query: { since?: number; session?: string; blocked?: boolean; setting?: LocalMode.Setting; kept?: boolean }
     }) {
-      return Egress.events(ctx.query)
+      return ctx.query.kept ? yield* Effect.promise(() => Egress.kept(ctx.query)) : Egress.events(ctx.query)
     })
 
     const egressSummary = Effect.fn("LocalHttpApi.egressSummary")(function* (ctx: { query: { session?: string } }) {
@@ -64,7 +65,13 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
     })
 
     const egressExport = Effect.fn("LocalHttpApi.egressExport")(function* (ctx: {
-      query: { since?: number; session?: string; blocked?: boolean; format?: "jsonl" | "csv" }
+      query: {
+        since?: number
+        session?: string
+        blocked?: boolean
+        setting?: LocalMode.Setting
+        format?: "jsonl" | "csv"
+      }
     }) {
       const events = yield* Effect.promise(() => Egress.exported(ctx.query))
       const csv = ctx.query.format === "csv"
@@ -95,8 +102,9 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
       return true
     })
 
-    // The desktop records what its windows did only while it applies Vector Local, which it may while this Vector reads
-    // it off (the two disagree, and the desktop uses the stricter), so its lines are kept whatever this policy says.
+    // The desktop records what its windows did only while it applies Vector Local or zero data retention, which it may
+    // while this Vector reads them off (the two disagree, and the desktop uses the stricter), so its lines are kept
+    // whatever this policy says.
     const egressReport = Effect.fn("LocalHttpApi.egressReport")(function* (ctx: {
       payload: { events: readonly LocalMode.Event[] }
     }) {
@@ -199,6 +207,15 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
       return StartupHold.release()
     })
 
+    const contextNeeded = Effect.fn("LocalHttpApi.requirement")(function* (ctx: {
+      query: { model?: string; role?: LocalSettings.Role }
+    }) {
+      const outcome = yield* LocalSettings.contextNeeded(ctx.query)
+      if (outcome.type === "refused") return yield* failure(outcome.reason, outcome.message)
+      const { type: _, ...measured } = outcome
+      return measured
+    })
+
     const recommend = Effect.fn("LocalHttpApi.recommend")(function* () {
       const hardware = yield* Effect.promise(() => LocalHardware.read())
       const suggested = LocalSettings.recommendation(hardware.usable)
@@ -233,6 +250,7 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
       .handle("check", check)
       .handle("grant", grant)
       .handle("releaseStartup", releaseStartup)
+      .handle("requirement", contextNeeded)
       .handle("recommend", recommend)
   }),
 )
@@ -279,9 +297,22 @@ const COLUMNS = [
   "repository",
 ] as const
 
+// What a log with lines from zero data retention adds. One of Vector Local's alone keeps the columns it always had.
+const ZDR_COLUMNS = [
+  "decided_by",
+  "provider",
+  "agent",
+  "zdr_decision",
+  "zdr_rule",
+  "zdr_reason",
+  "zdr_refusal",
+  "zdr_agreement",
+] as const
+
 // The network log as CSV: one row per event, the time in ISO form. A cell a spreadsheet would read as a formula is
 // written as text.
 function toCsv(events: readonly LocalMode.Event[]) {
+  const zdr = events.some((event) => event.zdr !== undefined)
   const cell = (value: string | number | undefined) => {
     const text = value === undefined ? "" : String(value)
     const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
@@ -306,9 +337,21 @@ function toCsv(events: readonly LocalMode.Event[]) {
       event.carried.personal,
       event.carried.documents,
       event.carried.repository,
+      ...(zdr
+        ? [
+            EgressLine.decidedBy(event).join(" ") || "vector",
+            event.provider,
+            event.agent,
+            event.zdr?.decision,
+            event.zdr?.rule,
+            event.zdr?.reason,
+            event.zdr?.refusal,
+            event.zdr?.agreement,
+          ]
+        : []),
     ]
       .map(cell)
       .join(","),
   )
-  return [COLUMNS.join(","), ...rows].join("\n")
+  return [[...COLUMNS, ...(zdr ? ZDR_COLUMNS : [])].join(","), ...rows].join("\n")
 }

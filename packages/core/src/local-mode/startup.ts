@@ -1,5 +1,6 @@
 export * as LocalStartup from "./startup"
 
+import { createHash } from "node:crypto"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -114,6 +115,36 @@ export function policy(input: Input = {}): LocalMode.Policy {
 }
 
 /**
+ * Zero data retention as the user's own settings turn it on, for the network log alone: until the engine reads them
+ * (ZdrState), and in the desktop's main process, whose own copy this is until its engine answers. It reads what
+ * ZdrState reads, the stricter of the user's config files and the settings the owner last confirmed, raised by
+ * VECTOR_ZDR (ZdrPolicy.effective): on if either is, and the web only if both let agents use it. A file Vector cannot
+ * read says nothing here. ZdrPolicy itself is not loaded, since this runs before anything else does.
+ */
+export function zdr(input: Input = {}): { readonly enabled: boolean; readonly web: boolean } {
+  const env = input.env ?? process.env
+  const files = locations(input)
+  const stated = files.user
+    .flatMap((file) => zdrBlock(text(file)))
+    .reduce<unknown>((merged, next) => (merged === undefined ? next : deepMerge(merged, next)), undefined)
+  // One copy per place the settings are read from, which the engine names by both folders (ConfigUserFiles.key).
+  const key = createHash("sha256")
+    .update(JSON.stringify([files.config ?? "", files.desktop ?? ""]))
+    .digest("hex")
+    .slice(0, 16)
+  const saved = files.confirmed[0] ? text(path.join(files.confirmed[0], `zdr-confirmed-${key}.json`)) : undefined
+  // A copy that is there but cannot be read was written while it was on, as ZdrState reads it.
+  const confirmed = saved === undefined ? undefined : (zdrBlock(saved)[0] ?? null)
+  const raised = env.VECTOR_ZDR?.trim().toLowerCase()
+  const on = (block: unknown) => block !== undefined && !(isObject(block) && block.enabled === false)
+  const web = (block: unknown) => isObject(block) && block.web === true
+  return {
+    enabled: on(confirmed) || on(stated) || (raised !== undefined && !["", "0", "false"].includes(raised)),
+    web: web(confirmed) && web(stated),
+  }
+}
+
+/**
  * Whether company policy is on this computer: a managed file only an administrator could have written (readable or
  * not), the macOS profile or the Windows policy key. A file a standard user could have written is not one.
  */
@@ -208,6 +239,8 @@ function locations(input: Input) {
     : []
   const desktop = env.VECTOR_CLIENT === "desktop"
   return {
+    config,
+    desktop: desktop && env.VECTOR_AGENT_CONFIG_DIR ? path.resolve(env.VECTOR_AGENT_CONFIG_DIR) : undefined,
     managed: (input.managed ?? ConfigManaged.systemDirectories(input.platform ?? process.platform, env)).flatMap(
       (folder) => MANAGED_FILES.map((file) => path.join(folder, file)),
     ),
@@ -238,6 +271,15 @@ function block(input: string | undefined): ConfigLocalV1.Info | "undecodable" | 
         (): ConfigLocalV1.Info | "undecodable" => "undecodable",
       )
     },
+  })
+}
+
+// One config text's `zdr` value, in a list that is empty when it has none or Vector cannot read the text.
+function zdrBlock(input: string | undefined): unknown[] {
+  if (!input?.includes('"zdr"')) return []
+  return Option.match(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(plain(input)), {
+    onNone: () => [],
+    onSome: (value) => (isObject(value) && value.zdr !== undefined ? [value.zdr] : []),
   })
 }
 

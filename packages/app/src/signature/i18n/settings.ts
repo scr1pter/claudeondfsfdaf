@@ -4,8 +4,14 @@ import { Hands } from "@vectordevai/schema/hands"
 
 export const settings = {
   "vxs.settings.title": "Settings",
-  "vxs.settings.close": "Close settings",
+  "vxs.settings.back": "Back",
+  "vxs.settings.back.label": "Back to Vector",
+  "vxs.settings.signedOut": "Not signed in",
   "vxs.settings.nav": "Settings pages",
+  "vxs.settings.server": "On {{name}}, the server of the session you came from.",
+  "vxs.settings.server.gone": "This session's server was removed",
+  "vxs.settings.server.gone.text":
+    "The settings of this page belong to that server. Leave Settings and open a session on another server to change them there.",
   "vxs.settings.search": "Search settings",
   "vxs.settings.search.clear": "Clear search",
   "vxs.settings.search.empty": "No settings found",
@@ -35,10 +41,12 @@ export const settings = {
   "vxs.settings.page.playbooks": "Playbooks",
   "vxs.settings.page.hands": Hands.NAME,
   "vxs.settings.page.providers": "Providers & keys",
+  "vxs.settings.page.zdr": "Zero data retention",
   "vxs.settings.page.models": "Default models",
   "vxs.settings.page.review": "Vectorscope",
   "vxs.settings.page.servers": "Environment & servers",
   "vxs.settings.page.trust": "Repository trust",
+  "vxs.settings.page.permissions": "Permissions",
   "vxs.settings.page.shortcuts": "Keyboard shortcuts",
   "vxs.settings.page.notifications": "Notifications",
   "vxs.settings.page.accessibility": "Accessibility",

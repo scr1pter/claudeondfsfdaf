@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
@@ -71,8 +71,9 @@ test("browser crash draft goes to the exact Vector popup without report text in 
   const popupReady = page.waitForEvent("popup")
   await page.getByRole("button", { name: "Report this issue" }).click()
   const popup = await popupReady
-  expect(popup.url()).toBe("https://vectordev.ai/support/report")
   await expect(popup.locator("#draft")).toContainText("Synthetic renderer crash")
+  // A new window has no address until its page arrives, so the exact address is read once the draft is in it.
+  expect(popup.url()).toBe("https://vectordev.ai/support/report")
 })
 
 test("terminal crash keeps its draft local until the user opens the exact public support form", async ({
@@ -115,8 +116,8 @@ test("terminal crash keeps its draft local until the user opens the exact public
     const ready = page.waitForEvent("popup")
     await page.getByRole("button", { name: "Continue to Vector support" }).click()
     const popup = await ready
-    expect(popup.url()).toBe("https://vectordev.ai/support/report")
     await expect(popup.locator("#draft")).toHaveValue("Reviewed terminal details")
+    expect(popup.url()).toBe("https://vectordev.ai/support/report")
     await expect(page.getByRole("status")).toContainText("Review it there and choose Send report.")
     expect(publicRequests).toEqual(["https://vectordev.ai/support/report"])
   } finally {

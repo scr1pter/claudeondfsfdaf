@@ -32,6 +32,7 @@ import {
   notePrBudget,
   notePrivacyRefused,
   noteRebase,
+  noteOwnerNotesLeftOut,
   noteRedacted,
   noteSuperseded,
   noteTooLarge,
@@ -832,7 +833,7 @@ describe("notes", () => {
       ["unchecked-request", "Vector cannot yet check this kind of request to its provider."],
       [
         "account-unpinned",
-        "the agreement for its provider names no `project`, so Vector cannot check that requests go to the covered one.",
+        "the agreement for its provider names no `project`, so Vector cannot check that requests go to the covered one. Zero data retention is on for this computer, so add an agreement with its project in Settings › Zero data retention.",
       ],
       ["account-mismatch", "its requests go to a different project or resource from the one its agreement covers."],
       ["web-access-off", "the request asks the provider to search or fetch the web, and web access is off."],
@@ -1137,6 +1138,13 @@ describe("capBody", () => {
     )
     expect(noteRedacted(paths)).toBe(
       "Vector redacted secret-shaped values in `deploy/.netrc`, `.env`, `id_rsa` and 2 more from the review prompt.",
+    )
+    expect(noteOwnerNotesLeftOut(0)).toBeUndefined()
+    expect(noteOwnerNotesLeftOut(1)).toBe(
+      "Vector left 1 approved review memory note out of this review, because it names something specific, such as an identifier, a path or a number, in its text or its quoted code. To have Vector use it, write it again in general terms.",
+    )
+    expect(noteOwnerNotesLeftOut(2)).toBe(
+      "Vector left 2 approved review memory notes out of this review, because they name something specific, such as an identifier, a path or a number, in their text or their quoted code. To have Vector use them, write them again in general terms.",
     )
     expect(noteIgnoredCommitted([])).toBeUndefined()
     expect(noteIgnoredCommitted(["config.local.json"])).toBe(

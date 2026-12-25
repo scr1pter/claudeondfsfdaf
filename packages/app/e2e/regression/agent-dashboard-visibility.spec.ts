@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { readFile } from "node:fs/promises"
 
 const stylesheet = await readFile(new URL("../../src/features/agents/agent-dashboard.css", import.meta.url), "utf8")

@@ -7,16 +7,24 @@ import { ChildProcess } from "effect/unstable/process"
 import { Config } from "../config"
 import { makeLocationNode } from "../effect/app-node"
 import { FSUtil } from "../fs-util"
+import { Location } from "../location"
 import { LocationMutation } from "../location-mutation"
 import { AppProcess } from "../process"
 import { PermissionV2 } from "../permission"
+import { holdbackSpelling } from "../review/permission"
 import { PositiveInt } from "../schema"
+import { Shell } from "../shell"
 import { which } from "../util/which"
+import { Wildcard } from "../util/wildcard"
+import { WorkTree } from "../util/work-tree"
+import { CommandScan } from "./command-scan"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
 import { Egress } from "../local-mode/egress"
 import { LocalCommand } from "../local-mode/command"
+import { LocalShell } from "../local-mode/shell"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 
 export const name = "bash"
@@ -50,7 +58,8 @@ const Output = Schema.Struct({
 
 type Output = typeof Output.Type
 
-const defaultShell = () => (process.platform === "win32" ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh")
+const defaultShell = () =>
+  process.platform === "win32" ? (process.env.COMSPEC ?? "cmd.exe") : (which("bash") ?? "/bin/sh")
 
 const modelOutput = (output: Output) => {
   const warnings = output.warnings?.length
@@ -94,18 +103,81 @@ const externalCommandDirectories = (command: string, cwd: string) => {
   return [...directories]
 }
 
-const configuredShell = Effect.fnUntraced(function* (shell: string, cwd: string, fs: FSUtil.Interface) {
-  const candidate = path.isAbsolute(shell)
-    ? shell
-    : shell.includes("/") || shell.includes("\\")
-      ? path.resolve(cwd, shell)
-      : which(shell)
-  if (!candidate) return yield* Effect.fail(new Error(`Configured shell was not found: ${shell}`))
-  const canonical = yield* fs.realPath(candidate)
-  if ((yield* fs.stat(canonical)).type !== "File")
-    return yield* Effect.fail(new Error(`Configured shell is not a file: ${canonical}`))
-  return canonical
-})
+// The shell of the settings by its real path. Undefined where it is not installed or takes no command line of an agent's,
+// and then the computer's own runs the command, as in the engine's shell tool.
+const configuredShell = Effect.fnUntraced(
+  function* (shell: string, cwd: string, fs: FSUtil.Interface) {
+    const candidate = path.isAbsolute(shell)
+      ? shell
+      : shell.includes("/") || shell.includes("\\")
+        ? path.resolve(cwd, shell)
+        : which(shell)
+    if (!candidate) return
+    const canonical = yield* fs.realPath(candidate)
+    return (yield* fs.stat(canonical)).type === "File" && Shell.ok(canonical) ? canonical : undefined
+  },
+  Effect.orElseSucceed(() => undefined),
+)
+
+// The rules of the settings that name a resource, and those that deny it or ask about it whatever they name. One that
+// asks before a file is read, or denies it, means the file in any case (PermissionV2.evaluate).
+const naming = (action: string, resource: string, rules: PermissionV2.Ruleset) =>
+  rules.some(
+    (rule) =>
+      Wildcard.match(action, rule.action) &&
+      (Wildcard.match(resource, rule.resource) ||
+        (action === "read" && rule.effect !== "allow" && Wildcard.match(holdbackSpelling(resource), rule.resource))),
+  )
+const holding = (action: string, rules: PermissionV2.Ruleset) =>
+  rules.flatMap((rule) => (rule.effect !== "allow" && Wildcard.match(action, rule.action) ? [rule.resource] : []))
+
+// What is asked about a folder outside, given as `folder/*`: the folder where a rule names it, or holds something in it,
+// and a rule's own folder (`~/private`) where that is the one or lies above it.
+const foldersAsked = (folder: string, rules: PermissionV2.Ruleset) => {
+  const held = holding("external_directory", rules)
+  const denied = denying(rules)
+  const above = held.filter((rule) => !Wildcard.match(folder, rule) && Wildcard.match(folder, `${rule}/*`))
+  return [
+    ...above.filter((rule) => !denied.includes(rule)),
+    ...(naming("external_directory", folder, rules) ||
+    held.some((rule) => Wildcard.match(rule, folder)) ||
+    above.some((rule) => denied.includes(rule))
+      ? [folder]
+      : []),
+  ]
+}
+// Such a rule holds for each folder below by itself, so a later one may allow that.
+const denying = (rules: PermissionV2.Ruleset) =>
+  rules.flatMap((rule) =>
+    rule.effect === "deny" && Wildcard.match("external_directory", rule.action) ? [rule.resource] : [],
+  )
+
+// The same for a file a command reads. One whose name only the shell completes (`$PWD/.env`) may be any that fits, so it
+// is asked about wherever a rule holds a file, together with the files of the rules it may be.
+const EXPANSION = /\$\([^)]*\)?|\$\{[^}]*\}?|\$\w+|`[^`]*`?/g
+const readsAsked = (file: string, rules: PermissionV2.Ruleset) => {
+  const held = /[$`*?]/.test(file) ? holding("read", rules) : []
+  const open = file.replace(EXPANSION, "*").replaceAll("*/", "*")
+  return [
+    ...held.filter((rule) => Wildcard.match(holdbackSpelling(rule), holdbackSpelling(open))),
+    ...(naming("read", file, rules) || held.length > 0 ? [file] : []),
+  ]
+}
+
+// A file of the checkout by its name there, also where the line reaches it through a link to the checkout.
+const ownName = (worktree: string, file: string) => {
+  if (/[$`*?]/.test(file)) return file
+  try {
+    const own = FSUtil.within([worktree], path.resolve(worktree, file))
+    return own === undefined ? file : path.relative(worktree, own)
+  } catch {
+    // Links that lead in a circle name no file.
+    return file
+  }
+}
+
+// In a saved answer `*` and `?` stand for any text, so nothing is saved for a command or file that holds one.
+const literal = (resources: readonly string[]) => resources.filter((resource) => !/[*?]/.test(resource))
 
 const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -115,11 +187,22 @@ const layer = Layer.effectDiscard(
     const appProcess = yield* AppProcess.Service
     const config = yield* Config.Service
     const permission = yield* PermissionV2.Service
+    const local = yield* LocalShell.Service
+    const scan = yield* CommandScan.Service
+    const location = yield* Location.Service
+    const directory = WorkTree.real(location.directory)
+    // What a command in Vector Local's sandbox may write: the whole checkout, also for a session in a subfolder of it.
+    // Read once, before any command runs, so none can widen it by removing the checkout's own `.git`.
+    const workspaceRoot = WorkTree.root(directory) ?? directory
+    // Edit rules name files from here, and a folder of the checkout is not outside.
+    const checkout = location.vcs ? location.project.directory : location.directory
+    // The sessions already told, on their first command in Vector Local's sandbox, what it limits.
+    const told = new Set<string>()
 
     yield* tools
       .register({
         [name]: Tool.make({
-          description: `Execute one shell command string with the host user's filesystem, process, and network authority. The active Location is the default working directory. Relative workdir values resolve from that Location. External workdir values require external_directory approval; best-effort command-argument path warnings are advisory only. Timeout values are milliseconds (default: ${DEFAULT_TIMEOUT_MS}; maximum: ${MAX_TIMEOUT_MS}). Uses the configured shell when set; otherwise uses /bin/sh on POSIX and COMSPEC or cmd.exe on Windows.`,
+          description: `Execute one shell command string with the host user's filesystem, process, and network authority. The active Location is the default working directory. Relative workdir values resolve from that Location. External workdir values require external_directory approval; best-effort command-argument path warnings are advisory only. Timeout values are milliseconds (default: ${DEFAULT_TIMEOUT_MS}; maximum: ${MAX_TIMEOUT_MS}). Uses the configured shell when set; otherwise uses bash on POSIX, or /bin/sh where there is none, and COMSPEC or cmd.exe on Windows.`,
           input: Input,
           output: Output,
           structured: StructuredOutput,
@@ -139,45 +222,122 @@ const layer = Layer.effectDiscard(
                 messageID: context.assistantMessageID,
                 callID: context.toolCallID,
               }
+              // Refused before anything is asked: this computer has no sandbox to run any command in.
+              const refused = local.refusal()
+              if (refused !== undefined) return yield* new ToolFailure({ message: refused })
               const target = yield* mutation.resolve({ path: input.workdir ?? ".", kind: "directory" })
-              const external = target.externalDirectory
-              if (external)
-                yield* permission.assert({
-                  ...LocationMutation.externalDirectoryPermission(external),
-                  sessionID: context.sessionID,
-                  agent: context.agent,
-                  source,
-                })
-              const warnings = externalCommandDirectories(input.command, target.canonical).map(
-                (directory) =>
-                  `Command argument references external directory ${path.join(directory, "*").replaceAll("\\", "/")}. Bash runs with host-user filesystem, process, and network authority; this scan is advisory only.`,
+              yield* ExternalDirectory.assert(
+                permission,
+                { sessionID: context.sessionID, agent: context.agent, source },
+                [target],
               )
-              const entries = yield* config.entries()
-              const selectedShell = Object.assign(
-                {},
-                ...entries.flatMap((entry) =>
-                  entry.type === "document" && config.executable?.(entry) !== false ? [entry.info] : [],
-                ),
-              ).shell
-              const shell = selectedShell ? yield* configuredShell(selectedShell, target.canonical, fs) : defaultShell()
-              if (selectedShell)
+              const documents = (yield* config.entries()).filter(
+                (entry): entry is Config.Document => entry.type === "document" && config.executable?.(entry) !== false,
+              )
+              const selected = documents.findLast((document) => document.info.shell !== undefined)
+              const configured = selected?.info.shell
+                ? yield* configuredShell(selected.info.shell, target.canonical, fs)
+                : undefined
+              const shell = configured ?? defaultShell()
+              // The person's own choice of a shell needs no answer. A repository's does.
+              if (configured && selected && config.scope?.(selected) === "project")
                 yield* permission.assert({
                   action: "shell",
-                  resources: [shell],
-                  save: [shell],
-                  metadata: { configured: selectedShell },
+                  resources: [configured],
+                  save: [configured],
+                  metadata: { configured: selected.info.shell },
                   sessionID: context.sessionID,
                   agent: context.agent,
                   source,
                 })
-              yield* permission.assert({
-                action: name,
-                resources: [input.command],
-                save: [input.command],
-                sessionID: context.sessionID,
-                agent: context.agent,
-                source,
+              // What the settings say, without what every agent starts with.
+              const rules = [
+                ...documents.flatMap((document) => document.info.permissions ?? []),
+                ...documents.flatMap((document) => document.info.agents?.[context.agent]?.permissions ?? []),
+                ...(config.ceiling?.(context.agent) ?? []),
+                ...(config.company?.(context.agent) ?? []),
+              ]
+              const held = holding("external_directory", rules)
+              const worktree = WorkTree.real(checkout)
+              const line = yield* scan.read({
+                command: input.command,
+                cwd: target.canonical,
+                shell,
+                directory,
+                worktree,
+                git: location.vcs?.type === "git",
+                names: held.length > 0,
+                files: holding("read", rules).filter((rule) => rule !== "*"),
               })
+              // A question about every command is about this line too.
+              const asks =
+                rules.findLast(
+                  (rule) => Wildcard.match(name, rule.action) && Wildcard.match(input.command, rule.resource),
+                )?.effect === "ask"
+              if (
+                line.unread !== undefined &&
+                rules.some(
+                  (rule) =>
+                    (rule.resource !== "*" || rule.effect === "deny" || (rule.effect === "ask" && !asks)) &&
+                    [name, "edit", "external_directory", "read"].some((action) => Wildcard.match(action, rule.action)),
+                )
+              )
+                return yield* new ToolFailure({ message: line.unread })
+              const reads = line.reads.map((file) => ownName(worktree, file))
+              // One spelling of a folder of the checkout may lead through a link (/tmp on macOS).
+              const outside = line.directories
+                .filter((folder) => ![location.directory, checkout].some((root) => FSUtil.contains(root, folder)))
+                .map((folder) => path.join(folder, "*").replaceAll("\\", "/"))
+              const names = line.names.filter(
+                (item) => ![location.directory, checkout].some((root) => FSUtil.contains(root, item.path)),
+              )
+              // A rule about a line of more than one command counts too, though none of its commands fits it alone.
+              const whole = rules.some(
+                (rule) =>
+                  rule.effect !== "allow" &&
+                  /[|&;\n]/.test(rule.resource) &&
+                  Wildcard.match(name, rule.action) &&
+                  Wildcard.match(input.command, rule.resource),
+              )
+              const commands = [...new Set([...line.commands, ...(whole ? [input.command] : [])])]
+              const opened = [...outside, ...names.map((item) => path.join(item.folder, "*").replaceAll("\\", "/"))]
+              const folders = [
+                ...new Set([
+                  ...outside.flatMap((folder) => foldersAsked(folder, rules)),
+                  ...names.flatMap((item) => CommandScan.namesAsked(item, held, denying(rules))),
+                ]),
+              ]
+              yield* Effect.forEach(
+                [
+                  // Every agent starts with a question about the folders outside and the files that hold secrets. For a
+                  // command only the person's own rules count there: the rest is told as a warning, as nobody may be
+                  // there to answer.
+                  {
+                    action: "external_directory",
+                    resources: folders,
+                    save: folders.filter((folder) => opened.includes(folder) || literal([folder]).length > 0),
+                  },
+                  { action: "edit", resources: line.writes.map((file) => ownName(worktree, file)), save: ["*"] },
+                  {
+                    action: name,
+                    resources: commands.length ? commands : [input.command],
+                    // An "always" is for one command as it is written, never for the parts of a longer line.
+                    save: commands.every((command) => command === input.command) ? literal([input.command]) : [],
+                  },
+                  { action: "read", resources: reads.flatMap((file) => readsAsked(file, rules)) },
+                  ...line.asks.map((item) => ({ action: item.action, resources: [item.resource], save: [] })),
+                ].filter((asked) => asked.resources.length > 0),
+                (asked) =>
+                  permission.assert({
+                    save: literal(asked.resources),
+                    ...asked,
+                    metadata: { command: input.command },
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    source,
+                  }),
+                { discard: true },
+              )
               // With Vector Local on, a command that may reach the network asks first, every time: Vector cannot see where
               // it connects, so no saved approval, rule or auto-accept answers it (PermissionPolicy.requiresApproval).
               if (Egress.policy().enabled && LocalCommand.networked(input.command))
@@ -192,13 +352,27 @@ const layer = Layer.effectDiscard(
                 })
               if ((yield* fs.stat(target.canonical)).type !== "Directory")
                 return yield* Effect.fail(new Error(`Working directory is not a directory: ${target.canonical}`))
-              const command = ChildProcess.make(input.command, [], {
+              // While Vector Local is on the command runs in its sandbox, or not at all, as the engine's shell tool runs
+              // its own.
+              const sandbox = local.decide({ shell, command: input.command, cwd: target.canonical, workspaceRoot })
+              if (sandbox?.type === "refused") return yield* new ToolFailure({ message: sandbox.message })
+              const warnings = externalCommandDirectories(input.command, target.canonical).map(
+                (directory) =>
+                  `Command argument references external directory ${path.join(directory, "*").replaceAll("\\", "/")}. ${sandbox ? "This" : "Bash runs with host-user filesystem, process, and network authority; this"} scan is advisory only.`,
+              )
+              if (sandbox && !told.has(context.sessionID)) {
+                told.add(context.sessionID)
+                warnings.unshift(sandbox.notice)
+              }
+              const options = {
                 cwd: target.canonical,
-                shell,
-                stdin: "ignore",
+                stdin: "ignore" as const,
                 detached: process.platform !== "win32",
                 forceKillAfter: Duration.seconds(3),
-              })
+              }
+              const command = sandbox
+                ? ChildProcess.make(sandbox.command, sandbox.args, { ...options, shell: false, env: sandbox.env })
+                : ChildProcess.make(input.command, [], { ...options, shell })
               const timeout = input.timeout ?? DEFAULT_TIMEOUT_MS
               const result = yield* appProcess
                 .run(command, {
@@ -221,6 +395,8 @@ const layer = Layer.effectDiscard(
               }
 
               const output = result.output?.toString("utf8") || "(no output)"
+              const stopped = sandbox?.explain({ output, code: result.exitCode })
+              if (stopped !== undefined) warnings.push(stopped)
               const notice = result.outputTruncated
                 ? "[output capture truncated at the in-memory safety limit]"
                 : undefined
@@ -230,7 +406,13 @@ const layer = Layer.effectDiscard(
                 truncated: result.outputTruncated === true,
                 ...(warnings.length ? { warnings } : {}),
               }
-            }).pipe(Effect.mapError(() => new ToolFailure({ message: `Unable to execute command: ${input.command}` }))),
+            }).pipe(
+              Effect.mapError((error) =>
+                error instanceof ToolFailure
+                  ? error
+                  : Tool.failure(`Unable to execute command: ${input.command}`)(error),
+              ),
+            ),
         }),
       })
       .pipe(Effect.orDie)
@@ -240,5 +422,15 @@ const layer = Layer.effectDiscard(
 export const node = makeLocationNode({
   name: "tool/bash",
   layer,
-  deps: [ToolRegistry.node, LocationMutation.node, FSUtil.node, AppProcess.node, Config.node, PermissionV2.node],
+  deps: [
+    ToolRegistry.node,
+    Location.node,
+    LocationMutation.node,
+    FSUtil.node,
+    AppProcess.node,
+    Config.node,
+    PermissionV2.node,
+    LocalShell.node,
+    CommandScan.node,
+  ],
 })

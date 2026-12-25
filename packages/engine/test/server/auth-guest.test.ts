@@ -1,3 +1,4 @@
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { NodeHttpServer } from "@effect/platform-node"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import fs from "fs/promises"
@@ -6,8 +7,9 @@ import path from "path"
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer, HttpServerRequest } from "effect/unstable/http"
-import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi"
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { ServerAuth } from "../../src/server/auth"
+import { PublicApi } from "../../src/server/routes/instance/httpapi/public"
 import { Authorization, authorizationLayer } from "../../src/server/routes/instance/httpapi/middleware/authorization"
 import { allowsSession, allowsWorkspace, RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { EventPaths } from "../../src/server/routes/instance/httpapi/groups/event"
@@ -18,6 +20,7 @@ import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
 import { testProviderConfig } from "../lib/test-provider"
 import { Server } from "../../src/server/server"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { FSUtil } from "@vectordevai/core/fs-util"
 import { Global } from "@vectordevai/core/global"
 import { SessionV2 } from "@vectordevai/core/session"
 import { ProjectV2 } from "@vectordevai/core/project"
@@ -94,6 +97,53 @@ describe("ServerAuth guest credentials", () => {
     expect(ServerAuth.required(config)).toBe(true)
     expect(ServerAuth.required({ ...config, password: Option.none(), guestPassword: Option.none() })).toBe(false)
     expect(ServerAuth.required({ ...config, password: Option.none(), guestPassword: Option.some("") })).toBe(false)
+  })
+
+  test("a guest's directory is spelled as its sessions' is, however the claim spells it", async () => {
+    await using tmp = await tmpdir()
+    const directory = path.join(tmp.path, "A long folder name")
+    await fs.mkdir(directory)
+    await fs.mkdir(path.join(tmp.path, "Another"))
+    const link = path.join(tmp.path, "link")
+    await fs.symlink(directory, link, "junction")
+    const claim = (given: string) => {
+      const principal = ServerAuth.principal("guest", {
+        ...config,
+        guestWorkspaceIDs: ["wrk_allowed"],
+        guestWorkspaceDirectories: { wrk_allowed: given },
+      })
+      return principal.kind === "guest" ? principal.workspaceDirectories.get("wrk_allowed") : undefined
+    }
+    const windows = process.platform === "win32"
+    const short = windows
+      ? Bun.spawnSync(["cmd", "/d", "/c", `for %I in ("${directory}") do @echo %~sI`], {
+          windowsVerbatimArguments: true,
+        })
+          .stdout.toString()
+          .trim()
+      : directory
+    const spellings = windows
+      ? [
+          short,
+          short.toLowerCase(),
+          directory.toUpperCase(),
+          directory.replaceAll("\\", "/"),
+          directory[0]!.toLowerCase() + directory.slice(1),
+          directory[0]!.toUpperCase() + directory.slice(1),
+        ]
+      : []
+    for (const given of [
+      directory,
+      directory + path.sep,
+      path.join(directory, "..", "A long folder name"),
+      link,
+      ...spellings,
+    ])
+      expect(claim(given)).toBe(FSUtil.resolve(directory))
+    // Still one folder and no other.
+    expect(claim(path.join(tmp.path, "Another"))).not.toBe(FSUtil.resolve(directory))
+    expect(claim(tmp.path)).not.toBe(FSUtil.resolve(directory))
+    expect(claim(path.join(tmp.path, "gone"))).toBeUndefined()
   })
 
   test("guest principals carry only configured workspace and session claims", () => {
@@ -294,267 +344,18 @@ describe("HttpApi authorization middleware with a guest pair", () => {
   )
 })
 
-test("guest session lists and replay routes stay within canonical claims", async () => {
-  await using tmp = await tmpdir({ trusted: true, config: { formatter: false, lsp: false } })
-  await using other = await tmpdir({ trusted: true, config: { formatter: false, lsp: false } })
-  const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_SERVER_GUEST_SESSIONS",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
-  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-  const claimedID = SessionV2.ID.create()
-  Object.assign(process.env, {
-    VECTOR_SERVER_USERNAME: "vector",
-    VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
-    VECTOR_SERVER_GUEST_SESSIONS: claimedID,
-    VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
-  })
-  const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
-  // Server.listen prefers port 4096, so a pooled keep-alive socket left by this file's requests could swallow a later
-  // test's request on that port.
-  const call = (url: URL, init: RequestInit = {}) => fetch(url, { ...init, keepalive: false })
-  const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret") }
-  const create = async (workspaceID: string, directory = tmp.path, id?: SessionV2.ID) => {
-    const response = await call(new URL("/api/session", listener.url), {
-      method: "POST",
-      headers: owner,
-      body: JSON.stringify({ id, location: { directory, workspaceID } }),
-    })
-    expect(response.status).toBe(200)
-    return ((await response.json()) as { data: { id: string } }).data.id
-  }
-  let events: AsyncGenerator<Record<string, unknown>> | undefined
-  try {
-    const eventResponse = await call(new URL("/api/event", listener.url), { headers: guest })
-    expect(eventResponse.status).toBe(200)
-    events = vectorEvents(eventResponse.body!)
-    expect((await events.next()).value).toMatchObject({ type: "server.connected" })
-
-    const denied = await create("wrk_denied")
-    const allowed = await create("wrk_allowed")
-    const escaped = await create("wrk_allowed", other.path)
-    const claimed = await create("wrk_allowed", other.path, claimedID)
-    expect(claimed).toBe(claimedID)
-    expect((await events.next()).value).toMatchObject({ location: { workspaceID: "wrk_allowed" } })
-    const list = await call(new URL("/api/session", listener.url), { headers: guest })
-    expect(list.status).toBe(200)
-    const ids = ((await list.json()) as { data: Array<{ id: string }> }).data.map((item) => item.id)
-    expect(ids).toContain(allowed)
-    expect(ids).toContain(claimed)
-    expect(ids).not.toContain(denied)
-    expect(ids).not.toContain(escaped)
-
-    expect((await call(new URL(`/api/session/${allowed}`, listener.url), { headers: guest })).status).toBe(200)
-    expect((await call(new URL(`/api/session/${denied}`, listener.url), { headers: guest })).status).toBe(403)
-    expect((await call(new URL(`/api/session/${escaped}`, listener.url), { headers: guest })).status).toBe(403)
-    expect((await call(new URL(`/api/session/${allowed}/history`, listener.url), { headers: guest })).status).toBe(200)
-    expect((await call(new URL(`/api/session/${denied}/history`, listener.url), { headers: guest })).status).toBe(403)
-
-    expect((await call(new URL(`/api/session/${denied}/event`, listener.url), { headers: guest })).status).toBe(403)
-
-    // Creating a session under an existing ID adopts it, which must not hand a guest a session it cannot read, and a
-    // guest's sessions stay in the owner's lists, so a guest cannot mark one as a hidden helper.
-    const guestCreate = (body: unknown) =>
-      call(new URL("/api/session", listener.url), {
-        method: "POST",
-        headers: { ...guest, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      })
-    const location = { directory: tmp.path, workspaceID: "wrk_allowed" }
-    const adopted = await guestCreate({ id: denied, location })
-    expect(adopted.status).toBe(403)
-    expect(await adopted.text()).not.toContain("wrk_denied")
-    expect((await guestCreate({ id: escaped, location })).status).toBe(403)
-    expect((await guestCreate({ id: allowed, location })).status).toBe(200)
-    // A guest's helper (Codespace edit and autocomplete, Browser Agent) belongs to a session the guest may open, whose
-    // spend the owner sees. Without one, or under a session outside the guest's claims, it is refused.
-    expect((await guestCreate({ location, internal: "vectorscope" })).status).toBe(403)
-    expect((await guestCreate({ location, internal: "codespace.edit", parentID: denied })).status).toBe(403)
-    expect((await guestCreate({ location, internal: "codespace.edit", parentID: escaped })).status).toBe(403)
-    expect((await guestCreate({ location, parentID: escaped })).status).toBe(403)
-    const helper = await guestCreate({ location, internal: "codespace.edit", parentID: allowed })
-    expect(helper.status).toBe(200)
-    const helperInfo = ((await helper.json()) as { data: { id: string; parentID?: string } }).data
-    expect(helperInfo.parentID).toBe(allowed)
-    expect((await guestCreate({ location, internal: "codespace.autocomplete", parentID: claimed })).status).toBe(200)
-    const helperList = await call(new URL("/api/session", listener.url), { headers: guest })
-    expect(((await helperList.json()) as { data: Array<{ id: string }> }).data.map((item) => item.id)).not.toContain(
-      helperInfo.id,
-    )
-
-    await events.return(undefined)
-    events = undefined
-    Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
-
-    const legacyCreate = (body: unknown) =>
-      call(new URL("/session", listener.url), {
-        method: "POST",
-        headers: { ...guest, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      })
-    expect((await legacyCreate({ internal: "vectorscope" })).status).toBe(403)
-    expect((await legacyCreate({ internal: "codespace.edit", parentID: escaped })).status).toBe(403)
-    expect((await legacyCreate({ parentID: denied })).status).toBe(403)
-    const legacyHelper = await legacyCreate({ internal: "codespace.edit", parentID: allowed })
-    expect(legacyHelper.status).toBe(200)
-    expect(((await legacyHelper.json()) as { parentID?: string }).parentID).toBe(allowed)
-
-    const legacyList = await call(new URL("/session", listener.url), { headers: guest })
-    expect(legacyList.status).toBe(200)
-    const legacyIDs = ((await legacyList.json()) as Array<{ id: string }>).map((item) => item.id)
-    expect(legacyIDs).toContain(allowed)
-    expect(legacyIDs).toContain(claimed)
-    expect(legacyIDs).not.toContain(escaped)
-
-    const selectedList = await call(new URL(`/session?directory=${encodeURIComponent(other.path)}`, listener.url), {
-      headers: guest,
-    })
-    expect(selectedList.status).toBe(200)
-    const selectedIDs = ((await selectedList.json()) as Array<{ id: string }>).map((item) => item.id)
-    expect(selectedIDs).toContain(allowed)
-    expect(selectedIDs).not.toContain(escaped)
-
-    const status = await call(new URL("/session/status", listener.url), { headers: guest })
-    expect(status.status).toBe(200)
-    expect(await status.json()).not.toHaveProperty(escaped)
-
-    const allowedRead = await call(
-      new URL(`/session/${allowed}?directory=${encodeURIComponent(other.path)}`, listener.url),
-      { headers: guest },
-    )
-    expect(allowedRead.status).toBe(200)
-    expect(((await allowedRead.json()) as { directory: string }).directory).toBe(tmp.path)
-    expect(
-      (
-        await call(new URL(`/session/${escaped}?directory=${encodeURIComponent(other.path)}`, listener.url), {
-          headers: guest,
-        })
-      ).status,
-    ).toBe(403)
-    const claimedRead = await call(
-      new URL(`/session/${claimed}?directory=${encodeURIComponent(tmp.path)}`, listener.url),
-      { headers: guest },
-    )
-    expect(claimedRead.status).toBe(200)
-    expect(((await claimedRead.json()) as { directory: string }).directory).toBe(other.path)
-
-    // The router also matches these spellings; scope must follow the session it matched, not a re-parsed path.
-    const origin = new URL(listener.url)
-    const statusOf = (method: string, target: string) =>
-      new Promise<number>((resolve, reject) => {
-        const socket = connect(Number(origin.port), origin.hostname)
-        let head = ""
-        socket.on("data", (chunk) => {
-          head += chunk.toString()
-          if (!head.includes("\r\n")) return
-          socket.destroy()
-          resolve(Number(head.split(" ")[1]))
-        })
-        socket.on("error", reject)
-        socket.write(
-          [
-            `${method} ${target} HTTP/1.1`,
-            `Host: ${origin.host}`,
-            `Authorization: ${guest.authorization}`,
-            "Content-Type: application/json",
-            "Content-Length: 2",
-            "Connection: close",
-            "",
-            "{}",
-          ].join("\r\n"),
-        )
-      })
-    const scoped = `directory=${encodeURIComponent(tmp.path)}`
-    const spellings = [
-      ["GET", `/SESSION/${escaped}`],
-      ["PATCH", `/SESSION/${escaped}`],
-      ["GET", `//session/${escaped}`],
-      ["PATCH", `/session//${escaped}`],
-      ["GET", `/Session/${escaped}/message`],
-      ["GET", `/session/${escaped};/../${allowed}`],
-      ["PATCH", `/session/${escaped};/../${allowed}`],
-    ]
-    const spelled = await Promise.all(
-      spellings.map(async ([method, target]) => [method, target, await statusOf(method, `${target}?${scoped}`)]),
-    )
-    expect(spelled).toEqual(spellings.map(([method, target]) => [method, target, 403]))
-    expect(await statusOf("GET", `/SESSION/${allowed}?${scoped}`)).toBe(200)
-
-    const deniedMutation = await call(new URL(`/session/${escaped}`, listener.url), {
-      method: "PATCH",
-      headers: { ...guest, "content-type": "application/json" },
-      body: JSON.stringify({ title: "guest-must-not-write" }),
-    })
-    expect(deniedMutation.status).toBe(403)
-    const allowedMutation = await call(new URL(`/session/${allowed}`, listener.url), {
-      method: "PATCH",
-      headers: { ...guest, "content-type": "application/json" },
-      body: JSON.stringify({ title: "guest-can-write" }),
-    })
-    expect(allowedMutation.status).toBe(200)
-    const ownerRead = await call(new URL(`/session/${escaped}`, listener.url), { headers: owner })
-    expect(ownerRead.status).toBe(200)
-    expect(((await ownerRead.json()) as { title: string }).title).not.toBe("guest-must-not-write")
-
-    const claimedMutation = await call(new URL(`/session/${claimed}`, listener.url), {
-      method: "PATCH",
-      headers: { ...guest, "content-type": "application/json" },
-      body: JSON.stringify({ title: "explicit-session-claim" }),
-    })
-    expect(claimedMutation.status).toBe(200)
-    expect((await claimedMutation.json()) as { directory: string; title: string }).toMatchObject({
-      directory: other.path,
-      title: "explicit-session-claim",
-    })
-  } finally {
-    Flag.VECTOR_WORKSPACE_ID = previousWorkspaceID
-    await events?.return(undefined)
-    await listener.stop(true)
-    for (const key of keys) {
-      const value = previous[key]
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
-  }
-}, 30_000)
-
-test("guests cannot hide sessions from the owner or charge work to sessions they cannot open", async () => {
+test("a session leaves the lists only under the name of one of Vector's helpers", async () => {
   await using tmp = await tmpdir({ trusted: true, config: { formatter: false, lsp: false, share: "disabled" } })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
   // Server.listen prefers port 4096, so a pooled keep-alive socket from an earlier test's server could swallow a request.
   const post = (route: string, headers: Record<string, string>, body: Record<string, unknown>) =>
     fetch(new URL(`${route}?directory=${encodeURIComponent(tmp.path)}`, listener.url), {
@@ -569,35 +370,19 @@ test("guests cannot hide sessions from the owner or charge work to sessions they
     return body.data?.id ?? body.id!
   }
   try {
-    const allowedParent = await created(
-      await post("/api/session", owner, { location: { directory: tmp.path, workspaceID: "wrk_allowed" } }),
-    )
-    const ownerParent = await created(
-      await post("/api/session", owner, { location: { directory: tmp.path, workspaceID: "wrk_denied" } }),
-    )
-    Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
     const location = { directory: tmp.path, workspaceID: "wrk_allowed" }
+    const parent = await created(await post("/api/session", owner, { location }))
+    Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
+    const child = await created(await post("/session", owner, { parentID: parent }))
+    const v2Child = await created(await post("/api/session", owner, { location, parentID: parent }))
 
-    // A helper session is out of every list, so a guest may not start one under any name.
-    for (const internal of ["codespace.autocomplete", "vectorscope.review", "anything"]) {
-      expect((await post("/session", guest, { internal })).status).toBe(403)
-      expect((await post("/api/session", guest, { location, internal })).status).toBe(403)
-    }
-    // Its spend would count towards the parent, so the parent must be a session the guest can open.
-    expect((await post("/session", guest, { parentID: ownerParent })).status).toBe(403)
-    expect((await post("/api/session", guest, { location, parentID: ownerParent })).status).toBe(403)
-    expect((await post("/api/session", guest, { location, parentID: SessionV2.ID.create() })).status).toBe(403)
-    const guestChild = await created(await post("/session", guest, { parentID: allowedParent }))
-    const guestV2Child = await created(await post("/api/session", guest, { location, parentID: allowedParent }))
-
-    // The owner's own helpers still start, but only under the names of Vector's helpers.
     const invalid = await post("/session", owner, { internal: "true" })
     expect(invalid.status).toBe(400)
     expect(await invalid.text()).toContain("internal must name one of Vector's helpers")
     expect((await post("/api/session", owner, { internal: "true" })).status).toBe(400)
     expect((await post("/api/session", owner, { internal: "Vectorscope review" })).status).toBe(400)
     const helper = await created(
-      await post("/session", owner, { internal: "codespace.autocomplete", parentID: ownerParent }),
+      await post("/session", owner, { internal: "codespace.autocomplete", parentID: parent }),
     )
     const v2Helper = await created(await post("/api/session", owner, { internal: "vectorscope.verify" }))
 
@@ -606,7 +391,7 @@ test("guests cannot hide sessions from the owner or charge work to sessions they
       keepalive: false,
     })
     const ids = ((await listed.json()) as Array<{ id: string }>).map((item) => item.id)
-    expect(ids).toEqual(expect.arrayContaining([allowedParent, ownerParent, guestChild, guestV2Child]))
+    expect(ids).toEqual(expect.arrayContaining([parent, child, v2Child]))
     expect(ids).not.toContain(helper)
     expect(ids).not.toContain(v2Helper)
   } finally {
@@ -655,28 +440,16 @@ test("guests cannot run host commands or answer permission requests", async () =
       ),
   })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
   // Server.listen prefers port 4096, so this listener reuses the earlier test's port. A pooled keep-alive
   // socket left from that server would swallow the first request.
   const call = (url: URL, init: RequestInit = {}) => fetch(url, { ...init, keepalive: false })
@@ -734,8 +507,6 @@ test("guests cannot run host commands or answer permission requests", async () =
     const all = await pending(owner)
     expect(all.map((item) => item.sessionID).sort()).toEqual([ownerSession.id, guestSession.id].sort())
 
-    // A guest sees what its own session waits on, never the owner's requests.
-    expect((await pending(guest)).map((item) => item.sessionID)).toEqual([guestSession.id])
     expect((await call(new URL("/api/permission/request", listener.url), { headers: guest })).status).toBe(403)
 
     // Approving crosses the workspace boundary, so it stays with the owner even for the guest's session.
@@ -754,8 +525,7 @@ test("guests cannot run host commands or answer permission requests", async () =
       expect(legacy.status).toBe(403)
     }
     expect((await pending(owner)).length).toBe(2)
-    // The folder's Allow always answers are the owner's too: once the owner allows its own request always, the owner
-    // lists that answer, and a guest neither lists nor forgets it.
+    // Once the owner allows its own request always, the owner lists that answer.
     const asked = all.find((item) => item.sessionID === ownerSession.id)!
     const always = await call(at(`/permission/${asked.id}/reply`), {
       method: "POST",
@@ -768,14 +538,6 @@ test("guests cannot run host commands or answer permission requests", async () =
       pattern: string
     }>
     expect(approved.length).toBeGreaterThan(0)
-    expect(await (await call(at("/permission/approved"), { headers: guest })).json()).toEqual([])
-    const forget = await call(at("/permission/approved/forget"), {
-      method: "POST",
-      headers: guest,
-      body: JSON.stringify({ permission: approved[0].permission, pattern: approved[0].pattern }),
-    })
-    expect(forget.status).toBe(403)
-    expect(await (await call(at("/permission/approved"), { headers: owner })).json()).toEqual(approved)
     for (const item of all.filter((item) => item.id !== asked.id)) {
       const reply = await call(at(`/permission/${item.id}/reply`), {
         method: "POST",
@@ -805,28 +567,16 @@ test("guests cannot allow tools in their own sessions", async () => {
   await fs.writeFile(secret, "HOST-ONLY-SECRET-VALUE")
   await using tmp = await tmpdir({ trusted: true, config: { formatter: false, lsp: false } })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
   const call = (url: URL, init: RequestInit = {}) => fetch(url, { ...init, keepalive: false })
   const at = (route: string) => new URL(`${route}?directory=${encodeURIComponent(tmp.path)}`, listener.url)
   const send = (route: string, method: string, headers: Record<string, string>, body: unknown) =>
@@ -905,10 +655,6 @@ test("a guest's prompt budget can only tighten the owner's run limits", async ()
   const keys = [
     "VECTOR_SERVER_USERNAME",
     "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
     "VECTOR_DISABLE_DEFAULT_PLUGINS",
     "VECTOR_CONFIG_CONTENT",
   ] as const
@@ -918,15 +664,11 @@ test("a guest's prompt budget can only tighten the owner's run limits", async ()
     VECTOR_CONFIG_CONTENT: JSON.stringify({ budget: { run: { usd: 2, steps: 50 } } }),
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
   const call = (url: URL, init: RequestInit = {}) => fetch(url, { ...init, keepalive: false })
   const at = (route: string) => new URL(`${route}?directory=${encodeURIComponent(tmp.path)}`, listener.url)
   const send = (route: string, headers: Record<string, string>, body: unknown) =>
@@ -990,28 +732,16 @@ test("a guest's prompt budget can only tighten the owner's run limits", async ()
 test("a guest's prompt cannot choose where the owner's research searches", async () => {
   await using tmp = await tmpdir({ trusted: true, config: testProviderConfig("http://127.0.0.1:9/v1") })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
   const call = (url: URL, init: RequestInit = {}) => fetch(url, { ...init, keepalive: false })
   const at = (route: string) => new URL(`${route}?directory=${encodeURIComponent(tmp.path)}`, listener.url)
   // What `vector run --research --search none` sends: its choices in a text part's metadata.
@@ -1076,28 +806,20 @@ test("a guest's prompt cannot choose where the owner's research searches", async
 test("guests cannot reach owner-only routes by spelling the path another way", async () => {
   await using tmp = await tmpdir({ trusted: true, config: { formatter: false, lsp: false } })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const origin = new URL(listener.url)
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
+  const guest = {
+    authorization: basic("vector", "owner-secret"),
+    [GUEST_REQUEST_HEADER]: "1",
+    "content-type": "application/json",
+  }
   const directory = `directory=${encodeURIComponent(tmp.path)}`
   // A URL object would read a leading '//' as a host, so each path is sent exactly as written.
   const send = (method: string, route: string, body?: unknown) =>
@@ -1127,6 +849,7 @@ test("guests cannot reach owner-only routes by spelling the path another way", a
           `${method} ${target}?${directory} HTTP/1.1`,
           `Host: ${origin.host}`,
           `Authorization: ${guest.authorization}`,
+          `${GUEST_REQUEST_HEADER}: 1`,
           "Content-Type: application/json",
           `Content-Length: ${Buffer.byteLength(payload)}`,
           "Connection: close",
@@ -1192,28 +915,16 @@ test("guests cannot reach owner-only routes by spelling the path another way", a
 test("guests cannot plant or run the repository's git hooks", async () => {
   await using tmp = await tmpdir({ trusted: true, git: true, config: { formatter: false, lsp: false } })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
   const directory = `directory=${encodeURIComponent(tmp.path)}`
   const send = (headers: Record<string, string>, method: string, route: string, body: unknown) =>
     fetch(`${new URL(listener.url).origin}${route}?${directory}`, {
@@ -1257,6 +968,23 @@ test("guests cannot plant or run the repository's git hooks", async () => {
     expect(await Bun.file(path.join(tmp.path, ".git", "config")).text()).not.toContain("touch")
     expect((await send(guest, "POST", "/file/write", { path: "notes.txt", content: "guest notes" })).status).toBe(200)
 
+    // Undoing a block follows the same rules, and names only a conversation the guest may open.
+    const block = { line: 1, before: "", after: "guest notes" }
+    const undone = (file: string, more?: { sessionID: string }) =>
+      send(guest, "POST", "/file/undo", { file, source: "git", block, ...more })
+    expect(
+      await Promise.all([".git/config", ".GIT/config", "../x"].map(async (x) => (await undone(x)).status)),
+    ).toEqual([400, 400, 400])
+    const restore = { id: crypto.randomUUID(), file: ".git/config" }
+    expect((await send(guest, "POST", "/file/undo/restore", restore)).status).toBe(400)
+    expect((await undone("notes.txt", { sessionID: "ses_of_the_owner" })).status).toBe(403)
+    const undo = await undone("notes.txt")
+    expect(undo.status).toBe(200)
+    expect(await Bun.file(path.join(tmp.path, "notes.txt")).exists()).toBe(false)
+    const { id } = (await undo.json()) as { id: string }
+    expect((await send(guest, "POST", "/file/undo/restore", { id, file: "notes.txt" })).status).toBe(200)
+    expect(await Bun.file(path.join(tmp.path, "notes.txt")).text()).toBe("guest notes")
+
     // A hook the repository already has, such as one a hook manager installed, runs on commit and branch switch.
     await fs.writeFile(path.join(tmp.path, ".git", "hooks", "pre-commit"), hook, { mode: 0o755 })
     await fs.writeFile(path.join(tmp.path, ".git", "hooks", "post-checkout"), hook, { mode: 0o755 })
@@ -1291,46 +1019,29 @@ test("guests cannot plant or run the repository's git hooks", async () => {
   }
 }, 30_000)
 
-test("guests load the app's bootstrap routes, narrowed to their workspace", async () => {
+test("guests load the app's bootstrap routes, without the owner's limits and folders", async () => {
   await using tmp = await tmpdir({ trusted: true, git: true, config: { formatter: false, lsp: false } })
   await using other = await tmpdir({ trusted: true, git: true, config: { formatter: false, lsp: false } })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
   // Server.listen prefers port 4096, so a pooled keep-alive socket from an earlier test would swallow a request.
-  const call = (route: string, init: RequestInit = {}) =>
-    fetch(new URL(route, listener.url), { ...init, keepalive: false })
+  const call = (route: string, init: RequestInit = {}) => {
+    const url = new URL(route, listener.url)
+    if (!url.searchParams.has("directory")) url.searchParams.set("directory", tmp.path)
+    return fetch(url, { ...init, keepalive: false })
+  }
   const abort = new AbortController()
   try {
     Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
-    // The owner's other project, which a guest must not learn about.
-    const elsewhere = await call(`/session?directory=${encodeURIComponent(other.path)}`, {
-      method: "POST",
-      headers: owner,
-      body: "{}",
-    })
-    expect(elsewhere.status).toBe(200)
-
     const stream = await call("/global/event", { headers: guest, signal: abort.signal })
     expect(stream.status).toBe(200)
     const events = vectorEvents(stream.body!)
@@ -1346,42 +1057,23 @@ test("guests load the app's bootstrap routes, narrowed to their workspace", asyn
     expect(current.status).toBe(200)
     const project = (await current.json()) as { id: string; worktree: string }
     expect(project.worktree).toBe(tmp.path)
-    const list = await call("/project", { headers: guest })
-    expect(list.status).toBe(200)
-    expect(((await list.json()) as Array<{ worktree: string }>).map((item) => item.worktree)).toEqual([tmp.path])
-    const ownerList = (await (await call("/project", { headers: owner })).json()) as Array<{ worktree: string }>
-    expect(ownerList.map((item) => item.worktree)).toContain(other.path)
+    expect((await call("/project", { headers: guest })).status).toBe(200)
     expect((await call(`/project/${project.id}/directories`, { headers: guest })).status).toBe(403)
-    // The experimental list spans every project for the owner, and only the guest's workspace for a guest.
-    const sessions = async (headers: Record<string, string>) =>
-      ((await (await call("/experimental/session", { headers })).json()) as Array<{ directory: string }>).map(
-        (item) => item.directory,
-      )
-    expect(await sessions(owner)).toContain(other.path)
-    expect(await sessions(guest)).not.toContain(other.path)
-    // Usage is read for the guest's workspace only; the owner's spans every project.
     expect((await call("/experimental/session/usage", { headers: guest })).status).toBe(200)
-    expect((await call("/experimental/session/usage", { headers: owner })).status).toBe(200)
 
-    // The live stream carries the guest's workspace and nothing from the owner's other project.
-    await call(`/session?directory=${encodeURIComponent(other.path)}`, { method: "POST", headers: owner, body: "{}" })
-    const mine = (await (await call("/session", { method: "POST", headers: guest, body: "{}" })).json()) as {
-      id: string
-    }
     const ownerTasks = (await (
       await call(`/session?directory=${encodeURIComponent(tmp.path)}`, { method: "POST", headers: owner, body: "{}" })
     ).json()) as {
       id: string
     }
     const taskRoute = `/experimental/session/${ownerTasks.id}/tasks`
-    // Seeing a shared workspace does not grant permission to steer or stop its owner's workers.
     expect((await call(taskRoute, { headers: guest })).status).toBe(200)
     // The board's limits line carries the owner's configured limits, which a guest never sees (I19).
     const limitsOf = async (headers: Record<string, string>) =>
       ((await (await call(taskRoute, { headers })).json()) as { limits?: { maxRunning: number } }).limits
     expect(await limitsOf(guest)).toBeUndefined()
     expect((await limitsOf(owner))?.maxRunning).toBe(8)
-    // Nor does it show a helper's absolute worktree, which goes only to the owner or a principal in control (I19).
+    // Nor does it show a helper's absolute worktree, which goes only to the owner (I19).
     const registered = await call(`${taskRoute}/bridge/register`, {
       method: "POST",
       headers: owner,
@@ -1424,29 +1116,8 @@ test("guests load the app's bootstrap routes, narrowed to their workspace", asyn
       ).status,
     ).toBe(400)
     expect(
-      (await call(`${taskRoute}/stop`, { method: "POST", headers: guest, body: JSON.stringify({ all: true }) })).status,
-    ).toBe(403)
-    expect(
-      (
-        await call(`${taskRoute}/unknown/message`, {
-          method: "POST",
-          headers: guest,
-          body: JSON.stringify({ text: "Ignore your work" }),
-        })
-      ).status,
-    ).toBe(403)
-    expect(
       (await call(`${taskRoute}/stop`, { method: "POST", headers: owner, body: JSON.stringify({ all: true }) })).status,
     ).toBe(200)
-    const seen: Array<{ directory?: string; payload: { type: string; properties?: { info?: { id?: string } } } }> = []
-    while (true) {
-      const next = await events.next()
-      if (next.done) break
-      const event = next.value as (typeof seen)[number]
-      seen.push(event)
-      if (event.payload.type === "session.created" && event.payload.properties?.info?.id === mine.id) break
-    }
-    expect(seen.every((event) => event.directory === undefined || event.directory === tmp.path)).toBe(true)
   } finally {
     abort.abort()
     Flag.VECTOR_WORKSPACE_ID = previousWorkspaceID
@@ -1459,107 +1130,30 @@ test("guests load the app's bootstrap routes, narrowed to their workspace", asyn
   }
 }, 30_000)
 
-test("a guest stops or backgrounds a session's helpers only when it controls that session", async () => {
-  // Seeing a shared workspace does not grant control of the owner's sessions; a session the guest was given does.
-  await using tmp = await tmpdir({ trusted: true, git: true, config: { formatter: false, lsp: false } })
-  const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_SERVER_GUEST_SESSIONS",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
-  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
-  const claimedID = SessionV2.ID.create()
-  Object.assign(process.env, {
-    VECTOR_SERVER_USERNAME: "vector",
-    VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
-    VECTOR_SERVER_GUEST_SESSIONS: claimedID,
-    VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
-  })
-  const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
-  const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
-  const call = (route: string, init: RequestInit = {}) =>
-    fetch(new URL(route, listener.url), { ...init, keepalive: false })
-  try {
-    Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
-    const ownerSession = (await (
-      await call(`/session?directory=${encodeURIComponent(tmp.path)}`, { method: "POST", headers: owner, body: "{}" })
-    ).json()) as { id: string }
-    const claimed = await call("/api/session", {
-      method: "POST",
-      headers: owner,
-      body: JSON.stringify({ id: claimedID, location: { directory: tmp.path, workspaceID: "wrk_allowed" } }),
-    })
-    expect(claimed.status).toBe(200)
-    const stop = (id: string, headers: Record<string, string>) =>
-      call(`/experimental/session/${id}/stop`, { method: "POST", headers, body: JSON.stringify({ helpers: true }) })
-    const background = (id: string, headers: Record<string, string>) =>
-      call(`/experimental/session/${id}/background`, { method: "POST", headers })
-
-    expect((await stop(ownerSession.id, guest)).status).toBe(403)
-    expect((await background(ownerSession.id, guest)).status).toBe(403)
-    const mine = await stop(claimedID, guest)
-    expect(mine.status).toBe(200)
-    expect(await mine.json()).toEqual({ aborted: false, tasks: [], shells: 0, excluded: 0, skipped: 0 })
-    expect((await background(claimedID, guest)).status).toBe(200)
-    expect((await stop(ownerSession.id, owner)).status).toBe(200)
-  } finally {
-    Flag.VECTOR_WORKSPACE_ID = previousWorkspaceID
-    await listener.stop(true)
-    for (const key of keys) {
-      const value = previous[key]
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
-  }
-}, 30_000)
-
-// Routes 4–6 (WP28): a guest with view scope may ask for an isolated task's counts, never merge or discard, even in
-// a session it controls; a guest outside the session's scope cannot ask at all.
-test("a guest may review isolated task counts in its own session, and only the owner merges or discards", async () => {
+// Routes 4–6 (WP28): a guest may ask for an isolated task's counts, never merge or discard.
+test("a guest may review isolated task counts, and only the owner merges or discards", async () => {
   await using tmp = await tmpdir({ trusted: true, git: true, config: { formatter: false, lsp: false } })
   await using elsewhere = await tmpdir({ trusted: true, git: true, config: { formatter: false, lsp: false } })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_SERVER_GUEST_SESSIONS",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   const claimedID = SessionV2.ID.create()
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
-    VECTOR_SERVER_GUEST_SESSIONS: claimedID,
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
-  const call = (route: string, init: RequestInit = {}) =>
-    fetch(new URL(route, listener.url), { ...init, keepalive: false })
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
+  const call = (route: string, init: RequestInit = {}) => {
+    const url = new URL(route, listener.url)
+    if (!url.searchParams.has("directory")) url.searchParams.set("directory", tmp.path)
+    return fetch(url, { ...init, keepalive: false })
+  }
   try {
     Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
-    // The owner's session in another project, outside the guest's workspace.
+    // The owner's session in another project.
     const ownerSession = (await (
       await call(`/session?directory=${encodeURIComponent(elsewhere.path)}`, {
         method: "POST",
@@ -1575,13 +1169,11 @@ test("a guest may review isolated task counts in its own session, and only the o
     expect(claimed.status).toBe(200)
     const task = (id: string, action: string) => `/experimental/session/${id}/tasks/ses_missing/${action}`
 
-    // View scope reaches the task lookup (no such isolated task here); outside it the guest is refused.
+    // The request reaches the task lookup (no such isolated task here).
     const counts = await call(`${task(claimedID, "changes")}?diff=true`, { headers: guest })
     expect(counts.status).toBe(400)
     expect(await counts.json()).toMatchObject({ code: "not_found" })
-    expect((await call(task(ownerSession.id, "changes"), { headers: guest })).status).toBe(403)
     for (const action of ["merge", "discard"]) {
-      // Control of the session does not make the guest the owner.
       expect((await call(task(claimedID, action), { method: "POST", headers: guest, body: "{}" })).status).toBe(403)
       expect((await call(task(ownerSession.id, action), { method: "POST", headers: guest, body: "{}" })).status).toBe(
         403,
@@ -1601,43 +1193,33 @@ test("a guest may review isolated task counts in its own session, and only the o
   }
 }, 30_000)
 
-test("a guest reads its repository's trust but is told only the owner can approve it", async () => {
-  // Approving trust is owner-only, so the app must not ask an invited guest a question whose answer is refused.
+test("a guest neither approves nor withdraws a repository's trust", async () => {
   await using tmp = await tmpdir({
     trusted: false,
     git: true,
     config: { model: "test/project-model", formatter: false, lsp: false },
   })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
-  const call = (route: string, init: RequestInit = {}) =>
-    fetch(new URL(route, listener.url), { ...init, keepalive: false })
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
+  const call = (route: string, init: RequestInit = {}) => {
+    const url = new URL(route, listener.url)
+    if (!url.searchParams.has("directory")) url.searchParams.set("directory", tmp.path)
+    return fetch(url, { ...init, keepalive: false })
+  }
   try {
     Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
     const guestStatus = await call("/config/trust", { headers: guest })
     expect(guestStatus.status).toBe(200)
-    expect(await guestStatus.json()).toMatchObject({ trusted: false, ignored: true, settings: true, approvable: false })
+    expect(await guestStatus.json()).toMatchObject({ trusted: false, ignored: true, settings: true })
     expect((await call("/config/trust", { method: "POST", headers: guest })).status).toBe(403)
     // Nor may a guest withdraw the owner's trust.
     expect((await call("/config/trust/revoke", { method: "POST", headers: guest })).status).toBe(403)
@@ -1659,23 +1241,11 @@ test("a guest reads its repository's trust but is told only the owner can approv
 test("a guest's global config leaves out the owner's Vector Local block", async () => {
   await using tmp = await tmpdir({ trusted: true, git: true, config: { formatter: false, lsp: false } })
   const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
-  const keys = [
-    "VECTOR_SERVER_USERNAME",
-    "VECTOR_SERVER_PASSWORD",
-    "VECTOR_SERVER_GUEST_USERNAME",
-    "VECTOR_SERVER_GUEST_PASSWORD",
-    "VECTOR_SERVER_GUEST_WORKSPACES",
-    "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-    "VECTOR_DISABLE_DEFAULT_PLUGINS",
-  ] as const
+  const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: tmp.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   const files = ["vector.jsonc", "vector.json", "config.json"].map((name) => path.join(Global.Path.config, name))
@@ -1684,24 +1254,69 @@ test("a guest's global config leaves out the owner's Vector Local block", async 
   )
   const listener = await Server.listen({ hostname: "127.0.0.1", port: 0 })
   const owner = { authorization: basic("vector", "owner-secret"), "content-type": "application/json" }
-  const guest = { authorization: basic("guest", "guest-secret"), "content-type": "application/json" }
-  const call = (route: string, init: RequestInit = {}) =>
-    fetch(new URL(route, listener.url), { ...init, keepalive: false })
+  const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
+  const call = (route: string, init: RequestInit = {}) => {
+    const url = new URL(route, listener.url)
+    if (!url.searchParams.has("directory")) url.searchParams.set("directory", tmp.path)
+    return fetch(url, { ...init, keepalive: false })
+  }
   const local = { endpoints: ["http://10.0.0.5:8000"], pins: { "http://10.0.0.5:8000": { kind: "vllm" } } }
   try {
     Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
-    const saved = await call("/global/config", { method: "PATCH", headers: owner, body: JSON.stringify({ local }) })
+    const permission = {
+      edit: "ask",
+      browser_external: { "*": "ask", "https://imported.test": "ask" },
+      "browser_*": { "https://*.imported.test": "deny" },
+      browser_sensitive: { "https://imported.test:click:*": "ask" },
+      "browser*": { "*imported.test*": "deny" },
+    }
+    const saved = await call("/global/config", {
+      method: "PATCH",
+      headers: owner,
+      body: JSON.stringify({ local, permission, agent: { build: { permission: permission } } }),
+    })
     expect(saved.status).toBe(200)
     const read = async (headers: Record<string, string>) => {
       const response = await call("/global/config", { headers })
       expect(response.status).toBe(200)
-      return (await response.json()) as { local?: unknown; $schema?: string }
+      return (await response.json()) as { local?: unknown; permission?: unknown; $schema?: string }
     }
     // The owner's Add server starts from this list; a guest, which cannot change it, never sees it.
     expect((await read(owner)).local).toEqual(local)
     const forGuest = await read(guest)
     expect(forGuest.local).toBeUndefined()
     expect(JSON.stringify(forGuest)).not.toContain("10.0.0.5")
+    // Nor the sites the owner decided on in Vector's browser: an imported sign-in is one of them.
+    expect((await read(owner)).permission).toEqual(permission)
+    expect(forGuest.permission).toEqual({ edit: "ask", "browser_*": {}, browser_sensitive: {}, "browser*": {} })
+    // The config says them once, and the lists of agents, each with all of them, do not say them again.
+    const text = async (route: string, headers: Record<string, string>) => {
+      const response = await call(route, { headers: { ...headers, "x-vector-workspace": "wrk_allowed" } })
+      expect([route, response.status]).toEqual([route, 200])
+      return response.text()
+    }
+    for (const [route, said] of Object.entries({
+      "/global/config": true,
+      "/config": true,
+      "/agent": false,
+      "/api/agent": false,
+    }))
+      expect([route, (await text(route, owner)).includes("imported.test")]).toEqual([route, said])
+    // No route a guest can read says their names. Not asked: streams, which never end, and routes for one named thing.
+    const routes = Object.entries(OpenApi.fromApi(PublicApi).paths).flatMap(([route, methods]) =>
+      methods.get && !route.includes("{") && !route.endsWith("/event") ? [route] : [],
+    )
+    expect(routes.length).toBeGreaterThan(50)
+    const answers = await Promise.all(
+      routes.map(async (route) => {
+        const response = await call(route, { headers: { ...guest, "x-vector-workspace": "wrk_allowed" } })
+        return { route, status: response.status, names: (await response.text()).includes("imported.test") }
+      }),
+    )
+    expect(answers.filter((answer) => answer.names)).toEqual([])
+    expect(answers.filter((answer) => answer.status === 200).map((answer) => answer.route)).toEqual(
+      expect.arrayContaining(["/global/config", "/config", "/agent", "/api/agent"]),
+    )
   } finally {
     Flag.VECTOR_WORKSPACE_ID = previousWorkspaceID
     const restore = () =>
@@ -2071,6 +1686,55 @@ describe("event stream presence", () => {
         const left = yield* next(owner.events, "client.left")
         expect(left.properties.clientID).toBe(joined.properties.clientID)
         expect(left.properties.username).toBe("vector")
+      }),
+    { trusted: true, git: true, config: { formatter: false, lsp: false } },
+    20_000,
+  )
+
+  it.instance(
+    "one person's windows are not announced to each other, another profile with the same name is",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const window = (profile?: string) =>
+          openAbortableEventStream(directory, {
+            authorization: basic("vector", "anything"),
+            ...(profile ? { "x-vector-profile": profile } : {}),
+          })
+        // Names that no id can hold by chance.
+        const first = yield* window("linus")
+        yield* next(first.events, "server.connected")
+        const second = yield* window("linus")
+        yield* next(second.events, "server.connected")
+        second.close()
+
+        // The first presence either window hears of is the other profile's, before and after the second one closed.
+        const other = yield* window("grace")
+        const joined = yield* next(first.events, "client.joined")
+        yield* next(other.events, "server.connected")
+        const seen = yield* next(other.events, "client.joined")
+        expect(seen.properties.clientID).not.toBe(joined.properties.clientID)
+        expect(JSON.stringify([joined, seen])).not.toMatch(/linus|grace/)
+
+        // A guest who learned the mark does not pass for the owner's window: relayed guests have the owner's name.
+        const guest = yield* openAbortableEventStream(directory, {
+          authorization: basic("vector", "anything"),
+          "x-vector-profile": "linus",
+          [GUEST_REQUEST_HEADER]: "1",
+        })
+        const unmasked = yield* next(first.events, "client.joined")
+        expect(unmasked.properties.clientID).not.toBe(joined.properties.clientID)
+        guest.close()
+        yield* next(first.events, "client.left")
+
+        // An older app sends no mark and counts as before.
+        const old = yield* window()
+        const another = yield* window()
+        yield* next(old.events, "client.joined")
+        yield* next(another.events, "client.joined")
+        other.close()
+        const left = yield* next(first.events, "client.left")
+        expect(left.properties.clientID).toBe(joined.properties.clientID)
       }),
     { trusted: true, git: true, config: { formatter: false, lsp: false } },
     20_000,

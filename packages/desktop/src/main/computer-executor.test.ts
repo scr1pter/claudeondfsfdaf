@@ -1,3 +1,4 @@
+import { encodeFrame } from "./computer-protocol"
 import { afterEach, describe, expect, test } from "bun:test"
 import { ComputerSensitive } from "@vectordevai/core/computer/sensitive"
 import { ComputerProgram } from "@vectordevai/core/computer/program"
@@ -85,7 +86,7 @@ function fixture(options: FakeOptions & { mode?: Computer.Mode; pointer?: "ask" 
       return () => void exits.delete(callback)
     },
   }
-  const client = createHelperClient(channel, { clock })
+  const client = createHelperClient(channel, { clock, onBroken: () => state.breakHelper?.() })
   const backend = new NativeHelperBackend(client, options.platform === "windows" ? "local-windows" : "local-macos")
   const prefs = {
     ...defaultPrefs(options.platform === "windows" ? "win32" : "darwin"),
@@ -118,6 +119,7 @@ function fixture(options: FakeOptions & { mode?: Computer.Mode; pointer?: "ask" 
     visible: false,
     request: 0,
     permission: 0,
+    breakHelper: undefined as (() => void) | undefined,
   }
   const settings = {
     get: () => resolve(prefs, policy, state.always),
@@ -170,7 +172,14 @@ function fixture(options: FakeOptions & { mode?: Computer.Mode; pointer?: "ask" 
       await state.approvedWait
       return identities
     },
-    helper: { setRunActive() {}, async resume() {} },
+    helper: {
+      setRunActive() {},
+      async resume() {},
+      onBroken(callback) {
+        state.breakHelper = callback
+        return () => {}
+      },
+    },
     exclusions: () => ({ vectorPids: [helper.desktop.app("vector")!.pid], vectorWindowIds: ["vector-1"] }),
     async abort(scope) {
       state.aborts.push(scope.rootSessionID)
@@ -455,6 +464,11 @@ function fixture(options: FakeOptions & { mode?: Computer.Mode; pointer?: "ask" 
     sent,
     paths,
     blockOps,
+    /** A raw answer from the helper's side of the wire. */
+    reply(value: unknown) {
+      const bytes = encodeFrame(value as never)
+      for (const callback of [...data]) callback(bytes)
+    },
     blocked,
     call,
     run,
@@ -702,6 +716,15 @@ test("background fallback belongs to the hit-tested app rather than the app curr
   }
 })
 
+test("a run given back because the person stopped it ends as stopped", async () => {
+  for (const stopped of [undefined, true]) {
+    const fake = fixture()
+    await fake.acquire()
+    await fake.run("release", stopped ? { stopped } : {})
+    expect(fake.controller.state().phase).toBe(stopped ? "stopped" : "done")
+  }
+})
+
 test("disconnect cancels a waiting act, releases input and drops its holder", async () => {
   const fake = fixture()
   await fake.acquire()
@@ -744,6 +767,85 @@ test("cancelling exact queued or completed acquire keys never stops the holder",
   expect(fake.controller.state().holder?.sessionID).toBe(ROOT.rootSessionID)
   expect(fake.state.aborts).toEqual([])
 })
+
+test("an action a helper could not vouch for ends as paused, is never sent again and needs a new look", async () => {
+  const fake = fixture()
+  await fake.acquire()
+  const notes = await fake.grant("notes")
+  const shot = await fake.run("screenshot", { scope: { app: { key: notes.key } }, budget: BUDGET })
+  fake.blockOps.add("input.key")
+  const act = fake.call("act", {
+    frame: shot.frame.id,
+    steps: [{ kind: "key", combo: ["ArrowLeft"], repeat: 1 }],
+    allowedApps: [notes.key],
+    settleMs: 0,
+  })
+  const result = act.promise.catch((error) => error)
+  await until(() => fake.blocked.length === 1)
+  fake.state.breakHelper!()
+  expect(await result).toMatchObject({ code: "paused" })
+  fake.blockOps.delete("input.key")
+  fake.deliverBlocked()
+  await flush()
+  expect(await fake.executor.control("resume")).toBe(true)
+  await flush()
+  expect(fake.controller.state().phase).toBe("working")
+  expect(fake.sent.filter((request) => request.op === "input.key")).toHaveLength(1)
+  // The earlier screenshot is gone: acting on it needs a new one.
+  const stale = await fake
+    .run("act", {
+      frame: shot.frame.id,
+      steps: [{ kind: "move", at: { x: 40, y: 80 } }],
+      allowedApps: [notes.key],
+      settleMs: 0,
+    })
+    .catch((error) => error)
+  expect(stale).toMatchObject({ code: "stale_frame" })
+})
+
+// The Windows helper's answers (U60B): only the first two carry `restart`.
+for (const [reason, code, restart] of [
+  ["input_release_unproven", "unavailable", true],
+  ["action_unconfirmed", "changed", true],
+  ["action_unconfirmed", "no_ui_tree", true],
+  ["app_not_responding", "no_ui_tree", false],
+  ["outcome_unknown", "failed", false],
+  [undefined, "unavailable", false],
+] as const)
+  test(`${reason ?? "a plain refusal"} (${code}) ${restart ? "pauses for a fresh helper" : "asks for no fresh helper"}, and the action is never sent again`, async () => {
+    const fake = fixture()
+    await fake.acquire()
+    const notes = await fake.grant("notes")
+    fake.blockOps.add("input.key")
+    const act = fake.call("act", {
+      steps: [{ kind: "key", combo: ["ArrowLeft"], repeat: 1 }],
+      allowedApps: [notes.key],
+      settleMs: 0,
+    })
+    const result = act.promise.catch((error) => error)
+    await until(() => fake.blocked.length === 1)
+    const wire = fake.sent.findLast((request) => request.op === "input.key")!
+    fake.blockOps.delete("input.key")
+    fake.reply({
+      id: wire.id,
+      ok: false,
+      code,
+      error: "Synthetic refusal.",
+      ...(reason ? { reason } : {}),
+      ...(restart ? { restart: true } : {}),
+    })
+    const settled = await result
+    await flush()
+    expect(fake.controller.state().problem).toBe(restart ? "helper_restart" : undefined)
+    if (restart) {
+      expect(settled).toMatchObject({ code: "paused" })
+      expect(fake.controller.state().phase).toBe("paused")
+      expect(await fake.executor.control("resume")).toBe(true)
+      await flush()
+    }
+    expect(fake.controller.state().phase).toBe("working")
+    expect(fake.sent.filter((request) => request.op === "input.key")).toHaveLength(1)
+  })
 
 test("late input from an old task cannot enter a successor's native session", async () => {
   const fake = fixture()
@@ -1588,6 +1690,49 @@ test("a live field switch after the first text chunk prevents the remaining text
   )
 })
 
+test("a step refused midway says how many of the call's steps ran before it", async () => {
+  const fake = fixture()
+  await fake.acquire()
+  const notes = await fake.grant("notes")
+  const typed = () => fake.helper.log.filter((entry) => entry.kind === "input" && entry.op === "type")
+  const gone: Computer.Step = { kind: "click", at: { ref: "ui_999" }, button: "left", count: 1, modifiers: [] }
+  const act = (steps: Computer.Step[]) =>
+    fake.run("act", { steps, allowedApps: [notes.key], settleMs: 0 }).catch((error) => error)
+  const refused = await act([{ kind: "type", text: "First" }, gone, { kind: "type", text: "Third" }])
+  expect(refused).toMatchObject({ code: "stale_ref", done: 1 })
+  expect(typed()).toHaveLength(1)
+  // One refused at its first step says no more than why.
+  const first = await act([gone])
+  expect(first).toMatchObject({ code: "stale_ref" })
+  expect(first.done).toBeUndefined()
+})
+
+test("taking over midway says how many of the call's steps ran, and leaves out the one on its way", async () => {
+  const fake = fixture()
+  await fake.acquire()
+  const notes = await fake.grant("notes")
+  const inputs = () => fake.sent.filter((request) => request.op === "input.type").length
+  fake.state.onRequest = (request) => {
+    if (request.op !== "input.type" || inputs() < 2) return
+    fake.state.onRequest = undefined
+    void fake.controller.pause("button").catch(() => {})
+  }
+  const taken = await fake
+    .run("act", {
+      steps: [
+        { kind: "type", text: "First" },
+        { kind: "type", text: "Second" },
+        { kind: "type", text: "Third" },
+      ],
+      allowedApps: [notes.key],
+      settleMs: 0,
+    })
+    .catch((error) => error)
+  expect(taken).toMatchObject({ code: "paused", done: 1 })
+  expect(inputs()).toBe(2)
+  expect(fake.controller.state().phase).toBe("paused")
+})
+
 test("a timed key hold releases and an injected Escape suspends only its own shortcut", async () => {
   const fake = fixture({ platform: "windows" })
   await fake.acquire()
@@ -1689,7 +1834,7 @@ test("a background pointer refusal explains the foreground request using the che
     settleMs: 0,
   })
   expect(result.waiting?.reason).toBe("pointer")
-  expect(fake.controller.state().step).toBe("Notes needs the screen; Vector Hands will ask before using your mouse.")
+  expect(fake.controller.state().step).toBe("“Notes” needs the screen; Vector Hands will ask before using your mouse.")
 })
 
 test("a background wait does not inspect or require approval for the app the user has in front", async () => {

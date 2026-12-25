@@ -1015,7 +1015,6 @@ Principle 5 ("every spawn site consults the isolation floor") holds for the 6 `l
 | `engine/src/plugin/snowflake-cortex.ts` | url-opener | The external-browser sign-in opens the authorize URL (:484) inside the auth method's `authorize` (:474), reached only from a person's provider sign-in: `ProviderAuth.authorize` (`provider/auth.ts:236`) from the provider authorize route (`handlers/provider.ts:115`), or `vector providers login` (`cli/cmd/providers.ts:101`). It is an internal plugin, so `assertExternalCodeAllowed` does not cover it; no agent tool reaches provider sign-in. |
 | `engine/src/cli/cmd/web.ts` | url-opener | `vector web` opens the local UI (:75, :79). |
 | `engine/src/cli/vector-account.ts` | url-opener | `vector login`, or the account gate on a person's first interactive run (`ensureVectorAccount`, called from `index.ts:164`, logs in at :438 and refuses without a TTY at :431), opens the approval page (:250). |
-| `engine/src/cli/cmd/invite.ts` | url-opener | `vector invite --open` (:138). |
 | `engine/src/mcp/sdk.ts` | re-export | Re-exports `StdioClientTransport` (:17) for `mcp/index.ts`'s `instanceof` check (:676); only `mcp/stdio.ts` constructs it (T9). |
 
 Counts: launch 6, pty-backend 2, required-refusal 2, fixed-helper 5, type-only 2,

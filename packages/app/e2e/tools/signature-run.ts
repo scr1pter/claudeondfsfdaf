@@ -91,7 +91,7 @@ async function main(argv: string[]) {
     const boardFiles = states.map((state) => join(out, "board", `${slug(state.id)}.png`))
     const appFiles = states.map((state) => join(out, "app", `${slug(state.id)}.png`))
     const wallFiles = states.map((state) => join(out, "wall", `${slug(state.id)}.png`))
-    const boardShots = await shootBoards(states.map((state, index) => ({ board, out: boardFiles[index]!, props: state.props, clip: "window" as const, masks: state.masks, wall: wallFiles[index]! })), browser)
+    const boardShots = await shootBoards(states.map((state, index) => ({ board: def.board, out: boardFiles[index]!, props: state.drawn, clip: "window" as const, masks: state.masks, wall: wallFiles[index]! })), browser)
     // The app is given the sidebar width the board drew on this machine (see withSidebarWidth) and the board's wallpaper.
     const appShots = await shootApp(states.map((state, index) => ({ state: withSidebarWidth(state, boardShots[index]!.sidebar), out: appFiles[index]!, baseURL, wall: boardShots[index]!.wall })), browser)
 

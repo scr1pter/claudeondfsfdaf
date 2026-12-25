@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process"
 import { access, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { stripVTControlCharacters } from "node:util"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { CommandSecrets } from "@vectordevai/core/pty/command-secrets"
 import { agentEnvironment, resolveAgentPath, shimmedCommand } from "./external-agents"
 
 const MAX_OUTPUT_BYTES = 80_000
@@ -161,7 +163,11 @@ async function runCheck(
         },
         (error, stdout, stderr) => {
           const raw = `${stdout || ""}${stderr ? `${stdout ? "\n" : ""}${stderr}` : ""}`
-          const output = raw.length > MAX_OUTPUT_BYTES ? `${raw.slice(0, MAX_OUTPUT_BYTES)}\n… output truncated` : raw
+          // The agent asked to repair a failure and the workspace's log get this text. It is masked whole, as the output
+          // of a command that failed in a terminal is, so no cut leaves a part of a secret.
+          const masked = CommandSecrets.mask(stripVTControlCharacters(raw), env)
+          const output =
+            masked.length > MAX_OUTPUT_BYTES ? `${masked.slice(0, MAX_OUTPUT_BYTES)}\n… output truncated` : masked
           // ENOENT covers a missing runner, but the common case in an isolated
           // workspace is a runner that exists and a project-local binary that
           // does not: a git worktree never carries gitignored node_modules, so

@@ -1,19 +1,24 @@
 import { afterEach, expect } from "bun:test"
+import fs from "node:fs/promises"
+import path from "node:path"
 import { Effect, Layer, Stream } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FreeModels } from "@vectordevai/core/free-models"
+import { Global } from "@vectordevai/core/global"
 import { ModelPlans } from "@vectordevai/core/model-plans"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { FREE_MODEL_FALLBACKS } from "@vectordevai/schema/free-model"
 import { LLMEvent } from "@vectordevai/llm"
+import { Config } from "@/config/config"
 import { WorkflowOwner } from "@/orchestration/owner"
 import { WorkflowRuns } from "@/orchestration/runs"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { LLM } from "@/session/llm"
+import { TaskManager } from "@/task/manager"
 import { disposeAllInstances } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 import { testProviderConfig } from "../lib/test-provider"
@@ -39,8 +44,9 @@ const auto = { providerID: ProviderV2.ID.make(ModelPlans.PROVIDER_ID), modelID: 
 const selectedFree = FREE_MODEL_FALLBACKS[0]!
 const free = { providerID: ProviderV2.ID.make("vector"), modelID: ModelV2.ID.make(selectedFree.id) }
 const calls: { agent: string; provider: string; model: string }[] = []
+const nodes = LayerNode.group([WorkflowOwner.node, WorkflowRuns.node, Session.node, Config.node, TaskManager.node])
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([WorkflowOwner.node, WorkflowRuns.node, Session.node]), [
+  AppNodeBuilder.build(nodes, [
     [RuntimeFlags.node, RuntimeFlags.layer({ backgroundSubagents: true, noteQuietMs: 10, noteHoldMs: 30 })],
     [
       FreeModels.credentialsNode,
@@ -126,6 +132,67 @@ it.instance(
       expect(detail.task.status, detail.report).toBe("completed")
       expect(calls).toEqual([{ agent: "explore", provider: ModelPlans.PROVIDER_ID, model: model.id }])
       expect(String((yield* sessions.get(parent.id)).model?.id)).toBe(ModelPlans.AUTO_ID)
+      // Its limits name no dollars.
+      const manager = yield* TaskManager.Service
+      const listed = yield* manager.list({ sessionID: parent.id })
+      expect("limits" in listed ? listed.limits : undefined).toMatchObject({ launched: 1, maxPerRequest: 32 })
+      expect("limits" in listed ? listed.limits?.spend : undefined).toBeUndefined()
+    }),
+  options,
+)
+
+it.instance(
+  "the plan names the checker's model only when it is another one than the stage's",
+  () =>
+    Effect.gen(function* () {
+      const runs = yield* WorkflowRuns.Service
+      // The models subagents may use besides the session's own are the user's to allow, never a repository's.
+      const file = path.join(Global.Path.config, "vector.json")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.dirname(file), { recursive: true })
+        await fs.writeFile(file, JSON.stringify({ sizing: { subagents: { models: ["lmstudio/test-model"] } } }))
+      })
+      yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(file, { force: true })))
+      const config = yield* Config.Service
+      yield* config.invalidate()
+      const checker = {
+        prompt: "Check the review: {{output}}",
+        output: {
+          schema: {
+            type: "object",
+            properties: { approved: { type: "boolean" } },
+            required: ["approved"],
+            additionalProperties: false,
+          },
+        },
+        until: { path: "approved", equals: true },
+      }
+      const verify = (model?: string) =>
+        runs
+          .preview(
+            {
+              spec: JSON.stringify({
+                ...spec,
+                stages: [{ ...spec.stages[0], verify: { ...checker, ...(model ? { model } : {}) } }],
+              }),
+            },
+            { agent: "build", model: auto },
+          )
+          .pipe(
+            Effect.map((preview) => {
+              expect(preview.issues).toEqual([])
+              const stage = preview.plan?.stages[0]
+              if (!stage || stage.kind === "connect") throw new Error("The fixture must be an agent stage.")
+              expect(stage.model).toBe(`${auto.providerID}/${auto.modelID}`)
+              return stage.verify
+            }),
+          )
+      expect(yield* verify()).toEqual({ agent: "explore", maxRounds: 2 })
+      expect(yield* verify("lmstudio/test-model")).toEqual({
+        agent: "explore",
+        maxRounds: 2,
+        model: "lmstudio/test-model",
+      })
     }),
   options,
 )

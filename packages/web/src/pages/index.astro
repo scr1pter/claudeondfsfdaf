@@ -1,14 +1,13 @@
 ---
 import Lander from "../components/Lander.astro"
 import MarketingLayout from "../components/marketing/MarketingLayout.astro"
-import { brainRelease } from "../data/vector-releases"
 
 export const prerender = true
 ---
 
 <MarketingLayout
-  title="Vector — the self-evolving, low-cost AI agentic harness"
-  description={`The self-evolving, low-cost AI agentic harness for your code. Vector Brain is ${brainRelease.kicker}. Free with a Vector account, free models included.`}
+  title="Vector: the devtool for solopreneurs and micro-startups"
+  description="For people who write code and work with agents. Free with a Vector account, on macOS, Windows and Linux."
 >
   <p class="account-deleted" data-account-deleted role="status" hidden>Your Vector account was deleted.</p>
   <script is:inline data-account-deleted-script>

@@ -483,6 +483,19 @@ describe("bridge server", () => {
     })
   })
 
+  test("a refusal midway carries how many steps ran before it", async () => {
+    const bridge = await start({
+      run: () => Promise.reject(new ComputerError("stale_ref", "That control is gone.", 2)),
+      cancel: () => {},
+    })
+    expect(await (await post(bridge, REQUESTS.act)).json()).toEqual({
+      ok: false,
+      code: "stale_ref",
+      error: "That control is gone.",
+      done: 2,
+    })
+  })
+
   test("a long or astral ComputerError text still fits the wire and keeps its code", async () => {
     const messages = ["x".repeat(5000), "\u{1F600}".repeat(2000), `a${"\u{1F600}".repeat(1999)}`]
     for (const message of messages) {

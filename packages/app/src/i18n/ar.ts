@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "مقترح",
   "command.category.view": "عرض",
@@ -267,6 +268,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "يمكن إرفاق الصور أو ملفات PDF أو الملفات النصية فقط هنا.",
   "prompt.toast.modelAgentRequired.title": "حدد وكيلاً ونموذجاً",
   "prompt.toast.modelAgentRequired.description": "اختر وكيلاً ونموذجاً قبل إرسال الموجه.",
+  "prompt.zdr.waiting":
+    "لم تُرسل بعد. يتحقق Vector مما يسمح به عدم الاحتفاظ بالبيانات، وسيرسل رسالتك عندما يعرف ذلك. إذا غيّرت الرسالة قبل ذلك، فأرسلها مرة أخرى.",
+  "prompt.zdr.unknown.title": "لم تُرسل رسالتك",
+  "prompt.zdr.unknown.description":
+    "لا يستطيع Vector معرفة ما إذا كان عدم الاحتفاظ بالبيانات مفعّلاً، لذلك تبقى رسالتك هنا. أرسلها مرة أخرى لإعادة التحقق.",
+  "prompt.zdr.dropped.description":
+    "كان Vector لا يزال يتحقق منها قبل إرسالها. وهي باقية في مربع الرسالة حيث كتبتها، ويمكنك إرسالها مرة أخرى.",
   "prompt.toast.worktreeCreateFailed.title": "فشل إنشاء شجرة العمل",
   "prompt.toast.sessionCreateFailed.title": "فشل إنشاء الجلسة",
   "prompt.toast.shellSendFailed.title": "فشل إرسال أمر shell",
@@ -286,6 +294,8 @@ export const dict = {
   "mcp.signIn.steps":
     "فتح Vector صفحة تسجيل الدخول في متصفحك. بعد موافقتك، ينتقل المتصفح إلى صفحة لا يتم تحميلها، لأن محرك Vector يعمل على جهاز كمبيوتر آخر. انسخ العنوان الكامل لتلك الصفحة من شريط العناوين والصقه هنا.",
   "mcp.signIn.field": "عنوان الصفحة التي لم يتم تحميلها",
+  "mcp.signIn.noBrowser": "تعذر على Vector فتح متصفح. افتح هذا الرابط على هذا الكمبيوتر لتسجيل الدخول: {{url}}",
+  "mcp.signIn.open": "فتح صفحة تسجيل الدخول",
   "mcp.signIn.openAgain": "افتح صفحة تسجيل الدخول مرة أخرى",
   "mcp.signIn.finish": "إنهاء تسجيل الدخول",
   "mcp.signIn.problem.invalid": "هذا ليس عنوان ويب. الصق العنوان الكامل من شريط عناوين المتصفح.",
@@ -393,10 +403,14 @@ export const dict = {
   "toast.workspace.disabled.title": "تم تعطيل مساحات العمل",
   "toast.workspace.disabled.description": "يتم عرض worktree الرئيسي فقط في الشريط الجانبي",
   "toast.permissions.autoaccept.on.title": "يتم قبول الأذونات تلقائيًا",
-  "toast.permissions.autoaccept.on.description":
-    "تتم الموافقة على طلبات الأذونات تلقائيًا. تغييرات حسابات Vector Cloud وإجراءات المتصفح الحساسة واستخدام الكمبيوتر واستدعاءات الأدوات المتكررة تظل تطلب الإذن.",
+  "toast.permissions.autoaccept.on.description": `تتم الموافقة على طلبات الأذونات تلقائيًا. تغييرات حسابات Vector Cloud وإجراءات المتصفح الحساسة و${Hands.NAME} واستدعاءات الأدوات المتكررة تظل تطلب الإذن.`,
   "toast.permissions.autoaccept.off.title": "تم إيقاف قبول الأذونات تلقائيًا",
   "toast.permissions.autoaccept.off.description": "ستتطلب طلبات الأذونات موافقة",
+  "toast.permissions.mode.failed.title": "تعذر على Vector تغيير الوضع",
+  "toast.permissions.mode.unknown.description":
+    "تعذّر على Vector التحقق مما إذا كان يُسأل هنا قبل التعديلات والأوامر. لم يُرسل أو يتغيّر أي شيء. حاول مرة أخرى.",
+  "toast.permissions.mode.refused.description":
+    "ضُبطت هذه المحادثة على Manual في نافذة أخرى أو على كمبيوتر آخر. غيّر الوضع هناك، أو ابدأ محادثة جديدة.",
   "toast.model.none.title": "لم يتم تحديد نموذج",
   "toast.model.none.description": "قم بتوصيل موفر لتلخيص هذه الجلسة",
   "toast.file.loadFailed.title": "فشل تحميل الملف",
@@ -719,7 +733,7 @@ export const dict = {
   "settings.permissions.section.tools": "الأدوات",
   "settings.permissions.toast.updateFailed.title": "فشل تحديث الأذونات",
   "settings.permissions.page.description":
-    "قاعدة كل أداة لوكيل {{agent}} في هذا المجلد، من إعداداتك وافتراضيات Vector. لتغيير قاعدة، عدّل permission في ملف إعداداتك.",
+    "قاعدة كل أداة لوكيل {{agent}} في هذا المجلد، من إعداداتك وافتراضيات Vector. لتغيير قاعدة، عدّل permission في ملف إعداداتك. في وضع Manual، يسأل Vector أيضًا قبل كل تعديل وكل أمر لا يسمح به ملف إعداداتك.",
   "settings.permissions.approved.title": "مسموح دائمًا",
   "settings.permissions.approved.description":
     "ما أجبت عنه بـ «السماح دائمًا» في هذا المجلد. يبقى مسموحًا حتى تغلق Vector. أزل أحدها ليُطلب منك مجددًا.",
@@ -783,6 +797,7 @@ export const dict = {
     "تشغيل أمر shell خارج بيئة shell المعزولة. يتيح «السماح دائمًا» لكل أمر لاحق يتعذّر عزله أن يعمل خارجها دون سؤال",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "فتح محطة طرفية خارج بيئة shell المعزولة. يُطلب الإذن في كل مرة",
+  "session.permission.read.link": "{{name}} رابط إلى {{target}}",
   "session.permission.unsandboxed.command": "الأمر",
   "session.delete.failed.title": "فشل حذف الجلسة",
   "session.delete.title": "حذف الجلسة",

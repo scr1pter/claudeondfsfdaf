@@ -1,61 +1,22 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { Portal } from "solid-js/web"
-import { createStore } from "solid-js/store"
-import { cronFor } from "@vectordevai/core/review/schedule"
-import { ACTIONS_COPY, agentsApi, agentsView } from "@/features/github-agents/agents-model"
-import { useAgentsStatus } from "@/features/github-agents/use-status"
+import { ACTIONS_COPY } from "@/features/github-agents/agents-model"
+import type { AutomationRepository, AutomationSession } from "./automations-api"
 import {
   automationTargetResults,
-  buildAutomationInput,
   describeAutomationNextRun,
   describeAutomationTargets,
   describeMissedRuns,
   describeRecurrence,
   sortAutomations,
-  supportsGithubSchedule,
   SUGGESTIONS,
+  WEEKDAY_NAMES,
   type AutomationInput,
   type AutomationRecord,
   type Recurrence,
   type Suggestion,
 } from "./schedule-model"
-
-// A repository an automation can run in.
-export type AutomationRepository = { directory: string; name: string }
-
-// A session an automation can continue instead of opening a new one.
-// `directory` is where the session actually lives — a session in a sandbox is
-// not addressable from the repository worktree — while `repository` is the
-// worktree it is listed under.
-export type AutomationSession = { id: string; title: string; directory: string; repository: string }
-
-// The desktop scheduler, as the renderer sees it over IPC. Structurally the
-// preload's AgentTeamsAPI-style `scheduledAgents` bridge; on the web build the
-// whole object is absent, which is how every surface here knows to explain
-// itself instead of rendering controls that cannot work.
-export type AutomationsApi = {
-  list: (scope?: { directory?: string; parentSessionId?: string }) => Promise<AutomationRecord[]>
-  create: (input: {
-    title?: string
-    prompt: string
-    model?: { providerID: string; id: string; variant?: string }
-    recurrence?: Recurrence
-    directory?: string
-    targets?: { directory: string; sessionId?: string }[]
-    parentSessionId?: string
-    runAt: string
-  }) => Promise<AutomationRecord>
-  cancel: (id: string) => Promise<AutomationRecord | undefined>
-  // Older desktop builds shipped only `cancel`, so callers must fall back
-  // rather than let pause silently do nothing.
-  setPaused?: (id: string, paused: boolean) => Promise<AutomationRecord | undefined>
-  remove: (id: string) => Promise<AutomationRecord[]>
-}
-
-export function automationsApi() {
-  return (globalThis.window?.api as (Record<string, unknown> & { scheduledAgents?: AutomationsApi }) | undefined)
-    ?.scheduledAgents
-}
+import { useAutomationForm } from "./use-automation-form"
 
 const REPEATS = [
   { kind: "once", label: "Once" },
@@ -64,18 +25,9 @@ const REPEATS = [
   { kind: "weekly", label: "Weekly" },
 ] as const
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-
 const FIELD =
   "w-full rounded-[10px] border border-[color:var(--vx-line)] bg-white/[0.045] px-3 py-2 text-[13.5px] text-white outline-none placeholder:text-white/35 focus:border-[color:var(--vx-purple)]"
 const LABEL = "block text-[11px] font-semibold uppercase tracking-[0.09em] text-white/40"
-
-// datetime-local wants "YYYY-MM-DDTHH:mm" in LOCAL time. toISOString() would
-// shift by the timezone offset and schedule the run at the wrong hour.
-function localDateTimeValue(date: Date) {
-  const pad = (value: number) => String(value).padStart(2, "0")
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
 
 export function Automations(props: {
   open: boolean
@@ -87,6 +39,8 @@ export function Automations(props: {
   // Preselected in the form, so opening this from a focused repository does not
   // make the user find it again.
   focusedRepository?: string
+  modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
+  heldIn?: Parameters<typeof useAutomationForm>[0]["heldIn"]
   onClose: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
   onTogglePause: (id: string, paused: boolean) => void
@@ -239,6 +193,8 @@ export function Automations(props: {
                     repositories={props.repositories}
                     sessions={props.sessions}
                     focusedRepository={props.focusedRepository}
+                    modelIn={props.modelIn}
+                    heldIn={props.heldIn}
                     onCancel={() => setComposing(false)}
                     onCreate={async (input) => {
                       const created = await props.onCreate(input)
@@ -417,191 +373,25 @@ function AutomationForm(props: {
   repositories: AutomationRepository[]
   sessions: AutomationSession[]
   focusedRepository?: string
+  modelIn?: Parameters<typeof useAutomationForm>[0]["modelIn"]
+  heldIn?: Parameters<typeof useAutomationForm>[0]["heldIn"]
   onCancel: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
 }) {
-  const [title, setTitle] = createSignal(props.seed?.title ?? "")
-  const [prompt, setPrompt] = createSignal(props.seed?.prompt ?? "")
-  const seeded = props.seed?.recurrence
-  const [kind, setKind] = createSignal<Recurrence["kind"]>(seeded?.kind ?? "daily")
-  const [at, setAt] = createSignal(
-    seeded?.kind === "once"
-      ? localDateTimeValue(new Date(seeded.at))
-      : localDateTimeValue(new Date(Date.now() + 3_600_000)),
-  )
-  const [time, setTime] = createSignal(seeded && seeded.kind !== "once" ? seeded.time : "09:00")
-  const [weekday, setWeekday] = createSignal(seeded?.kind === "weekly" ? seeded.weekday : 1)
-  // Keyed by repository worktree. The value carries the directory the run
-  // happens in, which differs from the worktree when the picked session lives
-  // in a sandbox. A missing key means the repository is not selected.
-  const [selection, setSelection] = createSignal<Record<string, { directory: string; sessionId: string }>>(
-    props.focusedRepository ? { [props.focusedRepository]: { directory: props.focusedRepository, sessionId: "" } } : {},
-  )
-  const [submitting, setSubmitting] = createSignal(false)
-  const [github, setGithub] = createStore<{
-    enabled: boolean
-    error?: string
-    url?: string
-    pending: boolean
-    operationId: string
-  }>({ enabled: false, pending: false, operationId: crypto.randomUUID() })
-  let scheduleOperation = 0
-
-  const drafts = createMemo(() =>
-    props.repositories.map((repository) => ({
-      directory: selection()[repository.directory]?.directory ?? repository.directory,
-      enabled: repository.directory in selection(),
-      sessionId: selection()[repository.directory]?.sessionId ?? "",
-    })),
-  )
-  const built = createMemo(() =>
-    buildAutomationInput(
-      { title: title(), prompt: prompt(), targets: drafts(), kind: kind(), at: at(), time: time(), weekday: weekday() },
-      new Date(),
-    ),
-  )
-  const directory = createMemo(() => {
-    const selected = drafts().filter((target) => target.enabled)
-    return supportsGithubSchedule(kind(), selected) ? selected[0].directory : undefined
-  })
-  const remote = useAgentsStatus(directory, () => {
-    scheduleOperation += 1
-    if (github.pending) setSubmitting(false)
-    setGithub({ enabled: false, error: undefined, url: undefined, pending: false })
-  })
-  const githubAvailable = createMemo(() => {
-    const status = remote.state.status
-    return (
-      !!directory() &&
-      !!status &&
-      agentsView(status).kind === "ready" &&
-      status.canDispatch &&
-      !!status.repositoryId &&
-      !!status.authorityId &&
-      agentsView(status).scheduled
-    )
-  })
-  const cron = createMemo(() => {
-    const result = built()
-    return result.ok ? cronFor(result.input.recurrence, Intl.DateTimeFormat().resolvedOptions().timeZone) : undefined
-  })
-  const scheduleInputKey = createMemo(() =>
-    JSON.stringify({
-      draft: built(),
-      cwd: directory(),
-      cron: cron(),
-      epoch: remote.state.authorityEpoch,
-      repositoryId: remote.state.status?.repositoryId,
-      repository: remote.state.status?.repo,
-      authorityId: remote.state.status?.authorityId,
-      defaultBranch: remote.state.status?.defaultBranch,
-      publicRepository: remote.state.status?.publicRepository,
-      workflow: remote.state.status?.workflow,
-      options: remote.state.status?.options,
-    }),
-  )
-  createEffect(() => {
-    scheduleInputKey()
-    setGithub({ error: undefined, url: undefined, operationId: crypto.randomUUID() })
-  })
-  createEffect(() => {
-    directory()
-    kind()
-    githubAvailable()
-    setGithub({ enabled: false, error: undefined, url: undefined })
-  })
-
-  const toggle = (repository: string) => {
-    const next = { ...selection() }
-    if (repository in next) delete next[repository]
-    else next[repository] = { directory: repository, sessionId: "" }
-    setSelection(next)
-  }
-
-  const pickSession = (repository: string, sessionId: string) => {
-    const session = props.sessions.find((item) => item.id === sessionId)
-    setSelection({
-      ...selection(),
-      [repository]: { directory: session?.directory ?? repository, sessionId: session ? session.id : "" },
-    })
-  }
-
-  // Either the reason the form cannot be submitted, or what it will actually do
-  // — the same sentence answers "why is this disabled" and "what am I creating".
-  const summary = createMemo(() => {
-    const result = built()
-    if (!result.ok) return result.error
-    return `${describeRecurrence(result.input.recurrence)} · first run ${new Date(result.input.runAt).toLocaleString()}`
-  })
-
-  const submit = async (event: Event) => {
-    event.preventDefault()
-    const result = built()
-    if (!result.ok || submitting()) return
-    if (github.enabled) {
-      const api = agentsApi()
-      const cwd = directory()
-      const schedule = cron()
-      const status = remote.state.status
-      const expectedRepositoryId = status?.repositoryId
-      const authorityId = status?.authorityId
-      if (!api || !cwd || !schedule || !status || !expectedRepositoryId || !authorityId || !githubAvailable()) return
-      const operation = ++scheduleOperation
-      const requestedKey = scheduleInputKey()
-      const existing = status.options?.schedules ?? []
-      if (existing.length >= 20 || existing.some((entry) => entry.cron === schedule.cron)) {
-        setGithub(
-          "error",
-          "This workflow already has this UTC schedule or has reached its schedule limit. Review its existing schedules in Settings > GitHub.",
-        )
-        return
-      }
-      setSubmitting(true)
-      setGithub({ error: undefined, url: undefined, pending: true })
-      await api
-        .schedules({
-          cwd,
-          expectedRepositoryId,
-          authorityId,
-          operationId: github.operationId,
-          schedules: [
-            ...existing,
-            { id: `automation-${crypto.randomUUID()}`, cron: schedule.cron, prompt: result.input.prompt },
-          ],
-        })
-        .then((value) => {
-          if (operation === scheduleOperation && requestedKey === scheduleInputKey()) setGithub("url", value.url)
-        })
-        .catch(() => {
-          if (operation === scheduleOperation && requestedKey === scheduleInputKey())
-            setGithub(
-              "error",
-              "The schedule result may be uncertain. Check open pull requests before continuing. Vector does not resend automatically.",
-            )
-        })
-      if (operation === scheduleOperation) {
-        setGithub("pending", false)
-        setSubmitting(false)
-      }
-      return
-    }
-    setSubmitting(true)
-    await props.onCreate(result.input)
-    setSubmitting(false)
-  }
+  const form = useAutomationForm(props)
 
   return (
-    <form class="mt-10 rounded-[12px] border border-[color:var(--vx-line)] bg-white/[0.025] p-5" onSubmit={submit}>
+    <form class="mt-10 rounded-[12px] border border-[color:var(--vx-line)] bg-white/[0.025] p-5" onSubmit={form.submit}>
       <label class={LABEL} for="automation-prompt">
         What should Vector do, every time?
       </label>
       <textarea
         id="automation-prompt"
         rows={3}
-        value={prompt()}
+        value={form.prompt()}
         placeholder="Summarise what changed since yesterday and open issues for anything broken"
         class={`mt-2 resize-y ${FIELD}`}
-        onInput={(event) => setPrompt(event.currentTarget.value)}
+        onInput={(event) => form.setPrompt(event.currentTarget.value)}
       />
 
       <label class={`mt-5 ${LABEL}`} for="automation-title">
@@ -609,10 +399,10 @@ function AutomationForm(props: {
       </label>
       <input
         id="automation-title"
-        value={title()}
+        value={form.title()}
         placeholder="Morning repo brief"
         class={`mt-2 ${FIELD}`}
-        onInput={(event) => setTitle(event.currentTarget.value)}
+        onInput={(event) => form.setTitle(event.currentTarget.value)}
       />
 
       <div class="mt-5">
@@ -631,7 +421,7 @@ function AutomationForm(props: {
                 const sessions = createMemo(() =>
                   props.sessions.filter((session) => session.repository === repository.directory),
                 )
-                const chosen = () => selection()[repository.directory]
+                const chosen = () => form.selection()[repository.directory]
                 return (
                   <div class="rounded-[10px] border border-[color:var(--vx-line)] bg-white/[0.02] px-3 py-2">
                     <label class="flex items-center gap-2.5 text-[13.5px] text-white">
@@ -639,7 +429,7 @@ function AutomationForm(props: {
                         type="checkbox"
                         checked={Boolean(chosen())}
                         class="size-3.5 accent-[color:var(--vx-purple)]"
-                        onChange={() => toggle(repository.directory)}
+                        onChange={() => form.toggle(repository.directory)}
                       />
                       <span class="min-w-0 flex-1 truncate">{repository.name}</span>
                       <span class="shrink-0 text-[11.5px] text-white/30">
@@ -651,7 +441,7 @@ function AutomationForm(props: {
                         aria-label={`Session for ${repository.name}`}
                         value={chosen()?.sessionId ?? ""}
                         class={`mt-2 ${FIELD}`}
-                        onChange={(event) => pickSession(repository.directory, event.currentTarget.value)}
+                        onChange={(event) => form.pickSession(repository.directory, event.currentTarget.value)}
                       >
                         <option value="">Start a new session each run</option>
                         <For each={sessions()}>
@@ -674,78 +464,78 @@ function AutomationForm(props: {
           </label>
           <select
             id="automation-repeat"
-            value={kind()}
+            value={form.kind()}
             class={`mt-2 ${FIELD}`}
-            onChange={(event) => setKind(event.currentTarget.value as Recurrence["kind"])}
+            onChange={(event) => form.setKind(event.currentTarget.value as Recurrence["kind"])}
           >
             <For each={REPEATS}>{(item) => <option value={item.kind}>{item.label}</option>}</For>
           </select>
         </div>
 
-        <Show when={kind() === "weekly"}>
+        <Show when={form.kind() === "weekly"}>
           <div class="min-w-[150px] flex-1">
             <label class={LABEL} for="automation-weekday">
               Day
             </label>
             <select
               id="automation-weekday"
-              value={String(weekday())}
+              value={String(form.weekday())}
               class={`mt-2 ${FIELD}`}
-              onChange={(event) => setWeekday(Number(event.currentTarget.value))}
+              onChange={(event) => form.setWeekday(Number(event.currentTarget.value))}
             >
-              <For each={WEEKDAYS}>{(name, index) => <option value={String(index())}>{name}</option>}</For>
+              <For each={WEEKDAY_NAMES}>{(name, index) => <option value={String(index())}>{name}</option>}</For>
             </select>
           </div>
         </Show>
 
         <div class="min-w-[170px] flex-1">
           <label class={LABEL} for="automation-when">
-            {kind() === "once" ? "When" : "Time"}
+            {form.kind() === "once" ? "When" : "Time"}
           </label>
           <Show
-            when={kind() === "once"}
+            when={form.kind() === "once"}
             fallback={
               <input
                 id="automation-when"
                 type="time"
-                value={time()}
+                value={form.time()}
                 class={`mt-2 ${FIELD}`}
-                onInput={(event) => setTime(event.currentTarget.value)}
+                onInput={(event) => form.setTime(event.currentTarget.value)}
               />
             }
           >
             <input
               id="automation-when"
               type="datetime-local"
-              value={at()}
+              value={form.at()}
               class={`mt-2 ${FIELD}`}
-              onInput={(event) => setAt(event.currentTarget.value)}
+              onInput={(event) => form.setAt(event.currentTarget.value)}
             />
           </Show>
         </div>
       </div>
 
-      <Show when={githubAvailable()}>
+      <Show when={form.githubAvailable()}>
         <div class="mt-5 space-y-2 text-[12.5px] text-white/65">
           <label class="flex items-start gap-2">
             <input
               type="checkbox"
-              checked={github.enabled}
-              disabled={submitting()}
+              checked={form.github.enabled}
+              disabled={form.submitting()}
               onChange={(event) =>
-                setGithub({ enabled: event.currentTarget.checked, error: undefined, url: undefined })
+                form.setGithub({ enabled: event.currentTarget.checked, error: undefined, url: undefined })
               }
             />
             <span>
               Run in GitHub Actions when this computer is off<span class="block text-white/40">{ACTIONS_COPY}</span>
             </span>
           </label>
-          <Show when={github.enabled}>
+          <Show when={form.github.enabled}>
             <p>
               This opens a workflow update pull request. Merge it to enable the schedule; no local automation is
               created.
             </p>
-            <Show when={cron()}>
+            <Show when={form.cron()}>
               {(schedule) => (
                 <p>
                   <code>{schedule().cron}</code> (UTC). {schedule().note}
@@ -756,27 +546,34 @@ function AutomationForm(props: {
               GitHub schedules are best effort. In public repositories, GitHub disables schedules after 60 days without
               activity.
             </p>
-            <Show when={remote.state.status?.publicRepository}>
+            <Show when={form.publicRepository()}>
               <p>This repository is public: its Actions logs are public.</p>
             </Show>
           </Show>
         </div>
       </Show>
-      <Show when={github.error}>
+      <Show when={form.github.error}>
         <p class="mt-3 text-rose-200" role="alert">
-          {github.error}
+          {form.github.error}
         </p>
       </Show>
-      <Show when={github.url}>
+      <Show when={form.github.url}>
         <p class="mt-3 text-emerald-200" role="status">
-          <a class="underline" href={github.url} target="_blank" rel="noopener noreferrer">
+          <a class="underline" href={form.github.url} target="_blank" rel="noopener noreferrer">
             Open schedule update pull request
           </a>
           . Merge it on the default branch to apply the schedule.
         </p>
       </Show>
+      <Show when={form.modelNote()}>
+        {(note) => (
+          <p class="mt-4 text-[12.5px] text-white/65" role="status">
+            {note().words}
+          </p>
+        )}
+      </Show>
       <div class="mt-4 flex items-center justify-between gap-3">
-        <span class="text-[12.5px] text-white/40">{summary()}</span>
+        <span class="text-[12.5px] text-white/40">{form.summary()}</span>
         <div class="flex shrink-0 gap-2">
           <button
             type="button"
@@ -788,11 +585,18 @@ function AutomationForm(props: {
           <button
             type="submit"
             disabled={
-              !built().ok || submitting() || (github.enabled && (!cron() || !githubAvailable() || !!github.url))
+              !form.built().ok ||
+              form.submitting() ||
+              form.modelNote()?.stops ||
+              (form.github.enabled && (!form.cron() || !form.githubAvailable() || !!form.github.url))
             }
             class="rounded-full bg-white/[0.12] px-4 py-1.5 text-[13px] font-medium text-white transition enabled:hover:bg-white/[0.18] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {submitting() ? "Creating…" : github.enabled ? "Open schedule update pull request" : "Create automation"}
+            {form.submitting()
+              ? "Creating…"
+              : form.github.enabled
+                ? "Open schedule update pull request"
+                : "Create automation"}
           </button>
         </div>
       </div>

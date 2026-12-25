@@ -80,7 +80,7 @@ class FakeContents {
     removeListener: () => undefined,
   }
   async loadURL(url: string) {
-    this.emit("did-start-navigation")
+    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
     this.url = url
   }
   isLoading() {
@@ -99,6 +99,9 @@ class FakeContents {
     return 1
   }
   focus() {}
+  isFocused() {
+    return false
+  }
   close() {}
   selectAll() {
     this.edits.push("selectAll")
@@ -634,6 +637,20 @@ describe("the page Vector checked is the page it acts on", () => {
     expect(clicks).toEqual([])
     expect((await run({ command: "clickRef", ref: "ref_1", expectLabel: "Pay now" })).ok).toBe(true)
     expect(clicks).toEqual(["Pay now"])
+  })
+
+  test("a click on a button that was not there when Vector checked clicks nothing", async () => {
+    html(`<p>Loading</p>`)
+    const judged = { expectLabel: "", expectNames: [], expectCookieBanner: false }
+    expect((await run({ command: "inspectDom", selector: "#action" })).target).toEqual({ found: false, label: "" })
+    html(`<button id="action">Pay now</button>`)
+    const clicks: string[] = []
+    byId("action").addEventListener("click", () => clicks.push("pay"))
+    expect(await run({ command: "click", selector: "#action", ...judged })).toMatchObject({
+      ok: false,
+      error: "The element changed since Vector checked it, so nothing was clicked. Check the page again.",
+    })
+    expect(clicks).toEqual([])
   })
 })
 

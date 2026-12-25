@@ -124,11 +124,35 @@ func runEventTapTests() throws -> Int {
     }
     try test {
         let f = EventTapFixture(); f.start()
+        for x in [2, 4, 6, 7] { _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: x, y: 0))) }
+        try eventTapCheck(f.order == ["input", "input", "input", "input"], "Motion below eight points stays without takeover.")
+        _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: 8, y: 0)))
+        try eventTapCheck(f.order.suffix(3).elementsEqual(["latch", "release", "input"]) && f.events.last?.value.objectValue?["dx"] == .number(8), "Slow motion adds up from where the run began to work.")
+    }
+    try test {
+        let f = EventTapFixture(); f.start()
         _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: 6, y: 0)))
-        _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: 12, y: 0)))
-        try eventTapCheck(f.order == ["input", "input"], "Small observed motions do not accumulate into takeover.")
-        _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: 20, y: 0)))
-        try eventTapCheck(f.order.suffix(3).elementsEqual(["latch", "release", "input"]), "An observed eight-point motion latches before publication.")
+        _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: -2, y: 0)))
+        try eventTapCheck(f.order == ["input", "latch", "release", "input"] && f.events.last?.value.objectValue?["dx"] == .number(-8), "An observed eight-point motion latches before publication.")
+    }
+    try test {
+        let f = EventTapFixture(); f.start()
+        for index in 0..<20 { _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: index % 2 == 0 ? 3 : -3, y: 0))) }
+        try eventTapCheck(!f.order.contains("latch"), "A hand that trembles in place never adds up.")
+        _ = f.send(EventTapSample(kind: .pointer, sourcePID: 900, tag: 77, point: CGPoint(x: 500, y: 0)))
+        _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: 507, y: 0)))
+        try eventTapCheck(!f.order.contains("latch"), "Own motion moves the anchor along.")
+        _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: 508, y: 0)))
+        try eventTapCheck(f.order.contains("latch"), "Motion is measured from where Vector last placed the pointer.")
+    }
+    try test {
+        let f = EventTapFixture(); f.current?.paused = true; f.start()
+        for x in [6, 12, 18] { _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: x, y: 0))) }
+        f.current?.paused = false
+        _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: 24, y: 0)))
+        try eventTapCheck(f.order == ["input", "input", "input", "input"], "The way made while the person had the computer does not count.")
+        _ = f.send(EventTapSample(kind: .pointer, point: CGPoint(x: 26, y: 0)))
+        try eventTapCheck(f.order.contains("latch"), "The measure starts where Vector goes on.")
     }
     try test {
         let f = EventTapFixture(); f.cursor = nil; f.start()
@@ -296,6 +320,13 @@ func runEventTapTests() throws -> Int {
         f.layoutName = "changed-measured-layout"; f.punctuationOffset = 6
         _ = f.send(EventTapSample(kind: .keyDown, keyCode: 30, flags: CGEventFlags.maskCommand.rawValue | CGEventFlags.maskShift.rawValue))
         try eventTapCheck(f.events.last?.value.objectValue?["by"] == .string("chord"), "A layout-dependent punctuation chord must resolve its new actual code before matching.")
+    }
+    try test {
+        let f = EventTapFixture()
+        let declared = ["userInput.detect": true, "stop.esc": true, "stop.chord": true]
+        try eventTapCheck(!f.monitor.status().installed && f.monitor.features() == declared, "The first hello must name detection and Stop before the tap is installed or permission is granted.")
+        f.start(); f.monitor.close()
+        try eventTapCheck(!f.monitor.status().enabled && f.monitor.features() == declared, "Declared features are facts about the build and cannot stand in for live detection.")
     }
     return groups
 }

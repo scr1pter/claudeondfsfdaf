@@ -19,6 +19,7 @@ import { usePrompt } from "@/context/prompt"
 import { getSessionHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createSessionTabs } from "@/pages/session/helpers"
+import { fileFindShown, findCovered } from "@/utils/find-shortcut"
 
 function FileCommentMenu(props: {
   moreLabel: string
@@ -184,11 +185,11 @@ export function FileTabContent(props: { tab: string }) {
     normalizeTab: (tab) => (tab.startsWith("file://") ? file.tab(tab) : tab),
   }).activeFileTab
 
-  let find: FileSearchHandle | null = null
+  const [find, setFind] = createSignal<FileSearchHandle | null>(null)
 
   const search = {
     register: (handle: FileSearchHandle | null) => {
-      find = handle
+      setFind(handle)
     },
   }
 
@@ -345,10 +346,11 @@ export function FileTabContent(props: { tab: string }) {
       if (activeFileTab() !== props.tab) return
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       if (event.key.toLowerCase() !== "f") return
+      if (findCovered(event) || !fileFindShown()) return
 
       event.preventDefault()
       event.stopPropagation()
-      find?.focus()
+      find()?.focus()
     }
 
     makeEventListener(window, "keydown", onKeyDown, { capture: true })
@@ -440,7 +442,7 @@ export function FileTabContent(props: { tab: string }) {
   )
 
   return (
-    <Tabs.Content value={props.tab} class="mt-3 relative h-full">
+    <Tabs.Content value={props.tab} class="mt-3 relative h-full" data-file-find={find() ? "" : undefined}>
       <ScrollView class="h-full" viewportRef={scrollSync.setViewport} onScroll={scrollSync.handleScroll as any}>
         <Switch>
           <Match when={state()?.loaded}>{renderFile(contents())}</Match>

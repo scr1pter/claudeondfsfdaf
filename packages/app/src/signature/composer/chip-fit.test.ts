@@ -51,6 +51,16 @@ describe("chip widths", () => {
     expect(chipWidths(5, text(), 72).model).toBe(26)
   })
 
+  test("a model name shorter than 72 px still takes 72, until only the glyph shows", () => {
+    expect(chipWidths(0, text(), 40).model).toBe(47 + 72)
+    expect(chipWidths(4, text(), 40).model).toBe(47 + 72)
+    expect(chipWidths(5, text(), 40).model).toBe(26)
+    const short = { text: { ...text(), model: 40 }, project: TW.vector }
+    // It is never cut, and the row steps as it does for a name of 72.
+    expect(chipFit({ ...short, composer: 465 }).model).toBeUndefined()
+    expect(steps(short)).toEqual(steps({ ...short, text: { ...text(), model: 72 } }))
+  })
+
   test("speed keeps its label while it is not Normal, and Deep research is capped at 184", () => {
     const fast = { ...text(), speed: { width: TW.Fast, normal: false, research: false } }
     expect(chipWidths(4, fast, 72).speed).toBeCloseTo(23 + TW.Fast, 5)
@@ -111,6 +121,42 @@ describe("FRAME 8.4 steps table", () => {
   })
 })
 
+describe("the project's chevron", () => {
+  const research = { ...text(), speed: { width: TW["Deep research"], normal: false, research: true } }
+
+  test("stays at every width the Chat board draws", () => {
+    for (const composer of [720, 536, 465, 363])
+      expect(chipFit({ text: text(), project: TW.vector, composer }).project).toBeUndefined()
+  })
+
+  test("waits for hover beside a pane with Deep research on, and then every label fits", () => {
+    const fit = chipFit({ text: research, project: TW["vectordev.ai"], composer: 417 })
+    expect(fit).toEqual({ step: 5, branch: false, model: undefined, project: "quiet" })
+    expect(whereWidth(TW["vectordev.ai"]) - 16 + 12 + chipWidths(5, research, 72).how).toBeLessThanOrEqual(417)
+  })
+
+  test("is not counted in a row without a project", () => {
+    expect(chipFit({ text: research, composer: 200 }).project).toBeUndefined()
+  })
+
+  test("a row narrower than its chips is tight, and none that a board draws is", () => {
+    const least = whereWidth(TW.vector) - 16 + 12 + chipWidths(5, text(), 72).how
+    expect(chipFit({ text: text(), project: TW.vector, composer: least + 1 }).tight).toBeUndefined()
+    expect(chipFit({ text: text(), project: TW.vector, composer: least - 1 }).tight).toBe(148)
+    expect(chipFit({ text: text(), project: TW.vector, composer: 216 })).toEqual({
+      step: 5,
+      branch: false,
+      model: undefined,
+      project: "quiet",
+      tight: 148, // the glyph and the ring 26 each, three chips of 24, four gaps and one chevron
+    })
+    expect(chipFit({ text: { ...text(), ring: undefined }, project: TW.vector, composer: 216 }).tight).toBe(120)
+    expect(chipFit({ text: { ...text(), effort: undefined, speed: undefined }, composer: 80 }).tight).toBe(96)
+    for (const composer of [720, 536, 465, 417, 363])
+      expect(chipFit({ text: text(), project: TW.vector, composer }).tight).toBeUndefined()
+  })
+})
+
 describe("what the row leaves out", () => {
   test("no effort chip, no speed chip (terminal) and no ring each give their width back", () => {
     const full = chipWidths(0, text(), 73).how
@@ -143,5 +189,13 @@ describe("what the row leaves out", () => {
     const tight = chipFit({ text: long, modelMax: 96, composer: 390 })
     expect(tight.step).toBe(2)
     expect(tight.model).toBeCloseTo(95, 5)
+  })
+
+  test("the zero data retention chip counts at every step, in a tight row too", () => {
+    const kept = { ...text(), retention: true }
+    // 28 px more than the same row without it.
+    expect(chipFit({ text: kept, composer: 426 + 28 }).step).toBe(0)
+    expect(chipFit({ text: kept, composer: 425 + 28 }).step).toBe(1)
+    expect(chipFit({ text: kept, composer: 100 }).tight).toBe(chipFit({ text: text(), composer: 100 }).tight! + 28)
   })
 })

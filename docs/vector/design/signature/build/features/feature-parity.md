@@ -52,7 +52,7 @@ Nothing they rely on disappears when the new design is switched on. A feature ma
 | spend-limits | Settings › Spend limits; stop row | U40, U34 | |
 | usage | Settings › Usage & streak | U42, U42A | |
 | workspaces: create, switch | New session's branch chip | U11 | `built` |
-| workspaces: reset, delete | Nowhere, today either | U56.17 | **NO HOME**, see 9 |
+| workspaces: reset, delete | Nowhere. Today: a right click on a workspace in the new session's Run session in menu | U56.17 | **NO HOME**, see 9 |
 | `mcp-plugins`: acp | Other editors; no screen | none needed | same |
 | mcp-local, mcp-remote | More › MCP | U31, U56.11 | |
 | plugins | More › Plugins | U31 | |
@@ -145,21 +145,21 @@ Each unit owns its screen's states. For parity, check every row above in these:
 Two small pieces of app code and one test switch.
 
 ```ts
-// S/commands/project.command.ts (U56.15): two defineCommand entries
+// S/commands/repository.command.ts (U56.15): two defineCommand entries
 //   project.open   mod+o        run: ctx => ctx.bridge.open.folder()
-//   workspace.new  mod+shift+w  run: ctx => ctx.bridge.open.newSession({ worktree: "create" })
+//   workspace.new  mod+shift+w  run: ctx => ctx.bridge.open.launcher()   (BLEND 7.7, Workflows.dc.html:367)
 // S/frame/shell-bridge.tsx: `folder` is new; `newSession` takes an optional argument
 // U07B builds the bridge; if it has merged without these two, U56.15 adds them and a second agent reviews
 open: { folder(): void; newSession(input?: { worktree?: "create" }): void /* the rest as today */ }
 
-// E/shell.ts (U53B.1)
-export const signatureOn: boolean            // process.env.VECTOR_ACCEPTANCE_SIGNATURE === "1"
-export async function useShell(page: Page): Promise<void>  // seedSignature(page) when on, else nothing
+// packages/app/e2e/utils/test.ts (U53B.1, built): one switch for every browser suite, this one included
+VECTOR_E2E_DESIGN=new | old                  // unset: the app's own default
+test.use({ design: "old" })                  // pins a file or a describe block to one design
 ```
 
 - `folder()` runs the call `S/sidebar/menus/host-add.tsx` already makes through `useDirectoryPicker`. Move that call into the bridge and have the menu use it, so there is one path.
-- `useShell` runs in the `page` fixture in `E/helpers.ts`, before the first `goto`. It reuses `seedSignature` from `packages/app/e2e/signature/flag.ts`, which writes `settings.v3` and its mirror.
-- Each helper that differs branches on `signatureOn` once. Specs stay the same for both designs wherever a helper can hide the difference.
+- `E/helpers.ts` extends that `test`, so every acceptance page opens in the asked design before its first `goto`.
+- Each helper that differs branches on the design once. Specs stay the same for both designs wherever a helper can hide the difference.
 - Nothing is saved by the app. An engine restart inside a spec keeps the flag, because it lives in the page.
 
 ## 5. Safety
@@ -174,10 +174,10 @@ export async function useShell(page: Page): Promise<void>  // seedSignature(page
 
 | Unit | Does | Files | Needs | Can fake | Model | Lines | Start today |
 |---|---|---|---|---|---|---|---|
-| U56.15 | ⌘O and ⌘⇧W | `S/commands/project.command.ts`, `host-add.tsx`; the two bridge lines if U07B left them out | U07B; U14 for the worktree part | picker | fast; a second agent reviews | 90 | ⌘O yes |
+| U56.15 | ⌘O and ⌘⇧W | `S/commands/repository.command.ts`, `host-add.tsx`; the two bridge lines if U07B left them out | U07B; U14 for the worktree part | picker | fast; a second agent reviews | 90 | ⌘O yes |
 | U56.16 | Account popover over the footer row (`Chat` board, lines 300-330; BLEND 3.3) | `S/sidebar/footer/account-popover.tsx` | none | account | fast; a second agent reviews | 200 | yes |
-| U56.17 | Delete a workspace, only if the owner says yes | `S/sidebar/menus/` | U56.4 | server | strong | 160 | no |
-| U53B.1 | Flag switch and both-design helpers | `E/shell.ts`, `E/helpers.ts`, `E/README.md` | M2A, U17 | none | strong | 250 | the switch, on a branch |
+| U56.17 | Reset and delete a workspace, only if the owner says yes | `S/sidebar/menus/` | U56.4 | server | strong | 160 | no |
+| U53B.1 | Flag switch and both-design helpers | `e2e/utils/test.ts`, `E/helpers.ts`, `E/README.md` | M2A, U17 | none | strong | 250 | the switch, on a branch |
 | U53B.2 | Baseline: sort the 32 failures with the flag off | new `status/u53b.md` | none | none | strong | 0 | yes, off the owner's Mac |
 | U53B.3 | New selectors in the specs listed in 8 | those specs | U53B.1 and each screen | none | fast | 350 | no |
 | U53B.4 | Full run with the flag on, fix list | `status/u53b.md` | U50 | none | strong | 0 | no |
@@ -196,8 +196,8 @@ U56.1 to U56.14, and the extra pages of U42A and U42B, are described in `new-scr
 
 ```sh
 bun run test:acceptance                                            # today's design
-VECTOR_ACCEPTANCE_SIGNATURE=1 bun run test:acceptance              # new design, after U53B.1
-VECTOR_ACCEPTANCE_SIGNATURE=1 bun run test:acceptance chat-core/stop.spec.ts
+VECTOR_E2E_DESIGN=new bun run test:acceptance                      # new design, after U53B.1
+VECTOR_E2E_DESIGN=new bun run test:acceptance chat-core/stop.spec.ts
 ```
 
 One run at a time per checkout. The last full run (December 5, old design): 229 tests, 172 passed, 32 failed and not sorted, 25 expected failures. So compare the new design with the old one test by test, not with zero.
@@ -240,7 +240,7 @@ One run at a time per checkout. The last full run (December 5, old design): 229 
 
 | Question | Default | Why |
 |---|---|---|
-| **Owner: reset and delete a workspace?** | Leave out, as today | No board draws it and no screen has it. Deleting removes files, so it needs a real design |
+| **Owner: reset and delete a workspace?** | Open. Until the owner answers, only today's design has both | No board draws it and no new screen has it. Deleting removes files, so it needs a real design |
 | Home's automations line | Gone | The Automations verb is always in the sidebar |
 | Unread-session shortcuts | Not carried | Today's app does not have them; the Live strip shows unread |
 | Run acceptance in CI | No | Slow, and 32 failures are unsorted; run it before U54 |

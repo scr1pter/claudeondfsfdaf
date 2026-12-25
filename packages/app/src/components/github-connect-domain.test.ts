@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { filterGithubRepos, relativeTime } from "./github-connect-domain"
+import { filterGithubRepos, relativeTime, withChosen } from "./github-connect-domain"
 
 describe("relativeTime", () => {
   const now = Date.parse("2026-10-04T12:00:00Z")
@@ -32,5 +32,14 @@ describe("filterGithubRepos", () => {
 
   test("an empty query keeps every repository", () => {
     expect(filterGithubRepos(repos, "")).toBe(repos)
+  })
+
+  test("the chosen repository stays on show while a search hides it, and nothing moves while it does not", () => {
+    const [hello, app, desktop] = repos
+    expect(withChosen(filterGithubRepos(repos, "vector"), hello)).toEqual([hello!, app!, desktop!])
+    expect(withChosen(filterGithubRepos(repos, "missing"), app)).toEqual([app!])
+    expect(withChosen(filterGithubRepos(repos, "vector"), desktop)).toEqual([app!, desktop!])
+    expect(withChosen(filterGithubRepos(repos, ""), desktop)).toBe(repos)
+    expect(withChosen(filterGithubRepos(repos, "missing"), undefined)).toEqual([])
   })
 })

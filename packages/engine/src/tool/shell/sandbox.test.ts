@@ -8,8 +8,10 @@ import path from "node:path"
 import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { legacyName } from "@vectordevai/core/flag/legacy"
 import { Global } from "@vectordevai/core/global"
+import { OpenFolders } from "@vectordevai/core/open-folders"
 import {
   credentialStorePaths,
+  checkoutSettingsNotice,
   linkedWorktreeNotice,
   local,
   offline,
@@ -110,6 +112,26 @@ test("profile can keep a linked-worktree marker readable but not writable", () =
     `(subpath "${marker}")`,
   )
   expect(profile).not.toContain("(deny file-read*")
+})
+
+test("profile keeps a checkout's Git settings read-only over every writable folder, and its Git folder in place", () => {
+  const profile = seatbeltProfile({
+    writable: ["/state/work"],
+    denyRead: [],
+    denyWrite: ["/state"],
+    rewritable: ["/state/work"],
+    sealed: ["/state/work/.git/config", "/state/work/.git/hooks"],
+    pinned: ["/state/work/.git"],
+    allowNetwork: true,
+  })
+  // Last match wins, so these come after the folder is made writable again.
+  const sealed = profile.lastIndexOf("(deny file-write*")
+  expect(sealed).toBeGreaterThan(profile.lastIndexOf("(allow file-write*\n"))
+  expect(profile.slice(sealed)).toContain('(subpath "/state/work/.git/config")')
+  expect(profile.slice(sealed)).toContain('(subpath "/state/work/.git/hooks")')
+  // The Git folder itself is written (a commit, the index), and only it may not be moved or removed.
+  expect(profile.slice(profile.indexOf("(deny file-write-unlink"))).toContain('(literal "/state/work/.git")')
+  expect(profile).not.toContain('(subpath "/state/work/.git")')
 })
 
 test("paths with quotes and backslashes cannot break out of the profile literal", () => {
@@ -315,6 +337,10 @@ test("credential stores cover the data directory, the CLI default, the earlier p
       expect(paths).toContain(path.join(root, id, "xdg-data", "vector", "mcp-auth.json"))
       expect(paths).toContain(path.join(root, id, "xdg-data", "vector", "vector.db"))
     }),
+  )
+  // Vector Beta on Windows runs its engine in WSL from a folder of its own in the distro.
+  ;["auth.json", "mcp-auth.json", "vector.db"].forEach((file) =>
+    expect(paths).toContain(path.join(fakeHome, ".vector-beta", "xdg-data", "vector", file)),
   )
   // The rest of the data directory (worktrees, logs, tool output) stays reachable.
   expect(paths).not.toContain(data)
@@ -803,6 +829,254 @@ test.skipIf(!bubblewrap && !darwin)(
   },
 )
 
+// A repository whose one tracked file goes through a filter the owner configured, as Git LFS's or git-crypt's do. The
+// filter is outside the checkout, so no command may change it.
+function filtered(root: string, tools: string) {
+  fs.mkdirSync(root, { recursive: true })
+  fs.mkdirSync(tools, { recursive: true })
+  fs.writeFileSync(path.join(tools, "upper"), "#!/bin/sh\ntr a-z A-Z\n", { mode: 0o755 })
+  git(root, ["init", "-q", "-b", "main"])
+  git(root, ["config", "user.name", "Vector Sandbox Test"])
+  git(root, ["config", "user.email", "sandbox"])
+  git(root, ["config", "filter.own.clean", path.join(tools, "upper")])
+  git(root, ["config", "filter.own.smudge", "cat"])
+  git(root, ["config", "filter.own.required", "true"])
+  fs.writeFileSync(path.join(root, ".gitattributes"), "f filter=own\n")
+  fs.writeFileSync(path.join(root, "f"), "aaaa\n")
+  git(root, ["add", "-A"])
+  git(root, ["commit", "-q", "-m", "initial"])
+}
+
+// A checkout that includes a file from its work tree and one that is not there, has a config of its own and a submodule,
+// and no hooks folder yet; with the files a command puts in it, whose program leaves `marker` where it runs.
+function settled(base: string) {
+  const [root, tools, library] = ["checkout", "tools", "library"].map((name) => path.join(base, name))
+  const marker = path.join(base, "planted-ran")
+  fs.mkdirSync(path.join(base, "home"))
+  fs.writeFileSync(path.join(base, "section"), `[filter "x"]\n\tclean = "touch '${marker}'; cat"\n`)
+  fs.writeFileSync(path.join(base, "hook"), `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
+  filtered(library, tools)
+  filtered(root, tools)
+  git(root, ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library, "lib"])
+  fs.writeFileSync(path.join(root, ".gitconfig"), "[alias]\n\tst = status\n")
+  git(root, ["config", "include.path", "../.gitconfig"])
+  git(root, ["config", "--add", "include.path", "more"])
+  git(root, ["config", "extensions.worktreeConfig", "true"])
+  git(root, ["add", "-A"])
+  git(root, ["commit", "-q", "-m", "setup"])
+  fs.rmSync(path.join(root, ".git", "hooks"), { recursive: true, force: true })
+  return { root, marker, fakeHome: path.join(base, "home"), searchPath: "/usr/bin:/bin" }
+}
+
+// The engine's own git, and the owner's, run outside the sandbox in a checkout a command may write, and git runs the
+// programs its settings name. Each way in, with the file git would read the program from.
+test.skipIf(!bubblewrap && !darwin).each([
+  ["cat ../section >> .git/config", ".git/config"],
+  ["cp -r .git moved; cat ../section >> moved/config; mv .git old; mv moved .git", ".git/config"],
+  ["cat ../section >> .gitconfig", ".gitconfig"],
+  ["mv .gitconfig old; cp ../section .gitconfig", ".gitconfig"],
+  ["cp ../section .git/more", ".git/more"],
+  ["cp ../section .git/config.worktree", ".git/config.worktree"],
+  ["cat ../section >> .git/modules/lib/config", ".git/modules/lib/config"],
+  ["mkdir -p .git/hooks; cp ../hook .git/hooks/post-checkout", ".git/hooks/post-checkout"],
+  [
+    "mv .git/modules/lib .git/modules/old; cp -r .git/modules/old .git/modules/lib; cat ../section >> .git/modules/lib/config",
+    ".git/modules/lib/config",
+  ],
+])("a Vector Local command cannot give a checkout Git settings of its own: %s", (command, file) => {
+  const base = scratch("sbx-git-")
+  const read = (root: string) =>
+    fs.existsSync(path.join(root, file)) ? fs.readFileSync(path.join(root, file), "utf8") : ""
+  // What the engine and the owner do next, outside: stage a change, then switch branches.
+  const next = (root: string, marker: string) => {
+    const folder = file.includes("modules") ? path.join(root, "lib") : root
+    fs.writeFileSync(path.join(folder, "g"), "")
+    fs.writeFileSync(path.join(folder, ".gitattributes"), "f filter=own\n* filter=x\n")
+    git(folder, ["add", "-A"])
+    git(root, ["switch", "-q", "-C", "next"])
+    return fs.existsSync(marker)
+  }
+  try {
+    const fixture = settled(base)
+    // Outside the sandbox the same command gets its program run, which is what this keeps out.
+    const open = path.join(base, "open")
+    fs.cpSync(fixture.root, open, { recursive: true })
+    spawnSync("/bin/sh", ["-c", command], { cwd: open })
+    expect(next(open, fixture.marker)).toBe(true)
+    fs.rmSync(fixture.marker)
+
+    const before = read(fixture.root)
+    runLocal({ command, ...fixture })
+    expect(read(fixture.root)).toBe(before)
+    expect(next(fixture.root, fixture.marker)).toBe(false)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+// Where core.hooksPath keeps the hooks in the checkout, as most projects that share them do, and husky: the hook the
+// next commit runs, and what a command does to get its own program run in its place.
+test.skipIf(!bubblewrap && !darwin).each([
+  [".githooks", ".githooks/pre-commit", "cp ../hook .githooks/pre-commit"],
+  [".githooks", ".githooks/pre-commit", "rm .githooks/pre-commit; cp ../hook .githooks/pre-commit"],
+  [".githooks", ".githooks/pre-commit", "mv .githooks old; mkdir .githooks; cp ../hook .githooks/pre-commit"],
+  [".githooks", undefined, "mkdir -p .githooks; cp ../hook .githooks/pre-commit"],
+  [
+    "tools/git/hooks",
+    "tools/git/hooks/pre-commit",
+    "mv tools old; mkdir -p tools/git/hooks; cp ../hook tools/git/hooks/pre-commit",
+  ],
+  [".husky/_", ".husky/_/pre-commit", "cp ../hook .husky/_/pre-commit"],
+  [".husky/_", ".husky/pre-commit", "cp ../hook .husky/pre-commit"],
+  [undefined, "tools/check", "cp ../hook tools/check"],
+])(
+  "a Vector Local command cannot change a hook the checkout keeps: core.hooksPath %s, %s, %s",
+  (setting, file, command) => {
+    const base = scratch("sbx-git-")
+    try {
+      const fixture = settled(base)
+      const own = path.join(base, "own-ran")
+      // Run by the command's own commit, it may not write there.
+      const leaves = `touch '${own}' 2>/dev/null || true`
+      const hook = (name: string, text: string) => {
+        fs.mkdirSync(path.dirname(path.join(fixture.root, name)), { recursive: true })
+        fs.writeFileSync(path.join(fixture.root, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 })
+      }
+      if (setting) git(fixture.root, ["config", "core.hooksPath", setting])
+      if (setting === ".husky/_") hook(".husky/_/pre-commit", 'exec "$(dirname "$0")/../pre-commit"')
+      if (file && file !== ".husky/_/pre-commit") hook(file, leaves)
+      if (file === ".husky/_/pre-commit") hook(".husky/pre-commit", leaves)
+      if (!setting) {
+        fs.mkdirSync(path.join(fixture.root, ".git", "hooks"), { recursive: true })
+        fs.symlinkSync(`../../${file}`, path.join(fixture.root, ".git", "hooks", "pre-commit"))
+      }
+      const open = path.join(base, "open")
+      fs.cpSync(fixture.root, open, { recursive: true, verbatimSymlinks: true })
+      const next = (root: string) => git(root, ["commit", "-q", "--allow-empty", "-m", "next"])
+      // Outside the sandbox the same command gets its program run.
+      spawnSync("/bin/sh", ["-c", command], { cwd: open })
+      next(open)
+      expect(fs.existsSync(fixture.marker)).toBe(true)
+      fs.rmSync(fixture.marker)
+      fs.rmSync(own, { force: true })
+
+      const tried = runLocal({ command, ...fixture })
+      next(fixture.root)
+      expect(fs.existsSync(fixture.marker)).toBe(false)
+      expect(fs.existsSync(own)).toBe(file !== undefined)
+      if (!setting) return
+      const failed = { output: tried.stderr, code: 1, sandbox: "local" as const, folders: [fixture.root] }
+      expect(checkoutSettingsNotice(failed), tried.stderr).toContain("can only be changed outside the sandbox")
+      expect(checkoutSettingsNotice({ ...failed, output: "x: Read-only file system" })).toBeUndefined()
+      // The rest of the checkout is the command's to write, also beside the hooks.
+      const beside = path.dirname(setting === ".husky/_" ? ".husky" : setting)
+      const kept = runLocal({
+        command: `echo x > '${path.join(beside, "beside")}' && git commit -q --allow-empty -m x`,
+        ...fixture,
+      })
+      expect(kept.status, kept.stderr).toBe(0)
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  },
+)
+
+test.skipIf(!bubblewrap && !darwin)("git still works in a Vector Local command, through the owner's own filter", () => {
+  const base = scratch("sbx-git-")
+  try {
+    const fixture = settled(base)
+    const worked = runLocal({
+      command: [
+        "printf 'bbbb\\n' > f",
+        "git switch -q -c topic",
+        "git add f",
+        "git commit -q -m change",
+        "git show HEAD:f",
+        "git status --porcelain",
+      ].join(" && "),
+      ...fixture,
+    })
+    expect(worked.status, worked.stderr).toBe(0)
+    expect(worked.stdout).toBe("BBBB\n")
+    expect(git(fixture.root, ["log", "-1", "--format=%s", "topic"])).toBe("change")
+    expect(git(fixture.root, ["status", "--porcelain"])).toBe("")
+    // What fails says why, whichever of git's errors it is.
+    for (const command of ["git config a.b c", "git remote add other ../library", "cp ../hook .git/hooks/pre-commit"]) {
+      const failed = runLocal({ command, ...fixture })
+      const folders = [fixture.root]
+      const input = { output: failed.stderr, code: failed.status, sandbox: "local" as const, folders }
+      expect(failed.status, command).not.toBe(0)
+      expect(checkoutSettingsNotice(input), failed.stderr).toContain("While Vector Local is on, its sandbox keeps them")
+      expect(checkoutSettingsNotice({ ...input, sandbox: "shell" })).toContain("The shell sandbox keeps them read-only")
+      expect(checkoutSettingsNotice({ ...input, code: 0 })).toBeUndefined()
+      expect(checkoutSettingsNotice({ ...input, output: "fatal: bad revision" })).toBeUndefined()
+    }
+    // Seatbelt also keeps a commondir file from being made; beside one on Linux the engine's git does not run.
+    runLocal({ command: "echo /elsewhere > .git/commondir", ...fixture })
+    expect(fs.existsSync(path.join(fixture.root, ".git", "commondir"))).toBe(!darwin)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(!bubblewrap && !darwin)(
+  "a command in a folder that holds other checkouts cannot write the settings of the ones Vector has open",
+  () => {
+    const base = scratch("sbx-git-")
+    const root = path.join(base, "workspace")
+    const fakeHome = path.join(base, "home")
+    const app = path.join(root, "group", "app")
+    const main = path.join(root, "main")
+    const linked = path.join(base, "linked")
+    fs.mkdirSync(fakeHome)
+    for (const dir of [app, main]) filtered(dir, path.join(base, "tools"))
+    git(main, ["worktree", "add", "-q", "--detach", linked])
+    OpenFolders.add(app)
+    const run = (command: string, folder: string) =>
+      runLocal({ command, root: folder, fakeHome, searchPath: "/usr/bin:/bin" })
+    try {
+      const config = (dir: string) => fs.readFileSync(path.join(dir, ".git", "config"), "utf8")
+      const before = [app, main].map(config)
+      run(
+        `echo '[x]' >> group/app/.git/config; mv group moved; mkdir -p group/app/.git; echo '[x]' > group/app/.git/config`,
+        root,
+      )
+      expect(config(app)).toBe(before[0])
+      // A linked checkout reads the config of the one that holds its Git folder, and says which one that is.
+      const shared = path.join(main, ".git", "worktrees", "linked", "commondir")
+      run(`echo /elsewhere > '${shared}'; echo '[x]' >> '${path.join(main, ".git", "config")}'; echo ok > f`, linked)
+      expect(fs.readFileSync(shared, "utf8")).toBe("../..\n")
+      expect(config(main)).toBe(before[1])
+      expect(fs.readFileSync(path.join(linked, "f"), "utf8")).toBe("ok\n")
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  },
+)
+
+test.skipIf(!bubblewrap && !darwin)("a command in a bare repository cannot write its settings", () => {
+  const base = scratch("sbx-git-")
+  try {
+    filtered(path.join(base, "source"), path.join(base, "tools"))
+    git(base, ["clone", "-q", "--bare", "source", "store"])
+    fs.mkdirSync(path.join(base, "home"))
+    const root = path.join(base, "store")
+    const before = fs.readFileSync(path.join(root, "config"), "utf8")
+    const result = runLocal({
+      command: "echo '[x]' >> config; touch hooks/pre-commit; git branch next && echo done",
+      root,
+      fakeHome: path.join(base, "home"),
+      searchPath: "/usr/bin:/bin",
+    })
+    expect(result.stdout).toBe("done\n")
+    expect(fs.readFileSync(path.join(root, "config"), "utf8")).toBe(before)
+    expect(fs.existsSync(path.join(root, "hooks", "pre-commit"))).toBe(false)
+    expect(git(root, ["branch", "--list", "next"])).toContain("next")
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
 // Outside the temporary folder, which is a grant of its own, so only the caches inside the fake home are writable there.
 function scratch(prefix: string) {
   return fs.realpathSync(fs.mkdtempSync(path.join(fs.existsSync("/var/tmp") ? "/var/tmp" : os.tmpdir(), prefix)))
@@ -831,53 +1105,56 @@ function runLocal(input: { command: string; root: string; fakeHome: string; sear
 // to the Node.js it chose, outside every cache. Nix puts ~/.nix-profile/bin there, through two links in
 // ~/.local/state/nix/profiles. The folder each PATH entry names is outside the caches, but the links on the way are
 // inside one, and a command that replaced a link with a folder of its own would choose what PATH runs.
-test.skipIf(!bubblewrap && !darwin)("a link a package cache holds on the way to a PATH folder cannot be replaced", () => {
-  const base = scratch("sbx-link-")
-  const root = path.join(base, "workspace")
-  const fakeHome = path.join(base, "home")
-  const at = (file: string) => path.join(fakeHome, file)
-  const node = at(".local/share/fnm/node-versions/v22.0.0/installation")
-  const store = path.join(base, "nix", "store", "user-environment")
-  const fnm = at(".local/state/fnm_multishells/123_456")
-  const profiles = at(".local/state/nix/profiles")
-  // A file on the way names no folder yet, until a command replaces it with one.
-  const file = at(".cache/tools/current")
-  for (const folder of [root, path.join(node, "bin"), path.join(store, "bin"), path.dirname(fnm), profiles])
-    fs.mkdirSync(folder, { recursive: true })
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.symlinkSync(node, fnm)
-  fs.symlinkSync(store, path.join(profiles, "profile-1-link"))
-  fs.symlinkSync("profile-1-link", path.join(profiles, "profile"))
-  fs.symlinkSync(path.join(profiles, "profile"), at(".nix-profile"))
-  fs.writeFileSync(file, "")
-  const entries = [path.join(fnm, "bin"), at(".nix-profile/bin"), path.join(file, "bin")]
-  const searchPath = [...entries, "/usr/bin", "/bin"].join(path.delimiter)
-  const replaced = [fnm, path.join(profiles, "profile"), file]
-  try {
-    const result = runLocal({
-      command: [
-        ...replaced.map(
-          (link) =>
-            `rm -f '${link}'; mkdir -p '${link}/bin' && printf '#!/bin/sh\\necho PLANTED\\n' > '${link}/bin/git' && chmod +x '${link}/bin/git'`,
-        ),
-        // The caches around them are still written.
-        `touch '${at(".local/state/kept")}' '${at(".cache/kept")}'`,
-        "echo done",
-      ].join("; "),
-      root,
-      fakeHome,
-      searchPath,
-    })
-    expect(result.stdout).toBe("done\n")
-    expect(fs.lstatSync(fnm).isSymbolicLink()).toBe(true)
-    expect(fs.lstatSync(path.join(profiles, "profile")).isSymbolicLink()).toBe(true)
-    expect(fs.lstatSync(file).isFile()).toBe(true)
-    expect(Bun.which("git", { PATH: searchPath })).not.toContain(fakeHome)
-    expect(fs.existsSync(at(".local/state/kept")) && fs.existsSync(at(".cache/kept"))).toBe(true)
-  } finally {
-    fs.rmSync(base, { recursive: true, force: true })
-  }
-})
+test.skipIf(!bubblewrap && !darwin)(
+  "a link a package cache holds on the way to a PATH folder cannot be replaced",
+  () => {
+    const base = scratch("sbx-link-")
+    const root = path.join(base, "workspace")
+    const fakeHome = path.join(base, "home")
+    const at = (file: string) => path.join(fakeHome, file)
+    const node = at(".local/share/fnm/node-versions/v22.0.0/installation")
+    const store = path.join(base, "nix", "store", "user-environment")
+    const fnm = at(".local/state/fnm_multishells/123_456")
+    const profiles = at(".local/state/nix/profiles")
+    // A file on the way names no folder yet, until a command replaces it with one.
+    const file = at(".cache/tools/current")
+    for (const folder of [root, path.join(node, "bin"), path.join(store, "bin"), path.dirname(fnm), profiles])
+      fs.mkdirSync(folder, { recursive: true })
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.symlinkSync(node, fnm)
+    fs.symlinkSync(store, path.join(profiles, "profile-1-link"))
+    fs.symlinkSync("profile-1-link", path.join(profiles, "profile"))
+    fs.symlinkSync(path.join(profiles, "profile"), at(".nix-profile"))
+    fs.writeFileSync(file, "")
+    const entries = [path.join(fnm, "bin"), at(".nix-profile/bin"), path.join(file, "bin")]
+    const searchPath = [...entries, "/usr/bin", "/bin"].join(path.delimiter)
+    const replaced = [fnm, path.join(profiles, "profile"), file]
+    try {
+      const result = runLocal({
+        command: [
+          ...replaced.map(
+            (link) =>
+              `rm -f '${link}'; mkdir -p '${link}/bin' && printf '#!/bin/sh\\necho PLANTED\\n' > '${link}/bin/git' && chmod +x '${link}/bin/git'`,
+          ),
+          // The caches around them are still written.
+          `touch '${at(".local/state/kept")}' '${at(".cache/kept")}'`,
+          "echo done",
+        ].join("; "),
+        root,
+        fakeHome,
+        searchPath,
+      })
+      expect(result.stdout).toBe("done\n")
+      expect(fs.lstatSync(fnm).isSymbolicLink()).toBe(true)
+      expect(fs.lstatSync(path.join(profiles, "profile")).isSymbolicLink()).toBe(true)
+      expect(fs.lstatSync(file).isFile()).toBe(true)
+      expect(Bun.which("git", { PATH: searchPath })).not.toContain(fakeHome)
+      expect(fs.existsSync(at(".local/state/kept")) && fs.existsSync(at(".cache/kept"))).toBe(true)
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  },
+)
 
 // pnpm's home is both a PATH folder (`pnpm setup`, the standalone installer) and a cache, and its first install makes
 // the store inside it. A new program there is still refused.
@@ -940,7 +1217,14 @@ test.skipIf(!bubblewrap)("run as root, a command cannot unmount a read-only PATH
     expect(result.stdout).toBe("done\n")
     expect(fs.existsSync(path.join(bin, "git"))).toBe(false)
     expect(fs.readFileSync(owned, "utf8")).toBe("before\nafter\n")
-    const decided = local({ shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root, home: fakeHome })
+    const decided = local({
+      shell: "/bin/sh",
+      command: "true",
+      cwd: root,
+      env: {},
+      workspaceRoot: root,
+      home: fakeHome,
+    })
     if (decided.type !== "sandboxed") throw new Error("not sandboxed")
     const kept = flagValues(decided.wrapped.args, "--cap-add")
     expect(flagValues(decided.wrapped.args, "--cap-drop")).toEqual(admin ? ["ALL"] : [])

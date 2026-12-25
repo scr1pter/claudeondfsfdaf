@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import { expect, newSession, openProject, openSettings, sendPrompt, test, waitForReply } from "../helpers"
 import { engineJSON } from "./support"
 
@@ -22,14 +23,20 @@ const usage = () => engineJSON<Usage>("/experimental/session/usage")
 // The page's own number style (usage.tsx `number`), for the browser's en-US locale.
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 })
 
+/** The number over, or under, its name. */
 function metric(panel: Locator, label: string) {
-  return panel.locator(".settings-usage-metrics > div").filter({ has: panel.page().getByText(label, { exact: true }) })
+  return panel
+    .locator('.settings-usage-metrics > div, [data-part="metrics"] > div')
+    .filter({ has: panel.page().getByText(label, { exact: true }) })
+    .locator("strong, dd")
 }
 
 async function usagePanel(page: Page) {
   const settings = await openSettings(page, "Usage & streak")
-  const panel = settings.locator(".settings-usage-page")
-  await expect(panel.getByRole("heading", { name: "Usage & streaks" })).toBeVisible()
+  const panel = settings
+    .locator(".settings-usage-page")
+    .or(settings.locator('[data-vxs-settings="content"]').filter({ has: page.locator('[data-part="activity"]') }))
+  await expect(panel.getByRole("heading", { name: /^Usage & streaks?$/ })).toBeVisible()
   return panel
 }
 
@@ -46,8 +53,8 @@ test("a chat shows in Usage & streak after Refresh: tokens, chats, the streak, t
   await openProject(page)
   const before = await usage()
   const panel = await usagePanel(page)
-  await expect(metric(panel, "Completed chats").locator("strong")).toHaveText(compact.format(before.completedChats))
-  await expect(metric(panel, "Lifetime tokens").locator("strong")).toHaveText(compact.format(before.lifetimeTokens))
+  await expect(metric(panel, "Completed chats")).toHaveText(compact.format(before.completedChats))
+  await expect(metric(panel, "Lifetime tokens")).toHaveText(compact.format(before.lifetimeTokens))
   await page.keyboard.press("Escape")
 
   await newSession(page)
@@ -65,27 +72,49 @@ test("a chat shows in Usage & streak after Refresh: tokens, chats, the streak, t
   // Refresh shows the new numbers.
   const again = await usagePanel(page)
   await again.getByRole("button", { name: "Refresh" }).click()
-  await expect(metric(again, "Completed chats").locator("strong")).toHaveText(compact.format(after.completedChats))
-  await expect(metric(again, "Lifetime tokens").locator("strong")).toHaveText(compact.format(after.lifetimeTokens))
-  await expect(metric(again, "Current streak").locator("strong")).toHaveText(`${after.currentStreak} days`)
-  await expect(again.locator(".settings-usage-streak-count strong")).toHaveText(String(after.currentStreak))
-  await expect(again.getByText("Keep building to extend your streak.")).toBeVisible()
-  await expect(again.locator(".settings-usage-streak-day--today")).toHaveClass(/settings-usage-streak-day--active/)
-  const favourite = again.locator(".settings-usage-ranking-row").filter({ hasText: "Test Model" })
+  await expect(metric(again, "Completed chats")).toHaveText(compact.format(after.completedChats))
+  await expect(metric(again, "Lifetime tokens")).toHaveText(compact.format(after.lifetimeTokens))
+  const design = await signature(page)
+  await expect(metric(again, "Current streak")).toHaveText(
+    design && after.currentStreak === 1 ? "1 day" : `${after.currentStreak} days`,
+  )
+  await expect(
+    again.locator('.settings-usage-streak-count strong, [data-part="streak"] [data-part="name"]'),
+  ).toHaveText(design ? `${after.currentStreak} day streak` : String(after.currentStreak))
+  await expect(again.getByText(/Keep building to extend your streak\.|Today already counts\./)).toBeVisible()
+  await expect(
+    again.locator(".settings-usage-streak-day--today.settings-usage-streak-day--active, [data-today][data-active]"),
+  ).toHaveCount(1)
+  const favourite = again
+    .locator('.settings-usage-ranking-row, [data-vxs-settings="card-row"]')
+    .filter({ hasText: "Test Model" })
   await expect(favourite).toContainText("scripted")
 
   // Today's square names today's tokens and runs; Weekly and Cumulative relabel it with larger or equal totals.
   const todays = after.days.find((day) => day.date === today())!
-  const square = again.locator(`.settings-usage-day[aria-label^="${today()},"]`)
-  await expect(square).toHaveAttribute("aria-label", new RegExp(`, ${todays.tasks} runs$`))
+  const square = again.locator(
+    `.settings-usage-day[aria-label^="${today()},"], [data-part="map"] [data-date="${today()}"]`,
+  )
+  if (design)
+    await expect(square).toHaveAttribute(
+      "title",
+      new RegExp(` · ${todays.tasks === 1 ? "1 chat" : `${todays.tasks} chats`} · `),
+    )
+  else await expect(square).toHaveAttribute("aria-label", new RegExp(`, ${todays.tasks} runs$`))
   await expect(square).not.toHaveAttribute("data-level", "0")
-  const tabs = again.getByRole("tablist", { name: "Usage aggregation" })
-  await expect(tabs.getByRole("tab", { name: "Daily" })).toHaveAttribute("aria-selected", "true")
-  await tabs.getByRole("tab", { name: "Weekly" }).click()
-  await expect(tabs.getByRole("tab", { name: "Weekly" })).toHaveAttribute("aria-selected", "true")
-  await tabs.getByRole("tab", { name: "Cumulative" }).click()
-  await expect(tabs.getByRole("tab", { name: "Cumulative" })).toHaveAttribute("aria-selected", "true")
-  await expect(tabs.getByRole("tab", { name: "Daily" })).toHaveAttribute("aria-selected", "false")
+  // Tabs in the old design, one switch of three in the new one.
+  const chosen = design ? "aria-pressed" : "aria-selected"
+  const views = design
+    ? again.getByRole("group", { name: "Each square counts", exact: true })
+    : again.getByRole("tablist", { name: "Usage aggregation" })
+  const view = (name: string, own: string) =>
+    views.getByRole(design ? "button" : "tab", { name: design ? own : name, exact: true })
+  await expect(view("Daily", "Its day")).toHaveAttribute(chosen, "true")
+  await view("Weekly", "Its week").click()
+  await expect(view("Weekly", "Its week")).toHaveAttribute(chosen, "true")
+  await view("Cumulative", "All so far").click()
+  await expect(view("Cumulative", "All so far")).toHaveAttribute(chosen, "true")
+  await expect(view("Daily", "Its day")).toHaveAttribute(chosen, "false")
   // The running total's last day holds every token of the year, so its square is the darkest.
-  await expect(square).toHaveAttribute("data-level", "5")
+  await expect(square).toHaveAttribute("data-level", design ? "4" : "5")
 })

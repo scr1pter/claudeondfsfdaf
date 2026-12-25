@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js"
+import { createEffect, createMemo, For, Index, on, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Dynamic } from "solid-js/web"
 import { Accordion } from "@vectordevai/ui/accordion"
@@ -6,15 +6,23 @@ import { Icon } from "@vectordevai/ui/icon"
 import { StickyAccordionHeader } from "@vectordevai/ui/sticky-accordion-header"
 import { useFileComponent } from "@vectordevai/ui/context/file"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
-import { normalize } from "@vectordevai/session-ui/session-diff"
+import { DiagnosticsDisplay } from "@vectordevai/session-ui/message-part"
+import type { Diagnostic } from "@vectordevai/session-ui/message-part-diagnostics"
+import { normalize, resolveFileDiff } from "@vectordevai/session-ui/session-diff"
 import { getDirectory, getFilename } from "@vectordevai/core/util/path"
 import type { SummaryDiff } from "./rows"
 
 export type DiffSummaryRowProps = {
   diffs: SummaryDiff[]
   onUndo?: () => Promise<void> | void
+  /** Signature: the turn still runs. Rewind stands there, as on the board, but would pull the files from under it. */
+  working?: boolean
   /** Opens Changes. Signature rows pass the file whose "Open diff" was pressed. */
   onReview?: (file?: string) => void
+  /** Signature: which files show what changed under their row. The timeline keeps it while the row is off screen. */
+  open?: (file: string) => boolean
+  onOpenChange?: (file: string, open: boolean) => void
+  onSizeChange?: () => void
 }
 
 /** The Edited-files card at the end of a turn. Legacy markup below, Signature markup in `SignatureDiffSummaryRow`. */
@@ -30,103 +38,145 @@ export function TimelineDiffSummaryRow(props: DiffSummaryRowProps) {
 const MINUS = "\u2212"
 const maxSignatureFiles = 3
 
-/** FRAME 6.5: outline card, 36 px header, 32 px file rows. */
 function SignatureDiffSummaryRow(props: DiffSummaryRowProps) {
+  const files = createMemo(() =>
+    props.diffs.map((diff) => ({
+      file: diff.file,
+      additions: diff.additions ?? 0,
+      deletions: diff.deletions ?? 0,
+      edits: [diff],
+    })),
+  )
+  return <EditedFilesCard {...props} files={files()} />
+}
+
+type EditedFiles = {
+  file: string
+  additions?: number
+  deletions?: number
+  edits: readonly { file: string; patch?: string; content?: string; errors?: Diagnostic[] }[]
+}
+
+/**
+ * FRAME 6.5. Two files or more: an outline card with a 36 px header and 32 px file rows. One file: its row alone, 36 px
+ * tall, with Rewind and Review once the pointer or the keyboard is on it. Pressing a file's name opens what changed
+ * under it; "Open diff" opens Changes on the file.
+ */
+export function EditedFilesCard(
+  props: Omit<DiffSummaryRowProps, "diffs"> & {
+    files: readonly EditedFiles[]
+    /** What a file offers besides its diff: a way to its artifact. It lies over the row's icon. */
+    extra?: (file: string) => JSX.Element
+    /** The parts the card stands for, as every timeline row names its own. */
+    partIDs?: readonly string[]
+  },
+) {
   const [state, setState] = createStore({ showAll: false })
-  const additions = createMemo(() => props.diffs.reduce((total, diff) => total + (diff.additions ?? 0), 0))
-  const deletions = createMemo(() => props.diffs.reduce((total, diff) => total + (diff.deletions ?? 0), 0))
-  const overflow = createMemo(() => Math.max(0, props.diffs.length - maxSignatureFiles))
-  const visible = createMemo(() => (state.showAll ? props.diffs : props.diffs.slice(0, maxSignatureFiles)))
-  const title = createMemo(() => `Edited ${props.diffs.length} ${props.diffs.length === 1 ? "file" : "files"}`)
+  const total = (key: "additions" | "deletions") =>
+    props.files.some((file) => file[key] === undefined)
+      ? undefined
+      : props.files.reduce((sum, file) => sum + (file[key] ?? 0), 0)
+  const alone = () => props.files.length === 1
+  const overflow = createMemo(() => Math.max(0, props.files.length - maxSignatureFiles))
+  const visible = createMemo(() => (state.showAll ? props.files : props.files.slice(0, maxSignatureFiles)))
+  const title = createMemo(() => `Edited ${props.files.length} ${alone() ? "file" : "files"}`)
+  const isOpen = (file: string) => props.open?.(file) === true
+  // A row that waits for its files to draw is told when there are none to wait for.
+  onMount(() => {
+    if (!visible().some((file) => isOpen(file.file))) props.onSizeChange?.()
+  })
+  createEffect(
+    on(
+      [
+        () => state.showAll,
+        () =>
+          visible()
+            .map((file) => isOpen(file.file))
+            .join(),
+      ],
+      () => props.onSizeChange?.(),
+      {
+        defer: true,
+      },
+    ),
+  )
 
   return (
-    <section aria-label={title()} data-component="vxs-edited-card">
-      <header data-slot="vxs-edited-head">
-        <span data-slot="vxs-edited-title">{title()}</span>
-        <span data-slot="vxs-edited-counts">
-          <span data-kind="add">+{additions().toLocaleString()}</span>
-          <span data-kind="del">
-            {MINUS}
-            {deletions().toLocaleString()}
-          </span>
-        </span>
-        <span data-slot="vxs-spacer" />
-        <Show when={props.onUndo}>
-          <button
-            type="button"
-            data-slot="vxs-edited-rewind"
-            title="Rewind these edits"
-            onClick={() => void props.onUndo?.()}
-          >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4.5 9.5h9a5 5 0 0 1 0 10H9" />
-              <path d="M8 6L4.5 9.5 8 13" />
-            </svg>
-            Rewind
-          </button>
-        </Show>
-        <Show when={props.onReview}>
-          <button
-            type="button"
-            data-slot="vxs-edited-review"
-            title="Open these files in Changes"
-            onClick={() => props.onReview?.()}
-          >
-            Review
-          </button>
-        </Show>
-      </header>
-      <For each={visible()}>
-        {(diff) => (
-          <div data-slot="vxs-edited-row">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.75"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              data-slot="vxs-edited-file"
-            >
-              <path d="M13.5 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8.5z" />
-              <path d="M13.5 3.5v5h5" />
-            </svg>
-            <span data-slot="vxs-edited-path" title={diff.file}>
-              <Show when={diff.file.includes("/")}>
-                <span data-slot="vxs-edited-dir">{`${getDirectory(diff.file)}`}</span>
+    <section
+      aria-label={title()}
+      data-component="vxs-edited-card"
+      data-alone={alone() ? "" : undefined}
+      data-timeline-part-ids={props.partIDs?.join(",")}
+    >
+      <Show when={!alone()}>
+        <header data-slot="vxs-edited-head">
+          <span data-slot="vxs-edited-title">{title()}</span>
+          <EditedCounts additions={total("additions")} deletions={total("deletions")} />
+          <span data-slot="vxs-spacer" />
+          <EditedActions {...props} />
+        </header>
+      </Show>
+      <For each={visible().map((file) => file.file)}>
+        {(name) => {
+          const file = createMemo(() => props.files.find((item) => item.file === name))
+          const shown = () => (file()?.edits ?? []).filter((edit) => edit.patch || edit.content || edit.errors?.length)
+          return (
+            <>
+              <div data-slot="vxs-edited-row">
+                {props.extra?.(name)}
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  data-slot="vxs-edited-file"
+                >
+                  <path d="M13.5 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8.5z" />
+                  <path d="M13.5 3.5v5h5" />
+                </svg>
+                <button
+                  type="button"
+                  data-slot="vxs-edited-path"
+                  title={name}
+                  aria-expanded={isOpen(name)}
+                  disabled={shown().length === 0}
+                  onClick={() => props.onOpenChange?.(name, !isOpen(name))}
+                >
+                  <Show when={name.includes("/")}>
+                    <span data-slot="vxs-edited-dir">{getDirectory(name)}</span>
+                  </Show>
+                  <span data-slot="vxs-edited-name">{getFilename(name)}</span>
+                </button>
+                <Show when={alone()}>
+                  <div data-slot="vxs-edited-actions">
+                    <EditedActions {...props} alone />
+                  </div>
+                </Show>
+                <EditedCounts additions={file()?.additions} deletions={file()?.deletions} />
+                <Show when={props.onReview}>
+                  <button
+                    type="button"
+                    data-slot="vxs-edited-open"
+                    aria-label={`Open diff for ${name}`}
+                    onClick={() => props.onReview?.(name)}
+                  >
+                    Open diff {"\u203A"}
+                  </button>
+                </Show>
+              </div>
+              <Show when={isOpen(name) && shown().length > 0}>
+                <div data-slot="vxs-edited-body">
+                  <Index each={shown()}>{(edit) => <EditedBody {...edit()} onRendered={props.onSizeChange} />}</Index>
+                </div>
               </Show>
-              <span data-slot="vxs-edited-name">{getFilename(diff.file)}</span>
-            </span>
-            <span data-slot="vxs-edited-counts">
-              <span data-kind="add">+{diff.additions ?? 0}</span>
-              <span data-kind="del">
-                {MINUS}
-                {diff.deletions ?? 0}
-              </span>
-            </span>
-            <button
-              type="button"
-              data-slot="vxs-edited-open"
-              aria-label={`Open diff for ${diff.file}`}
-              onClick={() => props.onReview?.(diff.file)}
-            >
-              Open diff {"\u203A"}
-            </button>
-          </div>
-        )}
+            </>
+          )
+        }}
       </For>
       <Show when={overflow() > 0 || state.showAll}>
         <button type="button" data-slot="vxs-edited-more" onClick={() => setState("showAll", !state.showAll)}>
@@ -134,6 +184,107 @@ function SignatureDiffSummaryRow(props: DiffSummaryRowProps) {
         </button>
       </Show>
     </section>
+  )
+}
+
+function EditedActions(props: Pick<DiffSummaryRowProps, "onUndo" | "onReview" | "working"> & { alone?: boolean }) {
+  return (
+    <>
+      <Show when={props.onUndo}>
+        <button
+          type="button"
+          data-slot="vxs-edited-rewind"
+          title={
+            props.working
+              ? "Rewind is ready once this turn has ended"
+              : "Rewind to before this message, with every change made since"
+          }
+          aria-disabled={props.working ? "true" : undefined}
+          onClick={() => {
+            if (!props.working) void props.onUndo?.()
+          }}
+        >
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4.5 9.5h9a5 5 0 0 1 0 10H9" />
+            <path d="M8 6L4.5 9.5 8 13" />
+          </svg>
+          Rewind
+        </button>
+      </Show>
+      <Show when={props.onReview}>
+        <button
+          type="button"
+          data-slot="vxs-edited-review"
+          title={props.alone ? "Open this file in Changes" : "Open these files in Changes"}
+          onClick={() => props.onReview?.()}
+        >
+          Review
+        </button>
+      </Show>
+    </>
+  )
+}
+
+function EditedCounts(props: { additions?: number; deletions?: number }) {
+  return (
+    <Show when={props.additions !== undefined && props.deletions !== undefined}>
+      <span data-slot="vxs-edited-counts">
+        <span data-kind="add">+{props.additions?.toLocaleString()}</span>
+        <span data-kind="del">
+          {MINUS}
+          {props.deletions?.toLocaleString()}
+        </span>
+      </span>
+    </Show>
+  )
+}
+
+function EditedBody(props: EditedFiles["edits"][number] & { onRendered?: () => void }) {
+  const fileComponent = useFileComponent()
+  const diff = createMemo(() => (props.patch ? resolveFileDiff({ file: props.file, patch: props.patch }) : undefined))
+  // The viewer draws itself anew for a new object, and a growing card merges its edits again.
+  const written = createMemo(() => ({ name: props.file, contents: props.content ?? "" }), undefined, {
+    equals: (a, b) => a.name === b.name && a.contents === b.contents,
+  })
+  return (
+    <>
+      <Show
+        when={diff()}
+        fallback={
+          <Show when={props.content}>
+            <Dynamic
+              component={fileComponent}
+              mode="text"
+              file={written()}
+              overflow="scroll"
+              onRendered={props.onRendered}
+            />
+          </Show>
+        }
+      >
+        {(fileDiff) => (
+          <Dynamic
+            component={fileComponent}
+            mode="diff"
+            virtualize={false}
+            fileDiff={fileDiff()}
+            hunkSeparators={fileDiff().isPartial ? "simple" : "line-info-basic"}
+            onRendered={props.onRendered}
+          />
+        )}
+      </Show>
+      <DiagnosticsDisplay diagnostics={props.errors ?? []} />
+    </>
   )
 }
 

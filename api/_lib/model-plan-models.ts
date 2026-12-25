@@ -1,16 +1,23 @@
-import { ENTITLEMENTS, type PlanState } from "../../packages/schema/src/codium-entitlements.js"
+import {
+  ENTITLEMENTS,
+  type EntitlementSnapshot,
+  type PlanState,
+} from "../../packages/schema/src/codium-entitlements.js"
 import { CodiumPlan } from "../../packages/schema/src/codium-plan.js"
 import { CODIUM_AUTO_ROLES, CODIUM_JUDGES, CODIUM_REVIEW_PAIRS } from "./codium-catalog.js"
+import { POOL_RAMP } from "./codium-limits.js"
 import { readSnapshot } from "./codium-snapshot.js"
 import { readSwitch } from "./codium-switches.js"
+import { snapshotPool } from "./model-plan-account.js"
 import { requireModelPlanCaller, requireModelPlanClient } from "./model-plan-caller.js"
 import {
+  cheapestPlan,
   planView,
   servedPlanModels,
   verifiedGatewayModel,
   type ModelPlanCatalogOptions,
 } from "./model-plan-catalog-policy.js"
-import { modelPlansEnabled, requireModelPlans } from "./model-plan-config.js"
+import { modelPlansEnabled, normalPlanDay, requireModelPlans, type PlanDay } from "./model-plan-config.js"
 import { ApiError, handleApiError, json, requireMethod, type ApiRequest, type ApiResponse } from "./http.js"
 import { CodiumModelSelection } from "../../packages/core/src/codium-model-selection.js"
 
@@ -20,11 +27,11 @@ const LISTING_STATES: ReadonlySet<PlanState> = new Set(["active", "renewing", "p
 
 /**
  * `GET /api/model-plans/models` (§4.12), polled about once a minute. It reads only the store: the account's snapshot
- * (a raw read, never `readEntitlement`, so a missing or stale snapshot costs no Stripe reconcile here), the `codium`
- * switch and the `models-off` set, and never Stripe or OpenRouter. Only models the gateway serves are listed (catalog
- * minus `models-off` minus routes without accepted evidence), so no listed model is one chat would answer 503. Locks
- * and `limits` are relative to the snapshot's plan, or to Plus's without a plan. Every number is a public catalog
- * figure, a public cap or a timestamp (P1); routing policy and the price ceilings stay on the server.
+ * (a raw read, never `readEntitlement`, so a missing or stale snapshot costs no Stripe reconcile here) and its record
+ * (`accountDay`), the `codium` switch and the `models-off` set, and never Stripe or OpenRouter. Only models the gateway
+ * serves are listed (catalog minus `models-off` minus routes without accepted evidence), so no listed model is one chat
+ * would answer 503. Locks and `limits` are relative to the snapshot's plan, or to Plus's without a plan. Every number is
+ * a public catalog figure, a public cap or a timestamp (P1); routing policy and the price ceilings stay on the server.
  */
 export async function handleModelPlanModels(
   request: ApiRequest,
@@ -54,7 +61,11 @@ export async function handleModelPlanModels(
     }
     const snapshot = await readSnapshot(caller.account.id, fetcher)
     const plan = snapshot?.plan && LISTING_STATES.has(snapshot.state) ? snapshot.plan : null
-    const catalog = planCatalog(await servedPlanModels(options, fetcher), plan ?? "vector-10", options)
+    const [served, day] = await Promise.all([
+      servedPlanModels(options, fetcher),
+      plan && snapshot ? accountDay(snapshot, plan, fetcher) : undefined,
+    ])
+    const catalog = planCatalog(served, plan ?? "vector-10", options, day)
     // Old clients get only what they can use, in the shape they decode: no locks, no manual-only variants (they cannot
     // keep those out of helpers and routing) and no Auto.
     if (request.headers["x-vector-catalog"] !== "2") {
@@ -85,23 +96,45 @@ export async function handleModelPlanModels(
 }
 
 /**
+ * What one UTC day allows this account, as admission counts it: the pool of its period's own key and the daily share its
+ * snapshot carries. So the credits are the ones its subscription was sold, and a model that does not fit the limits a
+ * new Max or Ultra plan starts with (POOL_RAMP) is manual-only until reconcile raises the key or the share. Without that
+ * key (it is being made or replaced) the plan's configured credits stand in, with the snapshot's own ramp.
+ */
+async function accountDay(
+  snapshot: EntitlementSnapshot,
+  plan: CodiumPlan.PlanId,
+  fetcher: typeof fetch,
+  now = Date.now(),
+): Promise<PlanDay> {
+  const pool = await snapshotPool(snapshot.account, snapshot, fetcher).catch(() => undefined)
+  const ramped = CodiumPlan.rank(plan) >= 3 && snapshot.ramp.poolUntil !== undefined && now < snapshot.ramp.poolUntil
+  return {
+    totalMicro: pool?.totalMicro ?? normalPlanDay(plan).totalMicro * (ramped ? POOL_RAMP.creditsShare : 1),
+    dailyShare: snapshot.caps.dailyShare,
+  }
+}
+
+/**
  * The served models as `plan` sees them, in catalog order, with Codium Auto after its default model; the Second
  * opinion judges and the review pairs whose members this plan can use. Auto's roles resolve only to served, unlocked,
  * not manual-only models: a missing floor or ceiling falls back to the default, a missing default to the floor, and
- * without either Auto is not offered. A judge pair needs both models usable and a judge that is not manual-only.
+ * without either Auto is not offered. A judge pair needs both models usable and a judge that is not manual-only. `day`
+ * is an account's own day, for the models too large for it; without it the plan's normal day counts.
  */
 function planCatalog(
   served: Awaited<ReturnType<typeof servedPlanModels>>,
   plan: CodiumPlan.PlanId,
   options: ModelPlanCatalogOptions,
+  day?: PlanDay,
   now = Date.now(),
 ) {
   const roles = CODIUM_AUTO_ROLES[plan]
   const listed = served.flatMap((model) => {
-    const view = planView(model, plan, options.qualify ?? verifiedGatewayModel, now)
+    const view = planView(model, plan, options.qualify ?? verifiedGatewayModel, now, day)
     if (!view.served) return []
     const role =
-      !view.access || model.manualOnly
+      !view.access || view.manualOnly
         ? undefined
         : model.id === roles.default
           ? ("default" as const)
@@ -121,7 +154,8 @@ function planCatalog(
         // A public price ratio (DeepSeek = 1), rounded to two decimal places.
         weight: Math.round((model.weight ?? (model.inputPrice + model.outputPrice) / 1.5) * 100) / 100,
         role,
-        manualOnly: model.manualOnly || undefined,
+        minPlan: cheapestPlan(model, options.qualify, now),
+        manualOnly: view.manualOnly || undefined,
         locked: view.access
           ? undefined
           : { plan: view.lock, name: CodiumPlan.name(view.lock) ?? view.lock, previewUntil: view.preview },
@@ -167,15 +201,18 @@ function planCatalog(
 }
 
 /**
- * WP A55: the Second opinion judges `plan` can use among the models the gateway serves now (worker → judge, as
- * `/models` lists them), and each served model's lab, for picking a Done by Morning report's judge from another lab.
+ * WP A55: the Second opinion judges the account of `snapshot` can use on `plan` among the models the gateway serves now
+ * (worker → judge, as `/models` lists them), and each served model's lab, for picking a Done by Morning report's judge
+ * from another lab.
  */
 export async function servedJudges(
+  snapshot: EntitlementSnapshot,
   plan: CodiumPlan.PlanId,
   fetcher: typeof fetch = fetch,
   options: ModelPlanCatalogOptions = {},
 ) {
-  const catalog = planCatalog(await servedPlanModels(options, fetcher), plan, options)
+  const [served, day] = await Promise.all([servedPlanModels(options, fetcher), accountDay(snapshot, plan, fetcher)])
+  const catalog = planCatalog(served, plan, options, day)
   return {
     judges: (catalog.judges ?? {}) as Readonly<Record<string, string>>,
     labs: Object.fromEntries(catalog.listed.map((model) => [model.id, model.lab])) as Readonly<

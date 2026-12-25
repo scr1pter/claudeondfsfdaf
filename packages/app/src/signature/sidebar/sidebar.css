@@ -75,6 +75,15 @@ html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="t
   color: var(--vxs-text);
 }
 
+/* Larger click targets: the track grows with its 42 px segments. */
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="mode-switch"] {
+  height: 46px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="mode-switch"] [data-slot="thumb"] {
+  height: 42px;
+}
+
 /* Verbs (FRAME 3.2): six rows from the row recipe, 2 px apart. */
 html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] {
   position: relative;
@@ -104,7 +113,8 @@ html[data-shell="signature"] [data-vxs-part="live"] [data-slot="mark"] {
 }
 
 /* Menus opened from the sidebar draw over it (the sidebar is 50, toasts are 60). */
-html[data-shell="signature"] [data-vxs="menu"][data-vxs-sidebar-menu] {
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-sidebar-menu],
+html[data-shell="signature"] [data-vxs="menu"][data-sub][data-vxs-sidebar-menu] {
   z-index: 55;
 }
 
@@ -140,6 +150,10 @@ html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] {
   gap: 6px;
   height: 24px;
   padding: 0 0 0 5px;
+}
+
+html[data-shell="signature"][data-vector-larger-targets="true"] [data-vxs-part="live"] [data-slot="head"] {
+  height: 42px;
 }
 
 html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] [data-slot="title"] {
@@ -236,7 +250,7 @@ html[data-shell="signature"] [data-vxs-part="live"] [data-review] [data-vxs-part
 }
 
 html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:hover [data-slot="line1"],
-html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:focus-within [data-slot="line1"],
+html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-actions]:has(:focus-visible) [data-slot="line1"],
 html[data-shell="signature"] [data-vxs-part="live"] [data-review][data-open] [data-slot="line1"] {
   padding-right: 111px;
 }
@@ -246,7 +260,9 @@ html[data-shell="signature"] [data-component="vxs-live-review"] {
   top: 2px;
   right: 5px;
   display: grid;
-  place-items: center;
+  place-items: center end;
+  /* What stands beside it counts on this, whatever the font makes of its word. */
+  width: 57px;
   height: 24px;
   margin: 0;
   padding: 0;
@@ -322,6 +338,7 @@ html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
   padding: 8px 12px;
   border-top: 1px solid var(--vxs-hairline);
   background: transparent !important;
+  container: vxs-sidebar-footer / inline-size;
 }
 
 html[data-shell="signature"] [data-vxs-part="sidebar-footer"][data-update] {
@@ -426,6 +443,35 @@ html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update
   white-space: nowrap;
 }
 
+/* In a narrow sidebar the name needs the room, and sooner beside the Founding pill: Update is its glyph alone, and keeps
+   its name and tooltip. */
+@container vxs-sidebar-footer (max-width: 270px) {
+  html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] {
+    width: 24px;
+    padding: 0;
+  }
+
+  html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] > span {
+    display: none;
+  }
+}
+
+@container vxs-sidebar-footer (max-width: 320px) {
+  html[data-shell="signature"]
+    [data-vxs-part="sidebar-footer"]:has([data-slot="founding"])
+    [data-component="vxs-button"][data-vxs-part="update"] {
+    width: 24px;
+    padding: 0;
+  }
+
+  html[data-shell="signature"]
+    [data-vxs-part="sidebar-footer"]:has([data-slot="founding"])
+    [data-component="vxs-button"][data-vxs-part="update"]
+    > span {
+    display: none;
+  }
+}
+
 /* The spinner keeps today's hook (data-vector-update-spinner); the legacy sheet's ring around it is taken off. */
 html[data-shell="signature"] [data-vxs-part="update"] [data-vxs-spin] {
   border: 0;
@@ -444,7 +490,58 @@ html[data-shell="signature"] [data-vxs-part="update-status"] {
   white-space: nowrap;
 }
 
+/* Holds the sidebar and its handle, both fixed: it takes no box of its own. */
+html[data-shell="signature"] [data-vxs-part="sidebar-slot"] {
+  display: contents;
+}
+
+/*
+ * The resize handle (specs/1-concept.md 5.7): 6 px of hit area over the sidebar's edge line, above the sidebar (50)
+ * and, coming later in the document, under dialogs. At rest it draws nothing. It is cut out of the window's drag
+ * region, so the top 44 px resize too.
+ */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"] {
+  position: fixed;
+  top: var(--vector-native-chrome-height, 0px);
+  bottom: 0;
+  z-index: 50;
+  width: 6px;
+  margin-left: -4px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  app-region: no-drag;
+}
+
+/* Hidden, during a drag: the whole handle stays inside the window. */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"][data-mode="hidden"] {
+  margin-left: 0;
+}
+
+/* The edge line itself: the sidebar's last pixel column. */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: transparent;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]:hover::after,
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]:focus-visible::after,
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"][data-dragging]::after {
+  background: color-mix(in srgb, var(--vxs-focus) 60%, transparent);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-part="sidebar-resize"]::after {
+    transition: none;
+  }
   html[data-shell="signature"] [data-vxs-part="mode-switch"] [data-slot="thumb"],
   html[data-shell="signature"] [data-component="vxs-live-toggle"] [data-slot="chevron"] {
     transition: none;

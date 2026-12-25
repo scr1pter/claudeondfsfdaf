@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { WebAuthn } from "@vectordevai/core/webauthn/verify"
 import { Connect } from "@vectordevai/schema/connect"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { fromBase64url } from "./remote-crypto"
 import { APPROVAL_TTL_MS, createPasskeyApprovals } from "./remote-passkey"
 import { softPasskey } from "./remote-phone.fixture"
@@ -36,11 +37,23 @@ async function setup() {
   // The engine's capabilities answer (no answer: the read throws), and how it answers a review start.
   const capabilities: { answer?: EngineAnswer } = { answer: { status: 200, body: { connections: true } } }
   const starts = { gate: Promise.resolve(), refuse: false }
+  // How the engine answers for the mode of a session made here; undefined: no answer.
+  const modes: { answer?: EngineAnswer } = {
+    answer: {
+      status: 200,
+      body: { id: "ses_new", metadata: { [PermissionMode.KEY]: { mode: "manual", by: PermissionMode.STARTED } } },
+    },
+  }
   const engine = async (request: EngineRequest) => {
     calls.push(request)
     marksAtCall.push(turns.has(["ses_1"]))
     if (request.path === "/project") return { status: 200, body: PROJECTS }
     if (request.path === "/permission") return { status: 200, body: pending }
+    if (request.path === "/session" && request.method === "POST") return { status: 200, body: { id: "ses_new" } }
+    if (request.path === "/session/ses_new/mode") {
+      if (!modes.answer) throw new DOMException("The operation was aborted due to timeout", "TimeoutError")
+      return modes.answer
+    }
     if (request.path === "/session/ses_fail/prompt_async") return { status: 400, body: { error: "bad" } }
     if (request.path === "/experimental/capabilities") {
       if (!capabilities.answer) throw new Error("engine down")
@@ -94,12 +107,31 @@ async function setup() {
     approvals,
     capabilities,
     starts,
+    modes,
   }
 }
 
 const code = (answer: { body: unknown }) => (answer.body as { error?: { code?: string } }).error?.code
 
 describe("route allowlist", () => {
+  test("a computer-use question reaches the phone without what stands on the screen", async () => {
+    const { ask, pending } = await setup()
+    pending.push({
+      id: "per_2",
+      sessionID: "ses_1",
+      permission: "computer_sensitive",
+      patterns: ["com.apple.Notes:delete"],
+      metadata: { action: "click", targetName: "Delete sk-proj-abcdefghijklmnop1234", target: { appName: "Notes" } },
+    })
+    pending.push({ id: "per_3", sessionID: "ses_1", permission: "bash", patterns: ["ls"], metadata: { command: "ls" } })
+    const answer = await ask({ method: "GET", path: "/permission", directory: "/repo" })
+    expect(answer.body).toEqual([
+      pending[0],
+      { id: "per_2", sessionID: "ses_1", permission: "computer_sensitive", patterns: ["com.apple.Notes:delete"], metadata: {} },
+      pending[2],
+    ])
+  })
+
   test("paired phones can read bounded tasks and explicitly stop helpers, with no extra control fields", async () => {
     const { ask, calls } = await setup()
     expect((await ask({ method: "GET", path: "/experimental/session/ses_1/tasks", directory: "/repo", query: { shells: "true", limit: "100" } })).status).toBe(200)
@@ -117,6 +149,7 @@ describe("route allowlist", () => {
       "/session/ses_1",
       "/session/ses_1/children",
       "/session/ses_1/todo",
+      "/session/ses_1/context",
       "/session/ses_1/diff",
       "/session/ses_1/message",
       "/session/ses_1/message/msg_1",
@@ -145,10 +178,14 @@ describe("route allowlist", () => {
       ["POST", "/session/ses_1/fork"],
       ["POST", "/session/ses_1/init"],
       ["POST", "/session/ses_1/summarize"],
+      // A phone never sets the message box's mode: a turn it starts in a Manual conversation asks.
+      ["POST", "/session/ses_1/mode"],
       ["POST", "/session/ses_1/permissions/per_1"],
       ["PATCH", "/session/ses_1"],
       ["DELETE", "/session/ses_1"],
       ["GET", "/file/content"],
+      ["POST", "/file/undo"],
+      ["POST", "/file/undo/restore"],
       ["POST", "/pty"],
       ["GET", "/experimental/tool"],
       ["GET", "/api/session"],
@@ -270,15 +307,85 @@ describe("route allowlist", () => {
       )
   })
 
-  test("a session a phone creates carries only a title", async () => {
-    const { ask, calls } = await setup()
-    await ask({
+  test("a session a phone creates carries only a title, and reaches the phone once it is in Manual", async () => {
+    const { ask, calls, modes } = await setup()
+    const answer = await ask({
       method: "POST",
       path: "/session",
       directory: "/repo",
-      body: { title: "From my phone", permission: [{ permission: "*", pattern: "*", action: "allow" }], parentID: "x" },
+      body: {
+        title: "From my phone",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+        parentID: "x",
+        mode: "full",
+        metadata: { [PermissionMode.KEY]: { mode: "full", by: "x" } },
+      },
     })
-    expect(calls.at(-1)?.body).toEqual({ title: "From my phone" })
+    expect(answer).toEqual(modes.answer!)
+    expect(calls).toEqual([
+      { method: "POST", path: "/session", query: { directory: "/repo" }, body: { title: "From my phone" } },
+      { method: "POST", path: "/session/ses_new/mode", query: { directory: "/repo" }, body: { mode: "manual" } },
+    ])
+  })
+
+  test("a session the engine does not start in Manual is deleted, and the phone gets an error in its place", async () => {
+    const { ask, calls, modes } = await setup()
+    for (const answer of [
+      undefined,
+      { status: 404, body: { message: "Not found" } },
+      { status: 403, body: { message: "Only the server owner can set a conversation's mode." } },
+      { status: 500, body: null },
+      { status: 200, body: null },
+      { status: 200, body: { id: "ses_new" } },
+      { status: 200, body: { id: "ses_new", metadata: { [PermissionMode.KEY]: { mode: "full", by: "window" } } } },
+    ]) {
+      modes.answer = answer
+      const told = await ask({ method: "POST", path: "/session", directory: "/repo", body: { title: "From my phone" } })
+      expect({ answer, status: told.status, code: code(told) }).toEqual({
+        answer,
+        status: 502,
+        code: "REMOTE_MODE_UNSET",
+      })
+      expect(JSON.stringify(told)).not.toContain("ses_new")
+      expect(calls.at(-1)).toEqual({ method: "DELETE", path: "/session/ses_new", query: { directory: "/repo" } })
+    }
+  })
+
+  test("a message follows the check that its session asks first, and stays behind when that fails", async () => {
+    const { ask, calls, modes, turns } = await setup()
+    const say = () =>
+      ask({
+        method: "POST",
+        path: "/session/ses_new/prompt_async",
+        directory: "/repo",
+        body: { parts: [{ type: "text", text: "Go" }] },
+      })
+    expect((await say()).status).toBe(200)
+    expect(calls.map((call) => [call.method, call.path, call.body])).toEqual([
+      ["POST", "/session/ses_new/mode", { mode: "manual" }],
+      ["POST", "/session/ses_new/prompt_async", { parts: [{ type: "text", text: "Go" }] }],
+    ])
+    turns.observe({ type: "session.idle", properties: { sessionID: "ses_new" } })
+    for (const answer of [undefined, { status: 404, body: null }, { status: 500, body: null }]) {
+      modes.answer = answer
+      const sent = calls.filter((call) => call.path.endsWith("/prompt_async")).length
+      expect(code(await say())).toBe("REMOTE_MODE_UNSET")
+      expect(calls.filter((call) => call.path.endsWith("/prompt_async")).length).toBe(sent)
+      // Nothing started, so nothing is held for the phone.
+      expect(turns.size).toBe(0)
+    }
+  })
+
+  test("a phone cannot set a mode itself", async () => {
+    const { ask, engineCalls } = await setup()
+    for (const body of [{ mode: "manual" }, { mode: "full" }, { mode: "full", key: "k".repeat(43) }])
+      expect(code(await ask({ method: "POST", path: "/session/ses_1/mode", directory: "/repo", body }))).toBe(
+        "REMOTE_ROUTE_REFUSED",
+      )
+    expect(code(await ask({ method: "DELETE", path: "/session/ses_1", directory: "/repo" }))).toBe(
+      "REMOTE_REQUEST_INVALID",
+    )
+    expect(engineCalls()).toEqual([])
   })
 
   test("question answers pass as labels only", async () => {
@@ -313,6 +420,7 @@ describe("route allowlist", () => {
       "GET /session",
       "GET /session/:sessionID",
       "GET /session/:sessionID/children",
+      "GET /session/:sessionID/context",
       "GET /session/:sessionID/diff",
       "GET /session/:sessionID/message",
       "GET /session/:sessionID/message/:messageID",
@@ -469,6 +577,27 @@ describe("permission answers from a phone", () => {
       { reply: "once" },
       { reply: "reject" },
     ])
+  })
+
+  test("a Vector Hands question can be denied from the phone and never allowed", async () => {
+    const { ask, engineCalls, passkey, pending } = await setup()
+    const names = ["computer_app", "computer_sensitive"]
+    for (const permission of names)
+      pending.push({ id: `per_${permission}`, sessionID: "ses_1", permission, patterns: ["app:macos:com.apple.mail"] })
+    const reply = (requestID: string, body: unknown) =>
+      ask({ method: "POST", path: `/permission/${requestID}/reply`, directory: "/repo", body })
+    // A valid passkey answer for another request does not help either.
+    const other = await ask({ method: "POST", path: "/remote/approval", directory: "/repo", body: { requestID: "per_1" } })
+    const assertion = await passkey.get((other.body as { challenge: string }).challenge)
+    for (const permission of names) {
+      const requestID = `per_${permission}`
+      const challenge = await ask({ method: "POST", path: "/remote/approval", directory: "/repo", body: { requestID } })
+      expect(code(challenge)).toBe("REMOTE_APPROVAL_DETAILS")
+      expect(code(await reply(requestID, { reply: "once", passkey: assertion }))).toBe("REMOTE_APPROVAL_DETAILS")
+    }
+    expect(engineCalls()).toEqual([])
+    for (const permission of names) expect((await reply(`per_${permission}`, { reply: "reject" })).status).toBe(200)
+    expect(engineCalls().map((call) => call.body)).toEqual([{ reply: "reject" }, { reply: "reject" }])
   })
 
   test("refuses a passkey answer for another request, another phone, another site, a lapsed challenge or no user check", async () => {

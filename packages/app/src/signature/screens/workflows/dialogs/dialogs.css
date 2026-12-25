@@ -1,0 +1,304 @@
+/*
+ * The saved-workflow and Race dialogs (U26B, Workflows board). The panel, its header and buttons are the recipes', the
+ * labels and fields the session dialogs' (../../session-dialogs/session-dialogs.css); this file holds what is inside.
+ */
+
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="view"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* The board sets each part's own distance. */
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-vxs="dialog-body"][data-vxs],
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-vxs="dialog-body"][data-vxs] {
+  gap: 0;
+}
+/* The board's line is inside the footer, not on top of it. */
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-vxs="dialog-footer"],
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-vxs="dialog-footer"] {
+  border-top: 0;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+/* The saved workflows. */
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="saved"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -4px;
+  padding: 0;
+  list-style: none;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="note"] + [data-part="saved"] {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-component="vxs-workflow-row"] {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-select) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] [data-component="vxs-workflow-row"]:not(:disabled):hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-component="vxs-workflow-row"] > * {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-component="vxs-workflow-row"]:disabled > :not([data-part="row-issue"]) {
+  opacity: 0.6;
+}
+html[data-shell="signature"] [data-component="vxs-workflow-row"] [data-part="row-title"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-component="vxs-workflow-row"] [data-part="playbook"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 8px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-component="vxs-workflow-row"] [data-part="row-text"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-component="vxs-workflow-row"] [data-part="row-issue"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-failed);
+}
+html[data-shell="signature"]
+  :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"])
+  [data-part="more"] {
+  margin-top: 12px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* The form. */
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="workflow-title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="workflow-name"] {
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="input"] {
+  margin-top: 14px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="input"] [data-part="note"] {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="no-inputs"] {
+  margin-top: 14px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* Problems, warnings and the plan. */
+html[data-shell="signature"]
+  :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"])
+  [data-part="problems"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-failed);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"]
+  :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"])
+  [data-part="warnings"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+html[data-shell="signature"]
+  :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"])
+  [data-part="warnings"]
+  li {
+  display: flex;
+  gap: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="warnings"] li > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="warnings"] li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-component="workflow-plan"] {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-component="workflow-plan"] {
+  margin-top: 12px;
+}
+html[data-shell="signature"] [data-component="workflow-plan"] [data-part="plan-title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-slot="workflow-plan-ceilings"] {
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-component="workflow-plan"] ol {
+  margin: 6px 0 0;
+  padding: 0 0 0 18px;
+  list-style: decimal;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-component="workflow-plan"] li {
+  margin-top: 2px;
+}
+html[data-shell="signature"] [data-component="workflow-plan"] [data-part="plan-detail"] {
+  display: block;
+  color: var(--vxs-text-2);
+}
+
+/* Race: the request, the lanes and the judge. */
+html[data-shell="signature"] [data-vxs-session-dialog="race"] textarea[data-component="vxs-dialog-field"] {
+  min-height: 64px;
+  padding: 6px 10px;
+  line-height: 18px;
+  resize: none;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="lane"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="lane"] > [data-part="label"] {
+  flex: none;
+  width: 152px;
+  margin-bottom: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-component="vxs-dialog-select"] {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-component="vxs-dialog-select"]:disabled {
+  opacity: 0.4;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-component="vxs-dialog-select"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-component="vxs-dialog-select"][data-empty] > span {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-component="vxs-dialog-select"] > svg:first-child {
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="run"] {
+  display: inline-flex;
+}
+html[data-shell="signature"]
+  [data-vxs-session-dialog="race"]
+  [data-part="run"]
+  > [data-component="vxs-button"]:disabled {
+  opacity: 0.35;
+}
+/* The Workflows board fades an outline button that is off as a whole; the recipe dims its word only. */
+html[data-shell="signature"]
+  [data-vxs-session-dialog="race"]
+  [data-component="vxs-button"][data-kind="secondary"]:is(:disabled, [data-disabled]) {
+  opacity: 0.4;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="picker"]:empty {
+  display: none;
+}
+
+/* "Workflow started": wider than the recipe's card, the running mark in front and its button beside the words. */
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) {
+  flex-wrap: nowrap;
+  align-items: center;
+  position: relative;
+  width: 440px;
+  /* 26 px over the message box, where the others stand 8. */
+  margin-bottom: 18px;
+  padding: 10px 10px 10px 14px;
+  text-rendering: auto;
+}
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="icon"] {
+  align-self: flex-start;
+  height: 18px;
+  margin-top: 0;
+  color: var(--vxs-running);
+}
+/* The board draws no ×: it stands in the corner, off the words, while one points at the notice or is in it. */
+html[data-shell="signature"]
+  [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
+  [data-vxs="toast-close"] {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+html[data-shell="signature"]
+  [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]):not(:hover, :focus-within)
+  [data-vxs="toast-close"] {
+  opacity: 0;
+}
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"]
+  [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
+  [data-part="description"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="actions"] {
+  order: 0;
+  flex: none;
+}
+html[data-shell="signature"]
+  [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
+  [data-vxs="toast-action"] {
+  border-radius: 7px;
+}

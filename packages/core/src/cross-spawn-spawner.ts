@@ -25,6 +25,8 @@ import { PassThrough } from "node:stream"
 import { Duration, Semaphore } from "effect"
 import launch from "cross-spawn"
 import { untrustedChildEnvironment } from "./child-environment"
+import { GitGuard } from "./git-guard"
+import { GitPrograms } from "./git-programs"
 import { OwnedProcess } from "./owned-process"
 import { ProcessIsolation } from "./process-isolation"
 import { taskkill, taskkillArgs } from "./windows-system"
@@ -189,6 +191,7 @@ const toPlatformError = (
     module: "ChildProcess",
     method,
     pathOrDescriptor: cmd,
+    description: err instanceof GitGuard.Refused ? err.message : undefined,
     syscall: err.syscall,
     cause: err,
   })
@@ -234,18 +237,24 @@ export function captureOutput(proc: Pick<NodeChildProcess.ChildProcess, "stdout"
 
 // The engine's own git (its snapshots, status, worktrees) is started by name and runs outside any sandbox, in a
 // repository an agent may write. A git found in a PATH folder there, or through a relative entry, would run in its
-// place, so it is the one UntrustedGit.outside takes, or none. A hosted or native child finds its own inside its
-// isolation, and a shell command line is the shell tool's, which the sandbox wraps.
+// place, so it is the one UntrustedGit.outside takes, or none. With Vector Local on, GitGuard also keeps it out of
+// settings a command may have left for it. A hosted or native child finds its own inside its isolation, and a shell
+// command line is the shell tool's, which the sandbox wraps.
 function program(command: ChildProcess.StandardCommand, opts: NodeChildProcess.SpawnOptions) {
-  if (command.command !== "git" || opts.shell || ProcessIsolation.required()) return command.command
+  if (command.command !== "git" || opts.shell || ProcessIsolation.required())
+    return { file: command.command, args: command.args, env: opts.env }
+  const cwd = typeof opts.cwd === "string" ? opts.cwd : process.cwd()
   // As cross-spawn looks a name up: on the child's PATH, or this process's where the child has none.
   const search = opts.env?.PATH ?? opts.env?.Path ?? process.env.PATH ?? process.env.Path
-  const git = UntrustedGit.outside(typeof opts.cwd === "string" ? opts.cwd : process.cwd(), { PATH: search })
-  if (git !== undefined) return git
-  throw Object.assign(new Error("git is not on PATH outside the repository it runs in"), {
-    code: "ENOENT",
-    syscall: "spawn git",
-  })
+  const git = UntrustedGit.outside(cwd, { PATH: search })
+  if (git === undefined)
+    throw Object.assign(new Error("git is not on PATH outside the repository it runs in"), {
+      code: "ENOENT",
+      syscall: "spawn git",
+    })
+  const guarded = GitGuard.start(command.args, cwd, opts.env ?? process.env)
+  if (guarded.refused !== undefined) throw new GitGuard.Refused(guarded.refused)
+  return { file: git, args: guarded.args, env: guarded.env }
 }
 
 export const make = Effect.gen(function* () {
@@ -416,14 +425,26 @@ export const make = Effect.gen(function* () {
     return { stdout, stderr, all: Stream.merge(stdout, stderr) }
   }
 
+  // Nothing is started yet that would have to be stopped, so this comes before the start and ends with its caller. A
+  // cleanup that no Stop may cut off is not cut off here either.
+  const decided = (command: ChildProcess.StandardCommand, opts: NodeChildProcess.SpawnOptions) =>
+    command.command !== "git" || (ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled)
+      ? Effect.succeed(undefined)
+      : Effect.tryPromise({
+          try: (signal) => GitPrograms.aside(() => program(command, opts), signal),
+          catch: (error) => toPlatformError("spawn", toError(error), command),
+        })
+
   const spawn = Effect.fnUntraced(function* (
     command: ChildProcess.StandardCommand,
     opts: NodeChildProcess.SpawnOptions,
+    git: ReturnType<typeof program> | undefined,
   ) {
     const ownership = OwnedProcess.options(command)
+    const native = ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled
     const isolated = yield* Effect.try({
       try: () => {
-        if (ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled) {
+        if (native) {
           // Native lifetime signals cannot also be owned by the background-job controller. Until a qualified
           // delegated control adapter exists, refuse this combination before any process is created (section 4.4).
           if (ownership) throw new Error(ProcessIsolation.REFUSAL)
@@ -447,12 +468,17 @@ export const make = Effect.gen(function* () {
             throw new Error(ProcessIsolation.REFUSAL)
           return { ...selected, cancellation: "native-owner" as const, release: nativeStopPolicy(command.options) }
         }
-        const selected = ProcessIsolation.launch(program(command, opts), command.args, {
+        const started = git ?? program(command, opts)
+        const selected = ProcessIsolation.launch(started.file, started.args, {
           cwd: typeof opts.cwd === "string" ? opts.cwd : undefined,
           shell: opts.shell,
-          env: opts.env,
+          env: started.env,
         })
-        return { ...selected, options: { shell: selected.shell }, cancellation: "process-group" as const }
+        return {
+          ...selected,
+          options: { shell: selected.shell, env: started.env },
+          cancellation: "process-group" as const,
+        }
       },
       catch: (error) => toPlatformError("spawn", toError(error), command),
     })
@@ -618,15 +644,17 @@ export const make = Effect.gen(function* () {
           const extra = fds(command.options)
           const dir = yield* cwd(command.options)
 
+          const opts = {
+            cwd: dir,
+            env: env(command.options),
+            stdio: stdios(sin, sout, serr, extra),
+            detached: command.options.detached ?? process.platform !== "win32",
+            shell: command.options.shell,
+            windowsHide: process.platform === "win32",
+          }
+          const git = yield* decided(command, opts)
           const [proc, signal, captured, owner, owned] = yield* Effect.acquireRelease(
-            spawn(command, {
-              cwd: dir,
-              env: env(command.options),
-              stdio: stdios(sin, sout, serr, extra),
-              detached: command.options.detached ?? process.platform !== "win32",
-              shell: command.options.shell,
-              windowsHide: process.platform === "win32",
-            }),
+            spawn(command, opts, git),
             Effect.fnUntraced(function* ([proc, signal, captured, owner, owned]) {
               if (owner) return yield* owner.cleanup().pipe(Effect.orDie)
               if (owned) {

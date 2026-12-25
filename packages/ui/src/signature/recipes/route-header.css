@@ -17,9 +17,21 @@ html[data-shell="signature"] [data-vxs="route-header"][data-scrolled] {
   border-bottom-color: var(--vxs-hairline);
 }
 
-/* Windows: keep clear of the caption buttons on the right. */
-html[data-shell="signature"] [data-vxs="route-header"][data-windows] {
-  padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+/*
+ * Hidden sidebar: the room of the frame's three 28 px buttons (frame/hidden-chrome.tsx). It is cut out of the drag
+ * region, so the buttons over it take their clicks.
+ */
+html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"] {
+  padding-left: 12px;
+}
+
+html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"]::before {
+  content: "";
+  flex: none;
+  width: 84px;
+  height: 28px;
+  margin-right: 8px;
+  -webkit-app-region: no-drag;
 }
 
 html[data-shell="signature"] [data-vxs="route-header"] [data-part="glyph"] {
@@ -39,9 +51,9 @@ html[data-shell="signature"] [data-vxs="route-header"] [data-part="title"] {
   white-space: nowrap;
 }
 
-/* The subtitle shrinks first. */
+/* The subtitle shrinks first: all of it, before anything beside it gives way. */
 html[data-shell="signature"] [data-vxs="route-header"] [data-part="subtitle"] {
-  flex: 0 1 auto;
+  flex: 0 100000 auto;
   min-width: 0;
   margin-left: 8px;
   font: var(--vxs-type-tool);
@@ -49,6 +61,16 @@ html[data-shell="signature"] [data-vxs="route-header"] [data-part="subtitle"] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* In a very narrow window the title gives way too, and Close stays in reach. */
+@media (max-width: 480px) {
+  html[data-shell="signature"] [data-vxs="route-header"] [data-part="title"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 html[data-shell="signature"] [data-vxs="route-header"] [data-part="right"] {
@@ -59,6 +81,11 @@ html[data-shell="signature"] [data-vxs="route-header"] [data-part="right"] {
   margin-left: auto;
   padding-left: 12px;
   -webkit-app-region: no-drag;
+}
+
+/* The Live pill keeps its own distance in a session's header; here the gap does. */
+html[data-shell="signature"] [data-vxs="route-header"] [data-vxs-part="live-pill"] {
+  margin: 0;
 }
 
 html[data-shell="signature"] [data-vxs="route-close"] {

@@ -1,5 +1,15 @@
 import type { Locator, Page } from "@playwright/test"
-import { expect, newSession, openProject, openSettings, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
+import {
+  expect,
+  newSession,
+  openProject,
+  openSettings,
+  restartEngine,
+  sendPrompt,
+  test,
+  waitForReply,
+} from "../helpers"
+import { signature } from "../../utils/app"
 import {
   catalogWith,
   globalConfigFile,
@@ -23,13 +33,17 @@ test.afterAll(async () => {
 /** The row of a provider in Settings > Providers & keys > Connected providers. */
 function connectedRow(settings: Locator, name: string) {
   return settings
-    .locator('[data-component="connected-providers-section"] .group')
+    .locator('[data-component="connected-providers-section"]')
+    .locator('.group, [data-vxs-settings="card-row"]')
     .filter({ has: settings.page().getByText(name, { exact: true }) })
 }
 
 /** A notice the app shows, by its title (the app renders either toast style). */
 function toast(page: Page, title: string) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"]').filter({ hasText: title }).first()
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: title })
+    .first()
 }
 
 /** Opens Show more providers from Settings and picks `name` after searching for `search`. */
@@ -38,7 +52,12 @@ async function connectFromAllProviders(page: Page, settings: Locator, search: st
   const all = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Search providers") })
   await expect(all).toBeVisible()
   await all.getByPlaceholder("Search providers").fill(search)
-  await all.getByText(name, { exact: true }).first().click()
+  // A provider's whole row in the old design, the button in it in the new one.
+  await (
+    (await signature(page))
+      ? all.getByRole("button", { name: `Connect ${name}`, exact: true })
+      : all.getByText(name, { exact: true }).first()
+  ).click()
   const dialog = page.getByRole("dialog").filter({ has: page.getByText(`Connect ${name}`, { exact: true }) })
   await expect(dialog).toBeVisible()
   return dialog
@@ -101,7 +120,8 @@ test("an API key from Show more providers connects DeepSeek; its model answers w
   expect(savedKeys().deepseek).toBeUndefined()
   expect((await providerList()).connected).not.toContain("deepseek")
   await page.keyboard.press("Escape")
-  expect(await pickerRows(page, "deepseek")).toEqual([])
+  // The page reads the project's models again once the engine has reloaded for the removed key.
+  await expect.poll(() => pickerRows(page, "deepseek")).toEqual([])
 
   await standIn.close()
   await restore()
@@ -151,6 +171,11 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
   await field("API key").fill("acme-secret-key")
   await field("Header").fill("X-Acme-Team")
   await field("Value").fill("acceptance")
+  // The agent refuses a model of unknown context on a server someone hosts, and the form says so until it is set.
+  const unknown = form.getByText("Context unknown: set it here, or Vector's agent will refuse this model")
+  await expect(unknown).toBeVisible()
+  await field("Context (tokens)").fill("32768")
+  await expect(unknown).toBeHidden()
   await submit.click()
   await expect(toast(page, "Acme Local connected")).toBeVisible()
   await expect(form).toBeHidden()
@@ -162,9 +187,10 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
     npm: "@ai-sdk/openai-compatible",
     name: "Acme Local",
     options: { baseURL: `${standIn.url}/v1`, headers: { "X-Acme-Team": "acceptance" } },
-    models: { "acme-coder": { name: "Acme Coder" } },
+    models: { "acme-coder": { name: "Acme Coder", limit: { context: 32768, output: 8192 } } },
   })
-  expect((await providerList()).connected).toContain("acme-local")
+  // The engine answers the save before its folders have reloaded with it.
+  await expect.poll(async () => (await providerList()).connected).toContain("acme-local")
   const listed = await openSettings(page, "Providers & keys")
   await expect(connectedRow(listed, "Acme Local")).toContainText("Custom")
   await page.keyboard.press("Escape")
@@ -189,7 +215,7 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
   expect(globalConfigFile().disabled_providers).toContain("acme-local")
   expect((await providerList()).connected).not.toContain("acme-local")
   await page.keyboard.press("Escape")
-  expect(await pickerRows(page, "acme")).toEqual([])
+  await expect.poll(() => pickerRows(page, "acme")).toEqual([])
 
   await standIn.close()
   await restore()
@@ -213,7 +239,7 @@ test("OpenRouter offers its own sign-in and an API key; the key connects it and 
   // Both ways in are offered. "Connect OpenRouter" signs in at openrouter.ai in the browser, which this suite cannot
   // reach, so the spec stops at the choice and takes the key.
   await expect(dialog.getByText("Select login method for OpenRouter.")).toBeVisible()
-  await expect(dialog.getByText("Connect OpenRouter", { exact: true })).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Connect OpenRouter", exact: true })).toBeVisible()
   await dialog.getByText("API key", { exact: true }).click()
   await dialog.getByRole("textbox", { name: "OpenRouter API key" }).fill("sk-or-acceptance")
   await dialog.getByRole("button", { name: "Continue" }).click()
@@ -249,7 +275,8 @@ test("Disconnect on a provider Vector found from the environment does not claim 
   const disconnect = row.getByRole("button", { name: "Disconnect" })
   if ((await disconnect.count()) === 0) return
   await disconnect.click()
-  await expect(toast(page, "Vertex")).toBeVisible()
+  // A notice, or in the new design the row itself, which says why Vertex is still there.
+  await expect(toast(page, "Vertex").or(row.getByText("Vertex stays listed while")).first()).toBeVisible()
   // What a user should get: either Vertex is really gone, or no notice that says it is.
   const gone = !(await providerList()).connected.includes("google-vertex")
   const claimed = (await toast(page, "Vertex disconnected").count()) > 0

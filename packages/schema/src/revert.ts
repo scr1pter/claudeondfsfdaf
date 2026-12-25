@@ -18,6 +18,9 @@ export const State = Schema.Struct({
   messageID: SessionMessage.ID,
   partID: Schema.String.pipe(optional),
   snapshot: Schema.String.pipe(optional),
+  after: Schema.String.pipe(optional),
+  kept: Schema.Array(Schema.String).pipe(optional),
+  uncovered: Schema.Boolean.pipe(optional),
   diff: Schema.String.pipe(optional),
   files: Schema.Array(FileDiff).pipe(optional),
 }).annotate({ identifier: "Revert.State" })

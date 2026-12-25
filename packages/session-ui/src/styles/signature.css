@@ -9,6 +9,13 @@
  * The one @layer base block at the end is the only place that fights a legacy !important.
  */
 
+/* The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which makes a line with `code` in it a pixel
+   lower than on the boards; they use the default. */
+html[data-shell="signature"] [data-vxs-transcript],
+html[data-shell="signature"] [data-vxs-transcript] * {
+  text-rendering: auto;
+}
+
 /* ---------- Column and rhythm (BLEND 4.7): 720 wide, blocks 16 apart, activity rows 4 apart ---------- */
 
 html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:not([data-timeline-row="bottom-spacer"]) {
@@ -18,15 +25,63 @@ html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:not([data
   padding: 16px 32px 0;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-index="0"] > [data-timeline-row] {
-  padding-top: 8px;
+/*
+ * The list places its rows itself. With reduced motion every change in the app is a transition of a hundredth of a
+ * millisecond: a row would stand at its old place for one more frame, over the row that grew.
+ */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  :is([data-timeline-virtual-content], [data-timeline-key], [data-timeline-row="bottom-spacer"]) {
+  transition: none !important;
+}
+
+/*
+ * The list starts 8 px under the header's hairline (Chat), not 16. The header gives the space, not the first row,
+ * so no row changes its height when older messages load above it.
+ */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2] {
+  margin-bottom: -8px;
+  background: var(--vxs-main) !important;
+}
+
+/* What scrolls up fades out under the header, not in it (Chat). */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2]::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 24px;
+  background: linear-gradient(180deg, var(--vxs-main), transparent);
+  pointer-events: none;
+}
+
+/*
+ * A session with older messages still to load stands at the end from the first paint: loading them above a short last
+ * answer then moves nothing on the screen. A session that is all there starts at the top.
+ */
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] .scroll-view__viewport {
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] .scroll-view__viewport > * {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] [data-timeline-virtual-content] {
+  margin-top: auto;
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row][data-vxs-tight] {
   padding-top: 4px;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row="TurnGap"] {
+/* Room for the time and Copy of the message above, which hang 24 px under it. */
+html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row][data-vxs-under-message] {
+  padding-top: 28px;
+}
+
+/* Turns stand 16 apart like every other block: the gap row itself takes no room. */
+html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row][data-timeline-row="TurnGap"] {
   height: 0;
   padding: 0;
 }
@@ -101,7 +156,8 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="markdown"] a
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="markdown"] :not(pre) > code {
-  font: 400 12.5px/1.2 var(--vxs-font-mono);
+  font: 400 12.5px var(--vxs-font-mono);
+  line-height: inherit;
   padding: 1px 4px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.06);
@@ -187,6 +243,31 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="user-message
   color: var(--vxs-accent-text);
 }
 
+/* A computer pill in the sent message (Commands state=running). */
+html[data-shell="signature"] [data-vxs-transcript] [data-component="user-message"] [data-highlight="computer"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 6px 0 5px;
+  border-radius: 6px;
+  background: rgba(182, 159, 247, 0.14);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  vertical-align: 1px;
+  color: var(--vxs-accent-text);
+}
+
+/* A long app name is cut; it never wraps over the line below. */
+html[data-shell="signature"] [data-vxs-transcript] [data-component="user-message"] [data-highlight="computer"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-attachments"] {
   gap: 6px;
   margin-bottom: 6px;
@@ -218,6 +299,47 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-atta
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-attachment-name"] {
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text);
+}
+
+/* What Vector wrote around an agent's task: a quiet closed row under the bubble. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-brief"] {
+  box-sizing: border-box;
+  max-width: 80%;
+  margin: 4px 0 0 auto;
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-brief"] > summary {
+  width: fit-content;
+  margin-left: auto;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-brief"] > summary:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-brief"] > summary:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-brief-text"] {
+  margin-top: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 12px;
+  color: var(--vxs-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* Hover row: time and Copy, 24 tall, right-aligned under the bubble, no layout shift. */
@@ -277,13 +399,33 @@ html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slo
   transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slot="collapsible-trigger"]:hover {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"]:not([data-vxs-still]):hover {
   background: var(--vxs-row-hover);
   transition-duration: var(--vxs-dur-hover-in);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slot="collapsible-trigger"]:active {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"]:not([data-vxs-still]):active {
   background: var(--vxs-row-pressed);
+}
+
+/* Nothing to open: words, not a control. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"][data-vxs-still]:is(:hover, :active) {
+  background: transparent;
+}
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"][data-vxs-still] {
+  user-select: text;
 }
 
 html[data-shell="signature"]
@@ -300,6 +442,108 @@ html[data-shell="signature"]
   letter-spacing: 0;
   color: var(--vxs-text-3);
   cursor: pointer;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-slot="collapsible-trigger"][data-vxs-still]
+  > [data-component="tool-trigger"] {
+  cursor: default;
+}
+
+/* The computer-use row (Commands state=running): one line, then the run's last two pictures. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-row"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  font: var(--vxs-type-tool-detail);
+  letter-spacing: 0;
+  color: var(--vxs-text-3);
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-glyph"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-slot="vxs-hands-row"]:is([data-state="running"], [data-state="held"])
+  [data-slot="vxs-hands-glyph"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-name"] {
+  flex: none;
+  font-weight: 500;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-step"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-total"] {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-thumbs"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* 6 under the row, 1 of it the collapsible's own gap. */
+  margin: 5px 0 0 24px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-thumb"] {
+  box-sizing: border-box;
+  flex: none;
+  width: 96px;
+  height: 60px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: var(--vxs-raised);
+  cursor: zoom-in;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-model"] {
+  box-sizing: border-box;
+  align-self: flex-start;
+  width: fit-content;
+  height: 24px;
+  margin: 6px 0 0 24px;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: var(--vxs-raised);
+  font: var(--vxs-type-tool-detail);
+  letter-spacing: 0;
+  color: var(--vxs-text-1);
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-thumb"] img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 html[data-shell="signature"]
@@ -351,6 +595,18 @@ html[data-shell="signature"]
   color: var(--vxs-text-3);
 }
 
+/* A long command ends in an ellipsis, like every other target. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="shell-submessage-value"] {
+  display: inline;
+}
+
+/* A running call, and one the user stopped, is a row of 36 px without a chevron (Chat, SessionTools). */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="tool-trigger"]:has([data-slot="vxs-tool-glyph"][data-pending], [data-slot="vxs-stopped"]) {
+  min-height: 36px;
+}
+
 /* Commands, paths and patterns are mono 12/20. */
 html[data-shell="signature"]
   [data-vxs-transcript]
@@ -360,6 +616,7 @@ html[data-shell="signature"]
     [data-vxs-icon="magnifying-glass"],
     [data-vxs-icon="magnifying-glass-menu"],
     [data-vxs-icon="context"],
+    [data-vxs-icon="code-lines"],
     [data-vxs-icon="window-cursor"]
   )
   :is([data-slot="basic-tool-tool-subtitle"], [data-slot="basic-tool-tool-arg"], [data-slot="shell-submessage-value"]) {
@@ -397,11 +654,19 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-glyph"][
   color: var(--vxs-running);
 }
 
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-answered"] {
+  color: var(--vxs-ready);
+}
+
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-result"] {
   flex: none;
   font: 400 12px/20px var(--vxs-font-ui);
-  font-variant-numeric: tabular-nums;
   color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-word"] {
+  flex: none;
+  font: var(--vxs-type-tool-detail);
 }
 
 /* Chevron: 12 px (M9.5 6l6 6-6 6), always shown, 0deg closed and 90deg open, 140 ms. */
@@ -481,11 +746,17 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-pre"] {
   margin: 0;
   padding: 8px 40px 8px 12px;
+  /* The face of the code in it: another one makes each line half a pixel to a pixel taller. */
+  font: 400 12px/18px var(--vxs-font-mono);
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-pre"] code {
   font: 400 12px/18px var(--vxs-font-mono);
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-command"] {
+  color: var(--vxs-text);
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-copy"] {
@@ -519,9 +790,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"]
   content: "";
   position: absolute;
   z-index: 1;
-  left: 0;
+  left: -8px;
   top: 6px;
-  bottom: 6px;
+  /* Beside the row, not beside what opens under it. */
+  height: 16px;
   width: 2px;
   border-radius: 1px;
   background: var(--vxs-failed);
@@ -534,7 +806,7 @@ html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"]
 html[data-shell="signature"]
   [data-vxs-transcript]
   [data-kind="tool-error-card"]
-  [data-slot="basic-tool-tool-indicator"] {
+  :is([data-slot="basic-tool-tool-indicator"], [data-component="tool-error-card-icon"] [data-component="icon"]) {
   color: var(--vxs-failed);
 }
 
@@ -551,9 +823,41 @@ html[data-shell="signature"]
 
 html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"] [data-slot="tool-error-card-content"] {
   position: relative;
-  padding: 0 0 0 24px;
+  padding: 8px 40px 8px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
   font: 400 12px/18px var(--vxs-font-mono);
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-kind="tool-error-card"]
+  [data-slot="tool-error-card-content"]
+  [data-slot="card-description"] {
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"] [data-slot="tool-error-card-copy"] {
+  top: 4px;
+  right: 4px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-kind="tool-error-card"]
+  [data-slot="tool-error-card-copy"]
+  button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--vxs-icon);
 }
 
 /* ---------- Thinking row and running orbit (FRAME 6.7) ---------- */
@@ -601,6 +905,7 @@ html[data-shell="signature"] [data-vxs-transcript] .vxs-orbit {
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-edited-card"] {
   box-sizing: border-box;
+  container-type: inline-size;
   width: 100%;
   border: 1px solid var(--vxs-hairline);
   border-radius: 10px;
@@ -631,6 +936,7 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-counts
 
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] [data-slot="vxs-edited-counts"] {
   font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-counts"] [data-kind="add"] {
@@ -692,6 +998,12 @@ html[data-shell="signature"]
   transition-duration: var(--vxs-dur-hover-in);
 }
 
+/* While its turn runs it looks as on the board, and answers no pointer. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-rewind"][aria-disabled="true"] {
+  background: transparent;
+  cursor: default;
+}
+
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] {
   display: flex;
   align-items: center;
@@ -737,6 +1049,280 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-more"]
   font-weight: 400;
   color: var(--vxs-text-3);
   box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+/* In the narrow column beside the code editor (SessionTools). */
+@container (max-width: 420px) {
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] {
+    gap: 4px;
+  }
+}
+
+/* A small window with Changes open. Every file's row has its own counts. */
+@container (max-width: 340px) {
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-edited-counts"] {
+    display: none;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-title"] {
+    white-space: nowrap;
+  }
+}
+
+/* Rewind and Review go under the title, and there the counts are the turn's: a file's name needs the room of its own. */
+@container (max-width: 260px) {
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    height: auto;
+    padding-block: 10px 6px;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-title"] {
+    flex: 1;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-edited-counts"] {
+    display: inline-flex;
+    padding-right: 8px;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-spacer"] {
+    flex-basis: 100%;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] [data-slot="vxs-edited-counts"] {
+    display: none;
+  }
+}
+
+/* One file: its row alone, as tall as the card's head (SessionTools). */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="vxs-edited-card"][data-alone]
+  [data-slot="vxs-edited-row"] {
+  height: 34px;
+  box-shadow: none;
+}
+
+/* Its Rewind and Review take no room until the pointer or the keyboard is on the row; a finger has them always. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-actions"] {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+@media (hover: hover) {
+  html[data-shell="signature"]
+    [data-vxs-transcript]
+    [data-slot="vxs-edited-row"]:not(:hover, :focus-within)
+    [data-slot="vxs-edited-actions"] {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* The name opens the file's change under the row; it keeps the look of plain text. */
+html[data-shell="signature"] [data-vxs-transcript] button[data-slot="vxs-edited-path"] {
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] button[data-slot="vxs-edited-path"]:disabled {
+  cursor: default;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  button[data-slot="vxs-edited-path"]:enabled:hover
+  [data-slot="vxs-edited-name"] {
+  color: var(--vxs-text);
+}
+
+/* Beside the code editor there is room for the name only (SessionTools). */
+@container (max-width: 420px) {
+  html[data-shell="signature"]
+    [data-vxs-transcript]
+    [data-component="vxs-edited-card"][data-alone]
+    [data-slot="vxs-edited-dir"] {
+    display: none;
+  }
+
+  /* Rewind is its picture alone, so the name stays to be read. */
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-actions"] [data-slot="vxs-edited-rewind"] {
+    gap: 0;
+    font-size: 0;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-body"] {
+  max-height: 420px;
+  overflow: auto;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+  background: var(--vxs-code);
+  padding-top: 1px;
+}
+
+/* ---------- Vectorscope review row and the re-check note (FRAME 6.6, 6.7) ---------- */
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-review-row"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-review-row"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="vxs-review-row"][data-state="running"]
+  [data-slot="vxs-review-glyph"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="vxs-review-row"]:is([data-state="stopped"], [data-state="unfinished"])
+  [data-slot="vxs-review-glyph"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-title"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-detail"] {
+  flex: 1;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-chevron"] {
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+/* While it runs: a card with the time and the agents that review (Chat, view=running). */
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-review-row"][data-state="running"] {
+  display: block;
+  height: auto;
+  padding: 10px 12px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-head"] [data-slot="vxs-review-glyph"] {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-head"] [data-slot="vxs-review-title"] {
+  flex: 1;
+  font-weight: 500;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-time"] {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-meta"] {
+  display: block;
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-agents"] {
+  display: flex;
+  gap: 3px;
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-agents"] > span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(236, 235, 239, 0.3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-agents"] > span[data-working] {
+  background: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-note"] {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  padding: 4px 0;
+  align-items: center;
+  gap: 12px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-note"]::before,
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-note"]::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--vxs-hairline);
+}
+
+/* A subagent's session begins with who started it: a block of its own, before the first row. */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-started-by] {
+  box-sizing: border-box;
+  max-width: calc(var(--vxs-column, 720px) + 64px);
+  margin-inline: auto;
+  padding: 16px 32px 0;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-started-by] [data-component="vxs-note"] {
+  padding: 0;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-started-by] span {
+  min-width: 0;
+  text-align: center;
 }
 
 /* ---------- Turn error: the diagnostics block (BLEND 4.7) ---------- */
@@ -834,6 +1420,14 @@ html[data-shell="signature"] [data-vxs-transcript] .vector-task-chip-square[data
 
 html[data-shell="signature"] [data-vxs-transcript] .vector-task-chip-square[data-status="pending"] {
   --bgt-mark: transparent;
+}
+
+/* The line across the chat after a compaction or a stop, and dismissed questions: the boards' quiet text, not the old
+   theme's weaker one. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  :is([data-slot="compaction-part-label"], [data-slot="questions-dismissed"]) {
+  color: var(--vxs-text-3);
 }
 
 /*

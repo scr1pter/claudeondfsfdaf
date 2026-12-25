@@ -32,7 +32,6 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { getProjectAvatarVariant, useLayout, type HomeProjectSelection, type LocalProject } from "@/context/layout"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { Icon } from "@vectordevai/ui/icon"
 import { DateTime } from "luxon"
 import { useDialog } from "@vectordevai/ui/context/dialog"
@@ -44,7 +43,6 @@ import { DialogServerV2 } from "@/components/settings-v2/dialog-server-v2"
 import { ServerConnection, serverName, useServer } from "@/context/server"
 import { sessionHasOpenTab, useTabs } from "@/context/tabs"
 import { cloudHref } from "@/features/cloud/cloud-handoff"
-import { useServerSync, type ServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
 import {
@@ -53,7 +51,6 @@ import {
   getProjectAvatarSource,
   homeProjectDirectories,
   projectForSession,
-  sortedRootSessions,
   toggleHomeProjectSelection,
 } from "@/pages/layout/helpers"
 import { SessionTabAvatar } from "@/pages/layout/session-tab-avatar"
@@ -73,16 +70,20 @@ import { normalizeUsageSummary, usageStreakCalendar, usageTokens } from "@/utils
 import { VectorAsciiField } from "@/components/vector-ascii-field"
 import { HomeUpdate } from "@/components/home-update"
 import { useUpdateAction } from "@/components/updater-action"
+import { openDoor } from "@/signature/frame/doors"
+import { Automations } from "@/features/scheduled/automations"
+import { automationsApi } from "@/features/scheduled/automations-api"
+import { useAutomationSources } from "@/features/scheduled/use-automation-sources"
+import { describeNextRun, type AutomationRecord } from "@/features/scheduled/schedule-model"
+import { useAutomations } from "@/features/scheduled/use-automations"
 import {
-  Automations,
-  automationsApi,
-  type AutomationRepository,
-  type AutomationSession,
-} from "@/features/scheduled/automations"
-import { describeNextRun, type AutomationInput, type AutomationRecord } from "@/features/scheduled/schedule-model"
-import { useModels } from "@/context/models"
+  buildHomeSessionRecords,
+  HOME_SESSION_LIMIT,
+  homeProjectFolders,
+  useHomeServer,
+  type HomeSessionRecord,
+} from "@/pages/home-data"
 
-const HOME_SESSION_LIMIT = 64
 const HOME_SESSION_HEADER_STICKY_TOP = 12
 const HOME_SESSION_HEADER_TEXT_HEIGHT = 16
 const HOME_SESSION_HEADER_FADE_DISTANCE = 16
@@ -93,12 +94,6 @@ const HOME_ROW = `${HOME_ROW_BASE} [font-weight:530] text-v2-text-text-muted hov
 const HOME_PROJECT_NAV_LABEL = "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap"
 const HOME_PROJECT_NAV_ROW = `${HOME_ROW_LAYOUT} h-7 gap-2 px-1.5 [font-weight:440] text-v2-text-text-muted hover:bg-v2-background-bg-layer-01 hover:text-v2-text-text-base hover:[box-shadow:inset_0_0_0_0.5px_var(--v2-border-border-muted)] data-[selected]:bg-v2-background-bg-layer-03 data-[selected]:text-v2-text-text-base data-[selected]:[box-shadow:inset_0_0_0_0.5px_var(--v2-border-border-muted)] data-[selected]:hover:bg-v2-background-bg-layer-03 focus-visible:bg-v2-background-bg-layer-01 focus-visible:text-v2-text-text-base focus-visible:[box-shadow:inset_0_0_0_0.5px_var(--v2-border-border-muted)]`
 const HOME_SECTION_LABEL = "text-v2-text-text-muted [font-weight:440]"
-
-type HomeSessionRecord = {
-  session: Session
-  project: LocalProject
-  projectName: string
-}
 
 type HomeSessionGroup = {
   id: "today" | "yesterday" | "older"
@@ -113,32 +108,6 @@ const HOME_SEARCH_RESULT_TITLE =
   "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] leading-4 tracking-[-0.04px] text-v2-text-text-base [font-weight:530]"
 const HOME_SEARCH_RESULT_META =
   "min-w-0 flex-[1_1_auto] overflow-hidden text-ellipsis whitespace-nowrap text-[13px] leading-4 tracking-[-0.04px] text-v2-text-text-muted [font-weight:440]"
-
-function buildHomeSessionRecords(input: {
-  sync: Pick<ServerSync, "child">
-  projectDirectories: () => string[]
-  projects: () => LocalProject[]
-  projectByID: () => Map<string, LocalProject>
-}) {
-  return [
-    ...new Map(
-      input
-        .projectDirectories()
-        .flatMap((directory) => sortedRootSessions(input.sync.child(directory, { bootstrap: false })[0], Date.now()))
-        .map((session) => [`${pathKey(session.directory)}:${session.id}`, session] as const),
-    ).values(),
-  ]
-    .sort((a, b) => (b.time.updated ?? b.time.created) - (a.time.updated ?? a.time.created))
-    .flatMap((session) => {
-      const project = projectForSession(session, input.projects(), input.projectByID())
-      if (!project) return []
-      return {
-        session,
-        project,
-        projectName: displayName(project),
-      }
-    })
-}
 
 function matchesHomeSessionSearch(record: HomeSessionRecord, query: string) {
   return `${record.session.title} ${record.projectName}`.toLowerCase().includes(query)
@@ -251,7 +220,6 @@ function useHomeSessionHeaderOpacity(groups: () => HomeSessionGroup[]) {
 
 export function NewHome() {
   const navigate = useNavigate()
-  const sync = useServerSync()
   const layout = useLayout()
   const pickDirectory = useDirectoryPicker()
   const cloneFromGithub = useCloneFromGithub()
@@ -263,7 +231,6 @@ export function NewHome() {
   const command = useCommand()
   const notification = useNotification()
   const marked = useMarked()
-  const models = useModels()
   let focusSessionSearch: (() => void) | undefined
   const [state, setState] = createStore({
     search: "",
@@ -271,16 +238,8 @@ export function NewHome() {
   })
   const selection = layout.home.selection
 
-  const focusedServer = createMemo(
-    () => global.servers.list().find((conn) => ServerConnection.key(conn) === selection().server) ?? server.current,
-  )
-  const focusedServerCtx = createMemo(() => {
-    const conn = focusedServer()
-    if (!conn) return
-    return global.ensureServerCtx(conn)
-  })
-  const focusedSync = () => focusedServerCtx()?.sync ?? sync()
-  const projects = createMemo(() => focusedServerCtx()?.projects.list() ?? layout.projects.list())
+  const home = useHomeServer()
+  const { focusedServer, focusedServerCtx, focusedSync, projects, projectByID } = home
   const selectedProject = createMemo(() => projects().find((project) => project.worktree === selection().directory))
   const newSessionProject = createMemo(
     () =>
@@ -288,11 +247,10 @@ export function NewHome() {
       projects().find((project) => project.worktree === focusedServerCtx()?.projects.last()) ??
       projects()[0],
   )
-  const directories = (project: LocalProject) => [project.worktree, ...(project.sandboxes ?? [])]
   const projectDirectories = createMemo(() => {
     const project = selectedProject()
-    if (!project) return projects().flatMap(directories)
-    return directories(project)
+    if (!project) return projects().flatMap(homeProjectFolders)
+    return homeProjectFolders(project)
   })
   const search = createMemo(() => state.search.trim())
   const searchPlaceholder = createMemo(() => {
@@ -320,9 +278,6 @@ export function NewHome() {
     },
   }))
 
-  const projectByID = createMemo(
-    () => new Map(projects().flatMap((project) => (project.id ? [[project.id, project] as const] : []))),
-  )
   const allRecords = createMemo(() =>
     buildHomeSessionRecords({
       sync: focusedSync(),
@@ -352,174 +307,16 @@ export function NewHome() {
   }))
 
   const [automationsOpen, setAutomationsOpen] = createSignal(false)
-  const [automations, setAutomations] = createSignal<AutomationRecord[]>([])
-  const [automationsError, setAutomationsError] = createSignal("")
-  let automationRefresh = 0
-  const automationDirectories = createMemo(() => projects().flatMap(directories))
-  const automationRepositories = createMemo<AutomationRepository[]>(() =>
-    projects().map((project) => ({ directory: project.worktree, name: displayName(project) })),
-  )
-  // Sessions come from the same sync store the recents list reads, but scoped to
-  // every open repository instead of the focused one: an automation can target a
-  // repository the home screen is not currently filtered to.
-  const automationSessions = createMemo<AutomationSession[]>(() =>
-    buildHomeSessionRecords({
-      sync: focusedSync(),
-      projectDirectories: automationDirectories,
-      projects,
-      projectByID,
-    }).map((record) => ({
-      id: record.session.id,
-      title: sessionTitle(record.session.title) || record.session.id,
-      // Where the session actually lives, which is the sandbox rather than the
-      // worktree for a sandboxed session — that is the directory a run has to
-      // resume in.
-      directory: record.session.directory,
-      repository: record.project.worktree,
-    })),
-  )
-  // The recents list only loads sessions for the focused repository, so opening
-  // the panel pulls in the rest before the picker claims a repository has none.
-  useQuery(() => ({
-    queryKey: ["home", "automations", "sessions", selection().server, ...automationDirectories()] as const,
-    enabled: automationsOpen(),
-    queryFn: async () => {
-      await Promise.all(
-        automationDirectories().map((directory) =>
-          focusedSync().project.loadSessions(directory, { limit: HOME_SESSION_LIMIT }),
-        ),
-      )
-      return null
-    },
-  }))
-
-  async function refreshAutomations() {
-    const api = automationsApi()
-    if (!api) return
-    const refresh = ++automationRefresh
-    // Home is the global automation surface. Passing no scope is deliberate:
-    // changing the selected repository must not hide schedules elsewhere.
-    const next = await api.list(undefined).catch((error: unknown) => {
-      if (refresh === automationRefresh) {
-        setAutomationsError(
-          `Vector could not refresh automations: ${error instanceof Error ? error.message : String(error)}`,
-        )
-      }
-      return undefined
-    })
-    if (!next || refresh !== automationRefresh) return
-    setAutomations(next)
-    setAutomationsError("")
-  }
-
-  createEffect(() => {
-    if (!automationsApi()) return
+  const automations = useAutomations({
+    open: automationsOpen,
     // Home can switch repositories without remounting. Re-read the same global
     // schedule after that transition and keep the last good result on failure.
-    selection().server
-    selection().directory
-    void refreshAutomations()
-    // The summary line reads "next run in 2 hours", so it has to keep being
-    // recomputed or it silently freezes on a home screen left open all day.
-    // Slow cadence when the panel is closed, since nothing else is watching.
-    const timer = setInterval(() => void refreshAutomations(), automationsOpen() ? 10_000 : 60_000)
-    const focus = () => void refreshAutomations()
-    globalThis.window?.addEventListener("focus", focus)
-    onCleanup(() => {
-      clearInterval(timer)
-      globalThis.window?.removeEventListener("focus", focus)
-    })
+    watch: () => {
+      selection().server
+      selection().directory
+    },
   })
-
-  async function createAutomation(input: AutomationInput) {
-    const api = automationsApi()
-    if (!api) return false
-    await models.ready.promise
-    // A Codium model the plan no longer includes stays in recents, but every unattended run on it would be refused.
-    const recent = models.recent.list().find((item) => {
-      const model = models.find(item)
-      return model && !ModelPlanStatus.isLocked(model)
-    })
-    if (!recent) {
-      showToast({
-        variant: "error",
-        title: "Choose a model first",
-        description: "Start or open a session and choose the model Vector should use for unattended runs.",
-      })
-      return false
-    }
-    const variant = models.variant.get(recent)
-    return api
-      .create({
-        ...input,
-        model: { providerID: recent.providerID, id: recent.modelID, variant },
-      })
-      .then(async () => {
-        await refreshAutomations()
-        return true
-      })
-      .catch((error: unknown) => {
-        showToast({
-          variant: "error",
-          title: "Could not create that automation",
-          description: error instanceof Error ? error.message : String(error),
-        })
-        return false
-      })
-  }
-
-  function toggleAutomationPause(id: string, paused: boolean) {
-    const api = automationsApi()
-    if (!api) return
-    // Older desktop builds expose only cancel, which can pause but cannot put a
-    // cancelled automation back on its schedule. Saying so beats a Resume button
-    // that quietly does nothing.
-    if (!api.setPaused) {
-      if (!paused) {
-        showToast({
-          variant: "error",
-          title: "Resuming needs a newer Vector",
-          description: "This build can pause an automation but cannot re-arm it. Update Vector to resume it.",
-        })
-        return
-      }
-      void Promise.resolve(api.cancel(id))
-        .then(() => refreshAutomations())
-        .catch((error: unknown) => {
-          showToast({
-            variant: "error",
-            title: "Could not pause that automation",
-            description: error instanceof Error ? error.message : String(error),
-          })
-        })
-      return
-    }
-    void api
-      .setPaused(id, paused)
-      .then(() => refreshAutomations())
-      .catch((error: unknown) => {
-        showToast({
-          variant: "error",
-          title: `Could not ${paused ? "pause" : "resume"} that automation`,
-          description: error instanceof Error ? error.message : String(error),
-        })
-      })
-  }
-
-  function deleteAutomation(id: string) {
-    const api = automationsApi()
-    if (!api) return
-    void api
-      .remove(id)
-      .then(setAutomations)
-      .catch((error: unknown) => {
-        showToast({
-          variant: "error",
-          title: "Could not delete that automation",
-          description: error instanceof Error ? error.message : String(error),
-        })
-      })
-  }
+  const automationSources = useAutomationSources({ home, open: automationsOpen })
 
   createEffect(() => {
     const ctx = focusedServerCtx()
@@ -599,6 +396,8 @@ export function NewHome() {
   createEffect(() => {
     const list = global.servers.list()
     if (list.some((conn) => ServerConnection.key(conn) === selection().server)) return
+    // The selected WSL server is off the list while it starts again. It comes back, and Home stays with it.
+    if (selection().server === server.key && server.key.startsWith("wsl:")) return
     const conn = list.find((conn) => ServerConnection.key(conn) === server.key) ?? list[0]
     if (conn) setSelection({ server: ServerConnection.key(conn) })
   })
@@ -651,12 +450,12 @@ export function NewHome() {
 
   function unseenCount(conn: ServerConnection.Any, project: LocalProject) {
     const state = notification.ensureServerState(ServerConnection.key(conn))
-    return directories(project).reduce((total, directory) => total + state.project.unseenCount(directory), 0)
+    return homeProjectFolders(project).reduce((total, directory) => total + state.project.unseenCount(directory), 0)
   }
 
   function clearNotifications(conn: ServerConnection.Any, project: LocalProject) {
     const state = notification.ensureServerState(ServerConnection.key(conn))
-    directories(project)
+    homeProjectFolders(project)
       .filter((directory) => state.project.unseenCount(directory) > 0)
       .forEach((directory) => state.project.markViewed(directory))
   }
@@ -711,8 +510,10 @@ export function NewHome() {
   const updateAction = useUpdateAction()
 
   function openSettings() {
-    void import("@/components/settings-v2/dialog-settings-v2").then((module) => {
-      dialog.show(() => <module.DialogSettings repositoryPath={newSessionProject()?.worktree} />)
+    openDoor("settings", {}, () => {
+      void import("@/components/settings-v2/dialog-settings-v2").then((module) => {
+        dialog.show(() => <module.DialogSettings repositoryPath={newSessionProject()?.worktree} />)
+      })
     })
   }
 
@@ -838,19 +639,21 @@ export function NewHome() {
           loading={usageLoad.isLoading}
           failed={usageLoad.isError}
           onOpenUsage={() => {
-            void import("@/components/settings-v2/dialog-settings-v2").then((module) => {
-              dialog.show(() => (
-                <module.DialogSettings section="usage" repositoryPath={newSessionProject()?.worktree} />
-              ))
+            openDoor("settings", { rest: "usage" }, () => {
+              void import("@/components/settings-v2/dialog-settings-v2").then((module) => {
+                dialog.show(() => (
+                  <module.DialogSettings section="usage" repositoryPath={newSessionProject()?.worktree} />
+                ))
+              })
             })
           }}
         />
 
         <HomeAutomations
           supported={Boolean(automationsApi())}
-          records={automations()}
-          error={automationsError()}
-          onOpen={() => setAutomationsOpen(true)}
+          records={automations.records()}
+          error={automations.error()}
+          onOpen={() => openDoor("automations", {}, () => setAutomationsOpen(true))}
         />
 
         <section class="vector-home-recents" aria-label={language.t("sidebar.project.recentSessions")}>
@@ -930,15 +733,17 @@ export function NewHome() {
       <Automations
         open={automationsOpen()}
         supported={Boolean(automationsApi())}
-        repositories={automationRepositories()}
-        sessions={automationSessions()}
-        records={automations()}
-        loadError={automationsError()}
+        repositories={automationSources.repositories()}
+        sessions={automationSources.sessions()}
+        records={automations.records()}
+        loadError={automations.error()}
         focusedRepository={selectedProject()?.worktree}
+        modelIn={automations.modelIn}
+        heldIn={automations.heldIn}
         onClose={() => setAutomationsOpen(false)}
-        onCreate={createAutomation}
-        onTogglePause={toggleAutomationPause}
-        onDelete={deleteAutomation}
+        onCreate={(input) => automations.create(input, automationSources.sessions())}
+        onTogglePause={automations.togglePause}
+        onDelete={automations.remove}
       />
     </div>
   )

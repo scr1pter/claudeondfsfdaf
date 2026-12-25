@@ -1,26 +1,11 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  createUniqueId,
-  For,
-  Match,
-  onCleanup,
-  onMount,
-  Show,
-  Switch,
-} from "solid-js"
-import { createStore } from "solid-js/store"
-import { Computer } from "@vectordevai/schema/computer"
+import { createMemo, createUniqueId, For, Match, Show, Switch } from "solid-js"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Part, PermissionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
-import { useSDK } from "@/context/sdk"
-import { useSync } from "@/context/sync"
-import { computerAsk } from "@/features/computer/ask-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { showToast } from "@/utils/toast"
-import { cardModel, latestShot, type HolderCard, type QueuedCard } from "./computer-card-model"
+import { cardModel, type HolderCard, type QueuedCard } from "./computer-card-model"
+import { createAppAsk, createHolder } from "./computer-holder"
 import { formatDuration } from "./subagent-model"
 
 type Holder = { sessionID: string; directory: string }
@@ -57,53 +42,9 @@ export function ComputerCard(props: ComputerCardProps) {
 }
 
 function HolderView(props: ComputerCardProps & { card: HolderCard }) {
-  const language = useLanguage()
-  const sdk = useSDK()
-  const sync = useSync()
-  const computerState = useComputerState()
-  const desktop = computerState?.desktop
   const titleID = createUniqueId()
-  const t = (key: Parameters<typeof language.t>[0], params?: Record<string, string | number>) =>
-    language.t(key, { name: Hands.NAME, ...params })
-  const [now, setNow] = createSignal(Date.now())
-  createEffect(() => {
-    if (!props.card.stop) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    onCleanup(() => clearInterval(timer))
-  })
-  const shot = createMemo(() => latestShot(props.run?.()))
-  // Only an app ask whose request this conversation still has pending is answered on the card.
-  const appRequest = createMemo(() => {
-    const ask = props.card.ask
-    if (ask?.kind !== "app") return
-    return (sync().data.permission[props.card.holder.sessionID] ?? []).find(
-      (request) => request.id === ask.requestID && request.permission === "computer_app",
-    )
-  })
-  const pause = () => {
-    const value = props.card.pause
-    if (!value) return
-    const app = value.app ?? language.t("ui.tool.computer.theApp")
-    return { text: t(value.key, { app }), detail: value.detail && t(value.detail, { app }) }
-  }
-  const run = (action: () => Promise<unknown>) =>
-    void action().catch(() => showToast({ variant: "error", title: language.t("common.requestFailed") }))
-  // Input stops first on the desktop (INV-R1). Without it, or when the desktop rejects the stop (its helper is gone or
-  // main's handler fails), the holder shown at the click has its turn aborted, so Stop still ends the run; the toast
-  // shows only when that abort fails too.
-  const stop = () => {
-    const sessionID = props.card.holder.sessionID
-    const abort = () => sdk().client.session.abort({ sessionID })
-    run(() =>
-      desktop
-        ? desktop.command("stop").catch((error) => {
-            console.error("[computer] the desktop could not stop the run; aborting the holder's turn", error)
-            return abort()
-          })
-        : abort(),
-    )
-  }
+  const { t, now, shot, appRequest, pause, stop, desktop, takeOver, resume, resumeReady, checkInput } =
+    createHolder(props)
 
   return (
     <article
@@ -201,7 +142,9 @@ function HolderView(props: ComputerCardProps & { card: HolderCard }) {
         <Match when={appRequest()}>
           {(request) => (
             <Show when={request().id} keyed>
-              {(requestID) => <AppAsk request={request()} requestID={requestID} />}
+              {(requestID) => (
+                <AppAsk request={request()} requestID={requestID} directory={props.card.ask!.directory} />
+              )}
             </Show>
           )}
         </Match>
@@ -228,23 +171,21 @@ function HolderView(props: ComputerCardProps & { card: HolderCard }) {
           )}
         </Show>
         <Show when={desktop && props.card.takeOver}>
-          <button
-            type="button"
-            class="vector-bg-tasks-computer-button"
-            onClick={() => run(() => desktop!.command("takeover"))}
-          >
+          <button type="button" class="vector-bg-tasks-computer-button" onClick={takeOver}>
             {t("computer.action.takeOver")}
           </button>
         </Show>
         <Show when={desktop && props.card.resume}>
-          <button
-            type="button"
-            class="vector-bg-tasks-computer-button"
-            disabled={computerState?.state()?.backend === "local-windows" && !computerState?.resumeReady?.()}
-            onClick={() => run(() => desktop!.command("resume"))}
-          >
+          <button type="button" class="vector-bg-tasks-computer-button" disabled={!resumeReady()} onClick={resume}>
             {t("computer.action.resume")}
           </button>
+        </Show>
+        <Show when={checkInput()}>
+          {(check) => (
+            <button type="button" class="vector-bg-tasks-computer-button" onClick={() => check()()}>
+              {t("computer.action.checkInput")}
+            </button>
+          )}
         </Show>
         <Show when={props.card.stop}>
           <button type="button" class="vector-bg-tasks-computer-button" data-variant="stop" onClick={stop}>
@@ -300,40 +241,10 @@ function QueuedView(props: ComputerCardProps & { card: QueuedCard }) {
   )
 }
 
-/**
- * Deny and Allow (once) for the app ask the holder is waiting on, above the same access line and warnings the dock
- * shows (observe or control; not verified, category, built by Vector, local network), so Allow is never offered
- * without them. Allow is inert for 700 ms from when the card shows this request, nothing takes focus, and each
- * request is answered once; a failed reply can be tried again. Keyed by request ID, so a new ask starts over and an
- * old reply can never answer it.
- */
-function AppAsk(props: { request: PermissionRequest; requestID: string }) {
+/** Deny and Allow (once) for the app ask the holder is waiting on; the rules are createAppAsk's. */
+function AppAsk(props: { request: PermissionRequest; requestID: string; directory: string }) {
   const language = useLanguage()
-  const sdk = useSDK()
-  const model = createMemo(() => computerAsk(props.request, { t: language.t }))
-  const [state, setState] = createStore({ armed: false, decided: false })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let disposed = false
-  onMount(() => {
-    timer = setTimeout(() => setState("armed", true), Computer.LIMITS.askArmMs)
-  })
-  onCleanup(() => {
-    disposed = true
-    clearTimeout(timer)
-  })
-  const decide = (reply: "once" | "reject", event: MouseEvent) => {
-    if (disposed || state.decided) return
-    if (reply === "once" && (!state.armed || model()?.kind !== "app")) return
-    if (reply === "once" && !model()?.enterAllowed && event.detail === 0) return
-    setState("decided", true)
-    void sdk()
-      .client.permission.reply({ requestID: props.requestID, reply }, { throwOnError: true })
-      .catch(() => {
-        if (disposed) return
-        setState("decided", false)
-        showToast({ variant: "error", title: language.t("common.requestFailed") })
-      })
-  }
+  const { model, state, decide } = createAppAsk(props)
   return (
     <div class="vector-bg-tasks-computer-ask" data-computer-ask={props.requestID}>
       <p class="vector-bg-tasks-computer-step">{model()?.title ?? language.t("computer.name", { name: Hands.NAME })}</p>

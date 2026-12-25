@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import type { Part } from "@vectordevai/sdk/v2"
+import type { Message, Part } from "@vectordevai/sdk/v2"
 import { Hands } from "@vectordevai/schema/hands"
-import { extractPromptFromParts } from "./prompt"
+import { extractPromptFromParts, ranCommand, takenBack } from "./prompt"
 
 describe("extractPromptFromParts", () => {
   test("restores multiple uploaded attachments", () => {
@@ -175,4 +175,52 @@ describe("extractPromptFromParts computer mentions", () => {
     ])
     expect(shape(restored).map((part) => part.type)).toEqual(["computer", "text", "image"])
   })
+})
+
+test("an approved plan taken back leaves the message box empty, any other message its words", () => {
+  const said = (metadata: Record<string, unknown>): Part[] => [
+    { id: "text_1", type: "text", text: "Run it in Manual.", sessionID: "ses_1", messageID: "msg_1", metadata },
+  ]
+  expect(takenBack(said({ "vector.plan": { op: "approve", version: "plan_1", mode: "manual" } }))).toEqual([
+    { type: "text", content: "", start: 0, end: 0 },
+  ])
+  expect(takenBack(said({ "vector.plan": { op: "request" } }))).toMatchObject([{ content: "Run it in Manual." }])
+})
+
+test("the command of a message is what the person ran, never one the model ran", () => {
+  const said = (text: string, synthetic?: boolean) =>
+    [{ id: "text_1", type: "text", text, synthetic, sessionID: "ses_1", messageID: "msg_1" }] satisfies Part[]
+  const bash = {
+    id: "tool_1",
+    type: "tool",
+    tool: "bash",
+    callID: "call_1",
+    state: { status: "running", input: { command: "npm test" }, time: { start: 1 } },
+    sessionID: "ses_1",
+    messageID: "msg_2",
+  } satisfies Part
+  const messages: Message[] = [
+    {
+      id: "msg_2",
+      sessionID: "ses_1",
+      role: "assistant",
+      parentID: "msg_1",
+      time: { created: 1 },
+      modelID: "maker/text",
+      providerID: "anthropic",
+      mode: "build",
+      agent: "build",
+      path: { cwd: "/repo", root: "/repo" },
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+  ]
+  const line = "The following tool was executed by the user"
+  const read = (user: Part[], answer: Part[]) => ranCommand("msg_1", messages, { msg_1: user, msg_2: answer })
+  expect(read(said(line, true), [bash])).toBe("npm test")
+  // Typed by the person, a note of the engine's own, and a turn that did more than the command.
+  expect(read(said(line), [bash])).toBeUndefined()
+  expect(read(said("Continue", true), [bash])).toBeUndefined()
+  expect(read(said(line, true), [bash, ...said("Done.")])).toBeUndefined()
+  expect(ranCommand("msg_1", [], { msg_1: said(line, true) })).toBeUndefined()
 })

@@ -12,6 +12,75 @@ export type Watch = {
   readonly onEnd?: (event: { exitCode?: number }) => void
 }
 
+// The held terminals. `carried` marks those of a folder that was reloaded: the folder's new services do not know them,
+// so whoever lists or stops terminals asks here too.
+const held = new Map<
+  PtyID,
+  {
+    ref: Location.Ref
+    locations: LocationServiceMap.Service["Service"]
+    pty: Pty.Interface
+    carried: boolean
+    release: () => void
+  }
+>()
+const same = (a: Location.Ref, b: Location.Ref) => a.directory === b.directory && a.workspaceID === b.workspaceID
+
+/** Call before a reload ends a folder's services (every folder's when none is named): its terminals stay reachable. */
+export function carry(ref?: Location.Ref) {
+  for (const entry of held.values()) if (!ref || same(entry.ref, ref)) entry.carried = true
+}
+
+/**
+ * The folder's terminals that outlived a reload, each with the service that runs it. Only those made through this
+ * service map: another surface's terminals are not this one's to list or stop.
+ */
+export function carried(locations: LocationServiceMap.Service["Service"], ref: Location.Ref) {
+  return [...held].flatMap(([id, entry]) =>
+    entry.carried && entry.locations.rcMap === locations.rcMap && same(entry.ref, ref)
+      ? [{ id, pty: entry.pty, release: entry.release }]
+      : [],
+  )
+}
+
+// Each wrapper made by `over`, and the folder's own service inside it.
+const wrapped = new WeakMap<Pty.Interface, Pty.Interface>()
+
+/**
+ * The folder's terminal service together with the terminals that outlived a reload: they are listed, and everything
+ * asked about one goes to the service that runs it. Use it wherever terminals are found, read, typed into or stopped.
+ */
+export function over(locations: LocationServiceMap.Service["Service"], ref: Location.Ref, pty: Pty.Interface) {
+  const kept = (id: PtyID) => carried(locations, ref).find((entry) => entry.id === id)
+  const runs = (id: PtyID) => kept(id)?.pty ?? pty
+  const service: Pty.Interface = {
+    create: pty.create,
+    list: Effect.fnUntraced(function* () {
+      const kept = (yield* Effect.forEach(carried(locations, ref), (entry) =>
+        entry.pty.get(entry.id).pipe(Effect.option),
+      )).flatMap(Option.toArray)
+      // While a reload still waits, the folder's service lists a carried terminal itself.
+      return [...kept, ...(yield* pty.list()).filter((info) => !kept.some((other) => other.id === info.id))]
+    }),
+    get: (id) => Effect.suspend(() => runs(id).get(id)),
+    update: (id, input) => Effect.suspend(() => runs(id).update(id, input)),
+    remove: (id) =>
+      Effect.suspend(() => {
+        const entry = kept(id)
+        // One that had already exited says nothing more, so it is let go here.
+        return (entry?.pty ?? pty).remove(id).pipe(Effect.tap(() => Effect.sync(() => entry?.release())))
+      }),
+    write: (id, data) => Effect.suspend(() => runs(id).write(id, data)),
+    typed: (id) => Effect.suspend(() => runs(id).typed(id)),
+    attach: (id, input) => Effect.suspend(() => runs(id).attach(id, input)),
+    read: (id, input) => Effect.suspend(() => runs(id).read(id, input)),
+    failure: (id) => Effect.suspend(() => runs(id).failure(id)),
+    reveal: (id, input) => Effect.suspend(() => runs(id).reveal(id, input)),
+  }
+  wrapped.set(service, pty)
+  return service
+}
+
 /**
  * Keeps a terminal's location services alive while the terminal runs. Terminals live in their location's services,
  * which core ends an hour after their last use (location-services.ts): a dev server the user is testing in the
@@ -26,10 +95,17 @@ export const whileRunning = Effect.fn("PtyHold.whileRunning")(function* (
   id: PtyID,
   watch: Watch = {},
 ) {
-  const pty = yield* Pty.Service
+  const current = yield* Pty.Service
+  // A terminal is held by the service that runs it, never by a wrapper that would look itself up.
+  const pty = wrapped.get(current) ?? current
   // The release runs from the terminal's end callback, with the services (and clock) of the caller.
   const run = Effect.runForkWith(yield* Effect.context<never>())
-  const scope = yield* Scope.make()
+  // Part of the map's own scope, so a terminal the folder's reload left behind still ends with the app.
+  const scope = yield* Scope.fork(locations.rcMap.scope)
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.sync(() => held.delete(id)),
+  )
   yield* RcMap.get(locations.rcMap, ref).pipe(
     Scope.provide(scope),
     Effect.catchCause((cause) =>
@@ -40,13 +116,18 @@ export const whileRunning = Effect.fn("PtyHold.whileRunning")(function* (
   const release = () => {
     if (released) return
     released = true
+    held.delete(id)
     run(Scope.close(scope, Exit.void))
   }
   const attached = yield* pty
     .attach(id, {
       onData: (chunk) => watch.onData?.(chunk),
       onEnd: (event) => {
-        release()
+        // After a reload only this reference keeps an exited terminal's last output and exit code readable, so it is
+        // kept as long as an unused location would be, or until the terminal is removed.
+        if (event.exitCode !== undefined && held.get(id)?.carried)
+          run(Effect.sleep("1 hour").pipe(Effect.andThen(Effect.sync(release))))
+        else release()
         watch.onEnd?.(event)
       },
     })
@@ -55,6 +136,7 @@ export const whileRunning = Effect.fn("PtyHold.whileRunning")(function* (
     release()
     return false
   }
+  if (!released) held.set(id, { ref, locations, pty, carried: false, release })
   attached.value.activate()
   return true
 })

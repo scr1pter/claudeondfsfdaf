@@ -11,9 +11,11 @@ const OS_NAME = (() => {
   return "unknown"
 })()
 
-const [webviewZoom, setWebviewZoom] = createSignal(1)
+const [webviewZoom, setZoom] = createSignal(1)
 let requestedZoom = 1
 let pinchZoomEnabled = false
+// The new design keeps the zoom as its UI scaling (setWebviewZoom); today's lasts until it is reset.
+let scaling = false
 let wheelPinch = undefined as
   | {
       active: boolean
@@ -29,15 +31,20 @@ const WHEEL_PINCH_THRESHOLD = 20
 const WHEEL_PINCH_STEP = 0.2
 const WHEEL_PINCH_END_DELAY = 160
 
-const clamp = (value: number) => Math.min(Math.max(value, MIN_ZOOM_LEVEL), MAX_ZOOM_LEVEL)
+// A scale is kept: a stray pinch must not leave Vector too small or too large to use at every start.
+const MAX_SCALE = 2
+const MIN_SCALE = 0.5
+
+const clamp = (value: number) =>
+  Math.min(Math.max(value, scaling ? MIN_SCALE : MIN_ZOOM_LEVEL), scaling ? MAX_SCALE : MAX_ZOOM_LEVEL)
 
 const applyZoom = (next: number) => {
   requestedZoom = next
   void window.api
-    .setZoomFactor(next)
+    .setZoomFactor(next, scaling)
     .then(() => {
       if (requestedZoom !== next) return
-      setWebviewZoom(next)
+      setZoom(next)
     })
     .catch(() => {
       if (requestedZoom !== next) return
@@ -47,8 +54,34 @@ const applyZoom = (next: number) => {
 
 window.api.onZoomFactorChanged((factor) => {
   requestedZoom = clamp(factor)
-  setWebviewZoom(requestedZoom)
+  setZoom(requestedZoom)
 })
+
+// The Mac's own View menu zooms the window without a word to the page, and all of Vector's windows share one zoom. A new
+// zoom is a new pixel ratio and a resize.
+let ratio = window.devicePixelRatio
+window.addEventListener("resize", () => {
+  if (!scaling || window.devicePixelRatio === ratio) return
+  ratio = window.devicePixelRatio
+  void window.api
+    .getZoomFactor()
+    .then((factor) => {
+      // A zoom of this page's own that is still on its way answers for itself.
+      if (requestedZoom !== webviewZoom() || Math.abs(factor - requestedZoom) < 0.005) return
+      // The window the person is in tells the main process, which keeps the scale. Another one only follows: sending the
+      // zoom back would undo one that has moved on.
+      if (document.hasFocus()) return applyZoom(clamp(factor))
+      requestedZoom = factor
+      setZoom(factor)
+    })
+    .catch(() => undefined)
+})
+
+/** The new design's UI scaling. Undefined: today's design, at 100 %. */
+const setWebviewZoom = (scale: number | undefined) => {
+  scaling = scale !== undefined
+  applyZoom(clamp(scale ?? 1))
+}
 
 void window.api.getPinchZoomEnabled().then((enabled) => {
   pinchZoomEnabled = enabled
@@ -135,4 +168,4 @@ window.addEventListener("keydown", (event) => {
   }
 })
 
-export { webviewZoom, resetZoom, setPinchZoomEnabled, zoomIn, zoomOut }
+export { webviewZoom, resetZoom, setPinchZoomEnabled, setWebviewZoom, zoomIn, zoomOut }

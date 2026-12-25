@@ -1,0 +1,1043 @@
+/*
+ * Deep research in the Signature shell (U33, canvas/Research.dc.html): the plan above the message box, the Sources
+ * pane, the report and its card, and the chat's rows. Every selector starts with html[data-shell="signature"], so the
+ * old shell keeps research.css alone.
+ */
+
+/* The legacy v2 sheets set `* { text-rendering: geometricPrecision }`; the boards use the default. */
+html[data-shell="signature"] [data-vxs-research],
+html[data-shell="signature"] [data-vxs-research] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-research] {
+  font-family: var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+
+html[data-shell="signature"] [data-vxs-research] [data-slot="space"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-research] [data-slot="preview"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  height: 14px;
+  padding: 0 5px;
+  border: 1px solid rgba(107, 166, 221, 0.45);
+  border-radius: 7px;
+  font: 500 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-research-text);
+}
+
+html[data-shell="signature"] [data-vxs-research] [data-slot="pill"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 9px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-research="note"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="note"]::before,
+html[data-shell="signature"] [data-vxs-research="note"]::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--vxs-hairline);
+}
+
+/* ---- The plan ---- */
+
+html[data-shell="signature"] [data-vxs-research="plan"] {
+  container-type: inline-size;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+  background: var(--vxs-raised);
+  box-shadow: var(--vxs-raised-highlight);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 14px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="globe"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-dot-research);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="title"] {
+  flex: none;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="head"] [data-slot="space"] {
+  min-width: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="depth"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+/* A plan of eight parts is taller than a short window: the fields scroll, the title and the buttons stay. */
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="body"] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: max(200px, calc(100vh - 360px));
+  /* Room for the last field's ring, taken back from the space over the buttons. */
+  margin-bottom: -6px;
+  padding: 12px 14px 6px;
+  overflow-y: auto;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="body"] > * {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="field"] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="label"] {
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="area"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  max-height: 160px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  outline: none;
+  background: var(--vxs-row-hover);
+  resize: none;
+  field-sizing: content;
+  font: 400 13px/18px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+  transition: border-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="area"]:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+/*
+ * The keyboard's ring goes round the whole field, as on the board. index.css draws it with !important on the input
+ * inside, where the field cuts it off.
+ */
+@layer base {
+  html[data-shell="signature"]
+    [data-vxs-research="plan"]
+    [data-component="vxs-text-field"]
+    [data-slot="input"]:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"]
+  [data-vxs-research="plan"]
+  [data-component="vxs-text-field"]:has([data-slot="input"]:focus-visible) {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="area"]::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="subquestion"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="subquestion"] [data-component="vxs-text-field"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="number"] {
+  flex: none;
+  width: 14px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="pair"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="pair"] > [data-slot="field"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="pair"] > [data-narrow] {
+  /* The board asks for 196 px, and its field is never drawn narrower than this. */
+  flex: 0 0 224px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="sites"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="sites"] [data-component="vxs-text-field"] {
+  flex: 1 1 170px;
+  box-sizing: border-box;
+  min-width: 150px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="site"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 2px 0 8px;
+  border-radius: 6px;
+  background: var(--vxs-row-selected);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="site"] button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="site"] button:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="reply"] {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="reply"] [data-slot="area"] {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 10px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="quiet"] {
+  margin: 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="actions"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="actions"] [data-slot="quiet"] {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The composer column can be as narrow as 360 px beside an open pane. */
+@container (max-width: 460px) {
+  html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="pair"] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="pair"] > * {
+    flex: none;
+  }
+}
+
+/* ---- The chat's rows ---- */
+
+html[data-shell="signature"] [data-vxs-research="rows"],
+html[data-shell="signature"] [data-vxs-research="rows"] [data-slot="lanes"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-research="row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: content-box;
+  min-height: 28px;
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: 400 13px/20px var(--vxs-font-ui);
+  letter-spacing: 0;
+  text-align: left;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] button[data-vxs-research="row"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-research="row"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-research="row"] [data-tone="running"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-research="row"] [data-tone="ready"] {
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-research="row"] [data-slot="name"] {
+  flex: none;
+  font-weight: 500;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="row"] [data-slot="detail"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-research="row"] [data-slot="end"] {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A part that draws nothing leaves no gap, and a note or a report card is a block, not an activity row. */
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-timeline-row][data-timeline-row]:has([data-vxs-research="folded"]) {
+  padding-top: 0;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-timeline-row][data-timeline-row]:has([data-vxs-research="note"]),
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-timeline-row][data-timeline-row]:has([data-vxs-research="report-card"]) {
+  padding-top: 16px;
+}
+
+/* The plan above the box and the lanes already say what the turn is doing (speaking.ts). */
+html[data-shell="signature"] [data-timeline-row="Thinking"][data-vxs-spoken-for] {
+  display: none;
+}
+
+/* ---- The Sources pane ---- */
+
+html[data-shell="signature"] [data-vxs-research="sources"] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] :is(h2, h3) {
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="toolbar"] {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="toolbar"] h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 13px/18px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="toolbar"] [data-component="vxs-button"] {
+  padding: 0 8px;
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="browsers"] {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 360px;
+  padding: 10px 12px 12px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="browsers-head"] {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  height: 18px;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] h3 {
+  font: 600 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="pill"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="chips"] {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="chip"] {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: transparent;
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+  transition: border-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="chip"]:hover {
+  border-color: var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="chip"][aria-pressed="true"] {
+  border-color: var(--vxs-hairline-strong);
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="chip"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="chip"][data-stopped] [data-slot="glyph"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="chip-text"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="picture"] {
+  position: relative;
+  flex: 1;
+  box-sizing: border-box;
+  min-height: 0;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 8px;
+  background: var(--vxs-viewport);
+  overflow: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="picture"] img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: top;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] :is([data-slot="waiting"], [data-slot="halted"]) {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="waiting"] {
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="waiting"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="halted"] {
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="halted-title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="halted-text"] {
+  max-width: 320px;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="run"] {
+  flex: none;
+  padding: 12px 12px 4px;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="asked"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="meta"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="run"] [data-slot="meta"] {
+  margin-top: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="bar"] {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="list"] {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="scroll"] {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="message"],
+html[data-shell="signature"] [data-vxs-research="message"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 24px;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="message"] > [data-vxs-research="note"] {
+  align-self: stretch;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] {
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"][data-open] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  letter-spacing: 0;
+  text-align: left;
+}
+
+html[data-shell="signature"]
+  [data-vxs-research="sources"]
+  [data-slot="entry"]:not([data-open])
+  > button:not([aria-disabled]):hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] > button > [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="words"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="words"] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="source-title"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-row);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-open] [data-slot="source-title"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="source-site"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="status"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  max-width: 45%;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="status"] > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="orbit"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0 10px 4px 34px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  list-style: none;
+}
+
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="source-actions"] {
+  display: flex;
+  gap: 4px;
+  padding: 2px 10px 8px 26px;
+}
+
+/* The saved text of a source keeps the shared viewer, in this shell's colours. */
+html[data-shell="signature"] [data-vxs-research="sources"] [data-component="research-viewer"] {
+  padding: 12px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-research="sources"]
+  [data-component="research-viewer"]
+  [data-component="research-card"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* ---- The report ---- */
+
+html[data-shell="signature"] [data-vxs-research] [data-slot="eyebrow"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-research] [data-slot="kind"] {
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] {
+  position: relative;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="title"] {
+  margin-top: 8px;
+  font: 600 14px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="count"] {
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="summary"] {
+  margin: 8px 0 0;
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="quiet"] {
+  margin: 8px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="expanded"] {
+  margin-top: 12px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="actions"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="actions"] [data-component="vxs-button"] {
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="export"] {
+  gap: 4px;
+  padding-right: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="export"] svg {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="ask"] {
+  /* One row, as on the board: Forget stays where it was pressed, and a narrow card cuts the question, not the row. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] {
+  box-sizing: content-box;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 24px 24px 40px;
+  font: 400 13px/20px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-research="report-card"] [data-vxs-research="article"] {
+  padding: 16px 0 4px;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] h1 {
+  margin: 10px 0 0;
+  font: 600 20px/28px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-slot="subtitle"] {
+  margin: 4px 0 14px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-component="markdown"] {
+  font: inherit;
+  letter-spacing: 0;
+  color: inherit;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-component="markdown"] :is(p, li) {
+  font: inherit;
+  letter-spacing: 0;
+  color: inherit;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-component="markdown"] p {
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-component="markdown"] p[hidden] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 22px 0 0;
+  padding: 0;
+  border: 0;
+  font: 600 15px/22px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-component="markdown"] + h2 {
+  margin-top: 24px;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-component="markdown"] h2 ~ p {
+  margin-top: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-slot="confidence"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid rgba(98, 196, 141, 0.5);
+  border-radius: 9px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-slot="confidence"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-slot="confidence"][data-level="medium"] {
+  border-color: rgba(107, 166, 221, 0.5);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-slot="confidence"][data-level="medium"]::before {
+  background: #6ba6dd;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-slot="confidence"][data-level="low"] {
+  border-color: rgba(226, 171, 87, 0.5);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-slot="confidence"][data-level="low"]::before {
+  background: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] a[data-slot="cite"] {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 18px;
+  margin-right: 3px;
+  padding: 0 5px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  vertical-align: 1px;
+  color: var(--vxs-text-2);
+  transition: border-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] a[data-slot="cite"]:hover {
+  border-color: var(--vxs-hairline-strong);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] ol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding-left: 22px;
+  list-style: decimal;
+  font: 400 12px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] [data-slot="source"] {
+  color: var(--vxs-text);
+}
+
+/* Places that take the keyboard only because what had it is gone. */
+html[data-shell="signature"] [data-vxs-research] :is([data-slot="list"], [data-text], li[data-source]):focus,
+html[data-shell="signature"] [data-slot="gone"]:focus {
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] li[data-source]:focus {
+  border-radius: 4px;
+  background: var(--vxs-row-selected);
+}
+
+/* ---- What the person wrote back to a plan ---- */
+
+html[data-shell="signature"] [data-vxs-research="reply"] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font: 400 14px/22px var(--vxs-font-ui);
+  color: var(--vxs-text);
+
+  [data-slot="note"] {
+    align-self: flex-end;
+    box-sizing: border-box;
+    max-width: 80%;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: var(--vxs-row-hover);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  p {
+    margin: 0;
+  }
+}
+
+/* ---- The pane's chip in the strip: the orbit stands in the glyph's place while the run works ---- */
+
+html[data-shell="signature"]
+  [data-vxs-part="panel-chip"]
+  [data-slot="tab"]:has([data-pane="sources"]):has([data-vxs-part="pane-badge"]) {
+  [data-pane="sources"] {
+    display: none;
+  }
+
+  [data-vxs-part="pane-badge"] {
+    display: grid;
+    place-items: center;
+    order: -1;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    padding: 0;
+  }
+}

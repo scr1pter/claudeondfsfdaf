@@ -24,7 +24,10 @@ const DIRECTORY_FILES = ["vector.json", "vector.jsonc", ...LOCAL_CONFIG_FILES]
  * The config files Vector Local reads. `user`: the user's own, in the order the config loader merges them, which set
  * it. `overrides`: VECTOR_AGENT_CONFIG, and a VECTOR_AGENT_CONFIG_DIR that is not the desktop's own config folder
  * (the desktop names itself with VECTOR_CLIENT=desktop), which may only tighten it. `ignored`: either of those inside
- * the repository Vector started in, which the repository's .envrc can name, and which is not read at all.
+ * the repository Vector started in, which the repository's .envrc can name, and which is not read at all. `shared`:
+ * those of the `.vector` folder in the user's home, which the desktop and the terminal both read. Vector Local takes
+ * nothing from them, and zero data retention only what makes it stricter: the shell sandbox does not keep commands
+ * from writing there, as it does for the config folders (localProtected).
  */
 export function files() {
   const repository = startRepository()
@@ -34,9 +37,13 @@ export function files() {
   const directoryFiles = agentDirectory ? DIRECTORY_FILES.map((file) => path.join(agentDirectory, file)) : []
   const desktop =
     agentDirectory && Flag.VECTOR_CLIENT === "desktop" && !inside(agentDirectory) ? agentDirectory : undefined
+  const user = [...GLOBAL_FILES.map((file) => path.join(Global.Path.config, file)), ...(desktop ? directoryFiles : [])]
   return {
     desktop,
-    user: [...GLOBAL_FILES.map((file) => path.join(Global.Path.config, file)), ...(desktop ? directoryFiles : [])],
+    user,
+    shared: DIRECTORY_FILES.map((file) => path.join(Global.Path.home, ".vector", file)).filter(
+      (file) => !user.includes(file),
+    ),
     overrides: [
       ...(agentConfig && !inside(agentConfig) ? [agentConfig] : []),
       ...(agentDirectory && !desktop && !inside(agentDirectory) ? directoryFiles : []),

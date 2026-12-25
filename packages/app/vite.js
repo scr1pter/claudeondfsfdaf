@@ -5,6 +5,7 @@ import solidPlugin from "vite-plugin-solid"
 import tailwindcss from "@tailwindcss/vite"
 import { fileURLToPath } from "url"
 import { injectLaunchScreen, readLaunchParts } from "./src/features/launch/launch-inject.js"
+import { signatureByDefault } from "./src/signature/default.js"
 import { withInlineScriptHashes } from "./content-security-policy.js"
 
 const theme = fileURLToPath(new URL("./public/vector-theme-preload.js", import.meta.url))
@@ -43,6 +44,8 @@ export default [
         // producing a malformed ?url.js dependency and breaking cold-start dependency optimization.
         optimizeDeps: {
           exclude: ["onnxruntime-web/dist"],
+          // Only a worker loads it. Found on first use, it made the dev server reload every open page.
+          include: ["@huggingface/transformers"],
         },
         define: {
           "import.meta.env.VITE_VECTOR_CHANNEL": JSON.stringify(channel),
@@ -56,7 +59,8 @@ export default [
   {
     name: "vector-desktop:theme-preload",
     transformIndexHtml(html) {
-      return html.replace(
+      const page = signatureByDefault(channel) ? html.replace("<html ", "<html data-signature-default ") : html
+      return page.replace(
         '<script id="vector-theme-preload-script" src="/vector-theme-preload.js"></script>',
         `<script id="vector-theme-preload-script">${readFileSync(theme, "utf8")}</script>`,
       )

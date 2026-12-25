@@ -17,6 +17,7 @@ import {
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
+import { pathKey } from "@/utils/path-key"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { branchRows } from "./branch-rows"
@@ -26,11 +27,15 @@ export function BranchChip(props: { branch: string }) {
   const sync = useSync()
   const language = useLanguage()
   const search = createUniqueId()
+  const list = createUniqueId()
+  const rowID = (key: string) => `${list}-${key.replace(/[^\w-]/g, (char) => `_${char.charCodeAt(0)}`)}`
   const [store, setStore] = createStore({
     open: false,
     search: "",
     active: "",
     loading: false,
+    /** Enter was pressed before the branches were read. */
+    enter: false,
     switching: "",
     branches: [] as BranchOption[],
   })
@@ -41,7 +46,15 @@ export function BranchChip(props: { branch: string }) {
   // Every agent in this checkout works on the branch, so any running session blocks a switch.
   const busy = createMemo(() => sync().data.session.some((session) => sync().data.session_working(session.id)))
   const managed = createMemo(() => isManagedWorkspaceBranch(props.branch))
-  const rows = createMemo(() => branchRows(store.branches, store.search))
+  // An agent's workspace has Review & merge; what a session does in a worktree of its own comes back through git.
+  const ownWorktree = () =>
+    !managed() && !!sync().project?.sandboxes?.some((folder) => pathKey(folder) === pathKey(sdk().directory))
+  // Until the branches are read, a name can be one of them: it is neither offered as a new branch nor created.
+  const unread = () => store.loading && store.branches.length === 0
+  const rows = createMemo(() => {
+    const rows = branchRows(store.branches, store.search)
+    return unread() ? { ...rows, create: undefined } : rows
+  })
   const keys = createMemo(() => (store.switching ? [] : branchPickerKeys(rows(), { busy: busy(), managed: managed() })))
   // The row Enter takes: the one the arrow keys are on, or the first match once something is typed. With an empty
   // field and no arrow key nothing is marked, as the board draws it.
@@ -60,10 +73,11 @@ export function BranchChip(props: { branch: string }) {
         if (id !== request) return
         if (res.error || !res.data) throw res.error
         setStore({ branches: [...res.data.branches], loading: false })
+        if (store.enter) choose(active())
       })
       .catch((error: unknown) => {
         if (id !== request) return
-        setStore("loading", false)
+        setStore({ loading: false, enter: false })
         showToast({
           variant: "error",
           title: language.t("vxs.header.branch.listFailed"),
@@ -75,10 +89,10 @@ export function BranchChip(props: { branch: string }) {
   const setOpen = (open: boolean) => {
     if (!open) {
       request++
-      setStore({ open: false, search: "", active: "", loading: false })
+      setStore({ open: false, search: "", active: "", loading: false, enter: false })
       return
     }
-    setStore({ open: true, search: "", active: "" })
+    setStore({ open: true, search: "", active: "", enter: false })
     load()
   }
 
@@ -135,6 +149,7 @@ export function BranchChip(props: { branch: string }) {
       <VxsPopoverTrigger
         as={VxsChip}
         kind="header"
+        icon="branch"
         chevron
         data-vxs-part="branch-chip"
         aria-busy={store.switching ? "true" : undefined}
@@ -152,6 +167,7 @@ export function BranchChip(props: { branch: string }) {
         aria-label={language.t("vxs.header.branch.title")}
         data-vxs-header-surface
         data-vxs-branch-popover
+        id={list}
         onOpenAutoFocus={(event: Event) => {
           event.preventDefault()
           searchRef?.focus()
@@ -163,13 +179,19 @@ export function BranchChip(props: { branch: string }) {
             ref={(el) => (searchRef = el)}
             id={search}
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="dialog"
+            aria-expanded="true"
+            aria-controls={list}
+            aria-activedescendant={active() ? rowID(active()) : undefined}
             value={store.search}
             placeholder={placeholder()}
             spellcheck={false}
             autocorrect="off"
             autocomplete="off"
             autocapitalize="off"
-            onInput={(event) => setStore({ search: event.currentTarget.value, active: "" })}
+            onInput={(event) => setStore({ search: event.currentTarget.value, active: "", enter: false })}
             onKeyDown={(event) => {
               if (event.altKey || event.metaKey) return
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -179,6 +201,7 @@ export function BranchChip(props: { branch: string }) {
               }
               if (event.key !== "Enter" || event.isComposing) return
               event.preventDefault()
+              if (unread()) return setStore("enter", true)
               choose(active())
             }}
           />
@@ -199,6 +222,7 @@ export function BranchChip(props: { branch: string }) {
                 type="button"
                 data-component="vxs-header-control"
                 data-vxs-part="branch-row"
+                id={rowID(branch.name)}
                 data-option-key={branch.name}
                 data-active={active() === branch.name ? "" : undefined}
                 aria-current={branch.current ? "true" : "false"}
@@ -238,11 +262,15 @@ export function BranchChip(props: { branch: string }) {
             )}
           </For>
         </div>
+        <Show when={ownWorktree()}>
+          <p data-vxs-part="branch-note">{language.t("vxs.header.branch.ownWorktree", { branch: props.branch })}</p>
+        </Show>
         <div role="separator" data-vxs-part="branch-separator" />
         <button
           type="button"
           data-component="vxs-header-control"
           data-vxs-part="branch-create"
+          id={rowID(createRowKey)}
           data-option-key={createRowKey}
           data-active={active() === createRowKey ? "" : undefined}
           disabled={busy() || !!store.switching}

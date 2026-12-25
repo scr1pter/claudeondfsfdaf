@@ -5,6 +5,7 @@ const NOW = Date.parse("2026-12-09T10:00:00.000Z")
 const ago = (minutes: number) => NOW - minutes * 60_000
 const source = (key: string, state: LiveSource["state"], created: number, updated = created): LiveSource => ({
   key,
+  href: `/${key}`,
   title: key,
   state,
   created: ago(created),
@@ -51,6 +52,17 @@ describe("orderLive", () => {
     expect(items[0]?.state).toBe("needs")
   })
 
+  test("of two that name the same session, the one that needs you is kept", () => {
+    const items = orderLive(
+      [
+        { ...source("a", "running", 9), session: "ses_a" },
+        { ...source("run", "needs", 3), session: "ses_a" },
+      ],
+      NOW,
+    )
+    expect(items.map((item) => [item.key, item.state])).toEqual([["run", "needs"]])
+  })
+
   test("two feeds that name the same session give one item", () => {
     const items = orderLive(
       [
@@ -77,6 +89,18 @@ describe("summarizeLive", () => {
     expect(summary.running).toBe(4)
     expect(summary.shown).toHaveLength(LIVE_VISIBLE)
     expect(summary.more).toBe(1)
+  })
+
+  test("the session on the screen is among the rows", () => {
+    const items = orderLive(
+      ["a", "b", "c", "d", "e", "f"].map((key, index) => ({ ...source(key, "running", 60 - index), session: key })),
+      NOW,
+    )
+    const shown = (open?: string) => summarizeLive(items, open).shown.map((item) => item.key)
+    expect(shown("b")).toEqual(["a", "b", "c", "d"])
+    expect(shown("f")).toEqual(["a", "b", "c", "f"])
+    expect(shown("gone")).toEqual(["a", "b", "c", "d"])
+    expect(summarizeLive(items, "f").more).toBe(2)
   })
 
   test("nothing live", () => {

@@ -13,16 +13,19 @@ import { LocalRecommend } from "@vectordevai/core/local-mode/recommend"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { ModelV2 } from "@vectordevai/core/model"
 import { PositiveInt } from "@vectordevai/core/schema"
-import { Token } from "@vectordevai/core/util/token"
 import { ConfigLocalV1 } from "@vectordevai/core/v1/config/local"
 import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { Agent } from "@/agent/agent"
-import { Permission } from "@/permission"
 import { Provider } from "@/provider/provider"
 import { requirement } from "@/session/overflow"
-import { SystemPrompt } from "@/session/system"
+import { Instruction } from "@/session/instruction"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
+import { Permission } from "@/permission"
+import { Token } from "@vectordevai/core/util/token"
+import { SessionPrompt } from "@/session/prompt"
+import { MCP } from "@/mcp"
+import { Skill } from "@/skill"
 import { Config } from "./config"
 
 // Vector Local's settings as the Local API (PATCH /local) and `vector local` change them: what is in effect, a change
@@ -773,6 +776,102 @@ const ROLES: Record<Role, { readonly agent: string; readonly label: string }> = 
   research: { agent: "research", label: "Deep research" },
 }
 
+// What a role sends a model with every request, and the context it needs for that: its agent's first request, as a
+// session assembles it (SessionPrompt.firstRequest).
+const measure = Effect.fn("LocalSettings.measure")(function* (ref: ReturnType<typeof ModelV2.parse>, name: string) {
+  const providers = yield* Provider.Service
+  const agents = yield* Agent.Service
+  const sessions = yield* SessionPrompt.Service
+  const agent = yield* agents.get(name)
+  const model = yield* providers.getModel(ref.providerID, ref.modelID).pipe(Effect.option)
+  if (Option.isNone(model)) {
+    // A model the server has that the config does not list yet, such as one just pulled: no session could assemble a
+    // request for it, so it is checked with the role's own tools and prompt.
+    const registry = yield* ToolRegistry.Service
+    const offered = yield* registry.tools({ providerID: ref.providerID, modelID: ref.modelID, agent })
+    const off = Permission.disabled(
+      offered.map((tool) => tool.id),
+      agent.permission,
+    )
+    const tools = offered
+      .filter((tool) => !off.has(tool.id))
+      .map((tool) => ({
+        name: tool.id,
+        description: tool.description,
+        parameters: ToolJsonSchema.fromTool(tool) as Record<string, unknown>,
+      }))
+    const fixed = [...(agent.prompt ? [agent.prompt] : []), ...tools.map((tool) => JSON.stringify(tool))]
+    return { model, tools, required: requirement(Token.estimate(fixed.join("\n"))) }
+  }
+  const request = yield* sessions.firstRequest({ agent, model: model.value })
+  return {
+    model,
+    tools: request.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description ?? "",
+      parameters: tool.parameters as Record<string, unknown>,
+    })),
+    required: requirement(request.fixed),
+  }
+})
+
+/**
+ * What a role's first message would meet: the model a session would use for it (the role's agent's own model, else
+ * `model`, else the configured one), the context the role needs on it, and what the model has. It only reads: it starts
+ * no MCP server, pulls no skills and fetches no instructions, so it is refused until the directory's are read.
+ */
+export const contextNeeded = Effect.fn("LocalSettings.contextNeeded")(function* (input: {
+  readonly model?: string
+  readonly role?: Role
+}) {
+  const config = yield* Config.Service
+  const agents = yield* Agent.Service
+  const providers = yield* Provider.Service
+  const mcp = yield* MCP.Service
+  const skill = yield* Skill.Service
+  const role = input.role ?? "agent"
+  const own = (yield* agents.get(ROLES[role].agent))?.model
+  const settings = yield* config.get()
+  // The main agent's own model wins over the default model a role choice saves; for the other roles the choice is what
+  // sets the agent's model.
+  const chosen =
+    (role === "agent" && own ? `${own.providerID}/${own.modelID}` : undefined) ??
+    input.model ??
+    (own ? `${own.providerID}/${own.modelID}` : settings.model)
+  if (!chosen)
+    return refused(
+      "not-found",
+      "Choose a model for Main agent: without one, Vector cannot know which model your first message goes to.",
+    )
+  const ref = ModelV2.parse(chosen)
+  if (!ref.providerID || !ref.modelID)
+    return refused("invalid", `Name the model as provider/model, such as ollama/qwen3-coder.`)
+  if (
+    Object.values(mcp.snapshot ? yield* mcp.snapshot() : {}).some((item) => item.status === "uninitialized") ||
+    (settings.skills?.urls?.length && !(yield* skill.loaded()))
+  )
+    return refused("invalid", "Vector is still reading this repository's MCP servers and skills. Try again.")
+  const instruction = yield* Instruction.Service
+  const unread = yield* instruction.unread()
+  if (unread.length)
+    return refused(
+      "invalid",
+      `Vector has not read the instructions at ${unread.join(" and ")} yet, and a first message carries them. Save them to a file and name that file under instructions in your config instead, or remove the address.`,
+    )
+  const measured = yield* measure(ref, ROLES[role].agent)
+  if (Option.isNone(measured.model)) return refused("not-found", `Vector has no model called ${chosen}.`)
+  const model = measured.model.value
+  return {
+    type: "measured" as const,
+    model: chosen,
+    tokens: measured.required,
+    context: model.limit.input || model.limit.context,
+    output: model.limit.output,
+    hosted: (yield* providers.line(model))?.hosted === true,
+    tools: model.capabilities.toolcall,
+  }
+})
+
 /**
  * Check models for one model: 2 or 3 requests to its server with the role's real tools, as the agent sends them
  * (LocalProbe.check), after reading the server and comparing it with its identity pin. A result is written to the
@@ -790,8 +889,6 @@ export const checkModel = Effect.fn("LocalSettings.checkModel")(function* (input
 }) {
   const config = yield* Config.Service
   const providers = yield* Provider.Service
-  const agents = yield* Agent.Service
-  const registry = yield* ToolRegistry.Service
   const ref = ModelV2.parse(input.model)
   if (!ref.providerID || !ref.modelID)
     return refused("invalid", `Name the model as provider/model, such as ollama/qwen3-coder.`)
@@ -820,23 +917,7 @@ export const checkModel = Effect.fn("LocalSettings.checkModel")(function* (input
   const changed = pin ? LocalProbe.changes(pin, server) : []
   if (changed.length > 0) return refused("changed", LocalProbe.changedMessage(server.origin))
   const role = ROLES[input.role ?? "agent"]
-  const agent = yield* agents.get(role.agent)
-  const offered = yield* registry.tools({ providerID: ref.providerID, modelID: ref.modelID, agent })
-  // The tools the agent's own rules turn off are left out, as a session's request leaves them out (resolveTools).
-  const off = Permission.disabled(
-    offered.map((tool) => tool.id),
-    agent.permission,
-  )
-  const tools = offered
-    .filter((tool) => !off.has(tool.id))
-    .map((tool) => ({
-      name: tool.id,
-      description: tool.description,
-      parameters: ToolJsonSchema.fromTool(tool) as Record<string, unknown>,
-    }))
-  const model = yield* providers.getModel(ref.providerID, ref.modelID).pipe(Effect.option)
-  const system = agent.prompt ? [agent.prompt] : Option.isSome(model) ? SystemPrompt.provider(model.value) : []
-  const required = requirement(Token.estimate([...system, ...tools.map((tool) => JSON.stringify(tool))].join("\n")))
+  const { tools, model, required } = yield* measure(ref, role.agent)
   const free =
     server.class === "this-computer"
       ? yield* Effect.promise(() =>

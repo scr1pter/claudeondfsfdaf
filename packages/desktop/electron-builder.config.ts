@@ -5,7 +5,7 @@ import { promisify } from "node:util"
 
 import { Arch } from "electron-builder"
 import type { Configuration } from "electron-builder"
-import { APP_IDS, EXECUTABLE_NAMES } from "./scripts/channel-ids"
+import { APP_IDS, EXECUTABLE_NAMES, WINDOWS_EXECUTABLE_NAMES } from "./scripts/channel-ids"
 import { verifyNativeModules } from "./scripts/verify-native"
 import { computerHelperPaths } from "./scripts/computer-helper-package"
 import { copyWindowsHolderResource } from "./scripts/windows-holder-resource"
@@ -27,7 +27,7 @@ const signDmg = process.env.VECTOR_SIGN_DMG === "true"
 const allowUnsignedRelease = process.env.VECTOR_ALLOW_UNSIGNED_RELEASE === "true"
 const windowsPublisherName = process.env.VECTOR_WINDOWS_PUBLISHER_NAME?.trim()
 const updateBaseUrl = "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases"
-const releaseElectronFuses = {
+export const releaseElectronFuses = {
   // The server sidecar uses utilityProcess.fork, so packaged releases do not
   // depend on Electron's Node-compatible executable mode.
   runAsNode: false,
@@ -36,6 +36,9 @@ const releaseElectronFuses = {
   enableEmbeddedAsarIntegrityValidation: true,
   onlyLoadAppFromAsar: true,
   grantFileProtocolExtraPrivileges: false,
+  // Seals cookies on disk with a key from the system's credential store, in both designs. One way: a version without
+  // it cannot read the sealed cookies and deletes them (scripts/cookie-encryption.test.ts).
+  enableCookieEncryption: true,
 } satisfies NonNullable<Configuration["electronFuses"]>
 
 async function signWindows(configuration: { path: string }) {
@@ -85,7 +88,9 @@ const getBase = (appId: string, executableName: string): Configuration => ({
   // https://developer.gnome.org/documentation/guidelines/maintainer/integrating.html
   // https://www.electron.build/docs/linux/
   extraMetadata: {
-    name: "vector-desktop",
+    // Names the Windows install folder, the updater's cache and the .deb package, so each channel needs its own:
+    // with one name, a beta installs over the published app, and removing it removes both.
+    name: executableName,
     desktopName: `${appId}.desktop`,
   },
   files: ["out/**/*", "resources/**/*"],
@@ -189,6 +194,8 @@ const getBase = (appId: string, executableName: string): Configuration => ({
     schemes: ["vector"],
   },
   win: {
+    // The Vector Hands helper serves only the program of this name in its own install folder.
+    executableName: WINDOWS_EXECUTABLE_NAMES[channel],
     extraResources: windowsComputerHelper?.extraResources ?? [],
     // The helper manifest/pin describe its final bytes; release signing happens before the desktop build.
     signExts: ["!vector-computer.exe"],
@@ -209,6 +216,8 @@ const getBase = (appId: string, executableName: string): Configuration => ({
     perMachine: false,
     installerIcon: `resources/icons/icon.ico`,
     installerHeaderIcon: `resources/icons/icon.ico`,
+    // Closes the Vector of this installer's folder, and no other channel's beside it.
+    include: "installer.nsh",
   },
   linux: {
     icon: `resources/icons`,

@@ -1,0 +1,502 @@
+/*
+ * The Signature model picker (Models board, U24): 360 px wide and at most 520 px tall, search on top, the list, and two
+ * rows under a line. The surface is the ui popover recipe ([data-vxs="popover"]); this file lays out what is in it.
+ */
+
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker] {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
+  max-height: min(520px, calc(calc(100vh / var(--vxs-zoom, 1)) - 16px));
+  overflow: hidden;
+  white-space: normal;
+}
+/* Room above the composer is what is left of the window; the list scrolls in it. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker="popover"] {
+  max-height: min(520px, var(--kb-popper-content-available-height, 520px));
+}
+/* With reduced motion today's sheet gives every change a millisecond, the way from the window's corner to the picker's
+   place too: that is one frame in the corner. */
+html[data-shell="signature"] [data-popper-positioner]:has(> [data-vxs-picker]) {
+  transition: none !important;
+}
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker="dialog"] {
+  pointer-events: auto;
+}
+/* The old component sheets set geometricPrecision on every element, which draws 13 px text a pixel higher than the
+   board does (see chips.css). */
+html[data-shell="signature"] [data-vxs-picker],
+html[data-shell="signature"] [data-vxs-picker] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-picker] [data-slot="picker"] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+html[data-shell="signature"] [data-vxs-picker] button {
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+/* Search. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="search"] {
+  position: relative;
+  flex: none;
+  padding: 2px 2px 4px;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="search"] [data-slot="glyph"] {
+  position: absolute;
+  top: 13px;
+  left: 13px;
+  display: grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  color: var(--vxs-text-3);
+  pointer-events: none;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="search"] input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 44px 0 33px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  outline: none;
+  background: var(--vxs-row-hover);
+  box-shadow: none;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="search"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="search"] input:focus-visible {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="keys"] {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 4px;
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+  pointer-events: none;
+}
+/* The clear button takes the shortcut's place while the search is in use or under the pointer. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="clear"] {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--vxs-icon);
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="clear"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="keys"] + [data-slot="clear"] {
+  opacity: 0;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="search"]:hover [data-slot="keys"] + [data-slot="clear"],
+html[data-shell="signature"]
+  [data-vxs-picker]
+  [data-slot="search"]:focus-within
+  [data-slot="keys"]
+  + [data-slot="clear"] {
+  opacity: 1;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="search"]:hover [data-slot="keys"]:not(:last-child),
+html[data-shell="signature"] [data-vxs-picker] [data-slot="search"]:focus-within [data-slot="keys"]:not(:last-child) {
+  opacity: 0;
+}
+
+/* The list. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="list"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 0 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-width: thin;
+}
+
+html[data-shell="signature"] [data-vxs-picker] [data-slot="caption"] {
+  padding: 6px 10px 4px;
+  color: var(--vxs-text-3);
+  font: 500 11px/14px var(--vxs-font-ui);
+}
+
+/* Every pressable row. The highlight is one: under the pointer, or where the arrow keys are. */
+html[data-shell="signature"]
+  [data-vxs-picker]
+  :is([data-slot="head"], [data-slot="row"], [data-slot="more"], [data-slot="action"]) {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border-radius: 6px;
+  outline: none;
+  color: var(--vxs-text-row);
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-align: left;
+  transition:
+    background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+html[data-shell="signature"]
+  [data-vxs-picker]
+  [data-nav="pointer"]
+  :is([data-slot="head"], [data-slot="row"], [data-slot="more"], [data-slot="action"])[data-active] {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"]
+  [data-vxs-picker]
+  [data-nav="key"]
+  :is([data-slot="head"], [data-slot="row"], [data-slot="more"], [data-slot="action"])[data-active] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-menu-active-shadow);
+  color: var(--vxs-text);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"]
+  [data-vxs-picker]
+  :is(
+    [data-slot="head"],
+    [data-slot="row"]:not([aria-disabled="true"]),
+    [data-slot="more"],
+    [data-slot="action"]
+  ):active {
+  background: var(--vxs-row-pressed);
+}
+/* Focus. The old sheet rings every field and button with !important (index.css, `@layer components`), and only an
+   !important in an earlier layer beats that. The search shows its focus on its border and with the caret; the buttons
+   that Tab reaches keep a ring, inside their edge so the list does not cut it off. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-picker] [data-slot="search"] input:focus-visible {
+    outline: none !important;
+  }
+  html[data-shell="signature"] [data-vxs-picker] button[data-slot]:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: -2px !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-picker] :is([data-slot="list"], [data-slot="footer"]) [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-icon);
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="glyph"] [data-slot="mark"] {
+  display: grid;
+  opacity: 0.7;
+  place-items: center;
+}
+html[data-shell="signature"]
+  [data-vxs-picker]
+  :is([data-slot="head"], [data-slot="row"], [data-slot="action"])
+  [data-slot="name"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-picker] :is([data-slot="head"], [data-slot="action"]) [data-slot="name"] {
+  flex: 1;
+}
+
+/* A section's header. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="head"] {
+  margin-top: 2px;
+  color: var(--vxs-text);
+  font-weight: 500;
+}
+html[data-shell="signature"] [data-vxs-picker] :is([data-slot="meta"], [data-slot="context"]) {
+  flex: none;
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="chevron"] {
+  display: grid;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--vxs-text-3);
+  place-items: center;
+  transform: rotate(-90deg);
+  transition: transform 140ms var(--vxs-ease);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="chevron"][data-open] {
+  transform: none;
+}
+
+/* A model. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="row"] {
+  align-items: flex-start;
+  height: auto;
+  min-height: 28px;
+  padding: 5px 8px 5px 10px;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="row"] > [data-slot="glyph"] {
+  height: 18px;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="lines"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="line"] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 18px;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="row"] [data-slot="name"] {
+  flex: 0 1 auto;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="space"] {
+  flex: 1;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="tag"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 140px;
+  height: 16px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 8px;
+  color: var(--vxs-text-2);
+  font: 400 11px/14px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="tag"][data-tone="needs"] {
+  max-width: none;
+  border-color: rgba(226, 171, 87, 0.4);
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="check"] {
+  display: grid;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--vxs-accent-text);
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="check"]:not([data-on]) {
+  visibility: hidden;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="about"] {
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+/* Kept off by zero data retention: only one that waits for an agreement can be pressed. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="row"][data-off] [data-slot="name"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="row"][aria-disabled="true"] {
+  cursor: default;
+}
+
+/* A Codium model the plan does not include. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] {
+  position: relative;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="row"] {
+  align-items: center;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="name"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] :is([data-slot="context"], [data-slot="check"]) {
+  transition: opacity 120ms;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="button"] {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+html[data-shell="signature"]
+  [data-vxs-picker]
+  [data-slot="locked"]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="button"],
+html[data-shell="signature"] [data-vxs-picker] [data-nav="key"] [data-slot="locked"][data-active] [data-slot="button"] {
+  opacity: 1;
+}
+html[data-shell="signature"]
+  [data-vxs-picker]
+  [data-slot="locked"]:is(:hover, :focus-visible, :has(:focus-visible))
+  :is([data-slot="context"], [data-slot="check"]),
+html[data-shell="signature"]
+  [data-vxs-picker]
+  [data-nav="key"]
+  [data-slot="locked"][data-active]
+  :is([data-slot="context"], [data-slot="check"]) {
+  opacity: 0;
+}
+
+/* The quiet button at the end of a row: 20 px drawn, 24 px to press. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="button"] {
+  display: grid;
+  flex: none;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  outline: none;
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="button"] > span {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--vxs-text-2);
+  font: 500 11px/14px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="button"]:hover > span {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="button"]:active > span {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-nav="key"] [data-slot="button"][data-active] > span {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
+}
+
+/* The lines that are no models. */
+html[data-shell="signature"] [data-vxs-picker] [data-slot="more"] {
+  padding: 0 10px 0 34px;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="note"] {
+  padding: 2px 10px 6px 34px;
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="notice"] {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 2px 4px 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--vxs-text);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="notice"] [data-slot="mark"] {
+  display: grid;
+  flex: none;
+  height: 16px;
+  color: var(--vxs-needs);
+  place-items: center;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="plan"] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 32px;
+  margin-top: 2px;
+  padding: 4px 6px 4px 10px;
+  color: var(--vxs-text-row);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="plan"] [data-slot="name"] {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="plan"] [data-slot="quiet"] {
+  color: var(--vxs-text-2);
+  white-space: pre;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="off-row"] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 3px 6px 3px 10px;
+  color: var(--vxs-text-row);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="why"] {
+  padding: 0 10px 0 34px;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="why"] p {
+  margin: 0 0 6px;
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="empty"] {
+  padding: 10px 10px 8px;
+  color: var(--vxs-text-3);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-picker] [data-slot="footer"] {
+  flex: none;
+  padding-top: 4px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+/* Under the composer while a free model that may train on prompts is chosen (the Models board, account=free). */
+html[data-shell="signature"] [data-component="free-model-training-notice"] {
+  margin-top: 2px;
+  padding: 0;
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+  text-rendering: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-picker] * {
+    transition: none;
+  }
+}

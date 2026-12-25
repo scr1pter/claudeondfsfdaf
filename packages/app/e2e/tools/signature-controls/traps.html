@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- Traps for the button check: each control that ends in "dead" does nothing, but something moves while it is used. -->
+<meta charset="utf-8" />
+<title>Traps</title>
+<style>
+  body { font: 13px sans-serif; margin: 8px }
+  p { margin: 6px 0 }
+  .row .act { display: none }
+  .row:hover .act { display: inline-block }
+  .wrap { display: inline-block; padding: 12px }
+  .wrap:hover { background: #ddd }
+</style>
+<p>
+  <button>Pinged dead</button>
+  <button id="ticker">Stop 0 dead</button>
+  <button id="hover">Hover card dead</button>
+  <button id="hint">Hint goes dead</button>
+  <span class="wrap"><button>Hover box dead</button></span>
+</p>
+<p>
+  <button id="soon">Refused dead</button>
+  <button id="hash">Hash only dead</button>
+  <button id="expand" aria-expanded="false">Expands nothing dead</button>
+  <button onclick="fetch('/api/poll/' + Math.random()).catch(() => {})">Polls again dead</button>
+</p>
+<form><button>Reloads dead</button></form>
+<details><summary>Empty dead</summary></details>
+<details><summary>Full alive</summary>Words</details>
+<div class="row">Row <button class="act">In row dead</button><button class="act" id="act">In row alive</button></div>
+<div id="log">Log</div>
+<p>
+  <button class="opener" data-menu="one">Menu one</button>
+  <button class="opener" data-menu="two">Menu two</button>
+</p>
+<input id="lead" aria-label="Find a row" aria-controls="rows" />
+<div id="rows"><button id="r0" tabindex="-1">Led alive</button><button id="r1" tabindex="-1">Led dead</button></div>
+<p><button onclick="this.remove(); show('gone')">Leaves</button> <button onclick="show('stays')">Stays</button> <button onclick="this.remove(); show('late'); setTimeout(() => at('lead').focus(), 1800)">Late home</button></p>
+<input id="filter" aria-label="Mute filter" /><span id="f0">Filtered</span>
+<button id="finder">Finder</button>
+<div id="out"></div>
+<script>
+  const at = (id) => document.getElementById(id)
+  const show = (text) => { const line = document.createElement("div"); line.textContent = text; at("out").append(line) }
+  // Any click at all, wherever it lands, sends this.
+  addEventListener("pointerdown", () => fetch("/api/touch", { method: "POST" }).catch(() => {}), true)
+  addEventListener("click", () => fetch("/api/activity", { method: "POST" }).catch(() => {}), true)
+  let ticks = 0
+  setInterval(() => (at("ticker").textContent = `Stop ${++ticks} dead`), 400)
+  setInterval(() => fetch("/api/poll/" + Math.random()).catch(() => {}), 1500)
+  at("hover").onmouseenter = () => setTimeout(() => show("A card with words"), 600)
+  at("hint").onmouseenter = () => { const hint = document.createElement("div"); hint.id = "words"; hint.textContent = "Hint words"; document.body.append(hint) }
+  at("hint").onmousedown = () => at("words")?.remove()
+  at("soon").onclick = () => show("Coming soon")
+  at("hash").onclick = () => history.pushState(null, "", "#nothing")
+  at("expand").onclick = () => at("expand").setAttribute("aria-expanded", String(at("expand").getAttribute("aria-expanded") !== "true"))
+  at("act").onclick = () => show("done")
+  // The field keeps the focus and points at one row after another.
+  let row = -1
+  const pick = (index) => index === 0 && show("picked")
+  at("r0").onclick = () => pick(0)
+  at("lead").oninput = () => show("typed")
+  at("lead").onkeydown = (event) => {
+    if (event.key === "ArrowDown") at("lead").setAttribute("aria-activedescendant", `r${(row = Math.min(row + 1, 1))}`)
+    if (event.key === "Enter") pick(row)
+  }
+  at("filter").oninput = () => show("filtered")
+  at("filter").onkeydown = (event) => event.key === "ArrowDown" && at("f0").setAttribute("data-active", "")
+  // Lights a row for the eye and says nothing of it to a screen reader.
+  at("finder").onclick = () => {
+    const box = document.createElement("div")
+    box.setAttribute("role", "dialog")
+    box.innerHTML = '<input id="quiet" aria-label="Quiet field" aria-controls="quiet-rows" /><div role="listbox" id="quiet-rows" aria-label="Quiet rows"><div role="option" id="q0">Quiet row</div></div>'
+    document.body.append(box)
+    at("quiet").focus()
+    at("quiet").onkeydown = (event) => {
+      if (event.key === "ArrowDown") at("q0").setAttribute("data-highlighted", "")
+      if (event.key === "Enter" && at("q0").hasAttribute("data-highlighted")) at("q0").click()
+      if (event.key === "Escape") { box.remove(); at("finder").focus() }
+    }
+    at("q0").onclick = () => show("quiet picked")
+  }
+  for (const opener of document.querySelectorAll(".opener"))
+    opener.onclick = () => {
+      const menu = document.createElement("div")
+      menu.setAttribute("role", "menu")
+      menu.innerHTML = '<button role="menuitem">Rename</button>'
+      if (opener.dataset.menu === "one") menu.firstChild.onclick = () => show("renamed")
+      menu.onkeydown = (event) => { if (event.key === "Escape") menu.remove() }
+      document.body.append(menu)
+      menu.firstChild.focus()
+    }
+</script>

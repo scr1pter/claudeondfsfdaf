@@ -3,7 +3,7 @@ export * as ConnectPolicy from "./policy"
 import { Connect } from "@vectordevai/schema/connect"
 import { LocalPolicy } from "../local-mode/policy"
 import { REVIEW_CONFIG_PATH, REVIEW_RULES_PATHS } from "../review/config"
-import { reviewPermissionRules } from "../review/permission"
+import { CREDENTIAL_NAMES, holdbackSpelling, reviewPermissionRules } from "../review/permission"
 import type { CostKind as ReviewCostKind } from "../review/types"
 import { Wildcard } from "../util/wildcard"
 import type { PermissionV1 } from "../v1/permission"
@@ -55,9 +55,13 @@ export function basePermission(effect: string): string | undefined {
  * `Permission.evaluate` reads rules the same way.
  */
 export function evaluate(permission: string, pattern: string, ruleset: Ruleset): Rule {
+  // A read rule that asks or refuses means the file in any case.
+  const folded = permission === "read" ? holdbackSpelling(pattern) : pattern
   return (
     ruleset.findLast(
-      (rule) => Wildcard.match(permission, rule.permission) && Wildcard.match(pattern, rule.pattern),
+      (rule) =>
+        Wildcard.match(permission, rule.permission) &&
+        (Wildcard.match(pattern, rule.pattern) || (rule.action !== "allow" && Wildcard.match(folded, rule.pattern))),
     ) ?? {
       permission,
       pattern: "*",
@@ -765,6 +769,15 @@ export function readBlock(
   if (own.action === "allow") return undefined
   if (evaluate("read", path, review).action === "deny") return undefined
   return { path, pattern: own.pattern, action: own.action }
+}
+
+/**
+ * Whether a review goes on beside a file `readBlock` names: one the requester is asked about only for its name, such as
+ * `credentials` or `*.keystore`, which installed packages and app projects often hold. The reviewer carries that ask as
+ * a deny (`readPatterns`), so the file stays unread. A rule that refuses, and any other ask, still stops the review.
+ */
+export function leftUnread(block: { readonly pattern: string; readonly action: "deny" | "ask" }) {
+  return block.action === "ask" && CREDENTIAL_NAMES.includes(block.pattern)
 }
 
 /** The first of `paths` a review must not read, or undefined. */

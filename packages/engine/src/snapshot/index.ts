@@ -1,13 +1,16 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Cause, Duration, Effect, Layer, Schedule, Schema, Scope, Semaphore, Context } from "effect"
+import { Cause, Duration, Effect, Layer, Result, Schedule, Schema, Scope, Semaphore, Context } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { formatPatch, structuredPatch } from "diff"
 import { sql } from "drizzle-orm"
-import { lstatSync } from "fs"
+import { lstatSync, readdirSync } from "fs"
+import { randomUUID } from "crypto"
 import path from "path"
 import { AppProcess } from "@vectordevai/core/process"
 import { InstanceState } from "@/effect/instance-state"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { GitStage } from "@vectordevai/core/git-stage"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Hash } from "@vectordevai/core/util/hash"
 import { Config } from "@/config/config"
 import { Database } from "@vectordevai/core/database/database"
@@ -73,6 +76,31 @@ interface GitResult {
   readonly stderr: string
 }
 
+/**
+ * What an undo leaves behind, so that it can be taken back: the folder before it (`snapshot`) and right after it
+ * (`after`). What differs between the two is what the undo changed, and nothing else is ever written back. An undo from
+ * before `after` was kept names its patches instead. `kept` lists files the undo left alone, as they had changed since
+ * the undo before it, and `uncovered` says that it changed files no snapshot holds: ignored ones and too large ones.
+ * Paths are relative to the worktree.
+ */
+export interface Undone {
+  readonly snapshot?: string
+  readonly after?: string
+  readonly kept?: string[]
+  readonly uncovered?: boolean
+}
+
+export interface Pending extends Undone {
+  readonly snapshot: string
+  readonly patches: readonly Patch[]
+}
+
+/** A file that changed since an undo. `removed`: its old version is no file at all. */
+export const Changed = Schema.Struct({ file: Schema.String, removed: Schema.Boolean })
+export type Changed = typeof Changed.Type
+
+type Entry = { readonly mode: string; readonly hash: string }
+
 type State = Omit<Interface, "init">
 
 export interface Interface {
@@ -80,13 +108,43 @@ export interface Interface {
   readonly cleanup: () => Effect.Effect<void>
   readonly track: () => Effect.Effect<string | undefined>
   readonly patch: (hash: string) => Effect.Effect<Patch>
-  readonly restore: (snapshot: string) => Effect.Effect<void, SnapshotUnavailableError>
+  /**
+   * Undoes these patches. An undo that is still pending is taken back first, but for the files that changed since it:
+   * those stay as they are, and the patches do not touch them either, unless `overwrite` lists them.
+   */
+  readonly undo: (
+    patches: readonly Patch[],
+    pending?: Pending,
+    overwrite?: readonly string[],
+  ) => Effect.Effect<Undone, SnapshotUnavailableError>
+  /**
+   * Takes an undo back. Files that changed since it stay as they are, unless `overwrite` lists them; the answer names
+   * the ones that stayed.
+   */
+  readonly restore: (undo: Pending, overwrite?: readonly string[]) => Effect.Effect<string[], SnapshotUnavailableError>
+  /** The files a restore would keep, or, with the patches of a further undo, the ones that undo would. */
+  readonly changed: (undo: Pending, next?: readonly Patch[]) => Effect.Effect<Changed[], SnapshotUnavailableError>
   readonly revert: (patches: Patch[]) => Effect.Effect<void, SnapshotUnavailableError>
   readonly diff: (hash: string) => Effect.Effect<string>
   readonly diffFull: (from: string, to: string) => Effect.Effect<FileDiff[]>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/Snapshot") {}
+
+const fold = (file: string) => file.normalize("NFC").toLowerCase()
+
+/**
+ * Whether two paths are one file under two spellings: a disk that takes upper and lower case for one name, as macOS and
+ * Windows do by default, has one file for "readme.md" and "README.md", and deleting the one deletes the other.
+ */
+export function sameFile(a: string, b: string) {
+  if (fold(a) !== fold(b)) return false
+  const look = (file: string) => lstatSync(file, { bigint: true, throwIfNoEntry: false })
+  const found = Result.try(() => [look(a), look(b)] as const)
+  if (Result.isFailure(found)) return false
+  const [one, other] = found.success
+  return !!one && !!other && one.ino === other.ino && one.dev === other.dev
+}
 
 const layer: Layer.Layer<
   Service,
@@ -127,8 +185,8 @@ const layer: Layer.Layer<
     }
     const reading = Semaphore.makeUnsafe(1)
 
-    // Every snapshot this database's sessions still name: their steps' snapshots and patches, a pending undo's
-    // snapshot and the newer message records' snapshots. Any match in these fields keeps a snapshot, whatever the
+    // Every snapshot this database's sessions still name: their steps' snapshots and patches, a pending undo's two
+    // snapshots and the newer message records' snapshots. Any match in these fields keeps a snapshot, whatever the
     // record's type. A failed read names nothing, and the sweep then drops nothing.
     const named = Effect.fnUntraced(function* () {
       const asked = Date.now()
@@ -160,7 +218,8 @@ const layer: Layer.Layer<
             CASE WHEN instr(data, '"hash"') AND json_valid(data) THEN json_extract(data, '$.hash') END AS b
           FROM part WHERE rowid > ${after} ORDER BY rowid LIMIT ${slice}`,
         (after: number) => sql`SELECT rowid AS id,
-            CASE WHEN json_valid(revert) THEN json_extract(revert, '$.snapshot') END AS a, NULL AS b
+            CASE WHEN json_valid(revert) THEN json_extract(revert, '$.snapshot') END AS a,
+            CASE WHEN json_valid(revert) THEN json_extract(revert, '$.after') END AS b
           FROM session WHERE rowid > ${after} ORDER BY rowid LIMIT ${slice}`,
         (after: number) => sql`SELECT rowid AS id,
             CASE WHEN instr(data, '"snapshot"') AND json_valid(data) THEN json_extract(data, '$.snapshot.start') END AS a,
@@ -197,7 +256,7 @@ const layer: Layer.Layer<
           encodeNulTerminatedPaths(files.map((file) => `:(top,literal)${file}`))
 
         const git = Effect.fnUntraced(
-          function* (cmd: string[], opts?: { cwd?: string; env?: Record<string, string>; stdin?: string }) {
+          function* (cmd: string[], opts?: { cwd?: string; env?: Record<string, string>; stdin?: string | Buffer }) {
             const result = yield* appProcess.run(
               ChildProcess.make("git", cmd, { cwd: opts?.cwd, env: opts?.env, extendEnv: true }),
               { stdin: opts?.stdin },
@@ -261,15 +320,37 @@ const layer: Layer.Layer<
           )
         })
 
+        // `git add` looks inside a repository among the files, and a command can make one where a file was listed a moment
+        // ago. With Vector Local on git may not run what is written there (core git-stage.ts).
+        const update = Effect.fnUntraced(function* (files: string[]) {
+          const none = { code: ChildProcessSpawner.ExitCode(0), text: "", stderr: "" } satisfies GitResult
+          const failed = (stderr: string) => ({ ...none, code: ChildProcessSpawner.ExitCode(128), stderr })
+          const names = GitStage.encode(state.worktree, files)
+          if (!names) return failed("a file has a name that is not text")
+          const plan = GitStage.plan(state.worktree, names)
+          const index = plan.folders.length
+            ? yield* git([...quote, ...args(GitStage.INDEX)], { cwd: state.worktree })
+            : none
+          if (index.code !== 0) return index
+          for (const step of plan.commands(Buffer.from(index.text))) {
+            const done = yield* git([...cfg, ...args(step.args)], { cwd: state.worktree, stdin: step.stdin })
+            if (done.code !== 0) return done
+            if (GitStage.refused(done.stderr)) return failed(done.stderr)
+          }
+          return none
+        })
+
         const stage = Effect.fnUntraced(function* (files: string[]) {
           if (!files.length) return true
-          const result = yield* git(
-            [...cfg, ...args(["add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"])],
-            {
-              cwd: state.worktree,
-              stdin: encodeTopLevelLiteralPathspecs(files),
-            },
-          )
+          const result = Egress.policy().enabled
+            ? yield* update(files)
+            : yield* git(
+                [...cfg, ...args(["add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"])],
+                {
+                  cwd: state.worktree,
+                  stdin: encodeTopLevelLiteralPathspecs(files),
+                },
+              )
           if (result.code === 0) return true
           yield* Effect.logWarning("failed to add snapshot files", {
             exitCode: result.code,
@@ -666,40 +747,19 @@ const layer: Layer.Layer<
           )
         })
 
-        const restore = Effect.fnUntraced(function* (snapshot: string) {
-          return yield* locked(
-            Effect.gen(function* () {
-              yield* Effect.logInfo("restore", { commit: snapshot })
-              const result = yield* git([...core, ...args(["read-tree", snapshot])], { cwd: state.worktree })
-              if (result.code === 0) {
-                const checkout = yield* git([...core, ...args(["checkout-index", "-a", "-f"])], {
-                  cwd: state.worktree,
-                })
-                if (checkout.code === 0) return
-                yield* Effect.logError("failed to restore snapshot", {
-                  snapshot,
-                  exitCode: checkout.code,
-                  stderr: checkout.stderr,
-                })
-                return yield* Effect.fail(new SnapshotUnavailableError({ hash: snapshot }))
-              }
-              yield* Effect.logError("failed to restore snapshot", {
-                snapshot,
-                exitCode: result.code,
-                stderr: result.stderr,
-              })
-              // Returning void here told the caller the checkout had succeeded,
-              // so a failed undo was reported to the user as a completed one.
-              return yield* Effect.fail(new SnapshotUnavailableError({ hash: snapshot }))
-            }),
-          )
-        })
-
         const revert = Effect.fnUntraced(function* (patches: Patch[]) {
           return yield* locked(
             Effect.gen(function* () {
               const ops: { hash: string; file: string; rel: string }[] = []
               const seen = new Set<string>()
+              // What was written so far. A file of these is not deleted under its other spelling, and the shadow
+              // repo's index forgets that one.
+              const written = new Map<string, string>()
+              const unlink = Effect.fnUntraced(function* (op: { file: string; rel: string }) {
+                const other = written.get(fold(op.file))
+                if (!other || !sameFile(op.file, other)) return yield* remove(op.file)
+                yield* drop([op.rel])
+              })
               for (const item of patches) {
                 for (const file of item.files) {
                   if (seen.has(file)) continue
@@ -714,11 +774,17 @@ const layer: Layer.Layer<
 
               const single = Effect.fnUntraced(function* (op: (typeof ops)[number]) {
                 yield* Effect.logInfo("reverting", { file: op.file, hash: op.hash })
-                const result = yield* git([...core, ...args(["checkout", op.hash, "--", op.file])], {
-                  cwd: state.worktree,
-                })
-                if (result.code === 0) return
-                const tree = yield* git([...core, ...args(["ls-tree", op.hash, "--", op.rel])], {
+                const result = yield* git(
+                  [...core, "--literal-pathspecs", ...args(["checkout", op.hash, "--", op.file])],
+                  {
+                    cwd: state.worktree,
+                  },
+                )
+                if (result.code === 0) {
+                  written.set(fold(op.file), op.file)
+                  return
+                }
+                const tree = yield* git([...core, "--literal-pathspecs", ...args(["ls-tree", op.hash, "--", op.rel])], {
                   cwd: state.worktree,
                 })
                 if (tree.code === 0 && tree.text.trim()) {
@@ -748,7 +814,7 @@ const layer: Layer.Layer<
                   return
                 }
                 yield* Effect.logInfo("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
-                yield* remove(op.file)
+                yield* unlink(op)
               })
 
               const clash = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
@@ -780,6 +846,7 @@ const layer: Layer.Layer<
                 const tree = yield* git(
                   [
                     ...quote,
+                    "--literal-pathspecs",
                     ...args(["ls-tree", "--name-only", "-z", first.hash, "--", ...run.map((item) => item.rel)]),
                   ],
                   {
@@ -804,7 +871,11 @@ const layer: Layer.Layer<
                 if (list.length) {
                   yield* Effect.logInfo("reverting", { hash: first.hash, files: list.length })
                   const result = yield* git(
-                    [...core, ...args(["checkout", first.hash, "--", ...list.map((item) => item.file)])],
+                    [
+                      ...core,
+                      "--literal-pathspecs",
+                      ...args(["checkout", first.hash, "--", ...list.map((item) => item.file)]),
+                    ],
                     {
                       cwd: state.worktree,
                     },
@@ -820,6 +891,7 @@ const layer: Layer.Layer<
                     i = j
                     continue
                   }
+                  for (const op of list) written.set(fold(op.file), op.file)
                 }
 
                 // The same fail-closed rule single() applies: deleting because a
@@ -845,13 +917,332 @@ const layer: Layer.Layer<
                     continue
                   }
                   yield* Effect.logInfo("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
-                  yield* remove(op.file)
+                  yield* unlink(op)
                 }
 
                 i = j
               }
             }),
           )
+        })
+
+        const relative = (file: string) => path.relative(state.worktree, file).split(path.sep).join("/")
+        const inside = (file: string) => file !== "" && !file.startsWith("../") && !path.isAbsolute(file)
+
+        // The snapshot each file goes back to: that of the first patch that names it, as in revert.
+        const targets = (patches: readonly Patch[]) => {
+          const found = new Map<string, string>()
+          for (const item of patches)
+            for (const file of item.files.map(relative).filter(inside)) if (!found.has(file)) found.set(file, item.hash)
+          return found
+        }
+
+        // What stands at a path, or at the first part of it that is not a folder: git sees no file beyond a link.
+        // Something that cannot be looked at counts as a file, the side that changes nothing.
+        const stand = (file: string) => {
+          const parts = file.split("/")
+          const found = parts.map((_, index) => {
+            const at = parts.slice(0, index + 1).join("/")
+            const info = Result.try(() => lstatSync(path.join(state.worktree, at), { throwIfNoEntry: false }))
+            if (Result.isFailure(info)) return { at, kind: "unknown" as const }
+            if (!info.success) return { at, kind: "none" as const }
+            return {
+              at,
+              kind: info.success.isDirectory() ? ("folder" as const) : ("file" as const),
+              info: info.success,
+            }
+          })
+          return found.find((item) => item.kind !== "folder") ?? found[found.length - 1]
+        }
+        const present = (file: string) => {
+          const found = stand(file)
+          return found.kind === "unknown" || (found.kind === "file" && found.at === file)
+        }
+
+        // A git index of its own, so the shadow repo's index stays what the last snapshot left.
+        const scratch = <A, E>(
+          use: (index: (cmd: string[], stdin?: string) => Effect.Effect<GitResult>) => Effect.Effect<A, E>,
+        ) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => path.join(state.gitdir, `index-${randomUUID()}`)),
+            (file) =>
+              use((cmd, stdin) =>
+                git([...quote, "-c", "diff.autoRefreshIndex=true", ...args(cmd)], {
+                  cwd: state.worktree,
+                  env: { GIT_INDEX_FILE: file },
+                  stdin,
+                }),
+              ),
+            remove,
+          )
+
+        // Which of these objects is the first the shadow repo cannot read.
+        const lost = Effect.fnUntraced(function* (names: readonly string[]) {
+          if (!names.length) return
+          const result = yield* git([...core, ...args(["cat-file", "--batch-check"])], {
+            cwd: state.worktree,
+            stdin: names.map((name) => `${name}\n`).join(""),
+          })
+          const lines = result.text.split("\n")
+          const index = names.findIndex((_, index) => !/^[0-9a-f]+ (tree|blob) /.test(lines[index] ?? ""))
+          return index < 0 ? undefined : index
+        })
+
+        // What a tree holds at these paths; nothing where it has no file.
+        const entries = Effect.fnUntraced(function* (hash: string, files: readonly string[]) {
+          const wanted = new Set(files)
+          const found = new Map<string, Entry | undefined>(files.map((file) => [file, undefined]))
+          for (let i = 0; i < files.length; i += 100) {
+            const result = yield* git(
+              [...quote, "--literal-pathspecs", ...args(["ls-tree", "-z", hash, "--", ...files.slice(i, i + 100)])],
+              { cwd: state.worktree },
+            )
+            if (result.code !== 0) return yield* new SnapshotUnavailableError({ hash })
+            for (const line of result.text.split("\0").filter(Boolean)) {
+              const file = line.slice(line.indexOf("\t") + 1)
+              const [mode, type, blob] = line.slice(0, line.indexOf("\t")).split(" ")
+              if (type === "blob" && wanted.has(file)) found.set(file, { mode, hash: blob })
+            }
+          }
+          return found
+        })
+
+        // The files that are on disk just as one tree has them: with this content, kind and mode, or not there at all.
+        const matching = Effect.fnUntraced(function* (tree: ReadonlyMap<string, Entry | undefined>) {
+          const held = [...tree].flatMap((item) => (item[1] ? [{ file: item[0], ...item[1] }] : []))
+          const differ = !held.length
+            ? new Set<string>()
+            : yield* scratch((index) =>
+                Effect.gen(function* () {
+                  const read = yield* index(
+                    ["update-index", "-z", "--index-info"],
+                    encodeNulTerminatedPaths(held.map((item) => `${item.mode} ${item.hash}\t${item.file}`)),
+                  )
+                  // This index knows only names and content, so git must look into the files: that is auto-refresh.
+                  const result = yield* index(["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z"])
+                  if (read.code !== 0 || result.code !== 0) return new Set(held.map((item) => item.file))
+                  return new Set(result.text.split("\0").filter(Boolean))
+                }),
+              )
+          return new Set(
+            [...tree].filter((item) => (item[1] ? !differ.has(item[0]) : !present(item[0]))).map((item) => item[0]),
+          )
+        })
+
+        // The files an undo changed, each as it was before it and right after it.
+        const owned = Effect.fnUntraced(function* (undo: Pending) {
+          if (!undo.after) {
+            const before = yield* entries(undo.snapshot, [...targets(undo.patches).keys()])
+            // A file the snapshot could not hold may have been there, so its absence says nothing.
+            const missing = [...before].flatMap((item) => (item[1] ? [] : [item[0]]))
+            const large = yield* leftOut(undo.snapshot)
+            const ignored = yield* ignore(missing)
+            return new Map(
+              [...before]
+                .filter((item) => item[1] || (!large.has(item[0]) && !ignored.has(item[0])))
+                .map((item) => [item[0], { before: item[1], after: undefined as Entry | undefined }]),
+            )
+          }
+          const result = yield* git(
+            [
+              ...quote,
+              ...args(["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", undo.snapshot, undo.after]),
+            ],
+            { cwd: state.worktree },
+          )
+          if (result.code !== 0) return yield* new SnapshotUnavailableError({ hash: undo.snapshot })
+          const fields = result.text.split("\0")
+          const entry = (mode: string, hash: string) => (/^1[02]0/.test(mode) ? { mode, hash } : undefined)
+          return new Map(
+            fields.flatMap((item, index) => {
+              if (!item.startsWith(":") || index % 2) return []
+              const [from, to, before, after] = item.slice(1).split(" ")
+              return [[fields[index + 1], { before: entry(from, before), after: entry(to, after) }] as const]
+            }),
+          )
+        })
+
+        // What taking an undo back does: the files it writes, the ones it deletes and the ones it keeps.
+        const compare = Effect.fnUntraced(function* (undo: Pending, overwrite: readonly string[] = []) {
+          const own = yield* owned(undo)
+          const still = undo.after
+            ? yield* matching(new Map([...own].map((item) => [item[0], item[1].after])))
+            : new Set<string>()
+          const back = yield* matching(
+            new Map([...own].filter((item) => !still.has(item[0])).map((item) => [item[0], item[1].before])),
+          )
+          const listed = new Set(overwrite)
+          const rest = [...own].filter((item) => !back.has(item[0]))
+          const go = rest.filter((item) => still.has(item[0]) || listed.has(item[0]))
+          // The other spellings of a file this undo has a version of. They are that file, so none of them is deleted.
+          const named = new Map([...own].flatMap((item) => (item[1].before ? [[fold(item[0]), item[0]] as const] : [])))
+          const respelled = new Set(
+            [...targets(undo.patches).keys(), ...own.keys()].filter((file) => {
+              const other = named.get(fold(file))
+              if (other === undefined || own.get(file)?.before) return false
+              return sameFile(path.join(state.worktree, file), path.join(state.worktree, other))
+            }),
+          )
+          const removed = new Set(
+            go.filter((item) => !item[1].before && !respelled.has(item[0])).map((item) => item[0]),
+          )
+          // A checkout takes away a file where a folder must be, and a folder where a file must be. It may only when
+          // everything that goes is the undo's own.
+          const emptied = (folder: string): boolean => {
+            const items = Result.try(() => readdirSync(path.join(state.worktree, folder), { withFileTypes: true }))
+            if (Result.isFailure(items)) return false
+            return items.success.every((item) => {
+              const file = `${folder}/${item.name}`
+              return item.isDirectory() ? emptied(file) : removed.has(file)
+            })
+          }
+          const free = (file: string) => {
+            const found = stand(file)
+            if (found.kind === "none") return true
+            if (found.kind === "folder") return emptied(file)
+            return found.kind === "file" && (found.at === file || removed.has(found.at))
+          }
+          const written = go
+            .flatMap((item) => (item[1].before ? [{ file: item[0], ...item[1].before }] : []))
+            .filter((item) => free(item.file))
+          const done = new Set([...removed, ...written.map((item) => item.file)])
+          return {
+            written,
+            removed: [...removed],
+            kept: rest.map((item) => item[0]).filter((file) => !done.has(file) && !respelled.has(file)),
+            respelled,
+          }
+        })
+
+        const restore = Effect.fnUntraced(function* (undo: Pending, overwrite?: readonly string[]) {
+          return yield* locked(
+            Effect.gen(function* () {
+              yield* Effect.logInfo("restore", { commit: undo.snapshot })
+              const plan = yield* compare(undo, overwrite)
+              if (plan.kept.length)
+                yield* Effect.logInfo("files changed since the undo, keeping them", { files: plan.kept.length })
+              if (!plan.written.length && !plan.removed.length) return plan.kept
+              // Checked first: a checkout takes the file on disk away before it finds out that it cannot read the other.
+              const unreadable = yield* lost(plan.written.map((item) => item.hash))
+              if (unreadable !== undefined)
+                return yield* new SnapshotUnavailableError({ hash: undo.snapshot, file: plan.written[unreadable].file })
+              const failed = (result: GitResult) =>
+                Effect.logError("failed to restore snapshot", {
+                  snapshot: undo.snapshot,
+                  exitCode: result.code,
+                  stderr: result.stderr,
+                }).pipe(Effect.andThen(Effect.fail(new SnapshotUnavailableError({ hash: undo.snapshot }))))
+              const index = yield* git([...quote, ...args(["update-index", "-z", "--index-info"])], {
+                cwd: state.worktree,
+                stdin: encodeNulTerminatedPaths([
+                  ...[...plan.removed, ...plan.respelled].map(
+                    (file) => `0 ${"0".repeat(undo.snapshot.length)}\t${file}`,
+                  ),
+                  ...plan.written.map((item) => `${item.mode} ${item.hash}\t${item.file}`),
+                ]),
+              })
+              if (index.code !== 0) return yield* failed(index)
+              if (plan.written.length) {
+                const checkout = yield* git([...quote, ...args(["checkout-index", "-f", "-z", "--stdin"])], {
+                  cwd: state.worktree,
+                  stdin: encodeNulTerminatedPaths(plan.written.map((item) => item.file)),
+                })
+                if (checkout.code !== 0) return yield* failed(checkout)
+              }
+              // After the checkout, so a restore that fails has deleted nothing.
+              for (const file of plan.removed) {
+                if (!present(file)) continue
+                yield* fs
+                  .remove(path.join(state.worktree, file))
+                  .pipe(Effect.mapError(() => new SnapshotUnavailableError({ hash: undo.snapshot, file })))
+              }
+              return plan.kept
+            }),
+          )
+        })
+
+        const changed = Effect.fnUntraced(function* (undo: Pending, next: readonly Patch[] = []) {
+          const goal = targets(next)
+          const files = new Set([...(yield* compare(undo)).kept, ...(undo.kept ?? []).filter((file) => goal.has(file))])
+          const found = yield* Effect.forEach(
+            Map.groupBy(files, (file) => goal.get(file) ?? undo.snapshot),
+            Effect.fnUntraced(function* (group) {
+              const old = yield* entries(group[0], group[1])
+              const same = yield* matching(old)
+              return group[1].filter((file) => !same.has(file)).map((file) => ({ file, removed: !old.get(file) }))
+            }),
+          )
+          return found.flat().sort((a, b) => (a.file < b.file ? -1 : 1))
+        })
+
+        const undo = Effect.fnUntraced(function* (
+          patches: readonly Patch[],
+          pending?: Pending,
+          overwrite: readonly string[] = [],
+        ) {
+          // A snapshot that is gone is found out before anything changes, so a refused undo leaves every file alone.
+          const hashes = [...new Set(targets(patches).values())]
+          const unreadable = yield* lost(hashes.map((hash) => `${hash}^{tree}`))
+          if (unreadable !== undefined) return yield* new SnapshotUnavailableError({ hash: hashes[unreadable] })
+          const kept = new Set([
+            ...(pending ? yield* restore(pending, overwrite) : []),
+            ...(pending?.kept ?? []).filter((file) => !overwrite.includes(file)),
+          ])
+          const rest = patches.map((item) => ({
+            hash: item.hash,
+            files: item.files.filter((file) => !kept.has(relative(file))),
+          }))
+          const snapshot = (yield* track()) || pending?.snapshot
+          const left = kept.size ? { kept: [...kept] } : {}
+          if (!snapshot) {
+            yield* revert(rest)
+            return left
+          }
+
+          // Only a file the snapshot holds as it is now can come back, so only those count as the undo's own. The others
+          // are ignored or too large for a snapshot, and no tree may hold them.
+          const files = [...targets(rest).keys()]
+          const held = yield* matching(yield* entries(snapshot, files))
+          const stamp = (file: string) => {
+            const found = stand(file)
+            if (found.kind !== "file" || found.at !== file) return found.kind
+            return `${found.info.ino} ${found.info.size} ${found.info.mtimeMs}`
+          }
+          const spelled = new Map([...held].map((file) => [fold(file), path.join(state.worktree, file)]))
+          const loose = files
+            .filter((file) => !held.has(file))
+            .filter((file) => !sameFile(path.join(state.worktree, file), spelled.get(fold(file)) ?? ""))
+            .map((file) => ({ file, stamp: stamp(file) }))
+          yield* revert(rest)
+          const own = files.filter((file) => held.has(file))
+          const standing = own.filter(present)
+          const ignored = yield* ignore(standing)
+          const stored = standing.filter((file) => !ignored.has(file))
+          const uncovered =
+            pending?.uncovered || ignored.size > 0 || loose.some((item) => stamp(item.file) !== item.stamp)
+          const after = yield* scratch((index) =>
+            Effect.gen(function* () {
+              const staged = new Set(stored)
+              const cleared = own.filter((file) => !staged.has(file))
+              const steps = [
+                { cmd: ["read-tree", snapshot] },
+                {
+                  cmd: ["update-index", "-z", "--index-info"],
+                  stdin: cleared.map((file) => `0 ${"0".repeat(snapshot.length)}\t${file}`),
+                },
+                { cmd: ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], stdin: stored },
+              ].filter((step) => !step.stdin || step.stdin.length)
+              for (const step of [...steps, { cmd: ["write-tree"], stdin: undefined }]) {
+                const result = yield* index(step.cmd, step.stdin && encodeNulTerminatedPaths(step.stdin))
+                if (result.code === 0 && step.cmd[0] === "write-tree") return result.text.trim()
+                if (result.code === 0) continue
+                yield* Effect.logWarning("failed to record the folder after an undo", { stderr: result.stderr })
+                return
+              }
+            }),
+          )
+          if (after) yield* anchor(after)
+          return { snapshot, ...(after ? { after } : {}), ...left, ...(uncovered ? { uncovered: true } : {}) }
         })
 
         const diff = Effect.fnUntraced(function* (hash: string) {
@@ -1143,7 +1534,7 @@ const layer: Layer.Layer<
         })
         yield* Effect.addFinalizer(() => unsubscribe)
 
-        return { cleanup, track, patch, restore, revert, diff, diffFull }
+        return { cleanup, track, patch, undo, restore, changed, revert, diff, diffFull }
       }),
     )
 
@@ -1160,8 +1551,18 @@ const layer: Layer.Layer<
       patch: Effect.fn("Snapshot.patch")(function* (hash: string) {
         return yield* InstanceState.useEffect(state, (s) => s.patch(hash))
       }),
-      restore: Effect.fn("Snapshot.restore")(function* (snapshot: string) {
-        return yield* InstanceState.useEffect(state, (s) => s.restore(snapshot))
+      undo: Effect.fn("Snapshot.undo")(function* (
+        patches: readonly Patch[],
+        pending?: Pending,
+        overwrite?: readonly string[],
+      ) {
+        return yield* InstanceState.useEffect(state, (s) => s.undo(patches, pending, overwrite))
+      }),
+      restore: Effect.fn("Snapshot.restore")(function* (undo: Pending, overwrite?: readonly string[]) {
+        return yield* InstanceState.useEffect(state, (s) => s.restore(undo, overwrite))
+      }),
+      changed: Effect.fn("Snapshot.changed")(function* (undo: Pending, next?: readonly Patch[]) {
+        return yield* InstanceState.useEffect(state, (s) => s.changed(undo, next))
       }),
       revert: Effect.fn("Snapshot.revert")(function* (patches: Patch[]) {
         return yield* InstanceState.useEffect(state, (s) => s.revert(patches))

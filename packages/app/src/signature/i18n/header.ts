@@ -1,6 +1,12 @@
 // Header copy (U10): row 1, row 2, the session menu, the Panels menu, the Live pill and popover.
 // Short, plain, sentence case. Strings come from the Chat, Simulator and More boards.
 export const header = {
+  "vxs.header.presence.one": "You and 1 other person",
+  "vxs.header.presence.many": "You and {{count}} other people",
+  "vxs.header.presence.joined": "Someone joined",
+  "vxs.header.presence.left": "Someone left",
+  "vxs.header.presence.joinedName": "{{name}} joined",
+  "vxs.header.presence.leftName": "{{name}} left",
   "vxs.header.live": "Live",
   "vxs.header.live.close": "Close Live",
   "vxs.header.live.review": "Review",
@@ -17,6 +23,8 @@ export const header = {
   "vxs.header.branch.create": "Create branch",
   "vxs.header.branch.createTitle": "Create {{branch}} from the current commit and switch to it",
   "vxs.header.branch.blocked": "Wait for the agent to finish before switching branches.",
+  "vxs.header.branch.ownWorktree":
+    "This session works in a worktree of its own. To bring its work back, commit it here, then merge {{branch}} in the main checkout.",
   "vxs.header.branch.loading": "Loading branches…",
   "vxs.header.branch.none": "No branches match.",
   "vxs.header.branch.elsewhere": "in {{directory}}",
@@ -60,10 +68,12 @@ export const header = {
   "vxs.header.subagentOf": "Subagent of",
   "vxs.header.rename": "Rename",
   "vxs.header.menu.label": "Session options",
+  "vxs.header.menu.review": "Review & merge…",
   "vxs.header.menu.share": "Share publicly…",
   "vxs.header.menu.pin": "Pin",
   "vxs.header.menu.unpin": "Unpin",
   "vxs.header.menu.copyLink": "Copy link",
+  "vxs.header.menu.linkCopied": "Link copied",
   "vxs.header.menu.openIn": "Open in",
   "vxs.header.menu.transcript": "Transcript view",
   "vxs.header.menu.transcript.normal": "Normal",

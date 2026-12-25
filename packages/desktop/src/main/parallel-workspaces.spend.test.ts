@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
@@ -46,7 +46,9 @@ const {
   createParallelWorkspace,
   getParallelWorkspace,
   listParallelWorkspaces,
+  refreshParallelWorkspace,
   runParallelWorkspace,
+  stopParallelWorkspace,
   messageParallelWorkspace,
   parallelWorkspaceCanMessage,
   sweepTeamOutboxes,
@@ -65,7 +67,7 @@ const engineState = {
   activePolls: 0,
   activeFails: false,
   spend: (_sessionId: string): unknown => ({}),
-  // The session's messages, none unless set.
+  // The session's messages, newest first as the engine lists them. A prompted session has answered unless set.
   messages: (_sessionId: string): unknown[] => [],
   // Whether a prompted session is busy, else busy for the first poll only.
   busy: undefined as (() => boolean) | undefined,
@@ -156,7 +158,8 @@ beforeEach(() => {
   engineState.activePolls = 0
   engineState.activeFails = false
   engineState.spend = () => ({})
-  engineState.messages = () => []
+  engineState.messages = (sessionId) =>
+    engineState.prompted.has(sessionId) ? [{ type: "assistant", id: "msg_0002", finish: "stop" }] : []
   engineState.busy = undefined
   engineState.cost = 0.42
   engineState.tokens = { input: 100, output: 20 }
@@ -211,6 +214,7 @@ async function headroomSeenByAnotherRun() {
 describe("a Vector-runtime parallel agent's spend", () => {
   test("a guard stop fails the run, and its measured cost reaches the ledger and the card", async () => {
     engineState.spend = (sessionId) => (engineState.prompted.has(sessionId) ? stoppedSnapshot(sessionId) : {})
+    engineState.messages = () => [{ type: "assistant", id: "msg_0002", finish: "tool-calls" }]
     const headroom = await headroomSeenByAnotherRun()
     const created = await launch("stopped")
 
@@ -580,4 +584,95 @@ test("with LLM-as-a-judge on, a Vector-runtime agent is not told to use a judge,
   expect(record.logs).toContain(
     "LLM-as-a-judge does not check parallel workspaces. Only the repository checks run here.",
   )
+})
+
+describe("how a Vector-runtime parallel agent's turn ended", () => {
+  const user = { type: "user", id: "msg_0001" }
+  const failed = {
+    type: "assistant",
+    id: "msg_0003",
+    finish: "error",
+    error: { type: "unknown", message: "Model unavailable: scripted/retired-model" },
+  }
+  const finished = () => {
+    engineState.spend = (sessionId) =>
+      engineState.prompted.has(sessionId)
+        ? { data: { ...stoppedSnapshot(sessionId).data, state: "ok", message: undefined } }
+        : {}
+  }
+
+  test("a turn whose last step failed fails the run with the engine's reason, whatever came before it", async () => {
+    finished()
+    engineState.messages = () => [failed, { type: "assistant", id: "msg_0002", finish: "tool-calls" }, user]
+
+    const record = await settle((await launch("failed-last")).id)
+
+    expect(record).toMatchObject({ status: "failed", error: "Model unavailable: scripted/retired-model" })
+  })
+
+  test("a turn whose last step failed without a reason fails the run too", async () => {
+    finished()
+    engineState.messages = () => [{ ...failed, error: { type: "unknown", message: "" } }, user]
+
+    expect(await settle((await launch("failed-silently")).id)).toMatchObject({
+      status: "failed",
+      error: "The agent's turn ended with an error.",
+    })
+  })
+
+  test("a turn that recovered from a failed step is not a failure", async () => {
+    finished()
+    engineState.messages = () => [{ type: "assistant", id: "msg_0004", finish: "stop" }, failed, user]
+
+    expect((await settle((await launch("recovered")).id)).status).not.toBe("failed")
+  })
+
+  test("a turn that left no answer at all fails the run", async () => {
+    finished()
+    engineState.messages = () => [user]
+
+    expect(await settle((await launch("no-answer")).id)).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("The agent stopped before it answered"),
+    })
+  })
+})
+
+test("an agent that was stopped keeps its changes, and Run again goes on from them in a new session", async () => {
+  engineState.busy = () => true
+  const created = await launch("stopped-then-run")
+  const read = () => listParallelWorkspaces().find((item) => item.id === created.id)!
+  const until = async (done: () => boolean) => {
+    for (let attempt = 0; attempt < 200 && !done(); attempt += 1)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(done()).toBe(true)
+  }
+  await until(() => engineState.prompts.length === 1)
+  await writeFile(join(created.isolatedPath, "news.md"), "# News\n", "utf8")
+  await stopParallelWorkspace(created.id)
+  await until(() => read().status === "stopped")
+  // As the chat does after Stop: the record counts the files only when it is read again, and it is up for review once
+  // the run it stopped has ended.
+  const reads = async (): Promise<Awaited<ReturnType<typeof refreshParallelWorkspace>>> => {
+    const record = await refreshParallelWorkspace(created.id)
+    if (record.status === "needs review") return record
+    expect(record).toMatchObject({ status: "stopped", cutShort: "stopped", changedFiles: ["news.md"] })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    return reads()
+  }
+  const first = await reads()
+  expect(first).toMatchObject({ status: "needs review", cutShort: "stopped" })
+  expect(first.changedFiles).toEqual(["news.md"])
+
+  // Busy for the first poll after its prompt, as an agent that works and ends.
+  engineState.busy = undefined
+  engineState.activePolls = 0
+  await runParallelWorkspace(created.id, engine)
+  await until(() => engineState.prompts.length === 2)
+  await until(() => ["needs review", "complete", "failed"].includes(read().status))
+  expect(read().agentSessionId).not.toBe(first.agentSessionId)
+  expect(await readFile(join(created.isolatedPath, "news.md"), "utf8")).toBe("# News\n")
+  expect(read().cutShort).toBeUndefined()
+  // Still counted as the agent's work: a merge after the second run brings it too.
+  expect(read().changedFiles).toContain("news.md")
 })

@@ -2,30 +2,81 @@
 // before a command runs, the follow-up queue, and the notice that takes the box's place on a subagent's session. The
 // state and the decisions stay in pages/session/composer; these only draw. Their look is in docks.css.
 
-import { For, Show, onCleanup, onMount, type JSX } from "solid-js"
+import { For, Show, createUniqueId, onCleanup, onMount, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
+import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
+import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import { readable } from "@/context/permission-policy"
+import { commandReason } from "@/pages/session/composer/terminal-permission-scope"
+import type { WatchOffer } from "@/pages/session/watch-offer"
+import { useSync } from "@/context/sync"
+import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
+import { PausedGlyph } from "@/signature/screens/browser/glyphs"
+import { oneClick } from "@/utils/one-press"
+import { giveFocus } from "./docks-session"
+import { keepKeyboard } from "./keep-keyboard"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
 const NAME = "\u0001"
 
 /** The line over the docks while a turn runs: the orbit, then how long, on what, and what is happening. */
-export function SignatureWorkLine(props: { children: JSX.Element }) {
+export function SignatureWorkLine(props: { children: JSX.Element; paused?: boolean }) {
   return (
-    <div data-vxs-composer="work">
+    <div data-vxs-composer="work" data-paused={props.paused ? "" : undefined}>
       <span data-slot="orbit" aria-hidden="true">
-        <svg width="10" height="10" viewBox="0 0 12 12">
-          <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.3" />
-          <g class="vxs-orbit" style={{ "transform-origin": "6px 6px", animation: "vxs-orbit 1.6s linear infinite" }}>
-            <circle cx="6" cy="1.75" r="1.5" fill="currentColor" />
-          </g>
-        </svg>
+        <Show when={!props.paused} fallback={<PausedGlyph />}>
+          <svg width="10" height="10" viewBox="0 0 12 12">
+            <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.3" />
+            <g class="vxs-orbit" style={{ "transform-origin": "6px 6px", animation: "vxs-orbit 1.6s linear infinite" }}>
+              <circle cx="6" cy="1.75" r="1.5" fill="currentColor" />
+            </g>
+          </svg>
+        </Show>
       </span>
       {props.children}
     </div>
+  )
+}
+
+/** How long the offer to watch stands, as long as a notice with a button. */
+const OFFERED_MS = 10_000
+
+/** At the end of the work line while a file is written: opens the editor on it. */
+export function SignatureWatch(props: { offer: WatchOffer; onOver: () => void }) {
+  const language = useLanguage()
+  let root: HTMLSpanElement | undefined
+  const said = () => language.t("vxs.composer.watch.said", { agent: props.offer.agent, file: props.offer.file })
+  onMount(() => {
+    const since = Date.now()
+    const timer = setInterval(() => {
+      // Never from under the pointer or the keyboard.
+      if (Date.now() - since >= OFFERED_MS && !root?.matches(":hover, :focus-within")) props.onOver()
+    }, 500)
+    onCleanup(() => clearInterval(timer))
+  })
+  return (
+    <span
+      ref={(element) => {
+        root = element
+        keepKeyboard(element)
+      }}
+      data-slot="watch"
+    >
+      <VxsButton
+        kind="ghost"
+        size={20}
+        title={said()}
+        aria-label={`${language.t("vxs.composer.watch")}: ${said()}`}
+        onClick={() => props.offer.open()}
+      >
+        {language.t("vxs.composer.watch")}
+      </VxsButton>
+    </span>
   )
 }
 
@@ -35,36 +86,16 @@ export function SignatureCommandDock(props: {
   /** The project the command would run in. */
   project: string
   responding: boolean
-  /** Allow always is offered: the rule in `request.always` can be saved. */
-  always: boolean
+  /** What Allow always would save, in words. Not offered without. */
+  always?: string
   onDecide: (response: "once" | "always" | "reject") => void
 }) {
   const language = useLanguage()
   const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
+  const described = createUniqueId()
   let root: HTMLElement | undefined
-  const editor = () =>
-    root
-      ?.closest('[data-component="session-composer-region"]')
-      ?.querySelector<HTMLElement>('[data-component="prompt-input"]')
-  // The dock's first button takes the focus when the dock appears, so the keyboard can answer at once (FRAME 7.1.2).
-  // Someone with a draft in a field, or inside a dialog or a menu, keeps their place.
-  onMount(() => {
-    const active = document.activeElement
-    if (active?.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return
-    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return
-    if (active instanceof HTMLElement && active.isContentEditable && active.textContent?.trim()) return
-    root?.querySelector("button")?.focus({ preventScroll: true })
-  })
-  // Answered, the dock goes and the focus with it (a pressed button that turns disabled drops it at once): the editor
-  // under the dock takes the focus back.
-  let held = false
-  const decide = (response: "once" | "always" | "reject") => {
-    held = !!root?.contains(document.activeElement)
-    props.onDecide(response)
-  }
-  onCleanup(() => {
-    if (held || root?.contains(document.activeElement)) editor()?.focus({ preventScroll: true })
-  })
+  // SignatureAsk, around it, gives the focus back to the message box.
+  onMount(() => giveFocus(root?.querySelector("button")))
   return (
     <section
       ref={root}
@@ -81,22 +112,32 @@ export function SignatureCommandDock(props: {
         <span data-slot="project">{props.project}</span>
         {hint()[1]}
       </p>
-      <For each={props.request.patterns}>{(command) => <div data-slot="command">{command}</div>}</For>
+      <Show when={commandReason(props.request)}>{(reason) => <p data-slot="hint">{reason()}</p>}</Show>
+      <div data-slot="commands">
+        <For each={PermissionPolicy.asked(props.request)}>
+          {(command) => <div data-slot="command">{readable(command)}</div>}
+        </For>
+      </div>
       <div data-slot="actions">
-        <VxsButton kind="ghost" disabled={props.responding} onClick={() => decide("reject")}>
+        <VxsButton kind="ghost" disabled={props.responding} onClick={() => props.onDecide("reject")}>
           {language.t("ui.permission.deny")}
         </VxsButton>
         <Show when={props.always}>
-          <VxsButton
-            kind="secondary"
-            disabled={props.responding}
-            title={language.t("vxs.composer.permission.always", { rule: props.request.always.join(", ") })}
-            onClick={() => decide("always")}
-          >
-            {language.t("ui.permission.allowAlways")}
-          </VxsButton>
+          <VxsTooltip placement="top" label={<span aria-hidden="true">{props.always}</span>}>
+            <VxsButton
+              kind="secondary"
+              disabled={props.responding}
+              aria-describedby={described}
+              onClick={() => props.onDecide("always")}
+            >
+              {language.t("ui.permission.allowAlways")}
+            </VxsButton>
+          </VxsTooltip>
+          <span id={described} class="sr-only">
+            {props.always}
+          </span>
         </Show>
-        <VxsButton kind="primary" disabled={props.responding} onClick={() => decide("once")}>
+        <VxsButton kind="primary" disabled={props.responding} onClick={() => props.onDecide("once")}>
           {language.t("ui.permission.allowOnce")}
         </VxsButton>
       </div>
@@ -113,7 +154,7 @@ export function SignatureQueueDock(props: {
   items: { id: string; text: string; failed?: boolean }[]
   /** The message being sent now. */
   sending?: string
-  /** Why the queue stopped sending, until Resume. */
+  /** Why the queue stopped sending, until Resume. Empty: no run was the reason. */
   paused?: string
   onSend: (id: string) => void
   onDelete: (id: string) => void
@@ -122,11 +163,16 @@ export function SignatureQueueDock(props: {
   const language = useLanguage()
   // After a Stop the board says "Queue paused" and no more; a spend stop or an error also says why.
   const paused = (reason: string) =>
-    reason === language.t("followup.paused.aborted")
+    !reason || reason === language.t("followup.paused.aborted")
       ? language.t("vxs.composer.queue.paused")
       : language.t("session.followupDock.paused", { reason })
   return (
-    <section data-vxs-composer="queue" data-vxs-dock="" aria-label={language.t("vxs.composer.queue.title")}>
+    <section
+      ref={keepKeyboard}
+      data-vxs-composer="queue"
+      data-vxs-dock=""
+      aria-label={language.t("vxs.composer.queue.title")}
+    >
       <For each={props.items}>
         {(item) => (
           <div data-slot="row" data-failed={item.failed ? "" : undefined}>
@@ -175,7 +221,7 @@ export function SignatureQueueDock(props: {
               label={language.t("vxs.composer.queue.remove")}
               title={language.t("vxs.composer.queue.remove")}
               disabled={props.sending === item.id}
-              onClick={() => props.onDelete(item.id)}
+              onClick={oneClick(() => props.onDelete(item.id))}
             >
               <svg
                 width="14"
@@ -194,19 +240,17 @@ export function SignatureQueueDock(props: {
           </div>
         )}
       </For>
-      <Show when={props.paused}>
-        {(reason) => (
-          <div data-slot="paused" role="status">
-            <span>{paused(reason())}</span>
-            <Show when={props.onResume}>
-              {(resume) => (
-                <VxsButton kind="ghost" size={24} onClick={() => resume()()}>
-                  {language.t("session.followupDock.resume")}
-                </VxsButton>
-              )}
-            </Show>
-          </div>
-        )}
+      <Show when={props.paused !== undefined}>
+        <div data-slot="paused" role="status">
+          <span>{paused(props.paused ?? "")}</span>
+          <Show when={props.onResume}>
+            {(resume) => (
+              <VxsButton kind="ghost" size={24} onClick={() => resume()()}>
+                {language.t("session.followupDock.resume")}
+              </VxsButton>
+            )}
+          </Show>
+        </div>
       </Show>
     </section>
   )
@@ -240,16 +284,43 @@ export function SignatureChildNotice(props: {
   onBack?: () => void
 }) {
   const language = useLanguage()
+  const sync = useSync()
+  const params = useParams()
+  const child = () => (params.id ? sync().session.get(params.id) : undefined)
+  // The buttons' hover texts name the two sessions, once their titles are known.
+  const name = () => stripSubagentSuffix(child()?.title)
+  const main = () => {
+    const id = child()?.parentID
+    return stripSubagentSuffix(id ? sync().session.get(id)?.title : undefined)
+  }
   return (
-    <div ref={props.ref} role="note" data-component="session-child-notice" data-vxs-composer="child">
+    <div
+      ref={(el) => {
+        keepKeyboard(el)
+        props.ref(el)
+      }}
+      role="note"
+      data-component="session-child-notice"
+      data-vxs-composer="child"
+    >
       <span data-slot="text">{language.t("session.child.notice")}</span>
       <Show when={props.onTalk}>
-        <VxsButton kind="secondary" size={24} title={language.t("vxs.composer.child.talk")} onClick={props.onTalk}>
+        <VxsButton
+          kind="secondary"
+          size={24}
+          title={name() ? language.t("vxs.child.talk", { name: name() ?? "" }) : language.t("vxs.composer.child.talk")}
+          onClick={props.onTalk}
+        >
           {language.t("session.child.talk")}
         </VxsButton>
       </Show>
       <Show when={props.onBack}>
-        <VxsButton kind="ghost" size={24} title={language.t("vxs.composer.child.back")} onClick={props.onBack}>
+        <VxsButton
+          kind="ghost"
+          size={24}
+          title={main() ? language.t("vxs.child.back", { name: main() ?? "" }) : language.t("vxs.composer.child.back")}
+          onClick={props.onBack}
+        >
           {language.t("session.child.backToParent")}
         </VxsButton>
       </Show>

@@ -37,6 +37,7 @@ import { ZdrState } from "@/zdr/state"
 import { Instruction } from "../session/instruction"
 import { SessionMemory } from "../session/memory"
 import { SessionID } from "../session/schema"
+import { shownText } from "./memory"
 import { SubagentLifecycle } from "./subagent-lifecycle"
 import type { Tool } from "./tool"
 
@@ -97,18 +98,18 @@ export const OFFLINE_RESEARCHERS =
 export const NETWORK_TOOLS: readonly string[] = ResearchPlan.NETWORK_TOOLS
 
 export const ZDR_OFFLINE =
-  "Zero data retention is on and the web is off, so this research uses this repository's brain and files only: it searches and reads nothing on the web."
+  "Zero data retention keeps the web off in this conversation, so this research uses this repository's brain and files only: it searches and reads nothing on the web."
 export const ZDR_OFFLINE_RESEARCHERS =
-  "Zero data retention is on and the web is off, so research has no web workers. Answer the sub-question from this repository's brain and files yourself."
+  "Zero data retention keeps the web off in this conversation, so research has no web workers. Answer the sub-question from this repository's brain and files yourself."
 
 /**
- * Whether Vector Local is on with Web access None (section 5.9), or zero data retention is on and the owner has not let
- * the agent use the web. Research then uses the brain and the repository's files only: its plan's scope is the brain
+ * Whether Vector Local is on with Web access None (section 5.9), or zero data retention keeps the web from the session
+ * (ZdrState.webOff). Research then uses the brain and the repository's files only: its plan's scope is the brain
  * whatever was proposed, its network tools are not offered, a run that began before searches and reads no more, and
  * the lead launches no researchers, whose work is the web.
  */
-export function offline() {
-  return ResearchPlan.offline() || ZdrState.webOff()
+export function offline(sessionID?: string) {
+  return ResearchPlan.offline() || ZdrState.webOff(sessionID)
 }
 
 /** What research says while it is offline: Vector Local's Web access None when that is set, else zero data retention. */
@@ -117,8 +118,8 @@ export function offlineMessage() {
 }
 
 /** Whether a research tool is kept from research agents now: a network tool while research is offline. */
-export function withheld(tool: string) {
-  return NETWORK_TOOLS.includes(tool) && offline()
+export function withheld(tool: string, sessionID?: string) {
+  return NETWORK_TOOLS.includes(tool) && offline(sessionID)
 }
 
 // How long a run keeps its own rate limiter after its last read, and how many runs keep one.
@@ -374,7 +375,17 @@ const layer = Layer.effect(
       // decisions, lessons and facts, the repository's facts, and whatever was learned beside a private document are
       // private. A session an invited guest is in was shown none of the owner's own.
       const shown = new Set(
-        parts.flatMap((part) => [...(SessionMemory.recall(part)?.ids ?? []), ...SessionMemory.personal(part)]),
+        parts.flatMap((part) => [
+          ...(SessionMemory.recall(part)?.ids ?? []),
+          ...SessionMemory.personal(part),
+          ...SessionMemory.entries(part).map((item) => item.id),
+        ]),
+      )
+      // What the memory tool showed of the repository's entries, their evidence with it: private, as its output is.
+      const read = yield* Effect.forEach(
+        parts.filter((part) => part.type === "tool" && part.tool === "memory").flatMap(SessionMemory.entries),
+        (item) =>
+          brain.get(where, item.id, { personal: false }).pipe(Effect.map((detail) => shownText(item, detail) ?? "")),
       )
       const entries = (yield* brain.list(where, {})).filter(
         (entry) =>
@@ -444,6 +455,7 @@ const layer = Layer.effect(
           ...titles.flatMap((item) => (item.visibility === "private" ? [item.title] : [])),
           ...card(true),
           ...taken.flatMap((item) => item.private),
+          ...read,
           ...sources.closed,
           ...carried.private,
           ...prompts.flatMap((item) => (item.user ? [item.text] : [])),
@@ -615,7 +627,7 @@ const layer = Layer.effect(
         const caps = yield* limits(depth)
         // As many slots as the run may have researchers; none where it can launch none (offline, or "no subagents").
         const capped = size && typeof size === "object" && "capped" in size && size.capped === true
-        const reserve = capped || offline() ? 0 : yield* researchers(depth, input.ctx.sessionID)
+        const reserve = capped || offline(input.ctx.sessionID) ? 0 : yield* researchers(depth, input.ctx.sessionID)
         return {
           type: "ok",
           prompt: input.prompt,
@@ -632,7 +644,7 @@ const layer = Layer.effect(
           type: "refused",
           message: "Only the research lead launches researchers, inside its run.",
         } satisfies Brief
-      if (offline())
+      if (offline(input.ctx.sessionID))
         return {
           type: "refused",
           message: ResearchPlan.offline() ? OFFLINE_RESEARCHERS : ZDR_OFFLINE_RESEARCHERS,

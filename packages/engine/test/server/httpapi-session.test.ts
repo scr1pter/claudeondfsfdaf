@@ -24,6 +24,7 @@ import * as HttpSessionError from "../../src/server/routes/instance/httpapi/hand
 import { ExperimentalPaths } from "../../src/server/routes/instance/httpapi/groups/experimental"
 import { SessionPaths } from "../../src/server/routes/instance/httpapi/groups/session"
 import { Session } from "@/session/session"
+import { Snapshot } from "@/snapshot"
 import { MessageID, PartID, SessionID, type SessionID as SessionIDType } from "../../src/session/schema"
 import { Database } from "@vectordevai/core/database/database"
 import { SessionInputTable, SessionMessageTable, SessionTable } from "@vectordevai/core/session/sql"
@@ -55,6 +56,7 @@ const appLayer = AppNodeBuilder.build(
     Database.node,
     Ripgrep.node,
     SpendGuard.node,
+    Snapshot.node,
   ]),
   [[InstanceStore.bootstrapNode, noopBootstrapLayer]],
 )
@@ -448,6 +450,56 @@ describe("session HttpApi", () => {
           { headers },
         )
         expect(page).toHaveLength(1)
+      }),
+    { trusted: true, git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "a turn that an earlier engine left open reads as stopped, and keeps what was stored",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-vector-directory": test.directory }
+        const session = yield* createSession({ title: "killed" })
+        const created = Math.floor(performance.timeOrigin) - 1_000
+        const sessions = yield* Session.Service
+        const id = MessageID.ascending()
+        yield* sessions.updateMessage({
+          id,
+          sessionID: session.id,
+          parentID: MessageID.ascending(),
+          role: "assistant",
+          mode: "build",
+          agent: "build",
+          path: { cwd: test.directory, root: test.directory },
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          modelID: ModelV2.ID.make("test"),
+          providerID: ProviderV2.ID.make("test"),
+          time: { created },
+        })
+        yield* sessions.updatePart({
+          id: PartID.ascending(),
+          sessionID: session.id,
+          messageID: id,
+          type: "text",
+          text: "What was stored",
+          time: { start: created, end: created + 5 },
+        })
+        const stopped = {
+          info: { id, error: { name: "MessageAbortedError" }, time: { created, completed: created + 5 } },
+          parts: [{ type: "text", text: "What was stored" }],
+        }
+        const path = pathFor(SessionPaths.messages, { sessionID: session.id })
+        for (const url of [path, `${path}?limit=1`, `${path}?limit=20`]) {
+          expect((yield* requestJson<SessionV1.WithParts[]>(url, { headers })).at(-1)).toMatchObject(stopped)
+        }
+        expect(
+          yield* requestJson<SessionV1.WithParts>(
+            pathFor(SessionPaths.message, { sessionID: session.id, messageID: id }),
+            { headers },
+          ),
+        ).toMatchObject(stopped)
       }),
     { trusted: true, git: true, config: { formatter: false, lsp: false } },
   )
@@ -1410,6 +1462,69 @@ describe("session HttpApi", () => {
         )
 
         expect(response.status).toBe(400)
+      }),
+    { trusted: true, git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "names the files changed since an undo, and overwrites only the ones a request lists",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-vector-directory": test.directory, "content-type": "application/json" }
+        const session = yield* Session.Service
+        const snapshot = yield* Snapshot.Service
+        const info = yield* createSession({ title: "undo" })
+        const at = (name: string) => path.join(test.directory, name)
+        const put = (files: Record<string, string>) =>
+          Effect.promise(() => Promise.all(Object.entries(files).map((file) => Bun.write(at(file[0]), file[1]))))
+        const texts = Effect.promise(() => Promise.all(["a.txt", "b.txt"].map((name) => Bun.file(at(name)).text())))
+        const turn = Effect.fnUntraced(function* (files: Record<string, string>) {
+          const message = yield* createTextMessage(info.id, "do it")
+          const before = yield* snapshot.track()
+          yield* put(files)
+          yield* session.updatePart({
+            id: PartID.ascending(),
+            sessionID: info.id,
+            messageID: message.info.id,
+            type: "patch",
+            ...(yield* snapshot.patch(before!)),
+          })
+          return message.info.id
+        })
+        const post = (route: string, body?: unknown) =>
+          request(pathFor(route, { sessionID: info.id }), {
+            method: "POST",
+            headers,
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          })
+        const changed = (query = "") =>
+          HttpClient.get(`${pathFor(SessionPaths.revertChanged, { sessionID: info.id })}${query}`, { headers }).pipe(
+            Effect.flatMap(json<{ files: unknown[]; uncovered: boolean }>),
+          )
+
+        yield* put({ "a.txt": "a0", "b.txt": "b0" })
+        const first = yield* turn({ "a.txt": "a1", "b.txt": "b1" })
+        const second = yield* turn({ "a.txt": "a2", "b.txt": "b2" })
+        expect(yield* changed()).toEqual({ files: [], uncovered: false })
+        expect((yield* post(SessionPaths.revert, { messageID: second })).status).toBe(200)
+        yield* put({ "a.txt": "by hand", "b.txt": "by hand" })
+        const files = [
+          { file: "a.txt", removed: false },
+          { file: "b.txt", removed: false },
+        ]
+        expect(yield* changed()).toEqual({ files, uncovered: false })
+        expect(yield* changed(`?messageID=${first}`)).toEqual({ files, uncovered: false })
+        expect((yield* post(SessionPaths.revert, { messageID: first, overwrite: ["b.txt"] })).status).toBe(200)
+        expect(yield* texts).toEqual(["by hand", "b0"])
+
+        // A list that is none changes nothing, and neither does one that names other files.
+        expect((yield* post(SessionPaths.unrevert, { overwrite: "b.txt" })).status).toBe(400)
+        expect((yield* session.get(info.id)).revert?.messageID).toBe(first)
+        yield* put({ "b.txt": "by hand" })
+        const restored = yield* post(SessionPaths.unrevert, { overwrite: ["../b.txt", at("b.txt")] })
+        expect(yield* json<Session.Info>(restored)).not.toHaveProperty("revert")
+        expect(yield* texts).toEqual(["by hand", "by hand"])
       }),
     { trusted: true, git: true, config: { formatter: false, lsp: false } },
   )

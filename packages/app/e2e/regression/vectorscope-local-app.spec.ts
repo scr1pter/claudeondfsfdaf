@@ -1,10 +1,12 @@
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Page, type Route } from "../utils/test"
+import { signature, vectorscope } from "../utils/app"
 import { createHash } from "node:crypto"
 import { ReviewRun } from "@vectordevai/schema/review-run"
 import { SessionID } from "@vectordevai/schema/session-id"
 import type { ReviewOutcome } from "@vectordevai/core/review/types"
 import { reviewVerdict } from "@vectordevai/core/review/verdict"
 import { directory, port, rootID, rootTitle, session, sessionHref, setup } from "../utils/multiagent"
+import { expectSessionTitle } from "../utils/waits"
 
 const otherID = "ses_local_scope_other_main"
 const runID = SessionID.make("ses_local_scope_owned_run")
@@ -174,7 +176,7 @@ async function fullApp(
   await app.open()
   const open = async () => {
     await page.locator('[data-tour="nav-pull-requests"]').click()
-    const dialog = page.getByRole("dialog", { name: "Vectorscope", exact: true })
+    const dialog = vectorscope(page)
     await expect(dialog).toBeVisible()
     return dialog
   }
@@ -252,6 +254,12 @@ test("the full App retires a delayed private result on same-checkout main-parent
     history.pushState(null, "", path)
     dispatchEvent(new PopStateEvent("popstate"))
   }, sessionHref(otherID))
+  // The new design's Vectorscope is a page, which another session takes the place of. It opens again as it was left.
+  if (await signature(page)) {
+    await expect(dialog).toHaveCount(0)
+    await expectSessionTitle(page, "Another main conversation")
+    await f.open()
+  }
   await expect.poll(() => f.state.calls.some((call) => call.parentID === otherID && call.method === "GET")).toBe(true)
   released.resolve()
   await expect(local(page).getByText("Private main-parent review", { exact: true })).toHaveCount(0)

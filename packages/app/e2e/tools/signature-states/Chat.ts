@@ -17,7 +17,8 @@ const TWEAKS_KEY = "vector.signature.tweaks.v1"
 const APPEARANCE_KEY = "vector.global.dat:shell.appearance"
 // The board's sample values for the sidebar parts with no real feed in a web build (signature/data/sample.ts, dev builds
 // only): the account, the verb counts, Live's review and cloud run, and the Cloud computer's sessions (More.ts). The
-// app draws five verbs, as this board does: On-call comes after the release. Boards that draw it have six.
+// app draws six verbs, with Artifacts fourth, where most boards draw On-call (it comes after the release). This board draws
+// five, so everything below Automations sits 30 px lower in the app. More has six: compare the sidebar with that one.
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const sample = JSON.stringify({
   account: { name: "You", plan: "Max" },
@@ -47,7 +48,7 @@ const states: BoardStates = {
     route: "session",
     // The tree's data (signature-scenarios/sidebar.ts) over the header's (branch, changed files, Codium usage). The open
     // session was started last here, so while it works Live lists it under the others.
-    scenario: "sidebar",
+    scenario: "conversation",
     scenarioOptions: { header: true, started: { ses_warn: 35 }, without: [SIM_ID] },
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample },
     // The board's version string and the old More lists are not drawn by the app yet; later units add masks.
@@ -55,7 +56,14 @@ const states: BoardStates = {
   },
   tweaks: {
     view: {
-      session: {},
+      // The board shows the conversation's start; the app opens at its end.
+      session: {
+        actions: [
+          { do: "click", selector: '[data-vxs-transcript] [data-component="text-part"]' },
+          { do: "press", key: "Home" },
+          { do: "hover", selector: '[data-vxs-composer="box"]' },
+        ],
+      },
       // U12: while the agent works the composer's own data is added (signature-scenarios/composer.ts): the turn's
       // start, the running task's step and a queued helper, as the board's work line and stop menu write them.
       running: { scenarioOptions: { composer: true, status: "busy" } },
@@ -64,7 +72,16 @@ const states: BoardStates = {
         scenarioOptions: { composer: true, status: "busy", permission: true },
         actions: [{ do: "click", selector: '[data-vxs-composer="permission"] [data-slot="title"]' }],
       },
-      new: { route: "new-session" },
+      // U14: the repository is on `main` here (signature-scenarios/new-session.ts). The composer takes the caret when
+      // the screen opens; the board draws it before that, so a click on the headline puts the caret away.
+      new: {
+        route: "new-session",
+        scenario: "new-session",
+        actions: [
+          { do: "wait", selector: '[data-vxs-part="new-dock"] [data-component="prompt-input"]' },
+          { do: "click", selector: '[data-vxs-part="new-hero"] h1' },
+        ],
+      },
     },
     sidebar: {
       expanded: {},
@@ -116,6 +133,50 @@ export const composer: Record<"slash" | "stop", Action[]> = {
     { do: "wait", selector: '[data-vxs-composer="stop"]' },
     { do: "hover", selector: '[data-component="prompt-input"]' },
   ],
+}
+
+const tool = (name: string): Action => ({ do: "click", selector: `[data-vxs-tool="${name}"]` })
+const tasks = (press: string): Action[] => [tool("tasks"), { do: "click", selector: `#vector-bg-tasks ${press}` }]
+const mode: Action = { do: "click", selector: ".session-review-v2-mode" }
+const shows = (name: string): Action => ({ do: "click", selector: `[role="option"]:has-text("${name}")` })
+const dictate: Action = { do: "click", selector: '[data-action="prompt-mic"]' }
+
+/**
+ * Screens that a press opens, by their number in build/board-screens.md: what stands behind the header's buttons, the
+ * failed session, dictation and the effort. As with `composer` the board has no tweak for them. Each comes on top of
+ * the default state, with the data of signature-scenarios/chat-panels.ts.
+ */
+export const screens: Record<string, Pick<StatePatch, "scenarioOptions"> & { actions: Action[] }> = {
+  "058": { actions: [{ do: "click", selector: '[data-vxs-sidebar] :text("Give the packaging dry-run")' }] },
+  "060": { actions: tasks('button[title="Pop out"]') },
+  "061": { actions: tasks('button[title="Expand"]') },
+  "062": { actions: tasks('[aria-expanded]:has-text("Finished")') },
+  "063": { actions: [tool("changes"), mode] },
+  "065": {
+    actions: [
+      tool("changes"),
+      { do: "click", selector: '[data-slot="session-review-v2-file-row"]:has-text("evidence-state.ts")' },
+    ],
+  },
+  "069": {
+    actions: [tool("terminal"), { do: "click", selector: '#terminal-panel [role="tab"]:has-text("typecheck")' }],
+  },
+  "074": {
+    scenarioOptions: { speech: true },
+    actions: [
+      dictate,
+      { do: "click", selector: 'button[aria-label="Stop dictation"]' },
+      { do: "wait", selector: '[data-component="prompt-input"]:has-text("rebased")' },
+    ],
+  },
+  "076": {
+    actions: [
+      { do: "click", selector: 'button:has-text("Balanced")' },
+      { do: "click", selector: '[role="radiogroup"][aria-label="Model effort"] [role="radio"]' },
+    ],
+  },
+  "094": { actions: [tool("changes"), mode, shows("Branch changes")] },
+  "095": { actions: [tool("changes"), mode, shows("Last turn changes")] },
 }
 
 export default states

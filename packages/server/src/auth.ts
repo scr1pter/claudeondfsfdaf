@@ -1,12 +1,11 @@
 export * as ServerAuth from "./auth"
 
+import { FSUtil } from "@vectordevai/core/fs-util"
 import { legacyName } from "@vectordevai/core/flag/legacy"
-import { SessionV2 } from "@vectordevai/core/session"
-import { WorkspaceV2 } from "@vectordevai/core/workspace"
 import type { Principal } from "@vectordevai/protocol/middleware/authorization"
-import { Config as EffectConfig, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Config as EffectConfig, Context, Effect, Layer, Option, Redacted } from "effect"
 import { HttpRouter, HttpServerRequest } from "effect/unstable/http"
-import { realpathSync, statSync } from "node:fs"
+import { statSync } from "node:fs"
 import { isIP } from "node:net"
 
 export type Credentials = {
@@ -22,7 +21,8 @@ export type DecodedCredentials = {
 /** Which configured credential pair a request matched. */
 export type Identity = "owner" | "guest"
 
-// Guest fields are optional so owner-only configs (and the vector package's
+// Vector takes no guests: the layer below never sets a guest field, and no server Vector starts has one.
+// They are optional so owner-only configs (and the vector package's
 // twin of this service, which shares the key id) stay mutually assignable.
 export type Info = {
   readonly password: Option.Option<string>
@@ -48,21 +48,9 @@ export class Config extends Context.Service<Config, Info>()("@vector/ServerAuthC
         const config = yield* EffectConfig.all({
           password: EffectConfig.string("VECTOR_SERVER_PASSWORD").pipe(EffectConfig.option),
           username: EffectConfig.string("VECTOR_SERVER_USERNAME").pipe(EffectConfig.option),
-          guestPassword: EffectConfig.string("VECTOR_SERVER_GUEST_PASSWORD").pipe(EffectConfig.option),
-          guestUsername: EffectConfig.string("VECTOR_SERVER_GUEST_USERNAME").pipe(EffectConfig.withDefault("guest")),
-          guestWorkspaces: EffectConfig.string("VECTOR_SERVER_GUEST_WORKSPACES").pipe(EffectConfig.option),
-          guestWorkspaceDirectories: EffectConfig.string("VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES").pipe(
-            EffectConfig.option,
-          ),
-          guestSessions: EffectConfig.string("VECTOR_SERVER_GUEST_SESSIONS").pipe(EffectConfig.option),
         })
         return Config.of({
           password: config.password,
-          guestPassword: config.guestPassword,
-          guestUsername: config.guestUsername,
-          guestWorkspaceIDs: claims(config.guestWorkspaces, Schema.decodeUnknownOption(WorkspaceV2.ID)),
-          guestWorkspaceDirectories: directoryClaims(config.guestWorkspaceDirectories),
-          guestSessionIDs: claims(config.guestSessions, Schema.decodeUnknownOption(SessionV2.ID)),
           username: Option.getOrElse(config.username, () => "vector"),
           // The earlier product defaulted the owner username to its own name, and saved
           // connections and scripts still send it. The password is still required.
@@ -103,8 +91,6 @@ export function identity(credentials: DecodedCredentials, config: Info): Identit
   return undefined
 }
 
-// A guest invited through `vector invite` uses the same API surface as the
-// owner, so the v2 routes accept either pair.
 export function authorized(credentials: DecodedCredentials, config: Info) {
   return identity(credentials, config) !== undefined
 }
@@ -120,21 +106,13 @@ export function principal(identity: Identity, config: Info): Principal {
   }
 }
 
-function directoryClaims(input: Option.Option<string>) {
-  if (Option.isNone(input)) return {}
-  const json = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(input.value)
-  if (Option.isNone(json)) return {}
-  return Option.getOrElse(
-    Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.String))(json.value),
-    () => ({}),
-  )
-}
-
+// A session's directory is spelled by FSUtil.resolve, and the two are compared as text. On Windows realpathSync alone
+// would keep short names (RUNNER~1) and letter case as they were given, and the guest could open nothing.
 function canonicalDirectories(input: Readonly<Record<string, string>> | undefined) {
   return new Map(
     Object.entries(input ?? {}).flatMap(([workspaceID, directory]) => {
       try {
-        const canonical = realpathSync(directory)
+        const canonical = FSUtil.resolve(directory)
         if (!statSync(canonical).isDirectory()) return []
         return [[workspaceID, canonical] as const]
       } catch {
@@ -186,6 +164,8 @@ export function isOwnerOnlyRoute(method: string, route: string) {
   // command can run its template's shell snippets, so both are as powerful as a terminal. init runs the
   // init command, which the owner's config can replace with a template of its own.
   if (/\/session\/[^/]+\/(?:shell|command|init)(?:\/|$)/.test(route)) return true
+  // Whether a conversation asks before edits and commands is the owner's choice, made at the message box.
+  if (/\/session\/[^/]+\/mode(?:\/|$)/.test(route)) return true
   // Approving a permission request is how a session crosses the workspace boundary (an outside
   // directory, a guarded file), so only the owner may answer one, even for a guest's own session.
   if (/\/permission\/[^/]+\/reply(?:\/|$)/.test(route) || /\/session\/[^/]+\/permissions\//.test(route)) return true
@@ -293,15 +273,6 @@ export function headers(credentials?: Credentials) {
   const authorization = header(credentials)
   if (!authorization) return undefined
   return { Authorization: authorization }
-}
-
-function claims<A extends string>(input: Option.Option<string>, decode: (input: unknown) => Option.Option<A>) {
-  if (Option.isNone(input)) return []
-  return input.value
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value !== "")
-    .flatMap((value): A[] => Option.match(decode(value), { onNone: () => [], onSome: (claim) => [claim] }))
 }
 
 function isLocalNetworkHostname(input: string) {

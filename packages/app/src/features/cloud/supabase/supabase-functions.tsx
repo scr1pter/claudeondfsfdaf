@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js"
+import { oneClick, oneKey } from "@/utils/one-press"
 import type { DeployedFunction, FunctionSecret } from "./supabase-api"
 import { createConfirm, failed, formatWhen, NotLinked, PanelHead, type SupabasePanelProps } from "./supabase-ui"
 import "./supabase.css"
@@ -160,7 +161,8 @@ export function SupabaseFunctions(props: SupabasePanelProps & { icon: JSX.Elemen
                     data-variant="danger"
                     type="button"
                     disabled={Boolean(busy())}
-                    onClick={() => confirm.ask(`delete-${fn.slug}`, () => void remove(fn.slug))}
+                    onKeyDown={oneKey}
+                    onClick={oneClick(() => confirm.ask(`delete-${fn.slug}`, () => void remove(fn.slug)))}
                   >
                     {confirm.armed() === `delete-${fn.slug}` ? "Delete it live?" : "Delete"}
                   </button>
@@ -223,7 +225,10 @@ export function SupabaseFunctions(props: SupabasePanelProps & { icon: JSX.Elemen
                       data-variant="danger"
                       type="button"
                       disabled={Boolean(busy())}
-                      onClick={() => confirm.ask(`secret-${secret.name}`, () => void removeSecret(secret.name))}
+                      onKeyDown={oneKey}
+                      onClick={oneClick(() =>
+                        confirm.ask(`secret-${secret.name}`, () => void removeSecret(secret.name)),
+                      )}
                     >
                       {confirm.armed() === `secret-${secret.name}` ? "Confirm delete?" : "Delete"}
                     </button>

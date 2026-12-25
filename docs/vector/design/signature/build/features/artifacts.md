@@ -183,7 +183,7 @@ The app reads the page and the relative scripts, styles and images it names (one
 | --- | --- |
 | Open | A report has no file: no Open button (mask it). Local address, or a screenshot of a web page: "Open in Browser". Files: "Open in editor", the side panel's file tab. An HTML **file** says "Open in editor" too, since the Browser pane refuses files. "Open in Browser" needs one line from U34B: today's `OPEN_PREVIEW` event may carry `detail.url`, which then goes to `openInBrowser` |
 | Download | the file's bytes, the screenshot's PNG, or for a report the menu above. A page at an address downloads its picture |
-| Copy share link | session shared, and the public copy holds the message: copies `<share url>#message-<n>`, where n is the message's place in `session.sharePreview`. Otherwise opens `DialogShareSession`. Never publishes by itself |
+| Copy share link | session not shared: opens `DialogShareSession`. Shared, and the public copy is sure to hold the message (it takes future updates, has not expired and was sent after the artifact was made): copies `<share url>#message-<n>`, where n is the message's place in `session.sharePreview`. Otherwise gives no link and says so. Never publishes by itself |
 | Add to chat | a file becomes a file chip; a screenshot an image attachment; a report its Markdown file |
 | Show in session | goes to the message's hash (`use-session-hash-scroll.ts`), opening its session first if needed |
 | Rename… | the title in this list only, never the file |

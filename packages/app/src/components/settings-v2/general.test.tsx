@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { JSX } from "solid-js"
+import { setTelemetryEnabled, telemetryEnabled } from "@/features/privacy/telemetry"
 import type { SettingsGeneralV2 } from "./general"
 
 // Settings → General and Accessibility on happy-dom: the real page and its shared rows, compiled with the installed
@@ -21,10 +22,12 @@ const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
 const contexts: { platform: object } = { platform: { platform: "web" } }
+const [showStatus, setShowStatus] = solid.createSignal(false)
 let General: typeof SettingsGeneralV2
 const cleanups: (() => void)[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   Bun.plugin({
     name: "general page Solid DOM fixture",
     setup(build) {
@@ -66,6 +69,8 @@ beforeAll(async () => {
         setSecondOpinion: set,
         codeReview: off,
         setCodeReview: set,
+        showStatus,
+        setShowStatus,
       },
       accessibility: {
         uiScale: () => 1,
@@ -124,7 +129,7 @@ beforeAll(async () => {
     },
   }))
   General = (await import("./general")).SettingsGeneralV2
-})
+}
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
   document.body.replaceChildren()
@@ -207,6 +212,36 @@ describe("Settings → Accessibility", () => {
     const page = mount({ platform: "web" }, "accessibility")
     await until(() => page.host.textContent?.includes("Display and motion") === true)
     expect(page.row(PINCH)).toBeUndefined()
+  })
+})
+
+describe("Settings → General: restoring the defaults", () => {
+  test("turns crash diagnostics off, on the page and on the device, and says the preferences are restored", () => {
+    const title = "Share crash diagnostics"
+    setTelemetryEnabled(true)
+    cleanups.push(() => localStorage.clear())
+    const page = mount({ platform: "web" }, "general")
+    expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("true")
+    ;[...page.host.querySelectorAll("button")]
+      .find((button) => button.textContent === "Restore default settings")!
+      .click()
+    expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("false")
+    expect(telemetryEnabled()).toBe(false)
+    expect(page.host.textContent).toContain("Vector preferences restored.")
+  })
+})
+
+describe("Settings → General: the session header", () => {
+  // The header hides its Status button until this is on, and no other page offers the switch.
+  test("Server status shows the header's Status button, off until the user turns it on", () => {
+    const title = "settings.general.row.showStatus.title"
+    cleanups.push(() => setShowStatus(false))
+    const page = mount({ platform: "web" }, "general")
+    expect(page.row(title)?.textContent).toContain("settings.general.row.showStatus.description")
+    expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("false")
+    page.toggle(title)!.click()
+    expect(showStatus()).toBe(true)
+    expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("true")
   })
 })
 

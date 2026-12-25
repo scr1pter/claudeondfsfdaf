@@ -84,10 +84,18 @@ export function SessionReviewV2(props: SessionReviewV2Props) {
     props.onCloseFile()
   })
 
+  // Where the open file stands among the files, for when it leaves them.
+  let place = 0
+  createEffect(() => {
+    const index = props.activeFile ? props.files.indexOf(props.activeFile) : -1
+    if (index >= 0) place = index
+  })
+
   // Back unmounts the reader and with it the focused control: hand focus to the row
   // of the file just read, unless the user has moved focus elsewhere meanwhile. Not
   // deferred: `on` records the previous file only from its first run, and a panel that
-  // mounts on a file must still know which row to focus on the first Back.
+  // mounts on a file must still know which row to focus on the first Back. A file that
+  // left the changes has no row: the one that took its place gets the focus.
   createEffect(
     on(
       () => props.activeFile,
@@ -96,8 +104,10 @@ export function SessionReviewV2(props: SessionReviewV2Props) {
         const active = document.activeElement
         if (active && active !== document.body && !root?.contains(active)) return
         requestAnimationFrame(() => {
+          const next = props.files.includes(previous) ? previous : props.files[Math.min(place, props.files.length - 1)]
+          if (next === undefined) return
           const row = root?.querySelector<HTMLElement>(
-            `#${sessionReviewRowID(previous)} > [data-slot="session-review-v2-file-row"]`,
+            `#${sessionReviewRowID(next)} > [data-slot="session-review-v2-file-row"]`,
           )
           row?.focus({ preventScroll: true })
           row?.scrollIntoView({ block: "nearest" })

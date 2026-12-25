@@ -2,10 +2,10 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { type AgentPartInput, type FilePartInput, type Part, type TextPartInput } from "@vectordevai/sdk/v2/client"
 import type { FileSelection } from "@/context/file"
 import { encodeFilePath } from "@/context/file/path"
-import type { AgentPart, FileAttachmentPart, ImageAttachmentPart, Prompt } from "@/context/prompt"
+import type { AgentPart, FileAttachmentPart, ImageAttachmentPart, PlanStepRef, Prompt } from "@/context/prompt"
 import { ComputerMention } from "@/features/computer/mention"
 import { Identifier } from "@/utils/id"
-import { createCommentMetadata, formatCommentNote } from "@/utils/comment-note"
+import { createCommentMetadata, formatCommentNote, formatPlanNote, formatRedoNote } from "@/utils/comment-note"
 import { marker, modeFor } from "./remember"
 
 type PromptRequestPart = (TextPartInput | FilePartInput | AgentPartInput) & { id: string }
@@ -19,6 +19,8 @@ type ContextFile = {
   commentID?: string
   commentOrigin?: "review" | "file"
   preview?: string
+  diff?: string
+  plan?: PlanStepRef
 }
 
 type BuildRequestPartsInput = {
@@ -29,6 +31,11 @@ type BuildRequestPartsInput = {
   messageID: string
   sessionID: string
   sessionDirectory: string
+  /**
+   * The message goes to the engine on this computer, which is told where an attached file lies. Any other server gets the
+   * file's name only: the path says nothing there, and shows the names of this computer's user and folders.
+   */
+  paths?: boolean
   /** How many ids to hold right after the typed text for hidden instructions added later by `withSyntheticText`. */
   syntheticSlots?: number
 }
@@ -44,6 +51,15 @@ const fileQuery = (selection: FileSelection | undefined) =>
   selection ? `?start=${selection.startLine}&end=${selection.endLine}` : ""
 
 const mention = /(^|[\s([{"'])@(\S+)/g
+
+/**
+ * The "@" that opens the list, with what stands between it and the caret: `before` is the text up to there. One inside
+ * a word belongs to it (git@github.com, react@18.2.0, a page's address). Chinese and Japanese put no space before it.
+ */
+export function typedMention(before: string) {
+  const query = before.match(/(?:^|[^\w./%+\u00c0-\u024f-])@(\S*)$/)?.[1]
+  return query === undefined ? undefined : { query, start: before.length - query.length - 1 }
+}
 
 const parseCommentMentions = (comment: string) => {
   return Array.from(comment.matchAll(mention)).flatMap((match) => {
@@ -162,6 +178,20 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
 
   const used = new Set(files.map((part) => part.url))
   const context = input.context.flatMap((item) => {
+    // A comment on a step of the plan names no file.
+    if (item.plan) {
+      const comment = item.comment?.trim()
+      if (!comment) return []
+      return [
+        {
+          id: Identifier.ascending("part"),
+          type: "text",
+          text: formatPlanNote({ plan: item.plan, comment }),
+          synthetic: true,
+          metadata: createCommentMetadata({ path: item.path, comment, plan: item.plan }),
+        } satisfies PromptRequestPart,
+      ]
+    }
     const path = absolute(input.sessionDirectory, item.path)
     const url = `file://${encodeFilePath(path)}${fileQuery(item.selection)}`
     const comment = item.comment?.trim()
@@ -197,7 +227,9 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       {
         id: Identifier.ascending("part"),
         type: "text",
-        text: formatCommentNote({ path: item.path, selection: item.selection, comment }),
+        text: item.diff
+          ? formatRedoNote({ path: item.path, selection: item.selection, diff: item.diff })
+          : formatCommentNote({ path: item.path, selection: item.selection, comment }),
         synthetic: true,
         metadata: createCommentMetadata({
           path: item.path,
@@ -219,7 +251,8 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       type: "file",
       mime: attachment.mime,
       url: attachment.dataUrl,
-      filename: attachment.sourcePath ?? attachment.filename,
+      // A message taken back holds the whole path as its file's name.
+      filename: input.paths ? (attachment.sourcePath ?? attachment.filename) : getFilename(attachment.filename),
     } satisfies PromptRequestPart
     const mode = modeFor(attachment)
     return mode ? [file, marker(Identifier.ascending("part"), file.id, mode) satisfies PromptRequestPart] : [file]

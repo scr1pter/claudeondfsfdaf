@@ -56,7 +56,7 @@ export function createSessionLineage<T>(sessionID: () => string, lineage: () => 
     const value = cached()
     if (value) return value
     const state = status()
-    if (state?.id !== id || state.store !== lineage()) return undefined
+    if (!state || state.id !== id || state.store !== lineage()) return undefined
     if (state.state === "failed") throw state.failure
     // The viewed session is pinned (DirectoryDataProvider, directory-layout.tsx)
     // and pinned lineages are exempt from cache pruning, so a lineage missing

@@ -103,8 +103,6 @@ const DECIDED_ELSEWHERE: Readonly<Record<string, string>> = {
     "Decides each git command that connects with Git.refusal (core git.ts) before git starts: the review's and the GitHub handler's fetches and pushes.",
   "packages/engine/src/review/source.ts":
     "Fetches a review's commits through Git.run (git/index.ts), which decides each fetch.",
-  "packages/engine/src/worktree/index.ts":
-    "Decides each git command that connects with Git.refusal (core git.ts) before git starts: a reset's fetch, a submodule update.",
   "packages/core/src/research/reader.ts":
     "Sends with the client its caller hands it, which tool/research-read.ts and tool/research-run.ts label research-reader.",
 }

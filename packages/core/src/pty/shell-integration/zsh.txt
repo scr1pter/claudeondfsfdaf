@@ -1,0 +1,57 @@
+# Vector's shell integration for zsh. It marks where each command the user runs starts and ends, so Vector's terminal
+# can say which one failed. Vector starts the shell with ZDOTDIR set to this file's folder, so zsh reads it as .zshenv.
+# It gives ZDOTDIR back at once and reads the user's own .zshenv, and zsh then reads .zprofile, .zshrc and .zlogin as
+# always. Nothing the user owns is changed. The marks go to the terminal alone, and Vector takes them out of what it
+# shows.
+
+if [[ -n ${VECTOR_SHELL_ZDOTDIR+x} ]]; then
+  'builtin' 'export' ZDOTDIR="$VECTOR_SHELL_ZDOTDIR"
+else
+  'builtin' 'unset' ZDOTDIR
+fi
+'builtin' 'typeset' -g __vector_nonce="${VECTOR_SHELL_NONCE-}" __vector_running=
+'builtin' 'unset' VECTOR_SHELL_ZDOTDIR VECTOR_SHELL_NONCE
+
+# The functions are defined before the user's files are read, so an alias of theirs cannot change them. They print
+# nothing before the first command, so a prompt that appears early (instant prompt) stays as it is.
+__vector_preexec() {
+  'builtin' 'emulate' -L zsh -o no_aliases -o no_xtrace
+  {
+    'builtin' 'local' REPLY line folder
+    __vector_running=1
+    __vector_field "${1:-${3-}}"
+    line="$REPLY"
+    __vector_field "$PWD"
+    folder="$REPLY"
+    'builtin' 'print' -rn -- $'\e]633;'"$__vector_nonce;C;$line;$folder;1"$'\a' >|/dev/tty
+  } 2>/dev/null
+}
+
+__vector_precmd() {
+  'builtin' 'local' code=$?
+  'builtin' 'emulate' -L zsh -o no_aliases -o no_xtrace
+  [[ -n $__vector_running ]] || 'builtin' 'return' 0
+  __vector_running=
+  { 'builtin' 'print' -rn -- $'\e]633;'"$__vector_nonce;D;$code"$'\a' >|/dev/tty } 2>/dev/null
+}
+
+# Puts the text in REPLY, written so it stays inside its field of a mark.
+__vector_field() {
+  REPLY="${1[1,4096]}"
+  REPLY="${REPLY//\\/\\\\}"
+  REPLY="${REPLY//;/\\x3b}"
+  REPLY="${REPLY//$'\n'/\\x0a}"
+  REPLY="${REPLY//$'\e'/\\x1b}"
+  REPLY="${REPLY//$'\a'/\\x07}"
+}
+
+# A `return` or an error in the user's file ends that file alone.
+{
+  [[ ! -r "${ZDOTDIR-$HOME}/.zshenv" || -d "${ZDOTDIR-$HOME}/.zshenv" ]] || 'builtin' 'source' "${ZDOTDIR-$HOME}/.zshenv"
+} always {
+  if [[ -o interactive && -n $__vector_nonce ]]; then
+    'builtin' 'typeset' -ga precmd_functions preexec_functions
+    precmd_functions+=(__vector_precmd)
+    preexec_functions+=(__vector_preexec)
+  fi
+}

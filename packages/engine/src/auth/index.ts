@@ -120,6 +120,10 @@ const layer = Layer.effect(
     })
 
     const all = Effect.fn("Auth.all")(function* () {
+      // Loading the providers asks for one credential after another. Where none was ever saved there is nothing to read
+      // and no older file to rewrite, so they skip the lock, which costs a dozen file operations each time.
+      if (!process.env.VECTOR_AUTH_CONTENT && !(yield* fsys.exists(file).pipe(Effect.orElseSucceed(() => true))))
+        return {}
       yield* lock()
       return yield* contents()
     }, Effect.scoped)

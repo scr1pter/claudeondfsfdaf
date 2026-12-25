@@ -1,0 +1,6 @@
+Keep the approved plan in step with the work. Call it with status "running" when you start a step, and with "done" when the step and its checks are finished, before you start the next one. Use "skipped" for a step that turns out not to be needed and "failed" for one you could not finish, with a short note that says why.
+
+- step: the id of the step.
+- substep: the position of the sub-step you have reached, counted from 0. Send it only when it helps the user follow a long step.
+
+If the user has not approved the plan with a button but has just told you to go ahead, the first call starts the plan. Do not call it when their message asks for something else. The result repeats the next step in full. This is the only list of the plan's progress, so keep no other.

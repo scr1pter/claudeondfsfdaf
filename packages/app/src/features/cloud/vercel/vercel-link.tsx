@@ -1,5 +1,6 @@
 import { createEffect, For, on, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { oneClick, oneKey } from "@/utils/one-press"
 import {
   vercelApi,
   vercelErrorText,
@@ -297,7 +298,8 @@ export function VercelLink(props: {
               class="cloud-button"
               type="button"
               disabled={Boolean(state.busy)}
-              onClick={() => confirm.request("unlink", () => void unlink())}
+              onKeyDown={oneKey}
+              onClick={oneClick(() => confirm.request("unlink", () => void unlink()))}
             >
               {confirm.armed("unlink") ? "Confirm unlink?" : "Unlink"}
             </button>

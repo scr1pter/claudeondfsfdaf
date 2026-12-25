@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { FREE_ROUTER_RETENTION, MAY_TRAIN_RETENTION, UNREVIEWED_RETENTION } from "@vectordevai/schema/free-model"
+import type { ModelCatalog } from "@vectordevai/schema/model-catalog"
 import {
   BARRED_FREE_PROVIDERS,
   FREE_MODEL_POLICY_REVIEWED,
@@ -11,6 +12,7 @@ import {
   freeModelDataPolicy,
   freeModelInfo,
   isFreeModelID,
+  isOpenRouterFreeModel,
   isOpenRouterURL,
   offeredFreeModel,
   openRouterModelRouting,
@@ -354,6 +356,126 @@ test("a fully qualified OpenRouter host, ending in a dot, is still OpenRouter", 
   ).toBe(true)
   for (const url of ["https://openrouter.ai.example.com./v1", "https://notopenrouter.ai./v1"])
     expect(isOpenRouterURL(url)).toBe(false)
+})
+
+// How a base URL can be spelled, and whether a request to it reaches OpenRouter.
+const SPELLINGS: [url: string, openRouter: boolean][] = [
+  ["https://openrouter.ai/api/v1", true],
+  ["https://OPENROUTER.AI/api/v1", true],
+  ["HTTPS://OpenRouter.ai", true],
+  ["https://openrouter.ai./api/v1", true],
+  ["https://openrouter.ai%2E/api/v1", true],
+  ["https://openrouter%2Eai/api/v1", true],
+  ["https://%6fpenrouter.ai/api/v1", true],
+  ["https://\uff4fpenrouter.ai/v1", true],
+  ["https://openrouter\u3002ai/v1", true],
+  ["https://openrouter.ai\u00ad/v1", true],
+  [" https://openrouter.ai/v1 ", true],
+  ["\thttps://openrouter.ai/v1\n", true],
+  ["https://open\trouter.ai/v1", true],
+  ["https://user:pass@openrouter.ai/v1", true],
+  ["https://example.com@openrouter.ai/v1", true],
+  ["https://openrouter.ai:8443/v1", true],
+  ["http://openrouter.ai/v1", true],
+  ["https:openrouter.ai/v1", true],
+  ["https:\\\\openrouter.ai\\v1", true],
+  ["https://eu.openrouter.ai/v1", true],
+  ["https://${REGION}.openrouter.ai/v1", true],
+  ["https://openrouter.ai@example.com/v1", false],
+  ["https://openrouter.ai:99999/v1", false],
+  ["https://open router.ai/v1", false],
+  ["//openrouter.ai/v1", false],
+  ["openrouter.ai/api/v1", false],
+  ["https://openrouter.ai.example.com/v1", false],
+  ["https://notopenrouter.ai/v1", false],
+  ["https://example.com/openrouter.ai", false],
+  ["https://example.com/?to=https://openrouter.ai", false],
+  ["not a url", false],
+  ["", false],
+]
+
+// The check in its first order, with the destinations read before the names and the price.
+const destinationsFirst: typeof sendsToOpenRouterFree = (model) => {
+  const reaches = (url: unknown) => {
+    if (typeof url !== "string" || !URL.canParse(url.trim())) return false
+    const host = new URL(url.trim()).hostname.toLowerCase().replace(/\.+$/, "")
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai")
+  }
+  if (
+    model.providerID !== "openrouter" &&
+    !model.destinations.some((item) => item === "@openrouter/ai-sdk-provider" || reaches(item))
+  )
+    return false
+  return [model.id, model.apiID].some((id) => typeof id === "string" && isOpenRouterFreeModel(id, model.price))
+}
+
+test("a base URL is OpenRouter's however its host is spelled, in a model's place or its provider's", () => {
+  for (const [url, openRouter] of SPELLINGS) {
+    expect({ url, openRouter: isOpenRouterURL(url) }).toEqual({ url, openRouter })
+    for (const destinations of [[url], [undefined, "https://example.com/v1", url, "@ai-sdk/openai-compatible"]])
+      for (const [id, apiID, price, free] of [
+        ["maker/coder:free", undefined, undefined, true],
+        ["renamed", " Maker/Coder:FREE:nitro ", { input: 1, output: 1 }, true],
+        ["renamed", "maker/coder", { input: 0, output: 0 }, true],
+        ["maker/coder", "maker/coder", { input: 0, output: 1 }, false],
+        ["maker/coder:freed", "maker/coder", undefined, false],
+      ] as const) {
+        const model = { providerID: "proxy", id, apiID, destinations, price }
+        expect({ url, id, sent: sendsToOpenRouterFree(model) }).toEqual({ url, id, sent: openRouter && free })
+        // The openrouter provider sends there whatever its URLs say.
+        expect(sendsToOpenRouterFree({ ...model, providerID: "openrouter" })).toBe(free)
+      }
+  }
+})
+
+test("looking at names and prices first answers as looking at destinations first did, for every catalog model", async () => {
+  const catalog: typeof ModelCatalog.Catalog.Type = await Bun.file(
+    new URL("../../engine/test/tool/fixtures/models-api.json", import.meta.url),
+  ).json()
+  const models = Object.values(catalog).flatMap((provider) =>
+    Object.values(provider.models).map((model) => ({
+      providerID: provider.id,
+      id: model.id,
+      apiID: model.id,
+      destinations: [model.provider?.api, model.provider?.npm, provider.api, provider.npm],
+      price: model.cost,
+    })),
+  )
+  expect(models.length).toBeGreaterThan(4000)
+  const destinations: unknown[] = [
+    ...SPELLINGS.map(([url]) => url),
+    "@openrouter/ai-sdk-provider",
+    " @openrouter/ai-sdk-provider",
+    "@OpenRouter/ai-sdk-provider",
+    undefined,
+    null,
+    7,
+    { href: "https://openrouter.ai/v1" },
+  ]
+  const free = new Set<string>()
+  const differs = models.flatMap((model) =>
+    [
+      model,
+      // A provider named after OpenRouter's, and the same model under other names, sent to every destination above.
+      { ...model, providerID: "OpenRouter" },
+      ...destinations.map((item) => ({ ...model, providerID: "proxy", destinations: [undefined, item] })),
+      ...[`${model.id}:free`, `stealth/${model.id}`, "openrouter/free", ` ${model.id}:FREE@1 `].flatMap((apiID) => [
+        { ...model, apiID },
+        { ...model, providerID: "proxy", apiID, destinations: ["https://openrouter.ai%2E/v1"] },
+      ]),
+      { ...model, price: undefined },
+      { ...model, price: { input: 0, output: 0 } },
+    ].filter((item) => {
+      const answer = sendsToOpenRouterFree(item)
+      free.add(`${item.providerID}: ${answer}`)
+      return answer !== destinationsFirst(item)
+    }),
+  )
+  expect(differs).toEqual([])
+  // Both answers came up, on OpenRouter's own provider and on others.
+  expect([...free]).toEqual(
+    expect.arrayContaining(["openrouter: true", "openrouter: false", "proxy: true", "proxy: false"]),
+  )
 })
 
 test("OpenRouter settings that let another model answer are named, and provider preferences are not", () => {

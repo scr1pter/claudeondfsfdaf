@@ -429,4 +429,130 @@ describe("pty HttpApi bridge", () => {
         expect((yield* get(agent.id)).status).toBe(404)
       }),
   )
+  // macOS ships a bash too old to say what its commands did.
+  ;(process.platform === "linux" && Bun.which("bash") ? effectIt.live : effectIt.live.skip)(
+    "serves the command that failed in the user's terminal until it is dismissed",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped({
+          trusted: true,
+          git: true,
+          config: { formatter: false, lsp: false, shell: Bun.which("bash")! },
+        })
+        const locations = yield* LocationServiceMap.Service
+        const created = yield* HttpClientRequest.post(PtyPaths.create).pipe(
+          directoryHeader(dir),
+          HttpClientRequest.bodyJson({ title: "Terminal 1", env: { HOME: dir } }),
+          Effect.flatMap(HttpClient.execute),
+        )
+        expect(created.status).toBe(200)
+        const info = yield* Schema.decodeUnknownEffect(Pty.Info)(yield* created.json)
+        const failure = HttpClientRequest.get(PtyPaths.failure.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClient.execute,
+        )
+        expect((yield* failure).status).toBe(404)
+
+        yield* Pty.Service.use((service) => service.write(info.id, "printf 'one\\ntwo\\n'; ls /no-such-folder\r")).pipe(
+          Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(dir) }))),
+        )
+        const get = HttpClientRequest.get(PtyPaths.get.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClient.execute,
+          Effect.flatMap((response) => response.json),
+          Effect.flatMap(Schema.decodeUnknownEffect(Pty.Info)),
+        )
+        const failed = yield* Effect.gen(function* () {
+          while (true) {
+            const found = (yield* get).failure
+            if (found) return found
+            yield* Effect.sleep("20 millis")
+          }
+        }).pipe(Effect.timeout("20 seconds"))
+        expect(failed).toEqual({
+          id: 1,
+          command: "printf 'one\\ntwo\\n'; ls /no-such-folder",
+          cwd: dir,
+          exitCode: 2,
+        })
+        const found = yield* failure
+        expect(found.status).toBe(200)
+        const report = yield* Schema.decodeUnknownEffect(Pty.FailureOutput)(yield* found.json)
+        expect(report).toMatchObject({ ...failed, truncated: false })
+        expect(report.output).toMatch(/^one\ntwo\nls: .*no-such-folder/)
+
+        const dismissed = yield* HttpClientRequest.put(PtyPaths.update.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClientRequest.bodyJson({ dismissedFailure: failed.id }),
+          Effect.flatMap(HttpClient.execute),
+        )
+        expect(dismissed.status).toBe(200)
+        expect((yield* get).failure).toBeUndefined()
+        const gone = yield* failure
+        expect(gone.status).toBe(404)
+        expect(yield* gone.json).toEqual({
+          _tag: "PtyNotFoundError",
+          ptyID: info.id,
+          message: `PTY session has no failed command: ${info.id}`,
+        })
+        yield* HttpClientRequest.delete(PtyPaths.remove.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClient.execute,
+        )
+      }),
+  )
+
+  // Saving a setting renews the folder's location services. The terminal keeps running in the ones that opened it.
+  ;(process.platform === "linux" && Bun.which("bash") ? effectIt.live : effectIt.live.skip)(
+    "serves a terminal and its failed command by id after its folder's services were renewed, to that folder only",
+    () =>
+      Effect.gen(function* () {
+        const options = {
+          trusted: true,
+          git: true,
+          config: { formatter: false, lsp: false, shell: Bun.which("bash")! },
+        } as const
+        const dir = yield* tmpdirScoped(options)
+        const other = yield* tmpdirScoped(options)
+        const locations = yield* LocationServiceMap.Service
+        const created = yield* HttpClientRequest.post(PtyPaths.create).pipe(
+          directoryHeader(dir),
+          HttpClientRequest.bodyJson({ title: "Terminal 1", env: { HOME: dir } }),
+          Effect.flatMap(HttpClient.execute),
+        )
+        const info = yield* Schema.decodeUnknownEffect(Pty.Info)(yield* created.json)
+        const at = (route: string, directory = dir) =>
+          HttpClientRequest.get(route.replace(":ptyID", info.id)).pipe(directoryHeader(directory), HttpClient.execute)
+        const ref = Location.Ref.make({ directory: AbsolutePath.make(dir) })
+        const run = (command: string) =>
+          Pty.Service.use((service) => service.write(info.id, `${command}\r`)).pipe(Effect.provide(locations.get(ref)))
+        const failed = (exitCode: number) =>
+          Effect.gen(function* () {
+            while (true) {
+              const found = yield* at(PtyPaths.failure)
+              const report = found.status === 200 ? ((yield* found.json) as { exitCode: number }) : undefined
+              if (report?.exitCode === exitCode) return report
+              yield* Effect.sleep("20 millis")
+            }
+          }).pipe(Effect.timeout("20 seconds"))
+
+        yield* run("echo before; (exit 3)")
+        yield* failed(3)
+        yield* locations.invalidate(ref)
+
+        expect((yield* at(PtyPaths.get)).status).toBe(200)
+        expect(yield* failed(3)).toMatchObject({ command: "echo before; (exit 3)", output: "before" })
+        yield* run("echo after; (exit 4)")
+        expect(yield* failed(4)).toMatchObject({ command: "echo after; (exit 4)", output: "after" })
+        expect((yield* at(PtyPaths.get, other)).status).toBe(404)
+        expect((yield* at(PtyPaths.failure, other)).status).toBe(404)
+
+        const removed = yield* HttpClientRequest.delete(PtyPaths.remove.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClient.execute,
+        )
+        expect(removed.status).toBe(200)
+        expect((yield* at(PtyPaths.get)).status).toBe(404)
+      }),
+  )
 })

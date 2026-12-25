@@ -68,6 +68,20 @@ bool matches_entry(const WindowsBlocklist::Entry& entry, const WindowsAppIdentit
   if (!signals.window_class.empty() && matching(entry.window_classes, signals.window_class)) return true;
   return identity.kind == WindowsAppKind::aumid ? matching(entry.aumids, identity.aumid) : matching(entry.binaries, identity.binary);
 }
+// The name of the app's file on disk. Anyone can choose it, so it may add a rule and never lift one.
+std::wstring_view file_name(const WindowsAppIdentity& identity) noexcept {
+  const auto path = std::wstring_view(identity.exe);
+  return path.substr(path.find_last_of(L"\\/") + 1);
+}
+// "KeePassXC", "KeePassXC.exe" and "KeePassXC.exe.mui" are one program.
+std::wstring_view stem(std::wstring_view name) noexcept {
+  for (const std::wstring_view suffix : {L".mui", L".exe"})
+    if (name.size() >= suffix.size() && equal(name.substr(name.size() - suffix.size()), suffix)) name.remove_suffix(suffix.size());
+  return name;
+}
+bool named(const WindowsBlocklist::Entry& entry, std::wstring_view name) noexcept {
+  return std::any_of(entry.binaries.begin(), entry.binaries.end(), [&](const auto& pattern) { return WindowsBlocklist::matches(stem(pattern), stem(name)); });
+}
 std::optional<WindowsAppIdentity> approval(const IJsonValue& value) {
   if (!value || value.ValueType() != JsonValueType::Object) return {};
   const auto object = value.GetObject();
@@ -212,13 +226,22 @@ std::wstring WindowsBlocklist::category(const WindowsAppIdentity& identity, cons
   if (identity.system && !identity.verified) return L"security";
   const auto listed = std::find_if(entries_.begin(), entries_.end(), [&](const auto& entry) { return matches_entry(entry, identity, observed); });
   if (listed != entries_.end() && never(listed->category)) return listed->category;
+  const auto file = file_name(identity);
+  const auto barred = std::find_if(entries_.begin(), entries_.end(), [&](const auto& entry) {
+    return never(entry.category) && (named(entry, file) || (identity.kind == WindowsAppKind::exe && named(entry, identity.binary)));
+  });
+  if (barred != entries_.end()) return barred->category;
   if (observed.child_shell == true && (listed == entries_.end() || listed->category != L"developer")) return L"terminal";
   if (listed != entries_.end() && listed->category == L"system-ui") return L"system-ui";
   const auto exception = std::any_of(entries_.begin(), entries_.end(), [&](const auto& entry) {
     return (entry.list == L"benign-system" || entry.list == L"default-blocked") && matches_entry(entry, identity, observed);
   });
   if (identity.system && !exception) return L"security";
-  return listed == entries_.end() ? L"general" : listed->category;
+  if (listed != entries_.end()) return listed->category;
+  // Without a signed name that can be read, only the file's name is left to judge by.
+  const auto unread = identity.kind == WindowsAppKind::exe && !identity.verified
+    ? std::find_if(entries_.begin(), entries_.end(), [&](const auto& entry) { return named(entry, file); }) : entries_.end();
+  return unread == entries_.end() ? L"general" : unread->category;
 }
 std::optional<std::wstring> WindowsBlocklist::refusal(const WindowsAppIdentity& identity, const WindowsPolicySignals& observed) const {
   const auto value = category(identity, observed);
@@ -325,7 +348,8 @@ void WindowsSessionPolicy::require(const WindowsWindow& window, WindowsPolicyOpe
   if (excluded(window, session_, helper_pid_) || notification(window) || blocklist_->refusal(window.owner.identity, signals(window))) fail(L"protected", L"This native target is protected.");
   if (!same_windows_process(window.owner.process, window.physical_owner.process) &&
       !(window.physical_owner.identity.verified && window.physical_owner.identity.system && equal(window.physical_owner.identity.binary, L"ApplicationFrameHost.exe"))) fail(L"protected", L"The native host cannot be driven.");
-  if (!window.child_shell && category != L"developer") fail(L"unavailable", L"The native process tree could not be verified.");
+  // Only a developer tool known by its signature may have a tree that cannot be read; a file's name proves nothing.
+  if (!window.child_shell && (category != L"developer" || !window.owner.identity.verified)) fail(L"unavailable", L"The native process tree could not be verified.");
   if (!windows_approved_identity(window.owner.identity, session_)) fail(L"not_granted", L"This app is not approved for the current task.");
   if (session_.mode != L"foreground") fail(L"unsupported_action", L"Background operation is unavailable on Windows.");
   if (operation != WindowsPolicyOperation::observe && operation != WindowsPolicyOperation::capture && session_.paused) fail(L"paused", L"The computer session is paused.");

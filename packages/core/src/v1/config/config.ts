@@ -336,6 +336,10 @@ export const Info = Schema.Struct({
       primary_tools: Schema.optional(Schema.mutable(Schema.Array(Schema.String))).annotate({
         description: "Tools that should only be available to primary agents.",
       }),
+      browser_check: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "Not available in Vector 1.99.120 or earlier, which ignores this key. After editing a web page, have the agent open it on the local development server in Vector's browser and check it for errors before it calls the work done (default: false). A repository cannot turn it on.",
+      }),
       continue_loop_on_deny: Schema.optional(Schema.Boolean).annotate({
         description: "Continue the agent loop when a tool call is denied",
       }),

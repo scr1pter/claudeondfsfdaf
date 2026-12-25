@@ -1,0 +1,118 @@
+/* The account popover (Chat board, lines 346-369). Its surface, rows and separators are the menu recipe's. */
+/* Over the sidebar (50), as its menus are. With `data-vxs`, so that it wins over the recipe's 40 in any order of files. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-account-popover] {
+  z-index: 55;
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"][aria-expanded="true"] {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="who"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 4px;
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-slot="avatar"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--vxs-avatar);
+  color: var(--vxs-avatar-text);
+  font: 500 11px/14px var(--vxs-font-ui);
+  object-fit: cover;
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-slot="text"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12.5px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-slot="dot"] {
+  color: var(--vxs-text-3);
+  white-space: pre;
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-slot="plan"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="usage"] {
+  padding: 6px 10px 10px;
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [role="meter"] {
+  height: 4px;
+  margin-bottom: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--vxs-track);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [role="meter"] > div {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-left="low"] > div {
+  background: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="line"] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="notice"] {
+  margin: 4px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="activity"] {
+  padding: 2px 10px 8px;
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="streak"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="days"] {
+  display: flex;
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="days"] > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-track);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="days"] > [data-active] {
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-account-popover] [data-vxs="menu-item"]:is(:hover, :focus-visible) {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}

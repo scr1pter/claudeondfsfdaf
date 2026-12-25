@@ -22,6 +22,8 @@ import { useNavigate } from "@solidjs/router"
 import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualItem } from "@tanstack/solid-virtual"
 import { Card } from "@vectordevai/ui/card"
 import { ComputerRunCard } from "@vectordevai/session-ui/computer-tool"
+import { BrowserGroup } from "@/signature/screens/browser/browser-group"
+import { browserControl } from "@/signature/screens/browser/control-store"
 import {
   ContextToolGroup,
   copyPartID,
@@ -35,6 +37,7 @@ import {
 import { FileIcon } from "@vectordevai/ui/file-icon"
 import { Icon } from "@vectordevai/ui/icon"
 import { IconButton } from "@vectordevai/ui/icon-button"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { DropdownMenu } from "@vectordevai/ui/dropdown-menu"
@@ -56,26 +59,45 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/message-gesture"
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { SessionCostReadout } from "@/components/session-cost-readout"
+import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
+import { useLocal } from "@/context/local"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useSettings } from "@/context/settings"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { useSDK } from "@/context/sdk"
+import { modelWait } from "@/pages/session/model-wait"
 import { useSync } from "@/context/sync"
 import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
 import { createTimelineProjection } from "./projection"
 import { MessageComment, TimelineRow, TimelineRowMap } from "./rows"
-import { TimelineDiffSummaryRow } from "./diff-summary-row"
+import { CodiumTurnError } from "@/signature/screens/codium/turn-error"
+import { EditedFilesCard, TimelineDiffSummaryRow } from "./diff-summary-row"
+import { editedFiles, mergeEditedFiles } from "./edited-files"
+import { TimelineReviewRow } from "./review-row"
+import { createSessionFindings } from "@/features/vectorscope/session-findings"
+import { createSessionReviews } from "@/features/vectorscope/session-reviews"
+import { repositoryPath } from "@/pages/session/helpers"
 import { TurnErrorCard } from "./turn-error-card"
+import { handsLive } from "@/signature/screens/commands/hands-live"
+import { useComputerState } from "@/features/computer/use-computer-state"
+import { supportsImageInput } from "@/utils/task-intelligence"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
+import { refusal } from "@vectordevai/session-ui/signature/refused"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
+import { EditedFileArtifact } from "@/signature/screens/artifacts/from-chat"
 import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
+import { deniedError, DeniedLine, DeniedTurn } from "@/signature/session/denied-turn"
+import { PlanMessage, PlanStopped } from "@/signature/screens/plan/plan-rows"
 import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
+import { ResearchRow } from "@/features/research/research-rows"
+import { researchSpeaks } from "@/features/research/speaking"
+import { shownTitle } from "@/signature/data/session-title"
 import { taskBatchEntries } from "@vectordevai/ui/task-batch"
 
 const emptyMessages: MessageType[] = []
@@ -90,6 +112,7 @@ type TimelineRowByTag<T extends TimelineRow.TimelineRow["_tag"]> = Extract<Timel
 const timelineFallbackItemSize = 60
 /** The transcript column (BLEND 4.7). One value: rows, docks and the composer read `--vxs-column`. */
 const vxsColumn = "720px"
+const clipsWithRoom = CSS.supports("overflow-clip-margin", "28px")
 const timelineCache = new Map<string, { measurements: VirtualItem[]; toolOpen: Record<string, boolean | undefined> }>()
 
 const taskDescription = (part: PartType, sessionID: string) => {
@@ -138,7 +161,13 @@ const markBoundaryGesture = (input: {
   }
 }
 
-function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean }) {
+function TimelineThinkingRow(props: {
+  reasoningHeading?: string
+  showReasoningSummaries: boolean
+  waiting?: string
+  /** Nothing of the answer is there yet. */
+  first?: boolean
+}) {
   const language = useLanguage()
   const vxs = useSignatureAppearance()
 
@@ -147,8 +176,8 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
       when={vxs()}
       fallback={
         <div data-slot="session-turn-thinking">
-          <TextShimmer text={language.t("ui.sessionTurn.status.thinking")} />
-          <Show when={!props.showReasoningSummaries}>
+          <TextShimmer text={props.waiting ?? language.t("ui.sessionTurn.status.thinking")} />
+          <Show when={!props.showReasoningSummaries && !props.waiting}>
             <TextReveal
               text={props.reasoningHeading}
               class="session-turn-thinking-heading"
@@ -164,9 +193,12 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
         <span data-slot="vxs-tool-glyph" data-pending="">
           <Orbit />
         </span>
-        <span data-slot="vxs-thinking-verb">{language.t("ui.sessionTurn.status.thinking")}</span>
-        <Show when={!props.showReasoningSummaries && props.reasoningHeading}>
+        <span data-slot="vxs-thinking-verb">{props.waiting ?? language.t("ui.sessionTurn.status.thinking")}</span>
+        <Show when={!props.showReasoningSummaries && !props.waiting && props.reasoningHeading}>
           <span data-slot="vxs-thinking-topic">{props.reasoningHeading}</span>
+        </Show>
+        <Show when={props.first && !props.waiting && !props.reasoningHeading}>
+          <span data-slot="vxs-thinking-topic">{language.t("vxs.work.first")}</span>
         </Show>
       </div>
     </Show>
@@ -175,7 +207,7 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
 
 export function MessageTimeline(props: {
   actions?: UserActions
-  onReviewChanges?: () => void
+  onReviewChanges?: (file?: string) => void
   scroll: { overflow: boolean; bottom: boolean; jump: boolean }
   onResumeScroll: () => void
   setScrollRef: (el: HTMLDivElement | undefined) => void
@@ -189,6 +221,8 @@ export function MessageTimeline(props: {
   shouldAnchorBottom: () => boolean
   centered: boolean
   setContentRef: (el: HTMLDivElement) => void
+  /** The session has messages before the ones that are loaded. */
+  older: boolean
   userMessages: UserMessage[]
   anchor: (id: string) => string
   setRevealMessage?: (fn: (id: string) => void) => void
@@ -205,12 +239,30 @@ export function MessageTimeline(props: {
   const settings = useSettings()
   const language = useLanguage()
   const backgroundTasks = useBackgroundTasks()
+  const computerState = useComputerState()
+  const command = useCommand()
+  const local = useLocal()
+  // Desktop main draws the glow and the banner and does not know which shell is on, so the app tells it.
+  const shell = useSignature()
+  createEffect(
+    () => void computerState?.desktop?.appearance?.(shell() ? "signature" : "classic").catch(() => undefined),
+  )
   // Task parts render as Background tasks chips: one per phase, drawn at its
   // first task part, so the phase's other task parts render nothing. Running,
   // completed and errored calls alike; parts outside the model fall back.
   const taskChip = (part: PartType | undefined) => {
     if (!backgroundTasks || part?.type !== "tool" || part.tool !== "task") return
+    if (refusedLaunch(part)) return
     return backgroundTasks.locate(part.id)
+  }
+  // Signature: a launch that was refused says so in a row of its own, as every refused step does, unless its phase has
+  // agents that did start.
+  const refusedLaunch = (part: PartType | undefined) => {
+    if (!vxs() || part?.type !== "tool" || part.tool !== "task" || !refusal(part.state)) return false
+    const agents = backgroundTasks?.locate(part.id)?.phase.agents ?? []
+    return getMsgParts(part.messageID)
+      .filter((item) => agents.some((agent) => agent.partID === item.id))
+      .every((item) => item.type === "tool" && refusal(item.state))
   }
   const { params, sessionKey } = useSessionKey()
   const ownerSessionKey = sessionKey()
@@ -244,9 +296,16 @@ export function MessageTimeline(props: {
     if (!id) return emptyMessages
     return sync().data.message[id] ?? emptyMessages
   })
-  const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? language.t("command.session.new"))
+  const parentTitle = createMemo(() => {
+    const title = sessionTitle(parent()?.title) ?? language.t("command.session.new")
+    return vxs() ? shownTitle(title, language.t("vxs.frame.newSession")) : title
+  })
   const getMsgParts = (msgId: string) => sync().data.part[msgId] ?? emptyParts
   const getMsgPart = (messageID: string, partID: string) => getMsgParts(messageID).find((part) => part.id === partID)
+  /** Signature: a subagent's session begins with who started it, once its beginning is loaded. */
+  const startedBy = createMemo(() =>
+    vxs() && !props.older && parent() ? language.t("vxs.child.startedBy", { title: parentTitle() }) : undefined,
+  )
   const childTaskDescription = createMemo(() => {
     const id = sessionID()
     if (!id) return
@@ -266,14 +325,45 @@ export function MessageTimeline(props: {
     settings.general.newLayoutDesigns() ? !!sessionID() : !!(titleValue() || parentID()),
   )
   // The sticky title row's height plus the gap under it; the virtual rows start below it. Signature draws a
-  // 32 px row with no gap (SESSION 8.2), so the row, the scroll margin and the sticky stop change together.
-  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT : 64) : 0)
+  // 32 px row, and its list starts 8 px higher (signature.css), so the row, the scroll margin and the sticky stop
+  // change together.
+  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT - 8 : 64) : 0)
+  // The room under the last row: 28 px on the boards.
+  const endSpace = () => (vxs() ? 28 : 64)
+  // The session opened with older messages still to load. It stays true once they are there, or could not be read, so a
+  // short conversation never moves (signature.css, data-vxs-older).
+  const startedShort = createMemo<boolean>((before) => before || props.older, false)
+  const reviews = createSessionReviews({
+    sessionID,
+    enabled: vxs,
+    changed: createMemo(() => `${sessionStatus().type}:${props.userMessages.length}`),
+  })
+  // Changes lists its files from the repository's root, which is above the session's folder when that is a part of it.
+  const repositoryRoot = () => {
+    const root = sync().data.path.worktree
+    return root && root !== "/" ? root : undefined
+  }
+  const pathOf = (file: string) => {
+    const root = repositoryRoot()
+    const inside = root ? repositoryPath(root, file) : file
+    return inside === file ? repositoryPath(sdk().directory, file) : inside
+  }
+  // The timeline is drawn anew for another session.
+  const session = untrack(sessionID)
+  const findings = createMemo(
+    on(vxs, (signature) =>
+      signature && session
+        ? createSessionFindings({ sessionID: session, root: () => repositoryRoot() ?? sdk().directory, reviews })
+        : undefined,
+    ),
+  )
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
     parts: getMsgParts,
     status: sessionStatus,
     showReasoningSummaries: settings.general.showReasoningSummaries,
+    signature: () => (vxs() ? { reviews: reviews(), path: pathOf } : undefined),
   })
   const activeMessageID = projection.activeMessageID
   const assistantMessagesByParent = projection.assistantMessagesByParent
@@ -391,7 +481,9 @@ export function MessageTimeline(props: {
       return headerOffset()
     },
     overscan: 50,
-    paddingEnd: 64,
+    get paddingEnd() {
+      return endSpace()
+    },
     rangeExtractor: (range) => {
       const id = activeMessageID()
       const active = id ? (messageLastRowIndex().get(id) ?? -1) : -1
@@ -644,6 +736,11 @@ export function MessageTimeline(props: {
     )
   }
 
+  /** The chosen model cannot see pictures, which computer use needs for some steps. */
+  const blind = createMemo(() => {
+    const model = vxs() ? local.model.current() : undefined
+    return !!model && !supportsImageInput(model)
+  })
   const workingTurn = (userMessageID: string) => sessionStatus().type !== "idle" && activeMessageID() === userMessageID
 
   const turnDurationMs = (userMessageID: string) => {
@@ -663,6 +760,10 @@ export function MessageTimeline(props: {
     return end - message.time.created
   }
 
+  /** Whether this row holds the last group of a turn that is over. */
+  const endsTurn = (row: TimelineRowMap["AssistantPart"]) =>
+    !workingTurn(row.userMessageID) && lastAssistantGroupKey().get(row.userMessageID) === row.group.key
+
   // The last text with a row of its own, or, when every text is a note inside Hands run cards, the last note, whose
   // card then carries the turn's footer (see copyPartID).
   const assistantCopyPartID = (userMessageID: string) => {
@@ -673,6 +774,30 @@ export function MessageTimeline(props: {
       runParts(),
     )
   }
+
+  // Signature draws what the turn used from memory under its reply (screens/brain/in-session.tsx), so the turn's own row
+  // is for a turn with no finished reply to draw it under.
+  const memoryUnderReply = (userMessageID: string) => {
+    if (!vxs()) return false
+    const id = assistantCopyPartID(userMessageID)
+    const reply = (assistantMessagesByParent().get(userMessageID) ?? emptyAssistantMessages).find((message) =>
+      getMsgParts(message.id).some((part) => part.id === id),
+    )
+    return typeof reply?.time.completed === "number"
+  }
+  const undoTurn = (userMessageID: string) => {
+    if (!props.actions?.revert) return
+    return () => {
+      const id = sessionID()
+      if (!id) return
+      return props.actions?.revert?.({ sessionID: id, messageID: userMessageID })
+    }
+  }
+  /** Which files of an edited-files card show their change, kept with the other tool rows' open state. */
+  const fileOpen = (key: string, open: boolean) => ({
+    open: (file: string) => toolOpen[`${key}:${file}`] ?? open,
+    onOpenChange: (file: string, value: boolean) => setToolOpen(`${key}:${file}`, value),
+  })
 
   const renderAssistantPartGroup = (row: Accessor<TimelineRowMap["AssistantPart"]>, onSizeChange?: () => void) => {
     // This runs inside the insert effect of the row's JSX, so a tracked read of the row would remount the whole group
@@ -728,13 +853,19 @@ export function MessageTimeline(props: {
         const message = item && messageByID().get(item.messageID)
         return item?.type === "text" && message ? { item, message } : undefined
       })
+      const busy = () =>
+        workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
       return (
         <ComputerRunCard
           parts={parts()}
           open={toolOpen[openKey()] === true}
           onOpenChange={(value) => setToolOpen(openKey(), value)}
-          busy={
-            workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
+          busy={busy()}
+          live={vxs() && busy() ? handsLive(computerState?.state(), sessionID(), language.t) : undefined}
+          onChooseModel={
+            row().userMessageID === props.userMessages.at(-1)?.id && blind()
+              ? () => command.trigger("model.choose")
+              : undefined
           }
           onSizeChange={onSizeChange}
           footer={
@@ -749,6 +880,73 @@ export function MessageTimeline(props: {
               )}
             </Show>
           }
+        />
+      )
+    }
+
+    // Signature: finished edits in a row, as one card of files where they happened.
+    if (type === "edits") {
+      const parts = createMemo(() => {
+        const group = row().group
+        if (group.type !== "edits") return emptyTools
+        return group.refs
+          .map((ref) => getMsgPart(ref.messageID, ref.partID))
+          .filter((part): part is ToolPart => part?.type === "tool")
+      })
+      const files = createMemo(() => mergeEditedFiles(parts().flatMap((part) => editedFiles(part, pathOf))))
+      return (
+        <EditedFilesCard
+          files={files()}
+          partIDs={parts().map((part) => part.id)}
+          extra={(file) => <EditedFileArtifact parts={parts()} file={file} path={pathOf} />}
+          onUndo={undoTurn(row().userMessageID)}
+          working={workingTurn(row().userMessageID)}
+          onReview={props.onReviewChanges}
+          onSizeChange={onSizeChange}
+          {...fileOpen(row().group.key, settings.general.editToolPartsExpanded())}
+        />
+      )
+    }
+
+    // Signature: the browser's calls in a row, as one row with its pictures.
+    if (type === "browser") {
+      const parts = createMemo(
+        () => {
+          const group = row().group
+          if (group.type !== "browser") return emptyTools
+          return group.refs
+            .map((ref) => getMsgPart(ref.messageID, ref.partID))
+            .filter((part): part is ToolPart => part?.type === "tool")
+        },
+        emptyTools,
+        { equals: (a, b) => a.length === b.length && a.every((part, index) => part === b[index]) },
+      )
+      return (
+        <BrowserGroup
+          parts={parts()}
+          userMessageID={row().userMessageID}
+          busy={
+            workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
+          }
+          open={toolOpen[row().group.key] === true}
+          onOpenChange={(value) => setToolOpen(row().group.key, value)}
+          callOpen={(id) => toolOpen[id] === true}
+          onCallOpenChange={setToolOpen}
+          onSizeChange={onSizeChange}
+          call={(part) => (
+            <Show when={messageByID().get(part.messageID)}>
+              {(message) => (
+                <MessagePart
+                  part={part}
+                  message={message()}
+                  toolOpen={toolOpen[part.id]}
+                  onToolOpenChange={(open) => setToolOpen(part.id, open)}
+                  deferToolContent
+                  onContentRendered={onSizeChange}
+                />
+              )}
+            </Show>
+          )}
         />
       )
     }
@@ -775,30 +973,33 @@ export function MessageTimeline(props: {
         {(message) => (
           <Show when={part()}>
             {(part) => (
-              <Show
-                when={chip()}
-                fallback={
-                  <MessagePart
-                    part={part()}
-                    message={message()}
-                    showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
-                    turnDurationMs={turnDurationMs(row().userMessageID)}
-                    useV2Actions={settings.general.newLayoutDesigns()}
-                    defaultOpen={defaultOpen()}
-                    toolOpen={toolOpen[part().id] ?? defaultOpen()}
-                    onToolOpenChange={(open) => setToolOpen(part().id, open)}
-                    deferToolContent
-                    virtualizeDiff={false}
-                    onContentRendered={onSizeChange}
-                  />
-                }
-              >
-                {(location) => (
-                  <Show when={location().first}>
-                    <SubagentTaskChip location={location} onSizeChange={onSizeChange} />
-                  </Show>
-                )}
-              </Show>
+              // Signature: a research run has rows of its own (features/research).
+              <ResearchRow part={part()}>
+                <Show
+                  when={chip()}
+                  fallback={
+                    <MessagePart
+                      part={part()}
+                      message={message()}
+                      showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
+                      turnDurationMs={turnDurationMs(row().userMessageID)}
+                      useV2Actions={settings.general.newLayoutDesigns()}
+                      defaultOpen={defaultOpen()}
+                      toolOpen={toolOpen[part().id] ?? defaultOpen()}
+                      onToolOpenChange={(open) => setToolOpen(part().id, open)}
+                      deferToolContent
+                      virtualizeDiff={false}
+                      onContentRendered={onSizeChange}
+                    />
+                  }
+                >
+                  {(location) => (
+                    <Show when={location().first}>
+                      <SubagentTaskChip location={location} onSizeChange={onSizeChange} />
+                    </Show>
+                  )}
+                </Show>
+              </ResearchRow>
             )}
           </Show>
         )}
@@ -820,7 +1021,7 @@ export function MessageTimeline(props: {
       const row = input.row()
       if (row._tag !== "AssistantPart" || row.group.type !== "part") return false
       const location = backgroundTasks?.locate(row.group.ref.partID)
-      return !!location && !location.first
+      return !!location && !location.first && !refusedLaunch(getMsgPart(row.group.ref.messageID, row.group.ref.partID))
     }
     const tight = () => {
       if (!vxs()) return false
@@ -829,12 +1030,20 @@ export function MessageTimeline(props: {
       const index = rowIndexByKey().get(TimelineRow.key(row))
       return index !== undefined && index > 0 && isActivityRow(timelineRows()[index - 1])
     }
+    // The hover row of the message above would lie over this card.
+    const underMessage = () => {
+      const row = input.row()
+      if (!vxs() || row._tag !== "Error") return false
+      return timelineRows()[(rowIndexByKey().get(TimelineRow.key(row)) ?? 0) - 1]?._tag === "UserMessage"
+    }
     return (
       <div
         id={anchor() ? props.anchor(input.row().userMessageID) : undefined}
         data-message-id={input.row().userMessageID}
         data-timeline-row={input.row()._tag}
         data-vxs-tight={tight() ? "" : undefined}
+        data-vxs-under-message={underMessage() ? "" : undefined}
+        data-vxs-spoken-for={vxs() && input.row()._tag === "Thinking" && researchSpeaks() ? "" : undefined}
         classList={{
           "min-w-0 w-full max-w-full": true,
           "md:max-w-200 2xl:max-w-[1000px]": props.centered,
@@ -873,7 +1082,14 @@ export function MessageTimeline(props: {
                         }}
                       >
                         <div class="flex items-center gap-1.5 min-w-0 text-11-medium text-text-strong">
-                          <FileIcon node={{ path: comment().path, type: "file" }} class="size-3.5 shrink-0" />
+                          <Show
+                            when={comment().plan}
+                            fallback={
+                              <FileIcon node={{ path: comment().path, type: "file" }} class="size-3.5 shrink-0" />
+                            }
+                          >
+                            <VxsIcon name="checklist" size={14} />
+                          </Show>
                           <span class="truncate">{getFilename(comment().path)}</span>
                           <Show when={comment().selection}>
                             {(selection) => (
@@ -909,12 +1125,14 @@ export function MessageTimeline(props: {
               {(message) => (
                 <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
                   <div data-slot="session-turn-message-content" aria-live="off">
-                    <Message
-                      message={message()}
-                      parts={getMsgParts(userMessageRow().userMessageID)}
-                      actions={props.actions}
-                      useV2Actions={settings.general.newLayoutDesigns()}
-                    />
+                    <PlanMessage sessionID={message().sessionID} parts={getMsgParts(userMessageRow().userMessageID)}>
+                      <Message
+                        message={message()}
+                        parts={getMsgParts(userMessageRow().userMessageID)}
+                        actions={props.actions}
+                        useV2Actions={settings.general.newLayoutDesigns()}
+                      />
+                    </PlanMessage>
                   </div>
                 </div>
               )}
@@ -928,11 +1146,22 @@ export function MessageTimeline(props: {
           <TimelineRowFrame row={turnDividerRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <div data-slot="session-turn-compaction">
-                <MessageDivider
-                  label={language.t(
-                    turnDividerRow().label === "compaction" ? "ui.messagePart.compaction" : "ui.message.interrupted",
-                  )}
-                />
+                <PlanStopped
+                  sessionID={turnDividerRow().label === "interrupted" ? sessionID() : undefined}
+                  messageID={turnDividerRow().userMessageID}
+                >
+                  <MessageDivider
+                    label={language.t(
+                      turnDividerRow().label === "interrupted"
+                        ? vxs()
+                          ? "vxs.chat.stopped"
+                          : "ui.message.interrupted"
+                        : vxs()
+                          ? "vxs.chat.compacted"
+                          : "ui.messagePart.compaction",
+                    )}
+                  />
+                </PlanStopped>
               </div>
             </div>
           </TimelineRowFrame>
@@ -940,15 +1169,21 @@ export function MessageTimeline(props: {
       }
       case "AssistantPart": {
         const assistantPartRow = row as Accessor<TimelineRowByTag<"AssistantPart">>
+        const lastReply = () => assistantMessagesByParent().get(assistantPartRow().userMessageID)?.at(-1)
         return (
           <TimelineRowFrame row={assistantPartRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <div
-                data-slot="session-turn-assistant-content"
-                aria-hidden={workingTurn(assistantPartRow().userMessageID)}
-              >
+              {/* Never aria-hidden while the turn runs: its rows hold controls, such as a subagent's Move to background. */}
+              <div data-slot="session-turn-assistant-content">
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
+              <Show when={vxs() && endsTurn(assistantPartRow())}>
+                <DeniedTurn
+                  message={lastReply()}
+                  parts={getMsgParts(lastReply()?.id ?? "")}
+                  next={getMsgParts(props.userMessages.find((item) => item.id > row().userMessageID)?.id ?? "")}
+                />
+              </Show>
             </div>
           </TimelineRowFrame>
         )
@@ -958,10 +1193,23 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={thinkingRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <TimelineThinkingRow
-                reasoningHeading={thinkingRow().reasoningHeading}
-                showReasoningSummaries={settings.general.showReasoningSummaries()}
-              />
+              {/* Signature: while the computer's own row at the turn's end says what is happening, this one says nothing. */}
+              <Show
+                when={
+                  !vxs() ||
+                  // The person has the browser's page: the row of its steps says so, and nothing is being thought.
+                  (browserControl(sessionKey()).takenOver !== thinkingRow().userMessageID &&
+                    (!lastAssistantGroupKey().get(thinkingRow().userMessageID)?.startsWith("computer:") ||
+                      !handsLive(computerState?.state(), sessionID(), language.t)))
+                }
+              >
+                <TimelineThinkingRow
+                  reasoningHeading={thinkingRow().reasoningHeading}
+                  showReasoningSummaries={settings.general.showReasoningSummaries()}
+                  waiting={modelWait(sync().data.session_status[sessionID() ?? ""], language.t)}
+                  first={!lastAssistantGroupKey().has(thinkingRow().userMessageID)}
+                />
+              </Show>
             </div>
           </TimelineRowFrame>
         )
@@ -983,17 +1231,21 @@ export function MessageTimeline(props: {
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <TimelineDiffSummaryRow
                 diffs={diffSummaryRow().diffs}
-                onUndo={
-                  props.actions?.revert
-                    ? () => {
-                        const id = sessionID()
-                        if (!id) return
-                        return props.actions?.revert?.({ sessionID: id, messageID: diffSummaryRow().userMessageID })
-                      }
-                    : undefined
-                }
+                onUndo={undoTurn(diffSummaryRow().userMessageID)}
                 onReview={props.onReviewChanges}
+                onSizeChange={onSizeChange}
+                {...fileOpen(TimelineRow.key(diffSummaryRow()), false)}
               />
+            </div>
+          </TimelineRowFrame>
+        )
+      }
+      case "Review": {
+        const reviewRow = row as Accessor<TimelineRowByTag<"Review">>
+        return (
+          <TimelineRowFrame row={reviewRow}>
+            <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
+              <TimelineReviewRow review={reviewRow()} findings={findings()} onOpenFile={props.onReviewChanges} />
             </div>
           </TimelineRowFrame>
         )
@@ -1003,7 +1255,9 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={memoryUsedRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <KnowledgeFooter parts={getMsgParts(memoryUsedRow().userMessageID)} />
+              <Show when={!memoryUnderReply(memoryUsedRow().userMessageID)}>
+                <KnowledgeFooter parts={getMsgParts(memoryUsedRow().userMessageID)} />
+              </Show>
             </div>
           </TimelineRowFrame>
         )
@@ -1026,11 +1280,20 @@ export function MessageTimeline(props: {
                           </Card>
                         }
                       >
-                        <TurnErrorCard text={errorRow().text} label="Error" />
+                        <Show
+                          when={deniedError(errorRow().text)}
+                          fallback={<TurnErrorCard text={errorRow().text} label="Error" />}
+                        >
+                          <DeniedLine text={language.t("vxs.composer.denied.step")} />
+                        </Show>
                       </Show>
                     }
                   >
-                    {(action) => <CodiumError text={errorRow().text} action={action()} />}
+                    {(action) => (
+                      <Show when={vxs()} fallback={<CodiumError text={errorRow().text} action={action()} />}>
+                        <CodiumTurnError text={errorRow().text} action={action()} subagent={!!parentID()} />
+                      </Show>
+                    )}
                   </Show>
                 }
               >
@@ -1041,6 +1304,7 @@ export function MessageTimeline(props: {
                   <BudgetStop
                     sessionID={sessionID()!}
                     stop={errorRow().budgetStop!}
+                    followed={row().userMessageID !== props.userMessages.at(-1)?.id}
                     openParent={parentID() ? navigateParent : undefined}
                   />
                 </Match>
@@ -1064,9 +1328,22 @@ export function MessageTimeline(props: {
     const row = createMemo(() => timelineRowByKey().get(props.rowKey) ?? initialRow)
     const asyncFile = () => {
       const value = row()
-      if (value._tag !== "AssistantPart" || value.group.type !== "part") return false
+      if (value._tag !== "AssistantPart") return false
+      if (value.group.type === "edits") return true
+      if (value.group.type !== "part") return false
       const part = getMsgPart(value.group.ref.messageID, value.group.ref.partID)
       return part?.type === "tool" && ["edit", "write", "apply_patch"].includes(part.tool)
+    }
+    // How far a row draws below itself in the new design; undefined where nothing does. What grew since the row was
+    // measured is cut off there, or a command's new lines would cover the row below until the next measure.
+    const hangs = () => {
+      const value = row()
+      if (!vxs() || !clipsWithRoom) return
+      // The time and Copy of a message and of an answer hang in the gap below it.
+      if (value._tag === "UserMessage") return 28
+      if (value._tag !== "AssistantPart") return
+      if (value.group.type !== "part") return 4
+      return getMsgPart(value.group.ref.messageID, value.group.ref.partID)?.type === "text" ? 28 : 4
     }
     const [ready, setReady] = createSignal(initialItem.size <= timelineFallbackItemSize || !asyncFile())
     let contentMeasureFrame: number | undefined
@@ -1096,8 +1373,12 @@ export function MessageTimeline(props: {
           left: "0",
           width: "100%",
           height: `${item().size}px`,
-          // Signature: a message's hover row hangs into the 16 px gap below it, so these rows do not clip.
-          overflow: vxs() && (row()._tag === "UserMessage" || row()._tag === "AssistantPart") ? "visible" : "clip",
+          // A browser that cannot clip with room for what hangs below does not clip these rows at all.
+          overflow:
+            vxs() && !clipsWithRoom && (row()._tag === "UserMessage" || row()._tag === "AssistantPart")
+              ? "visible"
+              : "clip",
+          "overflow-clip-margin": hangs() === undefined ? undefined : `${hangs()}px`,
         }}
       >
         <div
@@ -1107,6 +1388,14 @@ export function MessageTimeline(props: {
           data-index={item().index}
           style={{ "min-height": ready() ? undefined : `${initialItem.size}px` }}
         >
+          {/* Part of the first row, so the list measures it. */}
+          <Show when={item().index === 0 && startedBy()}>
+            <div data-vxs-started-by>
+              <div role="note" data-component="vxs-note">
+                <span>{startedBy()}</span>
+              </div>
+            </div>
+          </Show>
           <TimelineRowView
             row={row()}
             onSizeChange={() => {
@@ -1125,6 +1414,7 @@ export function MessageTimeline(props: {
       <div
         class="relative w-full h-full min-w-0"
         data-vxs-transcript={vxs() ? "" : undefined}
+        data-vxs-older={vxs() && startedShort() ? "" : undefined}
         style={vxs() ? { "--vxs-column": vxsColumn, "--vector-chat-width-px": vxsColumn } : undefined}
       >
         <div
@@ -1361,14 +1651,13 @@ export function MessageTimeline(props: {
                                   <DropdownMenu.Item onSelect={() => void actions.share(id)}>
                                     <DropdownMenu.ItemLabel>Share publicly…</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    onSelect={() => actions.rename(id)}
-                                  >
+                                  <DropdownMenu.Item onSelect={() => actions.rename(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    onSelect={() => actions.remove(id)}
-                                  >
+                                  <DropdownMenu.Item onSelect={() => void actions.archive(id)}>
+                                    <DropdownMenu.ItemLabel>{language.t("common.archive")}</DropdownMenu.ItemLabel>
+                                  </DropdownMenu.Item>
+                                  <DropdownMenu.Item onSelect={() => actions.remove(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
                                 </DropdownMenu.Content>
@@ -1398,6 +1687,9 @@ export function MessageTimeline(props: {
                                 <MenuV2.Item onSelect={() => void actions.share(id)}>Share publicly…</MenuV2.Item>
                                 <MenuV2.Item onSelect={() => actions.rename(id)}>
                                   {language.t("common.rename")}
+                                </MenuV2.Item>
+                                <MenuV2.Item onSelect={() => void actions.archive(id)}>
+                                  {language.t("common.archive")}
                                 </MenuV2.Item>
                                 <MenuV2.Item onSelect={() => actions.remove(id)}>
                                   {language.t("common.delete")}...
@@ -1430,8 +1722,11 @@ export function MessageTimeline(props: {
               <div
                 data-timeline-row="bottom-spacer"
                 aria-hidden="true"
-                class="h-[64px] absolute top-0 left-0 w-full"
-                style={{ transform: `translateY(${virtualizer.getTotalSize() - 64}px)` }}
+                class="absolute top-0 left-0 w-full"
+                style={{
+                  height: `${endSpace()}px`,
+                  transform: `translateY(${virtualizer.getTotalSize() - endSpace()}px)`,
+                }}
               />
             </Show>
           </div>

@@ -1,0 +1,922 @@
+/*
+ * The Browser's full view (U21, board Browser B): the page takes the stage, the conversation's own column becomes a card
+ * over it. Also the two second copies of the app that show one part of a session each: the browser in a window of its
+ * own, and the chat card over the desktop's native page.
+ */
+
+/* ---- The stage ---- */
+html[data-shell="signature"] [data-vxs-run] [data-vector-review-panel] {
+  width: auto !important;
+  flex: 1 1 0 !important;
+  transition: none !important;
+}
+
+@layer base {
+  html[data-shell="signature"] [data-vxs-run] [data-vector-review-panel][data-vxs-panel="panes"] {
+    border-left-width: 0 !important;
+  }
+
+  html[data-shell="signature"] [data-vxs-card] [data-component="session-prompt-dock"] {
+    margin-top: -16px;
+    padding: 0 12px 12px !important;
+  }
+
+  html[data-shell="signature"] [data-vxs-card] [data-vxs-composer="box"] {
+    min-height: 44px !important;
+    border-radius: 12px !important;
+  }
+
+  html[data-shell="signature"]
+    [data-vxs-card]
+    [data-vxs-composer="box"]
+    :is([data-component="prompt-input"], [data-slot="placeholder"]) {
+    padding-block: 4px !important;
+    font-size: 13px !important;
+    line-height: 20px !important;
+  }
+}
+
+/* An attribute named twice makes the rule stronger than panel-host.css, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-run][data-vxs-run] [data-vector-session-conversation] {
+  position: absolute !important;
+  z-index: 10;
+  top: var(--vxs-card-y, 0);
+  left: var(--vxs-card-x, 0);
+  box-sizing: border-box;
+  width: var(--vxs-card-width, 380px) !important;
+  height: var(--vxs-card-height, 540px) !important;
+  flex: none !important;
+  transition: none !important;
+}
+
+/* Over the native page the card is a page of its own, and this column only waits under it. */
+html[data-shell="signature"] [data-vxs-run="native"] [data-vector-session-conversation] {
+  visibility: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-run="page"] [data-vector-session-conversation] {
+  overflow: hidden;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 12px;
+  background: var(--vxs-main);
+  box-shadow: var(--vxs-menu-shadow);
+}
+
+html[data-shell="signature"] [data-vxs-run="page"] [data-vector-session-conversation][data-vxs-card="minimized"] {
+  border-radius: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-run] [data-vxs-part="chat-resize"] {
+  display: none;
+}
+
+/* The header's hairline is the rows' own top edge here: the board draws none. */
+html[data-shell="signature"] [data-vxs-run] [data-vxs-header] {
+  box-shadow: none !important;
+}
+
+/* A blank page is centred in the room the card leaves. */
+html[data-shell="signature"] [data-vxs-browser][data-run] [data-vxs-part="browser-page"] [data-slot="blank"] {
+  right: var(--vxs-card-room, 0px);
+}
+
+html[data-shell="signature"]
+  [data-vxs-browser][data-run]
+  [data-vxs-part="browser-page"][data-card-left]
+  [data-slot="blank"],
+html[data-shell="signature"] [data-vxs-browser][data-run] [data-card-left] [data-slot="blank"] {
+  right: 0;
+  left: var(--vxs-card-room, 0px);
+}
+
+/* ---- Row 1 ---- */
+html[data-shell="signature"] [data-vxs-browser][data-run] [data-vxs-part="browser-tabs"] [data-slot="glyph"],
+html[data-shell="signature"] [data-vxs-browser][data-run] [data-vxs-part="browser-tabs"] [data-slot="glyph"] svg {
+  width: 10px;
+  height: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-browser] [data-vxs-part="browser-tabs"] [data-slot="window"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"]
+  [data-vxs-browser][data-run]
+  [data-vxs-part="browser-tabs"]
+  :is([role="tab"], [data-slot="page"]) {
+  max-width: 260px;
+}
+
+html[data-shell="signature"] [data-vxs-browser][data-run] [data-vxs-part="browser-controls"][data-line] {
+  box-shadow: inset 0 -1px 0 var(--vxs-browser-line);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] {
+  flex: 0 1 auto;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 24px;
+  margin: 0 12px 0 0;
+  padding: 0 3px 0 8px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] [data-slot="glyph"] svg {
+  width: 10px;
+  height: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill="control"] [data-slot="glyph"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill="control"] [data-slot="glyph"] svg {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill="waiting"] [data-slot="glyph"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] [data-slot="state"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-run"][data-pill]
+  :is([data-slot="filled"], [data-slot="primary"], [data-slot="bordered"]) {
+  position: relative;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  white-space: nowrap;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] [data-slot="filled"] {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] [data-slot="filled"]:hover {
+  background: var(--vxs-row-selected);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] [data-slot="primary"] {
+  padding: 0 10px;
+  font-weight: 600;
+  color: var(--vxs-main);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] [data-slot="end"] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+}
+
+/* 24 px targets around the small buttons. */
+html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] button::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+
+/* ---- The step over the page ---- */
+html[data-shell="signature"] [data-vxs-part="step-pill"] {
+  position: absolute;
+  z-index: 5;
+  top: 14px;
+  right: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="step-pill"] > div {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(23, 21, 30, 0.92);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: #ecebef;
+}
+
+html[data-shell="signature"] [data-vxs-part="step-pill"] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: #a58cf2;
+}
+
+html[data-shell="signature"] [data-vxs-part="step-pill"] [data-slot="glyph"] svg {
+  width: 10px;
+  height: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-part="step-pill"] [data-tone="paused"] [data-slot="glyph"] {
+  color: #a9a7b0;
+}
+
+html[data-shell="signature"] [data-vxs-part="step-pill"] [data-tone="paused"] [data-slot="glyph"] svg {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="step-pill"] [data-tone="waiting"] [data-slot="glyph"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="step-pill"] [data-slot="step"] {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: #95929c;
+}
+
+html[data-shell="signature"] [data-vxs-part="step-pill"] [data-slot="text"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- The card ---- */
+/* The portal's own element stands between the card and its parts, which are laid out by the card. */
+html[data-shell="signature"] [data-vxs-browser-card] > div {
+  display: contents;
+}
+
+html[data-shell="signature"] [data-vxs-browser-card] {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  text-rendering: auto;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-card="steps"] > [data-vxs-browser-card],
+html[data-shell="signature"] [data-vxs-card="minimized"] > [data-vxs-browser-card] {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The conversation goes on under the steps and in the pill: it is only not shown. */
+html[data-shell="signature"] :is([data-vxs-card="steps"], [data-vxs-card="minimized"]) > :not([data-vxs-browser-card]) {
+  position: absolute !important;
+  visibility: hidden;
+  inset: 40px 0 0;
+}
+
+html[data-shell="signature"] [data-vxs-browser-card] button:is([data-slot="tool"], [data-slot="send"]) {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-browser-card] :is(button, [tabindex]):focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-header"] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 6px 0 8px;
+  border-radius: 12px 12px 0 0;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+  touch-action: none;
+  user-select: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-header"] [data-component="vxs-segmented"] [data-slot="item"] {
+  padding: 0 10px;
+  font-weight: 500;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="card-header"]
+  [data-component="vxs-segmented"]
+  [data-slot="item"]:has([data-slot="count"]) {
+  padding-right: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-header"] [data-slot="count"] {
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-header"] > [data-slot="gap"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-browser-card] button[data-slot="tool"] {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-browser-card] button[data-hover]:hover {
+  background-color: var(--vxs-row-hover);
+}
+
+/* The transcript and the composer at the card's size. */
+html[data-shell="signature"] [data-vxs-card] [data-timeline-row] {
+  padding-inline: 14px !important;
+}
+
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  [data-timeline-row]:is([data-timeline-row="UserMessage"], [data-timeline-row="AssistantPart"]) {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  :is([data-component="tool-trigger"], [data-component="context-tool-group-trigger"]) {
+  min-height: 24px;
+  padding-block: 3px;
+  font: 400 12px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  :is(
+    [data-slot="context-tool-group-title"],
+    [data-slot="context-tool-group-label"],
+    [data-slot="context-tool-group-summary"],
+    [data-slot="count"]
+  ) {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] [data-slot="vxs-tool-glyph"],
+html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] [data-slot="vxs-tool-glyph"] svg {
+  width: 14px;
+  height: 14px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  [data-component="user-message"]
+  [data-slot="user-message-body"] {
+  max-width: 85%;
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-vxs-composer="work"] {
+  margin-bottom: 6px;
+  padding-bottom: 0;
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-vxs-composer="box"] {
+  padding: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-card] :is([data-component="markdown"], [data-component="markdown"] :is(p, li)) {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  [data-component="user-message"]
+  [data-slot="user-message-text"] {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-component="vxs-chip-row"] [data-part="how"] {
+  margin-left: 0;
+}
+
+/* A short conversation stands at the foot, over the message box. Its last 16 px, which are empty, lie under the box. */
+html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] .scroll-view__viewport {
+  display: flex;
+  flex-direction: column;
+  mask-image: linear-gradient(180deg, transparent 0, #000 16px, #000 calc(100% - 16px), transparent calc(100% - 16px));
+}
+
+html[data-shell="signature"] [data-vxs-card] [data-timeline-virtual-content] {
+  flex: none;
+  margin-top: auto;
+}
+
+/* The card's header carries the usage, the ring and the menu, so the transcript's own row does not say them twice. */
+html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] [data-vxs-row2] {
+  flex: none;
+  margin-bottom: -30px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 6px 10px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] ol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] li {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] button[data-slot="row"] {
+  margin: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="row"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 8px 0 10px;
+  border-radius: 7px;
+  text-align: left;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] li[data-running] [data-slot="row"] {
+  background: var(--vxs-row-selected);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="number"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-running] [data-slot="number"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="thumb"] {
+  flex: none;
+  box-sizing: border-box;
+  width: 56px;
+  height: 36px;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 4px;
+  background: var(--vxs-viewport);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="thumb"] img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="label"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: pre;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="target"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="time"] {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] button[data-slot="send"] {
+  position: absolute;
+  top: 11px;
+  right: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #201f23;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+  opacity: 0;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="card-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  button[data-slot="send"] {
+  opacity: 1;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="card-steps"]
+  [data-shot]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-slot="time"] {
+  opacity: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="note"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="note"][data-waiting] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-waiting] [data-slot="number"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="none"] {
+  display: grid;
+  gap: 4px;
+  padding: 56px 28px;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-steps"] [data-slot="none"] > :first-child {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 3px 0 11px;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] [data-tone="driving"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] [data-tone="driving"] svg {
+  width: 10px;
+  height: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] [data-tone="control"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] [data-slot="unused"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] [data-tone="waiting"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="card-pill"] [data-slot="label"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+
+/* ---- In its own window ---- */
+html[data-shell="signature"] [data-vxs-browser] > [data-slot="blank"][data-away] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+}
+
+html[data-shell="signature"] [data-away] [data-slot="wait"] {
+  display: grid;
+  gap: 6px;
+  max-width: 320px;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-away] [data-slot="wait"] > :first-child {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--vxs-text-row);
+}
+
+html[data-shell="signature"] [data-away] [data-slot="actions"] {
+  display: flex;
+  gap: 8px;
+}
+
+/* A second copy of the app draws its one part of the session and nothing around it. */
+html[data-shell="signature"][data-vxs-surface]
+  :is([data-vxs-sidebar], [data-vxs-header], [data-vxs-part="chat-resize"], [data-vector-bg-tasks-pane]) {
+  display: none !important;
+}
+
+html[data-shell="signature"][data-vxs-surface] [data-vxs-stage] {
+  padding: 0 !important;
+}
+
+html[data-shell="signature"][data-vxs-surface="browser"] [data-vector-session-conversation] {
+  display: none !important;
+}
+
+html[data-shell="signature"][data-vxs-surface="browser"] [data-vector-review-panel] {
+  width: 100% !important;
+  border: 0 !important;
+  transition: none !important;
+}
+
+html[data-shell="signature"][data-vxs-surface="chat"] [data-vector-session-conversation] {
+  width: 100% !important;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 12px;
+  background: var(--vxs-main);
+}
+
+html[data-shell="signature"][data-vxs-surface="chat"] [data-vector-session-conversation][data-vxs-card="minimized"] {
+  border-radius: 16px;
+}
+
+/* ---- What the browser keeps ---- */
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-browser-data][data-vxs-browser-data] {
+  padding: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="top"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 0 4px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="title"] {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] button[data-slot="tool"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="sites"] button[data-slot="tool"] {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] button[data-slot="tool"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] button[data-slot="tool"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] p {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="heading"] {
+  margin-top: 12px;
+  padding: 0 4px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="sites"] {
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="sites"] > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 4px 0 6px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="globe"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="site"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="switch"] {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 15px 6px 6px;
+  background: linear-gradient(var(--vxs-hairline), var(--vxs-hairline)) center top / calc(100% - 4px) 1px no-repeat;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="detail"] {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vxs-text-2);
+}
+
+/* In the full view (board Browser B). */
+html[data-shell="signature"] [data-vxs-browser-data][data-run] [data-slot="heading"] {
+  margin-top: 8px;
+  padding-top: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data][data-run] [data-slot="switch"] {
+  align-items: center;
+  margin-top: 6px;
+  padding-top: 13px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data][data-run] [data-slot="detail"] {
+  margin-top: 0;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="confirm"] > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] [data-slot="confirm"] > p {
+  overflow-wrap: anywhere;
+  margin: 12px 0 8px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-browser-data] > button[data-kind="danger"],
+html[data-shell="signature"] [data-vxs-browser-data] > [data-component="vxs-button"] {
+  margin: 8px 6px 2px;
+}
+
+html[data-shell="signature"] [data-vxs-browser-data][data-run] > button {
+  margin-left: 4px;
+}
+
+/* ---- Motion ---- */
+html[data-shell="signature"] [data-vxs-browser-card] [data-slot="orbit"] {
+  transform-origin: 6px 6px;
+  animation: vxs-browser-turn 1.6s linear infinite;
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-browser-card] [data-slot="orbit"] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-browser-card] [data-slot="orbit"] {
+    animation: none;
+  }
+}

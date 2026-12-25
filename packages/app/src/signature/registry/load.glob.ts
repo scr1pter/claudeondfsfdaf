@@ -1,7 +1,8 @@
 // The only file with import.meta.glob (build plan 1.5). Only the frame imports it; tests use the pure modules.
-// Adding a place, panel, More row, command area, Settings page or overlay is adding a file: nothing here changes.
+// Adding a place, panel, More row, command area, Settings page, overlay or feed is adding a file: nothing here changes.
 import { fromModules } from "./common"
 import { createCommandRegistry, type CommandDefinition } from "./commands"
+import { createFeedRegistry, type FeedDefinition } from "./feeds"
 import { createMoreRegistry, type MoreRowDefinition } from "./more"
 import { createOverlayRegistry, type OverlayDefinition } from "./overlays"
 import { createPanelRegistry, type PanelDefinition } from "./panels"
@@ -30,4 +31,7 @@ export const settingsPages = createSettingsPageRegistry(
 )
 export const overlays = createOverlayRegistry(
   fromModules("overlay", import.meta.glob("../overlays/*.overlay.tsx", { eager: true }) as Mods<OverlayDefinition>),
+)
+export const feeds = createFeedRegistry(
+  fromModules("feed", import.meta.glob("../feeds/*.feed.{ts,tsx}", { eager: true }) as Mods<FeedDefinition>),
 )

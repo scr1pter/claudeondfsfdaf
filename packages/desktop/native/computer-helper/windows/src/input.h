@@ -43,6 +43,8 @@ struct InputObservationProvider {
   std::function<bool(const InputObservation&, const InputObservation&)> same;
   std::function<bool(const InputObservation&, uint64_t)> fresh;
   std::function<std::optional<std::vector<InputMenuShortcut>>(const InputObservation&, const ServerSession&)> menus;
+  // Optional. Called once per operation, before anything is observed or pressed.
+  std::function<void(bool may_replace)> begin_step;
   std::function<void()> close;
 };
 struct InputNativeKey {
@@ -102,6 +104,8 @@ class InputService final {
   JsonObject features() const;
   void handle(std::wstring_view operation, const JsonObject&, const OperationContext&, Dispatcher::Completion);
   uint32_t release_all() noexcept;
+  // True once a press can never be accounted for. A late release that the guardian still proves is not that.
+  bool spent() const noexcept;
   // Revokes immediately; completion follows matching actual tagged UP receipts outside authority.
   void release_all_async(CleanupCompletion);
   PreparedCleanup prepare_release_all();

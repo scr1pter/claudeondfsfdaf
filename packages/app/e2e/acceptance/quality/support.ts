@@ -2,7 +2,17 @@ import { execFileSync } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { expect, type Locator, type Page } from "@playwright/test"
-import { harness, lastUserText, newProject, openSettings, type Hit, type ModelServer } from "../helpers"
+import { signature } from "../../utils/app"
+import {
+  harness,
+  lastUserText,
+  newProject,
+  openSettings,
+  pickOption,
+  setSwitch,
+  type Hit,
+  type ModelServer,
+} from "../helpers"
 
 // Shared steps of the quality group's specs (LLM-as-a-judge, Second opinion, VectorScope, Pull requests).
 
@@ -13,35 +23,11 @@ export const JUDGE_REPAIR = "vector_judge_verdict"
 /** The code reviewer's instruction (core review/prompt.ts). */
 export const REVIEWER = "You are Vector's code reviewer"
 
-/** A Settings row by its exact title. */
-export function settingsRow(settings: Locator, title: string) {
-  return settings
-    .locator(".settings-v2-row-modern")
-    .filter({ has: settings.page().locator(".settings-v2-row-title", { hasText: new RegExp(`^${escape(title)}$`) }) })
-}
-
-/** Turns a Settings switch row on or off, the way a user clicks its switch. */
-export async function setSwitch(settings: Locator, title: string, on: boolean) {
-  const row = settingsRow(settings, title)
-  await expect(row).toBeVisible()
-  const input = row.getByRole("switch")
-  if ((await input.isChecked()) !== on) await row.locator('[data-slot="switch-control"]').click()
-  if (on) await expect(input).toBeChecked()
-  else await expect(input).not.toBeChecked()
-}
-
-/** Picks an option in a Settings select row: open its list, wait for the option, click it. */
-export async function pickOption(settings: Locator, title: string, option: string) {
-  const row = settingsRow(settings, title)
-  await row.getByRole("button").click()
-  const item = settings.page().getByRole("option", { name: option, exact: true })
-  await expect(item, `the "${title}" list shows "${option}"`).toBeVisible()
-  await item.click()
-  await expect(row.getByRole("button")).toContainText(option)
-}
-
 /** Opens Settings > General, sets LLM-as-a-judge and its scope, and closes Settings with Escape. */
-export async function setJudge(page: Page, input: { on: boolean; scope?: "Large tasks" | "Every task that changes files" }) {
+export async function setJudge(
+  page: Page,
+  input: { on: boolean; scope?: "Large tasks" | "Every task that changes files" },
+) {
   const settings = await openSettings(page, "General")
   await setSwitch(settings, "LLM-as-a-judge", input.on)
   if (input.on && input.scope) await pickOption(settings, "Tasks the judge checks", input.scope)
@@ -65,7 +51,14 @@ export async function sessionMessages(sessionID: string) {
   expect(response.ok, `GET /session/${sessionID}/message`).toBe(true)
   return (await response.json()) as {
     info: { id: string; role: string; [key: string]: unknown }
-    parts: { type: string; tool?: string; text?: string; synthetic?: boolean; metadata?: Record<string, unknown>; state?: Record<string, unknown> }[]
+    parts: {
+      type: string
+      tool?: string
+      text?: string
+      synthetic?: boolean
+      metadata?: Record<string, unknown>
+      state?: Record<string, unknown>
+    }[]
   }[]
 }
 
@@ -104,10 +97,6 @@ export async function patchGlobalConfig(patch: Record<string, unknown>) {
 
 export function promptOf(hit: Hit) {
   return lastUserText(hit.body)
-}
-
-function escape(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 /** Runs git in a test project with the run's own HOME, so no git config from the computer applies. */
@@ -152,20 +141,50 @@ export function reviewerReply(input: { summary: string; files: string[]; finding
   }
 }
 
-/** Opens the sidebar's Vectorscope panel. The sidebar shows inside a conversation, not on the project's home. */
+/**
+ * Opens the sidebar's Vectorscope: today's panel, or the new design's page. Today's sidebar shows inside a conversation,
+ * not on the project's home.
+ */
 export async function openVectorscope(page: Page) {
-  const item = page.locator("[data-vector-nav-item]").filter({ hasText: /^Vectorscope$/ })
+  const item = page
+    .locator("[data-vector-nav-item]")
+    .filter({ hasText: /^Vectorscope$/ })
+    .or(page.locator("[data-vxs-sidebar]").getByRole("button", { name: /^Vectorscope/ }))
   // The run's clicks have no timeout of their own, so a hidden sidebar fails here and not at the test's limit.
   await expect(item, "the sidebar shows Vectorscope").toBeVisible()
   await item.click()
-  const panel = page.getByRole("dialog", { name: "Vectorscope" })
+  const panel = page.getByRole("dialog", { name: "Vectorscope" }).or(page.locator("[data-vxs-vectorscope]"))
   await expect(panel).toBeVisible()
   return panel
 }
 
+/** What a review says about itself besides its result: today's lines, or the hint on the new design's one line. */
+export async function reviewSays(review: Locator, text: string) {
+  if (!(await signature(review.page()))) return expect(review.getByText(text)).toBeVisible()
+  return expect(review.locator('[data-vxs-part="vr-status"]')).toHaveAttribute("title", new RegExp(text))
+}
+
+/** The findings of one severity. The new design's section says how many there are. */
+export function section(review: Locator, severity: "Concerns" | "Nits") {
+  return review.getByRole("region", { name: new RegExp(`^${severity}( findings|, \\d+)$`) })
+}
+
+/** The buttons that narrow the findings by severity. */
+export function severities(review: Locator) {
+  return review
+    .getByRole("group", { name: "Filter findings by severity" })
+    .or(review.getByRole("group", { name: "Findings", exact: true }))
+}
+
+/** The open menu of reasons to dismiss a finding for. */
+export function reasons(page: Page) {
+  return page.getByRole("menu", { name: "Dismiss with a reason" })
+}
+
 /** src/list.ts as committed, and with the off-by-one the reviews below are scripted to find on its line 3. */
 export const BASE = "export function last(items: number[]) {\n  return items[items.length - 1]\n}\n"
-export const CHANGED = "export function last(items: number[]) {\n  const index = items.length\n  return items[index]\n}\n"
+export const CHANGED =
+  "export function last(items: number[]) {\n  const index = items.length\n  return items[index]\n}\n"
 
 /** A project with src/list.ts committed, so a change to it has a base. Its review settings ask for nits too. */
 export async function reviewProject(name: string) {

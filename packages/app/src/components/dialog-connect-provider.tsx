@@ -31,13 +31,22 @@ import { useLanguage } from "@/context/language"
 import { useProviders } from "@/hooks/use-providers"
 import { providerEnabled, providerRuntimeEnabled } from "@vectordevai/schema/provider-policy"
 
-export function DialogConnectProvider(props: {
+type ConnectProviderProps = {
   provider: string
   directory?: Accessor<string | undefined>
   preferredMethod?: "oauth"
   /** May return a description that replaces the generic "connected" toast text. */
   onConnected?: () => void | string | Promise<void | string>
-}) {
+  /** Where Back leads from the first step; the provider list without it. */
+  onBack?: () => void
+}
+
+/** The steps and requests of connecting one provider, without a look: this dialog and the Signature shell's draw it. */
+export function createProviderConnection(
+  props: ConnectProviderProps,
+  /** `numbered`: an answer or a timer of a step that was left is ignored. Today's dialog does not ask for it. */
+  options: { numbered?: boolean } = {},
+) {
   const platform = usePlatform()
   const dialog = useDialog()
   const serverSync = useServerSync()
@@ -47,12 +56,15 @@ export function DialogConnectProvider(props: {
   const remoteOpenRouter = () => props.provider === "openrouter" && !ServerConnection.local(serverSDK().server)
 
   const all = () => {
+    if (props.onBack) return props.onBack()
     void import("./dialog-select-provider").then((x) => {
       dialog.show(() => <x.DialogSelectProvider directory={props.directory} />)
     })
   }
 
   const alive = { value: true }
+  // Every way into a step or out of it counts one up, so an answer can tell whether its step is still the one shown.
+  const attempt = { value: 0 }
   const timer = { current: undefined as ReturnType<typeof setTimeout> | undefined }
 
   onCleanup(() => {
@@ -87,9 +99,14 @@ export function DialogConnectProvider(props: {
     },
   )
   const loading = createMemo(() => auth.loading && !serverSync().data.provider_auth[props.provider])
-  const methods = createMemo(() =>
-    enabled() ? (auth.latest ?? serverSync().data.provider_auth[props.provider] ?? fallback()) : [],
-  )
+  const methods = createMemo(() => {
+    if (!enabled()) return []
+    // Read before the first answer, the resource takes the whole page behind the dialog out until it is there, and the
+    // keyboard's place on it goes too. The Signature dialog waits on its own.
+    if (options.numbered && auth.state === "pending")
+      return serverSync().data.provider_auth[props.provider] ?? fallback()
+    return auth.latest ?? serverSync().data.provider_auth[props.provider] ?? fallback()
+  })
   const [store, setStore] = createStore({
     methodIndex: undefined as undefined | number,
     authorization: undefined as undefined | ProviderAuthAuthorization,
@@ -180,7 +197,19 @@ export function DialogConnectProvider(props: {
     return fallback
   }
 
+  /**
+   * Where a save or a sign-in starts, for a look whose steps can be left while the engine still works: `current` is
+   * whether that step is still shown, `top` whether its dialog is also still the one in front.
+   */
+  const mark = () => {
+    const at = attempt.value
+    const shown = dialog.active
+    const current = () => alive.value && at === attempt.value
+    return { current, top: () => current() && dialog.active === shown }
+  }
+
   async function selectMethod(index: number, inputs?: Record<string, string>) {
+    attempt.value += 1
     if (timer.current !== undefined) {
       clearTimeout(timer.current)
       timer.current = undefined
@@ -209,6 +238,8 @@ export function DialogConnectProvider(props: {
         return
       }
       dispatch({ type: "auth.pending" })
+      const from = mark()
+      const left = () => !alive.value || (options.numbered === true && !from.current())
       const start = Date.now()
       await serverSDK()
         .client.provider.oauth.authorize(
@@ -223,7 +254,7 @@ export function DialogConnectProvider(props: {
           const authorization = x.data
           // A method list read before the engine's options changed can name a method that starts no sign-in.
           if (!authorization) throw new Error(language.t("common.requestFailed"))
-          if (!alive.value) return
+          if (left()) return
           const elapsed = Date.now() - start
           const delay = 1000 - elapsed
 
@@ -231,7 +262,7 @@ export function DialogConnectProvider(props: {
             if (timer.current !== undefined) clearTimeout(timer.current)
             timer.current = setTimeout(() => {
               timer.current = undefined
-              if (!alive.value) return
+              if (left()) return
               dispatch({ type: "auth.complete", authorization })
             }, delay)
             return
@@ -239,7 +270,7 @@ export function DialogConnectProvider(props: {
           dispatch({ type: "auth.complete", authorization })
         })
         .catch((e) => {
-          if (!alive.value) return
+          if (left()) return
           // Sign-in options can change while the app runs (the owner's ChatGPT switch), so read them again
           // instead of offering the same stale choice.
           serverSync().set("provider_auth", {})
@@ -248,6 +279,141 @@ export function DialogConnectProvider(props: {
         })
     }
   }
+
+  let auto = false
+  createEffect(() => {
+    if (auto) return
+    if (loading()) return
+    const preferred = props.preferredMethod
+      ? methods().findIndex((method) => method.type === (remoteOpenRouter() ? "api" : props.preferredMethod))
+      : -1
+    if (methods().length === 1 || preferred >= 0) {
+      auto = true
+      void selectMethod(preferred >= 0 ? preferred : 0)
+    }
+  })
+
+  async function complete(from?: ReturnType<typeof mark>) {
+    await serverSDK().client.global.dispose()
+    await serverSync().refreshProviders()
+    if (!from || from.top()) dialog.close()
+    const description = await props.onConnected?.()
+    showToast({
+      variant: "success",
+      icon: "circle-check",
+      title: language.t("provider.connect.toast.connected.title", { provider: provider().name }),
+      description:
+        description || language.t("provider.connect.toast.connected.description", { provider: provider().name }),
+    })
+  }
+
+  const saveKey = (key: string) =>
+    serverSDK().client.auth.set({
+      providerID: props.provider,
+      auth: {
+        type: "api",
+        key,
+        ...(store.promptInputs ? { metadata: store.promptInputs } : {}),
+      },
+    })
+
+  /** Ends a browser sign-in: with the code the person pasted, or once the browser has answered. */
+  const finishSignIn = (code?: string) =>
+    serverSDK()
+      .client.provider.oauth.callback({
+        providerID: props.provider,
+        method: store.methodIndex,
+        ...(code === undefined ? {} : { code }),
+      })
+      .then((value) => (value.error ? { ok: false as const, error: value.error } : { ok: true as const }))
+      .catch((error) => ({ ok: false as const, error }))
+
+  const waitForSignIn = (step?: { from: ReturnType<typeof mark>; finish: () => void }) => {
+    if (props.provider === "openrouter" && store.authorization)
+      void Promise.resolve(platform.openLink(store.authorization.url)).catch(() => {})
+    void (async () => {
+      const result = await finishSignIn()
+
+      // A sign-in that ended well after its step was left has still connected the provider, so that much is finished.
+      if (step && result.ok) return step.finish()
+      if (!alive.value || (step && !step.from.current())) return
+
+      if (!result.ok) {
+        const message = formatError(result.error, language.t("common.requestFailed"))
+        dispatch({ type: "auth.error", error: message })
+        return
+      }
+
+      await complete()
+    })()
+  }
+
+  const confirmationCode = createMemo(() => {
+    const instructions = store.authorization?.instructions
+    if (instructions?.includes(":")) {
+      return instructions.split(":").pop()?.trim()
+    }
+    return instructions
+  })
+
+  function goBack() {
+    attempt.value += 1
+    if (methods().length === 1) {
+      all()
+      return
+    }
+    if (store.authorization) {
+      dispatch({ type: "method.reset" })
+      return
+    }
+    if (store.methodIndex !== undefined) {
+      dispatch({ type: "method.reset" })
+      return
+    }
+    all()
+  }
+
+  return {
+    provider,
+    loading,
+    methods,
+    method,
+    methodLabel,
+    store,
+    remoteOpenRouter,
+    dispatch,
+    selectMethod,
+    saveKey,
+    finishSignIn,
+    waitForSignIn,
+    confirmationCode,
+    mark,
+    complete,
+    formatError,
+    goBack,
+  }
+}
+
+export function DialogConnectProvider(props: ConnectProviderProps) {
+  const language = useLanguage()
+  const {
+    provider,
+    loading,
+    methods,
+    method,
+    methodLabel,
+    store,
+    remoteOpenRouter,
+    dispatch,
+    selectMethod,
+    saveKey,
+    finishSignIn,
+    waitForSignIn,
+    confirmationCode,
+    complete,
+    formatError,
+    goBack,
+  } = createProviderConnection(props)
 
   function AuthPromptsView() {
     const [formStore, setFormStore] = createStore({
@@ -382,49 +548,6 @@ export function DialogConnectProvider(props: {
     listRef?.onKeyDown(e)
   }
 
-  let auto = false
-  createEffect(() => {
-    if (auto) return
-    if (loading()) return
-    const preferred = props.preferredMethod
-      ? methods().findIndex((method) => method.type === (remoteOpenRouter() ? "api" : props.preferredMethod))
-      : -1
-    if (methods().length === 1 || preferred >= 0) {
-      auto = true
-      void selectMethod(preferred >= 0 ? preferred : 0)
-    }
-  })
-
-  async function complete() {
-    await serverSDK().client.global.dispose()
-    await serverSync().refreshProviders()
-    dialog.close()
-    const description = await props.onConnected?.()
-    showToast({
-      variant: "success",
-      icon: "circle-check",
-      title: language.t("provider.connect.toast.connected.title", { provider: provider().name }),
-      description:
-        description || language.t("provider.connect.toast.connected.description", { provider: provider().name }),
-    })
-  }
-
-  function goBack() {
-    if (methods().length === 1) {
-      all()
-      return
-    }
-    if (store.authorization) {
-      dispatch({ type: "method.reset" })
-      return
-    }
-    if (store.methodIndex !== undefined) {
-      dispatch({ type: "method.reset" })
-      return
-    }
-    all()
-  }
-
   function MethodSelection() {
     return (
       <>
@@ -477,14 +600,7 @@ export function DialogConnectProvider(props: {
       }
 
       setFormStore("error", undefined)
-      await serverSDK().client.auth.set({
-        providerID: props.provider,
-        auth: {
-          type: "api",
-          key: apiKey,
-          ...(store.promptInputs ? { metadata: store.promptInputs } : {}),
-        },
-      })
+      await saveKey(apiKey)
       await complete()
     }
 
@@ -532,14 +648,7 @@ export function DialogConnectProvider(props: {
       }
 
       setFormStore("error", undefined)
-      const result = await serverSDK()
-        .client.provider.oauth.callback({
-          providerID: props.provider,
-          method: store.methodIndex,
-          code,
-        })
-        .then((value) => (value.error ? { ok: false as const, error: value.error } : { ok: true as const }))
-        .catch((error) => ({ ok: false as const, error }))
+      const result = await finishSignIn(code)
       if (result.ok) {
         await complete()
         return
@@ -575,37 +684,7 @@ export function DialogConnectProvider(props: {
   }
 
   function OAuthAutoView() {
-    const code = createMemo(() => {
-      const instructions = store.authorization?.instructions
-      if (instructions?.includes(":")) {
-        return instructions.split(":").pop()?.trim()
-      }
-      return instructions
-    })
-
-    onMount(() => {
-      if (props.provider === "openrouter" && store.authorization)
-        void Promise.resolve(platform.openLink(store.authorization.url)).catch(() => {})
-      void (async () => {
-        const result = await serverSDK()
-          .client.provider.oauth.callback({
-            providerID: props.provider,
-            method: store.methodIndex,
-          })
-          .then((value) => (value.error ? { ok: false as const, error: value.error } : { ok: true as const }))
-          .catch((error) => ({ ok: false as const, error }))
-
-        if (!alive.value) return
-
-        if (!result.ok) {
-          const message = formatError(result.error, language.t("common.requestFailed"))
-          dispatch({ type: "auth.error", error: message })
-          return
-        }
-
-        await complete()
-      })()
-    })
+    onMount(waitForSignIn)
 
     return (
       <div class="flex flex-col gap-6">
@@ -631,7 +710,7 @@ export function DialogConnectProvider(props: {
           <TextField
             label={language.t("provider.connect.oauth.auto.confirmationCode")}
             class="font-mono"
-            value={code()}
+            value={confirmationCode()}
             readOnly
             copyable
           />
@@ -646,15 +725,7 @@ export function DialogConnectProvider(props: {
 
   return (
     <Dialog
-      title={
-        <IconButton
-          tabIndex={-1}
-          icon="arrow-left"
-          variant="ghost"
-          onClick={goBack}
-          aria-label={language.t("common.goBack")}
-        />
-      }
+      title={<IconButton icon="arrow-left" variant="ghost" onClick={goBack} aria-label={language.t("common.goBack")} />}
     >
       <div class="flex flex-col gap-6 px-2.5 pb-3">
         <div class="px-2.5 flex gap-4 items-center">

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  currentTrustEntries,
   projectTrustFolders,
   projectTrustRefusal,
   projectTrustSummary,
@@ -35,20 +36,20 @@ describe("projectTrustSummary", () => {
     expect(summary.description).toContain("has no Vector settings of its own")
   })
 
-  test("an invited guest cannot trust the host's repository and is told the host decides", () => {
+  test("only the owner can trust a repository, and anybody else is told so", () => {
     const withSettings = projectTrustSummary(
       status({ trusted: false, ignored: true, settings: true, approvable: false }),
       "app",
     )
     expect(withSettings.state).toBe("untrusted")
     expect(withSettings.canTrust).toBe(false)
-    expect(withSettings.description).toContain("until the person who invited you trusts it")
+    expect(withSettings.description).toContain("until the owner")
     const toolsOnly = projectTrustSummary(
       status({ trusted: false, ignored: true, settings: false, approvable: false }),
       "app",
     )
     expect(toolsOnly.canTrust).toBe(false)
-    expect(toolsOnly.description).toContain("until the person who invited you trusts it")
+    expect(toolsOnly.description).toContain("until the owner")
     expect(toolsOnly.description).not.toContain("your language servers")
   })
 
@@ -92,10 +93,10 @@ describe("projectTrustSummary", () => {
         expect(summary.canTrust).toBe(false)
         expect(summary.description).toContain("Vector everywhere job")
         expect(summary.description).toContain("never trusts")
-        expect(summary.description).not.toContain("invited you")
+        expect(summary.description).not.toContain("until the owner")
         expect(summary.description).not.toContain("host")
       }
-    // A repository merely named like it, outside such a folder, keeps the guest wording.
+    // A repository merely named like it, outside such a folder, keeps the wording for who is not the owner.
     const named = projectTrustSummary(
       {
         ...status({ trusted: false, ignored: true, settings: true, approvable: false }),
@@ -103,7 +104,7 @@ describe("projectTrustSummary", () => {
       },
       "everywhere-worktree",
     )
-    expect(named.description).toContain("until the person who invited you trusts it")
+    expect(named.description).toContain("until the owner")
   })
 
   test("a trusted repository has nothing to approve and says a change asks again", () => {
@@ -208,5 +209,18 @@ describe("uniqueTrustWorkspaces", () => {
       { path: "/work/app", status: undefined },
     ]
     expect(uniqueTrustWorkspaces(entries)).toEqual(entries)
+  })
+})
+
+describe("currentTrustEntries", () => {
+  const folder = { path: "/Users/you/vector", kind: "repository" as const }
+  const entries = [{ ...folder, scope: "one" }]
+
+  test("only this server's answers about these folders", () => {
+    expect(currentTrustEntries(entries, "one", [folder])).toEqual(entries)
+    expect(currentTrustEntries(entries, "two", [folder])).toBeUndefined()
+    expect(currentTrustEntries(entries, "one", [{ ...folder, path: "/Users/you/other" }])).toBeUndefined()
+    expect(currentTrustEntries(entries, undefined, [folder])).toBeUndefined()
+    expect(currentTrustEntries(undefined, "one", [folder])).toBeUndefined()
   })
 })

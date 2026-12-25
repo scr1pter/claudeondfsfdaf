@@ -1,6 +1,6 @@
-// Previous and next session or project (⌥↑ ⌥↓, ⌥⇧↑ ⌥⇧↓) follow the order the sidebar tree draws. The tree
-// (signature/sidebar/tree) provides its ordered lists here; the frame commands cycle through them. Also carries the
-// Live request (⌘⇧L), which the sidebar's Live strip or the header's Live popover answers.
+// Previous and next session or project (⌥↑ ⌥↓, ⌥⇧↑ ⌥⇧↓) follow the order the sidebar tree draws. The sidebar
+// (signature/sidebar/tree/order.ts) provides its ordered lists here in every mode; the frame commands cycle through
+// them. Also carries the Live request (⌘⇧L), which the sidebar's Live strip or the header's Live popover answers.
 import { createSignal, onCleanup } from "solid-js"
 
 export type NavTarget = { key: string; href: string; active: boolean }
@@ -16,7 +16,7 @@ export function cycleTarget(list: readonly NavTarget[], direction: 1 | -1): NavT
 
 const [sources, setSources] = createSignal<Partial<Record<NavKind, () => NavTarget[]>>>({})
 
-/** The tree calls this with an accessor of its ordered rows. Cleared when the caller unmounts. */
+/** The sidebar calls this with an accessor of its ordered rows. Cleared when the caller unmounts. */
 export function provideNavOrder(kind: NavKind, list: () => NavTarget[]) {
   setSources((value) => ({ ...value, [kind]: list }))
   onCleanup(() => setSources((value) => (value[kind] === list ? { ...value, [kind]: undefined } : value)))

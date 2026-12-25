@@ -21,6 +21,8 @@ export function projectTrustStatus(value: unknown): ProjectTrustStatus | undefin
   if (typeof status.settings !== "boolean") return
   if (status.approvable !== undefined && typeof status.approvable !== "boolean") return
   if (status.revoked !== undefined && typeof status.revoked !== "boolean") return
+  if (status.changed !== undefined && typeof status.changed !== "boolean") return
+  if (status.fingerprint !== undefined && typeof status.fingerprint !== "string") return
   return {
     workspace: status.workspace,
     trusted: status.trusted,
@@ -29,6 +31,10 @@ export function projectTrustStatus(value: unknown): ProjectTrustStatus | undefin
     approvable: status.approvable ?? true,
     // Older engines do not send it, and they cannot revoke.
     revoked: status.revoked,
+    // Nor this, see projectTrustQuestion.
+    changed: status.changed,
+    // Without it an approval covers what the engine reported last.
+    fingerprint: status.fingerprint,
   }
 }
 
@@ -40,24 +46,47 @@ export function projectTrustAnswer(value: unknown): ProjectTrustAnswer | undefin
 /**
  * Whether opening a project asks the user to trust it. Only a project whose own Vector settings are being ignored
  * asks: never one without settings, one the engine trusts, or one the user answered "Not now" for. A project the user
- * trusted whose settings changed since then is no longer trusted by the engine, so it asks again as `changed`. An
- * invited guest is never asked, because only the server's owner may approve; see projectTrustHostDecides. A trusted
+ * trusted whose settings changed since then is no longer trusted by the engine, so it asks again as `changed`. Who is
+ * not the owner is never asked, because only the server's owner may approve; see projectTrustHostDecides. A trusted
  * project whose settings stay ignored is waiting for the work running in it to end before it loads them, and is not
  * asked either.
  */
 export function projectTrustPrompt(
-  status: (Pick<ProjectTrustStatus, "ignored" | "settings"> & { approvable?: boolean; trusted?: boolean }) | undefined,
+  status:
+    | (Pick<ProjectTrustStatus, "ignored" | "settings" | "changed"> & { approvable?: boolean; trusted?: boolean })
+    | undefined,
   answer: ProjectTrustAnswer | undefined,
 ): ProjectTrustPrompt | undefined {
   if (status?.trusted || !status?.ignored || !status.settings || status.approvable === false) return
   if (answer === "dismissed") return
-  if (answer === "trusted") return "changed"
-  return "ask"
+  return projectTrustQuestion(status, answer)
 }
 
 /**
- * Whether to tell an invited guest, instead of asking, that the host decides about a repository whose own settings
- * Vector ignores. The server refuses a guest's approval, so asking would only lead to an error. Nothing is left to
+ * Whether a new agent works without the repository's own settings: it gets a copy of them as they are now, and the
+ * approval with it only where there is one. Whatever was answered before, the launcher says so.
+ */
+export function projectTrustMissing(
+  status: Pick<ProjectTrustStatus, "trusted" | "ignored" | "settings"> | undefined,
+): boolean {
+  return Boolean(status && !status.trusted && status.ignored && status.settings)
+}
+
+/**
+ * Which question to ask about an untrusted repository: about its new settings only when the user trusted the old ones
+ * and the settings changed since. Trust withdrawn in another window or a terminal leaves this window's answer as it
+ * was, and nothing changed, so that asks as the first time. An older engine does not say which of the two it is.
+ */
+export function projectTrustQuestion(
+  status: Pick<ProjectTrustStatus, "changed">,
+  answer: ProjectTrustAnswer | undefined,
+): ProjectTrustPrompt {
+  return answer === "trusted" && status.changed !== false ? "changed" : "ask"
+}
+
+/**
+ * Whether to tell who is not the owner, instead of asking, that the owner decides about a repository whose own settings
+ * Vector ignores. The server refuses their approval, so asking would only lead to an error. Nothing is left to
  * decide about a trusted repository, even while its settings wait to load.
  */
 export function projectTrustHostDecides(
@@ -73,7 +102,7 @@ export function projectTrustHostDecides(
 /**
  * Whether a status is for a Vector everywhere job's checkout, <data>/everywhere-worktree/<project>/<job>. The engine
  * refuses every approval there, the owner's own included (engine Config.jobCheckout), and its status gives no reason,
- * so the folder is what tells it apart from a guest's view of the host's repository.
+ * so the folder is what tells it apart from a repository only its owner may trust.
  */
 export function projectTrustJobCheckout(
   status: (Pick<ProjectTrustStatus, "ignored" | "approvable"> & { workspace?: string }) | undefined,

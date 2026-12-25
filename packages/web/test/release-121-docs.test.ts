@@ -24,15 +24,24 @@ test("the release label follows the version the download page offers", () => {
 
 test("each change waiting for that release starts with its label", () => {
   for (const [page, claim] of [
-    [local, "while Vector Local is on, the shell commands of a conversation and its subagents run in Vector's sandbox"],
+    [local, "while Vector Local is on, the agent's shell commands run in Vector's sandbox on macOS"],
     [local, "in the sandbox, commands cannot read SSH or GPG keys"],
     [local, "Web access None holds the programs the agent starts as the list says."],
-    [local, "the same holds for the stdio MCP servers and language servers Vector starts"],
+    [local, "only the hook itself is kept as it is."],
+    [local, "two kinds of repository inside yours are not covered"],
+    [local, "when a command makes a repository in the very folder you opened"],
+    [local, "the same holds for the shell commands of agent workspaces, Swarms and automations and for the stdio MCP"],
     [local, "local.catalog_path names a model catalog file"],
     [permissions, "a settings change or a reload of the folder keeps what you allowed always until Vector quits."],
     [permissions, "Settings, Permissions lists what you allowed always"],
     [permissions, "to stop trusting a repository, open Settings, Repository trust"],
     [permissions, "Vector says so after the failed command, and Vector Local's sandbox does the same"],
+    [permissions, "the mode a new conversation starts in. Vector asks before every change to a file and every command"],
+    [permissions, "a change of mode counts from the next edit or command"],
+    [permissions, "two things run without a question in Manual"],
+    [permissions, "only your message box sets the mode"],
+    [permissions, "in a conversation in Manual , a question for each edit and command"],
+    [permissions, "both sandboxes also keep the Git config and hooks of the repository you opened"],
   ] as const)
     expect(page).toContain(`${LABEL} ${claim}`)
 })
@@ -41,21 +50,21 @@ test("the pages keep what holds up to the version the download page offers", () 
   expect(local).toContain(
     "Up to desktop 1.99.112, Vector Local puts the agent's shell commands in Vector's sandbox only with Web access None",
   )
-  expect(local).toContain("MCP servers and language servers run outside it, and Windows has no such block.")
+  expect(local).toContain(
+    "those of agent workspaces, Swarms and automations run outside it, whatever Web access is set to, MCP servers and language servers run outside it, and Windows has no such block.",
+  )
   expect(local).toContain("Up to desktop 1.99.112, Vector does not read this setting.")
   expect(permissions).toContain("until Vector restarts or reloads that folder; it is not saved to disk.")
+  expect(permissions).toContain(
+    "Up to desktop 1.99.112, Manual asks only where the rules below ask, and Vector's defaults allow most edits and commands.",
+  )
 })
 
-test("the Vector Local page promises no sandbox to agents whose shell commands run without one", async () => {
-  // The V2 session engine runs agent workspaces, Swarms and automations. Its shell tool asks before a command that may
-  // reach the network and starts it unwrapped; once it has a sandbox, the page may say so.
+test("the Vector Local page promises the sandbox to every agent whose shell commands run in one", async () => {
+  // The V2 session engine runs agent workspaces, Swarms and automations. Its shell tool starts a command in the sandbox
+  // the engine gives it, or not at all.
   const bash = await Bun.file(path.join(import.meta.dir, "../../core/src/tool/bash.ts")).text()
-  expect(bash).toContain("LocalCommand.networked(input.command)")
-  expect(bash).not.toMatch(/sandbox/i)
-  expect(local).toContain(
-    "Agent workspaces , Swarms and automations run their shell commands outside the sandbox, whatever Web access is set to.",
-  )
-  expect(local).toContain(
-    "In every version, the shell commands of agent workspaces, Swarms and automations run outside it.",
-  )
+  expect(bash).toContain("local.decide({ shell, command: input.command, cwd: target.canonical, workspaceRoot })")
+  expect(bash).toContain('if (sandbox?.type === "refused") return yield* new ToolFailure({ message: sandbox.message })')
+  expect(local).toContain("That holds for a conversation, its subagents, agent workspaces , Swarms and automations.")
 })

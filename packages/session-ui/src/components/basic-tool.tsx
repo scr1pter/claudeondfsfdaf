@@ -1,4 +1,17 @@
-import { createEffect, For, Match, on, onCleanup, onMount, Show, Switch, type Accessor, type JSX } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createUniqueId,
+  For,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  type Accessor,
+  type JSX,
+} from "solid-js"
 import { animate, type AnimationPlaybackControls } from "motion"
 import { useI18n } from "@vectordevai/ui/context/i18n"
 import { createStore } from "solid-js/store"
@@ -6,7 +19,7 @@ import { Collapsible } from "@vectordevai/ui/collapsible"
 import type { IconProps } from "@vectordevai/ui/icon"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
-import { Orbit, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
+import { AnsweredGlyph, Orbit, StoppedGlyph, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
 
 export type TriggerTitle = {
   title: string
@@ -45,6 +58,14 @@ export interface BasicToolProps {
   clickable?: boolean
   /** Signature only: the right-aligned result, such as "passed · 41s". */
   result?: string
+  /** Signature only: there is nothing to open yet, or the call found nothing, so the row is no button. */
+  still?: boolean
+  /** Signature only: the row opens while the call still runs. */
+  live?: boolean
+  /** Signature only: the user stopped this call, so the stop square takes the glyph's place. */
+  stopped?: boolean
+  /** Signature only: the questions were answered, so the green check takes the glyph's place. */
+  answered?: boolean
 }
 
 const SPRING = { type: "spring" as const, visualDuration: 0.35, bounce: 0 }
@@ -95,7 +116,15 @@ export function BasicTool(props: BasicToolProps) {
   const open = () => props.open ?? state.open
   const ready = () => state.ready
   const pending = () => props.status === "pending" || props.status === "running"
+  // A running call has nothing to open yet, but for one that shows what it wrote so far.
+  const closed = () => pending() && !(vxs() && props.live)
   const hasChildren = () => (props.defer ? "children" in props : props.children)
+  // Signature: only a row with something to open, or that leads somewhere, is a control.
+  const opens = createMemo(
+    () => !props.hideDetails && !props.locked && !closed() && !(vxs() && props.still) && !!hasChildren(),
+  )
+  const acts = () => opens() || (!!props.onTriggerClick && props.clickable !== false)
+  const contentId = createUniqueId()
   const dynamicTrigger = typeof props.trigger === "function" ? props.trigger(open) : undefined
 
   let cancelReady: (() => void) | undefined
@@ -181,7 +210,7 @@ export function BasicTool(props: BasicToolProps) {
   })
 
   const handleOpenChange = (value: boolean) => {
-    if (pending()) return
+    if (closed()) return
     if (props.locked && !value) return
     setOpen(value)
   }
@@ -197,9 +226,17 @@ export function BasicTool(props: BasicToolProps) {
       <div data-slot="basic-tool-tool-trigger-content">
         <Show when={vxs()}>
           <span data-slot="vxs-tool-glyph" data-pending={pending() ? "" : undefined}>
-            <Show when={pending()} fallback={<ToolGlyph name={toolGlyphName(props.icon)} />}>
-              <Orbit />
-            </Show>
+            <Switch fallback={<ToolGlyph name={toolGlyphName(props.icon)} />}>
+              <Match when={pending()}>
+                <Orbit />
+              </Match>
+              <Match when={props.stopped}>
+                <StoppedGlyph />
+              </Match>
+              <Match when={props.answered}>
+                <AnsweredGlyph />
+              </Match>
+            </Switch>
           </span>
         </Show>
         <div data-slot="basic-tool-tool-info">
@@ -215,9 +252,10 @@ export function BasicTool(props: BasicToolProps) {
                         [title().titleClass ?? ""]: !!title().titleClass,
                       }}
                     >
-                      <TextShimmer text={title().title} active={pending()} />
+                      <TextShimmer text={title().title} active={pending() && !vxs()} />
                     </span>
-                    <Show when={!pending()}>
+                    {/* Signature names what a running call works on; the legacy row waits for the result. */}
+                    <Show when={!pending() || vxs()}>
                       <Show when={title().subtitle}>
                         <span
                           data-slot="basic-tool-tool-subtitle"
@@ -264,7 +302,7 @@ export function BasicTool(props: BasicToolProps) {
       <Show when={vxs() && props.result}>
         <span data-slot="vxs-tool-result">{props.result}</span>
       </Show>
-      <Show when={hasChildren() && !props.hideDetails && !props.locked && !pending()}>
+      <Show when={opens()}>
         <Collapsible.Arrow />
       </Show>
     </div>
@@ -272,32 +310,57 @@ export function BasicTool(props: BasicToolProps) {
 
   return (
     <Collapsible open={open()} onOpenChange={handleOpenChange} class="tool-collapsible">
-      <Show
-        when={props.triggerAsLink || props.triggerHref}
-        fallback={
+      <Switch>
+        {/* One element for both, so what has the keyboard inside the row keeps it when the row becomes a control. */}
+        <Match when={vxs() && !props.triggerHref && !(props.triggerAsLink && props.clickable)}>
+          <div
+            data-slot="collapsible-trigger"
+            data-hide-details={props.hideDetails ? "true" : undefined}
+            data-vxs-still={acts() ? undefined : ""}
+            role={acts() ? "button" : undefined}
+            tabIndex={acts() ? 0 : undefined}
+            aria-expanded={opens() ? open() : undefined}
+            aria-controls={opens() && open() ? contentId : undefined}
+            onClick={(event) => {
+              if (typeof props.onTriggerClick === "function") props.onTriggerClick(event)
+              if (opens()) handleOpenChange(!open())
+            }}
+            onKeyDown={(event) => {
+              if (!acts() || event.target !== event.currentTarget) return
+              if (event.key !== "Enter" && event.key !== " ") return
+              event.preventDefault()
+              if (!event.repeat) event.currentTarget.click()
+            }}
+          >
+            {trigger()}
+          </div>
+        </Match>
+        <Match when={!props.triggerAsLink && !props.triggerHref}>
           <Collapsible.Trigger
             data-hide-details={props.hideDetails ? "true" : undefined}
             onClick={props.onTriggerClick}
           >
             {trigger()}
           </Collapsible.Trigger>
-        }
-      >
-        <Collapsible.Trigger
-          as="a"
-          href={props.triggerHref}
-          role={!props.triggerHref && props.clickable ? "button" : undefined}
-          tabIndex={!props.triggerHref && props.clickable ? 0 : undefined}
-          data-hide-details={props.hideDetails ? "true" : undefined}
-          onClick={props.onTriggerClick}
-          onKeyDown={props.onTriggerKeyDown}
-        >
-          {trigger()}
-        </Collapsible.Trigger>
-      </Show>
+        </Match>
+        <Match when={true}>
+          <Collapsible.Trigger
+            as="a"
+            href={props.triggerHref}
+            role={!props.triggerHref && props.clickable ? "button" : undefined}
+            tabIndex={!props.triggerHref && props.clickable ? 0 : undefined}
+            data-hide-details={props.hideDetails ? "true" : undefined}
+            onClick={props.onTriggerClick}
+            onKeyDown={props.onTriggerKeyDown}
+          >
+            {trigger()}
+          </Collapsible.Trigger>
+        </Match>
+      </Switch>
       <Show when={props.animated && hasChildren() && !props.hideDetails}>
         <div
           ref={contentRef}
+          id={vxs() ? contentId : undefined}
           data-slot="collapsible-content"
           data-animated
           style={{
@@ -309,7 +372,7 @@ export function BasicTool(props: BasicToolProps) {
         </div>
       </Show>
       <Show when={!props.animated && hasChildren() && !props.hideDetails}>
-        <Collapsible.Content>
+        <Collapsible.Content {...(vxs() ? { id: contentId } : {})}>
           <Show when={!props.defer || ready()}>{props.children}</Show>
         </Collapsible.Content>
       </Show>

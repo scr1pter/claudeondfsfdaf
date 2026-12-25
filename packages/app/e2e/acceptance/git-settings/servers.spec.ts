@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
-import { expect, harness, openHome, openSettings, test } from "../helpers"
+import { expect, harness, openHome, openSettings, settingsPanel, test } from "../helpers"
 import { startSecondEngine, stopSecondEngine, type SecondEngine } from "./support"
 
 // Feature 79: Settings > Environment & servers. Add server checks the address answers before it lists it; a row's menu
@@ -7,6 +7,14 @@ import { startSecondEngine, stopSecondEngine, type SecondEngine } from "./suppor
 // in this browser's storage, and the default is the server the app connects to when it loads. The second server is a
 // real `vector serve` of the spec's own on another loopback port. WSL servers exist only in the Windows desktop app,
 // so the web build offers Add server alone.
+
+// The browser reports each check of the address nothing answers on, which the spec types on purpose.
+test.use({
+  allowedErrors: {
+    "nothing answers on port 9":
+      /^console error: Failed to load resource: net::\w+ \(http:\/\/127\.0\.0\.1:9\/global\/health\)$/,
+  },
+})
 
 const engine = { second: undefined as SecondEngine | undefined }
 
@@ -23,17 +31,22 @@ function second() {
 }
 
 async function serversPanel(page: Page) {
-  return (await openSettings(page, "Environment & servers")).getByRole("tabpanel", { name: "Environment & servers" })
+  return settingsPanel(await openSettings(page, "Environment & servers"), "Environment & servers")
 }
 
+/** The rows of the servers' list. */
+const ROWS = '.settings-v2-servers-row, [data-vxs-servers] [data-vxs-settings="card-row"]'
+
 function serverRow(panel: Locator, name: string) {
-  return panel
-    .locator(".settings-v2-servers-row")
-    .filter({ has: panel.page().locator(".settings-v2-servers-name", { hasText: new RegExp(`^${name}$`) }) })
+  return panel.locator(ROWS).filter({
+    has: panel
+      .page()
+      .locator('.settings-v2-servers-name, [data-part="text"] > [data-part="title"]', { hasText: new RegExp(`^${name}$`) }),
+  })
 }
 
 async function rowMenu(page: Page, row: Locator, item: string) {
-  await row.getByRole("button", { name: "More options" }).click()
+  await row.getByRole("button", { name: /^(More options|Options for )/ }).click()
   await page.getByRole("menuitem", { name: item, exact: true }).click()
 }
 
@@ -64,26 +77,31 @@ test("Add server checks the address, then Edit renames it, Set as default makes 
   await expect(panel.getByRole("heading", { name: "Servers" })).toBeVisible()
   // The web build has no WSL servers: Add server is a plain button, not a menu with Add WSL server.
   await expect(panel.getByRole("button", { name: "Add WSL server" })).toHaveCount(0)
-  const rowsBefore = await panel.locator(".settings-v2-servers-row").count()
+  const rowsBefore = await panel.locator(ROWS).count()
 
   // An address nothing answers on is refused, and nothing is listed.
   await panel.getByRole("button", { name: "Add server" }).click()
   const add = serverDialog(page, "Add server")
   await expect(add).toBeVisible()
   await add.getByRole("textbox", { name: "Server address" }).fill("http://127.0.0.1:9")
-  await add.getByRole("button", { name: "Add server" }).click()
-  await expect(add.getByText("Could not connect to server")).toBeVisible()
-  await expect(panel.locator(".settings-v2-servers-row")).toHaveCount(rowsBefore)
+  await add.getByRole("button", { name: "Add server", exact: true }).click()
+  // The form writes it beside the address and says it once more for a screen reader.
+  await expect(add.locator('.vx-server-form__status-text, [data-part="help"]')).toHaveText("Could not connect to server")
+  await expect(add.getByRole("status").or(add.locator('[data-part="help"][aria-live="polite"]'))).toHaveText(
+    "Could not connect to server",
+  )
+  // Settings is inert under the form, so its rows are counted by class, not through its role.
+  await expect(page.locator(ROWS)).toHaveCount(rowsBefore)
 
   // The second engine's address and a name: it is checked, then listed with the version it reports.
   await add.getByRole("textbox", { name: "Server address" }).fill(url)
   await add.getByRole("textbox", { name: /Server name/ }).fill("Second engine")
-  await add.getByRole("button", { name: "Add server" }).click()
+  await add.getByRole("button", { name: "Add server", exact: true }).click()
   await expect(add).toBeHidden()
   const row = serverRow(panel, "Second engine")
   await expect(row).toBeVisible()
   const health = await (await fetch(`${url}/global/health`)).json()
-  await expect(row.locator(".settings-v2-servers-meta")).toContainText(`v${health.version}`)
+  await expect(row).toContainText(`v${health.version}`)
   expect((await storage(page)).servers).toContain(url)
 
   // Edit: the name changes, the address stays.

@@ -329,6 +329,7 @@ const electron = {
 mock.module("electron", () => ({ default: electron, ...electron }))
 
 const research = await import("./research-browser")
+const { setLeaving } = await import("./browser-agent")
 
 const ARTICLE = web.url("article", "/")
 // A page on another site, with no robots.txt (so every path is allowed).
@@ -461,6 +462,18 @@ describe("research browsers", () => {
     expect(windows[1]!.destroyed).toBe(true)
   })
 
+  test("asked for while Vector quits, none opens and no window does", async () => {
+    const before = [views.length, windows.length]
+    setLeaving(() => true)
+    const refused = await send({ command: "research.scroll", sessionID: "ses_lead" })
+    setLeaving(() => false)
+    expect(refused).toMatchObject({ ok: false, error: "Vector is quitting." })
+    expect([views.length, windows.length]).toEqual(before)
+    // Its slot and its place in the run are free again.
+    expect((await send({ command: "research.scroll", sessionID: "ses_lead" })).ok).toBe(true)
+    await close("ses_lead")
+  })
+
   test("a run has at most its count of browsers open, and an agent past it waits for one to close", async () => {
     await send({ command: "research.scroll", sessionID: "ses_lead", max: 2 })
     await send({ command: "research.scroll", sessionID: "ses_r1", max: 2 })
@@ -572,7 +585,7 @@ describe("research browsers", () => {
     expect(given[0]).toEqual(["prevented"])
     expect(given[1]![0]).toBe(USER)
     expect(given.slice(2)).toEqual([["prevented"], []])
-    // A client certificate request is answered with none.
+    // A client certificate request is answered with none, said as null: Electron does not take an empty call for one.
     const certificates: unknown[][] = []
     view.webContents.emit(
       "select-client-certificate",
@@ -581,7 +594,7 @@ describe("research browsers", () => {
       [{ subjectName: "user" }],
       (...answer: unknown[]) => certificates.push(answer),
     )
-    expect(certificates).toEqual([["prevented"], []])
+    expect(certificates).toEqual([["prevented"], [null]])
     // The page's scripts are held in the debugger between commands, and file choosers never open.
     const methods = view.webContents.devtools.map(
       (item) =>

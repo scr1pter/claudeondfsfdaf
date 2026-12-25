@@ -5,7 +5,7 @@ import type { BuiltinTuiPlugin } from "../builtins"
 import { createMemo, createResource, For, Show } from "solid-js"
 import { Locale } from "../../util/locale"
 import { delegatedSpendLines } from "../../util/session"
-import { getSessionContext } from "../../util/session-context"
+import { useSessionContext } from "../../context/session-context"
 import { useSync } from "../../context/sync"
 
 const id = "internal:sidebar-context"
@@ -63,8 +63,9 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
   // The spend guard reports under the root session, so a subagent's own sidebar shows no run cap.
   const spend = createMemo(() => sync.data.session_spend[props.session_id])
 
+  const reading = useSessionContext(() => props.session_id, msg)
   const state = createMemo(() => {
-    const context = getSessionContext(msg())
+    const context = reading()
     if (!context) {
       return {
         tokens: 0,
@@ -78,11 +79,12 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
     const model = props.api.state.provider.find((item) => item.id === context.message.providerID)?.models[
       context.message.modelID
     ]
+    const window = context.window ?? model?.limit.context
     return {
       tokens,
       codium: Boolean(Billing.of(context.message)),
       own: Billing.hasOwnIdentity(context.message),
-      percent: model?.limit.context ? Math.round((tokens / model.limit.context) * 100) : null,
+      percent: window ? Math.round((tokens / window) * 100) : null,
     }
   })
 
@@ -97,7 +99,10 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
           state().codium ? 1 : total().codium,
         )}
       </text>
-      <text fg={theme().textMuted}>{state().percent ?? 0}% of context used</text>
+      {/* Nothing can be a share of a window the model does not list. */}
+      <Show when={state().tokens === 0 || state().percent !== null}>
+        <text fg={theme().textMuted}>{state().percent ?? 0}% of context used</text>
+      </Show>
       <text fg={theme().textMuted}>{spent()}</text>
       <For each={delegated()}>{(line) => <text fg={theme().textMuted}>{line}</text>}</For>
       <Show when={spendCapLabel(spend())}>

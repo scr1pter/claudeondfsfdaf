@@ -3,6 +3,7 @@ import { Info, Ref, response } from "@vectordevai/schema/location"
 import { Project } from "./project"
 import { LayerNode } from "./effect/layer-node"
 import { makeLocationNode, tags } from "./effect/app-node"
+import { OpenFolders } from "./open-folders"
 
 export * as Location from "./location"
 
@@ -22,6 +23,7 @@ const layer = (ref: Ref) =>
     Effect.gen(function* () {
       const project = yield* Project.Service
       const resolved = yield* project.resolve(ref.directory)
+      OpenFolders.add(ref.directory)
       return Service.of({
         directory: ref.directory,
         workspaceID: ref.workspaceID,

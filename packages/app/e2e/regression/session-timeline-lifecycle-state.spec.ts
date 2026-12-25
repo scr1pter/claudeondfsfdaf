@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import {
   assistantMessage,
   completedAssistantInfo,
@@ -32,27 +32,37 @@ for (const expanded of [false, true]) {
   })
 }
 
-test("transitions thinking and hidden reasoning through busy to idle", async ({ page }) => {
-  const reasoningID = "prt_reasoning_hidden"
-  const assistant = assistantMessage([reasoningPart(reasoningID, "## Inspecting stability")], { completed: false })
-  const timeline = await setupTimeline(page, {
-    messages: [userMessage(), assistant],
-    settings: { showReasoningSummaries: false },
-    cpuRate: 4,
-  })
-  await timeline.send(status("busy"), 150)
+for (const design of ["old", "new"] as const)
+  test.describe(`${design} design`, () => {
+    test.use({ design })
 
-  await expect(page.locator('[data-timeline-row="Thinking"]')).toBeVisible()
-  await expect(page.getByText("Inspecting stability", { exact: true })).toBeVisible()
-  await expect(page.locator(`[data-timeline-part-id="${reasoningID}"]`)).toHaveCount(0)
-  await timeline.send(partUpdated(shell("prt_reasoning_shell", "running")), 160)
-  await expect(page.locator('[data-timeline-row="Thinking"]')).toBeVisible()
-  await timeline.send(partUpdated(shell("prt_reasoning_shell", "completed", "done")), 180)
-  await timeline.send(messageUpdated(completedAssistantInfo(assistant.info)), 100)
-  await timeline.send(status("idle"), 300)
-  await expect(page.locator('[data-timeline-row="Thinking"]')).toHaveCount(0)
-  await expect(page.locator(`[data-timeline-part-id="${reasoningID}"]`)).toHaveCount(0)
-})
+    test("transitions thinking and hidden reasoning through busy to idle", async ({ page }) => {
+      const reasoningID = "prt_reasoning_hidden"
+      const assistant = assistantMessage([reasoningPart(reasoningID, "## Inspecting stability")], { completed: false })
+      const timeline = await setupTimeline(page, {
+        messages: [userMessage(), assistant],
+        settings: { showReasoningSummaries: false },
+        cpuRate: 4,
+      })
+      await timeline.send(status("busy"), 150)
+
+      await expect(page.locator('[data-timeline-row="Thinking"]')).toBeVisible()
+      await expect(page.getByText("Inspecting stability", { exact: true })).toBeVisible()
+      await expect(page.locator(`[data-timeline-part-id="${reasoningID}"]`)).toHaveCount(0)
+      await timeline.send(partUpdated(shell("prt_reasoning_shell", "running")), 160)
+      // The new design says it once: while a tool runs, its own row does.
+      if (design === "old") await expect(page.locator('[data-timeline-row="Thinking"]')).toBeVisible()
+      if (design === "new") {
+        await expect(page.locator('[data-timeline-part-id="prt_reasoning_shell"]')).toBeVisible()
+        await expect(page.locator('[data-timeline-row="Thinking"]')).toHaveCount(0)
+      }
+      await timeline.send(partUpdated(shell("prt_reasoning_shell", "completed", "done")), 180)
+      await timeline.send(messageUpdated(completedAssistantInfo(assistant.info)), 100)
+      await timeline.send(status("idle"), 300)
+      await expect(page.locator('[data-timeline-row="Thinking"]')).toHaveCount(0)
+      await expect(page.locator(`[data-timeline-part-id="${reasoningID}"]`)).toHaveCount(0)
+    })
+  })
 
 test("moves busy through retry and recovery to final idle content", async ({ page }) => {
   const assistant = assistantMessage([], { completed: false })

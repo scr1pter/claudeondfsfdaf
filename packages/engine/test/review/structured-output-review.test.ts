@@ -51,8 +51,8 @@ import { testEffect } from "../lib/effect"
 import { TestLLMServer } from "../lib/llm-server"
 import { testProviderConfig } from "../lib/test-provider"
 
-// The engine contract a review session relies on: the session permission rules re-allow StructuredOutput after the
-// review agent's own "*" deny, and nothing else but the four read-only tools reaches the model.
+// The engine contract a review session relies on: a request with an output schema offers StructuredOutput, and under the
+// session's permission rules nothing else but the four read-only tools reaches the model.
 
 const summary = Layer.succeed(
   SessionSummary.Service,
@@ -283,7 +283,7 @@ describe("structured output in a review session", () => {
     }),
   )
 
-  it.instance("without the session rules the review agent's request has no StructuredOutput tool", () =>
+  it.instance("without the session rules the review agent's request has its own tools and StructuredOutput", () =>
     Effect.gen(function* () {
       const llm = yield* useServer
       const sessions = yield* Session.Service
@@ -300,7 +300,7 @@ describe("structured output in a review session", () => {
 
       const [body] = yield* modelRequests(llm)
       expect(body).toBeDefined()
-      expect(toolNames(body!)).not.toContain("StructuredOutput")
+      expect(toolNames(body!)).toEqual(["bash", "glob", "grep", "read", "StructuredOutput", "webfetch"])
       expect(result.info.role === "assistant" ? result.info.error?.name : undefined).toBe("StructuredOutputError")
     }),
   )

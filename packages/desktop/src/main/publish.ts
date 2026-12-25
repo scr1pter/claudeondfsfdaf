@@ -1,7 +1,11 @@
 import { spawn } from "node:child_process"
-import { readdir, readFile, stat } from "node:fs/promises"
-import { basename, join, matchesGlob, relative } from "node:path"
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
+import { devNull } from "node:os"
+import { basename, delimiter, dirname, join, matchesGlob, relative } from "node:path"
+import { app } from "electron"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { GitGuard } from "@vectordevai/core/git-guard"
 
 import {
   getBuildSettings,
@@ -20,7 +24,9 @@ import {
 import { scanProjectSecrets } from "./secret-scanner"
 import { cachedCloudProviderConnection } from "./cloud-connections"
 import { extractDeployUrl } from "./publish-url"
-import { agentEnvironment, resolveAgentPath, runCli, shimmedCommand } from "./external-agents"
+import { execGit, outsideEnvironment } from "./git"
+import { policyNow } from "./local-policy"
+import { agentEnvironment, outsideAgentPath, shimmedCommand } from "./external-agents"
 import {
   objectField,
   parseJson,
@@ -53,7 +59,8 @@ export type PublishTargetId = "vercel"
 // with whatever CLI happens to be installed.
 export const VERCEL_CLI_VERSION = "59.26.0"
 
-const NO_NODE = `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found. Install Node.js 18 or later from nodejs.org, then publish again.`
+const noNode = () =>
+  `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found outside your repository. ${policyNow().enabled ? "While Vector Local is on, Vector does not use the npx in pnpm's folder, because commands can write the Node.js it starts there. " : ""}Install Node.js 18 or later from nodejs.org, then publish again.`
 
 export type PublishTarget = {
   id: PublishTargetId
@@ -147,14 +154,6 @@ function emitProgress(
   emit({ runId: input.runId, stage, level, message, at: new Date().toISOString() })
 }
 
-// `path` is what resolveAgentPath found. npm installs npx as a .cmd shim on Windows: a bare name
-// never finds them there (libuv's PATH search only tries .com and .exe), and Node will not run a .cmd itself, so
-// runCli launches it through cmd.exe.
-function execOk(path: string | undefined, args: string[]) {
-  if (!path) return Promise.resolve(false)
-  return runCli(path, args, 10_000, agentEnvironment()).then((result) => !result.failed)
-}
-
 function runProcess(input: {
   command: string
   args?: string[]
@@ -221,6 +220,15 @@ export async function runVercel(input: {
     const ready = combined.slice(0, combined.length - held)
     if (ready) input.onOutput?.(ready)
   }
+  // The CLI is a program of its own that Vector Local does not see, so what it uploads is decided before it starts.
+  policyNow()
+  const asked = Egress.recording()
+    ? Egress.decide({ source: "vector-cloud", url: "https://api.vercel.com/", method: "POST" })
+    : undefined
+  if (asked && asked.decision !== "allow") {
+    const blocked = `Vector Local blocked the Vercel CLI. ${asked.reason}`
+    return { ok: false, code: null, signal: null, log: blocked, blocked }
+  }
   const launch = shimmedCommand(input.command[0], [...input.command.slice(1), ...input.args])
   const result = await runProcess({
     command: launch.command,
@@ -232,7 +240,7 @@ export async function runVercel(input: {
     onOutput: (text) => flush(text, false),
   })
   flush("", true)
-  return { ...result, log: scrub(result.log) }
+  return { ...result, log: scrub(result.log), blocked: undefined }
 }
 
 export async function detectPublishTargets(): Promise<PublishTarget[]> {
@@ -249,7 +257,7 @@ export async function detectPublishTargets(): Promise<PublishTarget[]> {
       problem,
       loginHint:
         problem === "no_node"
-          ? NO_NODE
+          ? noNode()
           : problem === "not_connected"
             ? "Connect Vercel in Vector Cloud > Connections to publish."
             : `Connected${connection.account ? ` as ${connection.account}` : ""}.`,
@@ -257,11 +265,43 @@ export async function detectPublishTargets(): Promise<PublishTarget[]> {
   ]
 }
 
-// The pinned CLI through the user's own npx, or undefined without Node.
-async function vercelCommand() {
-  const npx = await resolveAgentPath("npx", agentEnvironment())
-  if (!(await execOk(npx, ["--version"]))) return
-  return [npx!, "--yes", `vercel@${VERCEL_CLI_VERSION}`]
+// The pinned CLI through the user's own npx, never one from the project, or undefined without Node. npm installs npx as
+// a .cmd shim on Windows, which Node will not run itself, so it goes through cmd.exe (shimmedCommand). One that lies in
+// a package cache itself is pnpm's, a script that starts files beside it. Vector Local's sandbox keeps the script but
+// not those: pnpm links them to its store, which commands must write. fnm's lies outside every cache.
+async function vercelCommand(directory?: string) {
+  const npx = await outsideAgentPath("npx", directory, agentEnvironment(), { installed: !policyNow().enabled })
+  if (!npx) return
+  const probe = await runProcess({
+    ...shimmedCommand(npx, ["--version"]),
+    ...(await vercelPlace(npx, directory)),
+    timeoutMs: 10_000,
+  })
+  if (probe.ok) return [npx, "--yes", `vercel@${VERCEL_CLI_VERSION}`]
+}
+
+/**
+ * Where `program`, which starts the CLI, runs and with what environment. It gets the user's token, and npx runs the
+ * `vercel` it finds in the folder it is in, in one above it or in npm's cache, all of which an agent may write: so it
+ * runs in a folder of Vector's own, whose package.json ends npm's search, and with a cache there. The CLI is told where
+ * the project is (--cwd). It starts git there by name, and node starts npx, so PATH has no folder an agent may write;
+ * and with Vector Local on it finds no repository, since it asks git for a status, which looks inside the repositories
+ * in this one (core git-guard.ts). The deployment then names no commit.
+ */
+async function vercelPlace(program: string, directory: string | undefined) {
+  const cwd = join(app.getPath("userData"), "vercel-cli")
+  await mkdir(cwd, { recursive: true })
+  await writeFile(join(cwd, "package.json"), "{}\n")
+  const { PATH } = outsideEnvironment(directory, { PATH: agentEnvironment().PATH })
+  return {
+    cwd,
+    env: {
+      // node lies beside npx, also where a version manager keeps both in a package cache.
+      PATH: [PATH, dirname(program)].filter(Boolean).join(delimiter),
+      npm_config_cache: join(cwd, "npm-cache"),
+      ...(policyNow().enabled ? { GIT_DIR: devNull } : {}),
+    },
+  }
 }
 
 // The directory that actually ships. Publish-time checks have to look here and
@@ -288,9 +328,12 @@ function runBuild(command: string, projectPath: string, onOutput?: (output: stri
 
 export async function readGitMetadata(projectPath: string): Promise<CloudGitMetadata | undefined> {
   const read = (args: string[]) =>
-    runProcess({ command: "git", args, cwd: projectPath, timeoutMs: 10_000 }).then((result) =>
-      result.ok ? result.log.trim() : "",
-    )
+    execGit(args, {
+      cwd: projectPath,
+      env: untrustedChildEnvironment(process.env, { CI: "1", FORCE_COLOR: "0" }),
+      timeoutMs: 10_000,
+      maxBuffer: 96 * 1024 * 1024,
+    }).then((result) => (result.failed ? "" : result.stdout.trim()))
   const [commitSha, branch, commitMessage, remoteUrl, status] = await Promise.all([
     read(["rev-parse", "HEAD"]),
     read(["branch", "--show-current"]),
@@ -712,8 +755,8 @@ export async function publishProject(
   }
   if (activePublishes.has(publishKey)) return fail("A publish is already running for this repository.")
 
-  const command = options.command ?? (await vercelCommand())
-  if (!command) return fail(NO_NODE, { errorCode: "no_node" })
+  const command = options.command ?? (await vercelCommand(directory))
+  if (!command) return fail(noNode(), { errorCode: "no_node" })
   const context = await prepareVercel(scope.projectPath, directory, options).catch((error: unknown) => error)
   if (!isLinkContext(context)) {
     return fail(context instanceof Error ? context.message : String(context), {
@@ -791,17 +834,25 @@ async function deployAndCheck(
   )
   const accountId =
     context.link.accountId ?? context.auth.teamId ?? (await readVercelProject(context, options.request)).accountId
+  const place = await vercelPlace(command[0], directory)
+  // Read before the deployment, which takes minutes in which the person or an agent can commit something newer.
+  const git = await readGitMetadata(directory).catch((error: unknown) => {
+    // It is made all the same and recorded without the commit it came from, and the person hears why.
+    if (!(error instanceof GitGuard.Refused)) throw error
+    notes.push(`Vector recorded this deployment without its commit. ${error.message}`)
+    return undefined
+  })
   const run = await runVercel({
     command,
-    args: ["deploy", "--yes", ...(production ? ["--prod", "--skip-domain"] : [])],
-    cwd: directory,
+    args: ["deploy", "--yes", ...(production ? ["--prod", "--skip-domain"] : []), "--cwd", directory],
+    cwd: place.cwd,
     token: context.auth.token,
     // https://vercel.com/kb/guide/how-can-i-use-github-actions-with-vercel: these
     // two name the project, so the CLI neither asks nor writes .vercel/.
     env: {
+      ...place.env,
       VERCEL_ORG_ID: accountId,
       VERCEL_PROJECT_ID: context.link.projectId,
-      ...(options.command ? {} : { PATH: agentEnvironment().PATH }),
     },
     onOutput: (text) => {
       const redacted = redact(text).trim()
@@ -816,6 +867,7 @@ async function deployAndCheck(
       checks: preflight.checks,
     }
   }
+  if (run.blocked) return { ...failure(input, emit, run.blocked, "deploy_failed"), log, checks: preflight.checks }
   const url = extractDeployUrl(run.log)
   if (!url) {
     const classified = classifyCliFailure(run.log, run.code, context.link.projectName)
@@ -862,7 +914,6 @@ async function deployAndCheck(
     )
   }
 
-  const git = await readGitMetadata(directory)
   let deployment = recordDeployment({
     slug: new URL(remote.url).hostname.replace(/\./g, "-"),
     url: remote.url,
@@ -1060,7 +1111,7 @@ function classifyCliFailure(
     }
   }
   if (/command not found|ENOENT|npm ERR! code E404|could not determine executable/i.test(log)) {
-    return { error: NO_NODE, code: "no_node" }
+    return { error: noNode(), code: "no_node" }
   }
   return {
     error: `The Vercel CLI exited with code ${code ?? "unknown"} and printed no deployment URL. Read the log for its reason.`,

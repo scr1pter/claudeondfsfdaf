@@ -6,8 +6,10 @@ import { Deferred, Effect, Layer, Context } from "effect"
 import os from "os"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionV2 } from "@vectordevai/core/permission"
+import { holdbackSpelling } from "@vectordevai/core/review/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { ShellID } from "@/tool/shell/id"
 import { UNREAD } from "@/tool/shell/unread"
 import { TaskPlace } from "@/task/place"
 
@@ -20,8 +22,14 @@ export const TIMED_OUT =
   "No one answered this permission request in time, so it was declined. Do not retry it or work around it; continue without it and say so in your report."
 
 export interface Interface {
-  /** Resolves with the person's answer, or `undefined` when a rule allowed the request without a prompt. */
-  readonly ask: (input: PermissionV1.AskInput) => Effect.Effect<Answer | undefined, PermissionV1.Error>
+  /**
+   * Resolves with the person's answer, or `undefined` when a rule allowed the request without a prompt. `written` are
+   * the rules of the settings, the agent and the session where `ruleset` holds more than those: in Manual it also has a
+   * question for each file, which names no file the person named.
+   */
+  readonly ask: (
+    input: PermissionV1.AskInput & { readonly written?: PermissionV1.Ruleset },
+  ) => Effect.Effect<Answer | undefined, PermissionV1.Error>
   readonly reply: (
     input: PermissionV1.ReplyInput,
   ) => Effect.Effect<void, PermissionV1.NotFoundError | PermissionV2.ConfirmationRequiredError>
@@ -40,6 +48,15 @@ export interface Interface {
   readonly approved: () => Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
   /** Forgets this folder's "always" answer for one permission and pattern, so it asks again. Returns whether it held. */
   readonly forget: (rule: { permission: string; pattern: string }) => Effect.Effect<boolean>
+  /**
+   * Takes over what the person's settings say about single sites, all of it in the file's order, for every folder. One
+   * that asks or refuses holds at once, also in a run that keeps its earlier rules until it ends. Those in `named` were
+   * just chosen, and take back the "always" answers given for the site.
+   */
+  readonly settle: (
+    rules: ReadonlyArray<PermissionV1.Rule>,
+    named: ReadonlyArray<PermissionV1.Rule>,
+  ) => Effect.Effect<void>
 }
 
 interface PendingEntry {
@@ -54,18 +71,52 @@ interface State {
 
 export function evaluate(permission: string, pattern: string, ...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule {
   const command = PermissionPolicy.commandPattern(permission, pattern)
+  // A rule that asks before a file is read, or refuses it, means the file in any case: `.ENV` is `.env` on some disks.
+  const folded = permission === "read" ? holdbackSpelling(command) : command
   const rule = rulesets
     .flat()
-    .findLast((rule) => Wildcard.match(permission, rule.permission) && Wildcard.match(command, rule.pattern)) ?? {
+    .findLast(
+      (rule) =>
+        Wildcard.match(permission, rule.permission) &&
+        (Wildcard.match(command, rule.pattern) ||
+          (rule.action !== "allow" && Wildcard.match(folded, rule.pattern)) ||
+          (rule.action === "deny" && PermissionV2.holdsFolder(permission, command, rule.pattern))),
+    ) ?? {
     action: "ask" as const,
     permission,
     pattern: "*",
   }
   // A shell statement the scan cannot fully read is allowed only by a rule written for it, never by a wildcard such as
   // "*" or "*--version", whether configured or approved with "always".
-  if (rule.action === "allow" && command.startsWith(UNREAD) && !rule.pattern.startsWith(UNREAD.trim()))
-    return { ...rule, action: "ask" }
+  if (rule.action === "allow" && command.startsWith(UNREAD) && !unread(rule.pattern)) return { ...rule, action: "ask" }
   return rule
+}
+
+const unread = (pattern: string) => pattern.startsWith(UNREAD.trim())
+
+// Which patterns of one permission the folder's "always" answers allow. A search asks for thousands of files, and an
+// answer may have saved as many, so a name saved as it stands is looked up rather than compared with each. A command
+// line that gives input to one of its commands, or that a changed shell reads (metadata.fed, shell.ts), is answered by
+// none: they were for the command without it.
+function answered(
+  request: Pick<PermissionV1.Request, "permission" | "patterns" | "metadata">,
+  approved: PermissionV1.Ruleset,
+) {
+  if (request.metadata?.fed) return () => false
+  const rules = approved.filter((rule) => Wildcard.match(request.permission, rule.permission))
+  const line = request.permission === ShellID.ToolID ? PermissionPolicy.whole(request) : undefined
+  // In a saved rule `*` and `?` stand for any characters, so none is the text of a line that has one.
+  if (line) return () => !/[*?]/.test(line) && rules.some((rule) => rule.pattern === line)
+  // Spelled as Wildcard.match compares them, but for a command, where a backslash is no slash.
+  const spelled = (text: string) => {
+    if (request.permission === ShellID.ToolID) return text
+    const name = text.replaceAll("\\", "/")
+    return process.platform === "win32" ? name.toLowerCase() : name
+  }
+  const names = new Set(rules.filter((rule) => !/[*?]/.test(rule.pattern)).map((rule) => spelled(rule.pattern)))
+  const wide = rules.filter((rule) => /[*?]/.test(rule.pattern))
+  return (pattern: string) =>
+    names.has(spelled(pattern)) || evaluate(request.permission, pattern, wide).action === "allow"
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/Permission") {}
@@ -77,6 +128,16 @@ const layer = Layer.effect(
     // "Allow always" lasts until Vector quits. The rules are kept here by folder rather than in the instance state, so
     // a folder that reloads (a settings change, a trust or prompt-file approval) keeps them.
     const approvals = new Map<string, PermissionV1.Rule[]>()
+    // What the person's own config says about single sites, in its order.
+    const settled: { rules: ReadonlyArray<PermissionV1.Rule> } = { rules: [] }
+    // What the rules in force say. A settled one only tightens them: a site it allows is left to the run's own rules.
+    const current = (permission: string, pattern: string, ruleset: PermissionV1.Ruleset) => {
+      const own = evaluate(permission, pattern, ruleset)
+      const latest = settled.rules.findLast(
+        (rule) => rule.permission === permission && Wildcard.match(pattern, rule.pattern),
+      )
+      return latest && latest.action !== "allow" && own.action !== "deny" ? latest : own
+    }
     const state = yield* InstanceState.make<State>(
       Effect.fn("Permission.state")(function* (ctx) {
         const approved = approvals.get(ctx.directory) ?? []
@@ -100,16 +161,32 @@ const layer = Layer.effect(
     )
 
     const ask = Effect.fn("Permission.ask")(
-      function* (input: PermissionV1.AskInput) {
+      function* (input: Parameters<Interface["ask"]>[0]) {
         const { approved, pending } = yield* InstanceState.get(state)
-        const { ruleset, ...request } = input
+        const { ruleset, written, ...request } = input
         let needsAsk = PermissionPolicy.requiresApproval(request.permission, request.always, request.patterns)
+        const asking: { pattern: string; named: boolean }[] = []
+        const allowed = answered(request, approved)
+        // The rules for a file by name, which count here also where a later one asks for every file.
+        const names = (written ?? ruleset).filter((rule) => rule.pattern !== "*")
 
-        for (const pattern of request.patterns) {
+        // A rule about a line of more than one command counts too, though none of its commands fits it alone.
+        const line = request.permission === ShellID.ToolID ? request.metadata?.command : undefined
+        const whole =
+          typeof line === "string" &&
+          ruleset.some(
+            (rule) =>
+              rule.action !== "allow" &&
+              /[|&;\n]/.test(rule.pattern) &&
+              Wildcard.match(request.permission, rule.permission) &&
+              Wildcard.match(line, rule.pattern),
+          )
+
+        for (const pattern of whole ? [...request.patterns, line] : request.patterns) {
           // Approvals are shared by every session in the instance and come last, so on their own they would override a
           // session's deny (plan mode, a review session). They may only turn an ask into an allow.
-          const own = evaluate(request.permission, pattern, ruleset)
-          const rule = own.action === "deny" ? own : evaluate(request.permission, pattern, ruleset, approved)
+          const own = current(request.permission, pattern, ruleset)
+          const rule = own.action === "ask" && allowed(pattern) ? { ...own, action: "allow" as const } : own
           yield* Effect.logInfo("evaluated", { permission: request.permission, pattern, action: rule })
           if (rule.action === "deny") {
             return yield* new PermissionV1.DeniedError({
@@ -120,6 +197,8 @@ const layer = Layer.effect(
           }
           if (rule.action === "allow") continue
           needsAsk = true
+          const name = evaluate(request.permission, pattern, names)
+          asking.push({ pattern, named: name.action === "ask" && name.pattern !== "*" })
         }
 
         if (!needsAsk) return undefined
@@ -129,9 +208,27 @@ const layer = Layer.effect(
           id,
           sessionID: request.sessionID,
           permission: request.permission,
-          patterns: request.patterns,
-          metadata: request.metadata,
-          always: request.always,
+          // A search reads many files at once: the question names those that need an answer, not the ones a rule allows.
+          // One about a link names the link too, which is the name the person knows.
+          patterns:
+            request.permission === "read" && asking.length > 0 && !PermissionPolicy.readLink(request)
+              ? asking.map((item) => item.pattern)
+              : request.patterns,
+          // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer: a window
+          // that loads then would show no request of the folder, and the agent would wait for good.
+          metadata: JSON.parse(JSON.stringify(request.metadata ?? {})),
+          // Where a rule asks for one of the files by name (`.env`, a folder in the user's config), "Allow always" is
+          // for the files of this question and not for any file (`*`). Such a file is saved only when the question is
+          // about it alone, and a name with a wildcard of its own never is.
+          always: asking.some((item) => item.named)
+            ? request.always.flatMap((item) =>
+                item === "*"
+                  ? asking
+                      .filter((file) => (asking.length === 1 || !file.named) && !/[*?]/.test(file.pattern))
+                      .map((file) => file.pattern)
+                  : [item],
+              )
+            : request.always,
           tool: request.tool,
         }
         yield* Effect.logInfo("asking", { id, permission: info.permission, patterns: info.patterns })
@@ -217,10 +314,7 @@ const layer = Layer.effect(
       for (const [id, item] of pending.entries()) {
         if (item.info.sessionID !== existing.info.sessionID) continue
         if (PermissionPolicy.requiresApproval(item.info.permission, item.info.always, item.info.patterns)) continue
-        const ok = item.info.patterns.every(
-          (pattern) => evaluate(item.info.permission, pattern, approved).action === "allow",
-        )
-        if (!ok) continue
+        if (!item.info.patterns.every(answered(item.info, approved))) continue
         pending.delete(id)
         yield* events.publish(Event.Replied, {
           sessionID: item.info.sessionID,
@@ -255,12 +349,10 @@ const layer = Layer.effect(
       function* (input: PermissionV1.AskInput) {
         if (PermissionPolicy.requiresApproval(input.permission, input.always, input.patterns)) return false
         const data = yield* InstanceState.get(state)
+        const allowed = answered(input, data.approved)
         return input.patterns.every((pattern) => {
-          const own = evaluate(input.permission, pattern, input.ruleset)
-          return (
-            own.action !== "deny" &&
-            evaluate(input.permission, pattern, input.ruleset, data.approved).action === "allow"
-          )
+          const own = current(input.permission, pattern, input.ruleset)
+          return own.action === "allow" || (own.action === "ask" && allowed(pattern))
         })
       },
       (effect, input) => TaskPlace.atHome(input.sessionID)(effect),
@@ -279,16 +371,48 @@ const layer = Layer.effect(
       return true
     })
 
-    return Service.of({ ask, reply, expire, list, canAllow, approved: approvedRules, forget })
+    const settle = Effect.fn("Permission.settle")(function* (
+      rules: ReadonlyArray<PermissionV1.Rule>,
+      named: ReadonlyArray<PermissionV1.Rule>,
+    ) {
+      settled.rules = rules
+      const tighter = named.filter((rule) => rule.action !== "allow")
+      // Each array is changed in place: a loaded folder's state holds the same one.
+      for (const approved of approvals.values())
+        approved.splice(
+          0,
+          approved.length,
+          ...approved.filter(
+            (item) =>
+              !tighter.some(
+                (rule) => rule.permission === item.permission && Wildcard.match(item.pattern, rule.pattern),
+              ),
+          ),
+        )
+    })
+
+    return Service.of({ ask, reply, expire, list, canAllow, approved: approvedRules, forget, settle })
   }),
 )
 
 function expand(pattern: string): string {
-  if (pattern.startsWith("~/")) return os.homedir() + pattern.slice(1)
+  if (pattern.startsWith("~/") || (process.platform === "win32" && pattern.startsWith("~\\")))
+    return os.homedir() + pattern.slice(1)
   if (pattern === "~") return os.homedir()
   if (pattern.startsWith("$HOME/")) return os.homedir() + pattern.slice(5)
   if (pattern.startsWith("$HOME")) return os.homedir() + pattern.slice(5)
   return pattern
+}
+
+// A folder in the one spelling folders are asked about: `~/private/`, `~//private` and `~/./private` are `~/private`.
+// Behind a wildcard the slash counts: `~/clients/*/` is what lies in each folder there, and `~/clients/*` all of it.
+// Behind `**` it does not, as that takes in the folder before it: `~/clients/**/` is all of `~/clients`.
+function folder(pattern: string) {
+  const slash = process.platform === "win32" ? "[\\\\/]" : "/"
+  const single = pattern.replace(new RegExp(`(?<=.)(${slash})(?:\\.?${slash})+`, "g"), "$1")
+  if (new RegExp(`${slash}\\*\\*${slash}$`).test(single)) return single.slice(0, -1)
+  if (new RegExp(`[*?][^\\\\/]*${slash}$`).test(single)) return `${single}*`
+  return /^(?:\w:)?[\\/]?$/.test(single) ? single : single.replace(new RegExp(`${slash}$`), "")
 }
 
 export function fromConfig(permission: ConfigPermissionV1.Info) {
@@ -299,7 +423,11 @@ export function fromConfig(permission: ConfigPermissionV1.Info) {
       continue
     }
     ruleset.push(
-      ...Object.entries(value).map(([pattern, action]) => ({ permission: key, pattern: expand(pattern), action })),
+      ...Object.entries(value).map(([pattern, action]) => ({
+        permission: key,
+        pattern: key === "external_directory" ? folder(expand(pattern)) : expand(pattern),
+        action,
+      })),
     )
   }
   return ruleset
@@ -309,14 +437,150 @@ export function merge(...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule[] 
   return rulesets.flat()
 }
 
+/**
+ * An agent's rules with what a company denies after them, so no rule of theirs lifts it. What the company leaves out of
+ * a deny again is decided by the agent's rules, as it was: they are repeated there for that part alone.
+ */
+export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset): PermissionV1.Rule[] {
+  const first = company.findIndex((rule) => rule.action === "deny")
+  if (first === -1) return merge(rules)
+  // What the agent refuses with no later rule of its own on the same is refused, whatever the company says: once at the
+  // end does for all parts.
+  const refused = lasting(rules)
+  const needed = finder(rules.filter((rule) => !refused.has(rule)))
+  return merge(
+    rules,
+    company.slice(first).flatMap((part) => {
+      if (part.action === "deny") return [part]
+      const known = parts.get(part) ?? new WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>()
+      parts.set(part, known)
+      return needed(part).flatMap((rule) => {
+        const left = known.get(rule) ?? within(rule, part)
+        known.set(rule, left)
+        return left
+      })
+    }),
+    [...refused],
+  )
+}
+
+// The refusals that no later rule of the same list lifts for any call, in any letter case. A list of sites has hundreds
+// that have next to nothing in common, such as "https://*.one.example/*" and "https://*.two.example/*": there only a
+// rule for part of the same site or for more than it lifts one.
+function lasting(rules: PermissionV1.Ruleset) {
+  const others = rules.flatMap((rule, at) =>
+    rule.action === "deny" ? [] : [{ at, permission: rule.permission, pattern: holdbackSpelling(rule.pattern) }],
+  )
+  const sharing = Wildcard.sharing(others.map((other) => other.pattern))
+  const last = others.at(-1)?.at ?? -1
+  return new Set(
+    rules.filter((rule, at) => {
+      if (rule.action !== "deny") return false
+      if (at > last) return true
+      const own = holdbackSpelling(rule.pattern)
+      const near = sharing(own)
+        .map((place) => others[place]!)
+        .filter((other) => Wildcard.overlap(rule.permission, other.permission)?.length !== 0)
+      return near.every(
+        (other) =>
+          other.at < at ||
+          (near.length > 50
+            ? !Wildcard.covers(own, other.pattern) && !Wildcard.covers(other.pattern, own)
+            : Wildcard.overlap(own, other.pattern)?.length === 0),
+      )
+    }),
+  )
+}
+
+// Finds the rules that say something for one part: from the last one for all of it, and no allow while all of it is
+// allowed. An agent's rules hold the company's list too, so a list of sites would repeat itself for each of its sites,
+// and each would be looked for among all others. A part with capitals keeps all, since a file means more than one
+// spelling there.
+function finder(rules: PermissionV1.Ruleset) {
+  const key = (rule: PermissionV1.Rule) =>
+    JSON.stringify([Wildcard.spelled(rule.permission), Wildcard.spelled(rule.pattern)])
+  const places = new Map(rules.map((rule, at) => [key(rule), at]))
+  const others = rules.flatMap((rule, at) => (rule.action !== "allow" || unread(rule.pattern) ? [{ rule, at }] : []))
+  const covers = (rule: PermissionV1.Rule, part: PermissionV1.Rule) =>
+    Wildcard.covers(rule.pattern, part.pattern) && Wildcard.covers(rule.permission, part.permission)
+  const sharing = Wildcard.sharing(rules.map((rule) => holdbackSpelling(rule.pattern)))
+  return (part: PermissionV1.Rule) => {
+    if (holdbackSpelling(part.pattern) !== part.pattern) return rules
+    const same = places.get(key(part))
+    const whole =
+      same === undefined
+        ? rules.findLastIndex((rule) => covers(rule, part))
+        : (others.findLast((item) => item.at > same && covers(item.rule, part))?.at ?? same)
+    if (whole === -1) return rules
+    const next = others.find((item) => item.at >= whole)?.at
+    if (next === undefined) return [rules[whole]!]
+    return [...(next > whole ? [rules[whole]!] : []), ...sharing(part.pattern, next).map((at) => rules[at]!)]
+  }
+}
+
+// Agents share most of their rules, and a list of sites holds thousands, so each is worked out once.
+const parts = new WeakMap<PermissionV1.Rule, WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>>()
+
+// What is left of a rule in the part another one names. Where two patterns have too many wildcards to work that out,
+// the part keeps the company's deny.
+function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.Rule[] {
+  const permissions = Wildcard.overlap(rule.permission, part.permission)
+  if (permissions?.length === 0) return []
+  const patterns = Wildcard.overlap(rule.pattern, part.pattern)
+  if (!permissions || !patterns) return rule.action === "allow" ? [] : [{ ...part, action: "deny" }]
+  // A rule that refuses a file or asks for it means it in any case (evaluate), so also where the part has capitals. The
+  // file as the part spells it comes last, and is still asked for.
+  const folded = holdbackSpelling(part.pattern)
+  const reads = permissions.some((permission) => Wildcard.match("read", permission))
+  const files = reads && folded !== part.pattern && rule.action !== "allow"
+  // A part that asks for a file means it in any case too, so also one the agent's rule spells with capitals: that rule is
+  // repeated as it is. Where the part has only some of its files, a refusal is repeated for those.
+  const own = holdbackSpelling(rule.pattern)
+  const whole = Wildcard.covers(folded, own)
+  const capitals = reads && part.action === "ask" && own !== rule.pattern && (whole || rule.action === "deny")
+  return [
+    ...(capitals
+      ? (whole ? [rule.pattern] : (Wildcard.overlap(own, folded) ?? [folded])).map((pattern) => ({
+          permission: "read",
+          pattern,
+          action: rule.action,
+        }))
+      : []),
+    ...(files
+      ? (Wildcard.overlap(rule.pattern, folded) ?? [folded]).map((pattern) => ({
+          permission: "read",
+          pattern,
+          action: "deny" as const,
+        }))
+      : []),
+    ...permissions.flatMap((permission) =>
+      patterns.map((pattern) => ({
+        permission,
+        pattern,
+        // An allow not written for a statement that cannot be read asks there (evaluate), however the part spells it.
+        action: rule.action === "allow" && unread(pattern) && !unread(rule.pattern) ? ("ask" as const) : rule.action,
+      })),
+    ),
+  ]
+}
+
+/** The tools no call of which would be allowed or asked for, so the model is not offered them. */
 export function disabled(tools: string[], ruleset: PermissionV1.Ruleset): Set<string> {
   const edits = ["edit", "write", "apply_patch"]
   const reads = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
   return new Set(
     tools.filter((tool) => {
       const permission = edits.includes(tool) ? "edit" : reads.includes(tool) ? "read" : tool
-      const rule = ruleset.findLast((rule) => Wildcard.match(permission, rule.permission))
-      return rule?.pattern === "*" && rule.action === "deny"
+      const rules = ruleset.filter((rule) => Wildcard.match(permission, rule.permission))
+      const whole = rules.findLastIndex((rule) => rule.pattern === "*")
+      if (rules[whole]?.action !== "deny") return false
+      return rules
+        .slice(whole + 1)
+        .every(
+          (rule, at, later) =>
+            rule.action === "deny" ||
+            later.slice(at + 1).some((deny) => deny.action === "deny" && Wildcard.covers(deny.pattern, rule.pattern)),
+        )
     }),
   )
 }

@@ -24,9 +24,11 @@
 // Batch, Files, explicit cache resources and file references (SF-35).
 //
 // Zero data retention for everything adds the formats of core zdr/body.ts (ZdrBody): OpenAI-compatible Chat
-// Completions, Bedrock Converse, Mistral, Cohere, Groq and xAI Responses. zdrFeatureRefusal and zdrPathRefusal check
-// a request in one of them against its allowlist only when the caller names that format, so every route they checked
-// before decides as it did; a caller that passes `web: false` also refuses Anthropic's web search and web fetch.
+// Completions, OpenAI's own Responses and Chat Completions, Bedrock Converse, Mistral, Cohere, Groq and xAI Responses.
+// zdrFeatureRefusal and zdrPathRefusal check a request in one of them against its allowlist only when the caller names
+// that format, so every route they checked before decides as it did; a caller that passes `web: false` also refuses
+// Anthropic's web search and web fetch. The top-level keys of an Anthropic or Google request are ZdrBody.fieldRefusal's,
+// which the transport asks after zdrFeatureRefusal for a request that leaves this computer.
 //
 // ZDR reduces retention; it cannot rule it out (invariant I-3). A provider may keep content its safety systems flag
 // (Anthropic up to two years), legal holds override any agreement, and account settings Vector cannot see, such as
@@ -148,7 +150,8 @@ export interface RouteModel {
  * Whether a review may send code to this model while `privacy` is `policy.privacy`. `policy.attested` is
  * `zdrAttested`: provider IDs (`openrouter` for an OpenRouter account) and model server hosts, with a port for that
  * port alone or without one for every port, as text or as attestation objects (readZdrAttestation) whose `id` is read
- * the same way. An entry the rules cannot read attests nothing.
+ * the same way. An entry the rules cannot read attests nothing. `policy.unpinned` is for a review's own entries, as
+ * readZdrAttestation's `review` is.
  * The model's own refusals come first, so no attestation overrides them: Vector Codium, free models, routers and
  * presets, the web plugin's `:online` variant, and models whose provider requires retention. Then every destination
  * must be allowed:
@@ -169,7 +172,7 @@ export interface RouteModel {
  */
 export function decideRoute(
   model: RouteModel,
-  policy: { privacy: ReviewPrivacy; attested: readonly ZdrAttestedEntry[] },
+  policy: { privacy: ReviewPrivacy; attested: readonly ZdrAttestedEntry[]; unpinned?: boolean },
 ): RouteDecision {
   if (policy.privacy === "standard") return { allowed: true, kind: "standard" }
   const refusal = modelRefusal(model)
@@ -178,7 +181,7 @@ export function decideRoute(
   const origins = requestOrigins(model.destinations)
   if (!origins?.length) return refuse("unknown-destination")
   // An untyped caller (a raw global config) may pass entries the rules cannot read; they attest nothing.
-  const entries = policy.attested.flatMap((value, index) => readEntry(value, index))
+  const entries = policy.attested.flatMap((value, index) => readEntry(value, index, policy.unpinned))
   const named = entries.filter((entry) => entry.id === model.providerID)
   const attested = {
     // A region pins an OpenRouter account and attests nothing else.
@@ -212,9 +215,13 @@ export function decideRoute(
  * not blank once trimmed and holds no control character. The result is a new object, trimmed, with only the keys set.
  * `attestedAt` must be a calendar date written YYYY-MM-DD. An agreement for a provider whose requests are checked
  * against its project (PROJECT_REQUIRED: Google Vertex's project ID, Azure's resource name) must name one; the `id` is
- * matched in any case there, so a different spelling never escapes it.
+ * matched in any case there, so a different spelling never escapes it. Only a `review`'s own entry may leave it out: an
+ * owner may have written it before projects were checked, so it is read as it was, and projectProblem says what to add.
  */
-export function readZdrAttestation(value: unknown): { attestation: ZdrAttestation } | { problem: string; id?: string } {
+export function readZdrAttestation(
+  value: unknown,
+  review = false,
+): { attestation: ZdrAttestation } | { problem: string; id?: string } {
   const fields = record(value)
   if (!fields) return { problem: "is not an attestation object" }
   const id = plainText(fields.id)
@@ -232,7 +239,7 @@ export function readZdrAttestation(value: unknown): { attestation: ZdrAttestatio
   const project = fields.project === undefined ? undefined : plainText(fields.project)
   if (fields.project !== undefined && project === undefined) return problem('has a "project" that is not text')
   const needs = PROJECT_REQUIRED.get(named.toLowerCase())
-  if (needs !== undefined && project === undefined) return problem(`has no "project", ${needs} it covers`)
+  if (needs !== undefined && project === undefined && !review) return problem(`has no "project", ${needs} it covers`)
   const region = fields.region
   if (region !== undefined && region !== "eu" && region !== "us")
     return problem('has a "region" other than "eu" or "us"')
@@ -555,6 +562,30 @@ const FILTERING_SINCE = "20260209"
 // The keys of an OpenAI-style function tool, which Vertex's OpenAI-compatible endpoint takes.
 const FUNCTION_TOOL_KEYS: readonly string[] = ["type", "function", "name", "description", "parameters", "strict"]
 const FUNCTION_DECLARATIONS: readonly string[] = ["functionDeclarations", "function_declarations"]
+/**
+ * Why an agreement that can be read still covers nothing, as a phrase that follows its name: decideRoute can check a
+ * region only in OpenRouter's address, so one on any other provider's agreement attests no route. Whoever records an
+ * agreement refuses it with this, and whoever lists them says it. A provider of the owner's own that sends to OpenRouter
+ * may still pin one in the config file, which is why reading keeps the entry.
+ */
+export function regionProblem(entry: Pick<ZdrAttestation, "id" | "region">): string | undefined {
+  if (entry.region === undefined || entry.id === "openrouter") return undefined
+  return "names a region, which Vector can check only on OpenRouter, so it covers no request to another provider"
+}
+
+/**
+ * What a review's own entry for Google Vertex or Azure leaves out, as a phrase that follows its name, or undefined. It
+ * still admits private reviews, as it did before projects were checked, while zero data retention for the computer is
+ * off; Vector then cannot tell whether a request goes to the project or resource the agreement covers.
+ */
+export function projectProblem(entry: ZdrAttestedEntry): string | undefined {
+  const needs = PROJECT_REQUIRED.get((typeof entry === "string" ? entry : entry.id).toLowerCase())
+  if (needs === undefined || (typeof entry !== "string" && entry.project !== undefined)) return undefined
+  const unchecked = `names no "project", so Vector can't check that reviews go to the one your agreement covers`
+  if (typeof entry !== "string") return `${unchecked}; add "project" to it, with ${needs}`
+  return `${unchecked}; write it as {"id": ${JSON.stringify(entry)}, "operator": "<the company that runs it>", "project": "<${needs}>"}`
+}
+
 // No request nests its content this deep; a body that does is read as unreadable rather than walked.
 const MAX_NESTING = 16
 
@@ -611,9 +642,9 @@ function requestOrigins(destinations: readonly unknown[]) {
 }
 
 // The entry at `index` of `zdrAttested`, or none when the rules cannot read it.
-function readEntry(value: unknown, index: number): Entry[] {
+function readEntry(value: unknown, index: number, unpinned?: boolean): Entry[] {
   if (typeof value === "string") return [{ index, id: value.trim(), host: attestedHost(value), extendedCache: false }]
-  const read = readZdrAttestation(value)
+  const read = readZdrAttestation(value, unpinned)
   if (!("attestation" in read)) return []
   const attestation = read.attestation
   return [

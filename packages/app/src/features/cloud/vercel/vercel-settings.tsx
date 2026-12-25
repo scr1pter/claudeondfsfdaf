@@ -1,5 +1,6 @@
 import { createEffect, For, on, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { vercelApi, vercelErrorText, VERCEL_NODE_VERSIONS, type VercelProjectDetails } from "./vercel-api"
 import { settingsDraft, settingsPatch, type VercelSettingsDraft } from "./vercel-model"
 import { createConfirm, VercelLinkRequired, type VercelNotice } from "./vercel-ui"
@@ -189,7 +190,8 @@ export function VercelSettings(props: { projectPath: string; notice: VercelNotic
                   class="cloud-button w-fit"
                   type="button"
                   disabled={Boolean(state.busy)}
-                  onClick={() => confirm.request("bypass", () => void enableBypass())}
+                  onKeyDown={oneKey}
+                  onClick={oneClick(() => confirm.request("bypass", () => void enableBypass()))}
                 >
                   {state.busy === "bypass"
                     ? "Enabling…"

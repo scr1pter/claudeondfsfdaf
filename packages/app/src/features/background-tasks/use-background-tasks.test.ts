@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Task } from "@vectordevai/schema/task"
 import type { BackgroundTasks } from "./background-tasks"
@@ -29,7 +29,8 @@ const shell = (folder: string): Task.Shell => ({
 // Use the real provider and board. Only the router, engine connections, and file manager are fake.
 let provider: typeof import("./use-background-tasks")
 let solid: typeof import("solid-js")
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   const browserSolid = "solid-js/dist/solid.js"
   solid = await import(browserSolid)
   mock.module("solid-js", () => solid)
@@ -80,6 +81,7 @@ beforeAll(async () => {
   mock.module("@/context/server-sdk", () => ({
     useServerSDK: () => () => ({ server: fixture.route, scope: "fixture", event: { listen: () => () => {} } }),
   }))
+  mock.module("@/context/permission", () => ({ usePermission: () => ({ settle: async () => true }) }))
   mock.module("@/context/server-sync", () => ({
     useServerSync: () => () => ({ capabilities: () => ({ backgroundShells: true }), reconnects: () => 0 }),
   }))
@@ -89,10 +91,11 @@ beforeAll(async () => {
       session: { get: () => undefined },
     }),
   }))
+  mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({}) }))
   mock.module("@/context/prompt", () => ({ usePrompt: () => ({}) }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   provider = await import("./use-background-tasks")
-})
+}
 
 afterAll(() => {
   Bun.plugin.clearAll()

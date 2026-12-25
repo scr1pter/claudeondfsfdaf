@@ -1,7 +1,8 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { DateTime, Effect, Equal, Hash, Schema } from "effect"
+import { DateTime, Effect, Equal, Exit, Fiber, Hash, MutableHashMap, Option, RcMap, Schema, Scope } from "effect"
+import { TestClock } from "effect/testing"
 import { Tool } from "@vectordevai/core/tool/tool"
 import { define } from "@vectordevai/plugin/v2/effect"
 import { AgentV2 } from "@vectordevai/core/agent"
@@ -15,6 +16,7 @@ import { PluginInternal } from "@vectordevai/core/plugin/internal"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProjectV2 } from "@vectordevai/core/project"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { QuestionV2 } from "@vectordevai/core/question"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionV2 } from "@vectordevai/core/session"
 import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
@@ -23,7 +25,7 @@ import { testEffect } from "./lib/effect"
 import { toolDefinitions } from "./lib/tool"
 import { FSUtil } from "../src/fs-util"
 import { Credential } from "../src/credential"
-import { Integration } from "@vectordevai/schema/integration"
+import { Integration } from "../src/integration"
 import { Database } from "../src/database/database"
 import { EventV2 } from "../src/event"
 import { Global } from "../src/global"
@@ -61,6 +63,182 @@ describe("LocationServiceMap", () => {
             expect(yield* locations.contextEffect(constructed)).toBe(yield* locations.contextEffect(decoded))
           }),
         ),
+      ),
+    ),
+  )
+
+  it.live("a location replaced while in use closes with its last user, and the new one stays", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const locations = yield* LocationServiceMap.Service
+          const ref = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const agent = yield* Scope.make()
+          const closed = { value: false }
+          // As settings saved while an agent works: its services go on without the map, and others open there.
+          const earlier = yield* locations.contextEffect(ref).pipe(Scope.provide(agent))
+          const entry = yield* Effect.fromOption(
+            Option.fromNullishOr(locations.rcMap.state._tag === "Open" ? locations.rcMap.state.map : undefined).pipe(
+              Option.flatMap(MutableHashMap.get(ref)),
+            ),
+          )
+          yield* Scope.addFinalizer(
+            entry.scope,
+            Effect.sync(() => void (closed.value = true)),
+          )
+          yield* locations.invalidate(ref)
+          const later = yield* Effect.scoped(locations.contextEffect(ref))
+          expect(later).not.toBe(earlier)
+          expect(closed.value).toBe(false)
+
+          yield* Scope.close(agent, Exit.void)
+          expect(closed.value).toBe(true)
+          expect(yield* Effect.scoped(locations.contextEffect(ref))).toBe(later)
+        }),
+      ),
+    ),
+  )
+
+  it.effect("an hour after its last user went, what replaced a location is still there", () =>
+    Effect.gen(function* () {
+      const opened: string[] = []
+      const map = yield* RcMap.make({
+        lookup: (folder: string) => Effect.sync(() => opened.push(folder)),
+        idleTimeToLive: "60 minutes",
+      })
+      const agent = yield* Scope.make()
+      yield* RcMap.get(map, "folder").pipe(Scope.provide(agent))
+      yield* RcMap.invalidate(map, "folder")
+      // In use from here on, as by the next agent.
+      yield* RcMap.get(map, "folder")
+      yield* Scope.close(agent, Exit.void)
+      yield* TestClock.adjust("61 minutes")
+      yield* RcMap.get(map, "folder")
+      expect(opened).toEqual(["folder", "folder"])
+    }),
+  )
+
+  it.live("what an agent asked before its folder's settings were saved is still shown and answered", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
+      (dirs) => Effect.promise(() => Promise.all(dirs.map((dir) => dir[Symbol.asyncDispose]()))),
+    ).pipe(
+      Effect.flatMap(([dir, elsewhere]) =>
+        Effect.gen(function* () {
+          const locations = yield* LocationServiceMap.Service
+          const ref = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const other = Location.Ref.make({ directory: AbsolutePath.make(elsewhere.path) })
+          const ask = Effect.gen(function* () {
+            const service = yield* QuestionV2.Service
+            return yield* service.ask({ sessionID: SessionV2.ID.make("ses_saved_while_asked"), questions: [] })
+          }).pipe(Effect.provide(locations.get(ref)))
+          const list = QuestionV2.Service.use((service) => service.list())
+          const open = list.pipe(Effect.provide(locations.get(ref)))
+          const asked = Effect.gen(function* () {
+            while ((yield* open).length === 0) yield* Effect.sleep("10 millis")
+            return (yield* open)[0]!
+          })
+
+          const answered = yield* ask.pipe(Effect.forkScoped)
+          const request = yield* asked
+          yield* locations.invalidate(ref)
+          expect(yield* open).toEqual([request])
+          expect(yield* list.pipe(Effect.provide(locations.get(other)))).toEqual([])
+          yield* QuestionV2.Service.use((service) => service.reply({ requestID: request.id, answers: [["A"]] })).pipe(
+            Effect.provide(locations.get(ref)),
+          )
+          expect(yield* Fiber.join(answered)).toEqual([["A"]])
+          expect(yield* open).toEqual([])
+
+          // The new services going away leave what an earlier one still asks.
+          const stays = yield* ask.pipe(Effect.forkScoped)
+          const waits = yield* asked
+          yield* locations.invalidate(ref)
+          yield* open
+          yield* locations.invalidate(ref)
+          expect(yield* open).toEqual([waits])
+          yield* Fiber.interrupt(stays)
+          expect(yield* open).toEqual([])
+        }),
+      ),
+    ),
+  )
+
+  it.live("closes a location without announcing changes to the others", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const locations = yield* LocationServiceMap.Service
+          const events = yield* EventV2.Service
+          const ref = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          yield* PluginInternal.Service.use((plugins) => plugins.ready).pipe(
+            Effect.provide(LocationServiceMap.Service.get(ref)),
+          )
+
+          // Every other open location rebuilds its model catalog when one of these arrives.
+          const announced: string[] = []
+          const unsubscribe = yield* events.listen((event) =>
+            Effect.sync(() => {
+              if (event.type === Integration.Event.Updated.type || event.type === Catalog.Event.Updated.type)
+                announced.push(event.type)
+            }),
+          )
+          yield* locations.invalidate(ref)
+          yield* unsubscribe
+          expect(announced).toEqual([])
+        }),
+      ),
+    ),
+  )
+
+  it.live("opens a location without rebuilding the others' models, which follow a sign-in made in any of them", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
+      (dirs) => Effect.promise(() => Promise.all(dirs.map((dir) => dir[Symbol.asyncDispose]())).then(() => undefined)),
+    ).pipe(
+      Effect.flatMap(([first, second]) =>
+        Effect.gen(function* () {
+          const events = yield* EventV2.Service
+          const open = (directory: string) =>
+            PluginInternal.Service.use((plugins) => plugins.ready).pipe(
+              Effect.provide(
+                LocationServiceMap.Service.get(Location.Ref.make({ directory: AbsolutePath.make(directory) })),
+              ),
+            )
+          yield* open(first.path)
+          // The first one's own set-up settles.
+          yield* Effect.sleep("300 millis")
+
+          const rebuilt: string[] = []
+          const unsubscribe = yield* events.listen((event) =>
+            Effect.sync(() => {
+              if (event.type === Catalog.Event.Updated.type) rebuilt.push(event.location?.directory ?? "unknown")
+            }),
+          )
+          yield* open(second.path)
+          yield* Effect.sleep("300 millis")
+          expect(rebuilt).toContain(second.path)
+          expect(rebuilt).not.toContain(first.path)
+          expect(rebuilt).not.toContain("unknown")
+
+          // A key belongs to every open folder.
+          yield* Integration.Service.use((integration) =>
+            integration.connection.key({ integrationID: Integration.ID.make("openrouter"), key: "test-key" }),
+          ).pipe(
+            Effect.provide(
+              LocationServiceMap.Service.get(Location.Ref.make({ directory: AbsolutePath.make(second.path) })),
+            ),
+          )
+          yield* Effect.sleep("300 millis")
+          yield* unsubscribe
+          expect(rebuilt).toContain(first.path)
+        }),
       ),
     ),
   )

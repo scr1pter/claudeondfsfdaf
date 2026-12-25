@@ -1,23 +1,26 @@
 // Header row 1 for a session (FRAME 4; BLEND 4.1): the session glyph, title and project on the left; on the right the
 // branch chip, the status chip, Tasks, Changes, Terminal and the Panels button. Same set and order as today's header
-// (components/session/session-header.tsx), whose data it shares through useSessionHeaderState().
+// (components/session/session-header.tsx), whose data it shares through useSessionHeaderState(). A subagent's session
+// has its two chips beside the title (SessionTools board, view=child).
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsBadge } from "@vectordevai/ui/signature/recipes/badge"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
 import { Show } from "solid-js"
 import { PresenceBanner } from "@/components/presence-banner"
 import { ProjectTrustPrompt } from "@/components/project-trust-prompt"
 import { useSessionHeaderState } from "@/components/session/use-session-header-state"
-import { StatusPopover } from "@/components/status-popover"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
-import { useSettings } from "@/context/settings"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { useChatAgent } from "../composer/agent-notice"
+import { useShellBridge } from "../frame/shell-bridge"
 import { BranchChip } from "./branch-popover"
-import { LiveOrbit } from "./live-popover"
 import { PanelsButton, useSidePanelState } from "./panels-button"
 import { changesActive } from "./panels-menu"
 import { TasksButton } from "./tasks-button"
+import { shownTitle } from "../data/session-title"
+import { StatusChip } from "../screens/session-dialogs/status-chip"
 
 const tip = (label: string, keybind: string) => [label, keybind].filter(Boolean).join("  ")
 
@@ -30,7 +33,8 @@ export function SessionTitle(props: { title?: string; project?: string }) {
         <VxsIcon name="session-branch" size={14} />
       </span>
       <span data-vxs-part="header-title" data-vector-session-title>
-        {props.title || state.session()?.title || language.t("command.session.new")}
+        {shownTitle(props.title || state.session()?.title || "", language.t("vxs.frame.newSession")) ||
+          language.t("vxs.frame.newSession")}
       </span>
       <span data-vxs-part="header-project" title={state.projectDirectory()}>
         {props.project || state.name()}
@@ -39,13 +43,26 @@ export function SessionTitle(props: { title?: string; project?: string }) {
   )
 }
 
+/** The branch and the status: at the right in a session, and after the title in a subagent's. */
+export function SessionChips(props: { child: boolean }) {
+  const state = useSessionHeaderState()
+  return (
+    <Show when={Boolean(state.session()?.parentID) === props.child}>
+      <Show when={state.branch()}>{(branch) => <BranchChip branch={branch()} />}</Show>
+      <StatusChip />
+    </Show>
+  )
+}
+
 export function SessionTools() {
   const language = useLanguage()
   const command = useCommand()
-  const settings = useSettings()
   const state = useSessionHeaderState()
   const layout = useSessionLayout()
   const panel = useSidePanelState()
+  const bridge = useShellBridge()
+  // An agent whose work waits for the person: the one next step stands where they read it.
+  const agent = useChatAgent(() => state.params.id)
   // Lit only while Changes is the pane on show; another pane lights Panels instead (panels-menu.ts). aria-expanded
   // speaks for the panel the button controls, so it stays true while another pane shows there.
   const review = () => changesActive(panel())
@@ -61,30 +78,19 @@ export function SessionTools() {
     <>
       <ProjectTrustPrompt />
       <PresenceBanner />
-      {/* A checkout that reports no branch has nothing to switch: the name alone, not a control. */}
-      <Show when={state.hasBranch()} fallback={<span data-vxs-part="branch-static">{state.branch()}</span>}>
-        <BranchChip branch={state.branch()} />
-      </Show>
-      <span
-        data-vxs-part="header-status"
-        role="status"
-        aria-label={state.activity().label}
-        data-status={state.activity().status}
-      >
-        <Show
-          when={state.activity().status === "ready"}
-          fallback={
-            <span data-vxs-part="header-status-orbit" aria-hidden="true">
-              <LiveOrbit size={10} spin />
-            </span>
-          }
-        >
-          <span data-vxs-part="header-status-dot" aria-hidden="true" />
-        </Show>
-        <span>{state.activity().label}</span>
-      </span>
-      <Show when={settings.visibility.status()}>
-        <StatusPopover />
+      <SessionChips child={false} />
+      <Show when={agent()?.state === "review" && agent()}>
+        {(ready) => (
+          <VxsButton
+            kind="secondary"
+            size={24}
+            data-vxs-tool="review-merge"
+            aria-haspopup="dialog"
+            onClick={() => bridge.open.review(ready().record.id)}
+          >
+            {language.t("vxs.header.menu.review")}
+          </VxsButton>
+        )}
       </Show>
       <TasksButton />
       <VxsChip

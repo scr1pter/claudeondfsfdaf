@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { constants } from "node:fs"
+import { constants, readFileSync } from "node:fs"
 import { access, cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, relative } from "node:path"
@@ -23,7 +23,9 @@ import {
   type AgentTurnFinish,
 } from "./external-agent-events"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { outside } from "@vectordevai/core/util/outside-repository"
 
+import { execGit } from "./git"
 import {
   fallbackBinDirectories,
   getUserShell,
@@ -149,6 +151,27 @@ export async function resolveAgentPath(
   // enough to show up in the picker — but order still decides the winner.
   const found = await Promise.all(candidates.map(async (path) => ((await isExecutableFile(path)) ? path : undefined)))
   return found.find((path): path is string => Boolean(path))
+}
+
+/**
+ * The first `cli` that no agent could have put where it lies (core outside-repository.ts), in the project at `project`
+ * or, where none is known, in any Vector has open. For a program that acts with the person's sign-in or starts others
+ * itself. `installed` also takes one from a PATH folder inside a package cache (npx, as pnpm installs Node.js): the
+ * engine's sandbox keeps those as they are, but neither the other folders such a program may lie in nor the files it
+ * starts.
+ */
+export async function outsideAgentPath(
+  cli: string,
+  project: string | undefined,
+  env: AgentEnvironment = agentEnvironment(),
+  options: { installed?: boolean } = {},
+) {
+  const onPath = new Set((env.PATH ?? "").split(pathSeparator(process.platform)))
+  const strict = outside(project)
+  const kept = outside(project, options)
+  return (await agentCandidatePaths(cli, env))
+    .filter((file) => isAbsolute(file))
+    .find((file) => (onPath.has(dirname(file)) ? kept : strict)(file))
 }
 
 // Editors ship their shell command inside the bundle, and the ChatGPT app
@@ -607,10 +630,9 @@ async function prepareAgentTerminal(
     throw new Error(ExternalAgent.RUN_LIMIT_MESSAGE)
   const workspace = await (options.prepare ?? prepareWorkspace)(input.projectPath)
   // Hold the slot while the renderer opens the terminal. Its shell replaces this short-lived reservation with its PID.
-  await writeFile(
-    join(dirname(workspace.path), TERMINAL_AGENT_MARKER),
-    JSON.stringify({ pendingUntil: Date.now() + 60_000 }),
-  )
+  const pidFile = join(dirname(workspace.path), TERMINAL_AGENT_MARKER)
+  await writeFile(pidFile, JSON.stringify({ pendingUntil: Date.now() + 60_000 }))
+  terminalAgents.add(pidFile)
   return {
     workspace,
     launch: terminalLaunch({
@@ -620,7 +642,7 @@ async function prepareAgentTerminal(
       cwd: workspace.path,
       env,
       platform,
-      pidFile: join(dirname(workspace.path), TERMINAL_AGENT_MARKER),
+      pidFile,
     }),
   }
 }
@@ -659,6 +681,23 @@ export async function runningTerminalAgents(runs?: string) {
     }),
   )
   return live.filter(Boolean).length
+}
+
+// The markers of the agents this Vector opened in a terminal. Terminals end with it, and the process id in a marker an
+// earlier one left may be any program's by now, so only these say that quitting would stop an agent.
+const terminalAgents = new Set<string>()
+
+/** How many agents work in a terminal of this Vector now. Quitting asks at once, so nothing here waits. */
+export function openTerminalAgents() {
+  return [...terminalAgents].filter((marker) => {
+    try {
+      const pid = Number(readFileSync(marker, "utf8"))
+      return Number.isInteger(pid) && pid > 0 && processAlive(pid)
+    } catch {
+      // The shell took it away when the agent ended.
+      return false
+    }
+  }).length
 }
 
 // Signal 0 only asks whether the process exists. EPERM means it does, under another user.
@@ -756,27 +795,14 @@ async function runsDirectory() {
 
 export type PrepareWorkspaceResult = { path: string; isolation: "git-worktree" | "copy" }
 
-function runIn(command: string, args: string[], cwd: string, timeoutMs: number) {
-  return new Promise<CliResult>((resolve) => {
-    execFile(
-      command,
-      args,
-      { cwd, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: agentEnvironment() },
-      (error, stdout, stderr) => {
-        resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), failed: Boolean(error) })
-      },
-    )
-  })
-}
-
 async function gitTopLevel(cwd: string): Promise<string | undefined> {
-  const result = await runIn("git", ["rev-parse", "--show-toplevel"], cwd, 5_000)
+  const result = await execGit(["rev-parse", "--show-toplevel"], { cwd, env: agentEnvironment(), timeoutMs: 5_000 })
   if (result.failed) return undefined
   return firstLine(result.stdout)
 }
 
 async function gitTreeClean(cwd: string): Promise<boolean> {
-  const result = await runIn("git", ["status", "--porcelain"], cwd, 5_000)
+  const result = await execGit(["status", "--porcelain"], { cwd, env: agentEnvironment(), timeoutMs: 5_000 })
   return !result.failed && result.stdout.trim().length === 0
 }
 
@@ -808,7 +834,11 @@ export async function prepareWorkspace(projectPath: string): Promise<PrepareWork
   const gitRoot = await gitTopLevel(path)
   if (gitRoot && (await gitTreeClean(gitRoot))) {
     const branch = `vector-agent/${runId.slice(0, 8)}`
-    const worktree = await runIn("git", ["worktree", "add", "-b", branch, isolatedPath, "HEAD"], gitRoot, 30_000)
+    const worktree = await execGit(["worktree", "add", "-b", branch, isolatedPath, "HEAD"], {
+      cwd: gitRoot,
+      env: agentEnvironment(),
+      timeoutMs: 30_000,
+    })
     if (!worktree.failed) return { path: isolatedPath, isolation: "git-worktree" }
     // A failed worktree can leave a partial checkout behind; clear it before
     // falling back to a plain copy so the copy starts from a clean directory.
@@ -1108,12 +1138,17 @@ export function externalAgentOffInLocal(label: string) {
 export const externalAgentOffInZdr = {
   on: (label: string) =>
     `${label} does not start while zero data retention is on. It would send your prompt and files to its own provider, and Vector can't check an agreement for that. Nothing was sent. Turn zero data retention off in Settings to use it.`,
+  started: (label: string) =>
+    `${label} does not start from a conversation that began under zero data retention, also while that is off now. It would send your prompt and files to its own provider, and Vector can't check an agreement for that. Nothing was sent. Start it from another conversation to use it.`,
   unread: (label: string) =>
     `${label} did not start, because Vector could not read whether zero data retention is on. Nothing was sent. Try again, or restart Vector.`,
 }
 
-/** Whether zero data retention is on, as Vector's engine holds it. A read that fails counts as on. */
-export type ZeroDataRetentionReader = () => Promise<boolean>
+/**
+ * Whether zero data retention is on, as Vector's engine holds it, or off by now while the conversation the agent works
+ * for began under it ("started"). A read that fails counts as on.
+ */
+export type ZeroDataRetentionReader = () => Promise<boolean | "started">
 
 // Why an external agent may not start or open to sign in right now, or undefined when it may.
 async function agentRefusal(label: string, zeroDataRetention: ZeroDataRetentionReader) {
@@ -1121,6 +1156,7 @@ async function agentRefusal(label: string, zeroDataRetention: ZeroDataRetentionR
   if (Egress.policy().enabled) return externalAgentOffInLocal(label)
   const on = await zeroDataRetention().catch(() => undefined)
   if (on === undefined) return externalAgentOffInZdr.unread(label)
+  if (on === "started") return externalAgentOffInZdr.started(label)
   return on ? externalAgentOffInZdr.on(label) : undefined
 }
 
@@ -1141,6 +1177,8 @@ export async function runExternalCodingAgent(input: RunExternalAgentInput): Prom
       `${agent.name} is not installed, or Vector can't find it. ${install ? `Install it with \`${install}\`, then sign` : "Install it, then sign"} in with \`${ExternalAgent.signInCommand(agent)}\`.`,
     )
   }
+  // Looking for the program can take seconds, so it is asked once more with nothing left to wait for.
+  await requireAgentAllowed(setup.label, input.zeroDataRetention)
   const path = found.path
 
   // cmd.exe ends a command line at the first line feed, even inside quotes, and npm's shim re-reads %* the same way.

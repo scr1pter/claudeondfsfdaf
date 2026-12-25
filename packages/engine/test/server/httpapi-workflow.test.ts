@@ -33,15 +33,11 @@ const allowedID = SessionID.make("ses_workflow_http_authorized")
 const auth = (username: string, password: string) =>
   `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`
 const owner = { authorization: auth("vector", "owner-secret") }
-const guest = { authorization: auth("guest", "guest-secret") }
 const forwarded = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
 const serverConfig = ConfigProvider.layer(
   ConfigProvider.fromUnknown({
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_SESSIONS: allowedID,
     VECTOR_DISABLE_BACKGROUND_SUBAGENTS: false,
     VECTOR_DISABLE_DEFAULT_PLUGINS: true,
   }),
@@ -151,7 +147,7 @@ it.live("desktop Brain preview uses the real owner route and returns the exact l
   }),
 )
 
-it.live("owner preview validates without writes; guests and forwarded guests cannot preview or mutate", () =>
+it.live("owner preview validates without writes; requests with the mark of a guest cannot preview or mutate", () =>
   Effect.gen(function* () {
     const f = yield* fixture()
     const before = (yield* call(() => f.sdk.session.messages({ sessionID: allowedID }))).data!
@@ -167,22 +163,23 @@ it.live("owner preview validates without writes; guests and forwarded guests can
     expect(invalid.ok).toBe(false)
     expect(invalid.issues.length).toBeGreaterThan(0)
     expect((yield* call(() => f.sdk.experimental.workflow.saved())).data).toEqual({ workflows: [] })
-    for (const headers of [guest, forwarded]) {
-      for (const [route, body] of [
-        ["/experimental/workflow/saved", undefined],
-        ["/experimental/workflow/validate", { spec }],
-        ["/experimental/workflow/playbooks", undefined],
-        ["/experimental/workflow/playbooks/install", { name: "vector-check", version: "1.0.0", sha256: "a".repeat(64) }],
-        ["/experimental/brain/run-bundle/preview", { includeBrain: true, publicRepository: true }],
-        ["/experimental/brain/run-proposals/import", { path: "brain/proposals.json", base64url: "e30", sha256: "a".repeat(64), publicRepository: true }],
-        [`/experimental/session/${allowedID}/hosted-jobs`, undefined],
-        [`/experimental/session/${allowedID}/hosted-jobs`, { jobID: `jb_${"a".repeat(26)}` }],
-        [`/experimental/session/${allowedID}/workflow`, { spec }],
-        [`/experimental/session/${allowedID}/workflow/ses_missing/resume`, {}],
-      ] as const) {
-        const response = yield* f.raw(route, headers, body)
-        expect(response.status, yield* call(() => response.text())).toBe(403)
-      }
+    for (const [route, body] of [
+      ["/experimental/workflow/saved", undefined],
+      ["/experimental/workflow/validate", { spec }],
+      ["/experimental/workflow/playbooks", undefined],
+      ["/experimental/workflow/playbooks/install", { name: "vector-check", version: "1.0.0", sha256: "a".repeat(64) }],
+      ["/experimental/brain/run-bundle/preview", { includeBrain: true, publicRepository: true }],
+      [
+        "/experimental/brain/run-proposals/import",
+        { path: "brain/proposals.json", base64url: "e30", sha256: "a".repeat(64), publicRepository: true },
+      ],
+      [`/experimental/session/${allowedID}/hosted-jobs`, undefined],
+      [`/experimental/session/${allowedID}/hosted-jobs`, { jobID: `jb_${"a".repeat(26)}` }],
+      [`/experimental/session/${allowedID}/workflow`, { spec }],
+      [`/experimental/session/${allowedID}/workflow/ses_missing/resume`, {}],
+    ] as const) {
+      const response = yield* f.raw(route, forwarded, body)
+      expect(response.status, yield* call(() => response.text())).toBe(403)
     }
     expect((yield* call(() => f.sdk.session.messages({ sessionID: allowedID }))).data).toEqual(before)
     expect((yield* call(() => f.sdk.session.children({ sessionID: allowedID }))).data).toHaveLength(0)
@@ -190,66 +187,64 @@ it.live("owner preview validates without writes; guests and forwarded guests can
   }),
 )
 
-it.live(
-  "the owner import handler stages a valid returned Brain draft for review",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* fixture()
-      const text = "Run the local parser fixture after changing token delimiters."
-      const packed = yield* call(() =>
-        BrainRunProposals.pack({
-          memory: {
-            format: "vector-memory",
-            version: 1,
-            scope: "repository",
-            exportedAt: 30,
-            documents: [],
-            entries: [
-              {
-                id: "returned-parser-fixture",
-                kind: "lesson",
-                scope: "repository",
-                status: "proposed",
-                pinned: false,
-                text,
-                paths: [],
-                evidence: [],
-                createdAt: 20,
-              },
-            ],
-          },
-          startedAt: 10,
-          publicRepository: false,
-          maxBytes: BrainRunProposals.MAX_BYTES,
-          screen: async () => [true],
-        }),
-      )
-      if (!packed) throw new Error("Could not encode the returned draft fixture")
-      const post = (sha256: string) =>
-        f.raw("/experimental/brain/run-proposals/import", owner, {
-          path: packed.path,
-          base64url: packed.bytes.toString("base64url"),
-          sha256,
-          publicRepository: false,
-        })
-      const rejected = yield* post("0".repeat(64))
-      expect(rejected.status).toBe(400)
-      const rejectedRows = yield* f.raw("/memory?scope=repository&filter=all")
-      expect(rejectedRows.status).toBe(200)
-      expect(yield* call(() => rejectedRows.json())).toMatchObject({ entries: [] })
-
-      const accepted = yield* post(packed.sha256)
-      expect(accepted.status).toBe(200)
-      expect(yield* call(() => accepted.json())).toEqual({ proposed: 1, known: 0, refused: 0, over: 0 })
-      const review = yield* f.raw("/memory?scope=repository&filter=review")
-      expect(review.status).toBe(200)
-      expect(yield* call(() => review.json())).toMatchObject({
-        entries: [{ text, scope: "repository", status: "proposed", pinned: false, origin: "import" }],
+it.live("the owner import handler stages a valid returned Brain draft for review", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    const text = "Run the local parser fixture after changing token delimiters."
+    const packed = yield* call(() =>
+      BrainRunProposals.pack({
+        memory: {
+          format: "vector-memory",
+          version: 1,
+          scope: "repository",
+          exportedAt: 30,
+          documents: [],
+          entries: [
+            {
+              id: "returned-parser-fixture",
+              kind: "lesson",
+              scope: "repository",
+              status: "proposed",
+              pinned: false,
+              text,
+              paths: [],
+              evidence: [],
+              createdAt: 20,
+            },
+          ],
+        },
+        startedAt: 10,
+        publicRepository: false,
+        maxBytes: BrainRunProposals.MAX_BYTES,
+        screen: async () => [true],
+      }),
+    )
+    if (!packed) throw new Error("Could not encode the returned draft fixture")
+    const post = (sha256: string) =>
+      f.raw("/experimental/brain/run-proposals/import", owner, {
+        path: packed.path,
+        base64url: packed.bytes.toString("base64url"),
+        sha256,
+        publicRepository: false,
       })
-      const active = yield* f.raw("/memory?scope=repository&filter=active")
-      expect(active.status).toBe(200)
-      expect(yield* call(() => active.json())).toMatchObject({ entries: [] })
-    }),
+    const rejected = yield* post("0".repeat(64))
+    expect(rejected.status).toBe(400)
+    const rejectedRows = yield* f.raw("/memory?scope=repository&filter=all")
+    expect(rejectedRows.status).toBe(200)
+    expect(yield* call(() => rejectedRows.json())).toMatchObject({ entries: [] })
+
+    const accepted = yield* post(packed.sha256)
+    expect(accepted.status).toBe(200)
+    expect(yield* call(() => accepted.json())).toEqual({ proposed: 1, known: 0, refused: 0, over: 0 })
+    const review = yield* f.raw("/memory?scope=repository&filter=review")
+    expect(review.status).toBe(200)
+    expect(yield* call(() => review.json())).toMatchObject({
+      entries: [{ text, scope: "repository", status: "proposed", pinned: false, origin: "import" }],
+    })
+    const active = yield* f.raw("/memory?scope=repository&filter=active")
+    expect(active.status).toBe(200)
+    expect(yield* call(() => active.json())).toMatchObject({ entries: [] })
+  }),
 )
 
 it.live(
@@ -289,20 +284,17 @@ it.live(
         state: { status: "completed", input: { action: "run" } },
       })
 
-      const listed = (yield* call(() => f.client(guest).experimental.workflow.list({ sessionID: allowedID }))).data!
+      const listed = (yield* call(() => f.client(forwarded).experimental.workflow.list({ sessionID: allowedID }))).data!
       expect(listed.runs.map((task) => task.id)).toEqual([started.runID])
-      for (const headers of [guest, forwarded]) {
-        const detail = (yield* call(() =>
-          f.client(headers).experimental.workflow.get({ sessionID: allowedID, runID: started.runID }),
-        )).data!
-        expect(detail.task.id).toBe(started.runID)
-        expect(detail).not.toHaveProperty("spec")
-      }
+      const detail = (yield* call(() =>
+        f.client(forwarded).experimental.workflow.get({ sessionID: allowedID, runID: started.runID }),
+      )).data!
+      expect(detail.task.id).toBe(started.runID)
+      expect(detail).not.toHaveProperty("spec")
       const foreign = (yield* call(() => f.sdk.session.create({ title: "Different parent" }))).data!
       const wrongParent = yield* f.raw(`/experimental/session/${foreign.id}/workflow/${started.runID}`)
       expect(wrongParent.status).toBe(400)
       expect(yield* call(() => wrongParent.json())).toMatchObject({ code: "not_found" })
-      expect((yield* f.raw(`/experimental/session/${foreign.id}/workflow`, guest)).status).toBe(403)
 
       yield* f.llm.text("The workflow completed successfully.", { usage: { input: 15, output: 5 } })
       const reply = (yield* call(() =>
@@ -315,13 +307,24 @@ it.live(
       )).data!
       expect(reply.info.role).toBe("assistant")
       if (reply.info.role === "assistant") expect(reply.info.error).toBeUndefined()
-      const inputs = yield* f.llm.inputs
-      expect(inputs, JSON.stringify(reply)).toHaveLength(2)
-      const wire = inputs[1].messages as {
-        role: string
-        tool_call_id?: string
-        tool_calls?: { id: string; function: { name: string } }[]
-      }[]
+      const asked = (yield* f.llm.inputs).slice(1).map((input) => {
+        const messages = input.messages as {
+          role: string
+          content: unknown
+          tool_call_id?: string
+          tool_calls?: { id: string; function: { name: string } }[]
+        }[]
+        return { messages, last: JSON.stringify(messages.at(-1)?.content) }
+      })
+      // The run's own note joins this turn or comes right after it, and gets an answer of its own. Nothing else asks a
+      // model: a coordinator's request would end with neither.
+      const questions = asked.filter((request) => request.last.includes("Summarize the workflow result."))
+      expect(questions, JSON.stringify(reply)).toHaveLength(1)
+      expect(
+        asked.filter((request) => !questions.includes(request) && !request.last.includes(`id=\\"${started.runID}\\"`)),
+      ).toEqual([])
+      expect(asked.length, JSON.stringify(asked.map((request) => request.last))).toBeLessThanOrEqual(2)
+      const wire = questions[0].messages
       const index = wire.findIndex((message) => message.tool_calls?.some((tool) => tool.function.name === "workflow"))
       expect(index).toBeGreaterThan(0)
       expect(wire.slice(0, index).some((message) => message.role === "user")).toBe(true)

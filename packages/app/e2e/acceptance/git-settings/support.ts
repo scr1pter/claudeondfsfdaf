@@ -3,50 +3,13 @@ import { mkdir } from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import type { Locator, Page, Request } from "@playwright/test"
+import type { Page, Request } from "@playwright/test"
 import { expect, harness } from "../helpers"
 
 // Steps the git-settings specs share: Settings rows by title, the engine's own HTTP API, git in a test project, the
 // prompt bodies the composer sends, and a second `vector serve` of the specs' own for Environment & servers.
 
 export const engineDir = fileURLToPath(new URL("../../../../engine", import.meta.url))
-
-/** A Settings row by its exact title. */
-export function settingsRow(scope: Locator, title: string) {
-  return scope
-    .locator(".settings-v2-row-modern")
-    .filter({ has: scope.page().locator(".settings-v2-row-title", { hasText: new RegExp(`^${escape(title)}$`) }) })
-}
-
-/** A Settings switch row's switch, by the row's title. */
-export function settingsSwitch(scope: Locator, title: string) {
-  return settingsRow(scope, title).getByRole("switch")
-}
-
-/** Turns a Settings switch row on or off the way a user clicks its switch, and checks it moved. */
-export async function setSwitch(scope: Locator, title: string, on: boolean) {
-  const row = settingsRow(scope, title)
-  await expect(row).toBeVisible()
-  const input = row.getByRole("switch")
-  if ((await input.isChecked()) !== on) await row.locator('[data-slot="switch-control"]').click()
-  if (on) await expect(input).toBeChecked()
-  else await expect(input).not.toBeChecked()
-}
-
-/** Picks an option in a Settings select row: opens its list, clicks the option, checks the row shows it. */
-export async function pickOption(scope: Locator, title: string, option: string) {
-  const row = settingsRow(scope, title)
-  await row.getByRole("button").click()
-  const item = scope.page().getByRole("option", { name: option, exact: true })
-  await expect(item, `the "${title}" list shows "${option}"`).toBeVisible()
-  await item.click()
-  await expect(row.getByRole("button")).toContainText(option)
-}
-
-/** The value a Settings select row shows. */
-export function selectValue(scope: Locator, title: string) {
-  return settingsRow(scope, title).locator('[data-slot="select-v2-value"]')
-}
 
 /** GETs an engine route and returns its JSON. A route of one folder names it with `directory`. */
 export async function engineJSON<T = unknown>(route: string, directory?: string, base = harness().engine): Promise<T> {
@@ -100,7 +63,10 @@ export function promptBodies(page: Page) {
 
 /** A notice the app shows, by its title (the app renders either toast style). */
 export function toast(page: Page, title: string | RegExp) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"]').filter({ hasText: title }).first()
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: title })
+    .first()
 }
 
 /** The page's localStorage entry for the app's settings (context/settings.tsx persists them as settings.v3). */
@@ -246,7 +212,8 @@ export async function startSecondEngine(name: string): Promise<SecondEngine> {
     .poll(
       async () => {
         if (child.exitCode !== null) throw new Error(`The second engine exited: ${out.text}`)
-        return fetch(`${url}/global/health`)
+        // A request that reaches a server still starting can go unanswered; each try gives up after two seconds.
+        return fetch(`${url}/global/health`, { signal: AbortSignal.timeout(2_000) })
           .then((response) => response.ok)
           .catch(() => false)
       },
@@ -272,8 +239,4 @@ export async function stopSecondEngine(engine: SecondEngine | undefined) {
   }, 5_000)
   await closed
   clearTimeout(timer)
-}
-
-function escape(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }

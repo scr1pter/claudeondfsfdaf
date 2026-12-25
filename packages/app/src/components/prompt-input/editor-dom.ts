@@ -119,6 +119,30 @@ export function setCursorPosition(parent: HTMLElement, position: number) {
   fallbackSelection?.addRange(fallbackRange)
 }
 
+/**
+ * A press on a pill's name puts the caret into the name, where the browser drops what is typed: it goes beside the pill
+ * instead: behind it, or in front from its very start. `typing`: words are about to replace a selection inside one name, so that goes as well.
+ */
+export function leavePill(parent: HTMLElement, typing = false) {
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0 || (!selection.isCollapsed && !typing)) return
+  const range = selection.getRangeAt(0)
+  const pill = Array.from(parent.children).find(
+    (node) =>
+      node.hasAttribute("data-type") && node.contains(range.startContainer) && node.contains(range.endContainer),
+  )
+  if (!pill) return
+  const before = document.createRange()
+  before.selectNodeContents(pill)
+  before.setEnd(range.endContainer, range.endOffset)
+  const beside = document.createRange()
+  if (getTextLength(before.cloneContents()) === 0) beside.setStartBefore(pill)
+  else beside.setStartAfter(pill)
+  beside.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(beside)
+}
+
 export function setRangeEdge(parent: HTMLElement, range: Range, edge: "start" | "end", offset: number) {
   let remaining = offset
   const nodes = Array.from(parent.childNodes)
@@ -149,7 +173,11 @@ export function setRangeEdge(parent: HTMLElement, range: Range, edge: "start" | 
   }
 }
 
-export function createPill(part: FileAttachmentPart | AgentPart | ComputerPart) {
+/** `remove`: the redesign's chip for Hands and its apps: no "@" to be seen, and a press on this takes it out. */
+export function createPill(
+  part: FileAttachmentPart | AgentPart | ComputerPart,
+  remove?: { label: string; title: string },
+) {
   const pill = document.createElement("span")
   pill.textContent = part.content
   pill.setAttribute("data-type", part.type)
@@ -168,6 +196,23 @@ export function createPill(part: FileAttachmentPart | AgentPart | ComputerPart) 
   if (part.type === "computer" && part.app) {
     pill.setAttribute("data-app-key", part.app.key)
     pill.setAttribute("data-app-name", part.app.name)
+  }
+  if (part.type === "computer" && remove && part.content.startsWith("@")) {
+    // The "@" stays in the text: drafts, history and what is sent count its letters.
+    const sigil = document.createElement("span")
+    sigil.dataset.slot = "pill-sigil"
+    sigil.textContent = "@"
+    const name = document.createElement("span")
+    name.dataset.slot = "pill-name"
+    name.textContent = part.content.slice(1)
+    // Not in the Tab order: by keyboard Backspace takes a pill out.
+    const button = document.createElement("button")
+    button.type = "button"
+    button.tabIndex = -1
+    button.dataset.slot = "pill-remove"
+    button.setAttribute("aria-label", remove.label)
+    button.title = remove.title
+    pill.replaceChildren(sigil, name, button)
   }
   pill.setAttribute("contenteditable", "false")
   pill.style.userSelect = "text"

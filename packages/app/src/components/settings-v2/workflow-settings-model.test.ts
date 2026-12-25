@@ -6,6 +6,7 @@ import {
   readWorkflowSettings,
   workflowCeilingsPatch,
   workflowCeilingsResetPatch,
+  workflowFixed,
   workflowModePatch,
   workflowPermission,
   workflowSwitchPatch,
@@ -66,6 +67,45 @@ describe("workflow settings", () => {
     expect(workflowPermission(patch.permission)).toBe("deny")
   })
 
+  test("shows what the engine does where the older tools or a wildcard say something of workflows", () => {
+    // The tools come before all other rules, so a later rule for every tool turns workflows on again.
+    expect(readWorkflowSettings({ tools: { workflow: false }, permission: { "*": "allow" } })).toMatchObject({
+      enabled: true,
+      mode: "allow",
+      toolOff: true,
+    })
+    expect(readWorkflowSettings({ tools: { workflow: false }, permission: { workflow: "ask" } }).enabled).toBe(true)
+    expect(readWorkflowSettings({ tools: { "*": false } }).enabled).toBe(false)
+    expect(workflowPermission({ "*": "allow", "work*": "deny" })).toBe("deny")
+    expect(workflowPermission({ workflow: { "*": "ask", run: "allow", "after-web *": "deny" } })).toBe("allow")
+  })
+
+  test("a choice keeps what the settings file refuses beside it", () => {
+    const permission = { workflow: { "*": "ask", "after-web *": "deny" } } as const
+    expect(workflowModePatch({ permission }, "allow")).toEqual({ permission: { workflow: { "*": "allow" } } })
+    expect(workflowSwitchPatch({ permission }, false, "ask")).toEqual({ permission: { workflow: { "*": "deny" } } })
+    expect(workflowModePatch({ permission: { workflow: {} } }, "allow")).toEqual({ permission: { workflow: "allow" } })
+    // A new rule comes after the one for every tool, so it says again what that one refuses of workflows.
+    const every = { "*": { "*": "allow", "git push *": "deny", "after-web *": "deny" } } as const
+    expect(workflowModePatch({ permission: every }, "ask")).toEqual({
+      permission: { workflow: { "*": "ask", "after-web *": "deny" } },
+    })
+  })
+
+  test("a choice is offered only where it takes effect", () => {
+    expect(workflowFixed(undefined)).toBeUndefined()
+    expect(workflowFixed({ permission: "allow" })).toBeUndefined()
+    expect(workflowFixed({ permission: { "*": "allow", workflow: "ask", bash: "ask" } })).toBeUndefined()
+    expect(workflowFixed({ permission: { workflow: { "*": "ask", "after-web *": "deny" } } })).toBeUndefined()
+    // A rule for more tools after the one for workflows has the last word.
+    expect(workflowFixed({ permission: { workflow: "deny", "*": "allow" } })).toBe("file")
+    expect(workflowFixed({ permission: { workflow: "deny", "work*": "allow" } })).toBe("file")
+    // So has a rule for some runs, and a new one for every run would come after these.
+    expect(workflowFixed({ permission: { workflow: { "*": "deny", run: "allow" } } })).toBe("file")
+    expect(workflowFixed({ permission: { workflow: { "after-web *": "deny" } } })).toBe("file")
+    expect(workflowFixed({ permission: { workflow: "ask" }, locked: ["share", "permission", "tools"] })).toBe("company")
+  })
+
   test("reads the ceilings budget.workflow sets", () => {
     expect(
       readWorkflowSettings({ budget: { workflow: { max_agents: 300, usd: 4.5, minutes: 30, runs: 2 } } }).ceilings,
@@ -100,6 +140,21 @@ describe("workflow settings", () => {
     })
   })
 
+  test("a comma that does not separate thousands is refused in every field", () => {
+    for (const [key, text] of [
+      ["usd", "0,50"],
+      ["usd", "1.234,50"],
+      ["tokens", "1,5"],
+      ["max_agents", "10,0"],
+    ] as const)
+      expect(parseCeiling(key, text)).toEqual({
+        ok: false,
+        message: expect.stringContaining("commas only between thousands"),
+      })
+    expect(parseCeiling("usd", "$1,000.50")).toEqual({ ok: true, value: 1000.5 })
+    expect(parseCeiling("tokens", "2,000,000")).toEqual({ ok: true, value: 2_000_000 })
+  })
+
   test("blanking a saved ceiling writes its default; steps follows the agents in the same save", () => {
     expect(workflowCeilingsPatch({ minutes: 30 }, { minutes: "" })).toEqual({
       ok: true,
@@ -110,6 +165,11 @@ describe("workflow settings", () => {
       patch: { budget: { workflow: { max_agents: 50, steps: 2000 } } },
     })
     expect(ceilingDefault("steps", {})).toBe(4000)
+    // Both blank: 40 steps for each of the default 100 agents, not for each of the 200 that were saved.
+    expect(workflowCeilingsPatch({ max_agents: 200, steps: 100 }, { max_agents: "", steps: "" })).toEqual({
+      ok: true,
+      patch: { budget: { workflow: { max_agents: 100, steps: 4000 } } },
+    })
   })
 
   test("a saved spend or token ceiling cannot be cleared through an update, and says so", () => {

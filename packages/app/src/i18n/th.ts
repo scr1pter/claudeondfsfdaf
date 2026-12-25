@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "แนะนำ",
   "command.category.view": "มุมมอง",
@@ -287,6 +288,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "แนบได้เฉพาะรูปภาพ, PDF หรือไฟล์ข้อความเท่านั้น",
   "prompt.toast.modelAgentRequired.title": "เลือกเอเจนต์และโมเดล",
   "prompt.toast.modelAgentRequired.description": "เลือกเอเจนต์และโมเดลก่อนส่งพร้อมท์",
+  "prompt.zdr.waiting":
+    "ยังไม่ได้ส่ง Vector กำลังตรวจสอบว่าการไม่เก็บรักษาข้อมูลอนุญาตอะไรบ้าง และจะส่งข้อความของคุณเมื่อทราบผล หากคุณแก้ไขข้อความก่อนหน้านั้น ให้ส่งอีกครั้ง",
+  "prompt.zdr.unknown.title": "ข้อความของคุณไม่ได้ถูกส่ง",
+  "prompt.zdr.unknown.description":
+    "Vector ไม่สามารถบอกได้ว่าการไม่เก็บรักษาข้อมูลเปิดอยู่หรือไม่ ข้อความของคุณจึงยังอยู่ที่นี่ ส่งอีกครั้งเพื่อตรวจสอบใหม่",
+  "prompt.zdr.dropped.description":
+    "Vector ยังตรวจสอบข้อความก่อนส่งไม่เสร็จ ข้อความยังอยู่ในช่องข้อความที่คุณเขียนไว้ คุณจึงส่งอีกครั้งได้",
   "prompt.toast.worktreeCreateFailed.title": "ไม่สามารถสร้าง worktree",
   "prompt.toast.sessionCreateFailed.title": "ไม่สามารถสร้างเซสชัน",
   "prompt.toast.shellSendFailed.title": "ไม่สามารถส่งคำสั่งเชลล์",
@@ -309,6 +317,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector เปิดหน้าลงชื่อเข้าใช้ในเบราว์เซอร์ของคุณแล้ว หลังจากคุณอนุมัติ เบราว์เซอร์จะไปยังหน้าที่โหลดไม่ได้ เพราะเอนจินของ Vector ทำงานอยู่บนคอมพิวเตอร์อีกเครื่อง คัดลอกที่อยู่เต็มของหน้านั้นจากแถบที่อยู่แล้ววางที่นี่",
   "mcp.signIn.field": "ที่อยู่ของหน้าที่โหลดไม่ได้",
+  "mcp.signIn.noBrowser": "Vector เปิดเบราว์เซอร์ไม่ได้ เปิดลิงก์นี้บนคอมพิวเตอร์เครื่องนี้เพื่อลงชื่อเข้าใช้: {{url}}",
+  "mcp.signIn.open": "เปิดหน้าลงชื่อเข้าใช้",
   "mcp.signIn.openAgain": "เปิดหน้าลงชื่อเข้าใช้อีกครั้ง",
   "mcp.signIn.finish": "ลงชื่อเข้าใช้ให้เสร็จ",
   "mcp.signIn.problem.invalid": "นี่ไม่ใช่ที่อยู่เว็บ วางที่อยู่เต็มจากแถบที่อยู่ของเบราว์เซอร์",
@@ -428,10 +438,14 @@ export const dict = {
   "toast.workspace.disabled.description": "จะแสดงเฉพาะ worktree หลักในแถบด้านข้าง",
 
   "toast.permissions.autoaccept.on.title": "กำลังยอมรับสิทธิ์โดยอัตโนมัติ",
-  "toast.permissions.autoaccept.on.description":
-    "คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ การเปลี่ยนแปลงบัญชี Vector Cloud การดำเนินการที่ละเอียดอ่อนในเบราว์เซอร์ การใช้คอมพิวเตอร์ และการเรียกเครื่องมือซ้ำ ๆ จะยังคงขออนุญาต",
+  "toast.permissions.autoaccept.on.description": `คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ การเปลี่ยนแปลงบัญชี Vector Cloud การดำเนินการที่ละเอียดอ่อนในเบราว์เซอร์ ${Hands.NAME} และการเรียกเครื่องมือซ้ำ ๆ จะยังคงขออนุญาต`,
   "toast.permissions.autoaccept.off.title": "หยุดยอมรับสิทธิ์โดยอัตโนมัติแล้ว",
   "toast.permissions.autoaccept.off.description": "คำขอสิทธิ์จะต้องได้รับการอนุมัติ",
+  "toast.permissions.mode.failed.title": "Vector เปลี่ยนโหมดไม่ได้",
+  "toast.permissions.mode.unknown.description":
+    "Vector ตรวจสอบไม่ได้ว่าที่นี่จะถามก่อนแก้ไขและรันคำสั่งหรือไม่ ไม่มีการส่งหรือเปลี่ยนแปลงใด ๆ โปรดลองอีกครั้ง",
+  "toast.permissions.mode.refused.description":
+    "การสนทนานี้ถูกตั้งเป็น Manual ในหน้าต่างอื่นหรือคอมพิวเตอร์เครื่องอื่น เปลี่ยนโหมดที่นั่น หรือเริ่มการสนทนาใหม่",
 
   "toast.model.none.title": "ไม่ได้เลือกโมเดล",
   "toast.model.none.description": "เชื่อมต่อผู้ให้บริการเพื่อสรุปเซสชันนี้",
@@ -789,7 +803,7 @@ export const dict = {
   "settings.permissions.section.tools": "เครื่องมือ",
   "settings.permissions.toast.updateFailed.title": "ไม่สามารถอัปเดตสิทธิ์",
   "settings.permissions.page.description":
-    "กฎของแต่ละเครื่องมือสำหรับเอเจนต์ {{agent}} ในโฟลเดอร์นี้ จากการตั้งค่าของคุณและค่าเริ่มต้นของ Vector หากต้องการเปลี่ยนกฎ ให้แก้ไข permission ในไฟล์การตั้งค่าของคุณ",
+    "กฎของแต่ละเครื่องมือสำหรับเอเจนต์ {{agent}} ในโฟลเดอร์นี้ จากการตั้งค่าของคุณและค่าเริ่มต้นของ Vector หากต้องการเปลี่ยนกฎ ให้แก้ไข permission ในไฟล์การตั้งค่าของคุณ ในโหมด Manual นั้น Vector จะถามก่อนการแก้ไขและคำสั่งทุกครั้งที่ไฟล์การตั้งค่าของคุณเองไม่ได้อนุญาตไว้ด้วย",
   "settings.permissions.approved.title": "อนุญาตเสมอแล้ว",
   "settings.permissions.approved.description":
     "สิ่งที่คุณตอบว่าอนุญาตเสมอในโฟลเดอร์นี้ จะยังคงอนุญาตจนกว่าคุณจะปิด Vector ลบรายการออกเพื่อให้ถามอีกครั้ง",
@@ -853,6 +867,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "รันคำสั่งเชลล์นอกแซนด์บ็อกซ์ของเชลล์ อนุญาตเสมอจะให้ทุกคำสั่งหลังจากนี้ที่ใส่ในแซนด์บ็อกซ์ไม่ได้รันนอกแซนด์บ็อกซ์โดยไม่ถาม",
   "settings.permissions.tool.unsandboxed_terminal.description": "เปิดเทอร์มินัลนอกแซนด์บ็อกซ์ของเชลล์ จะถามทุกครั้ง",
+  "session.permission.read.link": "{{name}} เป็นลิงก์ไปยัง {{target}}",
   "session.permission.unsandboxed.command": "คำสั่ง",
 
   "session.delete.failed.title": "ไม่สามารถลบเซสชัน",

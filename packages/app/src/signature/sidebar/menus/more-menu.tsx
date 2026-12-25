@@ -9,10 +9,10 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
-import { createSignal, For, Match, Switch, type JSX } from "solid-js"
+import { createSignal, Match, Switch, type JSX } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import { moreRows, places } from "../../registry/load.glob"
-import type { MoreRowDefinition } from "../../registry/more"
+import type { MoreMenuEntry, MoreRowDefinition } from "../../registry/more"
 import {
   ConnectedGlyph,
   DashboardGlyph,
@@ -23,6 +23,7 @@ import {
   RunsGlyph,
 } from "../glyphs"
 import { moreDetails } from "./more-details"
+import { Keyed } from "../tree/keyed"
 
 // The board's own 16 px drawings, by the row's glyph name. A row with a progress share draws the ring instead.
 const glyphs: Record<string, () => JSX.Element> = {
@@ -41,6 +42,8 @@ const hooks: Record<string, Record<string, string> | undefined> = {
   mcp: { "data-tour": "nav-mcp" },
   plugins: { "data-tour": "nav-plugins" },
 }
+
+const rowOf = (entry: MoreMenuEntry) => (entry.type === "row" ? entry.row : undefined)
 
 export function SidebarMoreMenu() {
   const ctx = useFrameContext()
@@ -63,13 +66,13 @@ export function SidebarMoreMenu() {
         {ctx.t("vxs.sidebar.verb.more")}
       </VxsMenuTrigger>
       <VxsMenuContent width={240} label={ctx.t("vxs.sidebar.verb.more")} data-vxs-sidebar-menu="more">
-        <For each={moreRows.menu(ctx)}>
+        <Keyed each={moreRows.menu(ctx)} by={(entry) => (entry.type === "row" ? entry.row.id : entry.id)}>
           {(entry) => (
             <Switch>
-              <Match when={entry.type === "separator"}>
+              <Match when={entry().type === "separator"}>
                 <VxsMenuSeparator />
               </Match>
-              <Match when={entry.type === "row" && entry.row}>
+              <Match when={rowOf(entry())}>
                 {(row) => (
                   <VxsMenuItem
                     {...hooks[row().id]}
@@ -85,7 +88,7 @@ export function SidebarMoreMenu() {
               </Match>
             </Switch>
           )}
-        </For>
+        </Keyed>
       </VxsMenuContent>
     </VxsMenu>
   )

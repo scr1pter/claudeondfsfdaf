@@ -57,6 +57,33 @@ describe("file HttpApi", () => {
     expect(await Bun.file(path.join(tmp.path, "src", "new.txt")).text()).toBe("inside")
   })
 
+  test("a write keeps the file's byte order mark, and adds none", async () => {
+    await using tmp = await tmpdir({ git: true })
+    const mark = "\ufeff"
+    await Bun.write(path.join(tmp.path, "marked.ps1"), `${mark}one`)
+    await Bun.write(path.join(tmp.path, "plain.ps1"), "one")
+    for (const name of ["marked.ps1", "plain.ps1", "new.ps1"]) {
+      expect((await write(tmp.path, { path: name, content: "two" })).status).toBe(200)
+    }
+    const bytes = async (name: string) => Buffer.from(await Bun.file(path.join(tmp.path, name)).arrayBuffer())
+    expect(await bytes("marked.ps1")).toEqual(Buffer.from(`${mark}two`))
+    expect(await bytes("plain.ps1")).toEqual(Buffer.from("two"))
+    expect(await bytes("new.ps1")).toEqual(Buffer.from("two"))
+  })
+
+  test("a text search finds ten places, or as many as it is asked for", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Bun.write(path.join(tmp.path, "many.txt"), "needle\n".repeat(60))
+    const found = async (limit?: string) => {
+      const response = await request(FilePaths.findText, tmp.path, { pattern: "needle", ...(limit ? { limit } : {}) })
+      return response.status === 200 ? (await response.json()).length : response.status
+    }
+    expect(await found()).toBe(10)
+    expect(await found("50")).toBe(50)
+    expect(await found("201")).toBe(60)
+    expect(await found("0")).toBe(400)
+  })
+
   test("serves read endpoints", async () => {
     await using tmp = await tmpdir({ git: true })
     await Bun.write(path.join(tmp.path, "hello.txt"), "hello")

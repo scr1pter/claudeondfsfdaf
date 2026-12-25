@@ -114,6 +114,7 @@ describe("tool.edit", () => {
         const result = yield* run({ filePath: filepath, oldString: "", newString: "new content" })
 
         expect(result.metadata.diff).toContain("new content")
+        expect(result.metadata.exists).toBe(false)
         expect(yield* load(filepath)).toBe("new content")
       }),
     )
@@ -167,6 +168,7 @@ describe("tool.edit", () => {
         const result = yield* run({ filePath: filepath, oldString: "old content", newString: "new content" })
 
         expect(result.output).toContain("Edit applied successfully")
+        expect(result.metadata.exists).toBe(true)
         expect(yield* load(filepath)).toBe("new content here")
       }),
     )

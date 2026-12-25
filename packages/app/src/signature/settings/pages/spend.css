@@ -1,0 +1,122 @@
+/* Settings › Spend limits (U40B): sizes are the Settings-More board's. */
+html[data-shell="signature"] [data-vxs-spend] [data-part="totals"] {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-spend] dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-vxs-spend] dl > div {
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-spend] dt {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-spend] dd {
+  margin: 2px 0 0;
+  font: var(--vxs-type-row);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="totals"] > p {
+  margin: 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="totals"] > * + p {
+  margin-top: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="totals"] > p[data-part="unmeasured"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="unmeasured"] > strong {
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="columns"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-spend] h3 {
+  margin: 0 0 8px;
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="field"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="field"] > label {
+  flex: 1;
+  min-width: 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="field"] > [data-component="vxs-text-field"] {
+  flex: none;
+  width: 112px;
+  box-sizing: border-box;
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="field"] input {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] [data-vxs-spend] [data-slot="input"]:focus-visible {
+    outline: none !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-spend] :is([data-part="error"], [data-part="none"]) {
+  margin: 8px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="none"] {
+  margin: 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--vxs-hairline);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="paragraph"] {
+  display: block;
+}
+
+html[data-shell="signature"] [data-vxs-spend] [data-part="paragraph"] + [data-part="paragraph"] {
+  margin-top: 6px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-spend]
+  [data-vxs-settings="card-row"]
+  > [data-part="text"]
+  > [data-part="description"] {
+  font-variant-numeric: tabular-nums;
+}

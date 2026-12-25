@@ -1,0 +1,265 @@
+/* Settings pages of U37 (General, Providers, Appearance, Browser): what the shared parts do not draw. */
+
+/* A line of buttons inside a section: General's Restore, the add form under Browser. */
+html[data-shell="signature"] [data-u37="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+/* Appearance › Frame › Inset card: the stage lifts into a card with a rounded top corner. */
+html[data-shell="signature"][data-vxs-window="inset"] [data-vxs-stage] {
+  padding-top: 8px;
+  background: var(--vxs-code) !important;
+}
+
+html[data-shell="signature"][data-vxs-window="inset"] [data-vxs-stage] > * {
+  background: var(--vxs-main);
+  border-top: 1px solid var(--vxs-edge);
+  border-left: 1px solid var(--vxs-edge);
+  border-top-left-radius: 12px;
+  overflow: clip;
+}
+
+/* Browser › Sites: a titled list inside the section. */
+html[data-shell="signature"] [data-u37="sites"] {
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-u37="sites"] > [data-part="head"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-u37="sites"] > [data-part="head"] > [data-part="title"] {
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-u37="sites"] > [data-part="head"] > [data-part="count"] {
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-u37="sites"] > [data-part="description"] {
+  margin: 2px 0 10px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-u37="empty"] {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-u37="site"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 400;
+}
+
+html[data-shell="signature"] [data-u37="site"] > [data-part="host"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The small outlined tag beside a name. */
+html[data-shell="signature"] [data-u37="tag"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  border: 1px solid var(--vxs-hairline);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+/* The board's site row: a 14 px globe, 10 px gaps and Remove 8 px from the edge. */
+html[data-shell="signature"] [data-u37="sites"] [data-vxs-settings="card-row"] {
+  gap: 10px;
+  padding-right: 8px;
+}
+
+html[data-shell="signature"] [data-u37="sites"] [data-vxs-settings="card-row"] > [data-part="glyph"] {
+  width: 14px;
+  height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-u37="sites"] [data-component="vxs-button"] {
+  padding: 0 8px;
+}
+
+/* Beside Remove a choice is as wide as its words. */
+html[data-shell="signature"] [data-u37="sites"] [data-vxs-settings="select"] {
+  min-width: 0;
+}
+
+/* A local site's choice is fixed, not unavailable: it reads like the others. */
+html[data-shell="signature"] [data-u37="fixed"] > [data-vxs-settings="select"]:disabled {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-u37="fixed"] > [data-vxs-settings="select"]:disabled > [data-part="chevron"] {
+  color: var(--vxs-text-3);
+}
+
+/* Providers: cards hang 12 px under the section's line, and the sections stand as on the board. */
+html[data-shell="signature"] [data-u37="card"] {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-u37="name"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-u37="card"] [data-vxs-settings="card-row"] {
+  padding-right: 8px;
+}
+
+html[data-shell="signature"] [data-u37="card"] [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+/* The board's popular rows are 48 px with their line, a note or not. */
+html[data-shell="signature"] [data-u37="card"] [data-vxs-settings="card-row"]:has([data-u37="popular"]) {
+  height: 48px;
+  min-height: 48px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+html[data-shell="signature"] [data-u37="more"] {
+  margin-top: 8px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-u37="more"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-u37="custom"] > [data-part="head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-u37="custom"] > [data-part="head"] > [data-part="title"] {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-u37="custom"] > [data-part="description"] {
+  margin: 2px 0 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--vxs-hairline);
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-u37="custom"] > [data-part="row"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--vxs-text);
+}
+
+/* The board's connected names are medium, its popular glyphs quieter and its buttons 7 px round. */
+html[data-shell="signature"] [data-u37="name"] > span:first-child {
+  font-weight: 500;
+}
+
+html[data-shell="signature"]
+  [data-u37="card"]
+  [data-vxs-settings="card-row"]:has([data-u37="popular"])
+  > [data-part="glyph"] {
+  opacity: 0.7;
+}
+
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-u37="card"][data-u37] [data-component="vxs-button"] {
+  border-radius: 7px;
+}
+
+/* Browser › Local servers: a card of its own under the section's line. */
+html[data-shell="signature"] [data-u37="servers"] {
+  padding: 12px 0 0;
+}
+
+html[data-shell="signature"] [data-u37="server"] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-u37="server"] [data-part="address"] {
+  font-family: var(--vxs-font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-u37="state"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-u37="state"] [data-part="dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-u37="state"][data-up] [data-part="dot"] {
+  background: var(--vxs-ready);
+}

@@ -1,6 +1,7 @@
 import { FreeModelsCard } from "@/components/free-models-card"
 import { createSignal, For, Show } from "solid-js"
-import { useZdrStatus } from "@/features/zdr/use-zdr"
+import { useEngines } from "@/features/zdr/on-screen"
+import { holdAll } from "@/features/zdr/zdr-hold"
 import { askAssistant, type HelpTurn } from "./help-assistant"
 import { helpContextFor, helpDocs } from "./help-retrieval"
 
@@ -17,20 +18,26 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [openDoc, setOpenDoc] = createSignal<string>()
-  const zdr = useZdrStatus()
+  const engines = useEngines()
 
   const ask = async (question: string) => {
     const trimmed = question.trim()
     if (!trimmed || busy()) return
-    setDraft("")
+    setBusy(true)
     setError(undefined)
+    // A suggestion leaves the box alone: a question that was held may stand there.
+    if (draft().trim() === trimmed) setDraft("")
     const next = [...turns(), { role: "user" as const, content: trimmed }]
     setTurns(next)
-    setBusy(true)
     // Ground every question in the same documentation the Docs tab renders,
     // so the assistant cannot describe a control the user cannot look up.
-    const result = await askAssistant(next, helpContextFor(trimmed), zdr.status())
+    const result = await askAssistant(next, helpContextFor(trimmed), () => holdAll(engines))
     setBusy(false)
+    // A held question goes back to the box: left among the turns, the next question would send it along.
+    if (result.held) {
+      setTurns((items) => items.slice(0, -1))
+      setDraft((value) => value || trimmed)
+    }
     if (!result.reply) {
       setError(result.error ?? "The help assistant returned nothing.")
       return
@@ -68,7 +75,7 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
       </header>
 
       <div class="shrink-0 px-3 pt-3">
-        <FreeModelsCard />
+        <FreeModelsCard open={props.open} />
       </div>
 
       <div class="flex shrink-0 gap-1 border-b border-[color:var(--vx-line)] px-3 py-2">

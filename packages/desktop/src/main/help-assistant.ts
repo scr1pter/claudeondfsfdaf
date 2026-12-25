@@ -1,17 +1,25 @@
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 
 // The help assistant runs through the main process for the same reason bug
 // reports do: the packaged renderer is served over a custom protocol and
 // cannot reach vectordev.ai itself. Its request is Vector Local's
 // `help-assistant` source, which Vector Local keeps off unless the user allows it.
+// No zero data retention agreement covers the service, so `hold` is asked first and
+// a question only goes once the engine says zero data retention is off (zdr-hold.ts).
 const API = (process.env.VECTOR_HELP_API_URL || "https://vectordev.ai/api/help").replace(/\/$/, "")
 
 export type HelpTurn = { role: "user" | "assistant"; content: string }
 export type HelpInput = { messages: HelpTurn[]; context: string }
-export type HelpResult = { reply?: string; error?: string }
+export type HelpResult = { reply?: string; error?: string; held?: boolean }
 
-export async function askHelpAssistant(input: HelpInput): Promise<HelpResult> {
+export async function askHelpAssistant(
+  input: HelpInput,
+  hold: () => Promise<ZdrCopy.Hold | undefined>,
+): Promise<HelpResult> {
+  const held = await hold()
+  if (held) return { error: ZdrCopy.outside("help-assistant", held), held: true }
   const response = await Egress.fetch("help-assistant", `${API}/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },

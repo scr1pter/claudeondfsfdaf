@@ -1,4 +1,6 @@
 import { shell } from "electron"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 
 import { getStore, removeStoreFileIfEmpty } from "./store"
 import { vaultSecrets } from "./vault-secrets"
@@ -29,7 +31,13 @@ const LOGIN_KEY = "login"
 const AVATAR_KEY = "avatarUrl"
 
 const SECURE_STORAGE_ERROR = "Vector can't store the GitLab token securely on this system."
+const CANCELLED = "GitLab sign-in was cancelled."
 const NETWORK_ERROR = "Couldn't reach GitLab. Check your internet connection and try again."
+
+// Vector Local's own sentence when it held the request back, so nobody goes looking for a fault in their connection.
+function unreachable(error: unknown) {
+  return new Error(error instanceof EgressGuard.EgressBlocked ? error.message : NETWORK_ERROR)
+}
 
 export type GitlabAuthStatus = {
   configured: boolean
@@ -72,6 +80,8 @@ type DeviceFlow = {
 }
 
 let activeFlow: DeviceFlow | null = null
+// Counts the sign-ins begun, so a code that comes late is known as an earlier one's.
+let begun = 0
 
 function apiHeaders(token: string): Record<string, string> {
   return {
@@ -88,13 +98,14 @@ export async function startDeviceLogin(): Promise<GitlabDeviceLoginStart> {
   if (!vaultSecrets.available()) throw new Error(SECURE_STORAGE_ERROR)
   // Restarting sign-in drops any stale flow so an old poll loop can't race us.
   cancelDeviceLogin()
+  const own = ++begun
 
-  const res = await fetch(`${GITLAB_HOST}/oauth/authorize_device`, {
+  const res = await Egress.fetch("gitlab", `${GITLAB_HOST}/oauth/authorize_device`, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: GITLAB_CLIENT_ID, scope: GITLAB_SCOPE }).toString(),
-  }).catch(() => undefined)
-  if (!res) throw new Error(NETWORK_ERROR)
+  }).catch(unreachable)
+  if (res instanceof Error) throw res
   const data = (await res.json().catch(() => undefined)) as
     | {
         device_code?: string
@@ -112,6 +123,9 @@ export async function startDeviceLogin(): Promise<GitlabDeviceLoginStart> {
       data?.error_description || data?.error || `GitLab rejected the sign-in request (HTTP ${res.status}).`,
     )
   }
+
+  // A newer sign-in has begun: taking its place would leave its poll with nothing that can stop it.
+  if (own !== begun) throw new Error(CANCELLED)
 
   const expiresIn = data.expires_in ?? 900
   activeFlow = {
@@ -159,12 +173,12 @@ export async function completeDeviceLogin(): Promise<GitlabDeviceLoginResult> {
   if (!flow) return { ok: false, error: "No GitLab sign-in is in progress. Start again." }
   try {
     while (true) {
-      if (flow.cancelled) return { ok: false, error: "GitLab sign-in was cancelled." }
+      if (flow.cancelled) return { ok: false, error: CANCELLED }
       if (Date.now() >= flow.expiresAt) return { ok: false, error: "The sign-in code expired. Start again." }
       await pollDelay(flow)
-      if (flow.cancelled) return { ok: false, error: "GitLab sign-in was cancelled." }
+      if (flow.cancelled) return { ok: false, error: CANCELLED }
 
-      const res = await fetch(`${GITLAB_HOST}/oauth/token`, {
+      const res = await Egress.fetch("gitlab", `${GITLAB_HOST}/oauth/token`, {
         method: "POST",
         headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -172,8 +186,8 @@ export async function completeDeviceLogin(): Promise<GitlabDeviceLoginResult> {
           device_code: flow.deviceCode,
           grant_type: "urn:ietf:params:oauth:grant-type:device_code",
         }).toString(),
-      }).catch(() => undefined)
-      if (!res) return { ok: false, error: NETWORK_ERROR }
+      }).catch(unreachable)
+      if (res instanceof Error) return { ok: false, error: res.message }
       const data = (await res.json().catch(() => undefined)) as
         | { access_token?: string; error?: string; error_description?: string }
         | undefined
@@ -199,7 +213,7 @@ export async function completeDeviceLogin(): Promise<GitlabDeviceLoginResult> {
 }
 
 async function finishLogin(token: string): Promise<GitlabDeviceLoginResult> {
-  const res = await fetch(`${GITLAB_API}/user`, { headers: apiHeaders(token) }).catch(() => undefined)
+  const res = await Egress.fetch("gitlab", `${GITLAB_API}/user`, { headers: apiHeaders(token) }).catch(() => undefined)
   if (!res?.ok) return { ok: false, error: "Signed in, but couldn't load your GitLab profile. Try again." }
   const user = (await res.json().catch(() => undefined)) as { username?: string; avatar_url?: string } | undefined
   if (!vaultSecrets.available()) return { ok: false, error: SECURE_STORAGE_ERROR }
@@ -255,7 +269,7 @@ export async function getAuthStatus(): Promise<GitlabAuthStatus> {
   if (!token) return { configured, authenticated: false }
 
   try {
-    const res = await fetch(`${GITLAB_API}/user`, { headers: apiHeaders(token) })
+    const res = await Egress.fetch("gitlab", `${GITLAB_API}/user`, { headers: apiHeaders(token) })
     if (res.status === 401) {
       // The user revoked the token on gitlab.com — treat as signed out.
       logoutGitlab()
@@ -314,11 +328,12 @@ function requireToken(): string {
 export async function listRepos(): Promise<GitlabRepo[]> {
   const token = requireToken()
   // min_access_level=30 (Developer) keeps the list to projects the user can push to.
-  const res = await fetch(
+  const res = await Egress.fetch(
+    "gitlab",
     `${GITLAB_API}/projects?membership=true&min_access_level=30&order_by=last_activity_at&per_page=100`,
     { headers: apiHeaders(token) },
-  ).catch(() => undefined)
-  if (!res) throw new Error(NETWORK_ERROR)
+  ).catch(unreachable)
+  if (res instanceof Error) throw res
   if (res.status === 401) {
     logoutGitlab()
     throw new Error("Your GitLab session expired. Sign in again.")
@@ -330,7 +345,7 @@ export async function listRepos(): Promise<GitlabRepo[]> {
 
 export async function createRepo(input: GitlabCreateRepoInput): Promise<GitlabRepo> {
   const token = requireToken()
-  const res = await fetch(`${GITLAB_API}/projects`, {
+  const res = await Egress.fetch("gitlab", `${GITLAB_API}/projects`, {
     method: "POST",
     headers: { ...apiHeaders(token), "content-type": "application/json" },
     body: JSON.stringify({
@@ -338,8 +353,8 @@ export async function createRepo(input: GitlabCreateRepoInput): Promise<GitlabRe
       visibility: input.private ? "private" : "public",
       ...(input.description?.trim() ? { description: input.description.trim() } : {}),
     }),
-  }).catch(() => undefined)
-  if (!res) throw new Error(NETWORK_ERROR)
+  }).catch(unreachable)
+  if (res instanceof Error) throw res
   if (res.status === 401) {
     logoutGitlab()
     throw new Error("Your GitLab session expired. Sign in again.")

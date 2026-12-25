@@ -1,8 +1,10 @@
 import { Connect } from "@vectordevai/schema/connect"
+import { Hands } from "@vectordevai/schema/hands"
 import { destinationLabel, metadataRunID, verdictLabel } from "@/features/connect/connect-model"
 import { connectConsentDetails, connectConsentDiff } from "@/features/connect/consent"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { goingFirst, runState, type TaskRow } from "@/features/connect/task-rows"
+import { terminalPermissionScope } from "@/pages/session/composer/terminal-permission-scope"
 import type { EngineAnswer, EngineEvent, RemoteRequest, RemoteState, RemoteView } from "./client"
 
 // What the phone's Remote pages show (WP A42), as pure functions of what the computer and Vector's API answer, and
@@ -415,8 +417,12 @@ export function applyMessageEvent(messages: MessageView[], sessionID: string, ev
     const message = find(properties.messageID)
     const target = message?.parts.find((item) => item.id === properties.partID)
     if (!message || !target) return { messages, stale: true }
-    if (target.kind === "text" && properties.field === "text" && typeof properties.delta === "string")
-      Object.assign(target, { text: target.text + properties.delta })
+    if (target.kind !== "text" || properties.field !== "text" || typeof properties.delta !== "string")
+      return { messages: next, stale: false }
+    // The engine says where the words stand: a loaded session may already hold them, or lack the ones before them.
+    const held = typeof properties.at === "number" ? target.text.length - properties.at : 0
+    if (held < 0) return { messages, stale: true }
+    Object.assign(target, { text: target.text + properties.delta.slice(held) })
     return { messages: next, stale: false }
   }
   if (event.type === "message.part.removed") {
@@ -435,6 +441,8 @@ export type PermissionView = {
   directory: string
   title: string
   detail?: string
+  /** What the detail leaves out, and where to see it, and why it asks. */
+  note?: string
   denyOnly?: true
 }
 export type QuestionView = {
@@ -453,11 +461,23 @@ const TITLES: Record<string, string> = {
   websearch: "Search the web",
   external_directory: "Work outside the repository",
   task: "Start an agent",
+  terminal: "Use a terminal",
+  terminal_input: "Type in a terminal",
+  unsandboxed_shell: "Run a command outside the shell sandbox",
+  unsandboxed_terminal: "Open a terminal outside the shell sandbox",
   // Connected tools (CW-23c). `connect_cloud` is left out: its presentation stays held (CN-14).
   connect: "Hand work to a connected tool",
   connect_model: "Send code to a review model",
   connect_write: "Change files with a connected tool's fix",
+  computer_app: `${Hands.NAME} wants to use an app`,
+  computer_sensitive: `${Hands.NAME} asks before a step`,
 }
+
+/** How much of a command, of typed text or of a list of files the card of a permission request shows. */
+const MAX_DETAIL = 2_000
+
+/** Questions about files or folders, which may come from a command that does not name them as they are. */
+const REACHES = new Set(["edit", "external_directory", "read"])
 
 /** One pending permission request, in words, with what it would do. */
 export function permissionView(value: unknown, directory: string): PermissionView | undefined {
@@ -470,18 +490,76 @@ export function permissionView(value: unknown, directory: string): PermissionVie
     ? request.patterns.filter((item): item is string => typeof item === "string")
     : []
   const command = typeof metadata.command === "string" ? metadata.command : undefined
-  const detail = consentDetail(permission, metadata) ?? (command ?? patterns.join("\n")).slice(0, 2_000)
+  const consent = consentDetail(permission, metadata)
+  const typed = terminalDetail(permission, metadata)
+  // What the question on the computer shows: a command with the folder it runs in, and otherwise the files or folders
+  // that are reached, above the change or the command that reaches them.
+  const change = permission === "edit" && typeof metadata.diff === "string" && metadata.diff ? metadata.diff : undefined
+  const asked = PermissionPolicy.asked({ permission, patterns, metadata }).join("\n")
+  const reached = [asked, change?.replaceAll("\r\n", "\n") ?? command].filter(Boolean).join("\n\n")
+  const text = permission === "bash" ? asked : REACHES.has(permission) ? reached : (command ?? asked)
+  const what = PermissionPolicy.readable(typed ?? text)
+  const room = change === undefined ? MAX_DETAIL : Connect.MAX_PHONE_APPROVAL_DIFF
+  // The computer sends these without the app and the step, so only their pattern would be left to show.
+  const hands = PermissionPolicy.handsAsk(permission)
+  // Nobody can allow what they were not shown: that is answered on the computer, or denied here.
+  const missing =
+    hands || consent !== undefined
+      ? undefined
+      : permission === PermissionPolicy.TERMINAL_INPUT && typed === undefined
+        ? "This does not show what would be typed. Allow it on your computer."
+        : what.length > room
+          ? "Too long to show here. Allow it on your computer."
+          : undefined
+  // An edit whose question carries no change names only its files, on the computer too: the change is in the chat there.
+  const names = permission === "edit" && change === undefined && command === undefined
+  // Why it asks, in the computer's words.
+  const reason = typeof metadata.reason === "string" ? PermissionPolicy.readable(metadata.reason.trim()) : ""
+  const note = [missing ?? (names ? "Open it on your computer to see the change." : undefined), reason]
+    .filter(Boolean)
+    .join(" ")
+  const detail = hands
+    ? "Open Vector on your computer to review this request. Here you can only deny it."
+    : (consent ?? head(what, room))
   const denyOnly =
-    PermissionPolicy.requiresConnectConfirmation(permission) &&
-    (permission !== "connect_write" || !Connect.writeApprovalDetails(metadata, Connect.MAX_PHONE_APPROVAL_DIFF))
+    hands ||
+    missing !== undefined ||
+    (PermissionPolicy.requiresConnectConfirmation(permission) &&
+      (permission !== "connect_write" || !Connect.writeApprovalDetails(metadata, Connect.MAX_PHONE_APPROVAL_DIFF)))
   return {
     id: request.id,
     sessionID: request.sessionID,
     directory,
     title: TITLES[permission] ?? `Use ${permission}`,
     ...(detail ? { detail } : {}),
+    ...(note ? { note } : {}),
     ...(denyOnly ? { denyOnly: true } : {}),
   }
+}
+
+const TERMINAL_ACTIONS = {
+  read: "Read its output",
+  wait: "Wait for its output",
+  resize: "Resize it",
+  rename: "Rename it",
+  signal: "Send a signal to its program",
+  close: "Close it and end its process",
+}
+
+/** What would be done to a terminal or typed into it, or undefined when the request does not say. */
+function terminalDetail(permission: string, metadata: Record<string, unknown>) {
+  const scope = terminalPermissionScope({ permission, metadata })
+  if (!scope || (permission === PermissionPolicy.TERMINAL_INPUT && scope.text === undefined && !scope.keys.length))
+    return undefined
+  return [
+    ...(scope.terminal ? [`Terminal: ${scope.terminal}`] : []),
+    ...(scope.action ? [TERMINAL_ACTIONS[scope.action]] : []),
+    ...(scope.signal ? [`Signal: ${scope.signal}`] : []),
+    ...(scope.rename ? [`New name: ${scope.rename}`] : []),
+    ...(scope.text !== undefined ? [`Text to type:\n${scope.text}`] : []),
+    ...(scope.enter ? ["Then presses Enter"] : []),
+    ...(scope.keys.length ? [`Keys to press: ${scope.keys.join(" ")}`] : []),
+  ].join("\n")
 }
 
 export function questionView(value: unknown, directory: string): QuestionView | undefined {
@@ -571,9 +649,13 @@ export function applySessionEvent(rows: SessionRow[], projects: readonly Project
   return next.sort((a, b) => b.updated - a.updated)
 }
 
-/** An answer the computer refused, in words. */
+/**
+ * An answer the computer refused, in words: its own, or the engine's when zero data retention refused a prompt before
+ * anything was saved or sent.
+ */
 export function refusalText(answer: { status: number; body: unknown }) {
-  const error = answer.body && typeof answer.body === "object" ? (answer.body as { error?: unknown }).error : undefined
+  const body = answer.body && typeof answer.body === "object" ? (answer.body as Record<string, unknown>) : {}
+  const error = body.kind === "ZeroDataRetention" ? body : body.error
   const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined
   if (typeof message === "string" && message.trim()) return message.slice(0, 300)
   return answer.status === 404 ? "That was already answered." : "The computer did not do that."

@@ -13,7 +13,7 @@ const react = new Bun.Transpiler({
 Bun.plugin({
   name: "react islands",
   setup(build) {
-    build.onLoad({ filter: /components\/marketing\/(account|download)\/[^/]+\.tsx$/ }, async (args) => ({
+    build.onLoad({ filter: /components[\\/]marketing[\\/](account|download)[\\/][^\\/]+\.tsx$/ }, async (args) => ({
       contents: react.transformSync(await Bun.file(args.path).text()),
       loader: "js",
     }))
@@ -103,7 +103,41 @@ test("the CLI section offers to sign out every terminal and app, and says a GitH
     "<code>vector logout</code> signs out the terminal you run it in. From the next CLI release it also stops its token, so a copy of that token saved as a <code>VECTOR_CLI_TOKEN</code> secret stops working too.",
   )
   // Nothing is signed out until the second click confirms it.
-  expect(html).not.toContain(">Sign out everywhere</button>")
+  expect(html).not.toContain(">Sign out terminals and apps</button>")
+})
+
+test("signing out terminals and apps claims only what it does: the phone app and the website stay signed in", async () => {
+  const html = page({ user: { id: "usr_preview", email: "someone@example.com" } })
+  expect(html).toContain("The Vector phone app and this website stay signed in.")
+  const source = (
+    await Bun.file(path.join(import.meta.dir, "../src/components/marketing/account/CliLaunchPanel.tsx")).text()
+  ).replace(/\s+/g, " ")
+  expect(source).toMatch(/onClick=\{signOutTerminals\}> Sign out terminals and apps <\/button>/)
+  expect(source).toContain(
+    "Every CLI token made before now is stopped. Terminals and the desktop app have to sign in again; the phone app and this website stay signed in.",
+  )
+  expect(source).not.toMatch(/sign out everywhere|every terminal and app is signed out/i)
+})
+
+test("an email link that no longer works is told apart from a sign-in that was stopped, by its code alone", async () => {
+  const { accountLinkExpired } = await import("../src/lib/account-client")
+  const words = "error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired"
+  // The auth service puts the error in the query, the hash or both.
+  expect(accountLinkExpired({ search: `?${words}`, hash: "" })).toBe(true)
+  expect(accountLinkExpired({ search: "", hash: `#${words}` })).toBe(true)
+  expect(accountLinkExpired({ search: `?${words}`, hash: `#${words}&sb=` })).toBe(true)
+  expect(accountLinkExpired({ search: "", hash: "" })).toBe(false)
+  expect(accountLinkExpired({ search: "?code=one-use-code", hash: "" })).toBe(false)
+  // Closing Google's window is not an expired link, and neither is a description anyone can write.
+  expect(
+    accountLinkExpired({ search: "?error=access_denied&error_description=Email+link+has+expired", hash: "" }),
+  ).toBe(false)
+  // The page never reads the description.
+  const source = await Bun.file(
+    path.join(import.meta.dir, "../src/components/marketing/account/AccountPage.tsx"),
+  ).text()
+  expect(source).toContain('location.replace("/login?link=expired")')
+  expect(source).not.toContain("error_description")
 })
 
 test("only a reset link's exchange counts as a recovery, and the new password is set once it has", async () => {

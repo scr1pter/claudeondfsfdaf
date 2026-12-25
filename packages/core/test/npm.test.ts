@@ -235,9 +235,11 @@ describe("Npm.addAs under Vector Local", () => {
     await writePackage(installed, { name: "cached-plugin", main: "index.js" })
     await Bun.write(path.join(installed, "index.js"), "export {}\n")
     local()
+    // The log is one for the process: what other files left in it is not this test's.
+    const others = new Set(Egress.events().map((event) => event.id))
     const exit = await addAs(cache, "cached-plugin@1.0.0")
     expect(Exit.isSuccess(exit) && exit.value.entrypoint).toBeTruthy()
-    expect(Egress.events()).toEqual([])
+    expect(Egress.events().filter((event) => !others.has(event.id))).toEqual([])
   })
 
   test("starts no installer and no git for a package from a host Vector Local does not allow", async () => {

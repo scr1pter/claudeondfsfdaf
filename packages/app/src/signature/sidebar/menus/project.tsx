@@ -1,6 +1,6 @@
 // A repository row's hover actions and its menu (FRAME 3.7, 3.10; More 246-249 and 396-403): New session, then "More"
-// with New session, Edit repository, Trust this repository (only while Vector ignores the repository's own settings),
-// Clear notifications and Close repository. The actions are the ones Home's repository cards run (pages/home.tsx).
+// with New session, New workspace (the agent launcher), Edit repository, Trust this repository (only while Vector ignores
+// the repository's own settings), Clear notifications and Close repository. The actions are the ones Home's repository cards run (pages/home.tsx).
 import {
   VxsMenu,
   VxsMenuContent,
@@ -14,12 +14,13 @@ import { useGlobal } from "@/context/global"
 import { useLayout, type LocalProject } from "@/context/layout"
 import { useNotification } from "@/context/notification"
 import { useProjectTrust } from "@/context/project-trust"
-import { projectTrustPrompt, projectTrustStatus } from "@/context/project-trust-policy"
+import { projectTrustPrompt, projectTrustQuestion, projectTrustStatus } from "@/context/project-trust-policy"
 import { ServerConnection, useServer } from "@/context/server"
 import { useTabs } from "@/context/tabs"
 import { useFrameContext } from "../../frame/frame-context"
 import { DotsGlyph, PlusGlyph } from "../tree/glyphs"
 import { EditRepositoryDialog } from "./edit-project"
+import { useLauncherIn } from "./launcher-in"
 
 export function ProjectActions(props: {
   project: LocalProject
@@ -29,6 +30,7 @@ export function ProjectActions(props: {
   onOpenChange: (open: boolean) => void
 }) {
   const ctx = useFrameContext()
+  const launcherIn = useLauncherIn()
   const layout = useLayout()
   const server = useServer()
   const global = useGlobal()
@@ -45,8 +47,33 @@ export function ProjectActions(props: {
     const projects = global.ensureServerCtx(conn).projects
     projects.open(props.project.worktree)
     projects.touch(props.project.worktree)
-    tabs.newDraft({ server: ServerConnection.key(conn), directory: props.project.worktree })
+    return tabs.newDraft({ server: ServerConnection.key(conn), directory: props.project.worktree })
   }
+
+  // It gives the focus back to what has it as it opens. That is the button from here on: the menu is gone by then, and a
+  // new draft's message box or a row of the list, drawn again just now, may have taken it. A turn later, because the
+  // layout closes an open launcher while the page changes.
+  const launcher = () =>
+    setTimeout(() => {
+      more()?.focus({ preventScroll: true })
+      ctx.bridge.open.launcher()
+    })
+
+  const newWorkspace = () => {
+    const wanted = props.project.worktree
+    if (ctx.bridge.repository() === wanted && ctx.bridge.sessionDirectory() === wanted) return launcher()
+    launcherIn(newSession, launcher)
+  }
+
+  // The repository's own server, whichever one the address names.
+  const marks = () => {
+    const conn = server.current
+    return conn && notification.ensureServerState(ServerConnection.key(conn)).project
+  }
+  const unseen = () =>
+    [props.project.worktree, ...(props.project.sandboxes ?? [])].filter(
+      (directory) => (marks()?.unseenCount(directory) ?? 0) > 0,
+    )
 
   // The trust status is read when the menu opens, so a closed menu costs nothing.
   const target = createMemo(() => {
@@ -101,6 +128,9 @@ export function ProjectActions(props: {
           data-vxs-sidebar-menu="project"
         >
           <VxsMenuItem onSelect={newSession}>{ctx.t("vxs.tree.project.session")}</VxsMenuItem>
+          <VxsMenuItem aria-haspopup="dialog" onSelect={newWorkspace}>
+            {ctx.t("vxs.tree.add.workspace")}
+          </VxsMenuItem>
           <VxsMenuItem aria-haspopup="dialog" onSelect={() => setEditing(true)}>
             {ctx.t("vxs.tree.project.edit")}
           </VxsMenuItem>
@@ -115,7 +145,7 @@ export function ProjectActions(props: {
                     ...where,
                     workspace: current().workspace,
                     // Opened by hand, so it asks the first-time question unless the repository was trusted before.
-                    prompt: trust.answer(where.scope, current().workspace) === "trusted" ? "changed" : "ask",
+                    prompt: projectTrustQuestion(current(), trust.answer(where.scope, current().workspace)),
                   })
                 }}
               >
@@ -124,11 +154,8 @@ export function ProjectActions(props: {
             )}
           </Show>
           <VxsMenuItem
-            onSelect={() =>
-              [props.project.worktree, ...(props.project.sandboxes ?? [])]
-                .filter((directory) => notification.project.unseenCount(directory) > 0)
-                .forEach((directory) => notification.project.markViewed(directory))
-            }
+            disabled={!unseen().length}
+            onSelect={() => unseen().forEach((directory) => marks()?.markViewed(directory))}
           >
             {ctx.t("vxs.tree.project.clear")}
           </VxsMenuItem>

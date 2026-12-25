@@ -886,7 +886,7 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Company switch for computer use (default: true). Enabling it does not grant the user's consent."
+          "description": "Company switch for Vector Hands (default: true). Enabling it does not grant the user's consent."
         },
         "default_app_access": {
           "type": "string",
@@ -2257,6 +2257,10 @@
                 "type": "string"
               },
               "description": "Tools that should only be available to primary agents."
+            },
+            "browser_check": {
+              "type": "boolean",
+              "description": "Not available in Vector 1.99.120 or earlier, which ignores this key. After editing a web page, have the agent open it on the local development server in Vector's browser and check it for errors before it calls the work done (default: false). A repository cannot turn it on."
             },
             "continue_loop_on_deny": {
               "type": "boolean",

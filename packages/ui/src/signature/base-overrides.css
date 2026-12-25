@@ -7,13 +7,27 @@
 @layer base {
   /* SIG 5.11 focus: buttons, chips and segments. */
   html[data-shell="signature"] [data-component^="vxs-"]:focus-visible {
-    outline: 2px solid var(--vxs-focus) !important;
+    outline: var(--vxs-focus-width) solid var(--vxs-focus) !important;
     outline-offset: 2px !important;
+  }
+  /* A text field shows its focus on its border; index.css outlines every input inside it with !important. */
+  html[data-shell="signature"] [data-component="vxs-text-field"] [data-slot="input"]:focus-visible {
+    outline: none !important;
   }
   /* Rows and pills: inset ring, no outline. */
   html[data-shell="signature"] [data-component^="vxs-"][data-focus-ring="inset"]:focus-visible {
     outline: none !important;
-    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--vxs-focus) 85%, transparent) !important;
+    box-shadow: inset 0 0 0 var(--vxs-focus-width) color-mix(in srgb, var(--vxs-focus) 85%, transparent) !important;
+  }
+  /* High contrast: every other ring that a sheet draws gets the same width. `:not(#_)` is
+     always true; it outweighs the sheets' own selectors. */
+  html[data-shell="signature"][data-vector-high-contrast="true"] :focus-visible:not(#_) {
+    outline-width: var(--vxs-focus-width) !important;
+  }
+  @media (prefers-contrast: more) {
+    html[data-shell="signature"] :focus-visible:not(#_) {
+      outline-width: var(--vxs-focus-width) !important;
+    }
   }
   /* Legacy surfaces still on display follow Signature (inline --vector-* on <html> needs !important). */
   html[data-shell="signature"] {
@@ -25,8 +39,24 @@
   html[data-shell="signature"] [data-component="dialog-overlay"] {
     background: var(--vxs-scrim) !important;
   }
+  /* The shared check box in today's dialogs holds its hidden input: placed against the dialog, focusing or clicking it
+     scrolled the form out of sight. */
+  html[data-shell="signature"] [data-component="checkbox"] {
+    position: relative;
+  }
   /* Larger targets setting: Signature buttons only. */
   html[data-shell="signature"][data-vector-larger-targets="true"] button[data-component^="vxs-"] {
     min-height: 42px !important;
+  }
+  /* The boxes these stand in are drawn at a set height, and grow with them: a field's border, a segmented control's
+     border and padding. */
+  html[data-shell="signature"][data-vector-larger-targets="true"] [data-component="vxs-text-field"] {
+    min-height: 44px !important;
+  }
+  html[data-shell="signature"][data-vector-larger-targets="true"] [data-component="vxs-segmented"] {
+    min-height: 46px !important;
+  }
+  html[data-shell="signature"][data-vector-larger-targets="true"] [data-component="vxs-segmented"] [data-slot="thumb"] {
+    height: 42px !important;
   }
 }

@@ -74,9 +74,9 @@ export async function tracingLayer() {
     spanProcessor: new SdkBase.BatchSpanProcessor({
       // With Vector Local on, each batch is decided as the telemetry source before it is sent (allowed when the
       // endpoint is on this computer or the user allowed telemetry), and the exporter's own connection is granted for
-      // it alone.
+      // it alone. While only zero data retention is on, each batch is logged and sent.
       export: (spans, done) => {
-        if (!Egress.policy().enabled) return exporter.export(spans, done)
+        if (!Egress.recording()) return exporter.export(spans, done)
         const url = new URL(`${endpoint}/v1/traces`)
         const decided = Egress.decide({ source: "telemetry", url })
         // code 1 is ExportResultCode.FAILED: the batch is dropped, as when the endpoint cannot be reached.

@@ -4,9 +4,10 @@ import { artifactCryptoReady } from "../../../api/_lib/cloud-agents-artifact"
 import { brainUploadCryptoReady } from "../../../api/_lib/cloud-agents-brain"
 import { createCloudAgentsReadiness } from "../../../api/_lib/cloud-agents-readiness"
 import { runTokenCryptoReady } from "../../../api/_lib/cloud-agents-run-crypto"
+import { planView } from "../../../api/_lib/model-plan-catalog-policy"
 import type { ModelPlanModel } from "../../../api/_lib/model-plan-config"
 import { githubAppFixture } from "./github-app-fixture"
-import { codiumFakes, codiumTestEnvironment } from "./fixture/codium-fakes"
+import { codiumFakes, codiumTestEnvironment, FIXTURE_CREDITS, FIXTURE_PRICES } from "./fixture/codium-fakes"
 
 const KEYS = {
   VECTOR_RUN_TOKEN_SECRET: "fixture-run-readiness-secret-32-characters",
@@ -149,6 +150,23 @@ test("unaccepted, missing, manual-only or locked catalogs do not become availabl
     expect(await createCloudAgentsReadiness({ env: BRAIN, catalog: selected }).agents(io.fetcher)).toBe(false)
   expect(await createCloudAgentsReadiness({ env: KEYS }).agents(io.fetcher)).toBe(false)
   expect(io.fake.openRouter.calls).toEqual([])
+})
+
+test("a model whose largest request is more than the plan's day makes no plan's agents ready by itself", async () => {
+  const io = transport()
+  const argon = CODIUM_TIER_MODELS.find((entry) => entry.id === "google/gemini-4-argon")!
+  const ready = (minPlan: ModelPlanModel["minPlan"]) =>
+    createCloudAgentsReadiness({
+      env: KEYS,
+      catalog: { models: [{ ...argon, minPlan }], qualify: () => true },
+    }).agents(io.fetcher)
+  // The listing shows it to Plus as chosen by name only, which is what an agent run may not count on.
+  expect(planView(argon, "vector-10", () => true)).toMatchObject({ access: true, served: true, manualOnly: true })
+  expect(planView(argon, "vector-50", () => true).manualOnly).toBe(false)
+  expect(await ready("vector-10")).toBe(false)
+  for (const price of FIXTURE_PRICES)
+    process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) * 3)
+  expect(await ready("vector-10")).toBe(true)
 })
 
 test("Brain transport requires its independent gates and real App but no helper selector or listed-brain parent", async () => {

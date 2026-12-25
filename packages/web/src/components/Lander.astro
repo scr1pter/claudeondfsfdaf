@@ -17,8 +17,6 @@ import {
   Network,
   PanelsTopLeft,
   Plus,
-  Radar,
-  Rocket,
   ShieldCheck,
   ScanEye,
   Sparkles,
@@ -29,38 +27,42 @@ import {
   Workflow,
 } from "lucide-react"
 import MarketingNav from "./marketing/MarketingNav.astro"
-import ShotWindow from "./marketing/shots/ShotWindow.astro"
-import { sessionShot } from "./marketing/shots/shots"
+import BoardDemo from "./marketing/BoardDemo.astro"
 import AppShots from "./marketing/AppShots.astro"
 import LanderMotion from "./marketing/LanderMotion.astro"
 import LanderMaterials from "./marketing/LanderMaterials.astro"
 import ReviewPipeline from "./marketing/ReviewPipeline.astro"
 import SiteFooter from "./marketing/SiteFooter.astro"
 import { wordmarkCells } from "../lib/wordmark"
-import { brainRelease } from "../data/vector-releases"
 
-// The landing page is the whole product tour: the hero and its one interactive
-// picture, the self-evolving section, and the card shelf of what Vector does,
-// each card linked to the docs page that covers it in full. The hero stays as short as it was: it says what Vector is,
-// with one emphasis line that labels the brain from brainRelease. The detail lives in the sections below, Vector Brain
-// in the self-evolving section.
+// The landing page: the hero with the app playing in it, what the agent remembers, two more screens, privacy, review, and
+// a shelf of cards, each linked to the docs page that covers it in full.
 
-// The self-evolving agent of desktop 1.99.110, called coming or new by brainRelease: the brain (rules, memory and lessons
-// in one local graph) and documents read into structured knowledge linked to the code, searched on the computer. Its
-// numbers come only from the dated knowledge eval in docs/benchmarks (test/landing-copy.test.ts checks them). The hero
-// deck and the memory card name the release, so the page stays true for readers still on an earlier one.
+/** How the headline ends. The page shows them one after the other. */
+const endings = [
+  "has an agent of its own.",
+  "remembers what you decided.",
+  "can have a judge check its work.",
+  "can review code before you merge.",
+  "runs agents side by side.",
+  "works on your own keys.",
+  "works with a model on your computer.",
+  "hosts Claude Code and Codex too.",
+]
+
+// What Vector Brain does. Each line has to hold for the version people can download.
 const evolvingFacts = [
   {
-    title: "A brain for each repository",
-    text: "Rules, memory, what the agent learns and the documents you give it, in one local graph. It adds to it as it works, and one click undoes anything it learned.",
+    title: "One for each repository",
+    text: "Rules, lessons and documents in one place. One click undoes anything it learned.",
   },
   {
     title: "Linked to your code",
-    text: "Specs, PDFs and docs are read into requirements, limits and decisions, linked to the code they name, and flagged when the code drifts from them.",
+    text: "It reads your specs, ties them to the code, and tells you when the two no longer match.",
   },
   {
-    title: "Only what the task needs",
-    text: 'The tokenomics engine sends the few cards a task needs and stops at its budget. "hi" carries no memory at all, so it costs nothing extra.',
+    title: "Only what it needs",
+    text: "A request carries a few relevant lines, not everything it knows.",
   },
 ]
 
@@ -68,200 +70,183 @@ const evolvingFacts = [
 // (packages/app/src/components/plugins/catalog.tsx — keep the number in step with it).
 const pluginCount = 133
 
-// The shelf of things Vector does, each sentence checked against the code that
-// ships it and linked to the docs section that describes it in full. Order:
-// review, the browser, the agents, where you work with it, what it ships to,
-// then how it keeps itself honest.
 // Privacy in six claims, each checked against the code and /legal/privacy on 17 October 2026.
 // Keep the "coming soon" labels until Codium sales open. The free-model claim must hold for 1.99.108, whose free models
 // are all no-training ones, and from 1.99.109, which adds models that may train behind a label and a one-time
 // acceptance: Vector itself never trains.
 const privacyFacts = [
   {
-    title: "Local first",
-    text: "Sessions, history and checkpoints are saved on your computer, and desktop dictation is transcribed there too.",
+    title: "Saved on your computer",
+    text: "Sessions, history and dictation stay with you.",
   },
   {
-    title: "Straight to your provider",
-    text: "With your own key, prompts go straight to that provider under its terms, never through Vector, and a model on your own computer keeps them there.",
+    title: "Your key, your provider",
+    text: "Prompts go straight there, never through us. With a local model they stay on your computer.",
   },
   {
     title: "No copy on our servers",
-    text: "Vector's servers never keep your prompts or code, except what you choose to send: a share link you publish, public for 30 days at most, or a bug report.",
+    text: "The only exceptions are a share link or a bug report you choose to send.",
   },
   {
     title: "Never trained on",
-    text: "Vector collects nothing for training, and Vector Velocity, our planned model with 550B+ parameters, won't be trained on customers' code.",
+    text: "Vector collects nothing for training.",
   },
   {
-    title: "On Vector's own models",
-    text: "Codium, coming soon, routes only to endpoints OpenRouter records as zero data retention. Requests to free models whose providers don't train ask them not to train on your prompts, and free models whose providers may train are labelled May train on your prompts and sent only after you accept that once. Providers of free models may still keep prompts under their own policies.",
+    title: "Free models and Codium",
+    text: "Free models may keep prompts. Those labelled May train on your prompts are sent only after you accept that once. Codium, coming soon, uses only endpoints listed as zero data retention.",
   },
   {
     title: "Counts, not content",
-    text: "Usage counts are totals like sessions and tokens, never your prompts, code, file names or output. You can switch them off, and crash reports are off by default.",
+    text: "We count sessions and tokens, never prompts, code or file names. You can turn that off.",
   },
 ]
 
+// The shelf of things Vector does, each sentence checked against the code that ships it and linked to its docs.
 const trustCards = [
   {
     icon: GitPullRequest,
-    lead: "Vectorscope reviews your code.",
-    text: "On every pull request and in the app: a summary and comments on the exact lines, never an approval.",
+    lead: "Code review.",
+    text: "Vectorscope comments on the exact lines of a pull request. It never approves one.",
     href: "/docs/vectorscope",
     more: "Read about code review",
   },
   {
     icon: ShieldCheck,
-    lead: "Security gets its own reader.",
-    text: "Touch auth, crypto, SQL, payments or a workflow file and a second, security-only review runs beside the first.",
+    lead: "A second look at security.",
+    text: "Changes to auth, crypto, SQL, payments or workflow files get their own review.",
     href: "/docs/vectorscope#planning",
     more: "Read what the security pass covers",
   },
   {
     icon: Terminal,
-    lead: "Reviewed before you push.",
-    text: "One command runs the same review on your branch, against its merge base, before anyone else sees it.",
+    lead: "Review before you push.",
+    text: "One command checks your branch before anyone else sees it.",
     href: "/docs/vectorscope#before-you-push",
     more: "Read about reviewing before you push",
   },
   {
     icon: AppWindow,
-    lead: "A real browser, not screenshots.",
-    text: "Vector opens a Chromium view in its own window: the agent drives the page, and you can take it over.",
+    lead: "Its own browser.",
+    text: "The agent drives the page. You can take over.",
     href: "/docs/browser-agent",
     more: "Read about the controlled browser",
   },
   {
     icon: ScanEye,
-    lead: "It sees what it clicked.",
-    text: "Every action hands back the page text, the clickable elements, runtime errors, console errors and pages that failed to load.",
+    lead: "It sees what broke.",
+    text: "After each action it reads the page, the errors and what failed to load.",
     href: "/docs/browser-agent#controlled-browser",
     more: "Read what the browser reports back",
   },
   {
     icon: Lock,
-    lead: "Localhost until you approve.",
-    text: "The browser opens local pages only until you approve an origin, and refuses to type into password or card fields.",
+    lead: "You approve new sites.",
+    text: "Until then it opens local pages only. It won't type into password or card fields.",
     href: "/docs/browser-agent#sensitive-steps",
     more: "Read about the browser's guardrails",
   },
   {
     icon: Network,
-    lead: "Run agents side by side.",
-    text: "Start as many as you like: each works in its own git worktree, or a managed copy when a worktree won't do.",
+    lead: "Agents side by side.",
+    text: "Each one works in its own copy of the repository.",
     href: "/docs/parallel-agents",
     more: "Read about agent workspaces",
   },
   {
     icon: Waypoints,
-    lead: "Agents talk where you link them.",
-    text: "Wire a team everyone-to-everyone or through one coordinator; a message to a pair you never linked is refused.",
+    lead: "Agents that talk.",
+    text: "Link the ones that should. The rest can't.",
     href: "/docs/parallel-agents#coordinated-runs",
     more: "Read about agent teams",
   },
   {
     icon: GitBranch,
-    lead: "Agents split their own work.",
-    text: "One agent delegates to nine built-in subagents — and four of them cannot edit a file, whatever the repo config says.",
+    lead: "Agents split the work.",
+    text: "One agent can hand parts to nine built-in subagents. Four of them can't edit files.",
     href: "/docs/subagents",
     more: "Read about subagents and specialists",
   },
   {
     icon: Workflow,
-    lead: "One objective, many agents.",
-    text: "Vector plans the task graph itself, gives each task its own agent and model, and runs them in dependency order.",
+    lead: "One goal, many agents.",
+    text: "Vector plans the tasks and runs them in order, each with its own agent and model.",
     href: "/docs/parallel-agents#coordinated-runs",
     more: "Read about coordinated runs",
   },
   {
     icon: PanelsTopLeft,
-    lead: "An editor beside the agent.",
-    text: "Switch to Editor to search the repository, open files in tabs and edit them yourself, while the same agent keeps the task.",
+    lead: "An editor.",
+    text: "Search, open and edit files yourself while the agent works.",
     href: "/docs/desktop-app#agent-editor",
     more: "Read about Agent and Editor",
   },
   {
     icon: SquareTerminal,
-    lead: "The whole agent in your terminal.",
-    text: "Install @vectordevai/cli and the same agent runs in any shell, Vectorscope reviews included. Free with a Vector account.",
+    lead: "Also in your terminal.",
+    text: "Install @vectordevai/cli and use the same agent in any shell.",
     href: "/docs/terminal-agent",
     more: "Read about the Vector CLI",
   },
   {
     icon: Blocks,
-    lead: `${pluginCount} plugins, one click each.`,
-    text: "GitHub, Linear, Sentry, Supabase and Stripe connect from the catalog, and any MCP server you write plugs in beside them.",
+    lead: `${pluginCount} plugins.`,
+    text: "GitHub, Linear, Sentry, Supabase, Stripe and more. Or add your own MCP server.",
     href: "/docs/mcp-and-plugins",
     more: "Read about plugins and MCP",
   },
   {
-    icon: Rocket,
-    lead: "Ship from your own accounts.",
-    text: "Connect Vercel and Supabase and deploy on your own tokens, encrypted on your machine.",
-    href: "/docs/cloud-services",
-    more: "Read about Vector Cloud",
-  },
-  {
-    icon: Radar,
-    lead: "Deploys check themselves.",
-    text: "Vector scans the build for leaked secrets, health-checks the live URL, and reads the provider's logs back.",
-    href: "/docs/cloud-services",
-    more: "Read what Vector checks before it publishes",
-  },
-  {
     icon: GitFork,
     lead: "GitHub and GitLab.",
-    text: "Pull requests and review on GitHub, sign-in, repositories and pushes on GitLab.",
+    text: "Pull requests and reviews on GitHub. Sign-in, repositories and pushes on GitLab.",
     href: "/docs/cloud-services",
     more: "Read about the integrations",
   },
   {
     icon: BadgeCheck,
-    lead: "A second check on done.",
-    text: "Turn the judge on and a read-only subagent weighs your request, the changed files and the test output.",
+    lead: "A judge.",
+    text: "Turn it on and a read-only agent checks the result against your request.",
     href: "/docs/verified-completion",
     more: "Read about verified completion",
   },
   {
     icon: Split,
-    lead: "Merge the hunks you trust.",
-    text: "Tick the parts of an agent's diff you want and Vector merges a patch built from only those.",
+    lead: "Merge only what you want.",
+    text: "Tick the parts of a diff you like. Leave the rest.",
     href: "/docs/checkpoints#review",
     more: "Read about selective merges",
   },
   {
     icon: Eye,
-    lead: "Watch it type.",
-    text: "Follow mode opens the file an agent is about to change and tints those lines in that agent's own colour.",
-    href: "/docs/multiplayer#follow",
+    lead: "Follow along.",
+    text: "See the file an agent is about to change, with its lines marked.",
+    href: "/docs/desktop-app#follow",
     more: "Read about Follow mode",
   },
   {
     icon: Sparkles,
-    lead: "Free models with your Vector account.",
-    text: "Sign in to Vector and its free models are provided by Vector at no cost to you, stopping at their limits instead of switching to a paid one. From desktop 1.99.109, every free OpenRouter model that can use tools and whose terms allow Vector to provide it, plus OpenRouter's Free Models Router, with the ones that may train on your prompts labelled and asked about once.",
+    lead: "Free models.",
+    text: "They come with your account and stop at their limit instead of charging you.",
     href: "/docs/models#free-models",
     more: "Read about Free models inside of Vector",
   },
   {
     icon: Coins,
-    lead: "Spend from reported tokens.",
-    text: "Each run of Vector's own agent records the tokens your provider reported and prices them at catalog rates where the model has a price, then ranks the models you actually use.",
+    lead: "See what a run cost.",
+    text: "Worked out from the tokens your provider reports, for models with a listed price.",
     href: "/docs/tokenomics",
     more: "Read about the tokenomics engine",
   },
   {
     icon: Bot,
-    lead: "Run the other agents too.",
-    text: "Claude Code, Codex, Cursor CLI and other coding agents you installed yourself can run in a Vector workspace, each with its own sign-in.",
+    lead: "Bring other agents.",
+    text: "Run Claude Code, Codex or Cursor CLI in Vector with your own sign-in.",
     href: "/docs/external-agents",
     more: "Read about running other agents",
   },
   {
     icon: Laptop,
-    lead: "Memory stays yours.",
-    text: `${brainRelease.since} rules, memory and the documents you add are stored and searched on your computer, and Settings → Memory lets you read, edit, undo or forget any of it.`,
+    lead: "Your memory.",
+    text: "Read, edit, undo or forget any of it in Settings. It is kept on your computer.",
     href: "/docs/brain",
     more: "Read about Vector Brain",
   },
@@ -297,14 +282,13 @@ const trustCards = [
           </h1>
 
           <p class="headline">
-            <span class="headline-lead">The self-evolving AI agentic harness&nbsp;that</span>{" "}
-            <span class="headline-rotate" data-scramble aria-hidden="true">has an agent of its own.</span>
-            <span class="sr-only">The self-evolving AI agentic harness that has an agent of its own, can have a judge check its work before calling it done, sets up your database and deploys it, runs subagents in batches of up to eight, lets a trusted teammate join from the terminal, runs in your terminal too, prices each run from the tokens your provider reported, hosts Claude, Codex and Cursor alongside its own agent, and is planning Vector Velocity, a model with 550B+ parameters.</span>
+            <span class="headline-lead">The devtool for solopreneurs and <span class="headline-word">micro-startups</span>&nbsp;that</span>{" "}
+            <span class="headline-rotate" data-scramble={JSON.stringify(endings)} aria-hidden="true">{endings[0]}</span>
+            <span class="sr-only">The devtool for solopreneurs and micro-startups that {endings.map((ending) => ending.slice(0, -1)).join(", ")}.</span>
           </p>
 
           <p class="hero-deck simple-deck">
-            An AI agentic harness for the repository on your computer: plan, edit, run and ship with Vector's own agent.
-            Low-cost by design, and self-evolving with Vector Brain, {brainRelease.lede}.
+            For people who write code and work with agents. Not for vibe coding.
           </p>
 
           <div class="simple-actions">
@@ -318,29 +302,22 @@ const trustCards = [
         </div>
 
         <div class="showcase simple-showcase" aria-label="Interactive preview of the Vector interface" data-ambient>
-          <ShotWindow shot={sessionShot} class="product-window" />
-          <p class="showcase-note">
-            An interactive preview — switch the branch, open Tasks, Changes or the terminal, fold the todos. The desktop
-            app connects it to your real repository and agents.
-          </p>
+          <div class="product-window">
+            <BoardDemo board="Chat" story="prompt" label="From one sentence to a reviewed change" priority>
+              <p class="showcase-note">Click around. This is the next version of Vector, on sample data.</p>
+            </BoardDemo>
+          </div>
         </div>
       </div>
     </section>
 
     <section id="evolving" data-chapter="Self-evolving" class="story" aria-labelledby="evolving-title">
       <div class="story-copy" data-reveal-group>
-        <h2 id="evolving-title" class="story-title" data-reveal>An agent that learns you and your&nbsp;company.</h2>
-        <p class="story-subtitle" data-reveal>Vector Brain: every session starts from what the last one learned.</p>
+        <h2 id="evolving-title" class="story-title" data-reveal>It remembers how you&nbsp;work.</h2>
+        <p class="story-subtitle" data-reveal>Each session starts with what the last one learned.</p>
         <p class="story-body" data-reveal>
-          Vector Brain is Vector's own technology. Give it your specs, PDFs and docs once. It reads them on your
-          computer, links them to the code that implements them, and keeps what proved useful in runs that passed. Then,
-          offline, with a code graph and retrieval of its own, it gives your model only the few lines of them that bear
-          on each request.
-        </p>
-        <p class="story-body" data-reveal>
-          Your prompts, your data, your Vector: the brain lives on your computer, you choose who runs the model for each
-          request, and you can see, undo or erase what it learned. Free models labelled May train on your prompts are
-          the exception.
+          Give Vector Brain your specs and docs once. It reads them on your computer and sends the model only the lines
+          a request needs. You can see, undo or erase what it learned.
         </p>
         <ul class="story-facts" data-reveal>
           {
@@ -352,13 +329,8 @@ const trustCards = [
             ))
           }
         </ul>
-        <p class="story-body" data-reveal>
-          On Vector's knowledge eval of 19 October 2026, recall through code links brought in the governing requirement
-          for 40 of 40 tasks, against 1 of 40 by keywords alone, at 131 tokens a request on average. The eval is five
-          short specs and 58 requests written alongside the feature, not an independent benchmark.
-        </p>
         <div class="story-action" data-reveal>
-          <a class="landing-pill" href="/docs/documents">Read about documents and code links</a>
+          <a class="landing-pill" href="/docs/documents">Read about documents</a>
         </div>
       </div>
     </section>
@@ -370,8 +342,7 @@ const trustCards = [
         <p class="story-kicker" data-reveal>Privacy</p>
         <h2 id="privacy-title" class="story-title" data-reveal>Your code lives on your&nbsp;computer.</h2>
         <p class="story-subtitle" data-reveal>
-          Vector's servers keep no copy of your prompts, Vector never trains on your code, and you pick who runs the
-          model.
+          We keep no copy of your prompts and never train on your code.
         </p>
         <ul class="story-facts" data-reveal>
           {
@@ -394,9 +365,7 @@ const trustCards = [
         <p class="story-kicker" data-reveal>Coming soon</p>
         <h2 id="code-review-title" class="story-title" data-reveal>Done, judged, then&nbsp;reviewed.</h2>
         <p class="story-subtitle story-subtitle-long" data-reveal>
-          Soon, turning on code review in the desktop app's settings will send each task you run there that changes
-          files to Vectorscope, Vector's code review agent, once the work is done. With LLM-as-a-judge on, the judge
-          checks the work first.
+          Soon Vectorscope can review each task when it's done. With the judge on, that checks it first.
         </p>
         <div class="story-figure" data-reveal>
           <ReviewPipeline id="code-review-diagram" tone="landing" />
@@ -421,11 +390,10 @@ const trustCards = [
           </svg>
         </div>
         <h2 id="trust-title" class="trust-title" data-reveal>
-          An agent you can <strong>trust</strong><br class="trust-break" /> is one that <strong>shows its work</strong>.
+          Everything <strong>else</strong> it does.
         </h2>
         <p class="trust-sub" data-reveal>
-          {trustCards.length} of them, in detail — code review, the browser, coordinated agents, the judge, the ledger.
-          Every card opens the documentation behind it.
+          Each card opens its docs.
         </p>
       </div>
 
@@ -513,21 +481,7 @@ const trustCards = [
   const initScramble = () => {
     const node = document.querySelector<HTMLElement>("[data-scramble]")
     if (!node) return () => {}
-    // Each phrase completes the same opening clause, so the headline always
-    // reads as one sentence rather than a label with a caption. None names the
-    // brain, whose release label a phrase cannot carry, or a desktop-only
-    // feature such as the Run Guard.
-    const phrases = [
-      "has an agent of its own.",
-      "can have a judge check its work.",
-      "sets up your database and deploys.",
-      "runs subagents in batches of up to eight.",
-      "lets a teammate join from the terminal.",
-      "runs in your terminal too.",
-      "prices each run from reported tokens.",
-      "hosts Claude, Codex, and Cursor too.",
-      "is planning Vector Velocity, a 550B+ parameter model.",
-    ]
+    const phrases: string[] = JSON.parse(node.dataset.scramble!)
     const stages = Array.from(document.querySelectorAll<HTMLElement>("[data-hero-stage]"))
     const progress = document.querySelector<HTMLElement>("[data-hero-progress]")
     const selectStage = (index: number) => {
@@ -1247,6 +1201,8 @@ const trustCards = [
     font-size: 12.5px;
     color: var(--ink-40);
   }
+  .product-window :global(.bar) { position: relative; justify-content: center; }
+  @media (min-width: 641px) { .product-window :global(.replay) { position: absolute; right: 0; } }
 
   /* ---- responsive ---- */
 
@@ -1273,6 +1229,9 @@ const trustCards = [
     padding-bottom: clamp(24px, 4vw, 48px) !important;
   }
   .simple-hero { max-width: 760px; }
+  .headline-word { white-space: nowrap; }
+  /* Two lines, as long as there is room for the first. */
+  @media (min-width: 1100px) { .headline-lead { white-space: nowrap; } }
   .simple-deck { max-width: 560px; margin-top: 18px; font-size: 17px; line-height: 1.6; color: var(--ink-55); }
   .simple-actions { margin-top: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
   .simple-cta { width: auto; min-width: 0; margin: 0; padding-inline: 26px; }

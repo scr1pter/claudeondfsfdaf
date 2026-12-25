@@ -18,6 +18,7 @@ import {
   Schedule,
   Schema,
   Scope,
+  Stream,
   SynchronizedRef,
   Types,
 } from "effect"
@@ -25,6 +26,7 @@ import { Integration } from "@vectordevai/schema/integration"
 import { Credential } from "./credential"
 import { State } from "./state"
 import { EventV2 } from "./event"
+import type { Location } from "./location"
 import { IntegrationConnection } from "./integration/connection"
 import { ProcessIsolation } from "./process-isolation"
 
@@ -122,11 +124,33 @@ export class CodeRequiredError extends Schema.TaggedErrorClass<CodeRequiredError
 
 export class AuthorizationError extends Schema.TaggedErrorClass<AuthorizationError>()("Integration.Authorization", {
   cause: Schema.Defect(),
-}) {}
+}) {
+  // A session records this as the reason its turn failed, where people it is shared with can read it. The cause can hold
+  // a provider's or a plugin's own text, so it stays out of the sentence.
+  override get message() {
+    return "Your provider sign-in failed or could not be renewed. Check your connection, then sign in again."
+  }
+}
 
 export type Error = CodeRequiredError | AuthorizationError
 
 export const Event = Integration.Event
+
+/**
+ * When the connections an open folder sees may have changed: its own integrations did, or a key or sign-in, which all
+ * folders share, was added, changed or removed in another one. Another folder setting up its integrations, as it does
+ * whenever one opens, changes nothing here, so it is left out: answering it rebuilt every open folder's models.
+ */
+export function changes(events: EventV2.Interface, location: Location.Ref) {
+  const elsewhere = (event: EventV2.Payload) =>
+    event.location !== undefined &&
+    (event.location.directory !== location.directory || event.location.workspaceID !== location.workspaceID)
+  return Stream.merge(
+    events.subscribe(Event.Updated).pipe(Stream.filter((event) => !elsewhere(event))),
+    // Its own come with an Updated of their own.
+    events.subscribe(Event.ConnectionUpdated).pipe(Stream.filter(elsewhere)),
+  )
+}
 
 export const Ref = Integration.Ref
 export type Ref = Integration.Ref
@@ -208,6 +232,13 @@ export interface Interface extends State.Transformable<Draft> {
     readonly cancel: (attemptID: AttemptID) => Effect.Effect<void>
   }
 }
+
+/**
+ * What a provider lists beside its key's variable: names that say where it is, or where the file of its sign-in is. The
+ * first connection is the one in use.
+ */
+export const PLACE =
+  /_(ACCOUNT|ACCOUNT_ID|BASE_URL|CREDENTIALS|ENDPOINT|GATEWAY_ID|HOST|LOCATION|PRODUCT_ID|PROJECT|PROJECT_ID|REGION|RESOURCE_NAME)$/
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/Integration") {}
 
@@ -328,6 +359,7 @@ export const locationLayer = Layer.effect(
         .filter((method) => method.type === "env")
         .filter(() => providerEnvironmentAllowed(entry?.ref.id ?? ""))
         .flatMap((method) => method.names.filter((name) => process.env[name]))
+        .toSorted((a, b) => Number(PLACE.test(a)) - Number(PLACE.test(b)))
         .map((name) => ({ type: "env" as const, name }))
       return [...credentials, ...env]
     })

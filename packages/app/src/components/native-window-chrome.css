@@ -8,9 +8,24 @@
   user-select: none;
 }
 
-/* Signature: no strip; the sidebar's chrome row and the header are the drag regions. */
-[data-vector-native-window-chrome][data-variant="signature"] {
-  background: transparent;
+/* Signature: a colour of its own and a line under it, over the shell and under every menu, drawer and dialog. */
+html[data-shell="signature"] [data-vector-native-window-chrome] {
+  z-index: 1;
+  background: var(--vxs-strip);
+  box-shadow: inset 0 -1px 0 var(--vxs-edge);
+}
+
+/* The system's own colours drop shadows. */
+@media (forced-colors: active) {
+  html[data-shell="signature"] [data-vector-native-window-chrome] {
+    box-sizing: border-box;
+    border-bottom: 1px solid ButtonBorder;
+  }
+}
+
+/* A menu or picker that reaches over the strip in a low window takes its clicks itself. */
+html[data-shell="signature"][data-vector-native-chrome] [data-popper-positioner] {
+  app-region: no-drag;
 }
 
 [data-vector-native-window-drag] {
@@ -20,7 +35,7 @@
   pointer-events: auto;
 }
 
-html[data-vector-native-chrome] [data-vector-shell] {
+html[data-vector-native-chrome] :is([data-vector-shell], [data-vxs-shell]) {
   padding-top: max(var(--vector-native-chrome-height), env(safe-area-inset-top, 0px)) !important;
 }
 
@@ -35,13 +50,17 @@ html[data-vector-native-chrome] [data-vector-floating-sidebar-toggle] {
 
 html[data-vector-native-chrome] [data-vector-codespace]:not([data-embedded="true"]),
 html[data-vector-native-chrome] [data-vector-pull-requests],
-html[data-vector-native-chrome] [data-vector-agent-launcher-overlay],
 html[data-vector-native-chrome] [data-component="dialog-v2"],
 html[data-vector-native-chrome] [data-component="dialog-overlay"] {
   top: var(--vector-native-chrome-height) !important;
 }
 
-html[data-vector-native-chrome] [data-vector-agent-launcher] {
+/* The new design's launcher is one of its own dialogs. */
+html[data-vector-native-chrome]:not([data-shell="signature"]) [data-vector-agent-launcher-overlay] {
+  top: var(--vector-native-chrome-height) !important;
+}
+
+html[data-vector-native-chrome]:not([data-shell="signature"]) [data-vector-agent-launcher] {
   max-height: calc(100dvh - var(--vector-native-chrome-height) - 40px) !important;
 }
 

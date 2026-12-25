@@ -2,14 +2,18 @@ import type { Session } from "@vectordevai/sdk/v2/client"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { createStore, produce } from "solid-js/store"
 import { Persist, persisted, removePersisted, draftPersistedKeys } from "@/utils/persist"
+import { sentDrafts } from "./plan-mode-scope"
 import { ServerConnection, useServer } from "./server"
 import { createEffect, getOwner, onCleanup, startTransition } from "solid-js"
-import { useLocation, useNavigate, useParams } from "@solidjs/router"
+import { useBeforeLeave, useIsRouting, useLocation, useNavigate, useParams } from "@solidjs/router"
 import { usePlatform } from "./platform"
+import { useWslServers } from "@/wsl/context"
 import { uuid } from "@/utils/uuid"
 import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
 import { sessionHref } from "@/utils/session-route"
+import { sameRepository, updatedDraft } from "./draft-tab"
 import { createTabMemory } from "./tab-memory"
+import { leaveFor, movesAlone } from "@/utils/type-behind"
 
 export type SessionTab = {
   type: "session"
@@ -48,6 +52,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
   init: () => {
     const server = useServer()
     const platform = usePlatform()
+    const wsl = useWslServers()
     const fallback = server.key
     const [store, setStore, _, ready] = persisted(
       {
@@ -68,8 +73,12 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     const navigate = useNavigate()
     const location = useLocation()
     const memory = createTabMemory(getOwner())
+    const isRouting = useIsRouting()
+    // A move made inside a transition is not told to the router's own signal before it is over.
+    const drafts = { opening: 0 }
+    const routing = () => isRouting() || drafts.opening > 0
+    useBeforeLeave((event) => leaveFor(event.to, { path: () => location.pathname + location.search, routing }))
 
-    const closing = new Set<string>()
     let recentWrite = 0
     let recentValue: string | undefined
 
@@ -96,15 +105,24 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     createEffect(() => {
       if (!ready() || !recentReady()) return
       const servers = new Set(server.list.map(ServerConnection.key))
-      const next = store.filter((tab) => servers.has(tab.server))
+      // A server under WSL is in the list only while it runs. Its tabs and drafts wait for it while it starts, and until
+      // the desktop has said which ones there are.
+      const away = (key: ServerConnection.Key) =>
+        key.startsWith("wsl:") &&
+        !!platform.wslServers &&
+        (wsl.data?.servers.some((item) => item.config.id === key) ?? true)
+      const next = store.filter((tab) => servers.has(tab.server) || away(tab.server))
       if (next.length !== store.length) {
         for (const tab of store) {
-          if (!servers.has(tab.server)) memory.remove(tabKey(tab))
+          if (!next.includes(tab)) memory.remove(tabKey(tab))
         }
         setStore(() => next)
       }
       if (recent.key && !next.some((tab) => tabKey(tab) === recent.key)) setRecentKey(undefined)
     })
+
+    // The sessions that drafts became while another page covered them: the browser's history still names the draft.
+    const promoted = new Map<string, SessionTab>()
 
     const navigateTab = (tab: Tab) => {
       const href = tabHref(tab)
@@ -118,7 +136,6 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       const key = tabKey(tab)
       const draftID = tab.type === "draft" ? tab.draftID : undefined
       const nextTab = store[index + 1] ?? store[index - 1]
-      closing.add(key)
       void startTransition(() => {
         setStore(
           produce((tabs) => {
@@ -128,7 +145,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         if (recent.key === key) setRecentKey(nextTab && tabKey(nextTab))
         if (nextTab) navigateTab(nextTab)
         else navigate("/")
-      }).finally(() => closing.delete(key))
+      })
       memory.remove(key)
       if (draftID) removeDraftPersisted(draftID)
     }
@@ -138,6 +155,9 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         const next = { type: "session" as const, ...tab }
         const existing = store.find((item) => tabKey(item) === tabKey(next))
         if (existing) return existing
+        // The open chat asks for its tab again whenever that is gone. Once its server is deleted the effect above takes
+        // the tab away each time, so without this the two would go on for ever and the window would stop answering.
+        if (!server.list.some((conn) => ServerConnection.key(conn) === next.server)) return next
         void startTransition(() => {
           setStore(
             produce((tabs) => {
@@ -163,9 +183,19 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         if (!tab || tab.type !== "draft") throw new Error(`Draft not found: ${draftID}`)
         return tab
       },
-      /** `send` submits the prompt as soon as the draft can, starting the agent. */
-      newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string, options?: { send?: boolean }) {
+      /** The drafts that still exist, or undefined until they have been read. */
+      drafts: () => (ready() ? store.flatMap((tab) => (tab.type === "draft" ? [tab.draftID] : [])) : undefined),
+      /**
+       * `send` submits the prompt as soon as the draft can, starting the agent. `replace` puts the draft in the place
+       * of the page that opened it, so Back does not land on a page that only leads here.
+       */
+      newDraft(
+        draft: Omit<DraftTab, "type" | "draftID">,
+        prompt?: string,
+        options?: { send?: boolean; replace?: boolean; mention?: "computer" },
+      ) {
         const draftID = uuid()
+        drafts.opening++
         void startTransition(() => {
           setStore(
             produce((tabs) => {
@@ -174,25 +204,41 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           )
           navigate(
             prompt
-              ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}${options?.send ? "&send=1" : ""}`
+              ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}${options?.send ? "&send=1" : ""}${options?.mention ? `&mention=${options.mention}` : ""}`
               : draftHref(draftID),
+            { replace: options?.replace },
           )
-        })
+        }).finally(() => drafts.opening--)
         return draftID
       },
-      updateDraft(draftID: string, draft: Partial<Omit<DraftTab, "type" | "draftID">>) {
+      /** `at`: only while the draft is still in that repository, asked when the change is made. */
+      updateDraft(
+        draftID: string,
+        draft: Partial<Omit<DraftTab, "type" | "draftID">>,
+        at?: Pick<DraftTab, "server" | "directory">,
+      ) {
         void startTransition(() => {
           setStore(
             (tab) => tab.type === "draft" && tab.draftID === draftID,
-            produce((tab) => Object.assign(tab, draft)),
+            produce((tab) => {
+              if (tab.type !== "draft" || (at && !sameRepository(tab, at))) return
+              Object.assign(tab, updatedDraft({ ...tab }, draft))
+            }),
           )
         })
+      },
+      /** The session a draft became under another page in this run, while that session is there. */
+      sentTo: (draftID: string | undefined) => {
+        const session = draftID ? promoted.get(draftID) : undefined
+        return session && tabHref(session)
       },
       promoteDraft(draftID: string, session: Omit<SessionTab, "type">) {
         // Keep the replacement and navigation atomic so /new-session never renders
         // after its backing draft tab has been removed from the store.
         const active = location.pathname === "/new-session" && location.query.draftId === draftID
         const next = { type: "session" as const, ...session }
+        if (!active) promoted.set(draftID, next)
+        sentDrafts.set(draftID, session.sessionId)
         void startTransition(() => {
           setStore(
             produce((tabs) => {
@@ -201,7 +247,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
             }),
           )
           if (recent.key === `draft:${draftID}`) setRecentKey(tabKey(next))
-          if (active) navigateTab(next)
+          if (active) movesAlone(() => navigateTab(next))
         })
         memory.remove(`draft:${draftID}`)
         removeDraftPersisted(draftID)
@@ -213,17 +259,21 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         )
         if (index !== -1) removeTab(index)
       },
-      removeServer(key: ServerConnection.Key) {
+      /** `stay`: the page that asks is not one of the server's own, so it stays when the server in use goes. */
+      removeServer(key: ServerConnection.Key, options?: { stay?: boolean }) {
         const drafts = store.flatMap((tab) => (tab.type === "draft" && tab.server === key ? [tab.draftID] : []))
         const removed = store.filter((tab) => tab.server === key).map(tabKey)
         setStore((tabs) => tabs.filter((tab) => tab.server !== key))
         for (const key of removed) memory.remove(key)
         if (recent.key && removed.includes(recent.key)) setRecentKey(undefined)
         for (const draftID of drafts) removeDraftPersisted(draftID)
-        if (server.key === key) navigate("/")
+        for (const [draftID, session] of promoted) if (session.server === key) promoted.delete(draftID)
+        if (server.key === key && !options?.stay) navigate("/")
       },
       removeSessions: (input: SessionTabsRemovedDetail) => {
         const targetServer = input.server ?? server.key
+        for (const [draftID, session] of promoted)
+          if (session.server === targetServer && input.sessionIDs.includes(session.sessionId)) promoted.delete(draftID)
         const removed = store
           .filter(
             (tab) => tab.type === "session" && tab.server === targetServer && input.sessionIDs.includes(tab.sessionId),

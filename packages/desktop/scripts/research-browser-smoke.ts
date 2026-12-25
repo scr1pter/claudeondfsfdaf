@@ -19,7 +19,9 @@
 // - RTCPeerConnection from such a fresh frame gathers no address outside the proxy;
 // - a 401 Basic challenge gets no credentials, an NTLM or Negotiate challenge is cancelled before Chromium answers it,
 //   and a TLS site that asks for a client certificate gets none (the smoke trusts its own test certificate in the
-//   research slots, as a test CA would be; it needs openssl, and says skip without it). Whether Windows would have
+//   research slots, as a test CA would be; it needs openssl, and says skip without it). On Linux a made-up client
+//   certificate waits in the store of a home folder of the smoke's own, so Electron really asks which to send; this
+//   needs certutil and pk12util (libnss3-tools), and says skip without them. Whether Windows would have
 //   sent the user's own sign-in to a local-intranet host is a manual check on Windows: this shows only that the
 //   challenge never reaches Chromium's answer;
 // - no File System Access picker opens after a trusted click, from the page or a frame its click made, on the TLS site
@@ -35,7 +37,7 @@
 //   finds no window but Vector's own).
 
 import { existsSync, readFileSync } from "node:fs"
-import { mkdtemp } from "node:fs/promises"
+import { mkdir, mkdtemp } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -72,7 +74,11 @@ async function launch() {
     stdout: "pipe",
     stderr: "inherit",
     // No proxy of the machine's own, so every request is decided as the smoke sets it up.
-    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", DISPLAY: process.env.DISPLAY ?? "" },
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: (await certified(out)) ?? process.env.HOME ?? "",
+      DISPLAY: process.env.DISPLAY ?? "",
+    },
   })
   // A check that hangs (a page that never answers) ends the run instead of holding it.
   const timer = setTimeout(() => child.kill(), LIMIT_MS)
@@ -92,4 +98,41 @@ async function launch() {
     ),
   )
   process.exit(checks.every((check) => check.ok) ? 0 : 1)
+}
+
+// A home folder whose certificate store holds a made-up client certificate; undefined where it cannot be made.
+async function certified(out: string) {
+  if (process.platform !== "linux") return
+  const home = path.join(out, "home")
+  const store = path.join(home, ".pki", "nssdb")
+  await mkdir(store, { recursive: true })
+  const [key, cert, bundle] = ["key.pem", "cert.pem", "client.p12"].map((name) => path.join(out, name))
+  const subject = "/O=Made up employer/CN=made-up-person"
+  const steps = [
+    [
+      "openssl",
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "1",
+      "-subj",
+      subject,
+    ],
+    ["openssl", "pkcs12", "-export", "-inkey", key, "-in", cert, "-out", bundle, "-passout", "pass:made-up"],
+    ["certutil", "-N", "-d", `sql:${store}`, "--empty-password"],
+    ["pk12util", "-i", bundle, "-d", `sql:${store}`, "-W", "made-up", "-K", ""],
+  ]
+  for (const [program, ...args] of steps) {
+    if (!Bun.which(program)) return
+    const step = Bun.spawn([program, ...args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })
+    if ((await step.exited) !== 0) return
+  }
+  return home
 }

@@ -7,6 +7,7 @@ import {
   projectTrustJobCheckout,
   projectTrustParent,
   projectTrustPrompt,
+  projectTrustQuestion,
   projectTrustRecord,
   projectTrustStatus,
 } from "./project-trust-policy"
@@ -20,10 +21,10 @@ describe("trust wording", () => {
     expect(dict["project.trust.dialog.title"]).toBe("Trust this repository?")
   })
 
-  // A guest's approval is refused, so the guest is told who decides instead of being asked or told to try again.
-  test("an invited guest is told that the person who invited them decides", () => {
-    expect(dict["project.trust.host.title"]).toBe("Only the host can trust this repository")
-    expect(dict["project.trust.host.description"]).toContain("until the person who invited you trusts it")
+  // Anybody else's approval is refused, so they are told who decides instead of being asked or told to try again.
+  test("who is not the owner is told that the owner decides", () => {
+    expect(dict["project.trust.host.title"]).toBe("Only the owner can trust this repository")
+    expect(dict["project.trust.host.description"]).toContain("until the owner of this Vector trusts it")
   })
 
   // "Not now" leaves the repository untrusted, and the engine keeps the user's own language servers and formatters
@@ -70,7 +71,7 @@ describe("who may trust a repository", () => {
     ).toEqual([
       "components/project-trust-prompt.tsx",
       "components/settings-v2/everywhere.tsx",
-      "components/settings-v2/project-trust.tsx",
+      "components/settings-v2/use-repository-trust.ts",
       "context/project-trust.tsx",
     ])
     // The engine's approval itself is called in one place, which the dialog and Settings go through.
@@ -133,6 +134,20 @@ describe("projectTrustPrompt", () => {
     expect(projectTrustPrompt(ignored, "trusted")).toBe("changed")
   })
 
+  // Another window, a terminal or another Vector may have withdrawn the trust this window remembers giving.
+  test("asks as the first time, not about changed settings, when trust was withdrawn elsewhere", () => {
+    const status = { ...ignored, workspace: "/work/app", trusted: false }
+    expect(projectTrustPrompt(projectTrustStatus({ ...status, changed: false }), "trusted")).toBe("ask")
+    expect(projectTrustPrompt(projectTrustStatus({ ...status, changed: true }), "trusted")).toBe("changed")
+    // An older engine does not say which it is.
+    expect(projectTrustPrompt(projectTrustStatus(status), "trusted")).toBe("changed")
+    expect(projectTrustStatus({ ...status, changed: "yes" })).toBeUndefined()
+    // The repository's menu asks the same question, whatever was answered before.
+    expect(projectTrustQuestion({ changed: false }, "trusted")).toBe("ask")
+    expect(projectTrustQuestion({ changed: true }, "trusted")).toBe("changed")
+    expect(projectTrustQuestion({ changed: true }, "dismissed")).toBe("ask")
+  })
+
   test("never asks for a project with no Vector settings of its own", () => {
     // `ignored` alone means only the user's own language servers, formatters and MCP servers are held back.
     expect(projectTrustPrompt({ ignored: true, settings: false }, undefined)).toBeUndefined()
@@ -156,7 +171,7 @@ describe("projectTrustPrompt", () => {
     expect(projectTrustPrompt(undefined, undefined)).toBeUndefined()
   })
 
-  test("never asks an invited guest, whose approval the server always refuses", () => {
+  test("never asks who is not the owner, whose approval the server always refuses", () => {
     expect(projectTrustPrompt({ ...ignored, approvable: false }, undefined)).toBeUndefined()
     expect(projectTrustPrompt({ ...ignored, approvable: false }, "trusted")).toBeUndefined()
     expect(projectTrustPrompt({ ...ignored, approvable: true }, undefined)).toBe("ask")
@@ -226,7 +241,7 @@ describe("projectTrustStatus", () => {
 })
 
 describe("projectTrustHostDecides", () => {
-  test("tells an invited guest that the host decides about a repository's ignored settings", () => {
+  test("tells who is not the owner that the owner decides about a repository's ignored settings", () => {
     expect(projectTrustHostDecides({ ...ignored, approvable: false })).toBe(true)
   })
 

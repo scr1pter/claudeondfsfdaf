@@ -5,13 +5,16 @@ import type { Task } from "@vectordevai/schema/task"
 import {
   answerPermission,
   composer,
+  escapeSettings,
   expect,
+  flip,
   harness,
   lastUserText,
   newProject,
   newSession,
   openProject,
   openSettings,
+  permissionDock,
   restartEngine,
   sendPrompt,
   test,
@@ -80,7 +83,7 @@ test("a workflow the agent writes asks with its plan, runs its stages, and repor
   await sendPrompt(page, `Survey alpha and beta in a workflow ${ask}`)
 
   // The ask shows the plan: its title, its ceilings and one line per stage.
-  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+  const dock = permissionDock(page)
   const plan = dock.locator('[data-component="workflow-plan"]')
   await expect(plan).toContainText(title)
   await expect(plan.locator('[data-slot="workflow-plan-ceilings"]')).not.toBeEmpty()
@@ -99,8 +102,8 @@ test("a workflow the agent writes asks with its plan, runs its stages, and repor
   await finished.click()
   await expect(finished).toHaveAttribute("aria-expanded", "true")
   await item.getByRole("button", { name: title, exact: true }).click()
-  await expect(item.locator(".vector-bg-tasks-phase")).toHaveCount(2)
-  await expect(item.locator('.vector-bg-tasks-phase[data-state="done"]')).toHaveCount(2)
+  await expect(item.locator("li[data-state]")).toHaveCount(2)
+  await expect(item.locator('li[data-state="done"]')).toHaveCount(2)
 
   // The engine ran every stage: each item's agent got its own prompt with its item as data, and the summary ran after
   // them.
@@ -127,13 +130,6 @@ test("Stop ends a running workflow and Resume finishes it, reusing the agents th
   page,
   model,
 }) => {
-  test.fail(true, "bug: Resume on a stopped workflow fails it at once and never reruns the stopped stage")
-  // Repro: start a workflow of two explore stages, one answering at once and one held; press Stop on its card in
-  // Background tasks while the held stage runs, open the stopped card under Finished and press Resume. Expected: the
-  // stopped stage runs again (the quick one is reused) and the run completes. Actual: no model request is made, the
-  // card turns "Failed" with "A workflow agent was stopped." and the stopped stage shows "0/1 · 1 skipped". The
-  // runner keeps a cancelled node as final even with retryFailed (engine/src/orchestration/runner.ts, the `reused`
-  // check), then stops the run on it.
   const project = await newProject("workflow-stop")
   const ask = token("stop-run")
   const quick = token("quick-part")
@@ -244,7 +240,7 @@ test("a saved workflow starts from /workflow once its plan is checked", async ({
   await finished.click()
   const item = card(panel, "Survey the docs")
   await item.getByRole("button", { name: "Survey the docs", exact: true }).click()
-  await expect(item.locator('.vector-bg-tasks-phase[data-state="done"]')).toHaveCount(1)
+  await expect(item.locator('li[data-state="done"]')).toHaveCount(1)
   // The stage ran once as a subagent (chats() leaves subagent turns out), and the main session had only its own turn.
   const stages = (await model.hits()).filter((hit) => hit.kind === "chat" && hit.parent)
   expect(
@@ -257,15 +253,11 @@ test("a saved workflow starts from /workflow once its plan is checked", async ({
 /** Flips Settings > Agents > Workflows and waits until the global config file holds it. */
 async function switchWorkflows(page: Page, on: boolean) {
   const settings = await openSettings(page, "Agents")
-  const workflows = settings.locator('[data-component="workflow-settings"]')
-  await workflows.locator('[data-component="switch"]').filter({ hasText: "Workflows" }).locator('[data-slot="switch-control"]').click()
-  const control = workflows.getByRole("switch", { name: "Workflows", exact: true })
-  await (on ? expect(control).toBeChecked() : expect(control).not.toBeChecked())
+  await flip(settings, "Workflows", on)
   const saved = expect.poll(() => (globalConfig().permission as Record<string, unknown> | undefined)?.workflow)
   // Off writes "deny"; on writes the run mode the card shows (ask first, or allow within the limits).
   await (on ? saved.not.toBe("deny") : saved.toBe("deny"))
-  await page.keyboard.press("Escape")
-  await expect(settings).toBeHidden()
+  await escapeSettings(page)
 }
 
 /** What the engine's instance for `directory` says about workflows. */
@@ -308,17 +300,8 @@ test("a prompt sent right after Workflows is switched off no longer offers the w
   page,
   model,
 }) => {
-  // bug: the global config update (engine server/routes/instance/httpapi/handlers/global.ts configUpdate) answers
-  // before the reload it starts: it forks disposeAllInstancesAndEmitGlobalDisposed, which invalidates every location
-  // and then disposes the open folders one after another, the newest last. Until the project's folder is reloaded its
-  // prompts run on the old config. Repro: switch Settings > Agents > Workflows off, close Settings and send a prompt at
-  // once: the model is offered the workflow tool (run4: the prompt started 2.9 s after the save, while the reload was
-  // still disposing other folders). Expected: a prompt sent after the switch shows off runs without the tool. The window
-  // grows with the number of open folders, so a run with few of them can pass.
-  test.fail(true, "bug: a prompt sent right after Settings turns Workflows off still gets the workflow tool")
-  // Folders the engine has open before the project, as a user with several repositories has: the reload disposes them
-  // first, which holds the window open long enough for a prompt typed at a user's pace (run5, with few folders open, the
-  // project reloaded 1.1 s after the save and the prompt came 3.8 s after it).
+  // Folders the engine has open before the project, as a user with several repositories has: the save answers before
+  // they have reloaded, and they reload first, so a prompt typed at a user's pace reaches the project before its turn.
   const others = path.join(harness().root, "home", `workflow-others-${Date.now().toString(36)}`)
   for (const index of Array.from({ length: 24 }, (_, index) => index)) {
     await mkdir(path.join(others, String(index)), { recursive: true })

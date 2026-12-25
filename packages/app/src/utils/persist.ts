@@ -108,7 +108,7 @@ function quota(error: unknown) {
   return false
 }
 
-type Evict = { key: string; size: number }
+type Evict = { key: string; value: string }
 
 function evict(storage: Storage, keep: string, value: string) {
   const total = storage.length
@@ -122,10 +122,10 @@ function evict(storage: Storage, keep: string, value: string) {
     if (name.startsWith(FOLLOWUP_PREFIX)) continue
     if (name === keep) continue
     const stored = storage.getItem(name)
-    items.push({ key: name, size: stored?.length ?? 0 })
+    items.push({ key: name, value: stored ?? "" })
   }
 
-  items.sort((a, b) => b.size - a.size)
+  items.sort((a, b) => b.value.length - a.value.length)
 
   for (const item of items) {
     storage.removeItem(item.key)
@@ -140,7 +140,19 @@ function evict(storage: Storage, keep: string, value: string) {
     }
   }
 
+  // It fits nowhere, so nothing is lost for it: the drafts and settings that made room come back.
+  putBack(storage, items)
   return false
+}
+
+/** Each on its own: one the storage refuses does not cost the rest. */
+function putBack(storage: Storage, items: Evict[]) {
+  for (const item of items) {
+    try {
+      storage.setItem(item.key, item.value)
+      cacheSet(item.key, item.value)
+    } catch {}
+  }
 }
 
 function write(storage: Storage, key: string, value: string) {
@@ -152,6 +164,7 @@ function write(storage: Storage, key: string, value: string) {
     if (!quota(error)) throw error
   }
 
+  const former = storage.getItem(key)
   try {
     storage.removeItem(key)
     cacheDelete(key)
@@ -163,6 +176,7 @@ function write(storage: Storage, key: string, value: string) {
   }
 
   const ok = evict(storage, key, value)
+  if (!ok && former !== null) putBack(storage, [{ key, value: former }])
   return ok
 }
 
@@ -528,6 +542,13 @@ function resolveTarget(target: PersistTarget, platform: Platform): PersistTarget
   }
 }
 
+/** Where a target is kept, for a value that is read and written at once instead of held in a store. */
+export function storageOf(target: PersistTarget, platform: Pick<Platform, "platform" | "storage">) {
+  if (platform.platform === "desktop" && platform.storage) return platform.storage(target.storage)
+  if (!target.storage) return localStorageDirect()
+  return localStorageWithPrefix(target.storage)
+}
+
 export function removePersisted(
   target: { storage?: string; legacyStorageNames?: string[]; key: string },
   platform?: Platform,
@@ -565,11 +586,7 @@ export function persisted<T>(
 
   const isDesktop = platform.platform === "desktop" && !!platform.storage
 
-  const currentStorage = (() => {
-    if (isDesktop) return platform.storage?.(config.storage)
-    if (!config.storage) return localStorageDirect()
-    return localStorageWithPrefix(config.storage)
-  })()
+  const currentStorage = storageOf(config, platform)
 
   const legacyStorage = (() => {
     if (!isDesktop) return localStorageDirect()
@@ -641,7 +658,11 @@ export function persisted<T>(
     return api
   })()
 
-  const [state, setState, init] = makePersisted(store, { name: config.key, storage })
+  const [state, setState, init] = makePersisted(store, {
+    name: config.key,
+    storage,
+    sync: platform.syncStore?.(config.storage, config.key),
+  })
 
   const isAsync = init instanceof Promise
   const [ready] = createResource(

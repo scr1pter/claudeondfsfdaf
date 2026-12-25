@@ -2266,8 +2266,9 @@ describe("tool.task", () => {
       expect(flags.backgroundSubagents).toBe(true)
       expect(def.description).toContain("automated <task-notification> message")
       // Model-facing calls use batches, and a one-item batch can still hand its brief off to the background. The
-      // parameter says once that background is the default. Checked on a copy: Bun's toMatchObject writes its matchers
-      // into the object it is given, and this schema is cached for every later test file in the process.
+      // parameter says once that background is the default. Checked on a copy: toMatchObject writes its matchers into the
+      // object it is given, and every instance and later test file in this process shares this schema, which the
+      // registry then could not clone.
       expect(structuredClone(def.jsonSchema)).toMatchObject({
         required: ["tasks"],
         properties: { background: { type: "boolean", description: expect.stringContaining("Background by default") } },
@@ -5401,6 +5402,19 @@ describe("subagent limits", () => {
           conversationID: chat.id,
           rootSessionID: chat.id,
         })
+        // The task list says why each one waits, and gives a running one no reason.
+        const manager = yield* TaskManager.Service
+        const listed = yield* manager.list({ sessionID: chat.id })
+        const reasons = ids.map((id) => {
+          const task = listed.tasks.find((item) => item.id === id)
+          return [task?.status, task?.queuedReason]
+        })
+        expect(reasons).toEqual([
+          ["running", undefined],
+          ["running", undefined],
+          ["queued", SLOTS],
+          ["queued", SLOTS],
+        ])
 
         yield* children.release(ids[0])
         yield* pollWithTimeout(

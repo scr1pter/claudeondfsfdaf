@@ -12,7 +12,9 @@ const plain = (text: string) =>
 
 test("the Permissions docs say the last matching rule decides, as the engine evaluates it", async () => {
   const engine = await read("../engine/src/permission/index.ts")
-  expect(engine).toContain(".findLast((rule) => Wildcard.match(permission, rule.permission)")
+  expect(engine).toMatch(
+    /rulesets\s*\.flat\(\)\s*\.findLast\(\s*\(rule\) =>\s*Wildcard\.match\(permission, rule\.permission\) &&/,
+  )
 
   const text = plain(await read("src/pages/docs/permissions.astro"))
   expect(text).toContain("The last rule in the list whose permission and pattern both match decides")

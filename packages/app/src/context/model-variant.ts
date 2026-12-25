@@ -120,10 +120,13 @@ export function getConfiguredAgentVariant(input: { agent: Agent | undefined; mod
   return input.agent.variant
 }
 
-export function resolveModelVariant(input: VariantInput) {
+/** `saved` is the effort any session chose last for the model. A Default chosen here is a choice, so it stays. */
+export function resolveModelVariant(input: VariantInput & { saved?: string }) {
   if (input.selected === null || input.selected === "default" || input.selected === "none") return undefined
-  if (input.selected) return normalizeModelVariant(input.selected, input.variants)
-  return normalizeModelVariant(input.configured, input.variants)
+  return (
+    normalizeModelVariant(input.selected || input.configured, input.variants) ??
+    normalizeModelVariant(input.saved, input.variants)
+  )
 }
 
 export function cycleModelVariant(input: VariantInput) {

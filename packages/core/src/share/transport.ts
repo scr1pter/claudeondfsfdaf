@@ -1,5 +1,6 @@
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { Option, Schema } from "effect"
+import { EgressAttribution } from "../local-mode/attribution"
 import { Egress } from "../local-mode/egress"
 import { LocalPolicy } from "../local-mode/policy"
 import { LocalSources } from "../local-mode/sources"
@@ -11,6 +12,19 @@ export function shareID(url: string) {
   if (!match)
     throw new PublicSession.Error({ code: "INVALID", message: "Use a Vector share URL: https://vectordev.ai/s/<id>." })
   return match[1]!
+}
+
+/**
+ * Logs, on the network log, a share link that was not made or updated because the conversation is held to zero data
+ * retention. Nothing is logged once zero data retention is off.
+ */
+export function refusedShare(sessionID: string) {
+  EgressAttribution.run({ sessionID }, () =>
+    Egress.refused(
+      { source: LOCAL_SOURCE.id, url: "https://vectordev.ai", method: "POST" },
+      { reason: "Sharing stores the conversation on Vector's servers." },
+    ),
+  )
 }
 
 export function accountOwner(token: string | undefined) {

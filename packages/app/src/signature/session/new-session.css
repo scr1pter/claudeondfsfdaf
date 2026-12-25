@@ -1,0 +1,419 @@
+/*
+ * New session (Chat view=new) and its first run (Onboarding step=welcome): the dot field, the brand tile and headline,
+ * the composer's column, the "Get set up" card, the offline notice and the recent projects. The composer itself is
+ * composer/docks.css and composer/chips.css. The route's box and the header's room are frame/frame.css.
+ */
+
+/*
+ * The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which draws small text a pixel higher than the
+ * boards do; the universal rule has no specificity.
+ */
+html[data-shell="signature"] [data-vxs-part="new-body"],
+html[data-shell="signature"] [data-vxs-part="new-body"] * {
+  text-rendering: auto;
+}
+
+/* ---- The column ---- */
+
+html[data-shell="signature"] [data-vxs-part="new-body"] {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  /* The column measures its own room: a short stage or an open terminal moves the headline up. */
+  container: vxs-new / size;
+  font-family: var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="new-field"] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle at center, var(--vxs-field-dot) 1px, transparent 1.5px);
+  background-size: 20px 20px;
+  -webkit-mask-image: radial-gradient(ellipse 60% 50% at 50% 30%, #000, transparent 70%);
+  mask-image: radial-gradient(ellipse 60% 50% at 50% 30%, #000, transparent 70%);
+}
+
+@media (forced-colors: active) {
+  html[data-shell="signature"] [data-vxs-part="new-field"] {
+    display: none;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-part="new-column"] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+html[data-shell="signature"] [data-vxs-part="new-hero"] {
+  flex: none;
+  padding: 176px 32px 0;
+  text-align: center;
+}
+
+/* The terminal takes 240 px and more from the bottom. */
+html[data-shell="signature"] [data-vxs-new-session][data-terminal] [data-vxs-part="new-hero"] {
+  padding-top: 56px;
+}
+
+html[data-shell="signature"] [data-vxs-part="new-tile"] {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0 auto;
+  border-radius: 8px;
+  background: var(--vxs-gradient-brand);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 4px 14px rgba(124, 77, 255, 0.22);
+  color: #0f0d19;
+}
+
+html[data-shell="signature"] [data-vxs-part="new-hero"] h1 {
+  margin: 16px 0 24px;
+  font: var(--vxs-type-headline);
+  letter-spacing: var(--vxs-type-headline-spacing);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="new-dock"] {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 784px;
+  margin: 0 auto;
+  padding: 0 32px;
+}
+
+/* While the saved draft is read: the composer's room, so nothing moves when it comes. */
+html[data-shell="signature"] [data-vxs-part="new-loading"] {
+  height: 144px;
+}
+
+/* ---- Recent projects ---- */
+
+html[data-shell="signature"] [data-vxs-part="new-recents"] {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 32px 24px;
+}
+
+html[data-shell="signature"] [data-vxs-part="new-recents"] > [data-slot="label"] {
+  flex: none;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="new-recents"] > [data-slot="pills"] {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: min(720px, 100%);
+}
+
+html[data-shell="signature"] [data-component="vxs-new-pill"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 28px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: transparent;
+  font: 400 13px/18px var(--vxs-font-ui);
+  white-space: nowrap;
+  color: var(--vxs-text-row);
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-new-pill"][data-kind="add"] {
+  padding-left: 10px;
+}
+
+html[data-shell="signature"] [data-component="vxs-new-pill"][aria-pressed="true"] {
+  border-color: var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-component="vxs-new-pill"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-component="vxs-new-pill"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-component="vxs-new-pill"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+html[data-shell="signature"] [data-component="vxs-new-pill"] > [data-slot="name"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-component="vxs-new-pill"] > [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+}
+
+/* ---- A short stage: the headline gives up its room, then the column scrolls as one ---- */
+
+@container vxs-new (max-height: 520px) {
+  html[data-shell="signature"] [data-vxs-part="new-column"] {
+    overflow-y: auto;
+  }
+
+  html[data-shell="signature"] [data-vxs-part="new-hero"] {
+    padding-top: clamp(24px, calc(100cqh - 344px), 176px);
+  }
+
+  html[data-shell="signature"] [data-vxs-new-session][data-terminal] [data-vxs-part="new-hero"] {
+    padding-top: clamp(24px, calc(100cqh - 344px), 56px);
+  }
+
+  html[data-shell="signature"] [data-vxs-part="new-recents"] {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+/* ---- The offline notice (concept 4.6): an outline card 12 px above the composer ---- */
+
+html[data-shell="signature"] [data-vxs-part="new-offline"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="new-offline"] > [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-part="new-offline"] > [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-part="new-offline"] [data-slot="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="new-offline"] [data-slot="detail"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+/* ---- The first run: the column starts higher, scrolls as one, and the card stands over the composer ---- */
+
+html[data-shell="signature"] [data-vxs-new-session][data-setup] [data-vxs-part="new-column"] {
+  overflow-y: auto;
+}
+
+html[data-shell="signature"] [data-vxs-new-session][data-setup] [data-vxs-part="new-hero"] {
+  padding-top: 128px;
+}
+
+html[data-shell="signature"] [data-vxs-new-session][data-setup] [data-vxs-part="new-dock"] {
+  padding-bottom: 32px;
+}
+
+@container vxs-new (max-height: 700px) {
+  html[data-shell="signature"] [data-vxs-new-session][data-setup] [data-vxs-part="new-hero"] {
+    padding-top: clamp(24px, calc(100cqh - 572px), 128px);
+  }
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] {
+  align-self: center;
+  box-sizing: border-box;
+  width: 560px;
+  max-width: 100%;
+  margin-bottom: 12px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+  background: var(--vxs-main);
+  text-align: left;
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] > [data-slot="head"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] h2 {
+  margin: 0;
+  font: 600 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="count"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 11px 14px 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] li + li {
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="mark"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -1px;
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] li[data-state="busy"] [data-slot="mark"] {
+  color: var(--vxs-running);
+}
+
+/* The number's ring: the accent on the step to do now, grey on one that can wait, faint on one that is locked. */
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="number"] {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-active-border);
+  border-radius: 50%;
+  font: 500 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] li[data-state="later"] [data-slot="number"] {
+  border-color: var(--vxs-hairline-strong);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] li[data-state="locked"] [data-slot="number"] {
+  border-color: var(--vxs-hairline);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="detail"] {
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="error"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="setup"]
+  li[data-state="locked"]
+  :is([data-slot="title"], [data-slot="detail"]) {
+  color: var(--vxs-text-3);
+}
+
+/* Read out, never drawn. */
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="status"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="actions"]:empty {
+  display: none;
+}
+
+/* The board's small buttons: 24 tall with 7 px corners, 10 px sides on the filled ones and 8 on the quiet ones. */
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-part="setup"][data-vxs-part] [data-component="vxs-button"] {
+  padding: 0 10px;
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-part="setup"] [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+/* The first run's board draws Send a shade fainter than the Chat board does. In the layer that carries the legacy
+   button rules' own `!important` (composer/docks.css). */
+@layer base {
+  html[data-shell="signature"] [data-vxs-new-session][data-setup] [data-component="vxs-send"]:disabled {
+    background: var(--vxs-row-selected-inactive) !important;
+  }
+}

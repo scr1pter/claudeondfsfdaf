@@ -39,7 +39,7 @@ export type LaunchApi = {
   dispose(): void
 }
 
-type DesktopApi = { relaunch?: () => void; killSidecar?: () => Promise<unknown> }
+type DesktopApi = { appName?: string; relaunch?: () => void; killSidecar?: () => Promise<unknown> }
 
 export type LaunchWindow = Window & { api?: DesktopApi; __vectorLaunch?: LaunchApi }
 
@@ -53,7 +53,7 @@ export type LaunchOptions = {
 export const LAUNCH_TEXT = {
   startingStatus: "Starting Vector",
   // Same wording as the vault error in desktop secure-runtime.ts (c918fa0f4).
-  keychainHint: "Still starting. If macOS asks about “Vector Safe Storage”, choose Always Allow.",
+  keychainHint: (app: string) => `Still starting. If macOS asks about “${app} Safe Storage”, choose Always Allow.`,
   slowStatus: "Vector is still starting",
   failedStatus: "Vector didn’t finish starting",
 } as const
@@ -65,7 +65,12 @@ const WATCHDOG_SLACK_MS = 250
 // filled the moment it appears is often missed: the status starts empty and
 // gets "Starting Vector" this long after the host starts.
 const ANNOUNCE_DELAY_MS = 100
-const FLAGS = ["data-vector-launch-glass", "data-vector-launch-motion", "data-vector-launch-tier"]
+const FLAGS = [
+  "data-vector-launch-glass",
+  "data-vector-launch-look",
+  "data-vector-launch-motion",
+  "data-vector-launch-tier",
+]
 
 export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
   const win = options.window ?? (window as LaunchWindow)
@@ -98,6 +103,11 @@ export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
   const reducedMotion =
     read(LAUNCH_STORAGE_KEYS.reduceAnimations) === "true" || media("(prefers-reduced-motion: reduce)")
 
+  // The Signature shell starts on its own launch screen, not on the glass (the end of launch-screen.css). It keeps the
+  // look it began with even if the settings turn out to say otherwise, so it never changes while it is up.
+  const signature = read(LAUNCH_STORAGE_KEYS.signature)
+  if (signature ? signature === "1" : html.hasAttribute("data-signature-default"))
+    html.setAttribute("data-vector-launch-look", "signature")
   if (read(LAUNCH_STORAGE_KEYS.glass) === "false" || media("(prefers-reduced-transparency: reduce)"))
     html.setAttribute("data-vector-launch-glass", "off")
   if (reducedMotion) html.setAttribute("data-vector-launch-motion", "reduced")
@@ -168,7 +178,7 @@ export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
   function slow() {
     const hint = node()?.querySelector("[data-vector-launch-hint]")
     // On a Mac desktop the usual cause is an unanswered Keychain prompt.
-    if (hint && desktop && mac) hint.textContent = LAUNCH_TEXT.keychainHint
+    if (hint && desktop && mac) hint.textContent = LAUNCH_TEXT.keychainHint(win.api?.appName ?? "Vector")
     say(LAUNCH_TEXT.slowStatus)
     stamp("slow")
   }
@@ -190,6 +200,8 @@ export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
     clear(deadline)
     clear(watchdog)
     deadline = watchdog = undefined
+    // For the Signature look, which goes on showing what it is leaving from.
+    if (phase === "failed") node()?.setAttribute("data-left", "failed")
     stamp("revealing")
     releaseApp()
     const el = node()

@@ -96,6 +96,14 @@ describe("prompt-input history", () => {
     expect(up.entry.comments).toEqual([comment("c1")])
   })
 
+  test("a request to redo lines is told apart by its diff and keeps it", () => {
+    const redo = { ...comment("redo"), diff: "@@ -1,1 +1,1 @@\n-a\n+b" }
+    const entries = prependHistoryEntry([], text("again"), [redo])
+    expect(normalizePromptHistoryEntry(entries[0]).comments).toEqual([redo])
+    expect(prependHistoryEntry(entries, text("again"), [redo])).toBe(entries)
+    expect(prependHistoryEntry(entries, text("again"), [{ ...redo, diff: "@@ -1,1 +1,1 @@\n-a\n+c" }])).toHaveLength(2)
+  })
+
   test("normalizePromptHistoryEntry supports legacy prompt arrays", () => {
     const entry = normalizePromptHistoryEntry(text("legacy"))
     expect(entry.prompt[0]?.type === "text" ? entry.prompt[0].content : "").toBe("legacy")
@@ -150,6 +158,14 @@ describe("prompt-input history", () => {
     expect(canNavigateHistoryAtCursor("down", "abc", 3, true)).toBe(true)
     expect(canNavigateHistoryAtCursor("up", "abc", 1, true)).toBe(false)
     expect(canNavigateHistoryAtCursor("down", "abc", 1, true)).toBe(false)
+  })
+
+  test("up is not offered while a picture or a comment waits in the box without words", () => {
+    expect(canNavigateHistoryAtCursor("up", "", 0, false, true)).toBe(false)
+    expect(canNavigateHistoryAtCursor("up", "", 0, false, false)).toBe(true)
+    // A message that came from the history can hold them: on from there as before.
+    expect(canNavigateHistoryAtCursor("up", "", 0, true, true)).toBe(true)
+    expect(canNavigateHistoryAtCursor("down", "", 0, true, true)).toBe(true)
   })
 
   test("computer history clones app identities and restores them without sharing mutable names", () => {

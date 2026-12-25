@@ -188,5 +188,14 @@ app.whenReady().then(() => {
     `The pinned Electron utility verified native ${arch} resources, direct startup and fail-closed admission.`,
   )
 } finally {
-  await rm(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 })
+  await remove(20)
+}
+
+// Windows holds the files of a program for a moment after it ended, and Bun's rm does not try again by itself.
+async function remove(tries: number): Promise<void> {
+  await rm(directory, { recursive: true, force: true }).catch(async (error: unknown) => {
+    if (tries === 0) throw error
+    await Bun.sleep(250)
+    await remove(tries - 1)
+  })
 }

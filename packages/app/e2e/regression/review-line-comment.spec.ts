@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectAppVisible, expectSessionTitle } from "../utils/waits"
@@ -64,6 +64,36 @@ test("shows a comment button when a line number is hovered", async ({ page }) =>
     await comment.click({ timeout: 500 })
   }).toPass()
   await expect(review.getByRole("textbox")).toBeVisible()
+})
+
+test("keeps the words of a comment when another line is clicked", async ({ page }) => {
+  const review = page.locator('[data-component="session-review-v2"]')
+  await review.getByText("export const value = 'after'", { exact: true }).click()
+  await review.getByRole("textbox").fill("Use the existing value instead")
+  await review.getByText("export const last = 3", { exact: true }).click()
+
+  const editor = review.locator('[data-component="line-comment-v2"][data-variant="editor"]')
+  await expect(editor).toContainText("line 3")
+  await expect(editor.getByRole("textbox")).toHaveValue("Use the existing value instead")
+
+  // The same line's number again closes an empty editor, not one with words.
+  const lineNumber = review.locator('[data-column-number="3"]').last()
+  await lineNumber.click()
+  await lineNumber.click()
+  await expect(editor.getByRole("textbox")).toHaveValue("Use the existing value instead")
+})
+
+test("the keys of an input method do not send or cancel a comment", async ({ page }) => {
+  const review = page.locator('[data-component="session-review-v2"]')
+  await review.getByText("export const value = 'after'", { exact: true }).click()
+  const editor = review.getByRole("textbox")
+  await editor.fill("Half a word")
+  for (const key of ["Enter", "Escape"])
+    await editor.dispatchEvent("keydown", { key, isComposing: true, bubbles: true, composed: true, cancelable: true })
+  await expect(editor).toHaveValue("Half a word")
+  await editor.press("Enter")
+  await expect(editor).toHaveCount(0)
+  await expect(review.getByText("Half a word", { exact: true })).toBeVisible()
 })
 
 test("stages a submitted line comment in the prompt context", async ({ page }) => {

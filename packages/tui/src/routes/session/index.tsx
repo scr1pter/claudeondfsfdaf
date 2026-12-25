@@ -50,6 +50,7 @@ import { DialogAlert } from "../../ui/dialog-alert"
 import { TodoItem } from "../../component/todo-item"
 import { DialogMessage } from "./dialog-message"
 import { MESSAGES_ONLY, revertSession } from "./revert"
+import { undoneBy } from "../../util/session"
 import type { PromptInfo } from "../../component/prompt/history"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { DialogTimeline } from "./dialog-timeline"
@@ -635,13 +636,14 @@ export function Session() {
       run: async () => {
         const status = sync.data.session_status?.[route.sessionID]
         const revert = session()?.revert?.messageID
-        const message = messages().findLast((x) => (!revert || x.id < revert) && x.role === "user")
+        const message = messages().findLast((x) => x.role === "user" && !undone()(x))
         if (!message) return
         dialog.clear()
         await revertSession(sdk.client, {
           sessionID: route.sessionID,
           messageID: message.id,
           busy: status?.type !== "idle",
+          pending: !!revert,
           toast,
           done: () => {
             toBottom()
@@ -673,12 +675,13 @@ export function Session() {
         dialog.clear()
         const messageID = session()?.revert?.messageID
         if (!messageID) return
-        const message = messages().find((x) => x.role === "user" && x.id > messageID)
+        const message = messages().find((x) => x.role === "user" && x.id !== messageID && undone()(x))
         // With no later message to stop at, redo undoes the whole revert, which leaves nothing to send again.
         await revertSession(sdk.client, {
           sessionID: route.sessionID,
           messageID: message?.id,
           busy: false,
+          pending: true,
           toast,
           done: message ? undefined : () => prompt?.set({ input: "", parts: [] }),
         })
@@ -893,10 +896,7 @@ export function Session() {
       value: "messages.copy",
       category: "Session",
       run: () => {
-        const revertID = session()?.revert?.messageID
-        const lastAssistantMessage = messages().findLast(
-          (msg) => msg.role === "assistant" && (!revertID || msg.id < revertID),
-        )
+        const lastAssistantMessage = messages().findLast((msg) => msg.role === "assistant" && !undone()(msg))
         if (!lastAssistantMessage) {
           toast.show({ message: "No assistant messages found", variant: "error" })
           dialog.clear()
@@ -1188,15 +1188,11 @@ export function Session() {
   }))
 
   const revertInfo = createMemo(() => session()?.revert)
-  const revertMessageID = createMemo(() => revertInfo()?.messageID)
 
   const revertDiffFiles = createMemo(() => getRevertDiffFiles(revertInfo()?.diff ?? ""))
 
-  const revertRevertedMessages = createMemo(() => {
-    const messageID = revertMessageID()
-    if (!messageID) return []
-    return messages().filter((x) => x.id >= messageID && x.role === "user")
-  })
+  const undone = createMemo(() => undoneBy(messages(), revertInfo()?.messageID))
+  const revertRevertedMessages = createMemo(() => messages().filter((x) => x.role === "user" && undone()(x)))
 
   const revert = createMemo(() => {
     const info = revertInfo()
@@ -1321,7 +1317,7 @@ export function Session() {
                           )
                         })()}
                       </Match>
-                      <Match when={revert()?.messageID && message.id >= revert()!.messageID}>
+                      <Match when={undone()(message)}>
                         <></>
                       </Match>
                       <Match when={message.role === "user"}>

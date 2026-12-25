@@ -1,0 +1,357 @@
+/*
+ * The Help drawer (More board, lines 853 to 908): 400 px over the right of the main column. Every selector starts with
+ * html[data-shell="signature"].
+ */
+html[data-shell="signature"] [data-vxs-help],
+html[data-shell="signature"] [data-vxs-help] * {
+  text-rendering: auto;
+}
+
+/* Over the session header (30), under the menus (40). */
+html[data-shell="signature"] [data-vxs-help] {
+  position: fixed;
+  z-index: 35;
+  top: var(--vector-native-chrome-height, 0px);
+  right: 0;
+  bottom: 0;
+  width: 400px;
+  max-width: calc(92vw / var(--vxs-zoom, 1));
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background: var(--vxs-menu);
+  box-shadow:
+    -1px 0 0 var(--vxs-edge),
+    -18px 0 40px rgba(0, 0, 0, 0.3);
+  font: var(--vxs-type-line2);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+  outline: none;
+  cursor: default;
+  /* It lies over the header, which moves the window on the desktop. */
+  app-region: no-drag;
+  animation: vxs-ov-pop-in var(--vxs-dur-pop-in) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-help] svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+html[data-shell="signature"] [data-vxs-help] p {
+  margin: 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="header"] {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 12px 10px 16px;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="titles"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-help] h2 {
+  margin: 0;
+  font: 600 15px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="titles"] > p {
+  margin-top: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="header"] > [data-vxs="dialog-close"] {
+  margin: 0;
+}
+
+/* Both pages lie in one place and the one that is not chosen only goes out of sight, so each keeps its scroll. */
+html[data-shell="signature"] [data-vxs-help] > [data-part="tabs"] {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="tablist"] {
+  justify-self: start;
+  display: flex;
+  height: 26px;
+  margin: 0 16px 12px;
+  padding: 1px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="tab"] {
+  height: 22px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="tab"][data-selected] {
+  background: var(--vxs-seg-active);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="page"] {
+  grid-area: 2 / 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="page"]:not([data-selected]) {
+  visibility: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="scroll"] {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 16px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vxs-connector) transparent;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="free-models"] {
+  padding: 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-help] h3 {
+  margin: 0;
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-help] h3 + p {
+  margin-top: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="line"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="line"] > span {
+  flex: 1;
+  min-width: 0;
+  color: var(--vxs-text-2);
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="line"] [data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="free-models"] > [role="alert"] {
+  margin-top: 8px;
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="intro"] {
+  margin: 16px 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="suggestion"] {
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: transparent;
+  font: var(--vxs-type-line2);
+  text-align: left;
+  color: var(--vxs-text-row);
+  cursor: default;
+  transition: border-color var(--vxs-dur-select);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="turn"] {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--vxs-row-hover);
+  font: 400 12px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-row);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="turn"][data-role="user"] {
+  background: rgba(146, 116, 236, 0.18);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="error"] {
+  margin-top: 8px;
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="ask"] {
+  flex: none;
+  padding: 10px 16px 16px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="box"] {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  background: var(--vxs-row-hover);
+}
+
+/* The board's fields mark the focus with their border. */
+html[data-shell="signature"] [data-vxs-help] [data-part="box"]:has(textarea:focus) {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-help] textarea {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  box-sizing: border-box;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font: var(--vxs-type-row);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-help] textarea::placeholder {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="send"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 8px;
+  background: var(--vxs-accent-strong);
+  color: #ffffff;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="send"] > svg {
+  stroke-width: 2;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="send"]:disabled {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="send"]:not(:disabled):hover {
+  filter: brightness(1.1);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="doc"] {
+  margin-bottom: 6px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="doc"] > button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  margin: 0;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="doc-title"] {
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="kicker"] {
+  font: var(--vxs-type-meta);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="doc-body"] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+  user-select: text;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="where"] {
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="site"] {
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="suggestion"]:hover {
+  border-color: var(--vxs-hairline-strong);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="doc"] > button:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="doc"] > button:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs-help] button:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-help] {
+    animation: none;
+  }
+}

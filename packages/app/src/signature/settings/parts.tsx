@@ -25,9 +25,21 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createMemo, createUniqueId, For, Show, type ComponentProps, type JSX, type ParentProps } from "solid-js"
+import {
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+  type ComponentProps,
+  type JSX,
+  type ParentProps,
+} from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
+import { SettingsServerNote } from "./server-note"
 
 type IconName = ComponentProps<typeof VxsIcon>["name"]
 
@@ -46,6 +58,7 @@ export function SettingsPage(
         <Show when={props.eyebrow}>{(eyebrow) => <div data-part="eyebrow">{eyebrow()}</div>}</Show>
         <h1 data-part="title">{props.title}</h1>
         <Show when={props.subtitle}>{(subtitle) => <p data-part="subtitle">{subtitle()}</p>}</Show>
+        <SettingsServerNote />
         <div data-part="sections">{props.children}</div>
       </div>
     </div>
@@ -117,6 +130,8 @@ export type SettingsControlName =
   | { "aria-label": string; "aria-labelledby"?: undefined; "aria-describedby"?: string }
 
 type RowContent = {
+  /** What tests find the row by (`data-vxs-setting`), for example "general.follow-up". */
+  name?: string
   title: JSX.Element
   description?: JSX.Element
   /** The control, or a function that takes the row's label and returns the control. */
@@ -135,7 +150,9 @@ function useRow(props: RowContent) {
   }
   const control = createMemo(() => {
     const content = props.children
-    return typeof content === "function" ? content(label) : content
+    // Read in a part of its own, not here: a menu's own markup is a function too, and it changes as the menu opens. Read
+    // here, that change would build the control again, and the open menu would go with the old one.
+    return typeof content === "function" ? <>{content(label)}</> : content
   })
   const text = () => (
     <div data-part="text">
@@ -156,7 +173,7 @@ function useRow(props: RowContent) {
 export function SettingsRow(props: RowContent) {
   const row = useRow(props)
   return (
-    <div data-vxs-settings="row">
+    <div data-vxs-settings="row" data-vxs-setting={props.name ?? ""}>
       {row.text()}
       <div data-part="control">{row.control()}</div>
     </div>
@@ -197,6 +214,11 @@ export function SettingsSelect<T extends string>(
     options: readonly SettingsOption<T>[]
     onChange: (value: T) => void
     disabled?: boolean
+    /**
+     * A save runs: the menu does not open. The button is not disabled, which would drop the focus it has, or gets back
+     * from the menu that is still closing.
+     */
+    busy?: boolean
     /** The menu's least width; the boards use 160 to 260. */
     menuWidth?: number
     /** Shown when no option has the value. */
@@ -207,12 +229,14 @@ export function SettingsSelect<T extends string>(
   const name = () => ("aria-label" in props ? props["aria-label"] : undefined)
   const value = () =>
     props.options.find((option) => option.value === props.value)?.label ?? props.placeholder ?? props.value
+  const [open, setOpen] = createSignal(false)
   return (
-    <VxsMenu placement="bottom-end">
+    <VxsMenu placement="bottom-end" open={open()} onOpenChange={(next: boolean) => setOpen(next && !props.busy)}>
       <VxsMenuTrigger
         type="button"
         data-vxs-settings="select"
         disabled={props.disabled}
+        aria-disabled={props.busy || undefined}
         aria-label={name() ? `${name()}, ${value()}` : undefined}
         aria-labelledby={name() ? undefined : `${props["aria-labelledby"]} ${id}`}
         aria-describedby={props["aria-describedby"]}
@@ -226,6 +250,8 @@ export function SettingsSelect<T extends string>(
       </VxsMenuTrigger>
       <VxsMenuContent
         data-vxs-settings="select-menu"
+        start="checked"
+        data-values=""
         aria-label={name()}
         aria-labelledby={props["aria-labelledby"]}
         style={{ "min-width": `${props.menuWidth ?? 220}px` }}
@@ -237,15 +263,24 @@ export function SettingsSelect<T extends string>(
             if (option && option.value !== props.value) props.onChange(option.value)
           }}
         >
-          <For each={props.options}>
-            {(option) => (
-              <VxsMenuRadioItem
-                value={option.value}
-                mark="fine"
-                meta={option.note ? <span data-mono={option.mono ? "" : undefined}>{option.note}</span> : undefined}
-              >
-                {option.label}
-              </VxsMenuRadioItem>
+          {/* Keyed by the value: options read again while the menu is open would draw every row anew and drop the focus. */}
+          <For each={props.options.map((option) => option.value)}>
+            {(value) => (
+              <Show when={props.options.find((option) => option.value === value)}>
+                {(option) => (
+                  <VxsMenuRadioItem
+                    value={value}
+                    mark="fine"
+                    meta={
+                      option().note ? (
+                        <span data-mono={option().mono ? "" : undefined}>{option().note}</span>
+                      ) : undefined
+                    }
+                  >
+                    {option().label}
+                  </VxsMenuRadioItem>
+                )}
+              </Show>
             )}
           </For>
         </VxsMenuRadioGroup>
@@ -307,7 +342,12 @@ export function SettingsCardRow(
 ) {
   const row = useRow(props)
   return (
-    <div data-vxs-settings="card-row" data-height={props.height ?? 48} role="listitem">
+    <div
+      data-vxs-settings="card-row"
+      data-vxs-setting={props.name ?? ""}
+      data-height={props.height ?? 48}
+      role="listitem"
+    >
       <Show when={props.glyph}>
         {(glyph) => {
           const name = () => glyph() as unknown
@@ -341,8 +381,19 @@ export function SettingsNote(
   }>,
 ) {
   const kind = () => props.kind ?? "text"
+  // A question opens under the button that asks it, often below the fold, and goes when it is answered: it comes into
+  // view, and the keyboard goes back to that button.
+  const question = (note: HTMLElement) => {
+    if (kind() !== "danger") return
+    const opener = document.activeElement
+    onMount(() => note.scrollIntoView({ block: "nearest" }))
+    onCleanup(() => {
+      if (note.contains(document.activeElement) && opener instanceof HTMLElement) opener.focus({ preventScroll: true })
+    })
+  }
   return (
     <div
+      ref={question}
       data-vxs-settings="note"
       data-kind={kind()}
       role={props.live ? "status" : kind() === "danger" ? "group" : kind() === "box" ? "note" : undefined}

@@ -110,11 +110,11 @@ type WalkthroughProps = OverlayProps<{ step?: StopId; source?: "auto" | "replay"
 
 **Opening.** `ctx.overlays.open("walkthrough", { source })`. On mount the overlay: remembers `document.activeElement` and the sidebar mode; calls `command.keybinds(false)`; sends `setVisible: false` for native browser views; and focuses Start. The matching `onCleanup` reverses each one, so every exit restores the window.
 
-**Sidebar restore.** `setMode` also saves `collapsed`. Restore the exact earlier mode. Also write `{ mode }` to `sessionStorage` key `vector.walkthrough.sidebar` before changing it. `WalkthroughAutoStart` restores and clears that entry on mount, in case the window was reloaded mid-tour.
+**Sidebar restore.** `setMode` also saves `collapsed`. Restore the exact earlier mode. Also write `{ mode }` to `localStorage` key `vector.walkthrough.sidebar` before changing it. `feeds/walkthrough.feed.ts` restores and clears that entry when a window starts, in case one was reloaded, closed or quit mid-tour.
 
 **Following the target.** While a stop shows, a `requestAnimationFrame` loop calls `findTarget`, compares with `rectsDiffer`, and updates only on change. Expanding the sidebar moves the stage, so measure stop 1 after two frames.
 
-**Drawing.** One fixed SVG over the window: a mask with a rounded hole, scrim `rgba(10,9,13,0.55)`, and a 1.5 px `rgba(182,159,247,0.80)` ring. Under it, a transparent full-window blocker takes every click and wheel event; clicking it does nothing. Layers 70 (scrim), 71 (ring), 72 (card), as the board. The card is 280 wide, 12 px from the hole, with a 10 px arrow kept 20 px from its corners. Copy exact sizes and tokens from spec section 4. Hole and card move together over 280 ms `cubic-bezier(0.22,1,0.36,1)`.
+**Drawing.** One fixed SVG over the window: a mask with a rounded hole, scrim `rgba(10,9,13,0.55)`, and a 1.5 px `rgba(182,159,247,0.80)` ring. Under it, a transparent full-window blocker takes every click and wheel event; clicking it does nothing. The board's layers 70 (scrim), 71 (ring) and 72 (card) are 220 to 222 in the app: today's Editor, sheets and Getting started lie as high as 210. The card is 280 wide, 12 px from the hole, with a 10 px arrow kept 20 px from its corners. Copy exact sizes and tokens from spec section 4. Hole and card move together over 280 ms `cubic-bezier(0.22,1,0.36,1)`.
 
 **Board geometry for the unit test**, at 1520x900 and the old 264 px sidebar. Keep these as fixed inputs of the pure functions, add one case at 383 px, and let the gate read positions from the board, which is being redrawn at 383:
 
@@ -147,10 +147,10 @@ No permission is asked. Nothing leaves the computer. The tour reads element posi
 
 U48.1 and U48.2 start now, U48.3 on a blank overlay. The first commit of U48.1 is its types.
 
-Copy (`vxs.walkthrough.*`), exactly as the board except stop 1. The ⌘K row and the Help row both say "Take the tour".
+Copy (`vxs.walkthrough.*`), exactly as the board except the word "repositories" in stop 2 (the owner's rule). The ⌘K row and the Help row both say "Take the tour".
 - Welcome: "A quick tour of Vector" / "Four places you’ll use most. It takes 30 seconds." / "Replay it any time from Help." / Skip / Start.
-- 1: "Ask for anything" / "Type what you want and press Enter. Choose Plan to see the steps first." The board's second sentence, "By default, Vector asks before changing files.", is not true today (section 9): mask that line.
-- 2: "Your work lives here" / "Sessions sit under their projects. Live shows what’s running and what needs you."
+- 1: "Ask for anything" / "Type what you want and press Enter. By default, Vector asks before changing files." Until Manual asked, the app said "Choose Plan to see the steps first." instead ([status](../status/manual.md)).
+- 2: "Your work lives here" / "Sessions sit under their repositories. Live shows what’s running and what needs you."
 - 3: "See what Vector did" / "Changes lists edited files. The panel button opens the plan, browser and more."
 - 4: "Find anything" / "Press ⌘K to search sessions, files and settings. Type / in the chat for commands." ("Ctrl+K" on Windows and Linux.)
 
@@ -181,7 +181,7 @@ Do not edit `pages/layout-new.tsx` (U07, then U55). More › Getting started ope
 | Starting while someone types | Wait. Taking the keyboard mid-sentence is worse than a late tour |
 | Click on the dimmed area | Nothing. The board draws no such exit, and an accidental click would end the tour for good |
 | Where the start check lives | Session header, not the frame, because session data is not available in the frame |
-| **Owner: "By default, Vector asks before changing files"** | Not shipped. With default settings the engine allows edits and most commands, and asks only for things like web fetches and files outside the project. Default: the true sentence above. The other choice is to make Manual really ask before edits and commands, an engine change with its own unit. The mode menu's "Ask before editing files or running commands" has the same problem today |
+| **Owner: "By default, Vector asks before changing files"** | Not shipped. With default settings the engine allows edits and most commands, and asks only for things like web fetches and files outside the project. Default: the true sentence above. The other choice is to make Manual really ask before edits and commands, an engine change with its own unit. The mode menu's "Ask before editing files or running commands" has the same problem today. **Decided on 23 December: Manual asks**, see [status](../status/manual.md) |
 
 ## 10. If time runs short
 

@@ -86,6 +86,36 @@ export function Orbit() {
   )
 }
 
+/** The 12 px stop square of a call the user stopped (SessionTools, SnapCard). */
+export function StoppedGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" data-slot="vxs-stopped">
+      <rect x="3" y="3" width="6" height="6" rx="1.25" fill="currentColor" />
+    </svg>
+  )
+}
+
+/** The 12 px green check of questions that were answered (SessionTools). */
+export function AnsweredGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      data-slot="vxs-answered"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <circle cx="6" cy="6" r="4.75" />
+      <path d="M3.9 6.1l1.4 1.4 2.8-2.9" />
+    </svg>
+  )
+}
+
 /** The failed-row glyph (FRAME 6.3). */
 export function FailedGlyph() {
   return (

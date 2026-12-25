@@ -114,7 +114,7 @@ export function resolve(
     prefs: next,
     policy: { ...policy, apps: new Map(policy.apps), ignored: [...policy.ignored] },
     always: structuredClone([...always]),
-    builtins: ComputerApps.TABLE.filter(
+    builtins: ComputerApps.LISTED.filter(
       (entry) => ComputerApps.NEVER.has(entry.category) || ComputerApps.DEFAULT_BLOCKED.includes(entry),
     ).map((entry) => ({
       key: entry.key,

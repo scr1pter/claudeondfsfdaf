@@ -1,4 +1,5 @@
 import type { ExternalAgent } from "@vectordevai/schema/external-agent"
+import { desktopErrorText } from "@/utils/desktop-error"
 import { sessionHref } from "@/utils/session-route"
 import { taskScopeSearch, type TaskScope } from "@/utils/task-scope"
 
@@ -26,6 +27,35 @@ export type ParallelWorkspaceView = "chat" | "files" | "changes" | "terminal" | 
 export function parallelWorkspacePresentation(runtime: ParallelWorkspaceRuntime) {
   if (runtime === "vector") return "session" as const
   return "external-workspace" as const
+}
+
+/**
+ * What a merge would bring in, read again just before it, or why there is none. A workspace Vector could not read says
+ * so: the count it had before may be zero only because nothing has read it yet.
+ */
+export async function mergeCandidate<T extends { changedFilesCount: number }>(refresh: () => Promise<T>) {
+  return refresh().then(
+    (record) => {
+      if (record.changedFilesCount) return { record, blocked: undefined }
+      const description = "There are no isolated changes to merge."
+      return { record: undefined, blocked: { title: "Nothing to merge", description } }
+    },
+    (error: unknown) => {
+      const description = desktopErrorText(error, "Vector could not read this isolated workspace.")
+      return { record: undefined, blocked: { variant: "error" as const, title: "Merge blocked", description } }
+    },
+  )
+}
+
+/** The changes in main's own folder, or why Vector could not read them: that is no clean folder. */
+export async function mainTreeDiff(read: () => Promise<string>) {
+  return read().then(
+    (diff) => ({ diff, error: "" }),
+    (error: unknown) => ({
+      diff: "",
+      error: desktopErrorText(error, "Vector could not read the main working tree."),
+    }),
+  )
 }
 
 export function parallelWorkspaceIDFromPath(pathname: string) {
@@ -122,4 +152,35 @@ export async function materializeParallelWorkspaceParent<T extends { id: string 
   input.rememberSession(session)
   input.promoteDraft(input.draftID, session.id)
   return { ...input.scope, parentSessionId: session.id }
+}
+
+/**
+ * What a launch takes from the launcher, read when Launch is pressed. An agent starts only once its copy of the
+ * repository exists, and meanwhile the person may write the next task, or close the launcher and open it again. `finish`
+ * empties the fields that still hold this launch's words and closes the launcher while it is still this launch's, which
+ * it answers.
+ */
+export function holdLaunch(launcher: {
+  name: () => string
+  setName: (value: string) => void
+  prompt: () => string
+  setPrompt: (value: string) => void
+  /** How often the launcher has been opened. */
+  openings: () => number
+  close: () => void
+}) {
+  const name = launcher.name()
+  const prompt = launcher.prompt()
+  const openings = launcher.openings()
+  return {
+    name,
+    prompt,
+    finish: () => {
+      const own = launcher.name() === name && launcher.prompt() === prompt && launcher.openings() === openings
+      if (launcher.name() === name) launcher.setName("")
+      if (launcher.prompt() === prompt) launcher.setPrompt("")
+      if (own) launcher.close()
+      return own
+    },
+  }
 }

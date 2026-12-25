@@ -450,6 +450,42 @@ describe("checking a listed server before its first model call", () => {
     expect(holds.passesOn("https://api.openai.com/v1", ["gpt-oss:120b-cloud"], company)).toBe(false)
   })
 
+  // ZDR-7: a call zero data retention holds rests on its server keeping the prompt on this computer.
+  test("a held call reads its server with Vector Local off, and learns that a proxy passes every model on", async () => {
+    Egress.configure(LocalPolicy.OFF)
+    const ollama = await fake("ollama", {
+      "GET /api/tags": () =>
+        Response.json({ models: [{ name: "big", size: 1, remote_host: "https://ollama.com:443" }] }),
+    })
+    const holds = LocalProbe.makeHolds()
+    await holds.check(ollama.origin, LocalPolicy.OFF, ["big"])
+    expect(ollama.hits()).toHaveLength(0)
+    await holds.check(`${ollama.origin}/v1/chat/completions`, LocalPolicy.OFF, ["big"], true)
+    expect(holds.passesOn(ollama.origin, ["big"], LocalPolicy.OFF)).toBe(true)
+    expect(holds.forwards(ollama.origin, "big")).toBe(true)
+
+    const ready = { body: { status: "healthy", litellm_version: "1.80.0" } as Record<string, string>, status: 200 }
+    const proxy = await fake("openai", {
+      "GET /health/readiness": () => Response.json(ready.body, { status: ready.status }),
+    })
+    await holds.check(proxy.origin, LocalPolicy.OFF, ["anything"], true)
+    expect(holds.forwards(proxy.origin, "anything")).toBe(true)
+    // It is no Ollama server, so Vector Local still decides it by the list alone.
+    expect(holds.passesOn(proxy.origin, ["anything"], LocalPolicy.OFF)).toBe(false)
+    const learned = holds.revision()
+    await holds.check(proxy.origin, LocalPolicy.OFF, ["anything"], true)
+    expect(holds.revision()).toBe(learned)
+    // A read that gets no answer keeps what is known; another server on the port replaces it.
+    ready.status = 503
+    holds.recheck(proxy.origin)
+    await holds.check(proxy.origin, LocalPolicy.OFF, ["anything"], true)
+    expect(holds.forwards(proxy.origin, "anything")).toBe(true)
+    ready.status = 200
+    ready.body = { status: "healthy" }
+    await holds.check(proxy.origin, LocalPolicy.OFF, ["anything"], true)
+    expect([holds.forwards(proxy.origin, "anything"), holds.revision()]).toEqual([false, learned + 1])
+  })
+
   // CI14: a listed server with no pin is one address the person or company listed, not a Detect scan, so its model read
   // before a call gets the long wait. With the short one, a slow Ollama that forwards to ollama.com passed as local.
   test("gives a listed server with no pin on this computer the long wait, so a slow Ollama still says which models it passes on", async () => {

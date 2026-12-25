@@ -1,0 +1,779 @@
+/*
+ * First run (U30A): the sidebar without a repository, and the dialogs that connect a model, open a folder, clone and ask
+ * for trust. Values are the Onboarding board's (156-201 the sidebar, 366-758 the dialogs). Every selector starts with
+ * html[data-shell="signature"]; px and --vxs-* only.
+ */
+
+/* Sidebar: the note and the two rows under the computer's name. */
+html[data-shell="signature"] [data-vxs-part="first-run-note"] {
+  padding: 4px 18px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="first-run-rows"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-component="vxs-first-run-row"] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-align: left;
+  color: var(--vxs-text-row);
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-first-run-row"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-component="vxs-first-run-row"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-component="vxs-first-run-row"]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(182, 159, 247, 0.85);
+}
+
+html[data-shell="signature"] [data-component="vxs-first-run-row"] svg {
+  flex: none;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-component="vxs-first-run-row"] span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Sidebar: the account row while nobody is signed in. */
+html[data-shell="signature"] [data-component="vxs-account-chip"][data-signed-out] [data-slot="ring"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 50%;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"][data-signed-out] [data-slot="text"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* Dialogs: opened with dialog.show, so the legacy scrim lies under them. The boards' scrim does not blur. */
+html[data-shell="signature"] [data-component="dialog-overlay"]:has(+ [data-dialog-layer] [data-onboarding]) {
+  backdrop-filter: none;
+}
+
+html[data-shell="signature"] [data-onboarding],
+html[data-shell="signature"] [data-onboarding] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs="dialog"][data-onboarding] {
+  max-width: calc(100% - 32px);
+  max-height: calc((100% - 32px) * 0.8);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-onboarding] :is(h2, h3, p) {
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="form"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-component="vxs-button"][data-size="24"] {
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-component="vxs-button"][aria-pressed="true"] {
+  background: var(--vxs-row-selected);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-vxs="dialog-footer"] [data-slot="start"] {
+  margin-right: auto;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-component="vxs-button"][aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-vxs="dialog-footer"] [data-slot="error"] {
+  flex: 1;
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-onboarding] h3 {
+  margin: 14px 0 6px;
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-onboarding] h3:first-child {
+  margin-top: 0;
+}
+
+/* The header of a step: Back and Close, then the mark and the title. */
+html[data-shell="signature"] [data-onboarding] [data-slot="step-bar"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 0;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="step-bar"] [data-vxs="dialog-close"] {
+  margin: 0;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="step-title"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px 12px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="step-title"] h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 600 15px/20px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="mark"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--vxs-icon);
+}
+
+/* Words. */
+html[data-shell="signature"] [data-onboarding] :is([data-slot="text"], [data-slot="note"], [data-slot="empty"]) {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="note"] {
+  padding: 0 16px 12px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="empty"] {
+  padding: 12px 0 0;
+}
+
+html[data-shell="signature"] [data-onboarding] :is([data-slot="error"], [data-slot="help"]) {
+  margin: 6px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="help"][data-strong] {
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="error"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-onboarding] a {
+  font: inherit;
+  color: var(--vxs-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-onboarding] a:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="waiting"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="waiting"] > span {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"]
+  [data-onboarding]
+  :is([data-slot="text"], [data-slot="field"], [data-slot="choices"], [data-slot="progress"])
+  + [data-slot="waiting"] {
+  margin-top: 16px;
+}
+
+/* A labelled field. */
+html[data-shell="signature"] [data-onboarding] [data-slot="field"] {
+  min-width: 0;
+  margin-top: 16px;
+}
+
+html[data-shell="signature"]
+  [data-onboarding]
+  :is([data-slot="field"]:first-child, [data-slot="pair"] > [data-slot="field"]) {
+  margin-top: 0;
+}
+
+html[data-shell="signature"] [data-onboarding] :is([data-slot="field"] label, [data-slot="legend"]) {
+  display: block;
+  margin: 0 0 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="field"] label[data-quiet] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="field-row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="field"] input {
+  flex: 1;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  outline: none;
+  box-shadow: none;
+  background: var(--vxs-row-hover);
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="field"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="field"] input:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+/* After the focus: the field that is asked for has it, and stays red. */
+html[data-shell="signature"] [data-onboarding] [data-slot="field"] input[aria-invalid] {
+  border-color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="field"] input[data-code] {
+  font: 400 13px/18px var(--vxs-font-mono);
+  letter-spacing: 0.08em;
+}
+
+/* Rows to choose one of. */
+html[data-shell="signature"] [data-onboarding] [data-slot="choices"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 4px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-align: left;
+  color: var(--vxs-text);
+  cursor: default;
+  transition: background-color 120ms;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"][aria-checked="true"] {
+  background: var(--vxs-row-selected);
+}
+
+html[data-shell="signature"]
+  [data-onboarding]
+  :is([data-slot="choice"], [data-slot="remove"], [data-slot="check"] button):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(182, 159, 247, 0.85);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"] :is([data-slot="name"], [data-slot="repository"]) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"] [data-slot="repository"] {
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"] :is([data-slot="branch"], [data-slot="hint"]) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 11px/14px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"] [data-slot="hint"] {
+  font-family: var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"] [data-slot="icon"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"] [data-slot="tag"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 4px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"] [data-slot="picked"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  color: var(--vxs-accent-text);
+  visibility: hidden;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="choice"][aria-checked="true"] [data-slot="picked"] {
+  visibility: visible;
+}
+
+/* Connect a model. */
+html[data-shell="signature"] [data-onboarding="connect"] [data-slot="search"] {
+  flex: none;
+  padding: 0 16px 12px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="box"] {
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="row"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 8px 10px 8px 12px;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="row"] + [data-slot="row"] {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="row"] [data-slot="words"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="row"] [data-slot="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-onboarding] [data-slot="row"] [data-slot="detail"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding="connect"] [data-slot="more"] {
+  margin-top: 6px;
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-onboarding="connect"] [data-slot="empty"] {
+  padding: 0;
+}
+
+/* The browser sign-in has no footer. */
+html[data-shell="signature"] [data-onboarding="browser"] [data-vxs="dialog-body"] {
+  padding-bottom: 20px;
+}
+
+/* Custom provider. */
+html[data-shell="signature"] [data-onboarding="custom"] a {
+  text-underline-offset: auto;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="group"] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="pills"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] :is([data-slot="find"], [data-slot="pills"][data-found]) {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="identify"] {
+  padding: 0 8px;
+}
+
+/* The board draws a button that cannot be pressed yet in the disabled text colour. */
+html[data-shell="signature"] [data-onboarding="custom"] :is([data-slot="identify"], [data-slot="remove"]):disabled {
+  opacity: 1;
+  color: var(--vxs-text-disabled);
+}
+
+/* While it looks, the button that was pressed keeps the keyboard, so it is not switched off, only drawn so. */
+html[data-shell="signature"] [data-onboarding="custom"] [data-component="vxs-button"][aria-disabled="true"] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="pair"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="pair"] > [data-slot="field"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="pair"][data-inner] {
+  margin-top: 8px;
+  padding: 0 36px 0 4px;
+}
+
+html[data-shell="signature"]
+  [data-onboarding="custom"]
+  :is([data-slot="model"] + [data-slot="model"], [data-slot="pair"] + [data-slot="pair"]:not([data-inner])) {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="remove"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-icon);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="remove"]:not(:disabled):hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="add"] {
+  gap: 4px;
+  margin-top: 6px;
+  padding: 0 8px 0 6px;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="checks"] {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="check"] {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="check"] button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="check"] button > span {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+  color: #ffffff;
+  transition: background-color 120ms;
+}
+
+html[data-shell="signature"] [data-onboarding="custom"] [data-slot="check"] button[aria-checked="true"] > span {
+  border-color: var(--vxs-accent-strong);
+  background: var(--vxs-accent-strong);
+}
+
+/* Open a folder. */
+html[data-shell="signature"] [data-onboarding="folder"] [data-slot="field"] input {
+  font: 400 12px/18px var(--vxs-font-mono);
+}
+
+/* Open from GitHub. */
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="off-in-local"] {
+  padding: 0 16px 12px;
+}
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="off-in-local"]:empty {
+  display: none;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="line"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="line"][data-into] {
+  margin-top: 10px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="line"] > span:not([data-slot]) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="line"] [data-kind="ghost"] {
+  padding: 0 6px;
+  border-radius: 6px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="dot"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="value"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="value"][data-mono] {
+  font-family: var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="search"] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="failure"] {
+  margin-top: 10px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="failure"] :is(details, button) {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] summary {
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] pre {
+  max-height: 144px;
+  margin: 8px 0 0;
+  overflow: auto;
+  font: 400 11px/14px var(--vxs-font-mono);
+  white-space: pre-wrap;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="progress"] {
+  height: 4px;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--vxs-row-selected);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="progress"] > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="device"] {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-height: 0;
+  padding: 8px 24px 20px;
+  overflow-y: auto;
+  font: 400 12px/16px var(--vxs-font-ui);
+  text-align: center;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="device"] h3 {
+  margin: 0;
+  font: 600 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="intro"] {
+  max-width: 380px;
+  margin-top: -6px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="where"] {
+  margin-top: 4px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="where"] span {
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="code"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="code"] > span {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 10px;
+  background: var(--vxs-row-hover);
+  font: 500 22px/28px var(--vxs-font-mono);
+  letter-spacing: 0.2em;
+  color: var(--vxs-text);
+  user-select: all;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="expires"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="device"] > [data-component="vxs-button"] {
+  padding: 0 12px;
+}
+
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="device"] [data-slot="waiting"] {
+  gap: 6px;
+  color: var(--vxs-text-3);
+}
+
+/* The trust question. */
+html[data-shell="signature"] [data-onboarding="trust"] [data-vxs="dialog-body"] {
+  padding-left: 56px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-onboarding="trust"] [data-slot="path"] {
+  margin-bottom: 8px;
+  font-family: var(--vxs-font-mono);
+  overflow-wrap: anywhere;
+  color: var(--vxs-text-2);
+}

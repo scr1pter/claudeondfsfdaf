@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Sugerowane",
   "command.category.view": "Widok",
@@ -272,6 +273,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Można tutaj załączać tylko obrazy, pliki PDF lub pliki tekstowe.",
   "prompt.toast.modelAgentRequired.title": "Wybierz agenta i model",
   "prompt.toast.modelAgentRequired.description": "Wybierz agenta i model przed wysłaniem zapytania.",
+  "prompt.zdr.waiting":
+    "Jeszcze nie wysłano. Vector sprawdza, na co pozwala zerowe przechowywanie danych, i wyśle wiadomość, gdy to ustali. Jeśli wcześniej zmienisz wiadomość, wyślij ją ponownie.",
+  "prompt.zdr.unknown.title": "Wiadomość nie została wysłana",
+  "prompt.zdr.unknown.description":
+    "Vector nie może ustalić, czy zerowe przechowywanie danych jest włączone, więc wiadomość pozostaje tutaj. Wyślij ją ponownie, aby sprawdzić jeszcze raz.",
+  "prompt.zdr.dropped.description":
+    "Vector wciąż sprawdzał ją przed wysłaniem. Nadal jest w polu wiadomości, w którym ją napisano, więc można ją wysłać ponownie.",
   "prompt.toast.worktreeCreateFailed.title": "Nie udało się utworzyć drzewa roboczego",
   "prompt.toast.sessionCreateFailed.title": "Nie udało się utworzyć sesji",
   "prompt.toast.shellSendFailed.title": "Nie udało się wysłać polecenia powłoki",
@@ -291,6 +299,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector otworzył stronę logowania w przeglądarce. Po zatwierdzeniu przeglądarka przejdzie na stronę, która się nie wczyta, ponieważ silnik Vectora działa na innym komputerze. Skopiuj pełny adres tej strony z paska adresu i wklej go tutaj.",
   "mcp.signIn.field": "Adres strony, która się nie wczytała",
+  "mcp.signIn.noBrowser":
+    "Vector nie mógł otworzyć przeglądarki. Otwórz ten link na tym komputerze, aby się zalogować: {{url}}",
+  "mcp.signIn.open": "Otwórz stronę logowania",
   "mcp.signIn.openAgain": "Otwórz ponownie stronę logowania",
   "mcp.signIn.finish": "Dokończ logowanie",
   "mcp.signIn.problem.invalid": "To nie jest adres internetowy. Wklej pełny adres z paska adresu przeglądarki.",
@@ -400,10 +411,14 @@ export const dict = {
   "toast.workspace.disabled.title": "Przestrzenie robocze wyłączone",
   "toast.workspace.disabled.description": "Tylko główny worktree jest wyświetlany na pasku bocznym",
   "toast.permissions.autoaccept.on.title": "Automatyczne akceptowanie uprawnień",
-  "toast.permissions.autoaccept.on.description":
-    "Żądania uprawnień są zatwierdzane automatycznie. Zmiany kont Vector Cloud, wrażliwe działania w przeglądarce, sterowanie komputerem i powtarzane wywołania narzędzi nadal wymagają zgody.",
+  "toast.permissions.autoaccept.on.description": `Żądania uprawnień są zatwierdzane automatycznie. Zmiany kont Vector Cloud, wrażliwe działania w przeglądarce, ${Hands.NAME} i powtarzane wywołania narzędzi nadal wymagają zgody.`,
   "toast.permissions.autoaccept.off.title": "Zatrzymano automatyczne akceptowanie uprawnień",
   "toast.permissions.autoaccept.off.description": "Żądania uprawnień będą wymagały zatwierdzenia",
+  "toast.permissions.mode.failed.title": "Vector nie mógł zmienić trybu",
+  "toast.permissions.mode.unknown.description":
+    "Vector nie mógł sprawdzić, czy przed zmianami i poleceniami pojawia się tu pytanie. Niczego nie wysłano ani nie zmieniono. Spróbuj ponownie.",
+  "toast.permissions.mode.refused.description":
+    "Ta rozmowa została ustawiona na Manual w innym oknie lub na innym komputerze. Zmień tryb tam albo rozpocznij nową rozmowę.",
   "toast.model.none.title": "Nie wybrano modelu",
   "toast.model.none.description": "Połącz dostawcę, aby podsumować tę sesję",
   "toast.file.loadFailed.title": "Nie udało się załadować pliku",
@@ -733,7 +748,7 @@ export const dict = {
   "settings.permissions.section.tools": "Narzędzia",
   "settings.permissions.toast.updateFailed.title": "Nie udało się zaktualizować uprawnień",
   "settings.permissions.page.description":
-    "Reguła każdego narzędzia dla agenta {{agent}} w tym folderze, z Twoich ustawień i domyślnych wartości Vectora. Aby zmienić regułę, edytuj permission w pliku ustawień.",
+    "Reguła każdego narzędzia dla agenta {{agent}} w tym folderze, z Twoich ustawień i domyślnych wartości Vectora. Aby zmienić regułę, edytuj permission w pliku ustawień. W trybie Manual Vector pyta też przed każdą zmianą i każdym poleceniem, na które nie zezwala Twój własny plik ustawień.",
   "settings.permissions.approved.title": "Zawsze dozwolone",
   "settings.permissions.approved.description":
     "To, na co odpowiedziałeś Zezwalaj zawsze w tym folderze. Pozostaje dozwolone do zamknięcia Vectora. Usuń pozycję, aby znów pytał.",
@@ -796,6 +811,7 @@ export const dict = {
     "Uruchom polecenie powłoki poza piaskownicą powłoki. Zezwalaj zawsze pozwala każdemu kolejnemu poleceniu, którego nie da się uruchomić w piaskownicy, działać poza nią bez pytania",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Otwórz terminal poza piaskownicą powłoki. Pyta za każdym razem",
+  "session.permission.read.link": "{{name}} to link do {{target}}",
   "session.permission.unsandboxed.command": "Polecenie",
   "session.delete.failed.title": "Nie udało się usunąć sesji",
   "session.delete.title": "Usuń sesję",

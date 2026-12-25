@@ -2,6 +2,7 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 
 export const canAutoAcceptPermission = PermissionPolicy.canAutoApprove
 export const canAlwaysAllowPermission = PermissionPolicy.canAlwaysApprove
+export const readable = PermissionPolicy.readable
 
 export function computerPermissionDetails(input: {
   permission: string

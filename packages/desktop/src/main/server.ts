@@ -8,6 +8,7 @@ import { fallbackBinDirectories, getUserShell, loadShellEnv, pathDelimiter, unio
 import { getStore } from "./store"
 import { DEFAULT_SERVER_URL_KEY } from "./store-keys"
 import { VECTOR_AGENT_RUNTIME_ENV } from "./agent-runtime"
+import { engineHomes } from "./config-path"
 import { sidecarEnvironment } from "./sidecar-environment"
 import { preferenceRequester, sessionRequester } from "./everywhere-preference-bridge"
 
@@ -64,12 +65,10 @@ export function setDefaultServerUrl(url: string | null) {
 export function preferAppEnv(userDataPath: string) {
   const shell = process.platform === "win32" ? null : getUserShell()
   const configDir = join(userDataPath, "config", "vector")
-  const dataHome = join(userDataPath, "xdg-data")
-  const cacheHome = join(userDataPath, "xdg-cache")
-  const stateHome = join(userDataPath, "xdg-state")
-  for (const dir of [configDir, dataHome, cacheHome, stateHome]) {
+  for (const dir of [configDir, ...["xdg-data", "xdg-cache", "xdg-state"].map((name) => join(userDataPath, name))]) {
     mkdirSync(dir, { recursive: true })
   }
+  const homes = engineHomes(userDataPath)
   const logger = getLogger()
   const loaded = shell ? loadShellEnv(shell, logger) : null
   // XDG_CONFIG_HOME stays as Vector was launched. On Linux Electron derives appData from it, and app.relaunch() and the
@@ -92,11 +91,13 @@ export function preferAppEnv(userDataPath: string) {
     VECTOR_EXPERIMENTAL_FILEWATCHER: "true",
     VECTOR_CLIENT: "desktop",
     VECTOR_AGENT_CONFIG_DIR: configDir,
+    // The engine never watches it for changes (core/src/filesystem/protected.ts).
+    VECTOR_APP_PROFILE_DIR: userDataPath,
 
     VECTOR_APP_NAMESPACE: "vector",
-    XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? dataHome,
-    XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? cacheHome,
-    XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? stateHome,
+    XDG_DATA_HOME: homes.data,
+    XDG_CACHE_HOME: homes.cache,
+    XDG_STATE_HOME: homes.state,
   })
 }
 

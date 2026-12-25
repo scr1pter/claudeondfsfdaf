@@ -165,6 +165,14 @@ export function uncommittedNote(git?: { branch: string; commit: string; dirty: b
   return `This folder has uncommitted changes. It is built from the files as they are on disk, not from ${git.branch} at ${git.commit}.`
 }
 
+/**
+ * What to know about the folder before a publish. Where the desktop could not read it (Vector Local may not let git
+ * start there), its reason, since nobody then knows whether the folder has uncommitted changes.
+ */
+export function publishNote(input: { error?: string; git?: Parameters<typeof uncommittedNote>[0] }) {
+  return input.error || uncommittedNote(input.git)
+}
+
 export type PublishPlan =
   | { ready: true; project: string; account?: string }
   /** `connect` is true when Vector Cloud > Connections is where it gets fixed. */

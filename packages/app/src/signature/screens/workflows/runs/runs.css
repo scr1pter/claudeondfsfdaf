@@ -1,0 +1,1260 @@
+/*
+ * The coordinated runs drawer (.vxs-runs) and the agent launcher (.vxs-launcher), Workflows board.
+ * Every rule starts at the Signature shell; sizes are the board's, in px.
+ */
+@keyframes vxs-runs-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes vxs-runs-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes vxs-runs-breath {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher, [data-vxs-launcher-amounts]),
+html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher, [data-vxs-launcher-amounts]) * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher, [data-vxs-launcher-amounts]) *:not(svg *) {
+  box-sizing: border-box;
+}
+
+html[data-shell="signature"]
+  :where(.vxs-runs, .vxs-launcher)
+  :where(button, input, textarea):where([data-part], [role="radio"]) {
+  margin: 0;
+  font-family: var(--vxs-font-ui);
+  letter-spacing: inherit;
+  cursor: default;
+}
+html[data-shell="signature"] .vxs-launcher :is(input, textarea)[data-part="field"] {
+  cursor: text;
+}
+
+/* ---- Drawer ---- */
+html[data-shell="signature"] .vxs-runs {
+  position: fixed;
+  z-index: 70;
+  top: var(--vector-native-chrome-height, 0px);
+  right: 0;
+  bottom: 0;
+  width: 920px;
+  max-width: 94%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-left: 1px solid var(--vxs-edge);
+  background: var(--vxs-main);
+  box-shadow: -28px 0 90px rgba(0, 0, 0, 0.48);
+  color: var(--vxs-text);
+  font: 400 12px/16px var(--vxs-font-ui);
+  outline: none;
+  animation: vxs-runs-in 180ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] .vxs-runs > header {
+  flex: none;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 20px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+html[data-shell="signature"] .vxs-runs > header h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-runs > header [data-vxs="dialog-close"] {
+  margin: 0;
+}
+
+html[data-shell="signature"] .vxs-runs [data-part="columns"] {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+}
+html[data-shell="signature"] .vxs-runs nav {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  box-shadow: inset -1px 0 0 var(--vxs-hairline);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+html[data-shell="signature"] .vxs-runs [data-part="section"] {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-weight: 600;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-runs [data-part="section"][data-second] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] .vxs-runs [data-part="workspace"] {
+  position: relative;
+  margin-bottom: 2px;
+  border-radius: 7px;
+  transition: background-color 120ms;
+}
+html[data-shell="signature"] .vxs-runs [data-part="workspace"]:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+html[data-shell="signature"] .vxs-runs :is([data-part="workspace-open"], [data-part="run"]) {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: left;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-runs [data-part="run"] {
+  margin-bottom: 2px;
+  transition: background-color 160ms var(--vxs-ease-exit);
+}
+html[data-shell="signature"] .vxs-runs [data-part="run"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: 100ms;
+}
+html[data-shell="signature"] .vxs-runs [data-part="run"]:active {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] .vxs-runs [data-part="run"][aria-current="true"] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+}
+html[data-shell="signature"] .vxs-runs [data-part="row-head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] .vxs-runs [data-part="dot"] {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+html[data-shell="signature"] .vxs-runs [data-part="row-name"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+html[data-shell="signature"] .vxs-runs [data-part="workspace-name"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-weight: 500;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+}
+html[data-shell="signature"] .vxs-runs :is([data-part="percent"], [data-part="diff-count"]) {
+  flex: none;
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] .vxs-runs [data-part="percent"] {
+  letter-spacing: 0.01em;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-runs [data-part="diff-count"] {
+  display: inline-flex;
+  gap: 4px;
+  transition: opacity 120ms;
+}
+html[data-shell="signature"] .vxs-runs [data-part="diff-count"] [data-add] {
+  color: var(--vxs-diff-add);
+}
+html[data-shell="signature"] .vxs-runs [data-part="diff-count"] [data-del] {
+  color: var(--vxs-diff-del);
+}
+html[data-shell="signature"] .vxs-runs [data-part="row-line"] {
+  display: block;
+  margin-top: 2px;
+  padding-left: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-runs [data-part="workspace-review"] {
+  position: absolute;
+  top: 13px;
+  right: 8px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 7px;
+  background: var(--vxs-raised);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--vxs-text);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+html[data-shell="signature"] .vxs-runs [data-part="workspace-review"]:hover {
+  background: #302f35;
+}
+/* Its own plain :focus too: given back by script after the mouse, the focus is not :focus-visible. */
+html[data-shell="signature"]
+  .vxs-runs
+  [data-part="workspace"]:is(:hover, :focus-visible, :has(:focus-visible, [data-part="workspace-review"]:focus))
+  [data-part="workspace-review"] {
+  opacity: 1;
+}
+html[data-shell="signature"]
+  .vxs-runs
+  [data-part="workspace"][data-review]:is(
+    :hover,
+    :focus-visible,
+    :has(:focus-visible, [data-part="workspace-review"]:focus)
+  )
+  [data-part="diff-count"] {
+  opacity: 0;
+}
+@media (hover: none) {
+  html[data-shell="signature"] .vxs-runs [data-part="workspace-review"] {
+    opacity: 1;
+  }
+  html[data-shell="signature"] .vxs-runs [data-part="workspace"][data-review] [data-part="diff-count"] {
+    opacity: 0;
+  }
+}
+html[data-shell="signature"] .vxs-runs [data-part="none"] {
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] .vxs-runs [data-part="detail"] {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+html[data-shell="signature"] .vxs-runs [data-part="detail-scroll"] {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+html[data-shell="signature"] .vxs-runs [data-part="pick"] {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  line-height: 20px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-runs h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-runs [data-part="run-line"] {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-runs [data-part="run-line"] > span:last-child {
+  min-width: 0;
+}
+html[data-shell="signature"] .vxs-runs [data-part="run-word"] {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-runs [data-part="state"] {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  display: grid;
+  place-items: center;
+}
+html[data-shell="signature"] .vxs-runs [data-part="orbit"] {
+  transform-origin: 6px 6px;
+  animation: vxs-runs-orbit 1.6s linear infinite;
+}
+html[data-shell="signature"] .vxs-runs [data-tone="running"] {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] .vxs-runs [data-tone="needs"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] .vxs-runs [data-tone="failed"] {
+  color: var(--vxs-failed);
+}
+html[data-shell="signature"] .vxs-runs [data-tone="ready"] {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] .vxs-runs [data-tone="quiet"] {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-runs [data-part="dot"][data-tone="running"],
+html[data-shell="signature"] .vxs-runs [data-state="running"] [data-part="dot"] {
+  animation: vxs-runs-breath 1.6s ease-in-out infinite;
+}
+html[data-shell="signature"] .vxs-runs [data-part="into"] {
+  flex: none;
+  margin: 0;
+  padding: 8px 24px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-runs [data-part="occupied"] {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] .vxs-runs [data-part="reason"] {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-diff-del);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] .vxs-runs [data-part="outcome"] {
+  margin: 8px 0 0;
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] .vxs-runs [data-part="objective"] {
+  margin: 10px 0 0;
+  max-width: 560px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-runs [data-part="progress"] {
+  margin-top: 12px;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+}
+html[data-shell="signature"] .vxs-runs [data-part="progress"] > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transition: width 200ms;
+}
+html[data-shell="signature"] .vxs-runs [data-part="tasks"] {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+html[data-shell="signature"] .vxs-runs [data-part="task"] {
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+html[data-shell="signature"] .vxs-runs [data-part="task-head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] .vxs-runs [data-part="task-mark"] {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-runs [data-state="done"] [data-part="task-mark"] {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] .vxs-runs [data-state="running"] [data-part="task-mark"] {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] .vxs-runs [data-state="failed"] [data-part="task-mark"] {
+  color: var(--vxs-failed);
+}
+html[data-shell="signature"] .vxs-runs [data-part="ring"] {
+  width: 7px;
+  height: 7px;
+  border: 1.25px solid currentColor;
+  border-radius: 50%;
+}
+html[data-shell="signature"] .vxs-runs [data-part="task-title"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+html[data-shell="signature"] .vxs-runs [data-part="role"] {
+  flex: none;
+  max-width: 60%;
+  height: 16px;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 14px;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-runs [data-part="task-line"] {
+  margin-top: 4px;
+  padding-left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-runs [data-part="task-line"] > span {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] .vxs-runs [data-state="failed"] [data-part="task-line"] > span {
+  color: var(--vxs-text);
+}
+/* The link is drawn 20 tall with 2 around it, as on the board; the button takes all 24. */
+html[data-shell="signature"] .vxs-runs [data-part="link"] {
+  flex: none;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] .vxs-runs [data-part="link"]:hover {
+  color: #d2c4fb;
+  text-decoration: underline;
+}
+html[data-shell="signature"] .vxs-runs [data-part="diff"] {
+  margin-top: 16px;
+}
+html[data-shell="signature"] .vxs-runs [data-part="run-actions"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+html[data-shell="signature"] .vxs-runs [data-part="run-actions"] > span {
+  display: inline-flex;
+}
+html[data-shell="signature"] .vxs-runs [data-part="run-actions"] > [data-part="space"] {
+  flex: 1;
+}
+html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) [data-component="vxs-button"][data-kind="primary"]:disabled {
+  opacity: 0.35;
+}
+
+/* ---- Launcher ---- */
+/* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] .vxs-launcher.vxs-launcher {
+  max-height: 88%;
+}
+html[data-shell="signature"] .vxs-launcher > form {
+  display: contents;
+}
+html[data-shell="signature"] .vxs-launcher [data-vxs="dialog-footer"] {
+  border-top: 0;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="label"] {
+  display: block;
+  margin-top: 16px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="label"][data-hint] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="label"][data-hint] > span:last-child {
+  margin-left: auto;
+  font-weight: 400;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="note"] {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher [data-slot="host-footnote"] {
+  font-size: 11px;
+}
+html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) :is([data-part="warning"], [data-part="error"]) {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--vxs-needs) 30%, transparent);
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-vxs-launcher-unused] {
+  flex: none;
+  margin: 10px 16px;
+}
+html[data-shell="signature"] .vxs-launcher [data-vxs-launcher-off] {
+  flex: none;
+  margin: 8px 16px 12px;
+}
+html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) [data-part="error"] {
+  border-color: rgba(238, 131, 136, 0.45);
+}
+html[data-shell="signature"] .vxs-runs [data-part="error"] {
+  flex: none;
+  margin: 16px 24px 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="limit"] {
+  margin-top: 8px;
+}
+
+/* Segments: 22 tall in a 26 track; the press target reaches over the track's edge to 26. */
+html[data-shell="signature"] .vxs-launcher [data-part="segments"] {
+  flex: none;
+  display: flex;
+  height: 26px;
+  padding: 1px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="segments"] > button {
+  position: relative;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+  transition: background-color 120ms;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="segments"] > button::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="segments"][data-strong] > button {
+  font-weight: 500;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="segments"][data-fill] > button {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="segments"] > button:hover {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="segments"] > button[aria-checked="true"] {
+  background: var(--vxs-seg-active);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="chips"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chips"] > button {
+  max-width: 100%;
+  height: 24px;
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chips"] > button:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chips"] > button[aria-checked="true"] {
+  border-color: var(--vxs-active-border);
+  background: var(--vxs-active-fill);
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="radio"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--vxs-dot-neutral, #8a8595);
+  border-radius: 50%;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="radio"][data-on] {
+  border-color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="radio"][data-on]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-accent-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="name"] {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="about"] {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="cards"] {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="card"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  transition:
+    border-color 120ms,
+    background-color 120ms;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="card"]:hover {
+  border-color: var(--vxs-hairline-strong);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="card"][aria-checked="true"] {
+  border-color: var(--vxs-hairline-strong);
+  background: var(--vxs-row-selected);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="card"]:disabled {
+  opacity: 0.4;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="card-head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="card-about"] {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="group"] {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="group"] > [data-part="note"] {
+  margin: 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="setting"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="setting"] > span {
+  flex: none;
+  width: 148px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="setting"] > [data-part="segments"] {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="setting-about"] {
+  margin-top: 4px;
+  padding-left: 160px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="needs"] {
+  flex: none;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="members"] {
+  margin-top: 8px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] {
+  margin-top: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 16px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] :is(th, td) {
+  height: 28px;
+  padding: 0 4px;
+  font-weight: 400;
+  text-align: center;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] td {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] th > span {
+  display: block;
+  max-width: 120px;
+  margin: 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] tr > th:first-child {
+  text-align: left;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] tr > th:first-child > span {
+  margin: 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] label {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="pairs"] input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--vxs-accent-strong);
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="runtimes"] {
+  margin-top: 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="runtime"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-right: 8px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="runtime"] + [data-part="runtime"] {
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+html[data-shell="signature"] .vxs-launcher :is([data-part="runtime-pick"], [data-part="host-pick"]) {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px 0 0 0;
+  background: transparent;
+  text-align: left;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="runtime"] + [data-part="runtime"] [data-part="runtime-pick"] {
+  border-radius: 0 0 0 9px;
+}
+html[data-shell="signature"]
+  .vxs-launcher
+  :is(
+    [data-part="runtime-pick"],
+    [data-part="host-pick"],
+    [data-part="chip"],
+    [data-part="change"],
+    [data-part="back"],
+    [data-part="check"],
+    [data-part="options"]
+  ):hover {
+  background-color: var(--vxs-row-hover);
+}
+html[data-shell="signature"]
+  .vxs-launcher
+  :is(
+    [data-part="runtime-pick"],
+    [data-part="host-pick"],
+    [data-part="chip"],
+    [data-part="change"],
+    [data-part="back"],
+    [data-part="check"],
+    [data-part="options"]
+  ):active {
+  background-color: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="lines"] {
+  min-width: 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="lines"] [data-part="name"] {
+  display: block;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="ready"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="ready"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-dot-neutral, #8a8595);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="ready"][data-on]::before {
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="chip"] {
+  flex: none;
+  max-width: 50%;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chip"][data-host],
+html[data-shell="signature"] .vxs-launcher [data-part="count"] {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="count"] {
+  font-variant-numeric: tabular-nums;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chip-word"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chip-name"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-shell="signature"] .vxs-launcher :is([data-part="chip-glyph"], [data-part="chevron"]) {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chip-glyph"] {
+  color: var(--vxs-icon);
+  opacity: 0.7;
+  transition: opacity 120ms;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chip"]:hover [data-part="chip-glyph"] {
+  opacity: 1;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="chevron"] {
+  margin-left: -1px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher :is([data-part="change"], [data-part="check"], [data-part="options"]) {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-launcher :is([data-part="change"], [data-part="check"], [data-part="options"]):hover {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="compare"] {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="hosts"] ~ [data-part="compare"] {
+  margin-top: 12px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="compare"] > div {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="compare-title"] {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="compare-about"] {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="switch"] {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="track"] {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  width: 32px;
+  height: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background-color 140ms;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="thumb"] {
+  position: absolute;
+  top: 5px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f4f3f7;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: left 140ms var(--vxs-ease);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="switch"][aria-checked="true"] [data-part="track"] {
+  border-color: var(--vxs-accent-strong);
+  background: var(--vxs-accent-strong);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="switch"][aria-checked="true"] [data-part="thumb"] {
+  left: 16px;
+}
+html[data-shell="signature"]
+  .vxs-launcher
+  :is([data-part="switch"]:disabled, [data-part="check"]:disabled, [data-part="check"][aria-disabled="true"]) {
+  opacity: 0.4;
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="field"] {
+  display: block;
+  width: 100%;
+  height: 28px;
+  min-height: 0;
+  margin: 8px 0 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--vxs-text);
+  outline: none;
+  appearance: none;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="field"]::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+/* The field's border shows its focus, as on the board; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] .vxs-launcher [data-part="field"]:focus-visible,
+  html[data-shell="signature"] [data-vxs-launcher-amounts] input:focus-visible {
+    outline: none !important;
+  }
+}
+html[data-shell="signature"] .vxs-launcher [data-part="field"]:focus-visible {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] .vxs-launcher textarea[data-part="field"] {
+  height: auto;
+  min-height: 64px;
+  padding: 6px 10px;
+  resize: none;
+}
+html[data-shell="signature"] .vxs-launcher textarea[data-part="field"][data-run] {
+  min-height: 88px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="connect"] {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="routing"] {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] .vxs-launcher [data-part="hosts-head"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="back"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: -4px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="hosts-title"] {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="check"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="field"][data-search] {
+  margin-top: 10px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="hosts"] {
+  margin-top: 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+}
+/* Three rows, then it scrolls. */
+html[data-shell="signature"] .vxs-launcher [data-part="hosts"] > div {
+  max-height: 144px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="hosts-none"] {
+  padding: 14px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="host"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding-right: 8px;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="host"][data-on] {
+  background: var(--vxs-row-selected);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="host"] + [data-part="host"] {
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="host-pick"] {
+  border-radius: 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="host-glyph"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="host-lines"] {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] .vxs-launcher [data-part="host-name"] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 13px;
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] .vxs-launcher [data-part="options"] {
+  opacity: 0;
+}
+html[data-shell="signature"]
+  .vxs-launcher
+  [data-part="host"]:is(:hover, :focus-visible, :has(:focus-visible))
+  [data-part="options"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  html[data-shell="signature"] .vxs-launcher [data-part="options"] {
+    opacity: 1;
+  }
+}
+
+html[data-shell="signature"] .vxs-runs [data-part="run-actions"] [aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Focus: rows inside a frame carry data-focus-ring="inset" (base-overrides.css); the rest draw the ring outside. */
+html[data-shell="signature"] .vxs-runs :is([data-part="link"], [data-part="workspace-review"]):focus-visible,
+html[data-shell="signature"]
+  .vxs-launcher
+  :is(
+    [data-part="segments"] > button,
+    [data-part="chips"] > button,
+    [data-part="card"],
+    [data-part="chip"],
+    [data-part="change"],
+    [data-part="back"],
+    [data-part="check"],
+    [data-part="switch"],
+    [data-part="pairs"] input
+  ):focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+/* How many agents, from the "Concurrent agents" chip. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-launcher-amounts] {
+  padding: 12px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-launcher-amounts] label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+html[data-shell="signature"] [data-vxs-launcher-amounts] input {
+  width: 72px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  outline: none;
+}
+html[data-shell="signature"] [data-vxs-launcher-amounts] input:focus-visible {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] [data-vxs-launcher-amounts] p {
+  margin: 0;
+  color: var(--vxs-text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] .vxs-runs,
+  html[data-shell="signature"] .vxs-runs *,
+  html[data-shell="signature"] .vxs-launcher * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -33,8 +33,8 @@ JsonObject structural(const WindowsWindow& window) {
   signals.Insert(L"windowClass", JsonValue::CreateStringValue(window.window_class)); if (window.child_shell) signals.Insert(L"childShell", JsonValue::CreateBooleanValue(*window.child_shell));
   fields.Insert(L"signals", signals); return fields;
 }
-template<class Body> void run_accessibility_operation(const OperationContext& context, std::atomic_bool& closed, AccessibilityRegistry& registry, const Dispatcher::Completion& done, Body body) {
-  try { current(context); if (closed.load()) failure(L"changed"); auto result = body(); current(context); if (closed.load()) failure(L"changed"); done(std::move(result)); }
+template<class Body> void run_accessibility_operation(const OperationContext& context, std::atomic_bool& closed, AccessibilityRegistry& registry, const std::function<void(bool)>& begin_step, const Dispatcher::Completion& done, Body body) {
+  try { current(context); if (closed.load()) failure(L"changed"); if (begin_step) begin_step(true); auto result = body(); current(context); if (closed.load()) failure(L"changed"); done(std::move(result)); }
   catch (const Failure& error) { done(error); }
   catch (...) { done(Failure{L"no_ui_tree", L"The accessibility provider is unavailable."}); }
   // Destruction occurs after all authority fences, including on an error/timeout path.
@@ -169,7 +169,11 @@ Reply AccessibilityService::hit(UiaElement element, const WindowsWindow& window,
   fields.Insert(L"editable", JsonValue::CreateBooleanValue(observed.native.security.editable())); fields.Insert(L"documentStatus", JsonValue::CreateStringValue(L"unknown"));
   menu_fields(fields, observed.facts);
   if (backend_.uia.menu_shortcuts) {
-    if (const auto raw = backend_.uia.menu_shortcuts(observed.native.root)) if (const auto shortcuts = parse_uia_menu_shortcuts(*raw, backend_.key_rules)) {
+    std::optional<std::vector<UiaMenuShortcut>> raw;
+    // The menus of a slow app are left out while its element is still readable. Every other failure ends the look.
+    try { raw = backend_.uia.menu_shortcuts(observed.native.root); }
+    catch (const Failure& error) { if (error.code != L"no_ui_tree" || !backend_.uia.available || !backend_.uia.available()) throw; }
+    if (raw) if (const auto shortcuts = parse_uia_menu_shortcuts(*raw, backend_.key_rules)) {
       JsonArray values;
       for (const auto& shortcut : *shortcuts) { JsonObject item; JsonArray combo; for (const auto& key : shortcut.combo) combo.Append(JsonValue::CreateStringValue(key)); item.Insert(L"combo", combo); item.Insert(L"label", JsonValue::CreateStringValue(shortcut.label)); values.Append(item); }
       fields.Insert(L"focusedMenuShortcuts", values);
@@ -179,7 +183,7 @@ Reply AccessibilityService::hit(UiaElement element, const WindowsWindow& window,
 }
 
 void AccessibilityService::tree(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     if (!keys(args, {L"pid", L"windowId", L"maxNodes", L"maxDepth"}) || args.HasKey(L"pid") == args.HasKey(L"windowId")) failure();
     const auto count = safe_integer(field(args, L"maxNodes")), depth = safe_integer(field(args, L"maxDepth"));
     const auto pid = safe_integer(field(args, L"pid")); const auto id = text(field(args, L"windowId"));
@@ -193,9 +197,12 @@ void AccessibilityService::tree(const JsonObject& args, const OperationContext& 
     for (const auto& window : windows) WindowsSessionPolicy(session).require(window, WindowsPolicyOperation::observe);
     const auto snapshot = publish(context, [&] { return registry_.begin_snapshot(session); });
     JsonArray nodes; bool truncated = false;
+    const auto lost = [&] { return backend_.uia.available && !backend_.uia.available(); };
     for (const auto& window : windows) {
-      if (nodes.Size() >= limit || backend_.now() >= deadline) { truncated = true; break; }
-      auto root = backend_.uia.root(window);
+      if (nodes.Size() >= limit || (nodes.Size() != 0 && lost()) || backend_.now() >= deadline) { truncated = true; break; }
+      UiaElement root;
+      try { root = backend_.uia.root(window); }
+      catch (const Failure& error) { if (error.code != L"no_ui_tree" || nodes.Size() == 0 || !lost()) throw; truncated = true; break; }
       struct Node { UiaElement element; size_t depth; };
       std::deque<Node> queue{{root, 1}}; std::set<uint64_t> visited;
       while (!queue.empty()) {
@@ -231,7 +238,10 @@ void AccessibilityService::tree(const JsonObject& args, const OperationContext& 
           if (node.depth < maximum_depth) for (const auto& element : children.elements) { if (queue.size() >= limit) { truncated = true; break; } queue.push_back(Node{element, node.depth + 1}); }
         } catch (const Failure& error) {
           if (error.code == L"changed" || error.code == L"stale_ref" || error.code == L"protected" || error.code == L"not_granted" || error.code == L"secure_desktop") throw;
-          truncated = true;
+          truncated = true; if (!lost()) continue;
+          // The app answered too late, so nothing more can be read in this step.
+          if (nodes.Size() == 0) throw;
+          break;
         }
       }
     }
@@ -239,7 +249,7 @@ void AccessibilityService::tree(const JsonObject& args, const OperationContext& 
   });
 }
 void AccessibilityService::focused(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     if (args.Size() != 0) failure();
     const auto window = backend_.foreground(); if (!backend_.windows.current(window)) failure(L"stale_ref");
     try { WindowsSessionPolicy(*context.session).require(window, WindowsPolicyOperation::observe); }
@@ -250,7 +260,7 @@ void AccessibilityService::focused(const JsonObject& args, const OperationContex
   });
 }
 void AccessibilityService::hit_test(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     const auto capture = text(field(args, L"captureId")); const auto x = signed_integer(field(args, L"x")), y = signed_integer(field(args, L"y"));
     if (!keys(args, {L"captureId", L"x", L"y"}) || !capture || !x || !y || !backend_.capture || !backend_.capture_current) failure();
     const auto& session = *context.session; const auto frame = backend_.capture(*capture, session); if (!backend_.capture_current(frame, session)) failure(L"stale_frame");
@@ -271,7 +281,7 @@ void AccessibilityService::hit_test(const JsonObject& args, const OperationConte
   });
 }
 void AccessibilityService::resolve(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     const auto ref = text(field(args, L"ref")); if (!keys(args, {L"ref"}) || !ref) failure();
     AccessibilityReference record; bool refreshing = false;
     try { record = registry_.resolve(*ref, *context.session); } catch (const Failure&) { record = registry_.receipt(*ref, *context.session); refreshing = true; }
@@ -283,7 +293,7 @@ void AccessibilityService::resolve(const JsonObject& args, const OperationContex
 void AccessibilityService::perform(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) { mutate(args, context, std::move(done), false); }
 void AccessibilityService::set_value(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) { mutate(args, context, std::move(done), true); }
 void AccessibilityService::mutate(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done, bool setting) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     if (!keys(args, {L"ref", L"action", L"value", L"pid", L"elementId", L"sessionId", L"phaseRevision"}) ||
         args.HasKey(setting ? L"action" : L"value")) failure();
     const auto ref = text(field(args, L"ref")), payload = text(field(args, setting ? L"value" : L"action"), setting ? 4000 : 64, setting);
@@ -324,46 +334,53 @@ void AccessibilityService::mutate(const JsonObject& args, const OperationContext
       if (!original || original->size() > 4000) failure(L"unsupported_action");
     }
     bool attempted = false, accepted = false;
-    backend_.commit(window, session, context, operation, [&] {
-      current(context); if (closed_.load()) failure(L"changed");
-      const auto active = registry_.resolve(record.ref, session);
-      if (active.element->identity != record.element->identity || active.root->identity != record.root->identity || !same_windows_window(active.window, window)) failure(L"stale_ref");
-      WindowsSessionPolicy(session).require(window, operation, prepared.native.security.password);
-      if (menu(prepared.native.security.control_type)) require_menu(prepared.facts, menu_rules);
-      if (backend_.uia.commit) {
-        if(!backend_.mutation_current)failure(L"changed");
-        const auto metadata_gate=[valid=backend_.mutation_current,session] {return valid(session);};
-        require_uia_mutation_gate(metadata_gate);
-        attempted = true;
-        accepted = backend_.uia.commit(prepared.native, prepared.facts.name, setting ? std::wstring_view{} : std::wstring_view(*payload), setting ? std::optional<std::wstring>(*payload) : std::nullopt,metadata_gate);
-      } else {
-        // Explicit injected backends run the same fresh-fact fence synchronously. Production uses
-        // the single-job UIA commit above, with one total RPC deadline and late-result quarantine.
-        const auto began = backend_.now(); const auto live = observe(record.element, window, session, context, record.root);
-        if (!same_accessibility_facts(prepared.facts, live.facts) || backend_.now() - began >= 50) failure(L"stale_ref");
-        WindowsSessionPolicy(session).require(window, operation, live.native.security.password);
-        if (live.native.security.password) failure(L"secure_field");
-        current(context);if(backend_.mutation_current && !backend_.mutation_current(session))failure(L"changed");
-        attempted = true;
-        accepted = setting ? backend_.uia.set_value(record.element, *payload) : backend_.uia.perform(record.element, *payload);
+    try {
+      backend_.commit(window, session, context, operation, [&] {
+        current(context); if (closed_.load()) failure(L"changed");
+        const auto active = registry_.resolve(record.ref, session);
+        if (active.element->identity != record.element->identity || active.root->identity != record.root->identity || !same_windows_window(active.window, window)) failure(L"stale_ref");
+        WindowsSessionPolicy(session).require(window, operation, prepared.native.security.password);
+        if (menu(prepared.native.security.control_type)) require_menu(prepared.facts, menu_rules);
+        if (backend_.uia.commit) {
+          if(!backend_.mutation_current)failure(L"changed");
+          const auto metadata_gate=[valid=backend_.mutation_current,session] {return valid(session);};
+          require_uia_mutation_gate(metadata_gate);
+          attempted = true; context.acted->store(true);
+          accepted = backend_.uia.commit(prepared.native, prepared.facts.name, setting ? std::wstring_view{} : std::wstring_view(*payload), setting ? std::optional<std::wstring>(*payload) : std::nullopt,metadata_gate);
+        } else {
+          // Explicit injected backends run the same fresh-fact fence synchronously. Production uses
+          // the single-job UIA commit above, with one total RPC deadline and late-result quarantine.
+          const auto began = backend_.now(); const auto live = observe(record.element, window, session, context, record.root);
+          if (!same_accessibility_facts(prepared.facts, live.facts) || backend_.now() - began >= 50) failure(L"stale_ref");
+          WindowsSessionPolicy(session).require(window, operation, live.native.security.password);
+          if (live.native.security.password) failure(L"secure_field");
+          current(context);if(backend_.mutation_current && !backend_.mutation_current(session))failure(L"changed");
+          attempted = true; context.acted->store(true);
+          accepted = setting ? backend_.uia.set_value(record.element, *payload) : backend_.uia.perform(record.element, *payload);
+        }
+      }, prepared.native.security.password);
+      context.acted->store(accepted); if (!attempted) failure(L"changed"); current(context);
+      const auto actual_window = backend_.windows.observe(window.hwnd);
+      if (!same_windows_window(actual_window, window) || !backend_.windows.current(actual_window)) failure(L"changed");
+      if (!setting) {
+        if (!accepted) failure(L"unsupported_action");
+        JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(true)); return Reply{fields, {}};
       }
-    }, prepared.native.security.password);
-    if (!attempted) failure(L"changed"); current(context);
-    const auto actual_window = backend_.windows.observe(window.hwnd);
-    if (!same_windows_window(actual_window, window) || !backend_.windows.current(actual_window)) failure(L"changed");
-    if (!setting) {
-      if (!accepted) failure(L"unsupported_action");
-      JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(true)); return Reply{fields, {}};
+      const auto security = backend_.uia.security(record.element);
+      if (security.pid != window.owner.process.pid || security.password || !backend_.uia.belongs(record.element, actual_window)) failure(L"changed");
+      const auto value = backend_.uia.value(record.element);
+      current(context); if (!backend_.windows.current(actual_window) || !value || value->size() > 4000) failure(L"changed");
+      const auto took = *value == *payload;
+      // No blind typing after partial/uncertain provider mutation. Only an exact unchanged original
+      // may truthfully report no effect, allowing the caller to choose a new explicit step.
+      if (!took && *value != *original) failure(L"changed");
+      JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(took)); return Reply{fields, {}};
+    } catch (const Failure& error) {
+      if (!accepted && error.reason.empty()) context.acted->store(false);
+      // The app accepted the action, so a later refusal must not read as if nothing had happened.
+      if (!accepted || !error.reason.empty()) throw;
+      throw Failure{L"changed", L"The accessibility action was accepted, but its effect could not be checked. Look at the screen before trying again.", L"outcome_unknown"};
     }
-    const auto security = backend_.uia.security(record.element);
-    if (security.pid != window.owner.process.pid || security.password || !backend_.uia.belongs(record.element, actual_window)) failure(L"changed");
-    const auto value = backend_.uia.value(record.element);
-    current(context); if (!backend_.windows.current(actual_window) || !value || value->size() > 4000) failure(L"changed");
-    const auto took = *value == *payload;
-    // No blind typing after partial/uncertain provider mutation. Only an exact unchanged original
-    // may truthfully report no effect, allowing the caller to choose a new explicit step.
-    if (!took && *value != *original) failure(L"changed");
-    JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(took)); return Reply{fields, {}};
   });
 }
 void AccessibilityService::verify_input(const UiaObservation& observed, const InputExpectedTarget& expected, const ServerSession& session) {

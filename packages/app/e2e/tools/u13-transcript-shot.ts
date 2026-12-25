@@ -208,7 +208,7 @@ try {
         "settings.v3",
         JSON.stringify({
           general: { editToolPartsExpanded: EXPAND, shellToolPartsExpanded: EXPAND, showReasoningSummaries: true },
-          ...(legacy ? {} : { shell: { signature: true } }),
+          ...(legacy ? {} : { shell: { signatureChoice: true } }),
         }),
       )
       localStorage.setItem(

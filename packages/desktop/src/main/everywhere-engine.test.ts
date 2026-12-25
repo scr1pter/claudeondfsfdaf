@@ -161,14 +161,16 @@ test("no tool that starts a child session is ever allowed, so audienceOf's own-m
 })
 
 test("a user deny holds whatever order the engine's answer gives the keys in, and only a key's own patterns keep theirs", () => {
-  // GET /global/config re-encodes the block: the known keys come first, so a `*` written first arrives last.
+  // GET /global/config keeps the order the keys were written in. An older engine sends the known keys first, so there a
+  // `*` written first arrives after them.
   const written = { "*": "allow", edit: "deny", bash: { "*": "deny", "git status": "allow" }, zz_tool: "ask" }
   const encoded = Schema.encodeUnknownSync(ConfigPermissionV1.Info)(Schema.decodeUnknownSync(ConfigPermissionV1.Info)(written, { propertyOrder: "original" }))
-  expect(Object.keys(encoded)).toEqual(["edit", "bash", "*", "zz_tool"])
+  expect(Object.keys(encoded)).toEqual(["*", "edit", "bash", "zz_tool"])
+  const older = { edit: written.edit, bash: written.bash, "*": written["*"], zz_tool: written.zz_tool }
   const fromConfig = (block: Record<string, unknown>) => Object.entries(block).flatMap(([permission, value]) =>
     typeof value === "string" ? [{ permission, pattern: "*", action: value as PermissionV1.Rule["action"] }]
       : Object.entries(value as Record<string, PermissionV1.Rule["action"]>).map(([pattern, action]) => ({ permission, pattern, action })))
-  for (const block of [written, encoded] as Record<string, unknown>[]) {
+  for (const block of [written, encoded, older] as Record<string, unknown>[]) {
     const rules = unattendedRules(fromConfig(block), "offline-v1")
     expect(decide(rules, "edit", "src/a.ts")).toBe("deny")
     expect(decide(rules, "bash", "git status")).toBe("allow")

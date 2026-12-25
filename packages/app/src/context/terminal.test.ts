@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { DirectorySDK } from "./sdk"
 import { dict } from "@/i18n/en"
@@ -18,7 +18,8 @@ let migrateTerminalState: (value: unknown) => unknown
 let createWorkspaceTerminalSession: typeof import("./terminal").createWorkspaceTerminalSession
 const toasts: unknown[] = []
 
-beforeAll(async () => {
+// At the top of the file, not in a hook: a busy machine may need longer to load the app than a hook has.
+{
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
   mock.module("@/context/language", () => ({
     useLanguage: () => ({
@@ -44,7 +45,7 @@ beforeAll(async () => {
   getLegacyTerminalStorageKeys = mod.getLegacyTerminalStorageKeys
   migrateTerminalState = mod.migrateTerminalState
   createWorkspaceTerminalSession = mod.createWorkspaceTerminalSession
-})
+}
 
 describe("getWorkspaceTerminalCacheKey", () => {
   test("uses workspace-only directory cache key", () => {
@@ -159,5 +160,87 @@ describe("a new terminal", () => {
         description: "node-pty could not load its platform package",
       },
     ])
+  })
+})
+
+describe("a terminal's screen, saved as the panel lets go of it", () => {
+  test("goes to the server while its tab is open, and nowhere once the tab closed", async () => {
+    const updates: unknown[] = []
+    const sdk = {
+      directory: "/repo",
+      client: {
+        pty: {
+          create: () => Promise.resolve({ data: { id: "pty_1", title: "Terminal 1" } }),
+          list: () => Promise.resolve({ data: [] }),
+          remove: () => Promise.resolve({ data: true }),
+          update: (input: unknown) => {
+            updates.push(input)
+            return Promise.resolve({ data: {} })
+          },
+        },
+      },
+      event: { on: () => () => undefined },
+    } as unknown as DirectorySDK
+    const session = solid.createRoot(() => createWorkspaceTerminalSession(sdk, "/repo-closed", ServerScope.local))
+    expect(await session.new()).toBe("pty_1")
+    const panel = session.bind()
+
+    panel.update({ id: "pty_1", buffer: "$ ls", rows: 24, cols: 80 })
+    expect(updates).toEqual([{ ptyID: "pty_1", title: undefined, size: { rows: 24, cols: 80 } }])
+    expect(session.all()[0]?.buffer).toBe("$ ls")
+
+    await session.close("pty_1")
+    panel.update({ id: "pty_1", buffer: "$ exit", rows: 24, cols: 80 })
+    expect(updates).toHaveLength(1)
+    expect(session.all()).toEqual([])
+  })
+})
+
+describe("a terminal started again", () => {
+  test("takes its own tab, and none once that tab closed meanwhile", async () => {
+    const started: PromiseWithResolvers<{ data: { id: string; title: string } }>[] = []
+    const removed: string[] = []
+    const sdk = {
+      directory: "/repo",
+      client: {
+        pty: {
+          create: () => {
+            const next = Promise.withResolvers<{ data: { id: string; title: string } }>()
+            started.push(next)
+            return next.promise
+          },
+          list: () => Promise.resolve({ data: [] }),
+          remove: (input: { ptyID: string }) => {
+            removed.push(input.ptyID)
+            return Promise.resolve({ data: true })
+          },
+        },
+      },
+      event: { on: () => () => undefined },
+    } as unknown as DirectorySDK
+    const answer = (id: string) => started.at(-1)!.resolve({ data: { id, title: id } })
+    const session = solid.createRoot(() => createWorkspaceTerminalSession(sdk, "/repo-again", ServerScope.local))
+    const ids = () => session.all().map((pty) => pty.id)
+    for (const id of ["pty_1", "pty_2", "pty_3"]) {
+      const opened = session.new()
+      answer(id)
+      await opened
+    }
+
+    // The tab before it closes: the new terminal still takes the place of the one it stands for.
+    const second = session.clone("pty_2")
+    await session.close("pty_1")
+    answer("pty_4")
+    await second
+    expect(ids()).toEqual(["pty_4", "pty_3"])
+
+    // Its own tab closes: the others keep theirs, and the new terminal does not run on unseen.
+    const gone = session.clone("pty_4")
+    await session.close("pty_4")
+    answer("pty_5")
+    await gone
+    expect(ids()).toEqual(["pty_3"])
+    expect(session.active()).toBe("pty_3")
+    expect(removed).toEqual(["pty_1", "pty_4", "pty_5"])
   })
 })

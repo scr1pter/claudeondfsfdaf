@@ -7,9 +7,10 @@ import { LocalMode } from "@vectordevai/schema/local-mode"
 
 // The network log, "What Vector sent": one JSON line per request in `<data>/local/egress-YYYY-MM-DD.jsonl` (UTC days),
 // readable by this user only (files 0600 in a 0700 folder), kept 30 days unless a company sets otherwise. It is written
-// only while Vector Local is on. The UI reads the last 2,000 events from memory (`ring`). Events hold where a request
-// went and why, never its body, path, query or headers. It uses Node APIs only: the desktop's engine runs in
-// Electron's utility process, which has no Bun.
+// only while Vector Local or zero data retention is on. Vector Local's view reads the last 2,000 events from memory
+// (`ring`), and zero data retention's reads the last 2,000 on disk too (`latest`). Events hold where a request went and
+// why, never its body, path, query or headers. It uses Node APIs only: the desktop's engine runs in Electron's utility
+// process, which has no Bun.
 
 export const RING_SIZE = 2_000
 export const RETAIN_DAYS = 30
@@ -62,6 +63,15 @@ export type Store = {
   readonly flush: () => Promise<void>
   /** Every event on disk, oldest file first; a line that is not an event is skipped. */
   readonly read: (options?: { readonly since?: number }) => Promise<LocalMode.Event[]>
+  /**
+   * The last `limit` events on disk that `keep` takes, oldest first, reading no further back than it needs to. A line
+   * without the text `holding` is passed over before it is decoded.
+   */
+  readonly latest: (options: {
+    readonly limit: number
+    readonly keep: (event: LocalMode.Event) => boolean
+    readonly holding?: string
+  }) => Promise<LocalMode.Event[]>
   /** The log's file names, oldest first. */
   readonly files: () => string[]
   /** Removes the files older than the retention, and returns their names. */
@@ -126,6 +136,20 @@ export function open(options: Options): Store {
           .flatMap((line) => Option.toArray(decode(line)))
           .filter((event) => input.since === undefined || event.time >= input.since),
       )
+    },
+    latest: async (input) => {
+      await state.queue
+      const found: LocalMode.Event[] = []
+      for (const name of files().reverse()) {
+        // Erase, or the retention, may remove a file between the listing and the read.
+        const text = await fs.promises.readFile(path.join(options.directory, name), "utf8").catch(() => "")
+        for (const line of text.split("\n").reverse()) {
+          if (found.length === input.limit) return found.reverse()
+          if (!line || (input.holding !== undefined && !line.includes(input.holding))) continue
+          found.push(...Option.toArray(decode(line)).filter(input.keep))
+        }
+      }
+      return found.reverse()
     },
     files,
     cleanup,

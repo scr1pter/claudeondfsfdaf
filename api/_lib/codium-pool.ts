@@ -359,6 +359,11 @@ export type PoolFunding = {
   /** credits + carry − the provider usage observed with the record. */
   baseMicro: number
   totalMicro: number
+  /**
+   * The month as it was sold: credits + carry before the pool ramp (POOL_RAMP) and the test-mode cap, which hold
+   * `totalMicro` below it for a while. Only model admission reads it, to word a refusal.
+   */
+  soldMicro?: number
   subscription: string
   start: number
   end: number

@@ -14,6 +14,7 @@ import { createStore } from "solid-js/store"
 import { useModels } from "@/context/models"
 import { useProviders } from "@/hooks/use-providers"
 import { hostedServer } from "@/features/local/local-model"
+import { startedUnderZdr } from "@/features/zdr/started"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { withheld } from "@/components/settings-v2/zdr-model"
 import { Persist, persisted } from "@/utils/persist"
@@ -21,7 +22,6 @@ import {
   cycleModelVariant,
   getConfiguredAgentVariant,
   modelSelectionState,
-  normalizeModelVariant,
   resolveModelVariant,
   visibleModelVariants,
 } from "./model-variant"
@@ -81,7 +81,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const providers = useProviders(() => sdk().directory)
     const models = useModels()
     const language = useLanguage()
-    const zdr = useZdrStatus({ directory: () => sdk().directory })
+    const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: serverSDK })
 
     const id = createMemo(() => params.id || undefined)
     // Deep research is a mode of the composer, not an agent to pick: the research lead is left out by name.
@@ -132,8 +132,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
 
     // A free model, or one zero data retention keeps off the engine's list, stays the choice when the list can't resolve
     // it: the transport refuses the free model it no longer offers, and the composer holds Send and says why zero data
-    // retention keeps the other off, instead of moving the conversation to another model.
-    const keptSelection = (model: ModelKey) => isFreeModelRef(model) || withheld(zdr.status(), model)
+    // retention keeps the other off, instead of moving the conversation to another model. Until GET /zdr has answered any
+    // choice the list can't resolve may be such a model, so it stays and no other model stands in for it.
+    const keptSelection = (model: ModelKey) => isFreeModelRef(model) || !zdr.settled() || withheld(zdr.status(), model)
 
     // Saved choices follow a provider rename, so they keep working with their carried-over credential.
     const firstModel = (...items: Array<() => ModelKey | undefined>) => {
@@ -184,6 +185,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       handoff.delete(key)
       setStore("promoting", undefined)
     })
+
+    /** The open conversation's own choices are still to come, with its messages (`restore`). */
+    const coming = () => {
+      const session = id()
+      return !!session && !sync().data.message[session]
+    }
 
     const configuredModel = () => {
       const configured = sync().data.config.model
@@ -236,8 +243,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           return
         }
 
-        const retained = retainFreeModelSelection(currentSelection())
         const prev = scope()
+        // Before the conversation is read, a model that only stands in for its own is not kept in its place.
+        const retained = coming() && !prev?.model ? undefined : retainFreeModelSelection(currentSelection())
         const next = {
           agent: item.name,
           model: retained ?? item.model ?? prev?.model,
@@ -275,12 +283,19 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       },
     }
 
-    const currentSelection = () =>
-      firstModel(
+    const currentSelection = () => {
+      // Until the project's list is there, or when it could not be read, nothing can be checked against it: the saved
+      // choice stays, and nothing else takes its place.
+      if (!sync().data.provider_loaded) {
+        const saved = scope()?.model ?? agent.current()?.model
+        return saved && resolveSelection(saved)
+      }
+      return firstModel(
         () => scope()?.model,
         () => agent.current()?.model,
         fallback,
       )
+    }
     const current = () => {
       const item = currentSelection()
       if (!item) return
@@ -288,9 +303,16 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     }
 
     // A model zero data retention keeps off is not unavailable: it stays the choice and the composer's banner says why,
-    // so nothing is said until GET /zdr has answered.
+    // so nothing is said until GET /zdr has answered. Nor of a list that could not be read.
     createEffect(() => {
-      if (!sync().data.provider_ready || !savedReady() || !models.ready() || !zdr.settled()) return
+      if (
+        !sync().data.provider_ready ||
+        !sync().data.provider_loaded ||
+        !savedReady() ||
+        !models.ready() ||
+        !zdr.settled()
+      )
+        return
       const configured = sync().data.config.model?.split("/")
       const previous = unavailableModel(
         [
@@ -341,9 +363,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       } satisfies State
     }
 
+    // Only what was chosen while the rest is still to come from the conversation. Else the agent on screen goes with it,
+    // or this one would change along with the agent of another conversation.
     const write = (next: Partial<State>) => {
       const state = {
-        ...(scope() ?? { agent: agent.current()?.name }),
+        ...scope(),
+        ...(coming() || scope()?.agent ? {} : { agent: agent.current()?.name }),
         ...next,
       } satisfies State
 
@@ -372,12 +397,16 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
        * so the composer can say why it is held.
        */
       selected: currentSelection,
-      /** The model server the engine says the current model's requests go to, when someone hosts it. */
-      hosted: () => {
-        const item = current()
+      /** Whether this draft or session keeps a model of its own: a picked one, or one that came with a picked agent. */
+      picked: () => !!scope()?.model,
+      /** The model server the engine says the current model's requests (or `key`'s) go to, when someone hosts it. */
+      hosted: (key?: ModelKey) => {
+        const item = key ? models.find(key) : current()
         return item ? hostedServer(providers.hosted(), { providerID: item.provider.id, modelID: item.id }) : undefined
       },
       recent,
+      /** Whether this session began under zero data retention, so it may use only what that allows once it is off too. */
+      started: () => startedUnderZdr(id(), sync().session.get),
       list: models.list,
       cycle(direction: 1 | -1) {
         const items = recent()
@@ -428,16 +457,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         configured,
         selected,
         current() {
-          const resolved = resolveModelVariant({
+          const model = current()
+          return resolveModelVariant({
             variants: this.list(),
             selected: this.selected(),
             configured: this.configured(),
+            saved: model && models.variant.get({ providerID: model.provider.id, modelID: model.id }),
           })
-          if (resolved) return resolved
-          const model = current()
-          if (!model) return
-          const saved = models.variant.get({ providerID: model.provider.id, modelID: model.id })
-          return normalizeModelVariant(saved, this.list())
         },
         list() {
           const item = current()
@@ -479,12 +505,24 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       slug: createMemo(() => base64Encode(sdk().directory)),
       model,
       agent,
+      /** Whether the engine has said what zero data retention allows: anything that asks a model waits for it (ask.ts). */
+      zdr: { answer: zdr.answer, confirm: zdr.confirm },
       session: {
         reset() {
           setStore({ draft: undefined, promoting: undefined })
         },
-        promote(dir: string, session: string) {
+        /** What was chosen for the draft, and the same given back to its page when that is built again. */
+        draft: () => clone(store.draft),
+        resume: (draft: State) => setStore("draft", clone(draft)),
+        /** The draft's choices as they are now, for a session that is made after its page was left. */
+        keep() {
           const next = clone(snapshot())
+          const scope = serverSDK().scope
+          return (dir: string, session: string) => void (next && handoff.set(handoffKey(scope, dir, session), next))
+        },
+        /** Carries the draft's choices into its new session; `model` is the one its first prompt was routed to. */
+        promote(dir: string, session: string, model?: ModelKey) {
+          const next = clone({ ...snapshot(), ...(model ? { model } : {}) })
           if (!next) return
           const key = handoffKey(serverSDK().scope, dir, session)
           handoff.set(key, next)
@@ -505,15 +543,20 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           const session = id()
           if (!session) return
           if (msg.sessionID !== session) return
-          if (saved.session[session] !== undefined) return
+          // Its page can stand before its messages are read: an effort chosen there says nothing of the model.
+          const own = saved.session[session]
+          if (own?.agent && own.model) return
           if (handoff.has(handoffKey(serverSDK().scope, sdk().directory, session))) return
 
           // A session on Codium Auto shows Auto again, not the model it picked for the last message.
           const model = ModelPlanStatus.sessionModel(msg)
+          // A message sent on Codium Auto does not say which effort was chosen; any other one without had Default.
+          const variant = model?.variant ?? (msg.selected ? undefined : null)
           setSaved("session", session, {
-            agent: msg.agent,
-            model,
-            variant: model?.variant ?? null,
+            agent: own?.agent ?? msg.agent,
+            model: own?.model ?? model,
+            // The effort of a model chosen since is its own. One the model does not have counts as none (model-variant.ts).
+            variant: own?.model || own?.variant !== undefined ? own.variant : variant,
           })
         },
       },

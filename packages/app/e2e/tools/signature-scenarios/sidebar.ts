@@ -14,6 +14,8 @@ import { withPanels } from "./panels"
 import { SIM_ID, SIM_TITLE, withSimulator } from "./simulator"
 
 type Options = ScenarioOptions & {
+  /** What the browser calls its system; the boards show a Mac. */
+  platform?: string
   /** Also the header's data (Chat board states). */
   header?: boolean
   /** Also the composer's data while the agent works (Chat board view=running and view=permission). */
@@ -34,6 +36,8 @@ type Options = ScenarioOptions & {
   without?: string[]
   /** `false`: Vector ignores the open repository's own settings, so its menu offers "Trust this repository…". */
   trusted?: boolean
+  /** The open repository has the More board's two archived sessions; the tree reads them for "Show archived". */
+  archived?: boolean
 }
 
 const json = (route: Route, body: unknown) =>
@@ -101,6 +105,22 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
   const started = sessions
     .filter((row) => row.parentID)
     .map((info) => ({ directory: info.directory, payload: { type: "session.created", properties: { info } } }))
+  // The More board's two, which View, Show archived lists.
+  const archivedRows = [
+    { id: "ses_rel113", title: "Release 1.99.113 checklist", days: 6 },
+    { id: "ses_pairing", title: "Fix Remote pairing timeout", days: 7 },
+  ].map((row) => {
+    const at = minutes(row.days * 24 * 60)
+    return {
+      id: row.id,
+      slug: row.id,
+      projectID: open.id,
+      directory: open.directory,
+      title: row.title,
+      version: "dev",
+      time: { created: at, updated: at, archived: at + 60_000 },
+    }
+  })
   // Which sessions work: the base's, and with `open: "sim"` the simulator session in place of the Warn session.
   const working = Object.fromEntries(
     Object.entries((inner.mock.sessionStatus ?? {}) as Record<string, unknown>).filter(
@@ -142,13 +162,15 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
     },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
-      await page.addInitScript(() => {
-        Object.defineProperty(navigator, "platform", { get: () => "MacIntel" })
-      })
+      await page.addInitScript((platform) => {
+        Object.defineProperty(navigator, "platform", { get: () => platform })
+      }, options.platform ?? "MacIntel")
       await page.route(/\/session(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()
-        const directory = new URL(route.request().url()).searchParams.get("directory")
-        return json(route, directory ? roots.filter((row) => row.directory === directory) : roots)
+        const query = new URL(route.request().url()).searchParams
+        const directory = query.get("directory")
+        const list = options.archived && query.get("archived") === "true" ? [...roots, ...archivedRows] : roots
+        return json(route, directory ? list.filter((row) => row.directory === directory) : list)
       })
       // The mock answers the open repository for every folder; the tree names each repository by its own. The open
       // one has a startup script, which Edit repository shows.

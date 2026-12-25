@@ -30,6 +30,7 @@ export function AddServerMenu(props: { onAddServer: () => void }) {
   const openAddWsl = () => {
     dialog.push(() => <DialogAddWslServer />)
   }
+  let trigger: HTMLButtonElement | undefined
   return (
     <Show
       when={platform.wslServers}
@@ -40,10 +41,11 @@ export function AddServerMenu(props: { onAddServer: () => void }) {
       }
     >
       <MenuV2 gutter={4} modal={false} placement="bottom-end">
-        <MenuV2.Trigger as={ButtonV2} variant="ghost-muted" icon="plus">
+        <MenuV2.Trigger ref={trigger} as={ButtonV2} variant="ghost-muted" icon="plus">
           {language.t("dialog.server.add.button")}
         </MenuV2.Trigger>
-        <MenuV2.Portal>
+        {/* Inside Settings, as ServerRowMenu's: on the body it lies under the window and is hidden with the rest. */}
+        <MenuV2.Portal mount={trigger?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? undefined}>
           <MenuV2.Content>
             <MenuV2.Item onSelect={props.onAddServer}>{language.t("dialog.server.add.button")}</MenuV2.Item>
             <MenuV2.Item onSelect={openAddWsl}>{language.t("wsl.server.add")}</MenuV2.Item>
@@ -66,10 +68,8 @@ export function useFilteredWslServers(filter: Accessor<string>) {
   })
 }
 
-export function WslServerSettings(props: {
-  controller: Controller
-  servers: ReturnType<typeof useFilteredWslServers>
-}) {
+/** What the WSL servers' rows do. A request that fails says so in a toast. */
+export function useWslServerActions() {
   const platform = usePlatform()
   const language = useLanguage()
   const wsl = useWslServers()
@@ -85,6 +85,16 @@ export function WslServerSettings(props: {
       }),
   }))
 
+  return { api, wsl, request }
+}
+
+export function WslServerSettings(props: {
+  controller: Controller
+  servers: ReturnType<typeof useFilteredWslServers>
+}) {
+  const language = useLanguage()
+  const { api, wsl, request } = useWslServerActions()
+
   const remove = (key: ServerConnection.Key) => {
     request.mutate(() => props.controller.handleRemove(key))
   }
@@ -97,6 +107,7 @@ export function WslServerSettings(props: {
           const check = () => wsl.data?.vectorChecks[item.config.distro]
           const vectorAction = () => wslVectorAction(check())
           const busy = () => wsl.data?.job?.kind === "install-vector" && wsl.data.job.distro === item.config.distro
+          let trigger: HTMLButtonElement | undefined
           return (
             <div class="settings-v2-servers-row">
               <div class="settings-v2-servers-lead">
@@ -130,13 +141,14 @@ export function WslServerSettings(props: {
                 </Show>
                 <MenuV2 gutter={4} modal={false} placement="bottom-end">
                   <MenuV2.Trigger
+                    ref={trigger}
                     as={IconButtonV2}
                     variant="ghost-muted"
                     size="small"
                     icon={<IconV2 name="outline-dots" />}
                     aria-label={language.t("common.moreOptions")}
                   />
-                  <MenuV2.Portal>
+                  <MenuV2.Portal mount={trigger?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? undefined}>
                     <MenuV2.Content>
                       <MenuV2.Group>
                         <MenuV2.GroupLabel>{language.t("wsl.server.menu.label")}</MenuV2.GroupLabel>

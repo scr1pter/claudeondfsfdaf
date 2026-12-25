@@ -148,6 +148,7 @@ const it = testEffect(
 type Call = {
   action: string
   code?: string
+  ended?: boolean
   hash?: string | null
   x?: number
   point?: boolean
@@ -155,6 +156,10 @@ type Call = {
   intent?: string
   name?: string
   query?: string
+  keys?: string
+  /** What the tool keeps of the text it read back when there is no picture, and what the call's refs named in it. */
+  reading?: string
+  refs?: string[]
   actions?: Record<string, unknown>[]
   native?: Record<string, unknown> & { member: string }
 }
@@ -169,6 +174,7 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
   yield* guard.begin(chat.id)
   let parent: SessionV1.User | undefined
   let sequence = 0
+  const results: SessionProcessor.Result[] = []
   for (const calls of steps) {
     if (!parent) {
       parent = {
@@ -217,6 +223,7 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
               ref: call.ref,
               intent: call.intent,
               query: call.query,
+              keys: call.keys,
               actions: call.actions,
             },
           }),
@@ -232,6 +239,9 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
                 metadata: {
                   action: call.action,
                   code: call.code,
+                  ended: call.ended,
+                  reading: call.reading,
+                  refs: call.refs,
                   app: { key: "app:macos:com.apple.Safari", name: "Safari" },
                   target: { role: "button", name: "Save" },
                   point: call.point === false ? undefined : { x: call.x ?? 100, y: 200 },
@@ -263,15 +273,17 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
       LLMEvent.finish({ reason: "stop" }),
     ]
     const handle = yield* processor.create({ assistantMessage: message, sessionID: chat.id, model })
-    yield* handle.process({
-      sessionID: chat.id,
-      user: parent,
-      agent,
-      model,
-      system: [],
-      messages: [{ role: "user", content: "Use the app" }],
-      tools: {},
-    })
+    results.push(
+      yield* handle.process({
+        sessionID: chat.id,
+        user: parent,
+        agent,
+        model,
+        system: [],
+        messages: [{ role: "user", content: "Use the app" }],
+        tools: {},
+      }),
+    )
     yield* processor.settle(chat.id)
   }
   if (!parent) throw new Error("Expected at least one assistant step")
@@ -281,6 +293,7 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
     sessionID: chat.id,
     userMessageID: parent.id,
     budget: yield* guard.snapshot(chat.id),
+    results,
     tools: messages.flatMap((message) => message.parts.filter((part) => part.type === "tool")),
   }
 })
@@ -438,6 +451,40 @@ it.instance("different accessibility refs with the same label remain different t
   }),
 )
 
+// A model that cannot see pictures: no frame hash, only the digest of the text read back after each action.
+const unseen = { action: "click", hash: null, point: false }
+for (const [name, call, asks] of [
+  ["an unchanged text reading", () => ({ ...unseen, reading: "same" }), true],
+  [
+    "an unchanged reading under refs that are new each time",
+    (index: number) => ({ ...unseen, reading: "same", ref: `ui_${index}`, refs: ["button|Next|0"] }),
+    true,
+  ],
+  [
+    "an unchanged reading but another control of the same name",
+    (index: number) => ({ ...unseen, reading: "same", ref: `ui_${index}`, refs: [`button|Delete|${index}`] }),
+    false,
+  ],
+  ["a changed text reading", (index: number) => ({ ...unseen, reading: `${index}` }), false],
+  // Page keys are how a model without pictures scrolls, and scrolling is never counted as a repeat.
+  ["Page Down", () => ({ ...unseen, action: "key", keys: "pagedown", reading: "same" }), false],
+  // Moving around a list or a canvas can leave the text as it was.
+  ["Page Down written short", () => ({ ...unseen, action: "key", keys: "pgdn", reading: "same" }), false],
+  ["Tab", () => ({ ...unseen, action: "key", keys: "shift+tab", reading: "same" }), false],
+  ["an arrow key", () => ({ ...unseen, action: "key", keys: "Down", reading: "same" }), false],
+  ["a shortcut on an arrow", () => ({ ...unseen, action: "key", keys: "cmd+down", reading: "same" }), true],
+  ["another key", () => ({ ...unseen, action: "key", keys: "return", reading: "same" }), true],
+] as const) {
+  it.instance(`three calls with ${name} ${asks ? "trip" : "do not trip"} the loop guards without a picture`, () =>
+    Effect.gen(function* () {
+      const result = yield* run([0, 1, 2].map((index) => [call(index)]))
+      expect(result.tools).toHaveLength(3)
+      expect(result.state.asks).toEqual(asks ? ["doom_loop"] : [])
+      expect(result.budget?.stopped?.reason).toBe(asks ? "loop" : undefined)
+    }),
+  )
+}
+
 it.instance("an observation between clicks breaks the repeated interaction sequence", () =>
   Effect.gen(function* () {
     const result = yield* run([
@@ -514,6 +561,18 @@ it.instance("empty assistant steps do not hide repeated interactions", () =>
     const result = yield* run([[{ action: "click" }], [], [{ action: "click" }], [], [{ action: "click" }]])
     expect(result.state.asks).toEqual(["doom_loop"])
     expect(result.budget?.stopped?.reason).toBe("loop")
+  }),
+)
+
+it.instance("the person's Stop at a question ends the turn, and keeps the result as it was", () =>
+  Effect.gen(function* () {
+    const result = yield* run([[{ action: "click", code: "stopped", ended: true, hash: null }]])
+    expect(result.results).toEqual(["stop"])
+    expect(result.tools.map((part) => part.state.status)).toEqual(["completed"])
+    // Another conversation's Stop fails a waiting call with the same code, and that turn goes on (INV-R1).
+    expect((yield* run([[{ action: "click", code: "stopped", hash: null }]])).results).toEqual(["continue"])
+    // Only Hands' own tool may say so.
+    expect((yield* run([[{ name: "lookup", action: "read", ended: true }]])).results).toEqual(["continue"])
   }),
 )
 

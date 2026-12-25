@@ -9,6 +9,7 @@ import { Egress } from "./egress"
 import { EgressAttribution } from "./attribution"
 import { EgressGuard } from "./guard"
 import { LocalErrors } from "./errors"
+import { LocalIdentity } from "./identity"
 import { ModelSlots } from "./model-slots"
 import { LocalPolicy } from "./policy"
 import { LlamaCppServer } from "./servers/llamacpp"
@@ -287,7 +288,7 @@ export async function spki(origin: string, timeout = IDENTIFY_TIMEOUT.remote): P
   const url = new URL(origin)
   const host = url.hostname.replace(/^\[|\]$/g, "")
   // The certificate is read over a socket of its own, decided and logged as the server check's other reads are.
-  const decided = Egress.policy().enabled ? Egress.decide({ source: SERVER_CHECK, url: origin }) : undefined
+  const decided = Egress.recording() ? Egress.decide({ source: SERVER_CHECK, url: origin }) : undefined
   if (decided && decided.decision !== "allow") return null
   const grants = EgressGuard.destinations(url)
   return new Promise((resolve) => {
@@ -315,18 +316,12 @@ export async function spki(origin: string, timeout = IDENTIFY_TIMEOUT.remote): P
   })
 }
 
-export const Change = Schema.Literals(["kind", "version", "models", "spki"])
-export type Change = typeof Change.Type
+export const Change = LocalIdentity.Change
+export type Change = LocalIdentity.Change
 
 /** What differs between the identity a server was added with and the one it has now. */
 export function changes(pin: Pin, server: Server): readonly Change[] {
-  const differs: Record<Change, boolean> = {
-    kind: pin.kind !== server.pin.kind,
-    version: pin.version !== undefined && pin.version !== server.pin.version,
-    models: pin.models !== undefined && pin.models !== server.pin.models,
-    spki: (pin.spki ?? null) !== (server.pin.spki ?? null),
-  }
-  return Change.literals.filter((change) => differs[change])
+  return LocalIdentity.changes(pin, server.pin)
 }
 
 /** The warning when a server's identity changed: "gpu-box:8000 now answers as a different server. …" */
@@ -433,13 +428,22 @@ export interface Holds {
    * again when a call names one of `models` the server did not list when it was read (once for each model under a
    * policy), and again after a read or a model call found nothing answering (`recheck`), since another server may take
    * the port. A server not on the list, or with Vector Local off, is not read. Requests to one server share one read.
+   *
+   * `held` is for a call zero data retention holds, which rests on its server keeping the prompt on this computer: the
+   * server is then read with Vector Local off too, without its pin, and also asked whether it is a LiteLLM proxy, which
+   * passes every model on (`forwards`).
    */
-  readonly check: (url: string | URL, policy: LocalMode.Policy, models?: readonly string[]) => Promise<void>
+  readonly check: (
+    url: string | URL,
+    policy: LocalMode.Policy,
+    models?: readonly string[],
+    held?: boolean,
+  ) => Promise<void>
   /** Reads the server at `url` again before its next model call: a model call to it found nothing answering. */
   readonly recheck: (url: string | URL) => void
   /**
    * Whether the server at `url`, when it was checked, said `model` runs somewhere else: an Ollama cloud model, which
-   * /api/show gives remote fields for whatever its name.
+   * /api/show gives remote fields for whatever its name, or any model of a LiteLLM proxy, when it was asked (`held`).
    */
   readonly forwards: (url: string | URL, model: string) => boolean
   /**
@@ -470,6 +474,8 @@ export function makeHolds(options: Options = {}): Holds {
   >()
   // What each server said when it was last read: the models it lists (when Vector knows them) and those it passes on.
   const servers = new Map<string, { readonly models?: ReadonlySet<string>; readonly remote: ReadonlySet<string> }>()
+  // The servers that said they are a LiteLLM proxy.
+  const proxies = new Set<string>()
   const stale = new Set<string>()
   const learned = { revision: 0 }
   const key = (url: string | URL) => LocalPolicy.origin(url) ?? String(url)
@@ -479,8 +485,20 @@ export function makeHolds(options: Options = {}): Holds {
     if (next.size !== before.size || [...next].some((model) => !before.has(model))) learned.revision++
     servers.set(origin, { models: models && new Set(models.map((model) => modelName(model.id))), remote: next })
   }
+  const remote = (origin: string, model: string) => servers.get(origin)?.remote.has(modelName(model)) === true
+  // Whether the server at `origin` said if it is a LiteLLM proxy. No answer leaves what is known of it as it is.
+  const askProxy = async (origin: string, ollama: boolean) => {
+    const answered = { any: ollama }
+    const read = reader(origin, { ...options, timeout: options.timeout ?? INSPECT_TIMEOUT }, answered)
+    const proxy = !ollama && (await OpenAIServer.litellm(read)) !== undefined
+    if (!answered.any || proxy === proxies.has(origin)) return answered.any
+    learned.revision++
+    if (proxy) proxies.add(origin)
+    if (!proxy) proxies.delete(origin)
+    return true
+  }
   // Whether anything answered: a pinned server's identity, or what a server with no pin says about its models.
-  const read = async (origin: string, pin: Pin | undefined) => {
+  const read = async (origin: string, pin: Pin | undefined, asks: boolean) => {
     if (pin) {
       // A model call waits for this read, and is refused when it gets no answer, so a pinned server on this computer
       // gets as long to answer as one elsewhere: the short wait is for Detect, which reads many ports at once.
@@ -502,13 +520,13 @@ export function makeHolds(options: Options = {}): Holds {
           models,
           models.filter((model) => model.cloud).map((model) => model.id),
         )
-      return true
+      return asks ? askProxy(origin, verified.server?.kind === "ollama") : true
     }
     unchecked.delete(origin)
     const ollama = await ollamaModels(origin, options)
     if (!ollama) return false
     learn(origin, ollama.models, ollama.models?.filter((model) => model.cloud).map((model) => model.id) ?? [])
-    return true
+    return asks ? askProxy(origin, ollama.models !== undefined) : true
   }
   const holds: Holds = {
     hold: (origin, message) => {
@@ -525,14 +543,14 @@ export function makeHolds(options: Options = {}): Holds {
       const missing = unchecked.get(origin)
       if (missing) throw new IdentityUnchecked(origin, missing)
     },
-    check: (url, policy, models = []) => {
+    check: (url, policy, models = [], asks = false) => {
       const origin = key(url)
       const listed = LocalPolicy.decide(policy, { purpose: "inference", url: origin, source: "local-inference" })
-      if (!policy.enabled || listed.decision !== "allow") return Promise.resolve()
-      const pin = policy.pins?.[origin]
+      if ((!policy.enabled && !asks) || listed.decision !== "allow") return Promise.resolve()
+      const pin = policy.enabled ? policy.pins?.[origin] : undefined
       const state = checks.get(policy) ?? { done: new Map<string, Promise<void>>(), unlisted: new Set<string>() }
       checks.set(policy, state)
-      const id = `${origin} ${JSON.stringify(pin ?? null)}`
+      const id = `${origin} ${JSON.stringify(pin ?? null)}${asks ? " held" : ""}`
       const known = servers.get(origin)?.models
       const unseen = known
         ? models.map(modelName).filter((model) => !known.has(model) && !state.unlisted.has(`${origin} ${model}`))
@@ -543,7 +561,7 @@ export function makeHolds(options: Options = {}): Holds {
       if (again) state.done.delete(id)
       const existing = state.done.get(id)
       if (existing) return existing
-      const running: Promise<void> = read(origin, pin).then((answered) => {
+      const running: Promise<void> = read(origin, pin, asks).then((answered) => {
         // Nothing answered: the next model call reads it again, whatever answers on the port by then. A pinned server
         // stays refused (`unchecked`) until then.
         if (!answered && state.done.get(id) === running) state.done.delete(id)
@@ -554,10 +572,10 @@ export function makeHolds(options: Options = {}): Holds {
     recheck: (url) => {
       stale.add(key(url))
     },
-    forwards: (url, model) => servers.get(key(url))?.remote.has(modelName(model)) === true,
+    forwards: (url, model) => proxies.has(key(url)) || remote(key(url), model),
     passesOn: (url, models, policy) =>
       ModelSlots.server(url, policy) !== undefined &&
-      models.some((model) => OllamaServer.cloud({ name: model }) || holds.forwards(url, model)),
+      models.some((model) => OllamaServer.cloud({ name: model }) || remote(key(url), model)),
     revision: () => learned.revision,
   }
   return holds

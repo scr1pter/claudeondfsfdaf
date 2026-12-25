@@ -416,6 +416,11 @@ html:is([data-vector-launch="veiled"], [data-vector-launch="slow"]) .vector-laun
   -webkit-user-drag: none;
 }
 
+/* The Signature shell's mark; see the end of this file. */
+.vector-launch-mark {
+  display: none;
+}
+
 /* The sheen's clip: the icon's squircle, holding still while the band inside
    moves. No z-index, so no stacking context: the band still blends with the
    glass underneath. It comes before the glyph in the markup, so the chip
@@ -886,4 +891,177 @@ html[data-vector-glass="false"] .vector-launch-tile::before {
     opacity: 1;
     transform: translate(-50%, 0);
   }
+}
+
+/* The Signature shell's launch screen: the Onboarding board, step=launch and
+   step=error. launch-host.ts stamps the look before the first frame, from the
+   saved copy of shell.signature; without it nothing below applies. The same
+   nodes are drawn as the app's own startup screens draw them
+   (signature/screens/startup), so one can follow the other without a jump:
+   keep the two alike. The values are the --vxs-* tokens written out, and every
+   property that the app's stylesheet could change once it arrives is set. */
+html[data-vector-launch-look="signature"] .vector-launch[data-state] {
+  background: #17151e;
+  color: #ecebef;
+  font:
+    400 13px/18px -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  letter-spacing: normal;
+  text-rendering: auto;
+}
+
+/* The app's stylesheet sets this on every element, which moves small text. */
+html[data-vector-launch-look="signature"] .vector-launch[data-state] * {
+  text-rendering: auto;
+}
+
+html[data-vector-launch-look="signature"]
+  .vector-launch[data-state]
+  :is(
+    .vector-launch-ground,
+    .vector-launch-ghost,
+    .vector-launch-aurora,
+    .vector-launch-glass,
+    .vector-launch-halo,
+    .vector-launch-gloss,
+    .vector-launch-glyph
+  ) {
+  display: none;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-emblem {
+  animation: none;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-tile {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  corner-shape: round;
+  background: linear-gradient(135deg, #d9c6ff 0%, #a883ff 52%, #7c4dff 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 4px 14px rgba(124, 77, 255, 0.22);
+  color: #0f0d19;
+  filter: none;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-tile::before {
+  display: none;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch-mark {
+  display: block;
+}
+
+/* Its words are there from the start. */
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-hint {
+  position: static;
+  max-width: calc(100% - 64px);
+  margin: 12px 0 0;
+  color: #95929c;
+  font-size: 12px;
+  line-height: 16px;
+  opacity: 1;
+  text-wrap: wrap;
+  transform: none;
+  transition: none;
+}
+
+html[data-vector-launch-look="signature"]
+  .vector-launch:is([data-state="failed"], [data-left="failed"])
+  .vector-launch-hint {
+  display: none;
+}
+
+/* Still there while the screen fades, when a failed start recovers. */
+html[data-vector-launch-look="signature"] .vector-launch[data-left="failed"] .vector-launch-failure {
+  display: flex;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-failure {
+  position: static;
+  gap: 16px;
+  max-width: calc(100% - 64px);
+  margin: 16px 0 0;
+  opacity: 1;
+  text-wrap: wrap;
+  transform: none;
+  transition: none;
+  animation: none;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-failure > p {
+  color: #ecebef;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-button {
+  justify-content: center;
+  height: 28px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: #ecebef;
+  box-shadow: none;
+  color: #161519;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-button:hover {
+  background: #ffffff;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-button[data-variant="quiet"] {
+  padding: 0 10px;
+  background: transparent;
+  color: #a9a7b0;
+  font-weight: 500;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-button[data-variant="quiet"]:hover {
+  background: rgba(255, 255, 255, 0.045);
+  color: #ecebef;
+}
+
+html[data-vector-launch-look="signature"] .vector-launch[data-state] .vector-launch-button:focus-visible {
+  outline: 2px solid #b69ff7;
+  outline-offset: 2px;
+}
+
+/* One plain fade, inside the glass's own time. No glass is up, so opacity on
+   the screen itself breaks nothing. */
+html[data-vector-launch-look="signature"] .vector-launch[data-state="revealing"] {
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+html[data-vector-launch-look="signature"][data-vector-launch-motion="reduced"] .vector-launch[data-state="revealing"] {
+  transition: opacity 200ms linear !important;
 }

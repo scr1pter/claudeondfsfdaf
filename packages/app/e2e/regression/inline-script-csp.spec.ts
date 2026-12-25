@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { withInlineScriptHashes } from "../../content-security-policy.js"
 
 for (const [name, newline] of [

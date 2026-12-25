@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   composer,
   expect,
@@ -8,6 +9,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   README,
   sendPrompt,
   test,
@@ -50,6 +52,7 @@ async function twoRequests(page: Page, model: { queue: (...replies: object[]) =>
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Create alpha.txt")
   await waitForReply(page, "Created alpha.txt.")
   await sendPrompt(page, "Rewrite the README line and create beta.txt")
@@ -75,10 +78,7 @@ const revertDock = (page: Page) => page.locator('[data-component="session-revert
 const userBubble = (page: Page, text: string) =>
   transcript(page).locator('[data-component="user-message"]').filter({ hasText: text })
 
-test("/undo rolls back the last request's files and messages, and /redo brings them back", async ({
-  page,
-  model,
-}) => {
+test("/undo rolls back the last request's files and messages, and /redo brings them back", async ({ page, model }) => {
   const run = await twoRequests(page, model)
 
   await slash(page, "undo")
@@ -113,13 +113,52 @@ test("Revert message on the first prompt rolls back both requests, and Restore m
   await expect.poll(async () => (await sessionInfo(run.id)).revert?.messageID).toBe(run.first)
 
   // The dock lists both; restoring the first brings back its file only, the second stays rolled back.
-  await revertDock(page).getByRole("button", { name: "Expand rolled back messages", exact: true }).click()
+  // Today's dock starts folded, the new design's open.
+  if (!(await signature(page)))
+    await revertDock(page).getByRole("button", { name: "Expand rolled back messages", exact: true }).click()
   const rows = revertDock(page).getByRole("button", { name: "Restore message" })
   await expect(rows).toHaveCount(2)
   await rows.first().click()
   await expect(revertDock(page)).toContainText("1 rolled back message")
   await expect.poll(() => disk(run.file)).toEqual(FIRST_ONLY)
   await expect.poll(async () => (await sessionInfo(run.id)).revert?.messageID).toBe(run.second)
+})
+
+test("/redo keeps a file changed since the undo, unless its old version is picked", async ({ page, model }) => {
+  const run = await twoRequests(page, model)
+  const question = page
+    .locator('[role="dialog"], [role="alertdialog"]')
+    .filter({ hasText: "Some files changed since the undo" })
+  const undo = async () => {
+    await slash(page, "undo")
+    await expect.poll(async () => (await sessionInfo(run.id)).revert?.messageID).toBe(run.second)
+    expect(await disk(run.file)).toEqual(FIRST_ONLY)
+  }
+
+  await undo()
+  await writeFile(run.file("README.md"), "by hand\n")
+  await slash(page, "redo")
+  await expect(question.getByRole("checkbox")).toHaveCount(1)
+  await expect(question.getByRole("checkbox", { name: "README.md" })).not.toBeChecked()
+  await question.getByRole("button", { name: "Cancel" }).click()
+  await expect(question).toHaveCount(0)
+  await expect(revertDock(page)).toContainText("1 rolled back message")
+  expect(await disk(run.file)).toEqual({ ...FIRST_ONLY, readme: "by hand\n" })
+
+  await slash(page, "redo")
+  await question.getByRole("button", { name: "Restore", exact: true }).click()
+  await expect(revertDock(page)).toHaveCount(0)
+  await expect.poll(async () => (await sessionInfo(run.id)).revert).toBeUndefined()
+  expect(await disk(run.file)).toEqual({ ...CHANGED, readme: "by hand\n" })
+
+  await undo()
+  await writeFile(run.file("README.md"), "by hand again\n")
+  await slash(page, "redo")
+  await question.getByRole("checkbox", { name: "README.md" }).focus()
+  await page.keyboard.press("Space")
+  await question.getByRole("button", { name: "Restore", exact: true }).click()
+  await expect.poll(async () => (await sessionInfo(run.id)).revert).toBeUndefined()
+  expect(await disk(run.file)).toEqual({ ...CHANGED, readme: "by hand\n" })
 })
 
 test("a new prompt after a rewind drops the rolled-back request from the session and the model's history", async ({

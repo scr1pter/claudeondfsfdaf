@@ -14,6 +14,19 @@ export type Kind = typeof Kind.Type
 
 export const isCodium = (providerID?: string) => providerID === CODIUM_PROVIDER_ID
 
+/**
+ * True when every agent of a workflow plan, its checkers included, runs on Vector Codium, whose usage is a share of the
+ * month: its ceilings then name no tokens or dollars. A connector's stage starts no agent; a stage without a model may
+ * run on any account.
+ */
+export const onlyCodium = (stages: readonly { kind?: string; model?: string; verify?: { model?: string } }[]) => {
+  const models = stages.flatMap((stage) =>
+    stage.kind === "connect" ? [] : [stage.model, ...(stage.verify?.model ? [stage.verify.model] : [])],
+  )
+  // "codium:default" and its like are a Playbook's roles: a model of the plan that the engine has yet to name.
+  return models.length > 0 && models.every((model) => isCodium(model?.split("/")[0]) || model?.startsWith("codium:"))
+}
+
 // The flag first; else the provider id (an in-flight message, or a record written before the flag existed).
 // For display only: accounting reads a record's stored flag alone. Records written before the flag were counted as
 // ordinary steps and are not backfilled, so reading one as Codium when it is reverted would subtract a Codium step

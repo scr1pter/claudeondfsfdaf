@@ -7,7 +7,7 @@ import { IconButton } from "@vectordevai/ui/icon-button"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
 import fuzzysort from "fuzzysort"
-import { formatKeybind, parseKeybind, useCommand } from "@/context/command"
+import { formatKeybind, parseKeybind, recordedKeys, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { SettingsList } from "./settings-list"
@@ -25,7 +25,7 @@ const SettingsListV2 = lazy(() =>
 )
 
 const IS_MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
-const PALETTE_ID = "command.palette"
+export const PALETTE_ID = "command.palette"
 const DEFAULT_PALETTE_KEYBIND = "mod+shift+p"
 
 type KeybindGroup = "General" | "Session" | "Navigation" | "Model and agent" | "Terminal" | "Prompt"
@@ -79,13 +79,6 @@ function isModifier(key: string) {
   return key === "Shift" || key === "Control" || key === "Alt" || key === "Meta"
 }
 
-function normalizeKey(key: string) {
-  if (key === ",") return "comma"
-  if (key === "+") return "plus"
-  if (key === " ") return "space"
-  return key.toLowerCase()
-}
-
 function recordKeybind(event: KeyboardEvent) {
   if (isModifier(event.key)) return
 
@@ -99,14 +92,13 @@ function recordKeybind(event: KeyboardEvent) {
   if (event.altKey) parts.push("alt")
   if (event.shiftKey) parts.push("shift")
 
-  const key = normalizeKey(event.key)
-  if (!key) return
-  parts.push(key)
+  const keys = recordedKeys(event).filter(Boolean)
+  if (keys.length === 0) return
 
-  return parts.join("+")
+  return keys.map((key) => [...parts, key].join("+")).join(",")
 }
 
-function signatures(config: string | undefined) {
+export function signatures(config: string | undefined) {
   if (!config) return []
   const sigs: string[] = []
 
@@ -129,13 +121,13 @@ function keybinds(value: unknown): KeybindMap {
   return value as KeybindMap
 }
 
-function listFor(command: CommandContext, map: KeybindMap, palette: string) {
+export function listFor(command: CommandContext, map: KeybindMap, palette: string) {
   const out = new Map<string, KeybindMeta>()
   out.set(PALETTE_ID, { title: palette, group: "General" })
 
+  // A hidden command keeps its row here: ⌘T, ⌘W and Home can be changed in today's dialog and nowhere else.
   for (const opt of command.catalog) {
     if (opt.id.startsWith("suggested.")) continue
-    if (opt.hidden) continue
     out.set(opt.id, { title: opt.title, group: groupFor(opt.id) })
   }
 
@@ -173,7 +165,7 @@ function groupedFor(list: Map<string, KeybindMeta>) {
   return out
 }
 
-function filteredFor(
+export function filteredFor(
   query: string,
   list: Map<string, KeybindMeta>,
   grouped: Map<KeybindGroup, string[]>,
@@ -206,12 +198,60 @@ function filteredFor(
   return out
 }
 
-function useKeyCapture(input: {
+/** Which commands each key signature already runs, from custom keys, live commands and the catalog, in that order. */
+export function usedFor(
+  command: CommandContext,
+  settings: ReturnType<typeof useSettings>,
+  ids: Iterable<string>,
+  title: (id: string) => string,
+) {
+  const map = new Map<string, { id: string; title: string }[]>()
+
+  const add = (key: string, value: { id: string; title: string }) => {
+    const list = map.get(key)
+    if (!list) {
+      map.set(key, [value])
+      return
+    }
+    list.push(value)
+  }
+
+  const palette = settings.keybinds.get(PALETTE_ID) ?? DEFAULT_PALETTE_KEYBIND
+  for (const sig of signatures(palette)) {
+    add(sig, { id: PALETTE_ID, title: title(PALETTE_ID) })
+  }
+
+  const valueFor = (id: string) => {
+    const custom = settings.keybinds.get(id)
+    if (typeof custom === "string") return custom
+
+    const live = command.options.find((x) => x.id === id)
+    if (live?.keybind) return live.keybind
+
+    const meta = command.catalog.find((x) => x.id === id)
+    return meta?.keybind
+  }
+
+  for (const id of ids) {
+    if (id === PALETTE_ID) continue
+    for (const sig of signatures(valueFor(id))) {
+      add(sig, { id, title: title(id) })
+    }
+  }
+
+  return map
+}
+
+export function useKeyCapture(input: {
   active: () => string | null
   stop: () => void
   set: (id: string, keybind: string) => void
   used: () => Map<string, { id: string; title: string }[]>
   language: ReturnType<typeof useLanguage>
+  /** Says a key is taken in the caller's own way instead of today's toast. */
+  conflict?: (description: string) => void
+  /** Leave out the repeats of a held key: the Enter that started a recording must not become the shortcut. */
+  ignoreRepeat?: boolean
 }) {
   onMount(() => {
     const handle = (event: KeyboardEvent) => {
@@ -221,6 +261,7 @@ function useKeyCapture(input: {
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
+      if (input.ignoreRepeat && event.repeat) return
 
       if (event.key === "Escape") {
         input.stop()
@@ -251,13 +292,15 @@ function useKeyCapture(input: {
       }
 
       if (conflicts.size > 0) {
-        showToast({
-          title: input.language.t("settings.shortcuts.conflict.title"),
-          description: input.language.t("settings.shortcuts.conflict.description", {
-            keybind: formatKeybind(next, input.language.t),
-            titles: [...conflicts.values()].join(", "),
-          }),
+        const description = input.language.t("settings.shortcuts.conflict.description", {
+          keybind: formatKeybind(next, input.language.t),
+          titles: [...conflicts.values()].join(", "),
         })
+        if (input.conflict) {
+          input.conflict(description)
+          return
+        }
+        showToast({ title: input.language.t("settings.shortcuts.conflict.title"), description })
         return
       }
 
@@ -331,43 +374,7 @@ export const SettingsKeybinds: Component<{ v2?: boolean }> = (props) => {
     return false
   })
 
-  const used = createMemo(() => {
-    const map = new Map<string, { id: string; title: string }[]>()
-
-    const add = (key: string, value: { id: string; title: string }) => {
-      const list = map.get(key)
-      if (!list) {
-        map.set(key, [value])
-        return
-      }
-      list.push(value)
-    }
-
-    const palette = settings.keybinds.get(PALETTE_ID) ?? DEFAULT_PALETTE_KEYBIND
-    for (const sig of signatures(palette)) {
-      add(sig, { id: PALETTE_ID, title: title(PALETTE_ID) })
-    }
-
-    const valueFor = (id: string) => {
-      const custom = settings.keybinds.get(id)
-      if (typeof custom === "string") return custom
-
-      const live = command.options.find((x) => x.id === id)
-      if (live?.keybind) return live.keybind
-
-      const meta = command.catalog.find((x) => x.id === id)
-      return meta?.keybind
-    }
-
-    for (const id of list().keys()) {
-      if (id === PALETTE_ID) continue
-      for (const sig of signatures(valueFor(id))) {
-        add(sig, { id, title: title(id) })
-      }
-    }
-
-    return map
-  })
+  const used = createMemo(() => usedFor(command, settings, list().keys(), title))
 
   const setKeybind = (id: string, keybind: string) => settings.keybinds.set(id, keybind)
 

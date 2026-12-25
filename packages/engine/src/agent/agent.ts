@@ -1,5 +1,6 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { AgentV2 } from "@vectordevai/core/agent"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { Config } from "@/config/config"
 import { ConfigAgent } from "@/config/agent"
@@ -11,6 +12,7 @@ import { Truncate } from "@/tool/truncate"
 import { Auth } from "../auth"
 import { ProviderTransform } from "@/provider/transform"
 import { SessionCodiumAuto } from "@/session/codium-auto"
+import { PlanFile } from "@/session/plan-file"
 import { Token } from "@/util/token"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 
@@ -44,6 +46,7 @@ import { Effect, Context, Layer, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrLog } from "@/zdr/log"
 import * as Option from "effect/Option"
 import { AbsolutePath, type DeepMutable } from "@vectordevai/core/schema"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -107,6 +110,8 @@ const PLAN_COMPUTER = {
   [PermissionPolicy.COMPUTER_INTERACT]: "deny",
   [PermissionPolicy.COMPUTER_SENSITIVE]: "deny",
 } as const satisfies Record<string, "deny">
+// Plan mode never types into a terminal either, whatever the user's rules allow.
+const PLAN_DENIES = { ...PLAN_COMPUTER, terminal_input: "deny" } as const satisfies Record<string, "deny">
 
 /** The computer asks an agent with its own tool list gets: all four when the list includes `computer`, else none. */
 export function computerAsks(tools: readonly string[]): Partial<typeof COMPUTER_ASKS> {
@@ -187,6 +192,21 @@ const READONLY_VERIFICATION_BASH = {
   "pytest*": "ask",
   "cargo test*": "ask",
   "go test*": "ask",
+} as const
+// Flags that make an allowed command write a chosen file, run another program, or read any file without the
+// read tool's asks (`git diff --no-index .env README.md`). They come after every other rule, so no ask or
+// allow can reopen them.
+export const READONLY_BASH_DENIES = {
+  "git difftool*": "deny",
+  "*--output*": "deny",
+  "*--no-index*": "deny",
+  "*--ext-diff*": "deny",
+  "*--extcmd*": "deny",
+  "*--basetemp*": "deny",
+  "*--junit*": "deny",
+  "*outfile*": "deny",
+  "* -o*": "deny",
+  "go test*profile*": "deny",
 } as const
 const VERIFICATION_COMMANDS = Object.entries(READONLY_VERIFICATION_BASH)
   .filter((entry) => entry[1] !== "deny")
@@ -312,23 +332,8 @@ const layer = Layer.effect(
           ...Object.fromEntries(whitelistedDirs.map((dir) => [dir, "allow"])),
         } satisfies Record<string, "allow" | "ask" | "deny">
 
-        // mirrors github.com/github/gitignore Node.gitignore pattern for .env files
-        const readDefaults = {
-          "*": "allow",
-          "*.env": "ask",
-          "*.env.*": "ask",
-          "*.env.example": "allow",
-          "*.key": "ask",
-          "*.pem": "ask",
-          ".aws/*": "ask",
-          "**/.aws/*": "ask",
-          ".docker/config.json": "ask",
-          "**/.docker/config.json": "ask",
-          ".kube/*": "ask",
-          "**/.kube/*": "ask",
-          ".ssh/*": "ask",
-          "**/.ssh/*": "ask",
-        } satisfies Record<string, "allow" | "ask" | "deny">
+        // The second engine's own, so both ask about the same files.
+        const readDefaults = Object.fromEntries(AgentV2.readDefaults.map((rule) => [rule.resource, rule.effect]))
 
         const defaults = Permission.fromConfig({
           "*": "allow",
@@ -375,21 +380,6 @@ const layer = Layer.effect(
 
         const user = Permission.fromConfig(cfg.permission ?? {})
         const readonlyVerificationBash = READONLY_VERIFICATION_BASH
-        // Flags that make an allowed command write a chosen file, run another program, or read any file without the
-        // read tool's asks (`git diff --no-index .env README.md`). They come after every other rule, so no ask or
-        // allow can reopen them.
-        const readonlyBashDenies = {
-          "git difftool*": "deny",
-          "*--output*": "deny",
-          "*--no-index*": "deny",
-          "*--ext-diff*": "deny",
-          "*--extcmd*": "deny",
-          "*--basetemp*": "deny",
-          "*--junit*": "deny",
-          "*outfile*": "deny",
-          "* -o*": "deny",
-          "go test*profile*": "deny",
-        } as const
         // explore, review, judge and security may search, read, use their web tool, run the verification commands and
         // be asked about external reads. User and repository rules can only narrow that: a deny applies anywhere, an
         // ask or allow only within what the specialist already has. Otherwise a blanket allow after the user's rules
@@ -418,7 +408,7 @@ const layer = Layer.effect(
               external_directory: readonlyExternalDirectory,
             }),
             rules.flatMap((rule) => narrow(rule, tools, verificationCommands)),
-            Permission.fromConfig({ bash: readonlyBashDenies }),
+            Permission.fromConfig({ bash: READONLY_BASH_DENIES }),
           )
         }
         // The research agents follow the same pattern (RC1): user and repository rules only narrow within the agent's
@@ -543,13 +533,10 @@ const layer = Layer.effect(
                 },
                 edit: {
                   "*": "deny",
-                  [path.join(".vector", "plans", "*.md")]: "allow",
-                  [path.relative(ctx.worktree, path.join(Global.Path.data, path.join("plans", "*.md")))]: "allow",
+                  ...Object.fromEntries(PlanFile.patterns(ctx.worktree).map((file) => [file, "allow" as const])),
                 },
               }),
               user,
-              // After the user's rules: plan mode never types into a terminal, whatever they allow.
-              Permission.fromConfig({ terminal_input: "deny" }),
             ),
             mode: "primary",
             native: true,
@@ -858,18 +845,17 @@ const layer = Layer.effect(
         }
 
         // A trusted project's config merges over the user's, so a project allow can replace a user-global deny.
-        // Replay the user's own rules from their first deny on, after everything else, so each such deny holds again
-        // and the user's later exceptions to it keep working.
+        // The user's own rules from their first deny on come again after everything else, so each such deny holds and
+        // the user's later exceptions to it keep working.
         const ceiling = yield* config.permissionCeiling()
-        const userCeiling = (name: string) => {
-          if (!ceiling) return []
-          const rules = [
-            ...Permission.fromConfig(ceiling.permission),
-            ...Permission.fromConfig(ceiling.agent[name] ?? {}),
-          ]
-          const first = rules.findIndex((rule) => rule.action === "deny")
-          return first === -1 ? [] : rules.slice(first)
-        }
+        const userCeiling = (name: string) => [
+          ...Permission.fromConfig(ceiling?.permission ?? {}),
+          ...Permission.fromConfig(ceiling?.agent[name] ?? {}),
+        ]
+        const company = yield* config.companyPermission()
+        const companyRules = Permission.fromConfig(company.permission)
+        const holdCompany = (name: string, rules: PermissionV1.Ruleset) =>
+          Permission.hold(rules, [...companyRules, ...Permission.fromConfig(company.agent[name] ?? {})])
         for (const [name, item] of Object.entries(agents)) {
           if (!(name in readonlySpecialists) && !(name in RESEARCH_AGENTS))
             item.permission = Permission.merge(item.permission, userCeiling(name))
@@ -972,7 +958,7 @@ const layer = Layer.effect(
         // No allow answers a computer ask, whoever wrote it (a wildcard such as "*": "allow" or a rule naming the
         // permission; user, repository or agent config): each allow that covers a computer permission is followed, at
         // its own place, by an ask for the same pattern, so a deny written after it still wins. Plan mode's denies come
-        // last, so no rule reopens interacting with the computer in plan mode.
+        // last, so no rule reopens interacting with the computer or typing into a terminal in plan mode.
         for (const [name, item] of Object.entries(agents)) {
           item.permission = Permission.merge(
             item.permission.flatMap((rule) =>
@@ -987,9 +973,12 @@ const layer = Layer.effect(
                     })),
                   ],
             ),
-            name === "plan" ? Permission.fromConfig(PLAN_COMPUTER) : [],
+            name === "plan" ? Permission.fromConfig(PLAN_DENIES) : [],
           )
         }
+
+        // What the company denies holds over all of the above. Only the allowance for Vector's own saved output follows.
+        for (const [name, item] of Object.entries(agents)) item.permission = holdCompany(name, item.permission)
 
         // Ensure Truncate.GLOB is allowed unless explicitly configured
         for (const name in agents) {
@@ -1038,11 +1027,14 @@ const layer = Layer.effect(
               name: VECTORSCOPE_AGENT,
               description: "VectorScope's service-only code review helper.",
               prompt: PROMPT_VECTORSCOPE,
-              permission: readonlySpecialist(VECTORSCOPE_AGENT, [
-                ...user,
-                ...Permission.fromConfig(cfg.agent?.[VECTORSCOPE_AGENT]?.permission ?? {}),
-                ...userCeiling(VECTORSCOPE_AGENT),
-              ]),
+              permission: holdCompany(
+                VECTORSCOPE_AGENT,
+                readonlySpecialist(VECTORSCOPE_AGENT, [
+                  ...user,
+                  ...Permission.fromConfig(cfg.agent?.[VECTORSCOPE_AGENT]?.permission ?? {}),
+                  ...userCeiling(VECTORSCOPE_AGENT),
+                ]),
+              ),
               options: {},
               mode: "primary" as const,
               native: true,
@@ -1129,7 +1121,9 @@ const layer = Layer.effect(
               contextTokens: Token.estimate(`${PROMPT_GENERATE}\n${input.description}`),
             })
           : named
-        const resolved = yield* provider.getModel(model.providerID, model.modelID)
+        const resolved = yield* provider
+          .getModel(model.providerID, model.modelID)
+          .pipe(Effect.tapError(ZdrLog.notOffered(provider)))
         const language = yield* provider.getLanguage(resolved)
         // The OpenTelemetry tracer package loads only when the experimental exporter is configured.
         const tracer = yield* Effect.gen(function* () {
@@ -1157,7 +1151,7 @@ const layer = Layer.effect(
               userId: cfg.username ?? "unknown",
             },
           },
-          temperature: 0.3,
+          temperature: ProviderTransform.takesSampling(resolved) ? 0.3 : undefined,
           messages: [
             ...(isOpenaiOauth
               ? []

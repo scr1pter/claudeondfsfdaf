@@ -25,6 +25,8 @@ import { isNativeSpecialist } from "@vectordevai/core/agent/specialists"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SubagentModel } from "../agent/subagent-model"
+import { PlanGuard } from "@/session/plan-guard"
+import { PlanShell } from "@/session/plan-shell"
 import { SubagentLifecycle } from "./subagent-lifecycle"
 import { Truncate } from "./truncate"
 import { TaskReport } from "./task-report"
@@ -565,6 +567,7 @@ export const TaskTool = Tool.define(
                 revision: Schema.Int.check(Schema.isGreaterThan(0)),
                 callerAgent: Schema.String,
                 permissionKey: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+                codium: Schema.Boolean,
                 quiet: Schema.optional(Schema.Boolean),
               }),
             )(ctx.extra[WorkflowMarkers.RUN]).pipe(Effect.mapError(() => new Error("Invalid workflow run marker.")))
@@ -1274,10 +1277,13 @@ export const TaskTool = Tool.define(
       ]
       // Plan mode promises no edits, so a subagent it launches takes on its edit rules, which come after the
       // subagent's own. Elsewhere a read-only agent may deliberately hand edits to a subagent that can make them.
-      const inheritedEdits =
-        callerName === "plan" && !forking
+      // A helper of a marked planning conversation is held to reading for good, whichever agent or mode continues it.
+      const inheritedEdits = [
+        ...(callerName === "plan" && !forking
           ? ((yield* agent.get(callerName))?.permission ?? []).filter((rule) => rule.permission === "edit")
-          : []
+          : []),
+        ...(ctx.extra?.[PlanShell.EXTRA] === true ? [PlanGuard.HELD] : []),
+      ]
       const ops = ctx.extra?.promptOps as TaskPromptOps
       if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))
 
@@ -1336,6 +1342,7 @@ export const TaskTool = Tool.define(
                     ...(resumedWorkflow?.role === "run" ? resumedWorkflow.progress : {}),
                     callerAgent: workflowRun.callerAgent,
                     permissionKey: workflowRun.permissionKey,
+                    codium: workflowRun.codium,
                   },
                 },
               }
@@ -1520,7 +1527,7 @@ export const TaskTool = Tool.define(
         // once; every later prompt is a plain follow-up. Each keeps the request shape of that first message, or of the
         // launching step before there is one.
         const forkTurn = Effect.fn("TaskTool.forkTurn")(function* (service: SessionFork.Interface, brief: string) {
-          const since = MessageID.ascending()
+          const since = MessageID.after(yield* sessions.newestMessageID(nextSession.id))
           const known = SubagentLifecycle.read(yield* sessions.get(nextSession.id))?.fork?.from
           const kept =
             known !== undefined &&
@@ -1604,7 +1611,7 @@ export const TaskTool = Tool.define(
             const parts = (yield* ops.resolvePromptParts(turn?.text ?? brief)).filter(
               (part) => part.type !== "agent" && (subagentType !== ResearchRun.RESEARCHER || part.type !== "file"),
             )
-            const since = turn?.since ?? MessageID.ascending()
+            const since = turn?.since ?? MessageID.after(yield* sessions.newestMessageID(nextSession.id))
             // A fork's prompts keep its request shape (5.E.3); its schema is in its text, not a format.
             const shape = turn && {
               ...(turn.shape.system !== undefined ? { system: turn.shape.system } : {}),

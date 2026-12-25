@@ -83,103 +83,114 @@ export const run = Effect.fn("ConfigMigration.run")(function* (
 ) {
   const fs = yield* FSUtil.Service
   if (!(yield* fs.isDir(directory))) return
+  const stem = local ? "vector.local" : "vector"
+  const targets = [path.join(destination, `${stem}.json`), path.join(destination, `${stem}.jsonc`)]
+  const find = Effect.gen(function* () {
+    // Unreadable folders and files hold nothing to import; they must never stop config loading.
+    const entries = yield* fs.readDirectoryEntries(directory).pipe(Effect.option)
+    if (Option.isNone(entries)) return
+    // These are read even where nothing else can be imported. A Vector file that cannot be read has to stop the
+    // workspace from opening here: later on, its permission rules would only be dropped, with a line in the log.
+    for (const target of targets) {
+      const text = yield* fs.readFileStringSafe(target)
+      if (!text) continue
+      const parsed = Option.liftThrowable(() => parseConfig(text, target))()
+      // Existing Vector files belong to the normal loader, including its error handling.
+      if (Option.isNone(parsed)) return
+      if (
+        parsed.value &&
+        typeof parsed.value === "object" &&
+        Object.keys(parsed.value).some((key) => key !== "$schema")
+      )
+        return
+    }
+
+    // The only extensionless settings file is the neutral `config` (TOML). Any other extensionless file, such as a
+    // backup or a script in a shared folder above a non-git workspace, is not settings, so it never stops startup.
+    const candidates = yield* Effect.forEach(
+      entries.value.filter(
+        (entry) =>
+          entry.type === "file" &&
+          !excluded.test(entry.name) &&
+          (local
+            ? /\.local\.jsonc?$/.test(entry.name)
+            : (/\.(?:jsonc?|toml)$/.test(entry.name) || entry.name === "config") && !/\.local\./.test(entry.name)),
+      ),
+      Effect.fnUntraced(function* (entry) {
+        const file = path.join(directory, entry.name)
+        const info = yield* fs.stat(file).pipe(Effect.option)
+        if (Option.isNone(info) || info.value.size > 1_048_576n) return
+        const text = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => undefined))
+        if (text === undefined) return
+        const parsed = yield* Effect.try({ try: () => parseConfig(text, file), catch: (error) => error }).pipe(
+          Effect.option,
+        )
+        if (Option.isNone(parsed)) {
+          if (
+            /\$schema["']?\s*[:=]\s*["'][^"']*\/config\.json["']/.test(text) ||
+            /["']?permission["']?\s*[:=]/.test(text)
+          )
+            return yield* Effect.die(
+              new Error(`Cannot import settings from ${file}. Repair this file before starting Vector.`),
+            )
+          return
+        }
+        if (!parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return
+        const data = Object.fromEntries(
+          Object.entries(parsed.value).filter(([key]) => !["theme", "keybinds", "tui"].includes(key)),
+        )
+        const decoded = yield* Effect.try({
+          try: () => decodeConfig(data),
+          catch: (error) => error,
+        }).pipe(Effect.option)
+        if (Option.isNone(decoded)) {
+          if (
+            (typeof data.$schema === "string" && /\/config\.json(?:[?#]|$)/.test(data.$schema)) ||
+            "permission" in data
+          ) {
+            return yield* Effect.die(
+              new Error(`Cannot import settings from ${file}. Correct this config before starting Vector.`),
+            )
+          }
+          return
+        }
+        const tui = Object.fromEntries(
+          Object.entries(parsed.value).filter(([key]) => ["theme", "keybinds", "tui"].includes(key)),
+        )
+        if (!Object.keys(decoded.value).some((key) => key !== "$schema") && !Object.keys(tui).length) return
+        return {
+          file,
+          name: entry.name,
+          text: /^\s*[{/]/.test(text) ? text : JSON.stringify(parsed.value, null, 2),
+          data: { ...decoded.value, ...tui },
+        }
+      }),
+    )
+    const sources = candidates.filter((item) => item !== undefined)
+    const families = new Set(
+      sources
+        .filter((item) => !["config", "config.json", "config.toml"].includes(item.name))
+        .map((item) => item.name.replace(/\.(?:jsonc?|toml)$/, "")),
+    )
+    if (!sources.length) return
+    if (families.size > 1) {
+      return yield* Effect.die(
+        new Error(
+          `Multiple settings files found in ${directory}. Merge them into ${targets[1]} before starting Vector.`,
+        ),
+      )
+    }
+    return sources
+  })
+  // Opening a workspace looks at it, at every folder above it and at the user's own, several times over, and nearly
+  // always finds nothing. That is seen without the lock, which costs a dozen file operations; whoever finds settings
+  // looks again under it, because another process may have imported them meanwhile.
+  if (!(yield* find)) return
   const flock = yield* EffectFlock.Service
   return yield* flock.withLock(
     Effect.gen(function* () {
-      // Unreadable folders and files hold nothing to import; they must never stop config loading.
-      const entries = yield* fs.readDirectoryEntries(directory).pipe(Effect.option)
-      if (Option.isNone(entries)) return
-      const stem = local ? "vector.local" : "vector"
-      const targets = [path.join(destination, `${stem}.json`), path.join(destination, `${stem}.jsonc`)]
-      for (const target of targets) {
-        const text = yield* fs.readFileStringSafe(target)
-        if (!text) continue
-        const parsed = Option.liftThrowable(() => parseConfig(text, target))()
-        // Existing Vector files belong to the normal loader, including its error handling.
-        if (Option.isNone(parsed)) return
-        if (
-          parsed.value &&
-          typeof parsed.value === "object" &&
-          Object.keys(parsed.value).some((key) => key !== "$schema")
-        )
-          return
-      }
-
-      // The only extensionless settings file is the neutral `config` (TOML). Any other extensionless file, such as a
-      // backup or a script in a shared folder above a non-git workspace, is not settings, so it never stops startup.
-      const candidates = yield* Effect.forEach(
-        entries.value.filter(
-          (entry) =>
-            entry.type === "file" &&
-            !excluded.test(entry.name) &&
-            (local
-              ? /\.local\.jsonc?$/.test(entry.name)
-              : (/\.(?:jsonc?|toml)$/.test(entry.name) || entry.name === "config") && !/\.local\./.test(entry.name)),
-        ),
-        Effect.fnUntraced(function* (entry) {
-          const file = path.join(directory, entry.name)
-          const info = yield* fs.stat(file).pipe(Effect.option)
-          if (Option.isNone(info) || info.value.size > 1_048_576n) return
-          const text = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => undefined))
-          if (text === undefined) return
-          const parsed = yield* Effect.try({ try: () => parseConfig(text, file), catch: (error) => error }).pipe(
-            Effect.option,
-          )
-          if (Option.isNone(parsed)) {
-            if (
-              /\$schema["']?\s*[:=]\s*["'][^"']*\/config\.json["']/.test(text) ||
-              /["']?permission["']?\s*[:=]/.test(text)
-            )
-              return yield* Effect.die(
-                new Error(`Cannot import settings from ${file}. Repair this file before starting Vector.`),
-              )
-            return
-          }
-          if (!parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) return
-          const data = Object.fromEntries(
-            Object.entries(parsed.value).filter(([key]) => !["theme", "keybinds", "tui"].includes(key)),
-          )
-          const decoded = yield* Effect.try({
-            try: () => decodeConfig(data),
-            catch: (error) => error,
-          }).pipe(Effect.option)
-          if (Option.isNone(decoded)) {
-            if (
-              (typeof data.$schema === "string" && /\/config\.json(?:[?#]|$)/.test(data.$schema)) ||
-              "permission" in data
-            ) {
-              return yield* Effect.die(
-                new Error(`Cannot import settings from ${file}. Correct this config before starting Vector.`),
-              )
-            }
-            return
-          }
-          const tui = Object.fromEntries(
-            Object.entries(parsed.value).filter(([key]) => ["theme", "keybinds", "tui"].includes(key)),
-          )
-          if (!Object.keys(decoded.value).some((key) => key !== "$schema") && !Object.keys(tui).length) return
-          return {
-            file,
-            name: entry.name,
-            text: /^\s*[{/]/.test(text) ? text : JSON.stringify(parsed.value, null, 2),
-            data: { ...decoded.value, ...tui },
-          }
-        }),
-      )
-      const sources = candidates.filter((item) => item !== undefined)
-      const families = new Set(
-        sources
-          .filter((item) => !["config", "config.json", "config.toml"].includes(item.name))
-          .map((item) => item.name.replace(/\.(?:jsonc?|toml)$/, "")),
-      )
-      if (!sources.length) return
-      if (families.size > 1) {
-        return yield* Effect.die(
-          new Error(
-            `Multiple settings files found in ${directory}. Merge them into ${targets[1]} before starting Vector.`,
-          ),
-        )
-      }
+      const sources = yield* find
+      if (!sources) return
       const ordered = sources.toSorted(
         (a, b) =>
           Number(["config", "config.toml"].includes(a.name)) - Number(["config", "config.toml"].includes(b.name)) ||

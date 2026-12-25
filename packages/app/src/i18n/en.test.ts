@@ -75,6 +75,7 @@ const featureNames = [
   "computer.blocked.remote",
   "computer.blocked.user",
   "computer.blocked.company",
+  "computer.blocked.unknown",
 ] as const satisfies readonly (keyof typeof dict)[]
 
 const parameterless = [
@@ -169,6 +170,7 @@ describe("computer English copy", () => {
       ["computer.ask.reason.account", "This changes an account or accepts terms."],
       ["computer.ask.reason.settings", "This changes a setting."],
       ["computer.ask.reason.disruptive", "This quits an app or logs you out."],
+      ["computer.ask.reason.unclear", "Vector can't tell what this does. It may send or submit something."],
       ["computer.ask.reason.sensitiveDomain", "Watch this step closely."],
       [
         "computer.ask.reason.flaggedScreen",
@@ -216,7 +218,7 @@ describe("computer English copy", () => {
     ])
       expect(dict["computer.onboarding.limits"]).toContain(limit)
     expect(dict["computer.onboarding.indicators"]).toContain(Hands.BANNER)
-    expect(dict["computer.onboarding.indicators"]).toContain("Press Esc or Stop at any time")
+    expect(dict["computer.onboarding.indicators"]).toContain("Press {{shortcut}} or Stop at any time")
     expect(dict["computer.onboarding.preview"]).toContain("isn't signed by its developer yet")
     expect(dict["computer.onboarding.preview"]).toContain("again after each update")
     expect(dict["computer.onboarding.macos.instruction"]).toBe("In each list, turn on {{name}}.")
@@ -300,7 +302,7 @@ describe("computer English copy", () => {
     expect(dict["computer.settings.screenshots.confirm.description"]).toContain("This can't be undone")
     expect(dict["computer.share.automatic"]).toBe("Auto-shares never include screenshots.")
     expect(dict["computer.share.description"]).toContain("Only this manual share can include screenshots")
-    expect(dict["computer.share.description"]).toContain("live share updates and invited guests never receive them")
+    expect(dict["computer.share.description"]).toContain("live share updates never receive them")
   })
 
   test("parameterless permission callers receive the current name and keep the once-only rule", () => {

@@ -61,7 +61,7 @@ All from `canvas/Settings-More.dc.html` unless named.
 | **Stop trusting** (U56.5) | Secondary button in the trust card | `trust.revoke` | "Stop trusting", "Stopping…", then badge "Not trusted". Error "Vector could not stop trusting {name}. Try again in a moment." |
 | **Undo note** (U56.12) | One 12/16 line, padding 0 12 8, under the head of the revert dock (`SessionTools` `view=docks2`) | `note` prop | "Undo restores messages only: file undo needs a git folder" |
 | **Git offer** (U56.13) | Centred empty state of the Changes pane, `R/empty.tsx` | `nogit()` in `session.tsx` | Keys `session.review.noVcs.createGit.*`; the button shows its loading key while it runs |
-| **Unarchive** (U56.4) | The row menu says "Unarchive session" in place of Archive when the row is archived; fills View › Show archived | `session.unarchive` command; `sync().session.remember` | Today a failure is silent: show "Could not unarchive this session. Try again." |
+| **Unarchive** (U56.4) | The row menu says "Unarchive" in place of Archive when the row is archived; fills View › Show archived | `session.unarchive` command; `sync().session.remember` | Today a failure is silent: show "Could not unarchive this session. Try again." |
 | **Everywhere** (U42B) | After Remote; rows and cards | `everywhere-model.ts` | Hidden unless `useEverywhereTab` says so |
 | **Review** (U42B) | Group Agents & environment, after models | `readVectorScope`, `vectorScopePatch` | Enable reviews, Review model, Model variant, Save; locked shows `vectorScopeOwner` |
 | **Usage** undrawn cards (U42A) | Under the drawn heatmap: Favorite models, Effort profile, Vector helpers, Refresh | `usage.tsx` | "Calculating local usage..." and "Usage data is unavailable" |

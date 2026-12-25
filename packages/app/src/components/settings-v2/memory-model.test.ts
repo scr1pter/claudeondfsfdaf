@@ -19,6 +19,7 @@ import {
   forgettable,
   holdLabel,
   importNotice,
+  importText,
   kindLabel,
   learnedWhen,
   originLabel,
@@ -27,6 +28,7 @@ import {
   savedNotice,
   summary,
   undoable,
+  SKILL_UNDONE,
   UNDONE,
   usage,
   type MemoryEntryView,
@@ -149,6 +151,11 @@ describe("memory page model", () => {
   test("after Undo, says Vector will not learn it again and where to bring it back", () => {
     expect(UNDONE).toContain("will not learn it again")
     expect(UNDONE).toContain("restore it from Archived")
+  })
+
+  test("after Undo of a learned skill, does not say Vector will never learn it again", () => {
+    expect(SKILL_UNDONE).toContain("The version it replaced is back")
+    expect(SKILL_UNDONE).not.toContain("learn it again")
   })
 
   test("after adding, says what the engine kept rather than what was typed", () => {
@@ -319,6 +326,9 @@ describe("About you", () => {
       entry({ id: "i4", origin: "import", status: "active" }),
     ]
     expect(approvableImports(entries).map((item) => item.id)).toEqual(["i1"])
+    // Read loosely, the é of a Latin-1 file would come in as a mark that says nothing.
+    expect(importText(new Uint8Array([0x2d, 0x20, 0x63, 0x61, 0x66, 0xe9]))).toBeUndefined()
+    expect(importText(new TextEncoder().encode("\uFEFF- café \uFFFD"))).toBe("- café \uFFFD")
     expect(importNotice({ entries: [1, 2], known: 1, refused: 3, over: 0 })).toBe(
       "Imported 2 items. Imported items wait for your approval. 1 was already in memory. 3 were left out: forgotten before, a secret, too long, or past what may wait for review.",
     )
@@ -326,7 +336,7 @@ describe("About you", () => {
       "Nothing new to import. 4 were already in memory.",
     )
     expect(importNotice({ entries: [1], known: 0, refused: 0, over: 7 })).toContain(
-      "7 past the 500 one import brings in were left out.",
+      "7 past the 500 one import brings in were left out. Approve these, then import the file again for the rest.",
     )
     expect(exportName("personal", "markdown")).toBe("vector-memory-about-you.md")
     expect(exportName("all", "json")).toBe("vector-memory-all.json")
@@ -339,7 +349,7 @@ describe("About you", () => {
     expect(ABOUT.erase).toBe(
       "Erase removes it from the brain and stops Vector using it. The sessions it came from keep their messages until you delete them. A model server you host may keep its own logs.",
     )
-    expect(ABOUT.agents).toContain("Sessions with invited guests, and free models that may train on your prompts")
+    expect(ABOUT.agents).toContain("Free models that may train on your prompts get none of it")
     expect(ABOUT.agents).toContain("Reviews and research see how you work, not facts about you.")
     // Vector Local is in the app as well as the CLI now (Settings > Vector Local), so the copy no longer limits it.
     expect(ABOUT.storage).toBe(

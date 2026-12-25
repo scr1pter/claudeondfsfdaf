@@ -4,7 +4,7 @@ import { useSync } from "../../context/sync"
 import { useTheme } from "../../context/theme"
 import { SplitBorder } from "../../ui/border"
 import { Locale } from "../../util/locale"
-import { getSessionContext } from "../../util/session-context"
+import { useSessionContext } from "../../context/session-context"
 import { useTerminalDimensions } from "@opentui/solid"
 import { useCommandShortcut, useVectorKeymap } from "../../keymap"
 
@@ -30,9 +30,10 @@ export function SubagentFooter() {
     return { label, index: index + 1, total: siblings.length }
   })
 
+  const reading = useSessionContext(() => route.sessionID, messages)
   const usage = createMemo(() => {
     const msg = messages()
-    const context = getSessionContext(msg)
+    const context = reading()
     if (!context) return
 
     const tokens = context.tokens
@@ -46,7 +47,7 @@ export function SubagentFooter() {
     )
 
     return {
-      context: Locale.context(tokens, model?.limit.context, context.message),
+      context: Locale.context(tokens, context.window ?? model?.limit.context, context.message),
       cost:
         spend.cost > 0 || spend.unpriced > 0 || spend.codium > 0
           ? Locale.spend(spend.cost, spend.unpriced, spend.codium)

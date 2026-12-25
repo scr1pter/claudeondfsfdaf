@@ -66,6 +66,12 @@ describe("sendPhoneAlert", () => {
     expect(sent).toEqual([finished])
   })
 
+  test("sends nothing from a second copy of the app: the main window says it once", async () => {
+    const { value, sent } = platform(listed)
+    expect(await sendPhoneAlert({ ...value, surface: "chat" }, choices(), finished, noon)).toBe(false)
+    expect(sent).toEqual([])
+  })
+
   test("sends nothing for an event that is off, in quiet hours, or where the computer cannot send", async () => {
     const one = platform(listed)
     expect(await sendPhoneAlert(one.value, choices({ finished: false }), finished, noon)).toBe(false)

@@ -2,9 +2,29 @@
  * Signature frame (U07): stage, sidebar column, header row 1's box, the placeholder slots. FRAME 2, 3, 3.11, 3.12, 4.
  * Every selector starts with html[data-shell="signature"]; px and --vxs-* only.
  */
+
+/* `html` alone reads it (window-material.css). Inherited, each step of the sidebar's edge restyled the whole page. */
+@property --vxs-toast-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which draws small text a pixel off the boards and
+   a paragraph with `code` in it a pixel taller. The boards use the default, for every element. */
+html[data-shell="signature"] * {
+  text-rendering: auto;
+}
+
 html[data-shell="signature"] [data-vxs-shell] {
   background: var(--vxs-main);
   color: var(--vxs-text);
+}
+
+/* The shell's own layers (the sidebar at 50, today's sheets up to 165) count only among themselves. What opens in the
+   body, such as a menu at 40, then lies above whatever it was opened from. */
+html[data-shell="signature"] [data-vxs-shell] {
+  isolation: isolate;
 }
 
 /* index.html insets #root by 1 px; the board's window has no inset. */
@@ -17,10 +37,11 @@ html[data-shell="signature"] [data-vxs-stage] {
   background: var(--vxs-main) !important;
 }
 
-/* Sidebar column: fixed to the window's left edge, the stage is padded by the same width. */
+/* Sidebar column: fixed to the window's left edge under the strip of the window's own buttons
+   (components/native-window-chrome.css); the stage is padded by the same width. */
 html[data-shell="signature"] [data-vxs-sidebar] {
   position: fixed;
-  top: 0;
+  top: var(--vector-native-chrome-height, 0px);
   bottom: 0;
   left: 0;
   z-index: 50;
@@ -28,7 +49,7 @@ html[data-shell="signature"] [data-vxs-sidebar] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--vxs-sidebar-fill);
+  background: var(--vxs-sidebar-shine) var(--vxs-sidebar-fill);
   backdrop-filter: var(--vxs-sidebar-blur);
   -webkit-backdrop-filter: var(--vxs-sidebar-blur);
   box-shadow: inset -1px 0 0 var(--vxs-edge);
@@ -41,12 +62,49 @@ html[data-shell="signature"] [data-vxs-sidebar][data-mode="rail"] {
   align-items: center;
 }
 
+/* UI scaling in a browser (page-scale.ts). A viewport unit is scaled as well, so the whole window is that much less. */
+html[data-shell="signature"][data-vxs-scaled] {
+  zoom: var(--vxs-zoom, 1);
+}
+
+html[data-shell="signature"][data-vxs-scaled] :is(#root, .h-dvh, .h-screen) {
+  height: calc(100dvh / var(--vxs-zoom, 1));
+}
+
+html[data-shell="signature"][data-vxs-scaled] .w-screen {
+  width: calc(100vw / var(--vxs-zoom, 1));
+}
+
+/* Parts that are older than the new design and measure the window themselves. */
+html[data-shell="signature"][data-vxs-scaled] [data-component="image-preview"] {
+  [data-slot="image-preview-container"] {
+    width: min(calc(100vw / var(--vxs-zoom, 1) - 32px), calc(90vw / var(--vxs-zoom, 1)));
+    height: min(calc(100vh / var(--vxs-zoom, 1) - 32px), calc(90vh / var(--vxs-zoom, 1)));
+  }
+
+  [data-slot="image-preview-container"] [data-slot="image-preview-content"] [data-slot="image-preview-image"] {
+    max-height: calc(90vh / var(--vxs-zoom, 1) - 100px);
+  }
+}
+
+html[data-shell="signature"][data-vxs-scaled] [data-component="dialog"] {
+  &:not([data-size="large"], [data-size="x-large"]) [data-slot="dialog-container"] {
+    max-width: calc(100vw / var(--vxs-zoom, 1) - 16px);
+    max-height: calc(100vh / var(--vxs-zoom, 1) - 16px);
+  }
+
+  &:is([data-size="large"], [data-size="x-large"]) [data-slot="dialog-container"] {
+    max-width: calc(100vw / var(--vxs-zoom, 1) - 32px);
+    max-height: calc(100vh / var(--vxs-zoom, 1) - 32px);
+  }
+}
+
 html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] {
   flex: none;
   height: 44px;
   display: flex;
   align-items: center;
-  padding: 0 8px 0 78px;
+  padding: 0 8px 0 12px;
   app-region: drag;
 }
 
@@ -64,9 +122,10 @@ html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
   flex: none;
 }
 
+/* The rail's first button stands in the middle of the header's row. */
 html[data-shell="signature"] [data-vxs-part="rail-spacer"] {
   flex: none;
-  height: 44px;
+  height: 6px;
   align-self: stretch;
   app-region: drag;
 }
@@ -84,7 +143,7 @@ html[data-shell="signature"] [data-vxs-rail-button] {
   border-radius: 8px;
 }
 
-/* Header row 1 (FRAME 4): the left padding (20 / 26 / 78) is set inline from the sidebar mode. */
+/* Header row 1 (FRAME 4): the left padding (20 / 20 / 12) is set inline from the sidebar mode. */
 html[data-shell="signature"] [data-vxs-header] {
   flex: none;
   position: relative;
@@ -168,7 +227,6 @@ html[data-shell="signature"] [data-vxs-session-route] [data-vector-session-panel
 }
 
 html[data-shell="signature"] [data-vxs-new-session],
-html[data-shell="signature"] [data-vxs-home],
 html[data-shell="signature"] [data-vxs-place] {
   position: relative;
   box-sizing: border-box;
@@ -180,8 +238,11 @@ html[data-shell="signature"] [data-vxs-place] {
   background: var(--vxs-main);
 }
 
-html[data-shell="signature"] [data-vxs-part="new-session-body"],
-html[data-shell="signature"] [data-vxs-part="home-body"],
+/* Today's drawers, sheets and dialogs stand as high as 165; the toasts stay above them, as today's region does. */
+html[data-shell="signature"] body [data-vxs="toast-region"] {
+  z-index: 1000;
+}
+
 html[data-shell="signature"] [data-vxs-part="place-body"] {
   position: relative;
   flex: 1 1 auto;
@@ -189,15 +250,8 @@ html[data-shell="signature"] [data-vxs-part="place-body"] {
   overflow: auto;
 }
 
-html[data-shell="signature"] [data-vxs-part="new-session-body"] {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-html[data-shell="signature"] [data-vxs-part="new-session-column"] {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 720px;
-  padding: 0 24px;
+/* A scroll view draws its own bar over the content. The browser's beside it (vector-premium.css gives every element a
+   thin one) would push the text aside when it comes. */
+html[data-shell="signature"] .scroll-view__viewport {
+  scrollbar-width: none;
 }

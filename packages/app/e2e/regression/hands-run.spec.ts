@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { workLine, signature } from "../utils/app"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -109,6 +110,26 @@ test("Take over and Resume swap with the run's phase", async ({ page }) => {
     ])
 })
 
+// Moving towards Take over pauses the run, and Resume then stands under the pointer.
+test("a click meant for Take over never resumes", async ({ page }) => {
+  const fixture = await openRun(page)
+  await pushState(page, state())
+  await fixture.launch.click()
+  await fixture.card.getByRole("button", { name: "Take over", exact: true }).hover()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+  await pushState(page, state({ phase: "paused", pause: "input", escStops: false }))
+  const resume = fixture.card.getByRole("button", { name: "Resume", exact: true })
+  await expect(resume).toBeDisabled()
+  await page.clock.runFor(1_400)
+  await resume.click({ force: true })
+  expect(await calls(page)).toEqual([])
+  await expect(fixture.card.getByRole("button", { name: "Stop", exact: true })).toBeEnabled()
+  await page.clock.runFor(100)
+  await expect(resume).toBeEnabled()
+  await resume.click()
+  await expect.poll(() => calls(page)).toEqual([{ method: "command", command: "resume" }])
+})
+
 test("a queued state waits for the other conversation and stops only its own call", async ({ page }) => {
   const fixture = await openRun(page)
   await pushState(
@@ -152,13 +173,14 @@ test("an app ask is answered on the card once, after Allow arms", async ({ page 
     }),
   )
   const ask = fixture.card.locator(`[data-computer-ask="${appAsk.id}"]`)
-  const allow = ask.getByRole("button", { name: "Allow", exact: true })
+  const allow = ask.getByRole("button", { name: /^Allow( once)?$/ })
   await expect(ask.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)
   await expect(allow).toBeDisabled()
   await page.clock.runFor(699)
   await allow.click({ force: true })
   expect(fixture.replies).toEqual([])
-  await page.clock.runFor(1)
+  // Counted from the first frame that shows the ask, which is one frame later on this held clock.
+  await page.clock.runFor(17)
   await expect(allow).toBeEnabled()
   await allow.click()
   await expect.poll(() => fixture.replies.length).toBe(1)
@@ -203,19 +225,29 @@ test("Watch opens the run live from the screenshot or the button", async ({ page
   const fixture = await openRun(page, { messages: runMessages() })
   await pushState(page, state())
   await fixture.launch.click()
-  const thumb = fixture.card.locator(".vector-bg-tasks-computer-thumb")
+  const thumb = fixture.card.locator(".vector-bg-tasks-computer-thumb, .vxs-tasks-computer-shot")
   await expect(thumb.locator("img")).toHaveAttribute("src", PNG)
-  const button = fixture.card.locator(".vector-bg-tasks-computer-actions").getByRole("button", { name: "Watch" })
+  const button = fixture.card
+    .locator(".vector-bg-tasks-computer-actions, .vxs-tasks-computer-actions")
+    .getByRole("button", { name: "Watch" })
   const dialog = page.getByRole("dialog").filter({ has: page.locator('[data-computer-card="holder"]') })
   for (const open of [thumb, button]) {
     await open.click()
     await expect(dialog).toBeVisible()
     await expect(dialog.locator('[data-computer-card="holder"]')).toContainText("Working")
-    const run = dialog.locator('[data-component="computer-run"]')
-    await expect(run.locator('[data-slot="computer-run-step-label"]')).toHaveText([
-      "Looked at Numbers",
-      "Clicked “Save” in Numbers",
-    ])
+    const run = dialog
+      .locator('[data-component="computer-run"]')
+      .or(dialog.getByRole("region", { name: "Steps of this run" }))
+    // The new design's window says the app's name once, over the steps; a step has its whole words as its title.
+    const steps = (await signature(page))
+      ? run.getByRole("listitem").locator("[title]")
+      : run.locator('[data-slot="computer-run-step-label"]')
+    const expected = ["Looked at Numbers", "Clicked “Save” in Numbers"]
+    await expect(steps).toHaveCount(expected.length)
+    for (const [index, label] of expected.entries()) {
+      if (await signature(page)) await expect(steps.nth(index)).toHaveAttribute("title", label)
+      if (!(await signature(page))) await expect(steps.nth(index)).toHaveText(label)
+    }
     await page.keyboard.press("Escape")
     await expect(dialog).toHaveCount(0)
   }
@@ -493,6 +525,6 @@ async function openRun(
     dot: launch.locator("[data-computer-dot]"),
     card: page.locator('#vector-bg-tasks [data-computer-card="holder"]'),
     queued: page.locator('#vector-bg-tasks [data-computer-card="queued"]'),
-    status: page.locator('[data-component="session-composer-region"] [role="status"]'),
+    status: workLine(page),
   }
 }

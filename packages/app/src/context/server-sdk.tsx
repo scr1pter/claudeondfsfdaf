@@ -5,7 +5,7 @@ import type { ServerEvent } from "@vectordevai/schema/server-event"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
 import { makeEventListener } from "@solid-primitives/event-listener"
-import { type Accessor, batch, createMemo, onCleanup, onMount } from "solid-js"
+import { type Accessor, batch, createEffect, createMemo, on, onCleanup, onMount } from "solid-js"
 import { createSdkForServer } from "@/utils/server"
 import { useLanguage } from "./language"
 import { usePlatform } from "./platform"
@@ -55,7 +55,9 @@ export function coalesceServerEvents(events: QueuedServerEvent[]) {
       previous.directory !== event.directory ||
       previous.payload.properties.messageID !== props.messageID ||
       previous.payload.properties.partID !== props.partID ||
-      previous.payload.properties.field !== props.field
+      previous.payload.properties.field !== props.field ||
+      (props.at !== undefined &&
+        props.at !== (previous.payload.properties.at ?? 0) + previous.payload.properties.delta.length)
     ) {
       output.push({
         directory: event.directory,
@@ -67,7 +69,7 @@ export function coalesceServerEvents(events: QueuedServerEvent[]) {
       directory: event.directory,
       payload: {
         ...event.payload,
-        properties: { ...props, delta: previous.payload.properties.delta + props.delta },
+        properties: { ...previous.payload.properties, delta: previous.payload.properties.delta + props.delta },
       },
     }
   })
@@ -79,8 +81,20 @@ export function resumeStreamAfterPageShow(event: PageTransitionEvent, start: () 
   start()
 }
 
-function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerScope) {
+function createServerSdkContextBase(
+  server: ServerConnection.Any,
+  scope: ServerScope,
+  listed: Accessor<ServerConnection.Any | undefined>,
+) {
   const platform = usePlatform()
+  // The server as it is in the list now. A user name or password given or changed later is used by the next request;
+  // an entry that moved to another address is another server, which never gets this one's requests or the reverse.
+  const present = () => {
+    const now = listed()
+    return now?.http.url === server.http.url ? now : server
+  }
+  // A client that outlives its server's entry sends no password: that one may have been changed or deleted since.
+  const login = () => (listed() ? present().http : { url: server.http.url })
   const abort = new AbortController()
 
   const eventFetch = (() => {
@@ -98,6 +112,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     signal: abort.signal,
     fetch: eventFetch,
     server: server.http,
+    login,
   })
   const emitter = createGlobalEmitter<{
     [key: string]: Event
@@ -141,6 +156,15 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
 
   let streamErrorLogged = false
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  // The client waits up to 30 seconds between its own tries, and by itself an abort does not end that wait.
+  const waits = (signal: AbortSignal) => ({
+    sseSleepFn: (ms: number) =>
+      new Promise<void>((resolve) => {
+        if (signal.aborted) return resolve()
+        const timer = setTimeout(resolve, ms)
+        signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true })
+      }),
+  })
   let attempt: AbortController | undefined
   let run: Promise<void> | undefined
   let started = false
@@ -179,6 +203,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
         try {
           const events = await eventSdk.global.event({
             signal: attempt.signal,
+            ...waits(attempt.signal),
             onSseError: (error) => {
               if (isStreamClosed(error, attempt?.signal)) return
               if (streamErrorLogged) return
@@ -239,6 +264,12 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     clearHeartbeat()
   }
 
+  // The stream was opened, or refused, with the old user name and password.
+  // Memos, so a change to another server in the list leaves this one's stream open.
+  const username = createMemo(() => login().username)
+  const password = createMemo(() => login().password)
+  createEffect(on([username, password], () => attempt?.abort(), { defer: true }))
+
   onMount(() => {
     makeEventListener(window, "pagehide", stop)
     makeEventListener(window, "pageshow", (event) => resumeStreamAfterPageShow(event, start))
@@ -258,12 +289,15 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
 
   const sdk = createSdkForServer({
     server: server.http,
+    login,
     fetch: platform.fetch,
     throwOnError: true,
   })
 
   return {
-    server,
+    get server() {
+      return present()
+    },
     scope,
     url: server.http.url,
     client: sdk,
@@ -275,6 +309,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     createClient(opts: Omit<Parameters<typeof createSdkForServer>[0], "server" | "fetch">) {
       return createSdkForServer({
         server: server.http,
+        login,
         fetch: platform.fetch,
         ...opts,
       })
@@ -287,8 +322,13 @@ export type ServerSDK = ServerSDKBase & {
   ensureDirSdkContext: (directory: string) => ReturnType<typeof createDirSdkContext>
 }
 
-export function createServerSdkContext(server: ServerConnection.Any, scope: ServerScope): ServerSDK {
-  const sdk = createServerSdkContextBase(server, scope)
+export function createServerSdkContext(
+  server: ServerConnection.Any,
+  scope: ServerScope,
+  /** The same server as it is in the list now. */
+  listed: Accessor<ServerConnection.Any | undefined> = () => server,
+): ServerSDK {
+  const sdk = createServerSdkContextBase(server, scope, listed)
   return Object.assign(sdk, {
     ensureDirSdkContext: createRefCountMap((dir) => createDirSdkContext(dir, sdk)),
   })

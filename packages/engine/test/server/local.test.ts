@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path"
 import { parse } from "jsonc-parser"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { Global } from "@vectordevai/core/global"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { Egress } from "@vectordevai/core/local-mode/egress"
@@ -21,7 +22,7 @@ import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { LocalServers } from "../../../core/test/fixture/local-servers/serve"
 import bundled from "../../../core/src/local-mode/recommend-table.json"
 
-// The Local API over a real listener with an owner and an invited guest: every /local route is the owner's, a change
+// The Local API over a real listener with the owner and a request marked as a guest's: every /local route is the owner's, a change
 // that loosens Vector Local needs `confirm` and writes nothing without it, a held change applies only as the owner saw
 // it, a Vector the agent started cannot loosen it, and the network log, Find servers, Check and grants work as the app
 // and the terminal UI use them. Nothing leaves this computer: the guard is strict and every model server is a fake one
@@ -29,33 +30,28 @@ import bundled from "../../../core/src/local-mode/recommend-table.json"
 
 const guard = NetworkGuard.use()
 
-const keys = [
-  "VECTOR_SERVER_USERNAME",
-  "VECTOR_SERVER_PASSWORD",
-  "VECTOR_SERVER_GUEST_USERNAME",
-  "VECTOR_SERVER_GUEST_PASSWORD",
-  "VECTOR_SERVER_GUEST_WORKSPACES",
-  "VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES",
-  "VECTOR_DISABLE_DEFAULT_PLUGINS",
-] as const
+const keys = ["VECTOR_SERVER_USERNAME", "VECTOR_SERVER_PASSWORD", "VECTOR_DISABLE_DEFAULT_PLUGINS"] as const
 const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const previousWorkspaceID = Flag.VECTOR_WORKSPACE_ID
 const basic = (username: string, password: string) => ServerAuth.header({ username, password }) ?? ""
 const owner = { authorization: basic("vector", "owner-secret") }
-const guest = { authorization: basic("guest", "guest-secret") }
+// Owner credentials with the mark of a guest, which only ever narrows what they may do.
+const guest = { ...owner, [GUEST_REQUEST_HEADER]: "1" }
+
+const GLOBAL_FILES = ["config.json", "vector.json", "vector.jsonc"].map((file) => path.join(Global.Path.config, file))
+// Test files share this folder. A second config file that another one left would take the edits made by hand here, which
+// go into the first there is, while Vector writes into its default one.
+const found = GLOBAL_FILES.map((file) => ({ file, text: existsSync(file) ? readFileSync(file, "utf8") : undefined }))
 
 let listener: Awaited<ReturnType<typeof Server.listen>>
 let shared: Awaited<ReturnType<typeof tmpdir>>
 
 beforeAll(async () => {
+  GLOBAL_FILES.forEach((file) => rmSync(file, { force: true }))
   shared = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
   Object.assign(process.env, {
     VECTOR_SERVER_USERNAME: "vector",
     VECTOR_SERVER_PASSWORD: "owner-secret",
-    VECTOR_SERVER_GUEST_USERNAME: "guest",
-    VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
-    VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-    VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: shared.path }),
     VECTOR_DISABLE_DEFAULT_PLUGINS: "1",
   })
   Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
@@ -71,9 +67,8 @@ afterAll(async () => {
     else process.env[key] = value
   }
   await shared[Symbol.asyncDispose]()
+  found.forEach(({ file, text }) => (text === undefined ? rmSync(file, { force: true }) : writeFileSync(file, text)))
 })
-
-const GLOBAL_FILES = ["config.json", "vector.json", "vector.jsonc"].map((file) => path.join(Global.Path.config, file))
 
 // The user's global config without a local block or providers, and Vector Local off with nothing held or logged.
 afterEach(async () => {
@@ -172,7 +167,7 @@ const turnOn = async (extra: Record<string, unknown> = {}) => {
 }
 
 describe("the Local API", () => {
-  test("every /local route is the owner's own: an invited guest gets 403 on each", async () => {
+  test("every /local route is the owner's own: a request with the mark of a guest gets 403 on each", async () => {
     // The guest may use this workspace (a session list answers), so each 403 below is the owner-only gate itself.
     expect((await call("/session", { headers: guest })).status).toBe(200)
     const routes: (readonly [string, string, unknown?])[] = [
@@ -190,6 +185,7 @@ describe("the Local API", () => {
       ["POST", "/local/grant", { source: "embedding-model" }],
       ["POST", "/local/startup/release"],
       ["GET", "/local/recommend"],
+      ["GET", "/local/requirement?model=ollama/qwen3"],
     ]
     for (const [method, route, body] of routes) {
       const response = await send(method, route, body, guest)
@@ -817,6 +813,29 @@ describe("the Local API", () => {
 
       const unknown = await send("POST", "/local/check", { model: "nowhere/model" })
       expect([unknown.status, (await json<Refusal>(unknown)).data.code]).toEqual([400, "invalid"])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  test("Check models sends the role's tools for a model the server has and the config does not list yet", async () => {
+    const fake = await LocalServers.serve("ollama", { routes: { "POST /v1/chat/completions": LocalServers.chat() } })
+    try {
+      const pin = (await json<Read>(await send("POST", "/local/probe", { url: fake.origin }))).server!.pin
+      await providers({
+        "ollama-test": {
+          npm: "@ai-sdk/openai-compatible",
+          name: "Ollama (test)",
+          options: { baseURL: `${fake.origin}/v1` },
+          models: { "qwen3-coder:30b": MODELS["qwen3-coder:30b"] },
+        },
+      })
+      await turnOn({ endpoints: { add: [fake.origin] }, pins: { [fake.origin]: pin } })
+      const checked = await json<Report>(
+        await send("POST", "/local/check", { model: "ollama-test/llama3.3:70b", confirmed: true }),
+      )
+      expect(checked.model).toMatchObject({ result: "works" })
+      expect(fake.hits().filter((hit) => hit.path === "/v1/chat/completions").length).toBeGreaterThan(0)
     } finally {
       await fake.close()
     }

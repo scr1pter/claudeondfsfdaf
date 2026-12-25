@@ -1,0 +1,152 @@
+/*
+ * The see-through sidebar (specs/1-concept.md 8.2 and 8.3). html[data-vxs-material] exists only in the desktop app and
+ * only while the frame stands (window-material.ts), so the web build and every page without the frame stay opaque and
+ * keep their look. With vibrancy or mica the window lets the wallpaper through wherever the page paints nothing: the
+ * rules below leave only the sidebar's column unpainted, and in the inset frame the strip around the card.
+ */
+html[data-shell="signature"][data-vxs-material] {
+  --vxs-sidebar-blur: none;
+}
+
+html[data-shell="signature"][data-vxs-material="vibrancy"] {
+  --vxs-sidebar-fill: var(--vxs-sidebar-tint-vibrancy);
+}
+
+html[data-shell="signature"][data-vxs-material="mica"] {
+  --vxs-sidebar-fill: var(--vxs-sidebar-tint-mica);
+}
+
+/* The page's own word comes before the window's: the sidebar is solid at once, also while the window still changes. */
+html[data-shell="signature"][data-vxs-material="solid"],
+html[data-shell="signature"][data-vxs-material][data-vxs-glass="off"],
+html[data-shell="signature"][data-vxs-material][data-vector-glass="false"],
+html[data-shell="signature"][data-vxs-material][data-vector-launch-tier="lite"],
+html[data-shell="signature"][data-vxs-material][data-vector-high-contrast="true"] {
+  --vxs-sidebar-fill: var(--vxs-sidebar);
+}
+
+@layer base {
+  /* The page stays painted right of the sidebar, so a gap over, under or beside the stage shows the stage's colour.
+     --vxs-toast-left is the sidebar's width (frame-root.tsx). In this layer !important beats index.css and the inline
+     colour of the first paint. */
+  html[data-shell="signature"][data-vxs-material="vibrancy"],
+  html[data-shell="signature"][data-vxs-material="mica"] {
+    background: linear-gradient(var(--vxs-main), var(--vxs-main)) var(--vxs-toast-left, 0px)
+      var(--vector-native-chrome-height, 0px) no-repeat transparent !important;
+  }
+
+  html[data-shell="signature"][data-vxs-material="vibrancy"] body,
+  html[data-shell="signature"][data-vxs-material="mica"] body,
+  html[data-shell="signature"][data-vxs-material="vibrancy"] #root,
+  html[data-shell="signature"][data-vxs-material="mica"] #root {
+    background: transparent !important;
+  }
+}
+
+html[data-shell="signature"][data-vxs-material="vibrancy"] [data-vxs-shell],
+html[data-shell="signature"][data-vxs-material="mica"] [data-vxs-shell] {
+  background: transparent;
+}
+
+/* The stage runs under the sidebar and is padded by its width: it paints the part it shows. */
+html[data-shell="signature"][data-vxs-material="vibrancy"] [data-vxs-stage],
+html[data-shell="signature"][data-vxs-material="mica"] [data-vxs-stage] {
+  background-clip: content-box !important;
+}
+
+/* Inset card: the sidebar and the strip around the card are one surface, painted once, with no line between them. */
+@layer base {
+  html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material="vibrancy"],
+  html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material="mica"] {
+    background: transparent !important;
+  }
+}
+
+html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-vxs-shell] {
+  background: var(--vxs-sidebar-shine) var(--vxs-sidebar-fill);
+}
+
+html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-vxs-sidebar] {
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-vxs-stage] {
+  background: transparent !important;
+}
+
+/* A bar over the stage is no part of the strip. It has no colour of its own and shows the page's, as without the card. */
+html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-component="prompt-trust-banner"] {
+  background-color: var(--vxs-main);
+}
+
+/* Vector is always dark, but the system's material is light on a light system. Under the tints of tokens.css that is a
+   grey sidebar with --vxs-text-3 at 3.3 to 3.5:1. This tint lands where the brightest dark material does, at 4.6:1
+   (specs/1-concept.md 5.1). */
+@media (prefers-color-scheme: light) {
+  html[data-shell="signature"][data-vxs-material] {
+    --vxs-sidebar-tint-vibrancy: rgba(33, 30, 43, 0.95);
+    --vxs-sidebar-tint-mica: rgba(33, 30, 43, 0.95);
+  }
+}
+
+/* The purple at the sidebar's top and foot takes a little of that contrast. The quiet words get it back: 4.5:1 and more. */
+@media not (prefers-contrast: more) {
+  html[data-shell="signature"][data-vxs-material="vibrancy"]:not([data-vector-high-contrast="true"])
+    :is([data-vxs-sidebar], [data-vxs-settings="nav"]),
+  html[data-shell="signature"][data-vxs-material="mica"]:not([data-vector-high-contrast="true"])
+    :is([data-vxs-sidebar], [data-vxs-settings="nav"]) {
+    --vxs-text-3: #99969f;
+  }
+}
+
+/* The text and lines of more contrast are in tokens.css, for the setting and for the system alike. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-shell="signature"],
+  html[data-shell="signature"][data-vxs-material] {
+    --vxs-sidebar-tint-vibrancy: var(--vxs-sidebar);
+    --vxs-sidebar-tint-mica: var(--vxs-sidebar);
+  }
+}
+
+/* Two places stand on a lighter ground than the sidebar's own: the Live card and the selected row. Over the brightest
+   material their quietest text would fall under 4.5:1. */
+html[data-shell="signature"][data-vxs-material="vibrancy"] [data-vxs-part="live"],
+html[data-shell="signature"][data-vxs-material="mica"] [data-vxs-part="live"] {
+  --vxs-text-3: var(--vxs-text-2);
+}
+
+html[data-shell="signature"][data-vxs-material="vibrancy"] [data-vxs-sidebar] [aria-current="page"] [data-slot="del"],
+html[data-shell="signature"][data-vxs-material="mica"] [data-vxs-sidebar] [aria-current="page"] [data-slot="del"] {
+  color: #f18f94;
+}
+
+/* The system draws the colours, and drops the box shadows that carry the edge, the selected row and the inset ring. */
+@media (forced-colors: active) {
+  html[data-shell="signature"] [data-vxs-sidebar] {
+    border-right: 1px solid ButtonBorder;
+  }
+
+  html[data-shell="signature"] [data-vxs-sidebar] [data-component="vxs-row"]:hover,
+  html[data-shell="signature"] [data-vxs-sidebar] [data-component="vxs-tree-row"]:hover {
+    outline: 1px solid ButtonBorder;
+    outline-offset: -1px;
+  }
+
+  html[data-shell="signature"] [data-vxs-sidebar] [aria-current="page"],
+  html[data-shell="signature"] [data-vxs-sidebar] [aria-current="page"]:hover {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  @layer base {
+    html[data-shell="signature"] [data-component^="vxs-"]:focus-visible,
+    html[data-shell="signature"] [data-component^="vxs-"][data-focus-ring="inset"]:focus-visible {
+      outline: 3px solid Highlight !important;
+    }
+
+    html[data-shell="signature"] [data-component^="vxs-"][data-focus-ring="inset"]:focus-visible {
+      outline-offset: -3px !important;
+    }
+  }
+}

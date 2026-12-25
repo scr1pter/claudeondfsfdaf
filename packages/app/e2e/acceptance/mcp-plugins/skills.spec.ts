@@ -18,7 +18,6 @@ import {
   enterSession,
   allText,
   answerTrustWhenAsked,
-  closeSettings,
   engineGet,
   engineJSON,
   toolNames,
@@ -26,6 +25,7 @@ import {
   vectorCli,
   writeFiles,
 } from "./support"
+import { closeSettings } from "../../utils/app"
 
 // Feature 51, skills. Discovered skills are SKILL.md files: a trusted project's .vector/skills, the user's ~/.agents
 // and ~/.claude skills, and config folders. Each is a slash command marked "skill" and a skill the model loads through
@@ -83,7 +83,7 @@ test("a trusted project's skill is a slash command marked skill, and the model l
   const item = page.locator('[data-slash-id="custom.release-check"]')
   await expect(item).toContainText("/release-check")
   await expect(item).toContainText("Check a release before it ships")
-  await expect(item).toContainText("skill")
+  await expect(item).toContainText(/skill/i)
   await item.click()
   await expect(composer(page)).toContainText("/release-check")
   await model.text("The release checklist is complete.")
@@ -152,7 +152,7 @@ test("a skill that appears in ~/.agents/skills waits for `vector trust prompts a
   await enterSession(page)
   await composer(page).click()
   await page.keyboard.type(`/${later}`)
-  await expect(page.locator(`[data-slash-id="custom.${later}"]`)).toContainText("skill")
+  await expect(page.locator(`[data-slash-id="custom.${later}"]`)).toContainText(/skill/i)
 })
 
 // A learned skill as an export from another computer brings it: imported from Settings > Memory, it waits under Needs
@@ -183,24 +183,40 @@ const approveLearned = async (page: Page, project: string, name: string) => {
   )
   const settings = await openSettings(page, "Memory")
   await settings.getByLabel("Import memory from a file").setInputFiles(file)
-  await expect(settings.getByRole("status").first()).toBeVisible()
+  await expect(settings.getByRole("status").filter({ hasText: /\S/, visible: true }).first()).toBeVisible()
   await settings.getByRole("tablist", { name: "Memory sections" }).getByRole("tab", { name: "Skills" }).click()
-  const row = settings.locator('[data-component="settings-memory-skill"]').filter({ hasText: name })
+  const row = settings.locator(SKILL).filter({ hasText: name })
   await expect(skillIn(settings, "Needs review", name)).toBeVisible()
-  await expect(row).toContainText("When bun typecheck fails in src")
-  await row.getByRole("button", { name: "Approve", exact: true }).click()
+  await expect(about(row, "When bun typecheck fails in src")).toBeVisible()
+  await act(row, "Approve")
   await expect(settings.getByText("Approved. The agent may load it.")).toBeVisible()
   await expect(skillIn(settings, "In use", name)).toBeVisible()
   await expect.poll(async () => (await engineGet("/memory/skills", project)).text).toContain(name)
   return { settings, row }
 }
 
+/** A learned skill: a row in the old design, a draft or an item of a list in the new one. */
+const SKILL = '[data-component="settings-memory-skill"], [data-brain="draft"], [data-brain="item"]'
+
 const skillIn = (settings: Locator, title: string, name: string) =>
   settings
     .locator('[data-component="settings-memory-skill-section"]')
     .filter({ hasText: title })
-    .locator('[data-component="settings-memory-skill"]')
+    .or(settings.locator(`[data-brain="caption"]:has-text("${title}") + [data-brain]`))
+    .locator(SKILL)
     .filter({ hasText: name })
+
+/** What a skill is for: a line of its row, or the note on its name in the new design. */
+const about = (skill: Locator, text: string) => skill.getByText(text).or(skill.getByTitle(text)).first()
+
+/** One of a skill's actions: a button of its row, or an entry of its menu in the new design once it is in use. */
+const act = async (skill: Locator, name: string) => {
+  const more = skill.getByRole("button", { name: /^More actions for/ })
+  await expect(skill).toBeVisible()
+  if (!(await more.isVisible())) return skill.getByRole("button", { name, exact: true }).click()
+  await more.click()
+  await skill.page().getByRole("menuitem", { name: new RegExp(`^${name}…?$`) }).click()
+}
 
 // Bug (minor): once a learned skill the agent used is forgotten, the transcript's learned chip (features/memory/
 // learned-chip.tsx `entries`) reads it again with GET /memory/skills/<id>, and the engine answers 400 instead of a not
@@ -225,22 +241,22 @@ test.describe("a learned skill", () => {
     const { settings, row } = await approveLearned(page, project, name)
 
     // Edit saves a new version, which the agent loads from now on.
-    await row.getByRole("button", { name: "Edit", exact: true }).click()
-    await row.getByLabel("Edit the skill's description").fill("When the typecheck of src fails, an edited description.")
+    await act(row, "Edit")
+    await row.getByLabel(/^(Edit the skill's description|Description)$/).fill("When the typecheck of src fails, an edited description.")
     await row.getByRole("button", { name: "Save", exact: true }).click()
     await expect(settings.getByText("Saved your edit as a new version.")).toBeVisible()
-    await expect(row).toContainText("an edited description")
+    await expect(about(row, "an edited description")).toBeVisible()
     await expect(row).toContainText("v2")
     await expect.poll(async () => (await engineGet("/memory/skills", project)).text).toContain("an edited description")
 
     // Archive puts it away; Restore brings it back into use.
-    await row.getByRole("button", { name: "Archive", exact: true }).click()
+    await act(row, "Archive")
     await expect(settings.getByText("Archived. Restore it any time.")).toBeVisible()
     await expect(skillIn(settings, "Archived and shared", name)).toBeVisible()
-    await row.getByRole("button", { name: "Restore", exact: true }).click()
+    await act(row, "Restore")
     await expect(settings.getByText("Restored.")).toBeVisible()
     await expect(skillIn(settings, "In use", name)).toBeVisible()
-    await closeSettings(settings)
+    await closeSettings(page)
 
     // A session's first step lists it for a request it bears on; the model loads it with the skill tool and gets its
     // steps.
@@ -254,8 +270,8 @@ test.describe("a learned skill", () => {
     // Forget removes every version.
     const again = await openSettings(page, "Memory")
     await again.getByRole("tablist", { name: "Memory sections" }).getByRole("tab", { name: "Skills" }).click()
-    const forget = again.locator('[data-component="settings-memory-skill"]').filter({ hasText: name })
-    await forget.getByRole("button", { name: "Forget", exact: true }).click()
+    const forget = again.locator(SKILL).filter({ hasText: name })
+    await act(forget, "Forget")
     await expect(forget).toContainText("Forget every version of this skill?")
     await forget.getByRole("button", { name: "Forget", exact: true }).click()
     await expect(again.getByText("Forgotten.")).toBeVisible()
@@ -264,31 +280,46 @@ test.describe("a learned skill", () => {
   })
 })
 
-// Bug: "Undo latest version" after the owner's own edit does not bring back the version the edit replaced. An edit
-// rewrites the same entry with a higher version (core/src/brain/skill.ts, the description/procedure change), while undo
-// looks for an older entry the current one superseded (`replaced`); finding none, it archives the skill and buries its
-// key so Vector will not draft it again. The notice still says "Undone. The version it replaced is back, or Vector will
-// not draft it."
-// Repro: Settings > Memory > Skills: approve a learned skill (v1), Edit its description and Save (v2), then click "Undo
-// latest version": In use says "No learned skill is in use here yet." and the skill sits under Archived and shared at v2.
 test("Undo latest version after an edit puts the version the edit replaced back in use", async ({ page }) => {
-  test.fail(true, "bug: undo after an owner's edit archives the whole skill instead of restoring the previous version")
   const name = `learned-undo-${token("x").slice(2)}`
   const project = await newProject("skills-learned-undo")
   await openProject(page, project)
   const { settings, row } = await approveLearned(page, project, name)
-  await row.getByRole("button", { name: "Edit", exact: true }).click()
-  await row.getByLabel("Edit the skill's description").fill("When the typecheck of src fails, an edited description.")
+  await act(row, "Edit")
+  await row.getByLabel(/^(Edit the skill's description|Description)$/).fill("When the typecheck of src fails, an edited description.")
   await row.getByRole("button", { name: "Save", exact: true }).click()
   await expect(settings.getByText("Saved your edit as a new version.")).toBeVisible()
   await expect(row).toContainText("v2")
 
-  await row.getByRole("button", { name: "Undo latest version", exact: true }).click()
+  await act(row, "Undo latest version")
   await expect(settings.getByText(/^Undone\./)).toBeVisible()
-  await expect(skillIn(settings, "In use", name)).toContainText(
-    "When bun typecheck fails in src: steps that made it pass here before.",
-  )
+  await expect(
+    about(skillIn(settings, "In use", name), "When bun typecheck fails in src: steps that made it pass here before."),
+  ).toBeVisible()
   await expect
     .poll(async () => (await engineGet("/memory/skills", project)).text)
     .toContain("When bun typecheck fails in src: steps that made it pass here before.")
+})
+
+test("Undo latest version after an earlier version is restored puts the edit it replaced back in use", async ({
+  page,
+}) => {
+  const name = `learned-restore-${token("x").slice(2)}`
+  const project = await newProject("skills-learned-restore")
+  await openProject(page, project)
+  const { settings, row } = await approveLearned(page, project, name)
+  await act(row, "Edit")
+  await row.getByLabel(/^(Edit the skill's description|Description)$/).fill("When the typecheck of src fails, an edited description.")
+  await row.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(settings.getByText("Saved your edit as a new version.")).toBeVisible()
+
+  await act(row, "Versions")
+  await row.getByRole("button", { name: /^Restore( version 1)?$/ }).click()
+  await expect(settings.getByText("Restored version 1 as a new version.")).toBeVisible()
+  await expect(about(row, "steps that made it pass here before.")).toBeVisible()
+
+  await act(row, "Undo latest version")
+  await expect(settings.getByText(/^Undone\./)).toBeVisible()
+  await expect(about(skillIn(settings, "In use", name), "an edited description")).toBeVisible()
+  await expect.poll(async () => (await engineGet("/memory/skills", project)).text).toContain("an edited description")
 })

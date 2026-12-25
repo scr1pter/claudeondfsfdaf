@@ -1,6 +1,7 @@
 import { FileSystem } from "@vectordevai/core/filesystem"
 import { NonNegativeInt } from "@vectordevai/core/schema"
 import { LSP } from "@/lsp/lsp"
+import { FileUndo } from "@/project/file-undo"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { Authorization } from "../middleware/authorization"
@@ -25,6 +26,9 @@ export const FileWritePayload = Schema.Struct({
 export const FindTextQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
   pattern: Schema.String,
+  limit: Schema.optional(
+    Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(1000)),
+  ),
 })
 
 export const FindFileQuery = Schema.Struct({
@@ -102,6 +106,17 @@ export const LegacyStatus = Schema.Struct({
   status: Schema.Literals(["added", "deleted", "modified"]),
 }).annotate({ identifier: "File" })
 
+export class ApiFileUndoError extends Schema.ErrorClass<ApiFileUndoError>("FileUndoError")(
+  {
+    name: Schema.Literal("FileUndoError"),
+    data: Schema.Struct({
+      message: Schema.String,
+      reason: FileUndo.Reason,
+    }),
+  },
+  { httpApiStatus: 400 },
+) {}
+
 export const FilePaths = {
   findText: "/find",
   findFile: "/find/file",
@@ -109,6 +124,8 @@ export const FilePaths = {
   list: "/file",
   content: "/file/content",
   write: "/file/write",
+  undo: "/file/undo",
+  undoRestore: "/file/undo/restore",
   status: "/file/status",
 } as const
 
@@ -175,6 +192,32 @@ export const FileApi = HttpApi.make("file")
             identifier: "file.write",
             summary: "Write file",
             description: "Write text content to a workspace file without requiring git.",
+          }),
+        ),
+        HttpApiEndpoint.post("undo", FilePaths.undo, {
+          query: WorkspaceRoutingQuery,
+          payload: FileUndo.Input,
+          success: described(FileUndo.Result, "Block undone"),
+          error: ApiFileUndoError,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "file.undo",
+            summary: "Undo a block of a change",
+            description:
+              "Put one block of a changed file back to the version it is compared with, or a new or deleted file as a whole. Works on the file as it is on disk now: when the block is no longer exactly the one given, nothing is changed. Refused while a session in this directory is running.",
+          }),
+        ),
+        HttpApiEndpoint.post("undoRestore", FilePaths.undoRestore, {
+          query: WorkspaceRoutingQuery,
+          payload: FileUndo.RestoreInput,
+          success: described(FileUndo.RestoreResult, "Block put back"),
+          error: ApiFileUndoError,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "file.undoRestore",
+            summary: "Put an undone block back",
+            description:
+              "Take back an undo made with file.undo, for as long as this server runs. Nothing is changed when the block's place in the file changed since.",
           }),
         ),
         HttpApiEndpoint.get("status", FilePaths.status, {

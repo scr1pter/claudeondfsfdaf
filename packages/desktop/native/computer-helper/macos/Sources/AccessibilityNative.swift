@@ -65,12 +65,35 @@ enum AccessibilityNative {
         guard AXValueGetValue(values[4] as! AXValue, .cgPoint, &position), AXValueGetValue(values[5] as! AXValue, .cgSize, &size) else { throw unavailable }
         var editable = DarwinBoolean(false)
         let settable = AXUIElementIsAttributeSettable(native, kAXValueAttribute as CFString, &editable) == .success && editable.boolValue
-        let rawName: CFTypeRef? = CFGetTypeID(values[2]) == CFStringGetTypeID() ? values[2] :
-            CFGetTypeID(values[3]) == CFStringGetTypeID() ? values[3] : nil
+        let own = nameText([values[2], values[3]])
+        let rawName = settable && !says(own) ? nameText([values[2], values[3]] + label(native, timeout: timeout)) : own
         let complete = rawName.flatMap { completeString($0, limit: 500) } != nil
         return AccessibilityAttributes(role: role, subrole: subrole,
             name: rawName.flatMap { decodeString($0) } ?? "", bounds: CGRect(origin: position, size: size),
             enabled: boolean(values[6]) ?? false, focused: boolean(values[7]) ?? false, editable: settable, nameComplete: complete)
+    }
+    /// An app may answer with an empty title and give the name as the description, so the first text that says anything
+    /// is the name. Where none does, the first text stays the answer: an empty name that is complete.
+    static func nameText(_ texts: [CFTypeRef]) -> CFTypeRef? {
+        let strings = texts.filter { CFGetTypeID($0) == CFStringGetTypeID() }
+        return strings.first(where: { says($0) }) ?? strings.first
+    }
+    private static func says(_ raw: CFTypeRef?) -> Bool {
+        guard let raw, let text = decodeString(raw) else { return false }; return !blank(text)
+    }
+    private static func blank(_ text: String) -> Bool { text.allSatisfy { $0.isWhitespace } }
+    /// The words beside a field that has no name of its own: only plain text of the same app, never another field's value.
+    private static func label(_ field: AXUIElement, timeout: Float) -> [CFTypeRef] {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXTitleUIElementAttribute as CFString, &raw) == .success,
+              let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return [] }
+        let element = raw as! AXUIElement
+        guard AXUIElementSetMessagingTimeout(element, timeout) == .success,
+              let process = try? witness(field), let other = try? witness(element), process == other else { return [] }
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, [kAXRoleAttribute, kAXValueAttribute] as CFArray, [], &values) == .success,
+              let values = values as? [AnyObject], values.count == 2, token(values[0]) == "AXStaticText" else { return [] }
+        return [values[1]]
     }
     static func value(_ element: AccessibilityElement) throws -> String? {
         let native = try handle(element), process = try witness(native)
@@ -164,12 +187,13 @@ enum AccessibilityNative {
             let result = AXUIElementCopyAttributeValue(native, kAXSubroleAttribute as CFString, &optional)
             guard result == .attributeUnsupported || result == .noValue else { throw unavailable }; subrole = nil
         }
+        let title = completeString(values[2], limit: 256)
         let name: String
-        if let title = completeString(values[2], limit: 256) { name = title }
-        else {
-            guard role != "AXMenuItem", role != "AXMenuBarItem" else { throw unavailable }
-            name = completeString(values[3], limit: 256) ?? ""
-        }
+        // A menu item needs a title of its own. Anything else may give its name as the description beside an empty title.
+        if role == "AXMenuItem" || role == "AXMenuBarItem" {
+            guard let title else { throw unavailable }; name = title
+        } else if let title, !blank(title) { name = title }
+        else { name = completeString(values[3], limit: 256) ?? "" }
         var bounds: CGRect?
         if CFGetTypeID(values[6]) == AXValueGetTypeID(), CFGetTypeID(values[7]) == AXValueGetTypeID(),
            AXValueGetType(values[6] as! AXValue) == .cgPoint, AXValueGetType(values[7] as! AXValue) == .cgSize {

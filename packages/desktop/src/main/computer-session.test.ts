@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Computer } from "@vectordevai/schema/computer"
 import { manualClock } from "../../test/computer/fake-helper"
+import { HELPER_FEATURES } from "../../test/computer/helper-features"
 import type { ComputerBridgeKey } from "./computer-bridge"
 import { defaultPolicy } from "./computer-policy"
 import { createComputerSession, type SessionBackend, type SessionScope } from "./computer-session"
@@ -50,6 +51,7 @@ function fixture(
     policy?: Partial<Computer.ComputerPolicy>
     kind?: "local-macos" | "local-windows"
     permissions?: Computer.PermissionsStatus
+    missing?: readonly Computer.HelperFeature[]
   } = {},
 ) {
   const time = manualClock(1000)
@@ -69,11 +71,14 @@ function fixture(
     autoDetect: true,
     helperLatched: false,
     refreshing: false,
+    replaces: false,
+    breakHelper: undefined as (() => void) | undefined,
     displays: [] as Promise<void>[],
     helloWait: undefined as Promise<void> | undefined,
     beginWait: undefined as Promise<void> | undefined,
     endWait: undefined as Promise<void> | undefined,
     abortWait: undefined as Promise<void> | undefined,
+    abortFails: false,
     approvedWait: undefined as Promise<void> | undefined,
     exclusionsWait: undefined as Promise<void> | undefined,
     approved: [APP] as Computer.AppIdentity[],
@@ -83,6 +88,7 @@ function fixture(
     views: [] as Computer.ComputerState[],
     published: [] as Computer.ComputerState[],
     aborts: [] as { scope: SessionScope; reason: "stopped" | "timeout" }[],
+    unheard: [] as string[],
     activeGrants: new Set<string>(),
     visible: false,
     request: 0,
@@ -105,7 +111,11 @@ function fixture(
           arch: "arm64",
           os: "virtual test OS",
         },
-        features: Object.fromEntries(Computer.HelperFeature.literals.map((feature) => [feature, true])),
+        features: Object.fromEntries(
+          HELPER_FEATURES[options.kind === "local-windows" ? "windows" : "macos"]
+            .filter((feature) => !options.missing?.includes(feature))
+            .map((feature) => [feature, true]),
+        ),
         permissions: options.permissions ?? { screen: "granted", accessibility: "granted" },
         limits: { maxFrameBytes: Computer.LIMITS.helperFrameBytes },
         responsible: true,
@@ -212,9 +222,16 @@ function fixture(
       setRunActive(active) {
         record("helper-active", active)
       },
+      onBroken(callback) {
+        state.breakHelper = callback
+        return () => {}
+      },
       async resume() {
         record("helper-resume")
         state.helperLatched = false
+        // The real supervisor retires the old process first, and says so while the call is still running.
+        if (state.replaces) session.helperEvent({ event: "exit" })
+        state.replaces = false
       },
     },
     async exclusions() {
@@ -226,7 +243,9 @@ function fixture(
       state.aborts.push({ scope, reason })
       record("abort", scope.rootSessionID)
       await state.abortWait
+      if (state.abortFails) throw new Error("The engine did not answer.")
     },
+    unheard: (scope) => void state.unheard.push(scope.rootSessionID),
     clock: time,
     wallNow: () => 1_700_000_000_000 + time.now(),
     onState(value) {
@@ -251,7 +270,9 @@ function fixture(
   }
   async function acquire(scope = ROOT): Promise<SessionScope> {
     const call = request(scope)
-    const result = await session.acquire(call.body, call.key)
+    // A new task: the person has just written.
+    const asked = 1_700_000_000_001 + time.now()
+    const result = await session.acquire({ ...call.body, asked }, call.key)
     if (!("lease" in result)) throw new Error(`Fixture did not acquire: ${JSON.stringify(result)}`)
     return { ...scope, lease: result.lease }
   }
@@ -392,10 +413,104 @@ describe("the visible helper-session barrier", () => {
     const fake = fixture()
     fake.state.autoDetect = false
     const scope = await fake.acquire()
-    const result = await fake.session.beforeStep(scope).catch((error) => error)
-    expect(result).toMatchObject({ code: "paused" })
+    const step = fake.session.beforeStep(scope).catch((error) => error)
+    await flush()
+    fake.time.advance(1_499)
+    await flush()
+    expect(fake.session.state().phase).toBe("working")
+    fake.time.advance(1)
+    expect(await step).toMatchObject({ code: "paused" })
     expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+    expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
   })
+
+  const foreground = {
+    start: async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      fake.state.autoDetect = false
+      return { fake, scope, step: fake.session.beforeStep(scope) as Promise<unknown> }
+    },
+    Resume: async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      await fake.session.pause("button")
+      fake.state.autoDetect = false
+      return { fake, scope, step: fake.session.resume() as Promise<unknown> }
+    },
+    "a hand-over from the background": async () => {
+      const fake = fixture({ prefs: { mode: "background" } })
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      fake.state.autoDetect = false
+      fake.prefs.mode = "foreground"
+      return { fake, scope, step: fake.session.setMode("foreground") as Promise<unknown> }
+    },
+  }
+  for (const [name, begin] of Object.entries(foreground)) {
+    test(`${name} waits for the first detection answer and then goes on`, async () => {
+      const { fake, step } = await begin()
+      const before = fake.state.updates.length
+      const settled = step.then(
+        () => "done",
+        (error) => error,
+      )
+      await flush()
+      fake.time.advance(480)
+      await flush()
+      expect(fake.session.state().phase).toBe("working")
+      expect(fake.state.updates.slice(before).some((value) => value.paused === false)).toBe(false)
+      fake.session.helperEvent({ event: "input_detection", alive: true })
+      expect(await settled).toBe("done")
+      expect(fake.state.native).toMatchObject({ mode: "foreground", paused: false })
+    })
+
+    test(`${name} pauses at once when detection answers that it is not alive`, async () => {
+      const { fake, step } = await begin()
+      const before = fake.state.updates.length
+      const settled = step.catch((error) => error)
+      await flush()
+      fake.session.helperEvent({ event: "input_detection", alive: false, reason: "probe_missing" })
+      expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+      expect(await settled).toMatchObject({ code: "paused" })
+      // A late "alive" cannot revive a paused step: only Resume begins again.
+      fake.session.helperEvent({ event: "input_detection", alive: true })
+      await flush()
+      expect(fake.session.state().phase).toBe("paused")
+      expect(fake.state.updates.slice(before).some((value) => value.paused === false)).toBe(false)
+    })
+  }
+
+  const interruptions = {
+    Stop: [(fake: ReturnType<typeof fixture>) => void fake.session.stop(), "stopped"],
+    Esc: [(fake: ReturnType<typeof fixture>) => fake.session.helperEvent({ event: "stop", by: "esc" }), "stopped"],
+    takeover: [(fake: ReturnType<typeof fixture>) => void fake.session.pause("mouse"), "paused"],
+    lock: [(fake: ReturnType<typeof fixture>) => fake.session.powerEvent("lock-screen"), "paused"],
+    "a revoked app": [(fake: ReturnType<typeof fixture>) => void fake.session.updateGrants().catch(() => {}), "paused"],
+    "an ended session": [(fake: ReturnType<typeof fixture>) => fake.session.disconnect(), "stopped"],
+  } as const
+  for (const [name, [interrupt, code]] of Object.entries(interruptions))
+    test(`${name} ends the wait for detection at once, without input`, async () => {
+      const { fake, step } = await foreground.start()
+      const settled = step.catch((error) => error)
+      await flush()
+      expect(fake.state.begins).toHaveLength(1)
+      const at = fake.time.now()
+      interrupt(fake)
+      expect(await settled).toMatchObject({ code })
+      expect(fake.time.now()).toBe(at)
+      expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
+    })
+
+  for (const missing of ["userInput.detect", "stop.esc"] as const)
+    test(`a Mac helper that does not declare ${missing} never gets foreground input`, async () => {
+      const fake = fixture({ missing: [missing] })
+      const scope = await fake.acquire()
+      expect(await fake.session.beforeStep(scope).catch((error) => error)).toMatchObject({ code: "paused" })
+      expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+      expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
+    })
 
   test("grant, mode and phase changes refresh the helper's allowed apps and Esc rule", async () => {
     const fake = fixture()
@@ -624,6 +739,357 @@ describe("lease lifetime and queue isolation", () => {
     expect(fake.session.state().queue).toEqual([])
   })
 
+  test("a stopped conversation cannot take the computer again until the person writes there", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const wrote = 1_700_000_000_000 + fake.time.now()
+    fake.time.advance(1000)
+    // The engine may not have heard the abort, or its answer comes late: the same turn then goes on.
+    fake.state.abortFails = true
+    await fake.session.stop()
+    const take = (asked: number, scope = ROOT) => {
+      const call = fake.request(scope)
+      return fake.session.acquire({ ...call.body, asked }, call.key).catch((error) => error)
+    }
+    expect(await take(wrote)).toMatchObject({ code: "stopped", message: "The user stopped Vector Hands." })
+    // Not by its next step, and not after the turn ended either: a helper that finishes late wakes it by itself.
+    await fake.session.observe(status(ROOT.rootSessionID, "busy"))
+    expect(await take(wrote)).toMatchObject({ code: "stopped" })
+    await fake.session.observe(status(ROOT.rootSessionID, "idle"))
+    expect(await take(wrote + 999)).toMatchObject({ code: "stopped" })
+    // Another conversation is not concerned, and a new message there takes the computer as always.
+    const other = await take(wrote, NEXT)
+    expect(other).toHaveProperty("lease")
+    await fake.session.release({ ...NEXT, lease: (other as { lease: number }).lease })
+    expect(await take(wrote + 1001)).toHaveProperty("lease")
+  })
+
+  for (const how of ["esc", "chord", "timeout"] as const)
+    test(`the same after ${how === "timeout" ? "thirty minutes paused" : how}`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      const asked = 1_700_000_000_000 + fake.time.now()
+      if (how === "timeout") {
+        await fake.session.pause("button")
+        await fake.advance(30 * 60_000, scope)
+      }
+      if (how !== "timeout") fake.session.helperEvent({ event: "stop", by: how })
+      await flush()
+      expect(fake.session.state().phase).toBe("stopped")
+      const call = fake.request(ROOT)
+      const again = fake.session.acquire({ ...call.body, asked }, call.key)
+      await expect(again).rejects.toMatchObject({ code: "stopped" })
+    })
+
+  test("Stop says whether the engine heard it", async () => {
+    const fake = fixture()
+    expect(await fake.session.stop()).toBe(true)
+    await fake.acquire()
+    expect(await fake.session.stop()).toBe(true)
+    await fake.acquire()
+    fake.state.abortFails = true
+    expect(await fake.session.stop()).toBe(false)
+    expect(fake.session.state().phase).toBe("stopped")
+  })
+
+  for (const how of ["Esc", "the shortcut", "a long pause", "the banner"] as const)
+    test(`${how}: a Stop that the engine did not hear is said, and input stays stopped`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      fake.state.abortFails = true
+      if (how === "Esc") fake.session.helperEvent({ event: "stop", by: "esc" })
+      if (how === "the shortcut") fake.session.helperEvent({ event: "stop", by: "chord" })
+      if (how === "the banner") void fake.session.stop()
+      if (how === "a long pause") {
+        await fake.session.pause("button")
+        await fake.advance(30 * 60_000, scope)
+      }
+      await flush()
+      expect(fake.session.state()).toMatchObject({ phase: "stopped", problem: "turn_running" })
+      expect(fake.session.state().holder).toBeUndefined()
+      expect(fake.state.visible).toBe(true)
+      expect(fake.state.unheard).toEqual([ROOT.rootSessionID])
+      fake.time.advance(2000)
+      fake.time.advance(Computer.LIMITS.overlayFadeMs)
+      expect(fake.session.state().problem).toBeUndefined()
+      expect(fake.state.visible).toBe(false)
+    })
+
+  test("the engine's late refusal is said again after the banner has gone, but never over the next run", async () => {
+    const late = async (next: boolean) => {
+      const fake = fixture()
+      await fake.acquire()
+      const answer = Promise.withResolvers<void>()
+      fake.state.abortWait = answer.promise
+      const stopping = fake.session.stop()
+      fake.time.advance(2000)
+      fake.time.advance(Computer.LIMITS.overlayFadeMs)
+      expect(fake.session.state().phase).toBe("ready")
+      if (next) await fake.acquire(NEXT)
+      answer.reject(new Error("timeout"))
+      expect(await stopping).toBe(false)
+      await flush()
+      // Said about the conversation that was stopped, also while another one works.
+      expect(fake.state.unheard).toEqual([ROOT.rootSessionID])
+      return fake.session.state()
+    }
+    expect(await late(false)).toMatchObject({ phase: "stopped", problem: "turn_running" })
+    const next = await late(true)
+    expect(next.holder?.sessionID).toBe(NEXT.rootSessionID)
+    expect(next.problem).toBeUndefined()
+  })
+
+  test("Stop in a conversation stops its input at once, and nobody else's", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const wrote = 1_700_000_000_000 + fake.time.now()
+    const next = fake.request(NEXT, true)
+    const waiting = fake.session.acquire(next.body, next.key)
+    await flush()
+    // Another conversation's Stop changes nothing here.
+    fake.session.stopConversation("ses_elsewhere")
+    expect(fake.session.state().holder?.sessionID).toBe(ROOT.rootSessionID)
+    const start = fake.log.length
+    fake.session.stopConversation(ROOT.rootSessionID)
+    expect(fake.log.slice(start).map((entry) => entry.kind)).toContain("release")
+    // The conversation ends its own turn, and the one that waited goes on.
+    expect(fake.state.aborts).toEqual([])
+    expect(await waiting).toHaveProperty("lease")
+    expect(fake.session.state().holder?.sessionID).toBe(NEXT.rootSessionID)
+    // The engine did not hear it: the same turn still gets no computer.
+    const call = fake.request(ROOT)
+    await expect(fake.session.acquire({ ...call.body, asked: wrote }, call.key)).rejects.toMatchObject({
+      code: "stopped",
+    })
+  })
+
+  for (const gone of ["its turn ended", "the engine exited", "the engine is out of reach"] as const)
+    test(`a failed abort says nothing untrue after ${gone}`, async () => {
+      const fake = fixture()
+      await fake.acquire()
+      const answer = Promise.withResolvers<void>()
+      fake.state.abortWait = answer.promise
+      const stopping = fake.session.stop()
+      if (gone === "its turn ended") await fake.session.observe(status(ROOT.rootSessionID, "idle"))
+      if (gone === "the engine exited") fake.session.engineExit()
+      if (gone === "the engine is out of reach") fake.session.disconnect()
+      answer.reject(new Error("timeout"))
+      await stopping
+      await flush()
+      expect(fake.session.state().problem).toBeUndefined()
+      // Out of reach, the turn may still be running: said by the notification, not by a banner over nothing.
+      expect(fake.state.unheard).toEqual(gone === "the engine is out of reach" ? [ROOT.rootSessionID] : [])
+    })
+
+  for (const how of ["the person wrote there again", "the conversation was deleted"] as const)
+    test(`a late refusal of a Stop is not said once ${how}`, async () => {
+      const fake = fixture()
+      await fake.acquire()
+      const answer = Promise.withResolvers<void>()
+      fake.state.abortWait = answer.promise
+      const stopping = fake.session.stop()
+      fake.time.advance(1)
+      if (how === "the person wrote there again") await fake.acquire()
+      if (how === "the conversation was deleted")
+        await fake.session.observe({
+          directory: ROOT.directory,
+          payload: { type: "session.deleted", properties: { sessionID: ROOT.rootSessionID } },
+        })
+      answer.reject(new Error("timeout"))
+      await stopping
+      await flush()
+      expect(fake.state.unheard).toEqual([])
+      expect(fake.session.state().problem).toBeUndefined()
+    })
+
+  test("a run the person ended at a question says stopped, and one that Vector finished says done", async () => {
+    for (const stopped of [true, false]) {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.release(scope, stopped)
+      expect(fake.session.state().phase).toBe(stopped ? "stopped" : "done")
+      expect(fake.state.visible).toBe(true)
+    }
+  })
+
+  test("a helper that ends stops the turn, and a failed abort is said unless the turn ended", async () => {
+    for (const ended of [false, true]) {
+      const fake = fixture()
+      await fake.acquire()
+      const answer = Promise.withResolvers<void>()
+      fake.state.abortWait = answer.promise
+      fake.session.helperEvent({ v: 1, event: "exit", code: 1 })
+      expect(fake.state.aborts).toHaveLength(1)
+      if (ended) await fake.session.observe(status(ROOT.rootSessionID, "idle"))
+      answer.reject(new Error("timeout"))
+      await flush()
+      expect(fake.state.unheard).toEqual(ended ? [] : [ROOT.rootSessionID])
+    }
+  })
+
+  test("Stop in a conversation counts between two computer calls and between busy and the wait", async () => {
+    const fake = fixture()
+    const wrote = 1_700_000_000_000 + fake.time.now()
+    const take = (asked: number | undefined, scope = ROOT, wait = false) => {
+      const call = fake.request(scope, wait)
+      return fake.session.acquire({ ...call.body, asked }, call.key).catch((error) => error)
+    }
+    fake.time.advance(1)
+    // The turn reads files at the moment: it neither has the computer nor waits for it.
+    fake.session.stopConversation(ROOT.rootSessionID)
+    expect(await take(wrote)).toMatchObject({ code: "stopped" })
+    // The same conversation from another folder, or after its history was shortened, is the same turn.
+    expect(await take(wrote, { ...ROOT, directory: NEXT.directory })).toMatchObject({ code: "stopped" })
+    expect(await take(undefined)).toMatchObject({ code: "stopped" })
+    fake.time.advance(1)
+    expect(await take(1_700_000_000_000 + fake.time.now())).toHaveProperty("lease")
+
+    expect(await take(wrote, NEXT)).toMatchObject({ code: "busy" })
+    fake.time.advance(1)
+    fake.session.stopConversation(NEXT.rootSessionID)
+    expect(await take(wrote, NEXT, true)).toMatchObject({ code: "stopped" })
+    expect(fake.session.state().queue).toEqual([])
+  })
+
+  test("once the person wrote again, a turn whose history was shortened keeps the computer", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.stop()
+    fake.time.advance(1)
+    const call = fake.request(ROOT)
+    const asked = 1_700_000_000_000 + fake.time.now()
+    const again = await fake.session.acquire({ ...call.body, asked }, call.key)
+    expect(again).toHaveProperty("lease")
+    await fake.session.release({ ...scope, lease: (again as { lease: number }).lease })
+    const late = fake.request(ROOT)
+    expect(await fake.session.acquire({ ...late.body, asked: undefined }, late.key)).toHaveProperty("lease")
+  })
+
+  const lose: Record<string, (fake: ReturnType<typeof fixture>, scope: SessionScope) => void | Promise<void>> = {
+    "its turn ends": (fake) => fake.session.observe(status(ROOT.rootSessionID, "idle")),
+    "it gives the computer back": (fake, scope) => fake.session.release(scope),
+    "the engine falls silent": (fake) => fake.advance(11_000),
+    "the engine's events drop and come back": (fake) => {
+      fake.session.disconnect()
+      return fake.session.observe({ payload: { type: "server.connected", properties: {} } })
+    },
+  }
+  for (const [how, end] of Object.entries(lose))
+    test(`what the person took over stays theirs when ${how}, until they write again`, async () => {
+      const fake = fixture()
+      const wrote = 1_700_000_000_000 + fake.time.now()
+      const take = (asked: number, scope = ROOT) => {
+        const call = fake.request(scope, true)
+        return fake.session.acquire({ ...call.body, asked }, call.key).catch((error) => error)
+      }
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      const waiting = take(wrote, NEXT)
+      await flush()
+      fake.time.advance(1)
+      await fake.session.pause("input")
+      await end(fake, scope)
+      await fake.advance(3_000)
+      // Nobody in the line gets the mouse in the person's hand, and a late helper that wakes the turn does not either.
+      expect(await waiting).toMatchObject({ code: "stopped" })
+      expect(await take(wrote)).toMatchObject({ code: "stopped" })
+      expect(fake.session.state().holder).toBeUndefined()
+      expect(await take(1_700_000_000_000 + fake.time.now())).toHaveProperty("lease")
+    })
+
+  test("a message written after Take over counts when the run ends only later, and Resume clears the hold", async () => {
+    const fake = fixture()
+    const take = (asked: number) => {
+      const call = fake.request(ROOT)
+      return fake.session.acquire({ ...call.body, asked }, call.key).catch((error) => error)
+    }
+    const scope = await fake.acquire()
+    await fake.session.pause("button")
+    fake.time.advance(5)
+    const wrote = 1_700_000_000_000 + fake.time.now()
+    fake.time.advance(5)
+    await fake.session.release(scope)
+    const again = await take(wrote)
+    expect(again).toHaveProperty("lease")
+    await fake.session.pause("button")
+    await fake.session.resume()
+    await fake.session.release({ ...scope, lease: (again as { lease: number }).lease })
+    expect(await take(wrote)).toHaveProperty("lease")
+  })
+
+  test("Stop in a conversation that waits for the computer takes it out of the line", async () => {
+    const fake = fixture()
+    await fake.acquire()
+    const next = fake.request(NEXT, true)
+    const waiting = fake.session.acquire(next.body, next.key).catch((error) => error)
+    await flush()
+    fake.session.stopConversation(NEXT.rootSessionID)
+    expect(await waiting).toMatchObject({ code: "stopped" })
+    expect(fake.session.state().holder?.sessionID).toBe(ROOT.rootSessionID)
+  })
+
+  test("a run that ends without its Stop shortcut keeps the reason until the ended state is cleared", async () => {
+    const fake = fixture()
+    await fake.acquire()
+    await fake.session.stop("stopped", "stop_shortcut")
+    expect(fake.session.state()).toMatchObject({ phase: "stopped", problem: "stop_shortcut" })
+    expect(fake.session.state().holder).toBeUndefined()
+    fake.time.advance(2000)
+    fake.time.advance(Computer.LIMITS.overlayFadeMs)
+    expect(fake.session.state().problem).toBeUndefined()
+    await fake.acquire()
+    await fake.session.stop()
+    expect(fake.session.state().problem).toBeUndefined()
+  })
+
+  for (const event of ["lock-screen", "suspend"] as const)
+    test(`a second ${event} while Resume is still under way keeps the run paused`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      fake.session.powerEvent(event)
+      await flush()
+      fake.session.powerEvent(event === "suspend" ? "resume" : "unlock-screen")
+      const ending = deferred()
+      fake.state.endWait = ending.promise
+      const resuming = fake.session.resume().catch((error) => error)
+      await flush()
+      fake.session.powerEvent(event)
+      await flush()
+      ending.resolve()
+      expect(await resuming).toMatchObject({ code: "stopped" })
+      expect(fake.session.state().phase).toBe("paused")
+      fake.session.powerEvent(event === "suspend" ? "resume" : "unlock-screen")
+      await expect(fake.session.beforeStep(scope)).rejects.toMatchObject({ code: "paused" })
+    })
+
+  test("pressing Take over again while Resume is still under way keeps the run paused", async () => {
+    const fake = fixture()
+    await fake.session.beforeStep(await fake.acquire())
+    await fake.session.pause("button")
+    const ending = deferred()
+    fake.state.endWait = ending.promise
+    const resuming = fake.session.resume().catch((error) => error)
+    await flush()
+    void fake.session.pause("button")
+    ending.resolve()
+    expect(await resuming).toMatchObject({ code: "stopped" })
+    expect(fake.session.state().phase).toBe("paused")
+  })
+
+  test("a run that ends at once never publishes itself as still holding the computer", async () => {
+    const fake = fixture()
+    await fake.acquire()
+    const seen: (string | undefined)[] = []
+    fake.session.subscribe((state) => seen.push(state.holder?.sessionID))
+    await fake.session.stop("stopped", "stop_shortcut")
+    expect(seen.every((holder) => holder === undefined)).toBe(true)
+  })
+
   test("stop-session fails one queued call while another waits and the holder keeps working", async () => {
     const fake = fixture()
     const scope = await fake.acquire()
@@ -641,6 +1107,25 @@ describe("lease lifetime and queue isolation", () => {
     expect(fake.state.aborts).toEqual([])
     await fake.session.stop()
     expect(await kept).toMatchObject({ code: "stopped" })
+  })
+
+  test("a waiting conversation that was stopped does not come back by itself, and a late Stop says so", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const next = fake.request(NEXT, true)
+    const asked = 1_700_000_000_000 + fake.time.now()
+    const waiting = fake.session.acquire({ ...next.body, asked }, next.key).catch((error) => error)
+    await flush()
+    fake.time.advance(10)
+    expect(await fake.session.stopSession(NEXT.rootSessionID)).toBe(true)
+    expect(await waiting).toMatchObject({ code: "stopped" })
+    const again = fake.request(NEXT, true)
+    await expect(fake.session.acquire({ ...again.body, asked }, again.key)).rejects.toMatchObject({ code: "stopped" })
+    expect(await fake.session.stopSession(NEXT.rootSessionID)).toBe(false)
+    // It keeps its own turn, and the holder keeps the computer.
+    expect(fake.state.aborts).toEqual([])
+    expect(fake.session.state()).toMatchObject({ phase: "working", holder: { sessionID: ROOT.rootSessionID } })
   })
 
   test("root idle releases the lock to the queued root; child idle does not", async () => {
@@ -822,6 +1307,76 @@ describe("pause, physical presence and power", () => {
     expect(fake.kinds()).not.toContain("helper-resume")
   })
 
+  test("a helper that cannot recover pauses at once, and only Resume starts a fresh one", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const first = fake.session.nativePhase(scope)
+    fake.state.replaces = true
+    fake.state.breakHelper!()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "helper", problem: "helper_restart" })
+    await flush()
+    expect(await fake.session.beforeStep(scope).catch((error) => error)).toMatchObject({ code: "paused" })
+    expect(fake.kinds()).not.toContain("helper-resume")
+    expect(fake.state.begins).toHaveLength(1)
+    const ends = fake.kinds().filter((kind) => kind === "end").length
+    await fake.session.resume()
+    expect(fake.session.state().phase).toBe("working")
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.session.state().holder?.sessionID).toBe(scope.rootSessionID)
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
+    // The old process's session is gone with it; a new one begins, with a phase no earlier frame belongs to.
+    expect(fake.kinds().filter((kind) => kind === "end")).toHaveLength(ends)
+    expect(fake.state.begins).toHaveLength(2)
+    expect(fake.session.nativePhase(scope).phaseRevision).toBeGreaterThan(first.phaseRevision)
+  })
+
+  test("a broken helper found while already paused still needs a fresh one, also for the next task", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    await fake.session.pause("button")
+    fake.state.breakHelper!()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    await fake.session.stop()
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.kinds()).not.toContain("helper-resume")
+    fake.state.replaces = true
+    await fake.acquire(NEXT)
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
+  })
+
+  test("a helper that breaks while Resume is under way keeps the task paused and says why", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    await fake.session.pause("button")
+    await flush()
+    const ending = Promise.withResolvers<void>()
+    fake.state.endWait = ending.promise
+    const resumed = fake.session.resume().catch((error) => error)
+    await flush()
+    fake.state.breakHelper!()
+    ending.resolve()
+    expect(await resumed).toBeInstanceOf(Error)
+    expect(fake.session.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    expect(fake.state.begins).toHaveLength(1)
+  })
+
+  test("recover replaces the broken helper and stays paused", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    fake.state.replaces = true
+    fake.state.breakHelper!()
+    await fake.session.recover()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "helper" })
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.state.begins).toHaveLength(1)
+    await fake.session.recover()
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
+  })
+
   test("lost detection and secure input pause foreground input immediately", async () => {
     const fake = fixture()
     const scope = await fake.acquire()
@@ -852,6 +1407,64 @@ describe("pause, physical presence and power", () => {
       expect(fake.session.state().phase).toBe("paused")
       expect(fake.state.activeBlockers.size).toBe(0)
     })
+
+  test("Resume with a question still open succeeds and shows it again, and nothing is done before the answer", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    await fake.session.pause("button")
+    const ask = {
+      requestID: "per_1",
+      directory: ROOT.directory,
+      kind: "app",
+      title: "Vector Hands wants to use Notes",
+      canAlways: false,
+      shownAt: 1,
+    } as const
+    fake.session.subscribe((state) => {
+      if (state.phase === "working" && !state.ask) void fake.session.transition("asking", ask).catch(() => {})
+    })
+    await fake.session.resume()
+    expect(fake.session.state()).toMatchObject({ phase: "asking", ask: { requestID: "per_1" } })
+    await expect(fake.session.beforeStep(scope)).rejects.toMatchObject({ code: "paused" })
+  })
+
+  for (const phase of ["working", "asking", "handoff", "paused"] as const)
+    test(`a changed Stop shortcut works at once while ${phase}`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      if (phase === "paused") await fake.session.pause("button")
+      if (phase === "asking" || phase === "handoff") await fake.session.transition(phase)
+      const before = fake.state.published.length
+      fake.prefs.stopChord = "Command+Shift+K"
+      await fake.session.refreshSettings()
+      // Main registers the shortcut again whenever the controller publishes a state.
+      expect(fake.state.published.slice(before).at(-1)).toMatchObject({ phase, stopChord: "Command+Shift+K" })
+      expect(fake.state.views.at(-1)).toMatchObject({ phase, stopChord: "Command+Shift+K" })
+    })
+
+  test("waking up does not count as unlocking", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    fake.session.powerEvent("lock-screen")
+    fake.session.powerEvent("suspend")
+    fake.session.powerEvent("resume")
+    await flush()
+    await expect(fake.session.resume()).rejects.toMatchObject({ code: "locked" })
+    fake.session.powerEvent("user-did-become-active")
+    await expect(fake.session.resume()).rejects.toMatchObject({ code: "locked" })
+    fake.session.powerEvent("unlock-screen")
+    await fake.session.resume()
+    expect(fake.session.state().phase).toBe("working")
+    // A computer without a password only sleeps and wakes.
+    fake.session.powerEvent("suspend")
+    await flush()
+    fake.session.powerEvent("resume")
+    await fake.session.resume()
+    expect(fake.session.state().phase).toBe("working")
+  })
 
   test("the helper's lock event pauses and its unlock does not resume", async () => {
     const fake = fixture()
@@ -1097,7 +1710,7 @@ test("a background typing wait inhibits immediately and only its newest token ca
   expect(first.scope).toEqual(scope)
   expect(fake.session.state()).toMatchObject({
     phase: "waiting",
-    step: "Waiting while you type in Notes",
+    step: "Waiting while you type in “Notes”",
     escStops: false,
   })
   expect(fake.log.slice(offset).map((entry) => entry.kind)).toContain("cancel")

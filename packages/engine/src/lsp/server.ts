@@ -28,9 +28,9 @@ function noDownload(flags: RuntimeFlags.Info, reaches = NPM_REGISTRY) {
 // logged as lsp-install, and a download that runs is decided and logged again; Vector does not see the package
 // managers' own connections, so they start only when allowed. An install runs as one download (LSP's `schedule`), so
 // one Allow once answers its decision and every download after it. A server installed from npm earlier is used as it
-// is (Npm.whichAs).
+// is (Npm.whichAs). While only zero data retention is on, the install is logged and runs.
 function localBlocked(reaches = NPM_REGISTRY) {
-  return Egress.policy().enabled && Egress.decide({ source: "lsp-install", url: reaches }).decision !== "allow"
+  return Egress.recording() && Egress.decide({ source: "lsp-install", url: reaches }).decision !== "allow"
 }
 
 // A language server download, decided and logged as lsp-install while Vector Local is on.

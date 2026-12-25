@@ -1,34 +1,18 @@
 /*
- * /codium: everything between the site's top bar and footer, which are the landing page's own. Every size is in rem
- * on a 15px root that becomes 16px at 900px, so the layout scales as one piece; the bar and footer are sized in px and
- * stay exactly as on the landing page. Spacing runs on two units: g (0.625rem, horizontal) and v (1.4rem, vertical).
- * Neutrals carry a faint violet hue; the translucent tones are mixes of the text colour.
+ * /codium: one narrow column of plain text and thin lines between the site's own top bar and footer. Only the bar and the
+ * footer take the landing page's materials.
  */
 html:has(.cx-page) {
-  /* The palette is vectorsystemdesign.vercel.app's: ground, surface, raised, ink and accent. Dark only, like the rest of the site. */
-  --cx-bg: #131017;
-  --cx-card: #1a1620;
-  --cx-card-02: #1e1a24;
-  --cx-card-03: #221d29;
-  --cx-card-04: #27212f;
-  --cx-fg: #ece7f4;
-  --cx-fg-02: #d6cfe2;
-  --cx-accent: #b69cff;
+  --cx-bg: #0d0c0f;
+  --cx-fg: #edebf0;
+  --cx-sec: #a19da9;
+  --cx-line: rgba(237, 235, 240, 0.13);
+  --cx-serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
   color-scheme: dark;
-  font-size: 15px;
   background: var(--cx-bg);
   scroll-behavior: auto;
-  text-size-adjust: none;
-  -webkit-text-size-adjust: none;
 }
 
-@media (min-width: 900px) {
-  html:has(.cx-page) {
-    font-size: 16px;
-  }
-}
-
-html:has(.cx-page),
 body:has(.cx-page) {
   background: var(--cx-bg);
 }
@@ -38,33 +22,12 @@ body:has(.cx-page)::before {
 }
 
 .cx-page {
-  --cx-sec: color-mix(in oklab, var(--cx-fg) 60%, transparent);
-  --cx-border-01: color-mix(in oklab, var(--cx-fg) 2.5%, transparent);
-  --cx-fg-05: color-mix(in oklab, var(--cx-fg) 5%, transparent);
-  --cx-border-02: color-mix(in oklab, var(--cx-fg) 10%, transparent);
-  --cx-pad: 0.89em 1.45em 0.91em;
-  --cx-pad-md-sm: 0.64em 1.2em 0.66em;
-  --cx-pad-sm: 0.45em 0.8em 0.46em;
-  --cx-g: 0.625rem;
-  --cx-v: 1.4rem;
   min-height: 100vh;
+  /* The closed phone menu waits past the right edge. */
+  overflow-x: clip;
   background: var(--cx-bg);
 }
 
-@media (min-width: 900px) {
-  .cx-page {
-    --cx-pad: 0.78em 1.35em 0.8em;
-    --cx-pad-md-sm: 0.6em 1.25em 0.62em;
-    --cx-pad-sm: 0.4em 0.75em 0.42em;
-  }
-}
-
-/*
- * The bar is the landing page's own: MarketingNav inside a .vector-marketing wrapper, so LanderMaterials gives it the
- * same glass, rim, paint and pointer-tracked light. It scrolls away with the page as on the landing page, where
- * LanderMotion's `.vector-marketing > *` makes it relative; its `top` still sets it 12px down. The footer keeps the
- * landing face.
- */
 .cx-bar > .site-header {
   position: relative;
   font-family: var(--font-sans);
@@ -74,39 +37,33 @@ body:has(.cx-page)::before {
   font-family: var(--font-landing);
 }
 
-/* The page's own type and resets stop at main, so the bar and footer render as they do on the landing page. */
 .cx-main {
   min-height: 70vh;
   color: var(--cx-fg);
-  font-family: "Geist Variable", Geist, ui-sans-serif, system-ui, sans-serif;
-  font-size: 1rem;
-  font-weight: 400;
+  font-family: var(--font-sans);
+  font-size: 16px;
   line-height: 1.5;
-  letter-spacing: normal;
-  font-feature-settings: normal;
-  font-synthesis: none;
-  text-rendering: auto;
-  -webkit-font-smoothing: antialiased;
 }
 
-.cx-main ::selection {
-  background: color-mix(in oklab, var(--cx-fg) 15%, transparent);
+.cx-main :is(h1, h2, h3, p, ul) {
+  margin: 0;
+  padding: 0;
 }
 
-:where(.cx-main) a {
+.cx-main ul {
+  list-style: none;
+}
+
+.cx-main a:not(.cx-btn) {
   color: inherit;
-  text-decoration: none;
-}
-
-:where(.cx-main) button {
-  color: inherit;
-  background: none;
-  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
 .cx-main :focus-visible {
   outline: 2px solid var(--cx-fg);
-  outline-offset: 0.3ch;
+  outline-offset: 3px;
 }
 
 .cx-visually-hidden {
@@ -119,590 +76,375 @@ body:has(.cx-page)::before {
 }
 
 .cx-container {
-  width: 100%;
-  max-width: 1300px;
+  width: min(820px, 100% - 40px);
   margin-inline: auto;
 }
 
-.cx-section {
-  padding: calc(var(--cx-v) * 3) calc(var(--cx-g) * 2);
+.cx-pricing {
+  padding-top: clamp(64px, 9vw, 120px);
 }
 
-/* Type scale. The display sizes carry extra negative tracking where Geist runs wider than the measured reference. */
-.cx-type-2xl {
-  font-size: 3.25rem;
-  line-height: 1.15;
-  letter-spacing: -0.035em;
-}
-
-@media (min-width: 420px) {
-  .cx-type-2xl {
-    font-size: 4.5rem;
-    line-height: 1.1;
-    letter-spacing: -0.04em;
-  }
-}
-
-.cx-type-xl {
-  font-size: 3.25rem;
-  line-height: 1.15;
-  letter-spacing: -0.025em;
-}
-
-.cx-type-lg {
-  font-size: 2.25rem;
-  line-height: 1.2;
+.cx-main h1 {
+  max-width: 18em;
+  font-size: clamp(28px, 4.2vw, 40px);
+  font-weight: 400;
+  line-height: 1.18;
   letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
-.cx-type-md {
-  font-size: 1.375rem;
+.cx-main h2 {
+  font-size: 22px;
+  font-weight: 400;
   line-height: 1.3;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.01em;
 }
 
-.cx-type-base {
-  font-size: 1rem;
-  line-height: 1.5;
-  letter-spacing: 0.005em;
+.cx-intro {
+  max-width: 34em;
+  margin-top: 18px !important;
+  font-family: var(--cx-serif);
+  font-size: 19px;
+  line-height: 1.55;
 }
 
-.cx-type-sm {
-  font-size: 0.875rem;
-  line-height: 1.5;
-  letter-spacing: 0.01em;
-}
-
-.cx-type-xs {
-  font-size: 0.75rem;
-  line-height: 1.5;
-  letter-spacing: 0.01em;
-}
-
-.cx-sec {
-  color: var(--cx-sec);
-}
-
-/* Buttons: pill shaped, sized in em of their own text, colour changes on hover are instant. */
+/* Buttons are plain rectangles: one filled, the others outlined. */
 .cx-btn {
+  min-height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--cx-pad);
+  padding: 0 16px;
   color: var(--cx-bg);
   background: var(--cx-fg);
   border: 1px solid var(--cx-fg);
-  border-radius: 3.4e38px;
-  font-size: 1rem;
-  font-weight: 400;
+  border-radius: 2px;
+  font: inherit;
+  font-size: 15px;
   line-height: 1;
-  letter-spacing: normal;
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.cx-btn:hover {
-  background: var(--cx-fg-02);
-  border-color: var(--cx-fg-02);
+.cx-btn:not(:disabled):hover {
+  background: #fff;
+  border-color: #fff;
 }
 
 .cx-btn--secondary {
   color: var(--cx-fg);
-  background: var(--cx-card-03);
-  border-color: var(--cx-border-01);
+  background: transparent;
+  border-color: rgba(237, 235, 240, 0.34);
 }
 
-.cx-btn--secondary:hover {
-  background: var(--cx-card-04);
-  border-color: var(--cx-border-01);
+.cx-btn--secondary:not(:disabled):hover {
+  color: var(--cx-bg);
 }
 
 .cx-btn--sm {
-  padding: var(--cx-pad-sm);
-  font-size: 0.875rem;
+  min-height: 32px;
+  padding-inline: 11px;
+  font-size: 13px;
 }
 
-/* While sales are off the buttons keep their fill and size, and only stop reacting. */
 .cx-btn:disabled {
-  cursor: not-allowed;
+  color: var(--cx-sec);
+  background: transparent;
+  border-color: var(--cx-line);
+  cursor: default;
 }
 
-.cx-btn:disabled:hover {
-  background: var(--cx-fg);
-  border-color: var(--cx-fg);
-}
-
-.cx-btn--secondary:disabled:hover {
-  background: var(--cx-card-03);
-  border-color: var(--cx-border-01);
-}
-
-.cx-btn-icon {
-  display: inline-flex;
-  padding-inline-start: 0.25em;
-}
-
-.cx-btn-icon svg {
-  width: 0.7825em;
-  height: 1em;
-}
-
-/* Pricing: monthly cards, the note under them, and the comparison table. */
-.cx-pricing h1 {
-  text-align: center;
-}
-
+/* The plans: a row each. */
 .cx-plans {
-  margin-top: calc(var(--cx-v) * 2);
+  margin-top: clamp(44px, 6vw, 72px);
 }
 
 .cx-cards {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--cx-g);
-}
-
-@media (min-width: 660px) {
-  .cx-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1140px) {
-  .cx-cards {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
+  border-top: 1px solid var(--cx-line);
 }
 
 .cx-card {
-  position: relative;
-  padding: calc(var(--cx-g) * 1.5 - 0.1rem) calc(var(--cx-g) * 1.5) calc(var(--cx-g) * 1.5);
-  background: var(--cx-card);
-  border-radius: 4px;
-}
-
-.cx-card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  border: 1px solid var(--cx-border-01);
-  border-radius: 4px;
-  pointer-events: none;
-}
-
-.cx-card-inner {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 118px 132px;
+  column-gap: 24px;
+  align-items: start;
+  padding: 24px 0 20px;
+  border-bottom: 1px solid var(--cx-line);
 }
 
 .cx-card-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  align-items: baseline;
+  gap: 10px;
 }
 
-.cx-divider {
-  height: 0;
-  margin: 0;
-  border: 0;
-  border-top: 1px solid var(--cx-border-02);
+.cx-main h3 {
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 1.35;
 }
 
-.cx-badge {
-  padding: 0.125rem 0.5rem;
-  color: var(--cx-accent);
-  background: color-mix(in oklab, var(--cx-accent) 10%, transparent);
-  border-radius: 3.4e38px;
-  white-space: nowrap;
+.cx-badge,
+.cx-coming-pill {
+  color: var(--cx-sec);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.cx-coming-pill {
+  margin-left: 6px;
+}
+
+.cx-main .cx-lead {
+  margin-top: 4px;
+  font-family: var(--cx-serif);
+  font-size: 17px;
+}
+
+.cx-main .cx-usage {
+  margin-top: 4px;
+  color: var(--cx-sec);
+  font-size: 14px;
 }
 
 .cx-price {
-  margin-top: calc(var(--cx-v) * 0.5);
-  display: flex;
-  align-items: baseline;
-  gap: 0.25rem;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .cx-amount {
-  letter-spacing: -0.047em;
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
 }
 
-.cx-per {
+.cx-per,
+.cx-compare-price span {
   color: var(--cx-sec);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
+  font-size: 14px;
 }
 
-.cx-card-buy {
-  margin-top: calc(var(--cx-v) * 0.5);
-}
-
-.cx-card-buy .cx-btn {
+.cx-card-buy > .cx-btn {
   width: 100%;
 }
 
-.cx-error {
-  margin-top: calc(var(--cx-v) * 0.25);
+.cx-main summary {
+  width: fit-content;
   color: var(--cx-sec);
+  cursor: pointer;
+  list-style: none;
 }
 
-.cx-error a {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.cx-main summary::-webkit-details-marker {
+  display: none;
 }
 
-.cx-lead {
-  margin-top: calc(var(--cx-v) * 0.75);
-  color: var(--cx-sec);
+.cx-main summary::after {
+  content: "+";
+  margin-left: 8px;
 }
 
-.cx-usage {
-  margin-top: calc(var(--cx-v) / 6);
+.cx-main details[open] > summary::after {
+  content: "\2212";
 }
 
-.cx-group {
-  margin-top: calc(var(--cx-v) * 0.75);
+.cx-main summary:hover {
+  color: var(--cx-fg);
+}
+
+.cx-more {
+  grid-column: 1 / -1;
+  margin-top: 12px;
+  font-size: 14px;
+}
+
+.cx-more-inner {
+  padding: 20px 0 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 22px 32px;
+}
+
+.cx-more-inner > p {
+  grid-column: 1 / -1;
 }
 
 .cx-group-label {
-  padding-bottom: 0.5rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  margin-bottom: 6px !important;
   color: var(--cx-sec);
-  border-bottom: 1px solid var(--cx-border-02);
 }
 
 .cx-list {
-  margin-top: calc(var(--cx-v) * 0.5);
-}
-
-.cx-list li {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--cx-g) * 0.75);
-}
-
-.cx-list li + li {
-  margin-top: calc(var(--cx-v) / 6);
+  display: grid;
+  gap: 4px;
 }
 
 .cx-tick {
-  width: 1rem;
-  height: 1rem;
-  flex: none;
+  display: none;
 }
 
+.cx-coming > .cx-type-xs,
+.cx-muted {
+  color: var(--cx-sec);
+}
+
+.cx-type-xs {
+  font-size: 13px;
+}
+
+.cx-note,
 .cx-footnote {
-  margin-top: auto;
-  padding-top: var(--cx-v);
   color: var(--cx-sec);
 }
 
-.cx-note {
-  max-width: 30.8587rem;
-  margin-top: calc(var(--cx-v) * 2);
-  color: var(--cx-sec);
-  text-wrap: balance;
+.cx-main .cx-note {
+  max-width: 48em;
+  margin-top: 20px;
 }
 
-.cx-note a {
-  text-decoration: underline;
+div.cx-note {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
 }
 
-.cx-prose a {
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.125em;
-  text-decoration-color: color-mix(in oklab, currentColor 50%, transparent);
+.cx-error {
+  color: #ffb4a9;
 }
 
-@media (min-width: 900px) {
-  .cx-note {
-    max-width: min(80%, 960px);
-    margin-inline: auto;
-    text-align: center;
-  }
+.cx-main .cx-pricing p.cx-error {
+  margin-top: 16px;
+  font-size: 14px;
 }
 
-/*
- * Comparison table: from 660px; scrolls sideways below 1140px. From 1140px the header row sticks to the top of the
- * window, since the site's top bar has scrolled away by then. Below that the sideways scroller is the row's scroll
- * container and never scrolls down, so the row stays put at the top of the table.
- */
+/* Everything side by side, folded away. */
 .cx-compare {
-  margin-top: calc(var(--cx-v) * 4);
-  display: block;
+  margin-top: 56px;
 }
 
-.cx-compare h2 {
-  text-align: center;
-  text-wrap: balance;
+.cx-compare > summary {
+  display: flex;
+  align-items: baseline;
+  color: var(--cx-fg);
+}
+
+.cx-compare > summary::after {
+  color: var(--cx-sec);
+  font-size: 20px;
 }
 
 .cx-compare-scroll {
-  /* Positioned, so the cells' visually hidden labels are clipped by the scroller instead of widening the page. */
-  position: relative;
-  margin-top: calc(var(--cx-v) * 2);
+  margin-top: 20px;
   overflow-x: auto;
 }
 
 .cx-compare table {
   width: 100%;
-  min-width: 1040px;
-  border-collapse: separate;
-  border-spacing: 0;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 14px;
   text-align: left;
 }
 
-.cx-compare th,
-.cx-compare td {
-  border-bottom: 1px solid var(--cx-border-02);
-}
-
-.cx-compare thead th {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  padding: 0.75rem 0.5rem;
-  background: var(--cx-bg);
-  text-align: center;
-  vertical-align: bottom;
+.cx-compare :is(th, td) {
+  padding: 10px 16px 10px 0;
+  border-bottom: 1px solid var(--cx-line);
   font-weight: 400;
+  vertical-align: top;
 }
 
-.cx-compare thead th:first-child {
-  padding: 0 0 0.75rem;
-  text-align: left;
-}
-
-@media (min-width: 1140px) {
-  .cx-compare-scroll {
-    overflow: visible;
-  }
-}
-
-.cx-compare-plan {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.cx-compare-price {
-  margin-top: 2px;
+.cx-compare tbody th[scope="row"] {
+  width: 34%;
   color: var(--cx-sec);
-  white-space: nowrap;
-}
-
-.cx-compare tbody th {
-  padding: 0.75rem 1rem 0.75rem 0;
-  font-weight: 400;
-}
-
-.cx-compare tbody td {
-  padding: 0.75rem 0.5rem;
-  text-align: center;
 }
 
 .cx-compare .cx-compare-group {
-  padding: 1.5rem 0 0.75rem;
+  padding-top: 30px;
+  font-weight: 500;
 }
 
-.cx-compare-group div {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+.cx-compare-plan {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
 }
 
-.cx-group-icon {
-  width: 1rem;
-  height: 1rem;
-  flex: none;
-}
-
-.cx-compare-text {
-  color: var(--cx-sec);
-  text-wrap: balance;
-}
-
-.cx-mark {
-  display: inline-block;
-  vertical-align: top;
-}
-
-.cx-mark svg {
-  display: inline-block;
-  width: 0.6973em;
-  height: 1.1818em;
-  vertical-align: top;
+.cx-mark > svg {
+  width: 11px;
+  height: 18px;
 }
 
 .cx-mark--no {
-  color: var(--cx-sec);
+  color: rgba(237, 235, 240, 0.4);
 }
 
-/* Questions & Answers */
+/* Questions. */
 .cx-faq {
-  margin-top: calc(var(--cx-v) * 3);
-  padding-block: calc(var(--cx-v) * 4);
-  background: var(--cx-card);
+  padding-top: 72px;
 }
 
-.cx-faq-grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-}
-
-.cx-faq-title,
 .cx-faq-list {
-  grid-column: 1 / -1;
-}
-
-.cx-faq-title h2 {
-  margin-bottom: calc(var(--cx-v) * 2);
-  text-wrap: pretty;
-}
-
-@media (min-width: 900px) {
-  .cx-faq-title {
-    grid-column: 1 / 7;
-  }
-
-  /* Sticks 12px below the window top: the gap the top bar keeps at the top of the page. */
-  .cx-faq-title > div {
-    position: sticky;
-    top: 0.75rem;
-  }
-
-  .cx-faq-title h2 {
-    margin-bottom: 0;
-  }
-
-  .cx-faq-list {
-    grid-column: 7 / -1;
-  }
+  margin-top: 16px;
+  border-top: 1px solid var(--cx-line);
 }
 
 .cx-faq-item {
-  border-top: 1px solid var(--cx-border-02);
-}
-
-.cx-faq-item:last-child {
-  border-bottom: 1px solid var(--cx-border-02);
-}
-
-.cx-faq-item h3 {
-  display: flex;
+  border-bottom: 1px solid var(--cx-line);
 }
 
 .cx-faq-item button {
-  flex: 1;
-  padding: 0.98rem 0 1.05rem;
+  width: 100%;
+  min-height: 54px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 20px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
   text-align: left;
-  font-size: 1rem;
-  line-height: 1.5;
+  cursor: pointer;
 }
 
 .cx-faq-icon {
-  width: 1.25rem;
-  height: 1.25rem;
-  margin-left: var(--cx-g);
+  width: 13px;
+  height: 13px;
   flex: none;
-}
-
-.cx-faq-region {
-  overflow: hidden;
-}
-
-/* Before the island takes over, closed answers stay out of the layout. */
-.cx-faq:not([data-ready]) .cx-faq-item[data-state="closed"] .cx-faq-region {
-  display: none;
+  color: var(--cx-sec);
 }
 
 .cx-faq-answer {
-  padding-bottom: var(--cx-v);
+  max-width: 40em;
+  padding: 0 0 22px;
+  display: grid;
+  gap: 12px;
+  font-family: var(--cx-serif);
+  font-size: 17px;
+  line-height: 1.55;
 }
 
-.cx-prose {
-  letter-spacing: 0.005em;
-}
-
-.cx-prose p,
-.cx-prose ul {
-  margin-bottom: var(--cx-v);
-}
-
-.cx-prose > :last-child {
-  margin-bottom: 0;
-}
-
-.cx-prose ul {
-  padding-left: 1.25em;
-  list-style: disc;
-}
-
-/* Get started */
 .cx-cta {
-  padding-block: calc(var(--cx-v) * 6);
-}
-
-.cx-cta-inner {
-  max-width: 50.64rem;
-  margin-inline: auto;
-  text-align: center;
-}
-
-.cx-cta h2 {
-  margin-bottom: var(--cx-v);
-  text-wrap: balance;
+  padding: 88px 0 110px;
 }
 
 .cx-cta-actions {
+  margin-top: 18px;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--cx-g);
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-/* Listed premium tiers and coming work have distinct, restrained treatments. */
-.cx-card--premium {
-  background: var(--cx-card-02);
-}
+@media (max-width: 640px) {
+  .cx-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 
-.cx-card--premium::before {
-  border-color: color-mix(in oklab, var(--cx-accent) 22%, transparent);
-}
-
-.cx-coming-pill {
-  display: inline-block;
-  padding: 0.1em 0.55em;
-  margin-inline-start: 0.35em;
-  border-radius: 999px;
-  color: var(--cx-accent);
-  background: color-mix(in oklab, var(--cx-accent) 12%, transparent);
-  font-size: 0.75rem;
-}
-
-.cx-coming > p + p {
-  margin-top: 0.5rem;
-  color: var(--cx-sec);
-}
-
-.cx-muted {
-  color: var(--cx-sec);
-}
-
-.cx-card-inner > .cx-muted {
-  margin-top: var(--cx-v);
-}
-
-.cx-compare-text {
-  max-width: 22rem;
+  .cx-card-buy {
+    grid-column: 1 / -1;
+    margin-top: 16px;
+  }
 }

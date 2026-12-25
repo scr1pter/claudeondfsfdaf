@@ -1,15 +1,9 @@
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
+import { modelPicker, modelRow, modelSections, openSettings, signature } from "../utils/app"
 import { reply } from "../utils/mock-server"
 import { port, provider, rootID, setup, type Setup } from "../utils/multiagent"
 
 const card = (page: Page) => page.locator('[data-component="vectorscope-settings"]')
-async function openSettings(page: Page) {
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await expect(settings).toBeVisible()
-  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-  return settings
-}
 async function disableReviews(settings: Locator) {
   const enabled = settings.getByRole("switch", { name: "Enable VectorScope reviews", exact: true })
   await expect(enabled).toBeChecked()
@@ -49,95 +43,48 @@ async function catalog(page: Page) {
   )
 }
 
-for (const mode of ["default-off", "old-engine", "guest", "owner-check-error", "owner-check-malformed"] as const)
-  test(`VectorScope settings stay hidden for ${mode}`, async ({ page }) => {
-    let ownerProbes = 0
-    const behavior = engine(
-      mode === "default-off"
-        ? { globalConfig: {} }
-        : mode === "old-engine"
-          ? { capabilities: { subagentLimits: true } }
-          : mode === "guest"
-            ? { workflow: () => reply(403, { name: "Forbidden", data: { message: "Owner only" } }) }
-            : mode === "owner-check-error"
-              ? { workflow: () => reply(500, { name: "UnknownError", data: { message: "Unavailable" } }) }
-              : { workflow: () => ({ workflows: "malformed" }) },
-    )
-    const app = await setup(page, {
-      ...behavior,
-      workflow: (request) => {
-        if (request.action === "saved") ownerProbes++
-        return behavior.workflow?.(request)
-      },
-    })
-    const checked = page.waitForResponse((response) => {
-      const url = new URL(response.url())
-      return url.port === port && url.pathname === "/experimental/workflow/saved"
-    })
-    await app.open()
-    const settings = await openSettings(page)
-    await expect(settings.getByRole("heading", { name: "Subagents", exact: true })).toBeVisible()
-    await (await checked).finished()
-    // The mock's mutation capture intentionally excludes GET. Observe the
-    // actual owner probe and let its response reach Solid before asserting a
-    // negative gate, rather than passing while authorization is still pending.
-    expect(ownerProbes).toBeGreaterThan(0)
-    await page.evaluate(
-      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-    )
-    await expect(card(page)).toHaveCount(0)
-    expect(app.capture.config).toEqual([])
-  })
-
-test("the owner saves a separate model, variant and disable setting only after confirming running work", async ({
-  page,
-}, info) => {
-  const app = await setup(page, engine({ status: { [rootID]: { type: "busy" } } }))
-  let pageErrors = 0
-  page.on("pageerror", () => pageErrors++)
-  await catalog(page)
-  await app.open()
-  await openSettings(page)
-  const settings = card(page)
-  await expect(settings).toBeVisible()
-  await expect(settings.getByRole("button", { name: "VectorScope model", exact: true })).toContainText(
-    "Unavailable: missing/old",
+const HIDDEN = ["default-off", "old-engine", "guest", "owner-check-error", "owner-check-malformed"] as const
+/** The app of someone who has no VectorScope settings, with how often it asked whether they are the owner. */
+async function hidden(page: Page, mode: (typeof HIDDEN)[number]) {
+  let ownerProbes = 0
+  const behavior = engine(
+    mode === "default-off"
+      ? { globalConfig: {} }
+      : mode === "old-engine"
+        ? { capabilities: { subagentLimits: true } }
+        : mode === "guest"
+          ? { workflow: () => reply(403, { name: "Forbidden", data: { message: "Owner only" } }) }
+          : mode === "owner-check-error"
+            ? { workflow: () => reply(500, { name: "UnknownError", data: { message: "Unavailable" } }) }
+            : { workflow: () => ({ workflows: "malformed" }) },
   )
-  await settings.getByRole("button", { name: "VectorScope model", exact: true }).click()
-  const picker = page.locator(".vector-model-popover")
-  await expect(picker).toBeVisible()
-  const anthropic = picker.getByRole("button", { name: "Anthropic, 1 model", exact: true })
-  await expect(anthropic).toHaveAttribute("aria-expanded", "false")
-  await anthropic.click()
-  await expect(anthropic).toHaveAttribute("aria-expanded", "true")
-  expect(pageErrors).toBe(0)
-  const chosen = picker.getByRole("menuitemradio", { name: /^Maker Text, Anthropic,/ })
-  await expect(chosen).toHaveAttribute("data-option-key", "anthropic:maker/text")
-  await expect(chosen).toContainText("Maker Text")
-  await chosen.click()
-  await expect(settings.getByRole("button", { name: "VectorScope model", exact: true })).toContainText("Maker Text")
-  await settings.locator('[data-component="select-v2"]').click()
-  await page.getByRole("option", { name: "high", exact: true }).click()
-  await disableReviews(settings)
-  expect(app.capture.config).toEqual([])
-  await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
-  const confirm = page.getByRole("dialog", { name: "Save VectorScope settings?", exact: true })
-  await expect(confirm).toBeVisible()
-  await confirm.getByRole("button", { name: "Cancel", exact: true }).click()
-  expect(app.capture.config).toEqual([])
-  await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
-  await confirm.getByRole("button", { name: "Save anyway", exact: true }).click()
-  await expect(settings.getByRole("status")).toHaveText("VectorScope settings saved.")
-  expect(app.capture.config).toEqual([
-    { agent: { vectorscope: { model: "anthropic/maker/text", variant: "high", disable: true } } },
-  ])
-  await expect(settings.getByRole("button", { name: "Save VectorScope settings", exact: true })).toBeDisabled()
-  expect(pageErrors).toBe(0)
-  await page.screenshot({ path: info.outputPath("vectorscope-settings-saved.png") })
-})
-
-test("failed saves retain the draft and retry without showing an unsaved choice as committed", async ({ page }) => {
-  const app = await setup(page, engine())
+  const app = await setup(page, {
+    ...behavior,
+    workflow: (request) => {
+      if (request.action === "saved") ownerProbes++
+      return behavior.workflow?.(request)
+    },
+  })
+  return { app, probes: () => ownerProbes }
+}
+/**
+ * The mock's mutation capture intentionally excludes GET. Observe the actual owner probe `show` causes and let its
+ * response reach Solid before asserting a negative gate, rather than passing while authorization is still pending.
+ */
+async function ownerChecked<T>(page: Page, show: () => Promise<T>) {
+  const checked = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return url.port === port && url.pathname === "/experimental/workflow/saved"
+  })
+  const shown = await show()
+  await (await checked).finished()
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  )
+  return shown
+}
+/** The engine refuses the first save. */
+async function refuseOnce(page: Page) {
   let failures = 0
   await page.route(
     (url) => url.port === port && url.pathname === "/global/config",
@@ -152,63 +99,301 @@ test("failed saves retain the draft and retry without showing an unsaved choice 
       })
     },
   )
-  await app.open()
-  await openSettings(page)
-  const settings = card(page)
-  await disableReviews(settings)
-  await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
-  await expect(settings.getByRole("alert")).toBeVisible()
-  await expect(settings.getByRole("status")).toHaveCount(0)
-  await expect(settings.getByRole("switch", { name: "Enable VectorScope reviews", exact: true })).not.toBeChecked()
-  await expect(settings.getByRole("button", { name: "Save VectorScope settings", exact: true })).toBeEnabled()
-  expect(app.capture.config).toEqual([])
-  await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
-  await expect(settings.getByRole("status")).toHaveText("VectorScope settings saved.")
-  expect(failures).toBe(1)
-  expect(app.capture.config).toHaveLength(1)
+  return () => failures
+}
+/** Picks the anthropic provider's model in the open picker. */
+async function pickMakerText(page: Page) {
+  await expect(modelPicker(page)).toBeVisible()
+  if (await signature(page)) {
+    // No model is chosen here, so the new design opens the first section, which is the one with the model.
+    await expect(modelSections(page, "Your API key")).toHaveAttribute("aria-expanded", "true")
+  } else {
+    await expect(page.locator(".vector-model-popover")).toBeVisible()
+    const anthropic = modelPicker(page).getByRole("button", { name: "Anthropic, 1 model", exact: true })
+    await expect(anthropic).toHaveAttribute("aria-expanded", "false")
+    await anthropic.click()
+    await expect(anthropic).toHaveAttribute("aria-expanded", "true")
+  }
+  const chosen = modelRow(page, /^Maker Text, Anthropic,/)
+  await expect(chosen).toHaveAttribute("data-option-key", "anthropic:maker/text")
+  await expect(chosen).toContainText("Maker Text")
+  await chosen.click()
+}
+
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  for (const mode of HIDDEN)
+    test(`VectorScope settings stay hidden for ${mode}`, async ({ page }) => {
+      const { app, probes } = await hidden(page, mode)
+      await ownerChecked(page, async () => {
+        await app.open()
+        const settings = await openSettings(page, "Agents")
+        await expect(settings.getByRole("heading", { name: "Subagents", exact: true })).toBeVisible()
+      })
+      expect(probes()).toBeGreaterThan(0)
+      await expect(card(page)).toHaveCount(0)
+      expect(app.capture.config).toEqual([])
+    })
+
+  test("the owner saves a separate model, variant and disable setting only after confirming running work", async ({
+    page,
+  }, info) => {
+    const app = await setup(page, engine({ status: { [rootID]: { type: "busy" } } }))
+    let pageErrors = 0
+    page.on("pageerror", () => pageErrors++)
+    await catalog(page)
+    await app.open()
+    await openSettings(page, "Agents")
+    const settings = card(page)
+    await expect(settings).toBeVisible()
+    await expect(settings.getByRole("button", { name: "VectorScope model", exact: true })).toContainText(
+      "Unavailable: missing/old",
+    )
+    await settings.getByRole("button", { name: "VectorScope model", exact: true }).click()
+    await pickMakerText(page)
+    expect(pageErrors).toBe(0)
+    await expect(settings.getByRole("button", { name: "VectorScope model", exact: true })).toContainText("Maker Text")
+    await settings.locator('[data-component="select-v2"]').click()
+    await page.getByRole("option", { name: "high", exact: true }).click()
+    await disableReviews(settings)
+    expect(app.capture.config).toEqual([])
+    await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
+    const confirm = page.getByRole("dialog", { name: "Save VectorScope settings?", exact: true })
+    await expect(confirm).toBeVisible()
+    await confirm.getByRole("button", { name: "Cancel", exact: true }).click()
+    expect(app.capture.config).toEqual([])
+    await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
+    await confirm.getByRole("button", { name: "Save anyway", exact: true }).click()
+    await expect(settings.getByRole("status")).toHaveText("VectorScope settings saved.")
+    expect(app.capture.config).toEqual([
+      { agent: { vectorscope: { model: "anthropic/maker/text", variant: "high", disable: true } } },
+    ])
+    await expect(settings.getByRole("button", { name: "Save VectorScope settings", exact: true })).toBeDisabled()
+    expect(pageErrors).toBe(0)
+    await page.screenshot({ path: info.outputPath("vectorscope-settings-saved.png") })
+  })
+
+  test("failed saves retain the draft and retry without showing an unsaved choice as committed", async ({ page }) => {
+    const app = await setup(page, engine())
+    const failures = await refuseOnce(page)
+    await app.open()
+    await openSettings(page, "Agents")
+    const settings = card(page)
+    await disableReviews(settings)
+    await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
+    await expect(settings.getByRole("alert")).toBeVisible()
+    await expect(settings.getByRole("status")).toHaveCount(0)
+    await expect(settings.getByRole("switch", { name: "Enable VectorScope reviews", exact: true })).not.toBeChecked()
+    await expect(settings.getByRole("button", { name: "Save VectorScope settings", exact: true })).toBeEnabled()
+    expect(app.capture.config).toEqual([])
+    await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
+    await expect(settings.getByRole("status")).toHaveText("VectorScope settings saved.")
+    expect(failures()).toBe(1)
+    expect(app.capture.config).toHaveLength(1)
+  })
+
+  test("discarding a draft writes nothing and default-model reset clears its variant without enabling reviews", async ({
+    page,
+  }) => {
+    const app = await setup(
+      page,
+      engine({
+        globalConfig: {
+          experimental: { vectorscope: true },
+          agent: { vectorscope: { model: "anthropic/maker/text", variant: "high", disable: true } },
+        },
+      }),
+    )
+    await catalog(page)
+    await app.open()
+    await openSettings(page, "Agents")
+    const settings = card(page)
+    await settings.getByRole("button", { name: "Use default model", exact: true }).click()
+    await settings.getByRole("button", { name: "Discard changes", exact: true }).click()
+    await expect(settings.getByRole("button", { name: "VectorScope model", exact: true })).toContainText("Maker Text")
+    expect(app.capture.config).toEqual([])
+    await settings.getByRole("button", { name: "Use default model", exact: true }).click()
+    await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
+    await expect(settings.getByRole("status")).toHaveText("VectorScope settings saved.")
+    expect(app.capture.config).toEqual([{ agent: { vectorscope: { model: "", variant: "", disable: true } } }])
+  })
+
+  test("organization-managed VectorScope fields cannot be changed", async ({ page }) => {
+    const app = await setup(
+      page,
+      engine({
+        globalConfig: {
+          experimental: { vectorscope: true },
+          agent: { vectorscope: { model: "anthropic/maker/text" } },
+          locked: ["agent.vectorscope.model"],
+        },
+      }),
+    )
+    await app.open()
+    await openSettings(page, "Agents")
+    await expect(card(page)).toContainText("Your organization manages these settings.")
+    await expect(card(page).getByRole("button", { name: "VectorScope model", exact: true })).toBeDisabled()
+    await expect(card(page).getByRole("switch", { name: "Enable VectorScope reviews", exact: true })).toBeDisabled()
+    expect(app.capture.config).toEqual([])
+  })
 })
 
-test("discarding a draft writes nothing and default-model reset clears its variant without enabling reviews", async ({
-  page,
-}) => {
-  const app = await setup(
-    page,
-    engine({
-      globalConfig: {
-        experimental: { vectorscope: true },
-        agent: { vectorscope: { model: "anthropic/maker/text", variant: "high", disable: true } },
-      },
-    }),
-  )
-  await catalog(page)
-  await app.open()
-  await openSettings(page)
-  const settings = card(page)
-  await settings.getByRole("button", { name: "Use default model", exact: true }).click()
-  await settings.getByRole("button", { name: "Discard changes", exact: true }).click()
-  await expect(settings.getByRole("button", { name: "VectorScope model", exact: true })).toContainText("Maker Text")
-  expect(app.capture.config).toEqual([])
-  await settings.getByRole("button", { name: "Use default model", exact: true }).click()
-  await settings.getByRole("button", { name: "Save VectorScope settings", exact: true }).click()
-  await expect(settings.getByRole("status")).toHaveText("VectorScope settings saved.")
-  expect(app.capture.config).toEqual([{ agent: { vectorscope: { model: "", variant: "", disable: true } } }])
-})
+// The new design has a page for it. The page has no row of its own: the Agents page has one that opens it.
+test.describe("the new design", () => {
+  test.use({ design: "new" })
 
-test("organization-managed VectorScope fields cannot be changed", async ({ page }) => {
-  const app = await setup(
+  const reviews = (settings: Locator) => settings.getByRole("switch", { name: "Vectorscope reviews", exact: true })
+  const model = (settings: Locator) => settings.getByRole("button", { name: /^Model, / })
+  // The list of pages has a status of its own.
+  const saved = (settings: Locator) =>
+    settings.getByRole("region", { name: "Review model", exact: true }).getByRole("status")
+  const press = (settings: Locator, name: string) => settings.getByRole("button", { name, exact: true })
+  async function turnOff(settings: Locator) {
+    await expect(reviews(settings)).toBeChecked()
+    await reviews(settings).focus()
+    await expect(reviews(settings)).toBeFocused()
+    await reviews(settings).press("Space")
+    await expect(reviews(settings)).not.toBeChecked()
+  }
+
+  async function openVectorscope(page: Page) {
+    const settings = await openSettings(page, "Agents")
+    await settings
+      .getByRole("region", { name: "Vectorscope", exact: true })
+      .getByRole("button", { name: "Open", exact: true })
+      .click()
+    await expect(page).toHaveURL(/\/place\/settings\/review$/)
+    await expect(settings.getByRole("heading", { name: "Vectorscope", exact: true, level: 1 })).toBeVisible()
+    return settings
+  }
+
+  for (const mode of HIDDEN)
+    test(`Vectorscope settings stay hidden for ${mode}`, async ({ page }) => {
+      const { app, probes } = await hidden(page, mode)
+      const settings = await ownerChecked(page, async () => {
+        await app.open()
+        return openSettings(page, "Agents")
+      })
+      await expect(settings.getByRole("heading", { name: "Subagents", exact: true })).toBeVisible()
+      expect(probes()).toBeGreaterThan(0)
+      await expect(settings.getByRole("region", { name: "Vectorscope", exact: true })).toHaveCount(0)
+
+      // The page still has its address, and says there who has the settings.
+      const before = probes()
+      await ownerChecked(page, () =>
+        page.evaluate(() => {
+          history.pushState({}, "", "/place/settings/review")
+          dispatchEvent(new PopStateEvent("popstate"))
+        }),
+      )
+      expect(probes()).toBeGreaterThan(before)
+      await expect(settings.getByRole("heading", { name: "Vectorscope", exact: true, level: 1 })).toBeVisible()
+      await expect(settings.getByText(/^This server does not offer these settings\./)).toBeVisible()
+      await expect(settings.getByRole("switch")).toHaveCount(0)
+      await expect(model(settings)).toHaveCount(0)
+      expect(app.capture.config).toEqual([])
+    })
+
+  test("the owner saves a separate model, variant and disable setting only after confirming running work", async ({
     page,
-    engine({
-      globalConfig: {
-        experimental: { vectorscope: true },
-        agent: { vectorscope: { model: "anthropic/maker/text" } },
-        locked: ["agent.vectorscope.model"],
-      },
-    }),
-  )
-  await app.open()
-  await openSettings(page)
-  await expect(card(page)).toContainText("Your organization manages these settings.")
-  await expect(card(page).getByRole("button", { name: "VectorScope model", exact: true })).toBeDisabled()
-  await expect(card(page).getByRole("switch", { name: "Enable VectorScope reviews", exact: true })).toBeDisabled()
-  expect(app.capture.config).toEqual([])
+  }, info) => {
+    const app = await setup(page, engine({ status: { [rootID]: { type: "busy" } } }))
+    let pageErrors = 0
+    page.on("pageerror", () => pageErrors++)
+    await catalog(page)
+    await app.open()
+    const settings = await openVectorscope(page)
+    await expect(model(settings)).toHaveAccessibleName("Model, Unavailable: missing/old")
+    // Nothing is changed yet, so there is nothing to save.
+    await expect(press(settings, "Save")).toHaveCount(0)
+    await model(settings).click()
+    await pickMakerText(page)
+    expect(pageErrors).toBe(0)
+    await expect(model(settings)).toHaveAccessibleName("Model, Maker Text")
+    await settings.getByRole("button", { name: "Variant Default", exact: true }).click()
+    await page.getByRole("menuitemradio", { name: "high", exact: true }).click()
+    await expect(settings.getByRole("button", { name: "Variant high", exact: true })).toBeVisible()
+    await turnOff(settings)
+    expect(app.capture.config).toEqual([])
+    await press(settings, "Save").click()
+    const confirm = page.getByRole("alertdialog", { name: "Save Vectorscope settings?", exact: true })
+    await expect(confirm).toBeVisible()
+    await confirm.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect(confirm).toHaveCount(0)
+    expect(app.capture.config).toEqual([])
+    await press(settings, "Save").click()
+    await confirm.getByRole("button", { name: "Save anyway", exact: true }).click()
+    await expect(saved(settings)).toHaveText("Vectorscope settings saved.")
+    expect(app.capture.config).toEqual([
+      { agent: { vectorscope: { model: "anthropic/maker/text", variant: "high", disable: true } } },
+    ])
+    await expect(press(settings, "Save")).toHaveCount(0)
+    expect(pageErrors).toBe(0)
+    await page.screenshot({ path: info.outputPath("vectorscope-settings-saved.png") })
+  })
+
+  test("failed saves retain the draft and retry without showing an unsaved choice as committed", async ({ page }) => {
+    const app = await setup(page, engine())
+    const failures = await refuseOnce(page)
+    await app.open()
+    const settings = await openVectorscope(page)
+    await turnOff(settings)
+    await press(settings, "Save").click()
+    await expect(settings.getByRole("alert")).toBeVisible()
+    await expect(saved(settings)).toHaveCount(0)
+    await expect(reviews(settings)).not.toBeChecked()
+    await expect(press(settings, "Save")).toBeEnabled()
+    expect(app.capture.config).toEqual([])
+    await press(settings, "Save").click()
+    await expect(saved(settings)).toHaveText("Vectorscope settings saved.")
+    expect(failures()).toBe(1)
+    expect(app.capture.config).toHaveLength(1)
+  })
+
+  test("discarding a draft writes nothing and default-model reset clears its variant without enabling reviews", async ({
+    page,
+  }) => {
+    const app = await setup(
+      page,
+      engine({
+        globalConfig: {
+          experimental: { vectorscope: true },
+          agent: { vectorscope: { model: "anthropic/maker/text", variant: "high", disable: true } },
+        },
+      }),
+    )
+    await catalog(page)
+    await app.open()
+    const settings = await openVectorscope(page)
+    await expect(model(settings)).toHaveAccessibleName("Model, Maker Text")
+    await press(settings, "Use default model").click()
+    await expect(model(settings)).toHaveAccessibleName("Model, Default model")
+    await press(settings, "Discard").click()
+    await expect(model(settings)).toHaveAccessibleName("Model, Maker Text")
+    expect(app.capture.config).toEqual([])
+    await press(settings, "Use default model").click()
+    await press(settings, "Save").click()
+    await expect(saved(settings)).toHaveText("Vectorscope settings saved.")
+    expect(app.capture.config).toEqual([{ agent: { vectorscope: { model: "", variant: "", disable: true } } }])
+  })
+
+  test("organization-managed Vectorscope fields cannot be changed", async ({ page }) => {
+    const app = await setup(
+      page,
+      engine({
+        globalConfig: {
+          experimental: { vectorscope: true },
+          agent: { vectorscope: { model: "anthropic/maker/text" } },
+          locked: ["agent.vectorscope.model"],
+        },
+      }),
+    )
+    await app.open()
+    const settings = await openVectorscope(page)
+    await expect(settings.getByText("Your organization manages these settings.", { exact: true })).toBeVisible()
+    await expect(model(settings)).toBeDisabled()
+    await expect(reviews(settings)).toBeDisabled()
+    expect(app.capture.config).toEqual([])
+  })
 })

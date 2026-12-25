@@ -1,5 +1,6 @@
 import { createEffect, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
+import { desktopErrorText } from "@/utils/desktop-error"
 import type { AgentsStatus, GithubAgentsAPI } from "./agents-model"
 
 /** A repository change retires every in-flight status read before it can enable an action. */
@@ -46,8 +47,9 @@ export function createAgentsStatus(input: {
       .then((status) => {
         if (current === requestEpoch) setState({ status, loading: false })
       })
-      .catch(() => {
-        if (current === requestEpoch) setState({ error: "Could not check GitHub. Try again.", loading: false })
+      .catch((cause: unknown) => {
+        const error = desktopErrorText(cause, "Could not check GitHub. Try again.")
+        if (current === requestEpoch) setState({ error, loading: false })
       })
   })
   return { state, reload }

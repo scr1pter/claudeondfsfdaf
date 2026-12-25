@@ -1,14 +1,17 @@
 import { branchFor, commitMessage } from "@vectordevai/core/everywhere/publish"
 import { COMPUTER_CAPS, OFFER_PATTERN, PERMISSION_ID_PATTERN, READINESS_FIELDS, READINESS_QUERY, TIMING, decodeJob, decodeSettle, type DeclineCode, type EverywhereJob, type Milestone, type Outcome, type Readiness, type Settle } from "@vectordevai/schema/everywhere"
+import { countRun } from "./background-mode"
 import { responseText, unattendedRules, type RunnerEngine } from "./everywhere-engine"
 import type { RunnerGit } from "./everywhere-git"
 import type { JobLedger } from "./everywhere-ledger"
-import { checkedSummary, mayPushDiff } from "./everywhere-scan"
+import { checkedSummary, mayPushDiff, zdrSummary } from "./everywhere-scan"
 import type { RunnerSettings } from "./everywhere-settings"
 import { frameTask, type FrameOptions } from "@vectordevai/core/everywhere/frame"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
+import type { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { Option, Schema } from "effect"
 
@@ -159,6 +162,11 @@ export type RunnerDeps = {
   readonly githubThread?: (job: EverywhereJob, signal: AbortSignal) => Promise<FrameOptions>
   readonly privateRepository: (job: EverywhereJob) => Promise<boolean>
   readonly openPr: (input: { job: EverywhereJob; branch: string; base: string; summary: string; held: number }) => Promise<string | undefined>
+  /**
+   * Why zero data retention keeps a session's words on this computer, or undefined when they may go (zdr-hold.ts). With
+   * no session, only the setting is read. The jobs service stores what a job answers, so a held job answers zdrSummary.
+   */
+  readonly zdrHold: (session?: string) => Promise<ZdrCopy.Hold | undefined>
   readonly now?: () => number
   readonly every?: (ms: number, work: () => Promise<void>) => () => void
   /** Vector Local's policy in effect. Default: this process's (Egress.policy). */
@@ -166,6 +174,9 @@ export type RunnerDeps = {
   /** Local diagnostics with fixed text only: no repository output, paths or job content. */
   readonly log?: (message: string) => void
 }
+
+// The reason itself names folders on this computer, so it goes to the log alone (everywhere-git.ts `refused`).
+const GIT_REFUSED = "Vector Local did not let git run in this repository, so nothing was published. Vector's log on this computer says why."
 
 const MAPPING_LOG = {
   "unsafe-config": "Vector everywhere declined a job: the workspace folder's local git settings include a key it never runs unattended (a filter, include, URL rewrite, helper or command).",
@@ -221,6 +232,8 @@ export function createEverywhereRunner(deps: RunnerDeps) {
   const now = deps.now ?? Date.now
   const active = new Map<string, AbortController>()
   const localAllowed = () => localAllows((deps.localPolicy ?? Egress.policy)())
+  // An engine that cannot say holds the reply too.
+  const zdrHeld = async (session?: string) => (await deps.zdrHold(session).catch(() => "unknown" as const)) !== undefined
 
   function warn(message: string) {
     if (!deps.log) return false
@@ -416,9 +429,11 @@ export function createEverywhereRunner(deps: RunnerDeps) {
       await engine.prompt(session, job, Math.min(job.limits.maxUsd, settings.maxUsd), settings.model, frame)
       await Promise.race([idle, cancelled])
       if (controller.signal.aborted) throw new Error("Everywhere job stopped")
-      const summary = await checkedSummary(job, await engine.summary(session), [...sessions], engine.posting)
+      const reply = await zdrHeld(session) ? undefined : await checkedSummary(job, await engine.summary(session), [...sessions], engine.posting)
+      // Asked again where the reply would leave: a push can take a minute, and the owner may turn the setting on in it.
+      const summary = async (result: Parameters<typeof zdrSummary>[0]) => reply === undefined || await zdrHeld(session) ? zdrSummary(result) : reply
       if (needs.size > 0) {
-        settled = await deliver({ jid, lease: job.lease.id, outcome: "needs-approval", summary, needs: [...needs] })
+        settled = await deliver({ jid, lease: job.lease.id, outcome: "needs-approval", summary: await summary({ outcome: "needs-approval" }), needs: [...needs] })
         return
       }
       const staged = await git.stage(snapshot, placed.directory)
@@ -451,13 +466,14 @@ export function createEverywhereRunner(deps: RunnerDeps) {
               publication = undefined
               outcome = "held"
             } else {
-              publication = { jid, lease: job.lease.id, outcome: "changes", summary, branch, headSha, files: staged.files, checks: "skipped" }
+              const said = await summary({ outcome: "changes", files: staged.files })
+              publication = { jid, lease: job.lease.id, outcome: "changes", summary: said, branch, headSha, files: staged.files, checks: "skipped" }
               await deps.ledger.remember(publication)
               // EV-03: a cancel heard during the push (stop, lost, a switch turned off) opens no draft PR, even when a later
               // deadline or lease abort replaced the outcome; a deadline or lease alone still opens it.
-              const prUrl = stopHeard() ? undefined : await deps.openPr({ job: { ...job, task }, branch, base: project.base, summary, held: staged.held.length }).catch(() => undefined)
+              const prUrl = stopHeard() ? undefined : await deps.openPr({ job: { ...job, task }, branch, base: project.base, summary: said, held: staged.held.length }).catch(() => undefined)
               if (prUrl) {
-                publication = { ...publication, prUrl }
+                publication = { ...publication, prUrl, summary: await summary({ outcome: "changes", files: staged.files, prUrl }) }
                 await deps.ledger.remember(publication)
               }
               settled = await deliver(publication, true)
@@ -467,15 +483,15 @@ export function createEverywhereRunner(deps: RunnerDeps) {
         }
       }
       // A lost acknowledgement replays this exact result, keeping its summary and local branch.
-      settled = await deliver({ jid, lease: job.lease.id, outcome, summary, branch, checks: "skipped" })
+      settled = await deliver({ jid, lease: job.lease.id, outcome, summary: await summary({ outcome, files: staged?.files }), branch, checks: "skipped" })
       await watched
-    } catch {
+    } catch (error) {
       if (controller.signal.aborted && outcome === "failed") outcome = "cancelled"
       controller.abort()
       if (session && engine) await engine.abort(session).catch(() => undefined)
       if (job && !settled) {
         if (publication) settled = await deliver(publication, true)
-        else await deliver({ jid, lease: job.lease.id, outcome, summary: "The unattended job ended without publishing changes." })
+        else await deliver({ jid, lease: job.lease.id, outcome, summary: error instanceof GitGuard.Refused ? GIT_REFUSED : "The unattended job ended without publishing changes." })
       }
     } finally {
       stopTimer()
@@ -499,13 +515,16 @@ export function createEverywhereRunner(deps: RunnerDeps) {
       if (!await deps.ledger.reserve(verified.jid, settings)) { await deps.jobs.decline(verified.jid, "busy"); return false }
       const controller = new AbortController()
       active.set(verified.jid, controller)
-      await run(verified.jid, settings, controller)
+      await countRun(run(verified.jid, settings, controller))
       return true
     },
     stop() { for (const controller of active.values()) controller.abort() },
     async recover() {
       const state = await deps.ledger.inspect()
-      for (const result of state.pending) await deliver(result, true)
+      // A receipt written before zero data retention was on may still carry the job's reply. Only a publication's does.
+      const held = state.pending.some((result) => result.outcome === "changes") && await zdrHeld()
+      for (const result of state.pending)
+        await deliver(held && result.outcome === "changes" ? { ...result, summary: zdrSummary(result) } : result, true)
       for (const job of state.jobs) {
         try {
           if (job.lease && !state.pending.some((result) => result.jid === job.jid)) await deliver({ jid: job.jid, lease: job.lease, outcome: "interrupted", summary: "Vector restarted during this unattended job. No continuation was started." })

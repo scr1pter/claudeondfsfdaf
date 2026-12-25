@@ -3,8 +3,10 @@
 // Run: bunx playwright test e2e/signature/header.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
-import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import base, { installScenario, projects, type Scenario } from "../tools/signature-scenarios/base"
+import panels from "../tools/signature-scenarios/panels"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
+import { installSseTransport } from "../utils/sse-transport"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
@@ -125,7 +127,7 @@ test("flag on: the Panels menu lists the panes with the boards' glyphs and works
   await page.keyboard.press("Enter")
   const menu = page.locator("[data-vxs-panels-menu]")
   const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
-  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Context/, /^Show side panel/])
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Plan/, /^Artifacts/, /^Context/, /^Show side panel/])
   expect((await box(page, "[data-vxs-panels-menu]")).width).toBe(252)
   // Browser and Context are the boards' own drawings (FRAME 4.6), not the icon set's.
   await expect(menu.getByRole("menuitemradio", { name: "Browser" }).locator('svg rect[rx="2.5"]')).toHaveCount(1)
@@ -167,6 +169,114 @@ test("flag on: the Panels menu lists the panes with the boards' glyphs and works
   await expect(trigger).toHaveAttribute("aria-pressed", "false")
 })
 
+test("flag on: the context ring opens the small pop-up, and the usage pill the Context pane", async ({ page }) => {
+  await open(page)
+  const ring = page.getByRole("button", { name: "View context usage", exact: true })
+  const popup = page.getByRole("dialog", { name: "Context", exact: true })
+  const panel = page.locator("#review-panel")
+  await expect(ring).toHaveCount(1)
+  await expect(ring).toHaveAttribute("aria-haspopup", "dialog")
+  await expect(ring).toHaveAttribute("aria-expanded", "false")
+
+  await ring.click()
+  await expect(popup).toContainText("38% used")
+  await expect(ring).toHaveAttribute("aria-expanded", "true")
+  await expect(panel).toHaveAttribute("aria-hidden", "true")
+  // It hangs from the ring: 360 wide, 6 under it, their right ends in one line.
+  await expect
+    .poll(async () => {
+      const [from, to] = [await ring.boundingBox(), await popup.boundingBox()]
+      if (!from || !to) return undefined
+      return {
+        width: to.width,
+        gap: to.y - from.y - from.height,
+        right: Math.round(to.x + to.width - from.x - from.width),
+      }
+    })
+    .toEqual({ width: 360, gap: 6, right: 0 })
+  await page.keyboard.press("Escape")
+  await expect(popup).toHaveCount(0)
+  await expect(ring).toBeFocused()
+
+  // The ring closes it too, and what it shows in full is the pane the pill opens and closes.
+  await ring.click()
+  await expect(popup).toBeVisible()
+  await ring.click()
+  await expect(popup).toHaveCount(0)
+  await ring.click()
+  await popup.getByRole("button", { name: "Session details" }).click()
+  await expect(popup).toHaveCount(0)
+  await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
+  const pill = page.locator('[data-vxs-row2] [data-vxs-part="usage"]')
+  await pill.click()
+  await expect(page.locator('[data-vxs-header] [data-vxs-tool="panels"]')).toHaveAttribute("aria-pressed", "false")
+  await pill.click()
+  await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
+  await expect(popup).toHaveCount(0)
+})
+
+test("flag on: the pop-up of the context stays open over the ring's hover card, and one Escape closes it", async ({
+  page,
+}) => {
+  await open(page)
+  const ring = page.getByRole("button", { name: "View context usage", exact: true })
+  const popup = page.getByRole("dialog", { name: "Context", exact: true })
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+
+  // The mouse has been on the ring for a while, comes for a quick click, or it is opened by keyboard.
+  const ways = [
+    async () => {
+      await ring.hover()
+      await expect(card).toBeVisible()
+      await ring.click()
+    },
+    () => ring.click(),
+    async () => {
+      await ring.focus()
+      await page.keyboard.press("Enter")
+    },
+  ]
+  for (const way of ways) {
+    await page.mouse.move(400, 500)
+    await way()
+    await expect(popup).toBeVisible()
+    // Longer than the hover card takes to come and go.
+    await page.waitForTimeout(900)
+    await expect(popup).toBeVisible()
+    await expect(card).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(popup).toHaveCount(0)
+    await expect(ring).toBeFocused()
+    await ring.blur()
+    await expect(card).toHaveCount(0)
+  }
+})
+
+test("flag on: the ring's hover card shows its labels whole beside a long value", async ({ page }) => {
+  const setup = base()
+  const messages = setup.mock.pageMessages
+  setup.mock.pageMessages = (id, limit, before) => {
+    const loaded = messages(id, limit, before) as { items: { info: Record<string, unknown>; parts: unknown[] }[] }
+    return {
+      ...loaded,
+      items: loaded.items.map((item) =>
+        item.info.role === "assistant"
+          ? { ...item, info: { ...item.info, providerID: "openai", modelID: "gpt-5" } }
+          : item,
+      ),
+    }
+  }
+  await open(page, { setup })
+  await page.getByRole("button", { name: "View context usage", exact: true }).hover()
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+  await expect(card).toContainText("Cost unknown")
+  expect(
+    await card
+      .locator('[data-vxs-part="tip-label"]')
+      .evaluateAll((labels) => labels.filter((label) => label.scrollWidth > label.clientWidth).length),
+  ).toBe(0)
+})
+
 test("flag on: the session menu takes the keyboard and gives focus back", async ({ page }) => {
   await open(page)
   const trigger = page.getByRole("button", { name: "More options" })
@@ -180,13 +290,122 @@ test("flag on: the session menu takes the keyboard and gives focus back", async 
   await expect(trigger).toBeFocused()
 })
 
+test("flag on: the branch search names the row Enter takes, and none before a key or a letter", async ({ page }) => {
+  // No agent works here, so the branches can be switched.
+  const idle = scenario()
+  await open(page, {
+    setup: {
+      ...idle,
+      setup: async (page, baseURL) => {
+        await idle.setup?.(page, baseURL)
+        await page.route(/\/session\/status(?:\?|$)/, (route) =>
+          route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } }),
+        )
+      },
+    },
+  })
+  await page.locator('[data-vxs-part="branch-chip"]').click()
+  const dialog = page.getByRole("dialog", { name: "Switch branch" })
+  const field = dialog.getByRole("combobox")
+  const marked = dialog.locator("[data-active]")
+  await expect(field).toBeFocused()
+  await expect(field).not.toHaveAttribute("aria-activedescendant")
+  await expect(marked).toHaveCount(0)
+  for (const key of ["ArrowDown", "z"]) {
+    await page.keyboard.press(key)
+    await expect(marked).toHaveCount(1)
+    await expect(field).toHaveAttribute("aria-activedescendant", (await marked.getAttribute("id")) ?? "")
+  }
+  await expect(marked).toHaveText("Create branch")
+})
+
+test("flag on: Enter before the branches are read takes the branch with that name, and makes none", async ({
+  page,
+}) => {
+  const idle = scenario()
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+  const read = Promise.withResolvers<void>()
+  const asked: unknown[] = []
+  await open(page, {
+    setup: {
+      ...idle,
+      setup: async (page, baseURL) => {
+        await idle.setup?.(page, baseURL)
+        await page.route(/\/session\/status(?:\?|$)/, (route) => route.fulfill({ json: {}, headers }))
+        await page.route(/\/vcs\/branches(?:\?|$)/, async (route) => {
+          await read.promise
+          return route.fulfill({
+            json: {
+              current: SIM_BRANCH,
+              branches: [
+                { name: SIM_BRANCH, current: true },
+                { name: "main", current: false },
+              ],
+            },
+            headers,
+          })
+        })
+        await page.route(/\/vcs\/switch(?:\?|$)/, (route) => {
+          if (route.request().method() === "POST") asked.push(route.request().postDataJSON())
+          return route.fulfill({ json: { branch: "main" }, headers })
+        })
+      },
+    },
+  })
+  await page.locator('[data-vxs-part="branch-chip"]').click()
+  const dialog = page.getByRole("dialog", { name: "Switch branch" })
+  await dialog.getByRole("combobox").fill("main")
+  await expect(dialog.locator("[data-active]")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  read.resolve()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => asked).toEqual([{ branch: "main", create: false }])
+})
+
+for (const worktree of [false, true]) {
+  const where = worktree ? "a worktree of its own" : "the main checkout"
+  test(`flag on: in ${where}, the branch menu ${worktree ? "says how the work comes back" : "has no word on worktrees"}`, async ({
+    page,
+  }) => {
+    const plain = scenario()
+    const directory = projects[0]!.directory
+    await open(page, {
+      setup: {
+        ...plain,
+        setup: async (page, baseURL) => {
+          await plain.setup?.(page, baseURL)
+          if (!worktree) return
+          await page.route(/\/project(?:\?|$)/, (route) =>
+            route.fulfill({
+              json: [
+                {
+                  id: "proj_vector",
+                  worktree: `${directory}-main`,
+                  vcs: "git",
+                  sandboxes: [directory],
+                  time: { created: 1, updated: 1 },
+                },
+              ],
+              headers: { "access-control-allow-origin": "*" },
+            }),
+          )
+        },
+      },
+    })
+    await page.locator('[data-vxs-part="branch-chip"]').click()
+    const dialog = page.getByRole("dialog", { name: "Switch branch" })
+    await expect(dialog.locator('[data-vxs-part="branch-row"]').first()).toBeVisible()
+    await expect(dialog.getByText("then merge scope-evidence in the main checkout")).toHaveCount(worktree ? 1 : 0)
+  })
+}
+
 test("flag on: the branch chip opens Switch branch with the search field focused", async ({ page }) => {
   await open(page)
   await page.locator('[data-vxs-part="branch-chip"]').click()
   const dialog = page.getByRole("dialog", { name: "Switch branch" })
   await expect(dialog).toBeVisible()
   expect((await box(page, "[data-vxs-branch-popover]")).width).toBe(300)
-  await expect(dialog.getByRole("searchbox")).toBeFocused()
+  await expect(dialog.getByRole("combobox")).toBeFocused()
   await expect(dialog.locator('[data-vxs-part="branch-row"][aria-current="true"]')).toHaveCount(1)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
@@ -223,8 +442,8 @@ test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with t
       const { x, y, width, height } = node.getBoundingClientRect()
       return { x, y, width, height }
     })
-  expect(await rect('[data-vxs-part="hidden-chrome"]')).toEqual({ x: 78, y: 8, width: 84, height: 28 })
-  expect(await rect('[data-vxs-part="header-sidebar-room"]')).toEqual({ x: 78, y: 8, width: 84, height: 28 })
+  expect(await rect('[data-vxs-part="hidden-chrome"]')).toEqual({ x: 12, y: 8, width: 84, height: 28 })
+  expect(await rect('[data-vxs-part="header-sidebar-room"]')).toEqual({ x: 12, y: 8, width: 84, height: 28 })
   const button = (name: string) => group.getByRole("button", { name })
   expect(
     await group
@@ -270,6 +489,8 @@ test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with t
 test("flag on, 1100 wide: the toolbar labels fold away and the branch chip stays", async ({ page }) => {
   await open(page, { width: 1100 })
   expect((await box(page, '[data-vxs-tool="tasks"]')).width).toBe(29)
+  // The number of changed files comes once the checkout is read.
+  await expect(page.locator('[data-vxs-tool="changes"] [data-vector-session-count]')).toHaveText("6")
   expect((await box(page, '[data-vxs-tool="changes"]')).width).toBe(48)
   expect((await box(page, '[data-vxs-tool="terminal"]')).width).toBe(29)
   await expect(page.locator('[data-vxs-part="branch-chip"]')).toBeVisible()
@@ -280,4 +501,131 @@ test("flag off: today's session header is unchanged", async ({ page }) => {
   await expect(page.locator("[data-vxs-header], [data-vxs-row2], [data-vxs-header-surface]")).toHaveCount(0)
   await expect(page.locator("[data-vector-session-header]").first()).toBeAttached()
   await expect(page.locator("[data-vector-session-tool]").first()).toBeAttached()
+})
+
+for (const on of [true, false])
+  test(`another person is ${on ? "a person" : "said as today"} with the switch ${on ? "on" : "off"}`, async ({
+    page,
+  }) => {
+    const server = "http://127.0.0.1:4096"
+    const joined = (username: string, clientID: string) => ({
+      type: "client.joined",
+      properties: { username, clientID, at: Date.now() },
+    })
+    const stream = await installSseTransport(page, { server, path: "/event", connected: true })
+    await open(page, { on })
+    const mark = (await stream.waitForConnection()).headers["x-vector-profile"]
+    await stream.send(joined("vector", "cli_1"))
+    const banner = page.locator('[data-component="presence-banner"]')
+    if (!on) {
+      await expect(banner.getByRole("status")).toHaveText("vector joined")
+      await expect(banner.getByText("You + 1 other", { exact: true })).toBeVisible()
+      expect(mark).toBeUndefined()
+      return
+    }
+    await expect(banner.getByRole("status")).toHaveText("Someone joined")
+    await expect(banner.getByText("You and 1 other person", { exact: true })).toBeVisible()
+    await stream.send(joined("grace", "cli_2"))
+    await expect(banner.getByRole("status")).toHaveText("grace joined")
+    await expect(banner.getByLabel("You and 2 other people: grace", { exact: true })).toBeVisible()
+    await stream.send({ type: "client.left", properties: { username: "grace", clientID: "cli_2", at: Date.now() } })
+    await expect(banner.getByRole("status")).toHaveText("grace left")
+    await expect(banner.getByText("You and 1 other person", { exact: true })).toBeVisible()
+
+    // A second window sends the same mark, so the server knows whose it is and tells neither about the other.
+    const second = await page.context().newPage()
+    const other = await installSseTransport(second, { server, path: "/event", connected: true })
+    await open(second)
+    expect(mark).toBeTruthy()
+    expect((await other.waitForConnection()).headers["x-vector-profile"]).toBe(mark)
+  })
+
+test("the Live list keeps the row with the focus while another session starts", async ({ page }) => {
+  const setup = scenario()
+  const sessionID = setup.paths.session.split("/").at(-1)!
+  const directory = setup.mock.sessions.find((item) => item.id === sessionID)!.directory
+  const sent: unknown[] = []
+  await open(page, {
+    mode: "hidden",
+    setup: { ...setup, mock: { ...setup.mock, events: () => [...(setup.mock.events?.() ?? []), ...sent] } },
+  })
+  await page.locator('[data-vxs-part="live-pill"]').press("Enter")
+  const rows = page.locator('[data-vxs-part="live-row"]')
+  await expect(rows.first()).toBeVisible()
+  const listed = await rows.count()
+  await rows.first().focus()
+  sent.push({ directory, payload: { type: "session.status", properties: { sessionID, status: { type: "busy" } } } })
+  await expect(rows).toHaveCount(listed + 1)
+  await expect(rows.first()).toBeFocused()
+})
+
+test("the Panels menu keeps the row with the focus while a pane's count changes", async ({ page }) => {
+  const setup = panels()
+  const sent: unknown[] = []
+  const changed = setup.mock.vcsDiff!
+  await open(page, {
+    setup: {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        vcsStatus: () => (sent.length ? changed.slice(0, 1) : changed),
+        events: () => (sent.length ? sent : (setup.mock.events?.() ?? [])),
+      },
+    },
+  })
+  await page.locator('[data-vxs-header] [data-vxs-tool="panels"]').press("Enter")
+  const menu = page.locator("[data-vxs-panels-menu]")
+  const changes = menu.getByRole("menuitemradio", { name: "Changes" })
+  await expect(changes).toHaveText(/^Changes6/)
+  await changes.focus()
+  await page.keyboard.press("ArrowDown")
+  const browser = menu.getByRole("menuitemradio", { name: "Browser" })
+  await expect(browser).toBeFocused()
+  const [first] = setup.mock.events!() as { directory: string }[]
+  sent.push({
+    directory: first!.directory,
+    payload: { type: "file.watcher.updated", properties: { file: "packages/app/a.ts", event: "change" } },
+  })
+  await expect(changes).toHaveText(/^Changes1/)
+  await expect(browser).toBeFocused()
+})
+
+test("the count of the changed files is read without line counts, and a newer read ends the older one", async ({
+  page,
+}) => {
+  const setup = panels()
+  const sent: unknown[] = []
+  await open(page, {
+    setup: { ...setup, mock: { ...setup.mock, events: () => (sent.length ? sent : (setup.mock.events?.() ?? [])) } },
+  })
+  const count = page.locator('[data-vxs-header] [data-vxs-tool="changes"] [data-vector-session-count]')
+  await expect(count).toHaveText("6")
+  // The first of the reads that a changed file asks for never answers.
+  const reads: URL[] = []
+  await page.route(/\/vcs\/status(?:\?|$)/, (route) => {
+    reads.push(new URL(route.request().url()))
+    if (reads.length > 1) return route.fallback()
+  })
+  const ended = page.waitForEvent("requestfailed", (request) => request.url() === reads[0]?.href)
+  const [first] = setup.mock.events!() as { directory: string }[]
+  sent.push({
+    directory: first!.directory,
+    payload: { type: "file.watcher.updated", properties: { file: "packages/app/a.ts", event: "change" } },
+  })
+  await ended
+  await expect.poll(() => reads.length).toBeGreaterThan(1)
+  expect(reads.map((url) => url.searchParams.get("stats"))).toEqual(reads.map(() => "false"))
+  await expect(count).toHaveText("6")
+})
+
+test("the Panels menu counts the changed files as the header does, with the side panel never opened", async ({
+  page,
+}) => {
+  await open(page, { setup: panels() })
+  await expect(page.locator('[data-vxs-header] [data-vxs-tool="changes"] [data-vector-session-count]')).toHaveText("6")
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await page.locator('[data-vxs-header] [data-vxs-tool="panels"]').press("Enter")
+  await expect(page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Changes" })).toHaveText(
+    /^Changes6/,
+  )
 })

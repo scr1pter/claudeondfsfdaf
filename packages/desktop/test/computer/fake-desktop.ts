@@ -71,17 +71,30 @@ export function readBlocklist(value: unknown) {
     if (app.kind === "aumid") return entry.windows.aumid?.some((id) => matchId(id, app.aumid)) ?? false
     return entry.windows.binary?.some((id) => matchId(id, app.binary)) ?? false
   }
+  // A file's name on disk may add a rule and never lift one; "App", "App.exe" and "App.exe.mui" are one program.
+  const stem = (name: string) => name.replace(/(?:\.exe)?(?:\.mui)?$/i, "")
+  const fileName = (app: Computer.AppIdentity) =>
+    (app.platform === "windows" && app.exe?.split(/[\\/]/).at(-1)) || undefined
+  const named = (entry: BlocklistEntry, name: string | undefined) =>
+    !!name && !!entry.windows?.binary?.some((id) => matchId(stem(id), stem(name)))
   const inList = (list: BlocklistEntry["list"], app: Computer.AppIdentity, signals: ComputerApps.Signals) =>
     file.entries.some((entry) => entry.list === list && matches(entry, app, signals))
   const category = (app: Computer.AppIdentity, signals: ComputerApps.Signals = {}): ComputerApps.AppCategory => {
     if (app.platform === "remote") return "general"
     const listed = file.entries.find((entry) => matches(entry, app, signals))
     if (listed && never.has(listed.category)) return listed.category
+    const signed = app.platform === "windows" && app.kind === "exe" ? app.binary : undefined
+    const barred = file.entries.find(
+      (entry) => never.has(entry.category) && (named(entry, fileName(app)) || named(entry, signed)),
+    )
+    if (barred) return barred.category
     if (signals.childShell && listed?.category !== "developer") return "terminal"
     if (listed?.category === "system-ui") return "system-ui"
     const benign = (app.platform !== "macos" || app.apple) && inList("benign-system", app, signals)
     if (app.system && !benign && !inList("default-blocked", app, signals)) return "security"
-    return listed?.category ?? "general"
+    if (listed) return listed.category
+    const unread = app.platform === "windows" && app.kind === "exe" && !app.verified
+    return (unread && file.entries.find((entry) => named(entry, fileName(app)))?.category) || "general"
   }
   return {
     file,
@@ -315,9 +328,9 @@ const SEEDS: Seed[] = [
       kind: "exe",
       publisher: "Vector",
       product: "Vector",
-      binary: "vector-desktop.exe",
+      binary: "Vector.exe",
       system: false,
-      exe: "C:\\Users\\Ada\\AppData\\Local\\Programs\\vector-desktop\\vector-desktop.exe",
+      exe: "C:\\Users\\Ada\\AppData\\Local\\Programs\\vector-desktop\\Vector.exe",
     },
   },
   {

@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { agentColor } from "@/components/editor-attribution"
+import { createPathHelpers } from "@/context/file/path"
 import {
   activityFiles,
   createAgentFollow,
   directoryFollowSource,
   eventFiles,
   externalActivityEntries,
+  fileFollowSource,
   followToastDue,
   latestTurn,
   messageAgent,
@@ -616,6 +618,18 @@ describe("external agents", () => {
 })
 
 describe("helpers", () => {
+  test("a file outside the repository is not followed, on Windows either", () => {
+    const key = (root: string, input: string) =>
+      fileFollowSource({ ...createPathHelpers(() => root), get: () => undefined, load: async () => undefined }).key(
+        input,
+      )
+    expect(key("C:\\repo", "C:\\repo\\src\\a.ts")).toBe("src/a.ts")
+    expect(key("C:\\repo", "C:\\Users\\me\\a.ts")).toBeUndefined()
+    expect(key("C:\\repo", "\\\\host\\share\\a.ts")).toBeUndefined()
+    expect(key("/repo", "/repo/a.ts")).toBe("a.ts")
+    expect(key("/repo", "/other/a.ts")).toBeUndefined()
+  })
+
   test("workspaceRelativePath keeps only paths inside the directory", () => {
     expect(workspaceRelativePath("/w/iso", "/w/iso/src/a.ts")).toBe("src/a.ts")
     expect(workspaceRelativePath("/w/iso/", "src/a.ts")).toBe("src/a.ts")

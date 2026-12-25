@@ -43,27 +43,33 @@ export function pairedCountLine(status: ModelPlanStatus.Status | undefined) {
 /** Online with no phone paired and no pairing open: the link is up only for Vector everywhere jobs. */
 export const JOBS_ONLY_LINE = "Connected for jobs. No phone is paired, and none is needed for jobs."
 
+/** What a status says: its state, with "online" told apart by whether phones are open or none is even paired. */
+export function stateKind(status: RemoteStatus): RemoteStatus["state"] | "viewing" | "jobs" {
+  if (status.state !== "online") return status.state
+  // The link also stays online while a pairing is open, which is not a jobs-only link.
+  if (status.phones.length === 0 && (status.pairing.state === "idle" || status.pairing.state === "failed")) return "jobs"
+  return status.viewers > 0 ? "viewing" : "online"
+}
+
 /** The connection's state in words. */
 export function stateLine(status: RemoteStatus): { text: string; problem: boolean } {
   const say = (text: string, problem = false) => ({ text: status.message ?? text, problem })
-  switch (status.state) {
+  switch (stateKind(status)) {
     case "off":
       return { text: "Remote is off on this computer.", problem: false }
     case "ready":
       return { text: "Remote is on. Pair a phone to use it.", problem: false }
     case "connecting":
       return { text: "Connecting…", problem: false }
-    case "online":
-      // The link also stays online while a pairing is open, which is not a jobs-only link.
-      if (status.phones.length === 0 && (status.pairing.state === "idle" || status.pairing.state === "failed"))
-        return { text: JOBS_ONLY_LINE, problem: false }
+    case "jobs":
+      return { text: JOBS_ONLY_LINE, problem: false }
+    case "viewing":
       return {
-        text:
-          status.viewers > 0
-            ? `Connected. ${status.viewers} ${status.viewers === 1 ? "phone is" : "phones are"} open now.`
-            : "Connected. Your paired phones can reach this computer.",
+        text: `Connected. ${status.viewers} ${status.viewers === 1 ? "phone is" : "phones are"} open now.`,
         problem: false,
       }
+    case "online":
+      return { text: "Connected. Your paired phones can reach this computer.", problem: false }
     case "signed-out":
       return say("Sign in to Vector to use Remote.", true)
     case "paused":

@@ -22,7 +22,10 @@ const branchPages = ["roadmap", "remote", "production", "hands"]
 const rows = (board: SettingsBoard) => ({
   account: true,
   spend: true,
+  // No board draws these three.
   everywhere: false,
+  permissions: false,
+  zdr: false,
   github: board === "more",
   ...Object.fromEntries(branchPages.map((id) => [id, board !== "general"])),
 })
@@ -95,3 +98,10 @@ export default function scenario(options: Options = {}): Scenario {
     },
   }
 }
+
+/** What the app shows in the navigation and the boards do not draw: what runs or needs you, and Memory's real count. */
+export const SETTINGS_NAV_MASKS = [
+  { x: 292, y: 8, width: 83, height: 28, note: "the Live pill" },
+  { x: 354, y: 232, width: 16, height: 20, note: "Memory's count" },
+  { x: 354, y: 322, width: 16, height: 20, note: "Memory's count under the other build's rows" },
+]

@@ -89,7 +89,7 @@ InputObservationProvider uia_input_provider(WindowsUiaBackend backend, UiaInputB
     WindowsSessionPolicy(session).require(window, WindowsPolicyOperation::pointer);
     try { return input(observer->pointer(window, point), session); }
     catch (const Failure& failure) {
-      if (failure.code != L"no_ui_tree") throw;
+      if (failure.code != L"no_ui_tree" || !failure.reason.empty()) throw;
       // Canvas/WebGL may have no element path. Only bare coordinate input can use this structural
       // fallback; bind below refuses every supplied element/ref and keyboard never uses it.
       InputObservation result; result.window = window; result.observed_at_ms = now();
@@ -138,6 +138,7 @@ InputObservationProvider uia_input_provider(WindowsUiaBackend backend, UiaInputB
     const auto observed = menus(actual->observation.root); if (!observed) return {};
     return parse_uia_menu_shortcuts(*observed, rules);
   };
+  provider.begin_step = [observer](bool may_replace) { observer->begin_step(may_replace); };
   provider.close = [observer] { observer->close(); };
   return provider;
 }

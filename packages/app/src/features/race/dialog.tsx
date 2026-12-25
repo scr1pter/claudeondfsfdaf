@@ -1,42 +1,23 @@
 import { For, Show } from "solid-js"
-import { createStore } from "solid-js/store"
 import { Button } from "@vectordevai/ui/button"
 import { Dialog } from "@vectordevai/ui/dialog"
-import { useDialog } from "@vectordevai/ui/context/dialog"
-import { RaceSpec } from "@vectordevai/core/race/spec"
-import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
-import { WorkflowPlanView } from "@/features/background-tasks/workflow-dialog"
-import { readPlan, workflowFailure, type Plan, type WorkflowClient } from "@/features/background-tasks/workflow-model"
+import { WorkflowPlanView } from "@/features/background-tasks/workflow-plan-view"
+import { useSignature } from "@/signature/flag"
+import { RaceDialog } from "@/signature/screens/workflows/dialogs/race"
+import { createRace, type RaceProps } from "./create-race"
 
-export function DialogRace(props: { client: WorkflowClient; sessionID: string }) {
-  const dialog = useDialog()
-  const [state, setState] = createStore({ prompt: "", first: "", second: "", judge: "", checking: false, starting: false,
-    spec: "", plan: undefined as Plan | undefined, error: "", warnings: [] as string[] })
-  const edit = (field: "prompt" | "first" | "second" | "judge", value: string) => setState({ [field]: value, spec: "", plan: undefined, error: "", warnings: [] })
-  const preview = async () => {
-    setState({ checking: true, error: "", plan: undefined, spec: "" })
-    try {
-      const spec = JSON.stringify(RaceSpec.build({ prompt: state.prompt, lanes: [{ ref: state.first.trim() }, { ref: state.second.trim() }], judge: { ref: state.judge.trim() } }))
-      const result = await props.client.experimental.workflow.validate({ workflowValidateInput: { spec } }, { throwOnError: true })
-      if (!result.data?.ok) throw new Error(result.data?.issues.map((issue) => issue.message).join("\n") || "The race could not be checked.")
-      const plan = readPlan(result.data.plan)
-      if (!plan) throw new Error("The engine did not return a race plan.")
-      setState({ plan, spec, warnings: result.data.warnings.map((warning) => warning.message) })
-    } catch (error) { setState("error", workflowFailure(error).message) }
-    finally { setState("checking", false) }
-  }
-  const start = async () => {
-    if (!state.spec || state.starting) return
-    const spec = state.spec
-    setState({ starting: true, error: "" })
-    try {
-      const result = await props.client.experimental.workflow.start({ sessionID: props.sessionID, workflowStartInput: { spec, quiet: false } }, { throwOnError: true })
-      if (!result.data) throw new Error("The race could not start.")
-      backgroundTasksPane.open()
-      dialog.close()
-    } catch (error) { setState("error", workflowFailure(error).message) }
-    finally { setState("starting", false) }
-  }
+/** Every opener of the race comes through here; the Signature shell draws its own. */
+export function DialogRace(props: RaceProps) {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<Race {...props} />}>
+      <RaceDialog {...props} />
+    </Show>
+  )
+}
+
+function Race(props: RaceProps) {
+  const { state, edit, preview, start } = createRace(props)
   return <Dialog title="Race models">
     <div class="flex min-w-0 flex-col gap-3 p-4">
       <p>Two labs implement the same request in separate worktrees. A third lab compares their reports. Review each lane's changes in Tasks before merging.</p>

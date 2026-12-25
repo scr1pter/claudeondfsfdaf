@@ -1,6 +1,5 @@
-import { execFile } from "node:child_process"
 import { basename, dirname, resolve } from "node:path"
-import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { execGit } from "./git"
 
 // An agent in a parallel workspace runs in an isolated git worktree, but its
 // cloud state (provider links, environment, database, domains, build settings,
@@ -31,15 +30,8 @@ export async function resolveCloudScope(directory: string, workspaces: CloudWork
 // directory, which is the main worktree's .git. Bare repositories have no main
 // worktree to fall back to, so they keep the directory as their own scope.
 async function mainWorktree(directory: string) {
-  const output = await new Promise<string>((done) =>
-    execFile(
-      "git",
-      ["rev-parse", "--git-dir", "--git-common-dir"],
-      { cwd: directory, env: untrustedChildEnvironment(), timeout: 5_000 },
-      (error, stdout) => done(error ? "" : String(stdout)),
-    ),
-  )
-  const [gitDir, commonDir] = output
+  const result = await execGit(["rev-parse", "--git-dir", "--git-common-dir"], { cwd: directory, timeoutMs: 5_000 })
+  const [gitDir, commonDir] = (result.failed ? "" : result.stdout)
     .split(/\r?\n/)
     .filter(Boolean)
     .map((item) => resolve(directory, item))

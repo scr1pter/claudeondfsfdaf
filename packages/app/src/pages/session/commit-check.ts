@@ -16,6 +16,11 @@ export type PostingCheck = (input: {
 /** Sentences shown at most; the rest are counted. */
 export const SHOWN = 6
 
+/** The end of "Commit to <branch>". A checkout on no branch, or whose branch is not read yet, names none. */
+export function commitTarget(branch: string | undefined) {
+  return branch ? ` to ${branch}` : ""
+}
+
 export async function checkCommitMessage(message: string, check: PostingCheck): Promise<CommitCheck> {
   const result = await check({ memoryPostingPayload: { parts: [message], typed: true } }).catch(() => undefined)
   if (!result?.data || result.error) return { status: "unchecked" }
@@ -36,4 +41,10 @@ export function commitWarning(result: Exclude<CommitCheck, { status: "clean" }>)
     ],
     button: "Commit as is",
   }
+}
+
+/** What the owner is told when a commit was made and Git left some of the changes out of it. */
+export function leftOutText(files: readonly string[]) {
+  const named = files.slice(0, SHOWN).join(", ") + (files.length > SHOWN ? ` and ${files.length - SHOWN} more` : "")
+  return `The other changes are in the new commit, but Git left out ${named}. That happens when a folder has become a link, which you can commit from your own terminal with git add -A and git commit, and with changes inside another repository, which has to commit them itself.`
 }

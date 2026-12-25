@@ -43,11 +43,11 @@ export const SettingsGeneral: Component = () => {
     }
 
     if (checked) {
-      permission.enableAutoAccept(params.id, value)
+      void permission.enableAutoAccept(params.id, value)
       return
     }
 
-    permission.disableAutoAccept(params.id, value)
+    void permission.disableAutoAccept(params.id, value)
   }
   const desktop = createMemo(() => platform.platform === "desktop")
 

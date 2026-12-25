@@ -11,6 +11,8 @@ import { useGlobal } from "@/context/global"
 import { usePlatform } from "@/context/platform"
 import { ServerConnection } from "@/context/server"
 import { useTabs } from "@/context/tabs"
+import { OffInLocal } from "@/features/local/off-in-local"
+import { useSignature } from "@/signature/flag"
 import { showToast } from "@/utils/toast"
 import { uuid } from "@/utils/uuid"
 import { directoryPickerKind } from "./directory-picker-policy"
@@ -37,6 +39,7 @@ export function useCloneFromGithub() {
   const dialog = useDialog()
   const global = useGlobal()
   const tabs = useTabs()
+  const signature = useSignature()
 
   return {
     // Cloning runs on this machine, so the native folder picker's rule applies: desktop with a local server. WSL, SSH
@@ -46,24 +49,29 @@ export function useCloneFromGithub() {
     // By default the clone opens in a new draft session; a caller that already has a draft (the composer's project
     // picker) passes its own onOpened to select the folder there instead.
     open(conn: ServerConnection.Any, onOpened?: (directory: string) => void) {
-      dialog.show(() => (
-        <DialogCloneGithub
-          onOpened={
-            onOpened ??
-            ((directory) => {
-              const ctx = global.ensureServerCtx(conn)
-              ctx.projects.open(directory)
-              ctx.projects.touch(directory)
-              tabs.newDraft({ server: ServerConnection.key(conn), directory })
-            })
-          }
-        />
-      ))
+      const opened =
+        onOpened ??
+        ((directory: string) => {
+          const ctx = global.ensureServerCtx(conn)
+          ctx.projects.open(directory)
+          ctx.projects.touch(directory)
+          tabs.newDraft({ server: ServerConnection.key(conn), directory })
+        })
+      if (signature()) {
+        void import("@/signature/screens/onboarding/dialog-clone").then((module) =>
+          dialog.show(() => (
+            <module.DialogCloneRepository home={global.ensureServerCtx(conn).sync.data.path.home} onOpened={opened} />
+          )),
+        )
+        return
+      }
+      dialog.show(() => <DialogCloneGithub onOpened={opened} />)
     },
   }
 }
 
-export function DialogCloneGithub(props: { onOpened: (directory: string) => void }) {
+/** Choosing and cloning a repository, without a look: this dialog and the Signature shell's draw it. */
+export function createGithubClone(props: { onOpened: (directory: string) => void }) {
   const dialog = useDialog()
   const api = githubApi()
 
@@ -88,7 +96,7 @@ export function DialogCloneGithub(props: { onOpened: (directory: string) => void
 
   let runId: string | undefined
   let disposed = false
-  let folderField: HTMLInputElement | undefined
+  const folderField = { current: undefined as HTMLInputElement | undefined }
 
   const unsubscribe = api?.clone?.subscribe((event) => {
     if (event.runId === runId) setProgress(event)
@@ -132,13 +140,18 @@ export function DialogCloneGithub(props: { onOpened: (directory: string) => void
       ? "No repositories match your search."
       : "No repositories on this account yet. Paste a GitHub link to clone one."
   }
-  const phaseLabel = () => {
+  const phase = createMemo(() => {
     const current = progress()
     if (!current || current.phase === "starting") return "Connecting to GitHub…"
-    if (current.phase === "receiving") return `Downloading… ${current.percent}%`
-    if (current.phase === "resolving") return `Unpacking… ${current.percent}%`
-    return `Writing files… ${current.percent}%`
+    if (current.phase === "receiving") return "Downloading…"
+    if (current.phase === "resolving") return "Unpacking…"
+    return "Writing files…"
+  })
+  const percent = () => {
+    const current = progress()
+    return current && current.phase !== "starting" ? `${current.percent}%` : undefined
   }
+  const phaseLabel = () => [phase(), percent()].filter(Boolean).join(" ")
 
   // The folder name follows the chosen repository until the user types their own.
   createEffect(
@@ -248,7 +261,7 @@ export function DialogCloneGithub(props: { onOpened: (directory: string) => void
     setFailure(result)
     if (result.kind === "exists" && result.suggestedFolder) {
       setStore({ folder: result.suggestedFolder, folderEdited: true })
-      queueMicrotask(() => folderField?.focus())
+      queueMicrotask(() => folderField.current?.focus())
     }
     // The parent can change in another window; reload it so the next attempt uses the current one.
     if (result.kind === "invalid") void loadParent()
@@ -263,12 +276,74 @@ export function DialogCloneGithub(props: { onOpened: (directory: string) => void
 
   onMount(() => void initialize())
 
+  return {
+    store,
+    setStore,
+    auth,
+    repos,
+    parent,
+    progress,
+    failure,
+    setFailure,
+    folderField,
+    signedIn,
+    parsedRepo,
+    parseError,
+    selected,
+    destination,
+    ready,
+    listQuery,
+    emptyText,
+    phase,
+    percent,
+    phaseLabel,
+    loadRepos,
+    updateQuery,
+    changeParent,
+    connected,
+    clone,
+    cancelClone,
+  }
+}
+
+export function DialogCloneGithub(props: { onOpened: (directory: string) => void }) {
+  const dialog = useDialog()
+  const {
+    store,
+    setStore,
+    auth,
+    repos,
+    parent,
+    progress,
+    failure,
+    setFailure,
+    folderField,
+    signedIn,
+    parsedRepo,
+    parseError,
+    selected,
+    destination,
+    ready,
+    listQuery,
+    emptyText,
+    phaseLabel,
+    loadRepos,
+    updateQuery,
+    changeParent,
+    connected,
+    clone,
+    cancelClone,
+  } = createGithubClone(props)
+
   return (
     <Dialog
       title="Open from GitHub"
       description="Clone a GitHub repository to this computer and open it in Vector."
       class="w-full max-w-[560px] mx-auto [&_[data-slot=dialog-body]]:min-h-0 [&_[data-slot=dialog-body]]:overflow-y-auto [&_[data-slot=dialog-body]]:overscroll-contain"
     >
+      <div class="px-6 empty:hidden">
+        <OffInLocal source={["github", "git-remote"]} named />
+      </div>
       <Switch>
         <Match when={store.mode === "checking"}>
           <div class="flex items-center justify-center gap-3 p-10">
@@ -408,7 +483,7 @@ export function DialogCloneGithub(props: { onOpened: (directory: string) => void
                 </Button>
               </div>
               <TextField
-                ref={folderField}
+                ref={(element: HTMLInputElement) => (folderField.current = element)}
                 label="Folder name"
                 value={store.folder}
                 onChange={(value) => {

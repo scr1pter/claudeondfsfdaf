@@ -55,6 +55,7 @@ function fixture() {
     setPrefs: record("setPrefs", settings) as never,
     permissions: record("permissions") as never,
     recheck: record("recheck") as never,
+    takeSetup: record("takeSetup") as never,
     inputSetup: record("inputSetup", { state: "needs-calibration", mouse: false, keyboard: false }) as never,
     openPane: record("openPane") as never,
     reset: record("reset") as never,
@@ -64,6 +65,7 @@ function fixture() {
     block: record("block") as never,
     unblock: record("unblock") as never,
     deleteScreenshots: record("deleteScreenshots", { removed: 0 }) as never,
+    appearance: record("appearance") as never,
   }
   setComputerService(service)
   registerComputerIpc(
@@ -98,6 +100,7 @@ function fixture() {
 const ARGS: Record<string, unknown[]> = {
   "computer-command": ["stop"],
   "computer-input-setup": ["status"],
+  "computer-setup-take": [],
   "computer-set-prefs": [{ notify: false }],
   "computer-open-pane": ["screen"],
   "computer-reset": ["screen"],
@@ -105,6 +108,7 @@ const ARGS: Record<string, unknown[]> = {
   "computer-remove-always": ["app:macos:com.apple.calculator"],
   "computer-block": [{ key: "app:macos:com.apple.iwork.numbers", name: "Numbers" }],
   "computer-unblock": ["app:macos:com.apple.iwork.numbers"],
+  "computer-appearance": ["signature"],
 }
 const INVOKED = Computer.IPC_CHANNELS.filter((channel) => channel !== "computer-state-changed")
 
@@ -139,6 +143,7 @@ describe("computer renderer IPC", () => {
       "permissions",
       "recheck",
       "inputSetup",
+      "takeSetup",
       "openPane",
       "reset",
       "apps",
@@ -147,6 +152,7 @@ describe("computer renderer IPC", () => {
       "block",
       "unblock",
       "deleteScreenshots",
+      "appearance",
     ])
   })
 
@@ -167,6 +173,9 @@ describe("computer renderer IPC", () => {
       ["computer-apps", ["x".repeat(257)]],
       ["computer-block", [{ key: "app:macos:a", name: "A", teamId: "X" }]],
       ["computer-unblock", [42]],
+      ["computer-appearance", []],
+      ["computer-appearance", ["hidden"]],
+      ["computer-appearance", [{ skin: "signature" }]],
     ] as const)
       await expect(call(channel, ...args)).rejects.toThrow()
     expect(f.calls).toEqual([])

@@ -24,14 +24,16 @@
 
 html[data-shell="signature"] [data-vxs="toast-region"] {
   position: fixed;
-  left: var(--vxs-toast-left, 0px);
-  right: 0;
-  bottom: 16px;
+  /* The frame moves it clear of the message box, dialogs and the tour's card (signature/frame/toast-place.ts). */
+  left: var(--vxs-toast-x, var(--vxs-stage-left, 0px));
+  right: var(--vxs-toast-x2, 0px);
+  top: var(--vxs-toast-y, auto);
+  bottom: var(--vxs-toast-y2, 20px);
   z-index: 60;
   display: flex;
-  justify-content: center;
+  justify-content: var(--vxs-toast-align, center);
   padding: 0 16px;
-  pointer-events: none;
+  pointer-events: none !important; /* Only the toast itself: the library writes "auto" on the whole strip. */
   outline: none;
 }
 
@@ -39,7 +41,7 @@ html[data-shell="signature"] [data-vxs="toast-region"] [data-part="list"] {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -52,7 +54,7 @@ html[data-shell="signature"] [data-vxs="toast"] {
   align-items: center;
   gap: 12px;
   box-sizing: border-box;
-  width: 360px;
+  width: 400px;
   max-width: 100%;
   padding: 10px 12px;
   border-radius: 10px;
@@ -62,6 +64,18 @@ html[data-shell="signature"] [data-vxs="toast"] {
   color: var(--vxs-text);
   font: var(--vxs-type-menu);
   outline: none;
+}
+
+html[data-shell="signature"] [data-vxs="toast"][hidden] {
+  display: none;
+}
+
+/* Another toast waits behind this one: its edge shows. */
+html[data-shell="signature"] [data-vxs="toast"][data-others] {
+  box-shadow:
+    0 5px 0 -1px var(--vxs-menu),
+    0 6px 0 -1px var(--vxs-raised-border),
+    var(--vxs-menu-shadow);
 }
 
 html[data-shell="signature"] [data-vxs="toast"][data-opened] {
@@ -80,12 +94,62 @@ html[data-shell="signature"] [data-vxs="toast"] [data-part="content"] {
 html[data-shell="signature"] [data-vxs="toast"] [data-part="title"] {
   font: var(--vxs-type-menu);
   color: var(--vxs-text);
+  overflow-wrap: anywhere;
 }
 
 html[data-shell="signature"] [data-vxs="toast"] [data-part="description"] {
   margin-top: 2px;
   font: var(--vxs-type-menu-2);
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs="toast"] [data-part="icon"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs="toast"][data-done] [data-part="icon"] {
+  color: var(--vxs-ready);
+}
+
+/* A card with more than a title (the notices of the Onboarding board): the mark and the × stand beside the title. In
+   :where(), so the notices with a look of their own (Codium, "Workflow started") keep it. */
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 6px 10px 12px;
+}
+
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-part="title"] {
+  font: 500 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-part="icon"] {
+  margin-top: 1px;
+}
+
+/* Two buttons, or a button with more than a title, stand under the words. */
+html[data-shell="signature"] [data-vxs="toast"][data-stacked] {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs="toast"][data-stacked] [data-part="content"] {
+  flex: 1 1 0;
+}
+
+html[data-shell="signature"] [data-vxs="toast"][data-stacked] [data-part="actions"] {
+  order: 1;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+}
+
+/* Under the words, not under the check: its 14 px and the gap of 8. */
+html[data-shell="signature"] [data-vxs="toast"][data-done][data-described] [data-part="actions"] {
+  padding-left: 22px;
 }
 
 html[data-shell="signature"] [data-vxs="toast"] [data-part="actions"] {
@@ -125,6 +189,15 @@ html[data-shell="signature"] [data-vxs="toast-close"] {
   cursor: default;
 }
 
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-vxs="toast-close"] {
+  margin-top: -4px;
+}
+
+html[data-shell="signature"] [data-vxs="toast"]:where([data-described]) [data-vxs="toast-close"] [data-part="glyph"] {
+  width: 12px;
+  height: 12px;
+}
+
 html[data-shell="signature"] [data-vxs="toast-close"]:hover {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
@@ -134,6 +207,24 @@ html[data-shell="signature"] [data-vxs="toast-action"]:focus-visible,
 html[data-shell="signature"] [data-vxs="toast-close"]:focus-visible {
   outline: 2px solid var(--vxs-focus);
   outline-offset: 2px;
+}
+
+/* Line: the boards' one line, 32 tall with its check (More, Artifacts, Research). */
+html[data-shell="signature"] [data-vxs="toast"][data-variant="line"] {
+  width: auto;
+  max-width: min(480px, 100%);
+  min-height: 32px;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 8px;
+}
+
+html[data-shell="signature"] [data-vxs="toast"][data-variant="line"] [data-part="icon"] {
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs="toast"][data-variant="line"] [data-part="title"] {
+  font: var(--vxs-type-tool);
 }
 
 /* Pill: 24 tall, radius 12, one line (SCREENS 7.6). */

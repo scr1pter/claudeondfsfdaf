@@ -79,6 +79,16 @@ describe("model variant", () => {
     expect(value).toBeUndefined()
   })
 
+  test("takes the effort last used for the model only while nothing was chosen", () => {
+    const from = (selected: string | null | undefined, configured?: string) =>
+      resolveModelVariant({ variants: ["low", "high", "xhigh"], selected, configured, saved: "xhigh" })
+    expect(from(undefined)).toBe("xhigh")
+    expect(from(undefined, "low")).toBe("low")
+    expect(from("high")).toBe("high")
+    expect(from("not-this-model's")).toBe("xhigh")
+    expect([null, "default", "none"].map((chosen) => from(chosen))).toEqual([undefined, undefined, undefined])
+  })
+
   test("cycles from configured variant to next", () => {
     const value = cycleModelVariant({
       variants: ["low", "high", "xhigh"],

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
+import { signature, vectorscope } from "../utils/app"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -185,7 +186,7 @@ async function openVectorscope(page: Page, input: { changes?: () => unknown[]; a
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, "Vectorscope local")
   await page.locator('[data-tour="nav-pull-requests"]').click()
-  return page.getByRole("dialog", { name: "Vectorscope" })
+  return vectorscope(page)
 }
 
 function calls(page: Page) {
@@ -194,9 +195,11 @@ function calls(page: Page) {
 
 // The GitHub workflow card that replaced the automatic-reviews view, opened from the panel's sidebar.
 async function openWorkflowCard(page: Page, panel: Awaited<ReturnType<typeof openVectorscope>>) {
-  await panel.getByRole("button", { name: "GitHub workflow & runs", exact: true }).click()
+  await panel.getByRole("button", { name: /^(GitHub workflow & runs|Automatic reviews)/ }).click()
   const card = panel.locator("[data-github-agents-setup]")
-  await expect.poll(async () => (await calls(page)).status).toEqual([directory])
+  // The new design has read it before, for what its list says of automatic reviews.
+  const reads = (await signature(page)) ? 2 : 1
+  await expect.poll(async () => (await calls(page)).status).toEqual(Array(reads).fill(directory))
   return card
 }
 
@@ -204,12 +207,15 @@ test("Vectorscope offers a review of uncommitted changes only when there are som
   const changes: { file: string; additions: number; deletions: number; status: string }[] = []
   const panel = await openVectorscope(page, { changes: () => changes })
 
-  const yours = panel.getByRole("button", { name: /Your changes/ })
+  const yours = panel.getByRole("button", { name: /Your changes.+/ })
   await expect(yours).toContainText("No uncommitted changes")
   await yours.click()
   await expect(panel.getByRole("heading", { name: "Your changes" })).toBeVisible()
   await expect(panel.getByText("Vectorscope reviews what you haven't committed yet")).toBeVisible()
-  await expect(panel.getByRole("button", { name: "Review my changes" })).toHaveCount(0)
+  const start = panel.getByRole("button", { name: "Review my changes" })
+  const shell = await signature(page)
+  if (shell) await expect(start).toBeDisabled()
+  if (!shell) await expect(start).toHaveCount(0)
 
   changes.push(
     { file: "src/list.ts", additions: 3, deletions: 1, status: "modified" },
@@ -217,9 +223,9 @@ test("Vectorscope offers a review of uncommitted changes only when there are som
   )
   await panel.getByRole("button", { name: "Check again" }).click()
   await expect(yours).toContainText("2 uncommitted files · +13 −1")
-  const review = panel.getByRole("region", { name: "AI review" })
-  await expect(review).toContainText("Not reviewed yet")
-  await expect(review).toContainText("Nothing is posted anywhere.")
+  const review = panel.getByRole("region", { name: shell ? "Your changes" : "AI review" })
+  if (!shell) await expect(review).toContainText("Not reviewed yet")
+  await expect(review).toContainText(/nothing is posted anywhere/i)
   await expect(review.getByRole("button", { name: "Review my changes" })).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath("your-changes.png") })
   await testInfo.attach("your-changes", { path: testInfo.outputPath("your-changes.png"), contentType: "image/png" })
@@ -290,7 +296,7 @@ test("Vectorscope asks for GitHub's workflow permission only to set up the workf
   await page.evaluate(() => (window as unknown as { __authorizeGithub: () => void }).__authorizeGithub())
   await expect(card.getByRole("button", { name: "Preview workflow", exact: true })).toBeEnabled()
   await expect(card.getByRole("button", { name: "Update GitHub permissions", exact: true })).toBeVisible()
-  expect((await calls(page)).status).toEqual([directory, directory])
+  expect((await calls(page)).status).toEqual(Array((await signature(page)) ? 4 : 2).fill(directory))
   expect((await calls(page)).start).toEqual([{ workflow: true }])
   expect((await calls(page)).preview).toEqual([])
 })

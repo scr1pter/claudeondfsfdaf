@@ -1443,7 +1443,7 @@ export async function recordJobReport(claims: HostedRunClaims, id: string, input
     const snapshot = await readSnapshot(record.account, fetcher)
     const uses = await readSessionModels(claims.session, fetcher)
     const served = snapshot?.plan
-      ? await servedJudges(snapshot.plan, fetcher, options.catalog).catch(() => undefined)
+      ? await servedJudges(snapshot, snapshot.plan, fetcher, options.catalog).catch(() => undefined)
       : undefined
     const judge = served ? chooseJudge(served, uses) : undefined
     const workerLabs = [

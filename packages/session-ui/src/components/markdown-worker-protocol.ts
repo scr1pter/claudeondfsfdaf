@@ -18,6 +18,9 @@ export type MarkdownWorkerResponse =
     }
   | { type: "error"; id: number; key: string; message: string }
   | { type: "superseded"; id: number; key: string }
+  /** What is asked for waits for a file, or no longer. */
+  | { type: "loading" }
+  | { type: "ready" }
 
 export type MarkdownWorkerState = {
   id: number

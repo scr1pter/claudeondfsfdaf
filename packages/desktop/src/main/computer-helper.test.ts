@@ -121,6 +121,7 @@ function clientFixture(options: FakeOptions = {}) {
 
 function supervisor(
   input: {
+    platform?: "darwin" | "win32"
     fake?: FakeOptions
     changeHello?: (value: Record<string, unknown>) => unknown
     check?: (executable: string) => Promise<void>
@@ -133,7 +134,7 @@ function supervisor(
   const spawns: { executable: string; args: readonly string[]; platform: string }[] = []
   const checked: string[] = []
   const helper = new ComputerHelper({
-    platform: "darwin",
+    platform: input.platform ?? "darwin",
     channel: "beta",
     packaged: true,
     appPath: path.join(path.sep, "Applications", "Vector Beta.app"),
@@ -384,7 +385,10 @@ describe("helper supervisor", () => {
   test("a failed active heartbeat revokes once before a listener clears active and awaits retirement", async () => {
     const fixture = supervisor()
     const events: Computer.HelperEvent[] = []
-    fixture.helper.onEvent((event) => { events.push(event); fixture.helper.setRunActive(false) })
+    fixture.helper.onEvent((event) => {
+      events.push(event)
+      fixture.helper.setRunActive(false)
+    })
     await fixture.helper.start()
     fixture.helper.setRunActive(true)
     const old = fixture.connections[0]!
@@ -416,7 +420,10 @@ describe("helper supervisor", () => {
     const fixture = supervisor()
     const events: Computer.HelperEvent[] = []
     const intentional: boolean[] = []
-    fixture.helper.onEvent((event) => { events.push(event); intentional.push(fixture.helper.isRefreshing()) })
+    fixture.helper.onEvent((event) => {
+      events.push(event)
+      intentional.push(fixture.helper.isRefreshing())
+    })
     await fixture.helper.start()
     fixture.helper.setRunActive(true)
     fixture.connections[0]!.ignore.add("heartbeat")
@@ -477,6 +484,162 @@ describe("helper supervisor", () => {
     await expect(fixture.helper.start()).rejects.toMatchObject({ code: "unavailable", reason: "helper_missing" })
     await fixture.helper.resume()
     expect(fixture.spawns).toHaveLength(2)
+  })
+
+  test("a helper that cannot recover is reported once, refuses input and stays until an explicit Resume", async () => {
+    const fixture = supervisor()
+    const events: Computer.HelperEvent[] = []
+    const broken: string[] = []
+    fixture.helper.onEvent((event) => events.push(event))
+    fixture.helper.onBroken(() => broken.push("broken"))
+    await fixture.helper.start()
+    fixture.helper.setRunActive(true)
+    fixture.connections[0]!.fake.control({ type: "broken" })
+    await expect(fixture.helper.request("input.setup", { action: "status" })).rejects.toMatchObject({
+      code: "unavailable",
+    })
+    expect(broken).toEqual(["broken"])
+    const sent = fixture.connections[0]!.requests.length
+    // Nothing that acts or starts work reaches it again, while release and cleanup still do.
+    for (const op of ["input.key", "input.type", "session.begin", "app.activate", "capture"] as const)
+      await expect(fixture.helper.request(op)).rejects.toMatchObject({ reason: "helper_missing" })
+    expect(fixture.connections[0]!.requests).toHaveLength(sent)
+    await fixture.helper.request("input.releaseAll")
+    await fixture.helper.request("cancel")
+    fixture.time.advance(1_999)
+    await flush()
+    expect(fixture.spawns).toHaveLength(1)
+    expect(events).toEqual([])
+    const old = fixture.connections[0]!
+    await fixture.helper.resume()
+    expect(fixture.spawns).toHaveLength(2)
+    expect(old.state).toMatchObject({ ends: 1, kills: 1 })
+    expect(events).toEqual([{ event: "exit" }])
+    expect(fixture.connections[1]!.requests.map((request) => request.op)).toEqual(["hello"])
+    await expect(fixture.helper.start()).resolves.toMatchObject({ responsible: true })
+    // A healthy helper is never replaced by Resume.
+    await fixture.helper.resume()
+    expect(fixture.spawns).toHaveLength(2)
+    expect(broken).toEqual(["broken"])
+  })
+
+  test("only the two answers that carry restart start one fresh helper on Resume, and the action is not sent to it", async () => {
+    for (const [reason, code, restart] of [
+      ["input_release_unproven", "unavailable", true],
+      ["action_unconfirmed", "changed", true],
+      ["app_not_responding", "no_ui_tree", false],
+      ["outcome_unknown", "failed", false],
+      [undefined, "unavailable", false],
+    ] as const) {
+      const fixture = supervisor()
+      await fixture.helper.start()
+      fixture.helper.setRunActive(true)
+      const first = fixture.connections[0]!
+      first.ignore.add("input.key")
+      const press = fixture.helper
+        .request("input.key", { pid: 100, combo: ["ArrowLeft"], repeat: 1 })
+        .catch((error) => error)
+      await flush()
+      const wire = first.requests.findLast((request) => request.op === "input.key")!
+      first.inject({
+        id: wire.id,
+        ok: false,
+        code,
+        error: "Synthetic refusal.",
+        ...(reason ? { reason } : {}),
+        ...(restart ? { restart: true } : {}),
+      })
+      expect(await press).toMatchObject({ code })
+      expect(fixture.spawns).toHaveLength(1)
+      await fixture.helper.resume()
+      expect(fixture.spawns).toHaveLength(restart ? 2 : 1)
+      const presses = fixture.connections.flatMap((item) => item.requests.filter(({ op }) => op === "input.key"))
+      expect(presses).toHaveLength(1)
+    }
+  })
+
+  // Answers `input.setup` by hand, as a Windows helper of any age could.
+  async function setupReader(platform: "darwin" | "win32" = "win32") {
+    const fixture = supervisor({
+      platform,
+      fake: { platform: platform === "win32" ? "windows" : "macos" },
+      configure: (connection) => void connection.ignore.add("input.setup"),
+    })
+    const broken: string[] = []
+    fixture.helper.onBroken(() => broken.push("broken"))
+    await fixture.helper.start()
+    const read = async (...answers: Record<string, unknown>[]) => {
+      const connection = fixture.connections.at(-1)!
+      const from = connection.requests.length
+      const result = fixture.helper.request("input.setup", { action: "status" }).catch((error) => error)
+      for (const [index, answer] of answers.entries()) {
+        await flush()
+        connection.inject({ id: connection.requests[from + index]!.id, ...answer })
+      }
+      return { result: await result, asked: connection.requests.slice(from).map(({ id, op, ...args }) => args) }
+    }
+    return { ...fixture, broken, read }
+  }
+  const LOST = { ok: true, state: "unavailable", mouse: false, keyboard: false }
+  const PLAIN = { state: "unavailable", mouse: false, keyboard: false }
+  const STATUS = { action: "status" }
+  const DETAIL = { action: "status", detail: true }
+
+  test("a refused cause is asked the old way, and a passing failure does not hide a broken listener", async () => {
+    const { read, broken, spawns } = await setupReader()
+    expect(await read({ ok: false, code: "failed", error: "Synthetic refusal." }, LOST)).toEqual({
+      result: PLAIN,
+      asked: [DETAIL, STATUS],
+    })
+    expect(broken).toEqual([])
+    expect(await read({ ...LOST, lost: "listener_lost" })).toEqual({ result: PLAIN, asked: [DETAIL] })
+    expect(broken).toEqual(["broken"])
+    expect(spawns).toHaveLength(1)
+  })
+
+  test("no unknown cause or extra reason ends the helper, and only Windows is asked", async () => {
+    const { read, broken, connections } = await setupReader()
+    for (const lost of ["device_changed", "a_new_word", "x".repeat(65), null, 7])
+      expect((await read({ ...LOST, lost })).result).toEqual(PLAIN)
+    expect(
+      (await read({ ok: false, code: "unavailable", error: "Synthetic refusal.", reason: "a_new_word" })).result,
+    ).toMatchObject({ code: "unavailable" })
+    expect(broken).toEqual([])
+    expect(connections[0]!.state).toMatchObject({ kills: 0 })
+    const mac = await setupReader("darwin")
+    expect((await mac.read(LOST)).asked).toEqual([STATUS])
+  })
+
+  test("a late answer from a retired helper never marks its replacement as broken", async () => {
+    const { helper, connections, broken } = await setupReader()
+    const read = helper.request("input.setup", { action: "status" }).catch((error) => error)
+    await flush()
+    const old = connections[0]!
+    const id = old.requests.at(-1)!.id
+    const fresh = helper.refreshPermissions()
+    old.inject({ id, ...LOST, lost: "listener_lost" })
+    await fresh
+    old.inject({ id, ...LOST, lost: "listener_lost" })
+    expect(await read).not.toMatchObject({ state: "ready" })
+    expect(broken).toEqual([])
+    await expect(helper.request("permissions.status")).resolves.toBeDefined()
+  })
+
+  test("a fresh helper after a broken one uses the same launch budget", async () => {
+    const fixture = supervisor()
+    await fixture.helper.start()
+    for (let round = 0; round < Computer.LIMITS.helperRestartsPerMinute; round++) {
+      fixture.connections.at(-1)!.fake.control({ type: "broken" })
+      await fixture.helper.request("input.setup", { action: "status" }).catch(() => {})
+      await fixture.helper.resume()
+    }
+    fixture.connections.at(-1)!.fake.control({ type: "broken" })
+    await fixture.helper.request("input.setup", { action: "status" }).catch(() => {})
+    await expect(fixture.helper.resume()).rejects.toMatchObject({ reason: "helper_missing" })
+    fixture.time.advance(60_000)
+    await flush()
+    await fixture.helper.resume()
+    expect(fixture.spawns).toHaveLength(Computer.LIMITS.helperRestartsPerMinute + 2)
   })
 
   test("permission refresh shares one restart and one exit, reruns preflight and leaves a sessionless helper", async () => {

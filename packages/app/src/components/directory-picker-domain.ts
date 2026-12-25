@@ -344,7 +344,7 @@ export function createDirectorySearch(args: { sdk: ServerSDK; base: () => string
     if (existing) return existing
     const request = args.sdk.client.file
       .list({ directory: key, path: "" })
-      .then((result) => result.data ?? [])
+      .then((result) => (Array.isArray(result.data) ? result.data : []))
       .catch(() => [])
       .then((nodes) =>
         nodes
@@ -373,7 +373,7 @@ export function createDirectorySearch(args: { sdk: ServerSDK; base: () => string
     if (!pathInput) {
       const results = await args.sdk.client.find
         .files({ directory: input.directory, query, type: "directory", limit: 50 })
-        .then((result) => result.data ?? [])
+        .then((result) => (Array.isArray(result.data) ? result.data : []))
         .catch(() => [])
       if (!active()) return []
       return results.map((path) => joinPickerPath(input.directory, path)).slice(0, 50)

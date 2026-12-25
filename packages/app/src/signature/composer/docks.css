@@ -59,10 +59,16 @@ html[data-shell="signature"] [data-vxs-composer="work"] [data-slot="orbit"] {
   display: grid;
   place-items: center;
   flex: none;
+  width: 12px;
+  height: 12px;
   color: var(--vxs-running);
 }
 
-html[data-shell="signature"] [data-vxs-composer="work"] > [role="status"] {
+html[data-shell="signature"] [data-vxs-composer="work"][data-paused] [data-slot="orbit"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="work"] > :not([data-slot="orbit"]) {
   min-width: 0;
   padding: 0;
   font: inherit;
@@ -71,6 +77,13 @@ html[data-shell="signature"] [data-vxs-composer="work"] > [role="status"] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The line stays as high as it is without the button. */
+html[data-shell="signature"] [data-vxs-composer="work"] > [data-slot="watch"] {
+  flex: none;
+  margin: -2px 0 -2px auto;
+  overflow: visible;
 }
 
 /* ---- The permission dock ---- */
@@ -108,6 +121,12 @@ html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="projec
   color: var(--vxs-text);
 }
 
+/* A long command scrolls in its place, so its end stays within reach and the buttons on screen. */
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="commands"] {
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+
 html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="command"] {
   margin: 8px 0 0;
   padding: 8px 10px;
@@ -118,6 +137,9 @@ html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="comman
   color: var(--vxs-text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* A script of many lines scrolls here, so the buttons stay in view. */
+  max-height: 192px;
+  overflow-y: auto;
 }
 
 html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="actions"] {
@@ -131,7 +153,7 @@ html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="action
 /* ---- The follow-up queue ---- */
 
 html[data-shell="signature"] [data-vxs-composer="queue"] {
-  max-height: min(48vh, 1080px);
+  max-height: min(calc(48vh / var(--vxs-zoom, 1)), 1080px);
   margin-bottom: 8px;
   border: 1px solid var(--vxs-hairline-strong);
   border-radius: 12px;
@@ -229,8 +251,18 @@ html[data-shell="signature"] [data-vxs-composer="child"] {
 
 html[data-shell="signature"] [data-vxs-composer="child"] [data-slot="text"] {
   flex: 1 1 260px;
+  min-width: 0;
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="child"] [data-slot="reason"] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  color: var(--vxs-text-3);
 }
 
 html[data-shell="signature"] [data-vxs-composer="child"] [data-component="vxs-button"][data-kind="secondary"] {
@@ -276,6 +308,12 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tools"] {
   min-width: 0;
 }
 
+/* Off under zero data retention; its tooltip says why, so it keeps the pointer. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-action="prompt-mic"][aria-disabled="true"] {
+  background: transparent;
+  color: var(--vxs-text-disabled);
+}
+
 /* An empty slot takes no room and no gap. After the rules above: the same weight, so the later one decides. */
 html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="above"]:not(:has(*)),
 html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="research"]:not(:has(*)),
@@ -287,6 +325,13 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="attachments"]
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* The chips of a failed command and of what was picked in Preview, which bring today's own padding. */
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  :is([data-component="terminal-failure-chips"], [data-component="preview-chips"]) {
+  padding: 0;
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"] {
@@ -313,6 +358,18 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] {
   overflow: hidden;
   background: linear-gradient(160deg, #2e2b38 0%, #1b1a20 100%);
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="picture"] {
+  padding: 0;
+  border: 0;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="picture"]:focus-visible,
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] button[data-slot="open"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] > img {
@@ -355,7 +412,7 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"] > [dat
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:hover > [data-slot="remove"],
-html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:focus-within > [data-slot="remove"] {
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:has(:focus-visible) > [data-slot="remove"] {
   opacity: 1;
 }
 
@@ -364,6 +421,12 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="context"] {
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+/* Comments on the plan are read before they are sent: they go on to a next line instead of out of sight (Plan board). */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="context"]:has(> [data-vxs-plan="chip"]) {
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] {
@@ -396,6 +459,19 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] > [dat
   gap: 6px;
   min-width: 0;
   color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="open"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: default;
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="name"] {
@@ -447,57 +523,6 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] > [dat
   text-overflow: ellipsis;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
-}
-
-/* Remember chips keep their own markup (prompt-input/remember-chips.tsx); the pills take the box's look. */
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] {
-  gap: 6px;
-  padding: 0;
-}
-
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"],
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"] {
-  gap: 4px;
-  height: 22px;
-  box-sizing: border-box;
-  padding: 0 8px;
-  border: 1px solid var(--vxs-hairline-strong);
-  background: transparent;
-  font: 400 11px/14px var(--vxs-font-ui);
-  color: var(--vxs-text-2);
-  cursor: default;
-}
-
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"] svg,
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"] svg {
-  width: 12px;
-  height: 12px;
-}
-
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] button[data-action="prompt-remember"]:hover,
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"]:hover {
-  background: var(--vxs-row-hover);
-  color: var(--vxs-text);
-}
-
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"][aria-pressed="true"] {
-  background: var(--vxs-row-selected);
-  color: var(--vxs-text);
-}
-
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste-dismiss"] {
-  width: 16px;
-  height: 16px;
-  color: var(--vxs-text-3);
-}
-
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-slot="prompt-remember-suggest"] {
-  padding: 6px 10px;
-  border: 1px solid var(--vxs-hairline);
-  border-radius: 8px;
-  background: var(--vxs-row-hover);
-  font: 400 12px/16px var(--vxs-font-ui);
-  color: var(--vxs-text);
 }
 
 /* The Deep research chips, under the editor. */
@@ -665,6 +690,19 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"]
   display: none;
 }
 
+/* The same hint behind the Hands chip, on its line. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"][data-hint]::after {
+  content: attr(data-hint);
+  display: inline-block;
+  max-width: calc(100% - 120px);
+  overflow: hidden;
+  color: var(--vxs-text-3);
+  text-overflow: ellipsis;
+  vertical-align: top;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] [data-component="prompt-input"],
 html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] [data-slot="placeholder"] {
   padding: 16px 16px 8px;
@@ -688,8 +726,73 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-i
   color: #a9b7f2;
 }
 
+/* Hands, or one of its apps: a chip with the hand, the name and a × (Commands board). */
 html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-type="computer"] {
-  color: var(--vxs-accent-text);
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 4px 0 6px;
+  border-radius: 6px;
+  background: var(--vxs-row-selected);
+  font: 500 12px/16px var(--vxs-font-ui);
+  vertical-align: -1px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-type="computer"]::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-right: 5px;
+  background: var(--vxs-accent-text);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.25 10.42V4.79C6.25 4.1 6.81 3.54 7.5 3.54C8.19 3.54 8.75 4.1 8.75 4.79V9.38M8.75 9.38V3.33C8.75 2.64 9.31 2.08 10 2.08C10.69 2.08 11.25 2.64 11.25 3.33V9.38M11.25 9.38V4.38C11.25 3.68 11.81 3.13 12.5 3.13C13.19 3.13 13.75 3.68 13.75 4.38V11.04M6.25 10.42L5.07 9.06C4.61 8.54 3.81 8.49 3.29 8.94C2.81 9.37 2.73 10.09 3.11 10.61L6.04 14.61C6.98 15.89 8.48 16.67 10.08 16.67H11.25M13.33 12.92L17.92 14.58L15.83 15.42L15 17.5L13.33 12.92Z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+/* Still part of the text, as it is sent and copied. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-slot="pill-sigil"] {
+  font-size: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-slot="pill-name"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-slot="pill-remove"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-left: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-text-2);
+  user-select: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-slot="pill-remove"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-input"]
+  [data-slot="pill-remove"]::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 6.5l11 11M17.5 6.5l-11 11'/%3E%3C/svg%3E")
+    center / contain no-repeat;
 }
 
 /* The drop overlay covers the box, border and all, and keeps its corners. */
@@ -704,7 +807,7 @@ html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="drop"] {
   box-sizing: border-box;
   border: 1px dashed var(--vxs-focus);
   border-radius: inherit;
-  background: rgba(39, 38, 44, 0.94);
+  background: rgba(40, 38, 49, 0.94);
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
   pointer-events: none;
@@ -813,7 +916,12 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="wave"] > span
   }
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="time"] {
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] > [data-slot="status"]:empty {
+  position: absolute;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="time"],
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] > [data-slot="status"] {
   flex: none;
   font: 600 11px/14px var(--vxs-font-ui);
   font-variant-numeric: tabular-nums;
@@ -837,6 +945,21 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] >
   height: 8px;
   border-radius: 2px;
   background: var(--vxs-text);
+}
+
+/* After Stop, while the words are being made: nothing records any more. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-transcribing] > [data-slot="record"] {
+  color: var(--vxs-icon);
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-transcribing] > [data-slot="wave"] > span {
+  transform: scaleY(0.3);
+  animation: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-transcribing] > [data-slot="stop"] > span {
+  background: var(--vxs-text-disabled);
 }
 
 /* ---- The stop menu: the board's rows are 10 px on both sides, with the count in 12/16 ---- */
@@ -866,7 +989,7 @@ html[data-shell="signature"] [data-vxs="popover"][data-vxs-composer="popover"] {
   letter-spacing: 0;
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"] {
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="option"] {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -885,18 +1008,18 @@ html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"] {
   cursor: default;
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"]:hover {
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="option"]:hover {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"][aria-selected="true"] {
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="option"][aria-selected="true"] {
   background: var(--vxs-row-selected);
   box-shadow: var(--vxs-row-selected-shadow);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"]:disabled {
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="option"]:disabled {
   opacity: 0.5;
 }
 
@@ -938,10 +1061,54 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="badge"] {
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="key"] {
+/* The Commands board measures the "/" list's 8 px from inside the box's border, so it stands a pixel lower. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-composer="popover"][data-list="slash"] {
+  bottom: calc(100% + 7px);
+}
+
+/* The grouped "/" list (Commands board): a heading over each group, a 16 px glyph slot that stays when a row has no
+   glyph, and one short thing at the right that never truncates. */
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="heading"] {
+  padding: 6px 10px 4px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="group"] > [role="option"] {
+  padding-right: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="group"] [data-slot="glyph"] {
+  width: 16px;
+  height: 16px;
+}
+
+/* A user's command can have a name of any length: it gives way before the right side does. */
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="group"] [data-slot="name"] {
+  flex: 0 1 auto;
+  max-width: 60%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="note"] {
   flex: none;
   font: 400 11px/14px var(--vxs-font-ui);
-  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="key"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 4px;
+  white-space: nowrap;
+  font: 400 11px/14px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }
 
@@ -949,6 +1116,12 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="empty"] {
   display: grid;
   place-items: center;
   height: 32px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="none"] {
+  padding: 8px 10px;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-3);
 }
@@ -1020,8 +1193,7 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="empty"] {
   html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="remove"] {
     border-radius: 4px !important;
   }
-  html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="pill"],
-  html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] button {
+  html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="pill"] {
     border-radius: 11px !important;
   }
 

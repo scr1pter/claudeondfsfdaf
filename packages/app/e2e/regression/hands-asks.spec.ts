@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { followups } from "../utils/app"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
@@ -39,9 +40,9 @@ test("an app ask preserves composer focus and arms one explicit approval after 7
   const dock = fixture.dock
   const allow = dock.getByRole("button", { name: "Allow", exact: true })
   const always = dock.getByRole("button", { name: "Always allow", exact: true })
-  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Notes?`, exact: true })).toBeVisible()
+  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Notes”?`, exact: true })).toBeVisible()
   await expect(dock.getByText("From Apple Inc.", { exact: true })).toBeVisible()
-  await expect(dock.getByText("You mentioned Notes in your message.", { exact: true })).toBeVisible()
+  await expect(dock.getByText("You mentioned “Notes” in your message.", { exact: true })).toBeVisible()
   await expect(dock.getByText("The agent says: “Organize the notes you selected”", { exact: true })).toBeVisible()
   await expect(dock.getByRole("button", { name: "Deny", exact: true })).toBeEnabled()
   await expect(always).toBeVisible()
@@ -52,7 +53,7 @@ test("an app ask preserves composer focus and arms one explicit approval after 7
   await expect(fixture.composer).toContainText("hello")
   await page.keyboard.press("Enter")
   await expect(dock).toBeVisible()
-  await expect(page.locator('[data-component="session-followup-dock"]')).toContainText("hello")
+  await expect(followups(page)).toContainText("hello")
   expect(fixture.prompts).toEqual([])
   expect(fixture.replies).toEqual([])
 
@@ -67,6 +68,9 @@ test("an app ask preserves composer focus and arms one explicit approval after 7
   await fixture.advanceTo(700)
   await expect(allow).toBeEnabled()
   await expect(always).toBeEnabled()
+  // The new design counts again when its dock moves, as it does when the message above joins the queue.
+  await page.clock.runFor(700)
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
   try {
     await allow.click()
     await expect.poll(() => fixture.replies.length).toBe(1)
@@ -87,7 +91,7 @@ test("Plan mode queues composer text while a computer ask stays open", async ({ 
   await expect(fixture.composer).toContainText("hello")
   await page.keyboard.press("Enter")
   await expect(fixture.dock).toBeVisible()
-  await expect(page.locator('[data-component="session-followup-dock"]')).toContainText("hello")
+  await expect(followups(page)).toContainText("hello")
   await expect(page.locator('[data-action="prompt-mode"]')).toHaveText("Plan")
   expect(fixture.prompts).toEqual([])
   expect(fixture.replies).toEqual([])
@@ -115,7 +119,7 @@ test("a browser ask explains why Always allow is unavailable", async ({ page }) 
       mentioned: false,
     },
   })
-  await expect(fixture.dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Safari?` })).toBeVisible()
+  await expect(fixture.dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Safari”?` })).toBeVisible()
   await expect(fixture.dock.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)
   await expect(
     fixture.dock.getByText(`${Hands.NAME} always asks for browsers, file managers, finance apps and developer tools.`, {
@@ -149,7 +153,7 @@ test("a sensitive ask ignores Enter on Allow once and requires a click", async (
   const fixture = await openAsk(page, request)
   const allow = fixture.dock.getByRole("button", { name: "Allow once", exact: true })
   await expect(
-    fixture.dock.getByRole("heading", { name: `${Hands.NAME} wants to click “Send” in Mail`, exact: true }),
+    fixture.dock.getByRole("heading", { name: `${Hands.NAME} wants to click “Send” in “Mail”`, exact: true }),
   ).toBeVisible()
   await expect(fixture.dock.getByText("This sends a message.", { exact: true })).toBeVisible()
   await expect(fixture.dock.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)
@@ -221,7 +225,11 @@ async function openAsk(page: Page, request: PermissionRequest, options: { plan?:
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: events.splice(0).map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") || ": ok\n\n",
+      body:
+        events
+          .splice(0)
+          .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+          .join("") || ": ok\n\n",
     })
   })
   await page.route(/\/(?:permission\/[^/]+\/reply|session\/[^/]+\/permissions\/[^/?]+)(?:\?|$)/, async (route) => {
@@ -253,11 +261,14 @@ async function openAsk(page: Page, request: PermissionRequest, options: { plan?:
   if (options.plan) {
     // Plan mode is task-local rather than persisted: use the same mode menu as the person composing the message.
     const modeTrigger = page.locator('[data-action="prompt-mode"]')
-    const modeGroup = page.getByRole("group", { name: "Mode", exact: true })
+    const plan = page
+      .getByRole("group", { name: "Mode", exact: true })
+      .getByRole("button", { name: /^Plan\b/ })
+      .or(page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio", { name: /^Plan\b/ }))
     await modeTrigger.click()
-    await modeGroup.getByRole("button", { name: /^Plan\b/ }).click()
+    await plan.click()
     await expect(modeTrigger).toHaveText("Plan")
-    await modeGroup.waitFor({ state: "detached" })
+    await plan.waitFor({ state: "detached" })
     // Menu unmount restores trigger focus on a deferred timer; finish that before focusing the composer.
     await expect(modeTrigger).toBeFocused()
   }

@@ -455,3 +455,9 @@
 [data-component="settings-local"] [data-slot="local-check-layer"][data-status="fail"] {
   color: var(--vx-amber);
 }
+
+/* In a column its room to grow would be height. */
+[data-slot="local-field"] [data-slot="local-input"],
+.vector-local-dialog__body > [data-slot="local-input"] {
+  flex: none;
+}

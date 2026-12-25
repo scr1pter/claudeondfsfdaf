@@ -1,4 +1,4 @@
-// Header row 1 (FRAME 4): 44 tall, left padding 20 / 26 / 78 by sidebar mode, the room of the frame's Show sidebar,
+// Header row 1 (FRAME 4): 44 tall, left padding by sidebar mode (frame/sidebar-store.ts), the room of the frame's Show sidebar,
 // Back and Forward while the sidebar is hidden (3.11; frame/hidden-chrome.tsx draws them), then the route's own parts.
 // A session draws its title, chips and toolbar (row1.tsx); New session and places draw a plain title. The Live pill
 // sits before the toolbar whenever the sidebar is not expanded. session.tsx, new-session.tsx and home.tsx render
@@ -7,8 +7,9 @@ import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useFrameContext } from "../frame/frame-context"
 import { headerPaddingLeft } from "../frame/sidebar-store"
+import { WalkthroughAutoStart } from "../screens/walkthrough/auto-start"
 import { LivePill } from "./live-popover"
-import { SessionTitle, SessionTools } from "./row1"
+import { SessionChips, SessionTitle, SessionTools } from "./row1"
 
 export type SignatureHeaderProps = {
   kind: "session" | "new" | "place"
@@ -55,7 +56,7 @@ export function SignatureHeader(props: SignatureHeaderProps) {
       data-kind={props.kind}
       data-sidebar={ctx.sidebar.mode()}
       data-scrolled={state.scrolled ? "" : undefined}
-      style={{ "padding-left": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
+      style={{ "padding-left": headerPaddingLeft(ctx.sidebar.mode()) }}
     >
       <Show when={ctx.sidebar.mode() === "hidden"}>
         <span data-vxs-part="header-sidebar-room" />
@@ -79,11 +80,13 @@ export function SignatureHeader(props: SignatureHeaderProps) {
         }
       >
         <SessionTitle title={props.title} project={props.project} />
+        <SessionChips child />
       </Show>
       <span data-vxs-part="header-spacer" />
       <LivePill anchor={() => ref} />
       <Show when={props.kind === "session"}>
         <SessionTools />
+        <WalkthroughAutoStart />
       </Show>
       {props.children}
     </header>

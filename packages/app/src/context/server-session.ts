@@ -15,8 +15,11 @@ import { batch } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { ComputerScreenshotHistory } from "@/features/computer/screenshot-history"
 import { diffs as cleanDiffs, message as cleanMessage } from "@/utils/diffs"
-import { sessionNotFoundError } from "@/utils/server-errors"
+import { readSignatureMirror } from "@/signature/flag"
+import { Identifier } from "@/utils/id"
+import { isFolderGoneError, isPassingError, sessionNotFoundError } from "@/utils/server-errors"
 import { rootSession } from "@/utils/session-route"
+import { stopWaits } from "@/utils/stop-signal"
 import { dropSessionCaches, pickSessionCacheEvictions, SESSION_CACHE_LIMIT } from "./global-sync/session-cache"
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
@@ -167,6 +170,8 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
   })
   const requests = new Map<string, Promise<Session>>()
   const inflight = new Map<string, Promise<void>>()
+  // Reads of a page of older messages.
+  const older = new Map<string, Promise<void>>()
   const inflightDiff = new Map<string, Promise<void>>()
   const inflightTodo = new Map<string, Promise<void>>()
   const optimistic = new Map<string, Map<string, OptimisticItem>>()
@@ -175,6 +180,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
   const orphanParts = new Map<string, Set<string>>()
   const removedMessages = new Map<string, Set<string>>()
   const deltaBases = new Map<string, { base: string; sessionID: string }>()
+  // Words of a part that came before the ones in front of them, which the page on its way brings. A part keeps its place
+  // here until it is stored, so one that a page did not help is not read again and again.
+  const ahead = new Map<string, { sessionID: string; events: { type: string; properties?: unknown }[] }>()
   // Screenshot deletions in order (D23). A message page fetched before one of them applies it before it lands.
   const removals: { seq: number; removal: ComputerScreenshotHistory.Removal }[] = []
   let removalSeq = 0
@@ -194,9 +202,15 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     }
     delete cache.part[messageID]
   }
+  // Sessions the engine deleted, or is deleting for this client. A turn still running then goes on to its end, so events
+  // for the session arrive after it is gone; reading it again because of one only gets a 404.
+  const deleted = new Set<string>()
   const seen = new Set<string>()
   const infoSeen = new Set<string>()
   const infoRevisions = new Map<string, object>()
+  // For each read of a directory's open requests on its way, the requests an event spoke of since it began.
+  const hearing = new Set<Set<string>>()
+  const heard = (requestID: string) => hearing.forEach((ids) => ids.add(requestID))
   const pinned = new Map<string, number>()
   const generations = new Map<string, object>()
   const generation = (sessionID: string) => {
@@ -214,7 +228,12 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     at: {} as Record<string, number | undefined>,
   })
 
+  // Sessions this app made itself: there is nothing in them that was not written here.
+  const made = new Set<string>()
   const remember = (session: Session) => {
+    const before = data.info[session.id]
+    // Undone, here or in another window: a message that still waits would make that final if it went out.
+    if (before && session.revert && session.revert.messageID !== before.revert?.messageID) stopWaits(session.id)
     infoRevisions.set(session.id, {})
     setData("info", session.id, reconcile(session))
     infoSeen.delete(session.id)
@@ -261,14 +280,33 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     return session
   }
 
-  const resolve = (sessionID: string, options?: { force?: boolean }) => {
+  // How many wait for each read of a session.
+  const waiting = new WeakMap<Promise<Session>, { count: number; stop: AbortController }>()
+  /** Waits for a read until `signal`: then the next one starts anew, and this one ends unless somebody else waits. */
+  const wait = (sessionID: string, request: Promise<Session>, signal?: AbortSignal) => {
+    const read = waiting.get(request)
+    if (read) read.count++
+    signal?.addEventListener(
+      "abort",
+      () => {
+        if (requests.get(sessionID) === request) requests.delete(sessionID)
+        if (read && --read.count === 0) read.stop.abort()
+      },
+      { once: true },
+    )
+    return request
+  }
+
+  const resolve = (sessionID: string, options?: { force?: boolean; signal?: AbortSignal }): Promise<Session> => {
     const cached = data.info[sessionID]
     if (cached && !options?.force) return Promise.resolve(cached)
+    if (options?.signal?.aborted) return Promise.reject(options.signal.reason)
     const pending = requests.get(sessionID)
-    if (pending) return pending
+    if (pending) return wait(sessionID, pending, options?.signal)
+    const stop = new AbortController()
     const active = generation(sessionID)
     const revision = infoRevisions.get(sessionID)
-    const request = client.session.get({ sessionID }).then((result) => {
+    const request = client.session.get({ sessionID }, { signal: stop.signal }).then((result) => {
       if (!result.data) throw sessionNotFoundError(sessionID)
       if (generations.get(sessionID) !== active) return result.data
       // Title and archive events can keep the same timestamp. Prefer an event that arrived during the read when
@@ -283,6 +321,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       return remember(result.data)
     })
     requests.set(sessionID, request)
+    waiting.set(request, { count: 0, stop })
     const cleanup = () => {
       if (requests.get(sessionID) === request) requests.delete(sessionID)
       if (
@@ -297,7 +336,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         generations.delete(sessionID)
     }
     void request.then(cleanup, cleanup)
-    return request
+    return wait(sessionID, request, options?.signal)
   }
 
   const peekLineage = (sessionID: string) => {
@@ -430,11 +469,16 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     for (const [partID, item] of deltaBases) {
       if (evicted.has(item.sessionID)) deltaBases.delete(partID)
     }
+    for (const [partID, item] of ahead) {
+      if (evicted.has(item.sessionID)) ahead.delete(partID)
+    }
     sessionIDs.forEach((sessionID) => {
       generations.delete(sessionID)
       clearOptimistic(sessionID)
+      made.delete(sessionID)
       requests.delete(sessionID)
       inflight.delete(sessionID)
+      older.delete(sessionID)
       inflightDiff.delete(sessionID)
       inflightTodo.delete(sessionID)
       messageLoads.delete(sessionID)
@@ -541,6 +585,8 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           accumulated !== part.text
         if (preserveDelta) touched.add(part.id)
         if (load?.carriedDeltaParts.get(item.id)?.has(part.id) && !preserveDelta) touched.delete(part.id)
+        // Words this copy missed are in the page.
+        if (ahead.has(part.id) && !preserveDelta) touched.delete(part.id)
       }
       for (const partID of load?.carriedDeltaParts.get(item.id) ?? []) {
         if (!fetchedIDs.has(partID)) touched.delete(partID)
@@ -602,7 +648,19 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     })
   }
 
-  const loadMessages = async (sessionID: string, limit: number, before?: string, mode?: "replace" | "prepend") => {
+  const loadMessages = async (
+    sessionID: string,
+    limit: number,
+    before?: string,
+    mode?: "replace" | "prepend",
+  ): Promise<void> => {
+    // An older page on its way has nothing of what came since, so the newest messages are read once it is there.
+    const pending = mode === "prepend" ? undefined : older.get(sessionID)
+    if (pending) {
+      await pending.catch(() => {})
+      if (data.message[sessionID] === undefined) return
+      return loadMessages(sessionID, Math.max(limit, meta.limit[sessionID] ?? 0), before, mode)
+    }
     if (meta.loading[sessionID]) return
     const active = generation(sessionID)
     const load: MessageLoadState = {
@@ -664,6 +722,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         }
         if (messageLoads.get(sessionID) === load) messageLoads.delete(sessionID)
         if (generations.get(sessionID) === active) setMeta("loading", sessionID, false)
+        for (const item of ahead.values()) {
+          if (item.sessionID === sessionID) item.events.splice(0).forEach(apply)
+        }
       })
   }
 
@@ -679,6 +740,57 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           : loadMessages(sessionID, options?.messageLimit ?? meta.limit[sessionID] ?? initialMessagePageSize),
       ])
     })
+  }
+
+  // Of a conversation whose IDs are ahead of this device's clock, the one that sorts last: read, or given out here.
+  const lastIDs = new Map<string, string>()
+  const knownIDs = (sessionID: string) => {
+    const given = lastIDs.get(sessionID)
+    return [...(data.message[sessionID] ?? []), ...(given ? [{ id: given }] : [])]
+  }
+
+  /**
+   * Whether the messages here are the conversation: they were read, or all of them were written here, as in a session
+   * that was just made, also before its first message is there. An event brings one of them without those before it.
+   */
+  const whole = (sessionID: string) => {
+    const messages = data.message[sessionID]
+    if (!messages?.length && made.has(sessionID)) return true
+    if (!messages) return false
+    if (meta.limit[sessionID] !== undefined) return true
+    return messages.length > 0 && messages.every((message) => optimistic.get(sessionID)?.has(message.id))
+  }
+
+  /**
+   * Waits until this copy knows which message ID of the conversation sorts last, for `nextID`. One that is not read yet
+   * is read. In a conversation from before the time in an ID started over, the newest messages can be from after that
+   * day and sort first, so older ones are asked for until one of before is among them.
+   */
+  const readLastID = async (sessionID: string) => {
+    if (!whole(sessionID)) await sync(sessionID).catch(() => {})
+    const clock = Identifier.ascending("message")
+    const created = data.info[sessionID]?.time.created
+    if (created === undefined || created >= Identifier.startedOver()) return
+    const reached = (messages: Message[]) => messages.some((item) => item.time.created < Identifier.startedOver())
+    if ((Identifier.last(knownIDs(sessionID)) ?? "") > clock || reached(data.message[sessionID] ?? [])) return
+    const look = async (before?: string): Promise<void> => {
+      const response = await client.session.messages({ sessionID, limit: 20, before })
+      const messages = (response.data ?? []).map((item) => item.info)
+      const last = Identifier.last(messages)
+      if (last && last > clock) return void lastIDs.set(sessionID, last)
+      const cursor = response.response.headers.get("x-next-cursor")
+      if (cursor && !reached(messages)) return look(cursor)
+    }
+    await look().catch(() => {})
+  }
+
+  /** The ID for a message that goes out now, after every message this copy knows of (`readLastID`). */
+  const nextID = (sessionID: string) => {
+    const known = knownIDs(sessionID)
+    const id = Identifier.next(known)
+    // The clock's own follow one another. Kept, one made while the clock was wrong would outlive its correction.
+    if ((Identifier.last(known) ?? "") > Identifier.ascending("message")) lastIDs.set(sessionID, id)
+    return id
   }
 
   /**
@@ -773,10 +885,32 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     walk(data.info[sessionID]?.parentID)
   }
 
+  // The V2 engine runs the agents the desktop launches. It announces the steps it records, not the messages they change,
+  // so an open conversation is read again: once for the events that arrive while a read is under way, and with room for
+  // the messages added since the last one.
+  const rereads = new Set<string>()
+  const reread = (sessionID: string) => {
+    if (rereads.has(sessionID)) return
+    if (data.message[sessionID] === undefined && !inflight.has(sessionID)) return
+    rereads.add(sessionID)
+    void (inflight.get(sessionID) ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => {
+        rereads.delete(sessionID)
+        if (data.message[sessionID] === undefined) return
+        const loaded = meta.limit[sessionID] ?? initialMessagePageSize
+        // With older ones left to load the page is always full, and room added each time would only bring more of those.
+        const limit = meta.complete[sessionID] ? loaded + 20 : Math.max(loaded, initialMessagePageSize + 20)
+        return runInflight(inflight, sessionID, () => loadMessages(sessionID, limit))
+      })
+      .catch(() => {})
+  }
+
   const apply = (event: { type: string; properties?: unknown }) => {
     const eventID = eventSessionID(event)
+    const gone = eventID !== undefined && deleted.has(eventID)
     // A helper may already have been running when we reconnected, so learn its parent before refreshing ancestors.
-    if (eventID && spendEvent(event))
+    if (eventID && !gone && spendEvent(event))
       void resolve(eventID)
         .then(() => refreshAncestors(eventID))
         .catch(() => {})
@@ -784,6 +918,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       touch(eventID)
       if (
         !data.info[eventID] &&
+        !gone &&
         event.type !== "session.created" &&
         event.type !== "session.updated" &&
         event.type !== "session.deleted"
@@ -791,17 +926,23 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         void resolve(eventID).catch(() => {})
     }
     switch (event.type) {
-      case "session.created":
-        remember((event.properties as { info: Session }).info)
+      case "session.created": {
+        const info = (event.properties as { info: Session }).info
+        deleted.delete(info.id)
+        remember(info)
         return
+      }
       case "session.updated": {
         const info = (event.properties as { info: Session }).info
         remember(info)
-        if (info.time.archived) evict([info.id])
+        // An archived session keeps updating: a rename, a message, each agent step. What it holds stays for as long as it
+        // is open, works or waits for an answer.
+        if (info.time.archived && !protectedSessions().has(info.id)) evict([info.id])
         return
       }
       case "session.deleted": {
         const sessionID = (event.properties as { info: Session }).info.id
+        deleted.add(sessionID)
         infoSeen.delete(sessionID)
         infoRevisions.delete(sessionID)
         setData(
@@ -830,6 +971,14 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       // when no title follows. Re-read that one session; a directory re-bootstrap reloads the whole model catalog.
       case "session.next.ancillary.usage": {
         if (eventID && data.info[eventID]) void resolve(eventID, { force: true }).catch(() => {})
+        return
+      }
+      case "session.next.prompted":
+      case "session.next.tool.called":
+      case "session.next.step.ended":
+      case "session.next.step.failed":
+      case "session.next.compaction.ended": {
+        if (eventID) reread(eventID)
         return
       }
       case "message.updated": {
@@ -929,6 +1078,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         optimistic?.delete(part.id)
         if (optimistic?.size === 0) load?.optimisticParts.delete(part.messageID)
         deltaBases.delete(part.id)
+        ahead.delete(part.id)
         trackPartChange(part.sessionID, part.messageID, part.id)
         confirmOptimisticPart(part.sessionID, part.messageID, part)
         setData(
@@ -979,6 +1129,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           produce((draft) => {
             delete draft.part_text_accum_delta[props.partID]
             deltaBases.delete(props.partID)
+            ahead.delete(props.partID)
             const parts = draft.part[props.messageID]
             if (!parts) return
             const result = Binary.search(parts, props.partID, (part) => part.id)
@@ -995,11 +1146,26 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           partID: string
           field: string
           delta: string
+          at?: number
         }
         const parts = data.part[props.messageID]
-        if (!parts) return
-        const result = Binary.search(parts, props.partID, (part) => part.id)
-        if (!result.found) return
+        const result = parts ? Binary.search(parts, props.partID, (part) => part.id) : { found: false, index: 0 }
+        const field = props.field as keyof Part
+        const current = result.found ? parts?.[result.index]?.[field] : undefined
+        const held = typeof current === "string" ? current.length : 0
+        // The engine says where these words stand. A page may already hold them, or not yet the ones before them.
+        if (props.at !== undefined && (!result.found || held < props.at)) {
+          const waiting = ahead.get(props.partID)
+          const loading = messageLoads.has(props.sessionID)
+          if (!loading && (!result.found || waiting)) return
+          if (waiting) waiting.events.push(event)
+          else ahead.set(props.partID, { sessionID: props.sessionID, events: [event] })
+          if (!loading) reread(props.sessionID)
+          return
+        }
+        if (!parts || !result.found) return
+        const delta = props.at === undefined ? props.delta : props.delta.slice(held - props.at)
+        if (!delta) return
         trackPartChange(props.sessionID, props.messageID, props.partID)
         const load = messageLoads.get(props.sessionID)
         if (load) {
@@ -1010,14 +1176,12 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
           carried?.delete(props.partID)
           if (carried?.size === 0) load.carriedDeltaParts.delete(props.messageID)
         }
-        const field = props.field as keyof (typeof parts)[number]
-        const current = parts[result.index]?.[field]
         if (!deltaBases.has(props.partID) && typeof current === "string")
           deltaBases.set(props.partID, { base: current, sessionID: props.sessionID })
         setData(
           "part_text_accum_delta",
           props.partID,
-          (value) => (value ?? (typeof current === "string" ? current : "")) + props.delta,
+          (value) => (value ?? (typeof current === "string" ? current : "")) + delta,
         )
         setData(
           "part",
@@ -1026,13 +1190,14 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
             if (!draft) return
             const part = draft[result.index]
             const field = props.field as keyof typeof part
-            ;(part[field] as string) = ((part[field] as string | undefined) ?? "") + props.delta
+            ;(part[field] as string) = ((part[field] as string | undefined) ?? "") + delta
           }),
         )
         return
       }
       case "permission.asked": {
         const permission = event.properties as PermissionRequest
+        heard(permission.id)
         const permissions = data.permission[permission.sessionID]
         if (!permissions) {
           setData("permission", permission.sessionID, [permission])
@@ -1050,6 +1215,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       }
       case "permission.replied": {
         const props = event.properties as { sessionID: string; requestID: string }
+        heard(props.requestID)
         setData(
           "permission",
           props.sessionID,
@@ -1063,6 +1229,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       }
       case "question.asked": {
         const question = event.properties as QuestionRequest
+        heard(question.id)
         const questions = data.question[question.sessionID]
         if (!questions) {
           setData("question", question.sessionID, [question])
@@ -1081,6 +1248,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       case "question.replied":
       case "question.rejected": {
         const props = event.properties as { sessionID: string; requestID: string }
+        heard(props.requestID)
         setData(
           "question",
           props.sessionID,
@@ -1100,11 +1268,19 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     get: (sessionID: string) => data.info[sessionID],
     peek: (sessionID: string) => data.info[sessionID],
     remember,
+    /** As remember, for a session this app has just made. */
+    begin(session: Session) {
+      made.add(session.id)
+      return remember(session)
+    },
     resolve,
     lineage: {
       peek: peekLineage,
       async resolve(sessionID: string) {
-        const session = await resolve(sessionID)
+        // The page of a chat asks once. A folder that is not there is said at once, and today's design says it all at once.
+        const session = await (options?.retry ?? retry)(() => resolve(sessionID), {
+          retryIf: (error) => readSignatureMirror() && isPassingError(error) && !isFolderGoneError(error),
+        })
         return { session, root: await rootSession(session, resolve) }
       },
     },
@@ -1119,6 +1295,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     fresh(sessionID: string, ttl: number) {
       return Date.now() - (meta.at[sessionID] ?? 0) <= ttl
     },
+    whole,
+    readLastID,
+    nextID,
     optimistic: {
       add(input: { sessionID: string; message: Message; parts: Part[] }) {
         const parts = input.parts
@@ -1207,13 +1386,22 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         !meta.complete[sessionID] &&
         !!meta.cursor[sessionID],
       loading: (sessionID: string) => meta.loading[sessionID] ?? false,
+      /** Every message of the session is here, so what is counted in them is all there is. */
+      complete: (sessionID: string) => meta.complete[sessionID] ?? false,
       async loadMore(sessionID: string, count = historyMessagePageSize) {
         touch(sessionID)
         if (meta.loading[sessionID] || meta.complete[sessionID] || !meta.cursor[sessionID]) return
-        await loadMessages(sessionID, count, meta.cursor[sessionID], "prepend")
+        await runInflight(older, sessionID, () => loadMessages(sessionID, count, meta.cursor[sessionID], "prepend"))
       },
     },
     removeComputerScreenshots,
+    /** Whether the engine deleted this session, or is deleting it for this client: an event for it is no reason to read it. */
+    deleted: (sessionID: string) => deleted.has(sessionID),
+    /** Set before asking the engine to delete a session, and taken back when it refuses. */
+    markDeleted(sessionID: string, value = true) {
+      if (value) deleted.add(sessionID)
+      if (!value) deleted.delete(sessionID)
+    },
     evict(sessionID: string) {
       if (protectedSessions().has(sessionID)) return
       seen.delete(sessionID)
@@ -1229,6 +1417,12 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       if (count && count > 1) pinned.set(sessionID, count - 1)
     },
     apply,
+    /** Collects the permission and question requests events speak of until `stop`: newer than a list asked for before. */
+    hear() {
+      const ids = new Set<string>()
+      hearing.add(ids)
+      return { ids, stop: () => void hearing.delete(ids) }
+    },
   }
 }
 

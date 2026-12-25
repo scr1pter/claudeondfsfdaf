@@ -128,7 +128,7 @@ test("the subagent numbers on the pages are the engine's limits", async () => {
   expect(subagents).toContain(`One request may start at most ${DEFAULTS.per_request} new subagents`)
   expect(subagents).toContain(`a $${DEFAULTS.usd} spend ceiling at catalog prices`)
   expect(subagents).toContain(
-    `guests in a shared workspace get at most ${GUEST.running} running, ${GUEST.perRequest} per request and $${GUEST.usd}`,
+    "agent workspaces and Swarm workers started from a conversation share that conversation's limits and its spend ceiling",
   )
   expect(subagents).toContain(`each run up to ${DEFAULTS.running} at once`)
   expect(subagents).toContain(
@@ -251,7 +251,8 @@ test("docs-content says the new limits, labelled, and no longer that Vector sets
     ])
   const many = subagentKinds.find(([name]) => name === "How many")![1]
   expect(many).toContain(`at most ${DEFAULTS.running} subagents run at once in a conversation`)
-  expect(many).toContain(`(${GUEST.running}, ${GUEST.perRequest} and $${GUEST.usd} for guests)`)
+  expect(many).toContain(`one request starts at most ${DEFAULTS.per_request}`)
+  expect(many).toContain(`share a $${DEFAULTS.usd} spend ceiling.`)
   // Only the at-once limit makes launches wait; past the per-request count they are refused (5.B.9).
   expect(many).toContain(
     "The main agent's launches past the at-once limit wait for a free slot; past the per-request count they are refused.",

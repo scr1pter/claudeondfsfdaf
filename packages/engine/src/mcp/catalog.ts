@@ -32,6 +32,8 @@ export function defs(client: Client, timeout?: number) {
 }
 
 export interface ToolHooks {
+  /** Read as the call is made: why it may not go to the server, or undefined when it may. */
+  refusal?: () => string | undefined
   /** Runs after every call; `error` is set when the call failed. The signal is the call's abort signal. */
   onSettled?: (error: unknown, signal?: AbortSignal) => Promise<void> | void
 }
@@ -52,6 +54,8 @@ export function convertTool(mcpTool: MCPToolDef, client: Client, timeout?: numbe
       // Clients are created through ./sdk, so by now this resolves to the module already loaded.
       const { CallToolResultSchema } = await import("./sdk")
       ReviewMcp.checkCall(options.abortSignal)
+      const refusal = hooks?.refusal?.()
+      if (refusal) throw new Error(refusal)
       const result = await client
         .callTool(
           {
@@ -124,6 +128,19 @@ export function fetch<T extends { name: string }>(
     }),
     Effect.orElseSucceed(() => undefined),
   )
+}
+
+const SERVER = Symbol("vector.mcp.server")
+
+/** Marks a tool with the server it comes from. A copy of the tool keeps the mark, and nothing sends it. */
+export function fromServer(tool: Tool, server: string): Tool {
+  return Object.assign(tool, { [SERVER]: server })
+}
+
+/** The MCP server a tool comes from, or undefined for one of Vector's own. */
+export function serverOf(tool: Tool): string | undefined {
+  const server: unknown = Reflect.get(tool, SERVER)
+  return typeof server === "string" ? server : undefined
 }
 
 export const sanitize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "_")

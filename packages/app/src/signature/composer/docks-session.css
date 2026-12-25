@@ -1,0 +1,836 @@
+/*
+ * The docks of docks-session.tsx (SessionTools board, view=docks and docks2; BLEND 4.6 for the two it does not draw):
+ * the question, the ask before a tool, the todos, the rolled back messages and the stopped subagents. docks.css has
+ * the column they stand in. Every selector starts with html[data-shell="signature"], so the old shell never sees a
+ * rule from here.
+ */
+
+/* ---- What the docks share ---- */
+
+html[data-shell="signature"] [data-vxs-ask] {
+  display: contents;
+}
+
+html[data-shell="signature"] [data-vxs-composer="question"],
+html[data-shell="signature"] [data-vxs-composer="ask"],
+html[data-shell="signature"] [data-vxs-composer="revert"],
+html[data-shell="signature"] [data-vxs-composer="interrupted"],
+html[data-shell="signature"] [data-vxs-composer="todo"] > section {
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="question"],
+html[data-shell="signature"] [data-vxs-composer="ask"] {
+  background: var(--vxs-raised);
+  box-shadow: var(--vxs-raised-highlight);
+}
+
+/* Bars and pills are 7 px round on this board, whatever their height. */
+html[data-shell="signature"]
+  :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="interrupted"])
+  [data-component="vxs-button"]:is([data-kind="secondary"], [data-kind="primary"]) {
+  border-radius: 7px;
+}
+html[data-shell="signature"]
+  :is([data-vxs-composer="question"], [data-vxs-composer="interrupted"])
+  [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+/* The chevron of a dock that opens and closes. */
+html[data-shell="signature"]
+  :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="todo"])
+  [data-component="vxs-icon-button"]
+  > svg,
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="chevron"] > svg,
+html[data-shell="signature"] [data-vxs-composer="todo"] [data-action="session-todo-toggle-button"] > svg {
+  transition: transform 140ms var(--vxs-ease);
+}
+html[data-shell="signature"]
+  :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="todo"])
+  [data-turned]
+  > svg {
+  transform: rotate(180deg);
+}
+
+/* Focus. The old shell's ring for every button is !important and stands outside; what is in a box that scrolls or
+   clips needs its ring inside, and the answer field has a line of its own. Only an !important rule in the base layer
+   wins over it (ui/signature/base-overrides.css). */
+@layer base {
+  html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-option"]:focus-visible,
+  html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-progress-segment"]:focus-visible,
+  html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="toggle"]:focus-visible,
+  html[data-shell="signature"] [data-vxs-composer="todo"] [data-action="session-todo-toggle"]:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: -2px !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="ask"] :is([data-component="button"], pre):focus-visible,
+  html[data-shell="signature"] [data-vxs-composer="suggestion"] > button:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-custom-input"]:focus-visible {
+    outline: none !important;
+  }
+}
+
+/* ---- The question ---- */
+
+html[data-shell="signature"] [data-vxs-composer="question"] {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--question-prompt-max-height, min(calc(60dvh / var(--vxs-zoom, 1)), 640px));
+  padding: 8px 14px 12px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="question"] > [data-slot="head"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin-right: -8px;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] > [data-slot="head"] > svg {
+  flex: none;
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="title"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-progress"] {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-progress-segment"] {
+  display: grid;
+  flex: 0 1 auto;
+  place-items: center;
+  width: 18px;
+  min-width: 8px;
+  height: 24px;
+  padding: 0 1px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+}
+/* The one shown, the ones answered and the ones to come: each at least 3:1 on the dock. */
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-progress-segment"]::after {
+  content: "";
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.38);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="question"]
+  [data-slot="question-progress-segment"][data-answered="true"]::after {
+  background: rgba(182, 159, 247, 0.6);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="question"]
+  [data-slot="question-progress-segment"][data-active="true"]::after {
+  background: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-text"] {
+  flex: none;
+  max-height: calc(20dvh / var(--vxs-zoom, 1));
+  margin-top: 2px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  user-select: text;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-text"][data-short] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-hint"] {
+  flex: none;
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* The answers scroll when the window is too low for them. */
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-options"] {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  margin: 6px -6px 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-option"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  transition: background-color 120ms var(--vxs-ease);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="question"]
+  [data-slot="question-option"]:is(:hover, [data-picked="true"]) {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-option"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"] {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--vxs-text-3);
+  border-radius: 50%;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"][data-type="checkbox"] {
+  border-radius: 4px;
+  color: #ffffff;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"][data-picked="true"] {
+  border-color: var(--vxs-accent-text);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="question"]
+  [data-slot="mark"][data-type="checkbox"][data-picked="true"] {
+  border-color: var(--vxs-accent-strong);
+  background: var(--vxs-accent-strong);
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="dot"] {
+  position: absolute;
+  top: 2.5px;
+  left: 2.5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"][data-picked="false"] > * {
+  opacity: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-option-main"] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="option-label"] {
+  min-height: 19px;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="code"] {
+  font-family: var(--vxs-font-mono);
+  font-size: 12px;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="option-description"] {
+  overflow-wrap: anywhere;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="option-description"][data-short] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The field's line is a shadow, not a border: it grows with what is typed, and a border would not be counted. */
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-custom-input-wrap"] {
+  flex: none;
+  padding: 0 8px 4px 32px;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-custom-input"] {
+  display: block;
+  width: 100%;
+  min-height: 28px;
+  max-height: 136px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  box-shadow: inset 0 0 0 1px var(--vxs-hairline);
+  outline: none;
+  resize: none;
+  scrollbar-width: none;
+  font: inherit;
+  color: inherit;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-custom-input"]::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-custom-input"]:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--vxs-focus);
+}
+
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-footer"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-footer"] > [data-kind="ghost"] {
+  margin-left: -8px;
+}
+html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="room"] {
+  flex: 1;
+}
+
+/* ---- The ask before a tool: today's dock (session-permission-dock.tsx) on the card of the command ask ---- */
+
+html[data-shell="signature"] [data-vxs-composer="ask"] {
+  padding: 12px 14px;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="dock-prompt"][data-kind="permission"] {
+  max-height: min(calc(60dvh / var(--vxs-zoom, 1)), 640px);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-dock-surface] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-body"] {
+  gap: 0;
+  padding: 0;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-content"] {
+  gap: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-row"] {
+  display: block;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-row"][data-variant="header"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-spacer"] {
+  display: none;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-icon"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-icon"] [data-component="icon"] {
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-needs);
+  /* The sign is drawn from a shared symbol: a rule for its path does not reach it, what it inherits does. */
+  stroke-width: 1.75;
+}
+/* The old shell's icon, with the line of this one's. */
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-icon"] path {
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-header-title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] {
+  margin-top: 6px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] strong {
+  font-weight: 600;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] + [data-slot="permission-hint"] {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-hint"] {
+  margin-top: 4px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-patterns"] {
+  flex-flow: row wrap;
+  gap: 4px 6px;
+  margin: 8px 0 0;
+  padding: 0;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-patterns"] code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  font: 400 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-patterns"] [data-slot="permission-hint"] {
+  flex: 0 0 100%;
+  margin-top: 0;
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  :is([data-slot="permission-statement"], [data-component="connect-permission-patch"]) {
+  gap: 4px;
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-statement"] > div:first-child,
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="connect-permission-patch-title"] {
+  margin: 0 0 4px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] pre {
+  padding: 8px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  font: 400 12px/18px var(--vxs-font-mono);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer"] {
+  margin-top: 12px;
+  padding: 0;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] {
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The plan of a workflow (features/background-tasks/workflow-dialog.tsx), in the dock's own sizes and colours. */
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow-plan"] {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow-plan"] * {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow-plan"] > :first-child {
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-component="workflow-plan"]
+  [data-slot="workflow-plan-ceilings"] {
+  color: var(--vxs-text-3);
+}
+
+/* The ask's buttons are the old shell's, drawn as the recipes draw theirs (ui/signature/recipes/button.css). */
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-component="button"] {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  font: 500 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text);
+  cursor: default;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] [data-variant="ghost"] {
+  border-width: 0;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="ghost"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="secondary"] {
+  border-color: var(--vxs-hairline-strong);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="secondary"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="primary"] {
+  padding: 0 12px;
+  border-width: 0;
+  background: var(--vxs-text);
+  font-weight: 600;
+  color: var(--vxs-main);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="primary"]:hover {
+  background: #ffffff;
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  :is([data-variant="ghost"], [data-variant="secondary"]):active {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-component="button"]:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* An ask to use the computer: the app's own icon, then what it would do, a line each. */
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-computer-ask] [data-slot="permission-icon"]:has(img) {
+  width: 20px;
+  height: 20px;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="computer-permission-details"] {
+  gap: 4px;
+  padding: 4px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="computer-permission-details"]
+  [data-variant="warning"] {
+  color: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="computer-permission-details"] [data-variant="hint"] {
+  color: var(--vxs-text-3);
+}
+
+/* ---- The todos ---- */
+
+/* The 8 px under the dock are inside it, so they come and go with it (the region animates its height). */
+html[data-shell="signature"] [data-vxs-composer="todo"] {
+  padding-bottom: 8px;
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] > section {
+  margin-bottom: 0;
+  overflow: hidden;
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] [data-action="session-todo-toggle"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 6px 0 12px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  text-align: left;
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] [data-slot="count"] {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] [data-slot="session-todo-preview"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] [data-action="session-todo-toggle-button"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"]
+  [data-vxs-composer="todo"]
+  [data-action="session-todo-toggle"]:hover
+  [data-action="session-todo-toggle-button"] {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] [data-slot="session-todo-list"] {
+  max-height: 168px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 12px 8px;
+  overflow: hidden auto;
+  overflow-anchor: none;
+  list-style: none;
+  scrollbar-width: none;
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] li {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 24px;
+  box-sizing: border-box;
+  padding: 3px 0;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] li > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] li [data-slot="state"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] li:is([data-state="completed"], [data-state="cancelled"]) {
+  color: var(--vxs-text-3);
+  text-decoration: line-through;
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] li[data-state="completed"] > svg {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] li[data-state="in_progress"] > svg {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-vxs-composer="todo"] [data-vxs-orbit] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 1.6s linear infinite;
+}
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-composer="todo"] [data-vxs-orbit],
+html[data-shell="signature"][data-vector-reduce-animations="true"] [data-vxs-composer="todo"] [data-vxs-orbit] {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-composer="todo"] [data-vxs-orbit] {
+    animation: none;
+  }
+}
+
+/* ---- The rolled back messages ---- */
+
+html[data-shell="signature"] [data-vxs-composer="revert"] {
+  overflow: hidden;
+}
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="toggle"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 10px 0 12px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="toggle"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="count"] {
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-composer="revert"] :is([data-slot="preview"], [data-slot="text"]) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="preview"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="chevron"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="list"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 176px;
+  box-sizing: border-box;
+  padding: 0 6px 8px 12px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="row"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+}
+
+/* What a rewind could not take back. */
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="note"] {
+  margin: 0;
+  padding: 0 12px 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* ---- The stopped subagents ---- */
+
+html[data-shell="signature"] [data-vxs-composer="interrupted"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 6px 6px 12px;
+}
+html[data-shell="signature"] [data-vxs-composer="interrupted"] > svg {
+  flex: none;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-composer="interrupted"] [data-slot="text"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* ---- The suggestions over the box ---- */
+
+html[data-shell="signature"] [data-vxs-composer="suggestion"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 14px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > svg {
+  flex: none;
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] [data-slot="choice"] {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-slot="caution"] {
+  flex: none;
+  white-space: nowrap;
+  color: var(--vxs-needs);
+}
+/* 20 px to look at, 24 px to hit. */
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > button {
+  position: relative;
+  flex: none;
+  height: 20px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font: 600 11px/14px var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > button::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-use"] {
+  background: var(--vxs-accent-strong);
+  color: #ffffff;
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-use"]:hover {
+  filter: brightness(1.1);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-dismiss"] {
+  padding: 0 8px;
+  font-weight: 500;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-dismiss"]:hover {
+  color: var(--vxs-text);
+}
+
+/* ---------- The end of a turn that a denied step stopped ---------- */
+
+html[data-shell="signature"] [data-vxs-denied] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 4px 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-denied]::before,
+html[data-shell="signature"] [data-vxs-denied]::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--vxs-hairline);
+}

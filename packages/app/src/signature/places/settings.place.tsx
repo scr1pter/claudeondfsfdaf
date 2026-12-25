@@ -4,6 +4,9 @@ import { definePlace } from "../registry/places"
 
 // Loaded when Settings opens: the place registry is read at start.
 const SettingsShell = lazy(() => import("../settings/shell").then((module) => ({ default: module.SettingsShell })))
+const SettingsServerScope = lazy(() =>
+  import("../settings/server-scope").then((module) => ({ default: module.SettingsServerScope })),
+)
 
 export default definePlace({
   id: "settings",
@@ -11,9 +14,12 @@ export default definePlace({
   glyph: "gear",
   component: (props) => (
     <Suspense>
-      <SettingsShell rest={props.rest} />
+      <SettingsServerScope>
+        <SettingsShell rest={props.rest} />
+      </SettingsServerScope>
     </Suspense>
   ),
   sidebarSelect: "none",
   header: "none",
+  cover: "window",
 })

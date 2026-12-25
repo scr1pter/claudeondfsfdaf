@@ -7,8 +7,11 @@
 
 export type Viewport = { width: number; height: number }
 
-/** A rectangle in window pixels (the cropped shot's own coordinates) that the comparison ignores. */
-export type Mask = { x: number; y: number; width: number; height: number; note?: string }
+/**
+ * A rectangle in window pixels (the cropped shot's own coordinates) that the comparison ignores. With `words` only the
+ * copy check ignores it: its pixels are still compared.
+ */
+export type Mask = { x: number; y: number; width: number; height: number; note?: string; words?: boolean }
 
 /** A step run in the app after it has loaded and before the shot. */
 export type Action =
@@ -35,6 +38,12 @@ export type StatePatch = {
   actions?: Action[]
   /** Regions the comparison ignores, in window pixels. Patches add to the list. */
   masks?: Mask[]
+  /** The page's words are text again here, so the masks of other tweaks that leave words out are dropped. */
+  allWords?: boolean
+  /** The state is the page's own launch screen (features/launch), so the shot does not wait for it to leave. */
+  launching?: boolean
+  /** The other tweaks' patches are left out: this state starts from `base`, not from what the default view sets up. */
+  alone?: boolean
 }
 
 export type BoardStates = {
@@ -43,10 +52,14 @@ export type BoardStates = {
   viewport: Viewport
   /** Every tweak's default value, as the board's data-props gives it (strings). */
   defaults: Record<string, string>
+  /** Values the board always gets, where the version the app follows is not the board's own default. */
+  always?: Record<string, string>
   /** Applied to every state first. */
   base: StatePatch
   /** tweak -> value -> patch, for the values the gate checks. A value missing here is not part of the gate. */
   tweaks: Record<string, Record<string, StatePatch>>
+  /** Tweaks the board reads only next to another one's value. The gate checks their values through `pairs` alone. */
+  dependent?: string[]
   /** Dependent combinations the board defines (one pair of tweak values per entry), checked as one state each. */
   pairs?: Record<string, string>[]
 }
@@ -55,8 +68,10 @@ export type State = {
   /** `Chat:default`, or `Chat:sidebar=rail,view=new` (tweaks sorted, defaults left out). */
   id: string
   board: string
-  /** The tweak values that differ from the default. The board is shot with these. */
+  /** The tweak values that differ from the default. */
   props: Record<string, string>
+  /** What the board is shot with: `props`, and the values it always gets. */
+  drawn: Record<string, string>
   viewport: Viewport
   route: Route
   scenario: string
@@ -65,6 +80,7 @@ export type State = {
   settings: Record<string, unknown>
   actions: Action[]
   masks: Mask[]
+  launching: boolean
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -112,6 +128,7 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     id: stateId(def.board, props),
     board: def.board,
     props,
+    drawn: { ...def.always, ...props },
     viewport: def.viewport,
     route: "session",
     scenario: "base",
@@ -120,6 +137,7 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     settings: {},
     actions: [],
     masks: [],
+    launching: false,
   }
   const apply = (patch: StatePatch | undefined) => {
     if (!patch) return
@@ -129,14 +147,15 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     if (patch.storage) state.storage = { ...state.storage, ...patch.storage }
     if (patch.settings) state.settings = merge(state.settings, patch.settings)
     if (patch.actions) state.actions = [...state.actions, ...patch.actions]
+    if (patch.allWords) state.masks = state.masks.filter((mask) => !mask.words)
     if (patch.masks) state.masks = [...state.masks, ...patch.masks]
+    if (patch.launching !== undefined) state.launching = patch.launching
   }
   apply(def.base)
   // The board's own tweak order decides which patch wins when two touch the same field.
-  for (const key of Object.keys(def.defaults)) {
-    const value = props[key] ?? def.defaults[key]!
-    apply(def.tweaks[key]?.[value])
-  }
+  const patches = Object.keys(def.defaults).map((key) => def.tweaks[key]?.[props[key] ?? def.defaults[key]!])
+  const alone = patches.find((patch) => patch?.alone)
+  for (const patch of alone ? [alone] : patches) apply(patch)
   return state
 }
 
@@ -152,6 +171,7 @@ export function expandStates(def: BoardStates): State[] {
   }
   add({})
   for (const [tweak, values] of Object.entries(def.tweaks)) {
+    if (def.dependent?.includes(tweak)) continue
     for (const value of Object.keys(values)) add({ [tweak]: value })
   }
   for (const pair of def.pairs ?? []) add(pair)

@@ -332,85 +332,8 @@
   border-color: rgba(255, 255, 255, 0.1);
 }
 
-/* ---- sign-in page (/login) ------------------------------------------------ */
-/* Two equal columns: Vector's aurora on the left under the logo, the form on the right in a
-   384px column. Under 768px the art goes and the form fills the page. */
-
-.signin {
-  position: relative;
-  min-height: 100vh;
-  min-height: 100svh;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  color: #eee7f7;
-  color-scheme: dark;
-  background:
-    radial-gradient(120% 55% at 0% 0%, rgba(105, 66, 180, 0.2), transparent 70%),
-    linear-gradient(180deg, #120d1d, #08060d 72%);
-  font-family: var(--font-sans);
-}
-
-.signin-top {
-  position: absolute;
-  top: 19px;
-  left: 44px;
-  z-index: 2;
-}
-
-.signin-logo {
-  min-height: 44px;
-  margin: -9px 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  color: #f4effb;
-  border-radius: 10px;
-  text-decoration: none;
-}
-
-.signin-logo img {
-  display: block;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-}
-
-.signin-logo svg {
-  display: block;
-  width: 80px;
-  height: 14px;
-}
-
-.signin-art {
-  position: relative;
-  overflow: hidden;
-  background:
-    radial-gradient(80% 50% at 100% 0%, rgba(124, 84, 214, 0.16), transparent 70%),
-    radial-gradient(110% 70% at 0% 100%, rgba(143, 82, 255, 0.3), transparent 62%),
-    linear-gradient(180deg, #160f26 0%, #1d1332 46%, #2b1a45 100%);
-}
-
-/* The desktop app's chat backdrop, rising from the bottom-left edge of the panel. */
-.signin-art::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: 62%;
-  background: url("/vector-space-backdrop.png") left bottom / cover no-repeat;
-  -webkit-mask-image: linear-gradient(to top, #000 50%, transparent);
-  mask-image: linear-gradient(to top, #000 50%, transparent);
-}
-
-.signin-panel {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 0 40px 48px;
-  background: rgba(12, 9, 18, 0.72);
-  border-left: 1px solid rgba(206, 182, 255, 0.1);
-}
+/* ---- sign-in form -------------------------------------------------------- */
+/* A 384px column. The page round it on /login is login.astro's own. */
 
 .signin-form {
   width: min(384px, 100%);
@@ -701,26 +624,6 @@
 }
 
 @media (max-width: 767px) {
-  .signin {
-    grid-template-columns: 1fr;
-  }
-
-  .signin-art {
-    display: none;
-  }
-
-  .signin-top {
-    top: 20px;
-    left: 20px;
-  }
-
-  /* Centred a little above the middle, so the heading sits about a quarter of the way down. */
-  .signin-panel {
-    padding: 64px 20px 112px;
-    background: transparent;
-    border-left: 0;
-  }
-
   .signin-form h1 {
     font-size: 32px;
   }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { describeMasks, diffText, normalizeText, pngSize, windowChromeMasks } from "../e2e/tools/signature-compare"
-import { pinPane } from "../e2e/tools/board-shot"
+import { keepPaneBeside, pinPane } from "../e2e/tools/board-shot"
 import { wallCss } from "../e2e/tools/signature-shot"
 import { SETTINGS_KEY, SIGNATURE_MIRROR_KEY, signatureStorage } from "../e2e/signature/flag"
 import chat from "../e2e/tools/signature-states/Chat"
@@ -48,6 +48,14 @@ describe("signature states", () => {
     expect(state.props).toEqual({ view: "b", side: "shut" })
   })
 
+  test("a state that stands alone takes the base and nothing of the other tweaks", () => {
+    const states = { ...def, tweaks: { ...def.tweaks, side: { shut: { alone: true, storage: { three: "3" } } } } }
+    const state = stateFor(states, { view: "b", side: "shut" })
+    expect(state.storage).toEqual({ ...def.base.storage, three: "3" })
+    expect(state.actions).toEqual(def.base.actions ?? [])
+    expect(state.id).toBe("Demo:side=shut,view=b")
+  })
+
   test("a value equal to the default is the default state", () => {
     expect(stateFor(def, { view: "a" }).id).toBe("Demo:default")
     expect(() => stateFor(def, { nope: "x" })).toThrow()
@@ -78,13 +86,13 @@ describe("signature states", () => {
 describe("signature flag seed", () => {
   test("writes the flag into settings.v3 and the first-paint mirror", () => {
     const entries = signatureStorage()
-    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ shell: { signature: true } })
+    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ shell: { signatureChoice: true } })
     expect(entries[SIGNATURE_MIRROR_KEY]).toBe("1")
   })
 
   test("off seeds the old shell and keeps the caller's settings and entries", () => {
     const entries = signatureStorage({ on: false, settings: { general: { a: 1 }, shell: { other: 2 } }, storage: { k: "v" } })
-    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ general: { a: 1 }, shell: { other: 2, signature: false } })
+    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ general: { a: 1 }, shell: { other: 2, signatureChoice: false } })
     expect(entries[SIGNATURE_MIRROR_KEY]).toBe("0")
     expect(entries.k).toBe("v")
   })
@@ -254,5 +262,29 @@ describe("signature board pane", () => {
     const pane = draw(320.34, "absolute")
     expect(pinPane("#window")).toBeUndefined()
     expect(pane.getBoundingClientRect().width).toBe(320.34)
+  })
+})
+
+describe("signature board pane beside the chat", () => {
+  // The chat ends at 600; a pane drawn at that height or lower has wrapped below it.
+  const draw = (top: number, basis: string) => {
+    document.body.innerHTML = `<div id="window"><div id="row" style="display: flex; flex-direction: row; flex-wrap: wrap"><main style="position: relative"></main><aside style="position: relative; flex: 1 1 ${basis}"></aside></div></div>`
+    document.querySelector("main")!.getBoundingClientRect = () => new DOMRect(0, 44, 800, 556)
+    const pane = document.querySelector<HTMLElement>("aside")!
+    pane.getBoundingClientRect = () => new DOMRect(0, top, 699, 856)
+    keepPaneBeside("#window")
+    return { wrap: document.querySelector<HTMLElement>("#row")!.style.flexWrap, shrink: pane.style.flexShrink }
+  }
+
+  test("a pane that wrapped comes back beside the chat at the width the board gives it", () => {
+    expect(draw(600, "699px")).toEqual({ wrap: "nowrap", shrink: "0" })
+  })
+
+  test("a pane without a width of its own may still shrink", () => {
+    expect(draw(600, "auto")).toEqual({ wrap: "nowrap", shrink: "1" })
+  })
+
+  test("a pane already beside the chat is left alone", () => {
+    expect(draw(44, "699px")).toEqual({ wrap: "wrap", shrink: "1" })
   })
 })

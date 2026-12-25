@@ -39,8 +39,12 @@ import { useFileComponent } from "@vectordevai/ui/context/file"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { type UiI18n, useI18n } from "@vectordevai/ui/context/i18n"
 import { BasicTool, GenericTool } from "./basic-tool"
+import { AgentBrief } from "@vectordevai/core/agent-brief"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
-import { vxsDuration, vxsShellResult } from "../signature/copy"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
+import { getDiagnostics, type Diagnostic } from "./message-part-diagnostics"
+import { vxsCopy, vxsDuration, vxsErrorResult, vxsShellResult } from "../signature/copy"
+import { refusal, refusedTitle } from "../signature/refused"
 import { Orbit, ToolGlyph } from "../signature/tool-glyph"
 import { Accordion } from "@vectordevai/ui/accordion"
 import { StickyAccordionHeader } from "@vectordevai/ui/sticky-accordion-header"
@@ -86,12 +90,18 @@ import { chipTitle, cites, decorateCitations, delivered, segments, type Knowledg
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Hands } from "@vectordevai/core/computer/hands"
 import { computerLabel } from "./computer-labels"
+import { computerMentions, mentionRanges } from "./computer-mentions"
 import { ComputerRunCard } from "./computer-tool"
 import { WorkflowPart, worktreeChip } from "./workflow-part"
 
 async function writeClipboard(text: string): Promise<boolean> {
   const body = typeof document === "undefined" ? undefined : document.body
   if (body) {
+    // The text field takes the focus and the selection, so both go back to where they were: the button that was
+    // pressed, or the caret in the message box.
+    const focused = document.activeElement
+    const selection = document.getSelection()
+    const ranges = Array.from({ length: selection?.rangeCount ?? 0 }, (_, index) => selection!.getRangeAt(index))
     const textarea = document.createElement("textarea")
     textarea.value = text
     textarea.setAttribute("readonly", "")
@@ -102,6 +112,12 @@ async function writeClipboard(text: string): Promise<boolean> {
     textarea.select()
     const copied = document.execCommand("copy")
     body.removeChild(textarea)
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+    // A text field keeps its own caret, and a selection of the page would take it away.
+    if (!(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
+      selection?.removeAllRanges()
+      ranges.forEach((range) => selection?.addRange(range))
+    }
     if (copied) return true
   }
 
@@ -154,25 +170,7 @@ function ShellSubmessage(props: { text: string; animate?: boolean }) {
   )
 }
 
-interface Diagnostic {
-  range: {
-    start: { line: number; character: number }
-    end: { line: number; character: number }
-  }
-  message: string
-  severity?: number
-}
-
-function getDiagnostics(
-  diagnosticsByFile: Record<string, Diagnostic[]> | undefined,
-  filePath: string | undefined,
-): Diagnostic[] {
-  if (!diagnosticsByFile || !filePath) return []
-  const diagnostics = diagnosticsByFile[filePath] ?? []
-  return diagnostics.filter((d) => d.severity === 1).slice(0, 3)
-}
-
-function DiagnosticsDisplay(props: { diagnostics: Diagnostic[] }): JSX.Element {
+export function DiagnosticsDisplay(props: { diagnostics: Diagnostic[] }): JSX.Element {
   const i18n = useI18n()
   return (
     <Show when={props.diagnostics.length > 0}>
@@ -618,7 +616,8 @@ function taskSession(
     .sort((a, b) => (b.time.created ?? 0) - (a.time.created ?? 0))[0]?.id
 }
 
-const HIDDEN_TOOLS = new Set(["todowrite"])
+// A plan's progress shows in the Plan pane, as the todo list shows in its dock.
+const HIDDEN_TOOLS = new Set(["todowrite", "plan_step"])
 
 function list<T>(value: T[] | undefined | null, fallback: T[]) {
   if (Array.isArray(value)) return value
@@ -842,7 +841,24 @@ function contextToolDetail(part: ToolPart): string | undefined {
   return undefined
 }
 
-function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>) {
+type ContextTrigger = {
+  title: string
+  subtitle?: string
+  args?: string[]
+  /** Signature: the folder a search looked in ("Searched modelEvidence in packages/app/src"). */
+  place?: string
+}
+
+function searchedTrigger(part: ToolPart, folder: string): ContextTrigger {
+  const include = part.state.input.include
+  return {
+    title: vxsCopy.searched,
+    subtitle: String(part.state.input.pattern),
+    place: [folder.replace(/^[/\\]+/, ""), typeof include === "string" ? include : ""].filter(Boolean).join("/"),
+  }
+}
+
+function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>): ContextTrigger {
   const input = (part.state.input ?? {}) as Record<string, unknown>
   const path = typeof input.path === "string" ? input.path : "/"
   const filePath = typeof input.filePath === "string" ? input.filePath : undefined
@@ -1066,13 +1082,24 @@ export function ContextToolGroup(props: {
 }) {
   const i18n = useI18n()
   const vxs = useSignatureAppearance()
+  const data = useData()
   const [localOpen, setLocalOpen] = createSignal(false)
   const open = () => props.open ?? localOpen()
   const pending = createMemo(
     () =>
       !!props.busy || props.parts.some((part) => part.state.status === "pending" || part.state.status === "running"),
   )
-  const summary = createMemo(() => contextToolSummary(props.parts))
+  const counts = createMemo(() => {
+    const summary = contextToolSummary(props.parts)
+    const item = (key: "read" | "search" | "list") => ({
+      key,
+      count: summary[key],
+      one: i18n.t(`ui.messagePart.context.${key}.one`),
+      other: i18n.t(`ui.messagePart.context.${key}.other`),
+    })
+    // The boards count searches first: "1 search, 2 reads".
+    return vxs() ? [item("search"), item("read"), item("list")] : [item("read"), item("search"), item("list")]
+  })
   const handleOpenChange = (value: boolean) => {
     if (props.open === undefined) setLocalOpen(value)
     props.onOpenChange?.(value)
@@ -1112,29 +1139,13 @@ export function ContextToolGroup(props: {
               data-slot="context-tool-group-summary"
               class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-normal text-text-base"
             >
-              <AnimatedCountList
-                items={[
-                  {
-                    key: "read",
-                    count: summary().read,
-                    one: i18n.t("ui.messagePart.context.read.one"),
-                    other: i18n.t("ui.messagePart.context.read.other"),
-                  },
-                  {
-                    key: "search",
-                    count: summary().search,
-                    one: i18n.t("ui.messagePart.context.search.one"),
-                    other: i18n.t("ui.messagePart.context.search.other"),
-                  },
-                  {
-                    key: "list",
-                    count: summary().list,
-                    one: i18n.t("ui.messagePart.context.list.one"),
-                    other: i18n.t("ui.messagePart.context.list.other"),
-                  },
-                ]}
-                fallback=""
-              />
+              {/* Signature writes the counts as words on the page, not as rolling digits. */}
+              <Show when={vxs()} fallback={<AnimatedCountList items={counts()} fallback="" />}>
+                {counts()
+                  .filter((item) => item.count > 0)
+                  .map((item) => (item.count === 1 ? item.one : item.other).replace("{{count}}", String(item.count)))
+                  .join(", ")}
+              </Show>
             </span>
           </span>
           <Collapsible.Arrow />
@@ -1144,7 +1155,16 @@ export function ContextToolGroup(props: {
         <div data-component="context-tool-group-list">
           <Index each={props.parts}>
             {(partAccessor) => {
-              const trigger = createMemo(() => contextToolTrigger(partAccessor(), i18n))
+              const trigger = createMemo(() => {
+                const part = partAccessor()
+                if (vxs() && (part.tool === "grep" || part.tool === "glob") && part.state.input?.pattern)
+                  return searchedTrigger(
+                    part,
+                    relativizeProjectPath(String(part.state.input.path ?? ""), data.directory),
+                  )
+                return contextToolTrigger(part, i18n)
+              })
+              const results = createMemo(() => searchResults(partAccessor()))
               const running = createMemo(
                 () => partAccessor().state.status === "pending" || partAccessor().state.status === "running",
               )
@@ -1166,10 +1186,18 @@ export function ContextToolGroup(props: {
                         <div data-slot="basic-tool-tool-info-structured">
                           <div data-slot="basic-tool-tool-info-main">
                             <span data-slot="basic-tool-tool-title">
-                              <TextShimmer text={trigger().title} active={running()} />
+                              <TextShimmer text={trigger().title} active={running() && !vxs()} />
                             </span>
-                            <Show when={!running() && trigger().subtitle}>
+                            <Show when={(!running() || vxs()) && trigger().subtitle}>
                               <span data-slot="basic-tool-tool-subtitle">{trigger().subtitle}</span>
+                            </Show>
+                            <Show when={trigger().place}>
+                              {(place) => (
+                                <>
+                                  <span data-slot="vxs-tool-word">{vxsCopy.searchedIn}</span>
+                                  <span data-slot="basic-tool-tool-arg">{place()}</span>
+                                </>
+                              )}
                             </Show>
                             <Show when={!running() && trigger().args?.length}>
                               <For each={trigger().args}>
@@ -1180,6 +1208,9 @@ export function ContextToolGroup(props: {
                         </div>
                       </div>
                     </div>
+                    <Show when={vxs() && results()}>
+                      {(count) => <span data-slot="vxs-tool-result">{vxsCopy.results(count().total)}</span>}
+                    </Show>
                   </div>
                 </div>
               )
@@ -1189,6 +1220,14 @@ export function ContextToolGroup(props: {
       </Collapsible.Content>
     </Collapsible>
   )
+}
+
+/** The whole number of hits a finished search recorded; one that was cut short does not know it. */
+function searchResults(part: ToolPart) {
+  if (part.state.status !== "completed" || part.state.metadata.truncated === true) return
+  if (part.tool === "grep" && typeof part.state.metadata.matches === "number")
+    return { total: part.state.metadata.matches }
+  if (part.tool === "glob" && typeof part.state.metadata.count === "number") return { total: part.state.metadata.count }
 }
 
 export function UserMessageDisplay(props: {
@@ -1216,7 +1255,13 @@ export function UserMessageDisplay(props: {
   )
   const hosted = createMemo(() => hostedJobNote(textPart()))
 
-  const text = createMemo(() => cleanVisibleUserText(textPart()?.text || ""))
+  // Signature: the first message of an agent in a workspace of its own shows what the person asked. What Vector wrote
+  // around it stays in a closed row.
+  const brief = createMemo(() => {
+    const read = vxs() ? AgentBrief.read(textPart()?.text ?? "") : undefined
+    return read?.task ? read : undefined
+  })
+  const text = createMemo(() => cleanVisibleUserText(brief()?.task ?? textPart()?.text ?? ""))
 
   const files = createMemo(() => (props.parts?.filter((p) => p.type === "file") as FilePart[]) ?? [])
 
@@ -1268,15 +1313,17 @@ export function UserMessageDisplay(props: {
   const revert = () => {
     const act = props.actions?.revert
     if (!act || busy()) return
-    setState("busy", true)
-    void Promise.resolve()
-      .then(() =>
+    // Before the button turns off: off, it loses the keyboard at once, and a question that is cancelled gives it back to
+    // what had it when it was asked.
+    void new Promise((resolve) =>
+      resolve(
         act({
           sessionID: props.message.sessionID,
           messageID: props.message.id,
         }),
-      )
-      .finally(() => setState("busy", false))
+      ),
+    ).finally(() => setState("busy", false))
+    setState("busy", true)
   }
 
   return (
@@ -1301,6 +1348,14 @@ export function UserMessageDisplay(props: {
                   onClick={() => {
                     if (type === "image") openImagePreview(file.url, name)
                   }}
+                  role={vxs() && type === "image" ? "button" : undefined}
+                  tabIndex={vxs() && type === "image" ? 0 : undefined}
+                  aria-label={vxs() && type === "image" ? name : undefined}
+                  onKeyDown={(event) => {
+                    if (!vxs() || type !== "image" || (event.key !== "Enter" && event.key !== " ")) return
+                    event.preventDefault()
+                    openImagePreview(file.url, name)
+                  }}
                 >
                   <Show
                     when={type === "image"}
@@ -1323,9 +1378,22 @@ export function UserMessageDisplay(props: {
         <>
           <div data-slot="user-message-body">
             <div data-slot="user-message-text">
-              <HighlightedText text={text()} references={inlineFiles()} agents={agents()} />
+              <HighlightedText
+                text={text()}
+                references={inlineFiles()}
+                agents={agents()}
+                mentions={vxs() ? computerMentions(props.parts) : undefined}
+              />
             </div>
           </div>
+          <Show when={brief()}>
+            {(brief) => (
+              <details data-slot="user-message-brief">
+                <summary>{i18n.t("ui.message.brief")}</summary>
+                <div data-slot="user-message-brief-text">{brief().instructions}</div>
+              </details>
+            )}
+          </Show>
           <div data-slot="user-message-copy-wrapper">
             <Show when={metaHead() || metaTail()}>
               <span data-slot="user-message-meta-wrap">
@@ -1351,7 +1419,8 @@ export function UserMessageDisplay(props: {
                 icon="reset"
                 label={i18n.t("ui.message.revertMessage")}
                 useV2={props.useV2Actions}
-                disabled={!!busy()}
+                // Off, it would lose the keyboard before the message box can take it. A second press does nothing anyway.
+                disabled={!!busy() && !vxs()}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => {
                   event.stopPropagation()
@@ -1378,19 +1447,29 @@ export function UserMessageDisplay(props: {
   )
 }
 
-type HighlightSegment = { text: string; type?: "file" | "agent" }
+type HighlightSegment = { text: string; type?: "file" | "agent" | "computer" }
 
-function HighlightedText(props: { text: string; references: FilePart[]; agents: AgentPart[] }) {
+function HighlightedText(props: {
+  text: string
+  references: FilePart[]
+  agents: AgentPart[]
+  /** Signature: the visible text of each computer pill, in order, drawn as a pill where it stands. */
+  mentions?: string[]
+}) {
   const segments = createMemo(() => {
     const text = props.text
 
-    const allRefs: { start: number; end: number; type: "file" | "agent" }[] = [
+    const placed: { start: number; end: number; type: NonNullable<HighlightSegment["type"]> }[] = [
       ...props.references
         .filter((r) => r.source?.text?.start !== undefined && r.source?.text?.end !== undefined)
         .map((r) => ({ start: r.source!.text!.start, end: r.source!.text!.end, type: "file" as const })),
       ...props.agents
         .filter((a) => a.source?.start !== undefined && a.source?.end !== undefined)
         .map((a) => ({ start: a.source!.start, end: a.source!.end, type: "agent" as const })),
+    ]
+    const allRefs = [
+      ...placed,
+      ...mentionRanges(text, props.mentions ?? [], placed).map((range) => ({ ...range, type: "computer" as const })),
     ].sort((a, b) => a.start - b.start)
 
     const result: HighlightSegment[] = []
@@ -1414,7 +1493,18 @@ function HighlightedText(props: { text: string; references: FilePart[]; agents: 
     return result
   })
 
-  return <For each={segments()}>{(segment) => <span data-highlight={segment.type}>{segment.text}</span>}</For>
+  return (
+    <For each={segments()}>
+      {(segment) => (
+        <Show when={segment.type === "computer"} fallback={<span data-highlight={segment.type}>{segment.text}</span>}>
+          <span data-highlight="computer">
+            <VxsIcon name="hands" size={12} />
+            <span>{segment.text.slice(1)}</span>
+          </span>
+        </Show>
+      )}
+    </For>
+  )
 }
 
 export function Part(props: MessagePartProps) {
@@ -1531,7 +1621,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
   const i18n = useI18n()
   const vxs = useSignatureAppearance()
   const part = () => props.part as ToolPart
-  if (part().tool === "todowrite") return null
+  if (HIDDEN_TOOLS.has(part().tool)) return null
 
   const hideQuestion = createMemo(
     () => part().tool === "question" && (part().state.status === "pending" || part().state.status === "running"),
@@ -1548,6 +1638,25 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     return state.status === "completed" ? state.attachments : undefined
   }
   const taskBatch = createMemo(() => part().tool === "task" && taskBatchEntries(input(), partMetadata()))
+  // Signature: a refused step says so, and which one it was.
+  const refused = () => {
+    const by = vxs() && refusal(part().state)
+    if (!by) return
+    const info = getToolInfo(part().tool, input())
+    const batch = taskBatch() || []
+    return {
+      title: refusedTitle(part().tool, by),
+      subtitle:
+        batch
+          .map((item) => item.input.description)
+          .filter(Boolean)
+          .join(", ") ||
+        info.subtitle ||
+        // The root folder has no name of its own.
+        input().filePath ||
+        info.title,
+    }
+  }
   const taskBatchError = createMemo(() => {
     const state = part().state
     return taskBatch() && state.status === "error" ? state.error : undefined
@@ -1569,6 +1678,15 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     return taskId()
   })
 
+  // The engine marks a call cut off with its turn; only a turn the user stopped carries the abort error.
+  const stoppedByUser = () =>
+    part().state.status === "error" &&
+    partMetadata().interrupted === true &&
+    props.message.role === "assistant" &&
+    props.message.error?.name === "MessageAbortedError"
+  // The word on a failed call's row: colour and an icon alone tell a screen reader nothing.
+  const errorResult = (error: string) => (vxs() ? vxsErrorResult({ error, metadata: partMetadata() }) : undefined)
+  const stoppedInfo = () => getToolInfo(part().tool, input(), partMetadata())
   const render = createMemo(() => ToolRegistry.render(part().tool) ?? GenericTool)
   const controlledOpen = () => (props.onToolOpenChange ? (props.toolOpen ?? props.defaultOpen) : undefined)
   const handleToolOpenChange = (open: boolean) => props.onToolOpenChange?.(open)
@@ -1577,10 +1695,22 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     <Show when={!hideQuestion()}>
       <div data-component="tool-part-wrapper" data-timeline-part-id={part().id}>
         <Switch>
+          <Match when={vxs() && part().tool !== Hands.ID && stoppedByUser()}>
+            <BasicTool
+              icon={stoppedInfo().icon}
+              trigger={{ title: stoppedInfo().title, subtitle: stoppedInfo().subtitle }}
+              result={vxsCopy.stoppedByYou}
+              stopped
+              hideDetails
+            />
+          </Match>
           {/* A computer call's raw error is never shown; its renderer labels the step instead (INV-T5). */}
           <Match
             when={
-              !taskBatch() && part().tool !== Hands.ID && part().state.status === "error" && (part().state as any).error
+              (!taskBatch() || refused()) &&
+              part().tool !== Hands.ID &&
+              part().state.status === "error" &&
+              (part().state as any).error
             }
           >
             {(error) => {
@@ -1588,7 +1718,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
               if (part().tool === "question" && cleaned.includes("dismissed this question")) {
                 return (
                   <div style="width: 100%; display: flex; justify-content: flex-end;">
-                    <span class="text-13-regular text-text-weak cursor-default">
+                    <span data-slot="questions-dismissed" class="text-13-regular text-text-weak cursor-default">
                       {i18n.t("ui.messagePart.questions.dismissed")}
                     </span>
                   </div>
@@ -1597,6 +1727,12 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
               return (
                 <ToolErrorCard
                   tool={part().tool}
+                  title={
+                    refused()?.title ??
+                    (vxs() && (part().tool === "edit" || part().tool === "write")
+                      ? i18n.t(`ui.messagePart.title.${part().tool as "edit" | "write"}`)
+                      : undefined)
+                  }
                   error={error()}
                   defaultOpen={props.defaultOpen}
                   open={controlledOpen()}
@@ -1604,6 +1740,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                   // Signature shows the whole message after the tool name (FRAME 6.3).
                   subtitle={
                     taskSubtitle() ??
+                    refused()?.subtitle ??
                     (vxs()
                       ? error()
                           .replace(/^Error:\s*/, "")
@@ -1611,6 +1748,8 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                       : undefined)
                   }
                   href={taskHref()}
+                  // A refused step says it in its title.
+                  result={refused() ? undefined : errorResult(error())}
                 />
               )
             }}
@@ -1643,6 +1782,14 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                   defaultOpen={props.defaultOpen}
                   open={controlledOpen()}
                   onOpenChange={props.onToolOpenChange ? handleToolOpenChange : undefined}
+                  subtitle={
+                    vxs()
+                      ? error()
+                          .replace(/^Error:\s*/, "")
+                          .trim()
+                      : undefined
+                  }
+                  result={errorResult(error())}
                 />
               )}
             </Show>
@@ -1669,7 +1816,8 @@ export function MessageDivider(props: { label: string }) {
 
 PART_MAPPING["compaction"] = function CompactionPartDisplay() {
   const i18n = useI18n()
-  return <MessageDivider label={i18n.t("ui.messagePart.compaction")} />
+  const vxs = useSignatureAppearance()
+  return <MessageDivider label={vxs() ? vxsCopy.compacted : i18n.t("ui.messagePart.compaction")} />
 }
 
 /**
@@ -1938,6 +2086,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="bullet-list"
         trigger={{ title: i18n.t("ui.tool.list"), subtitle: getDirectory(props.input.path || "/") }}
       >
@@ -1964,6 +2113,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="magnifying-glass-menu"
         trigger={{
           title: i18n.t("ui.tool.glob"),
@@ -1997,6 +2147,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="magnifying-glass-menu"
         trigger={{
           title: i18n.t("ui.tool.grep"),
@@ -2080,6 +2231,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="window-cursor"
         trigger={{
           title: i18n.t("ui.tool.websearch"),
@@ -2153,6 +2305,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!plan().subquestions?.length}
         icon="checklist"
         trigger={{
           title: "Research plan",
@@ -2193,6 +2346,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={results().length === 0}
         icon="magnifying-glass"
         trigger={{
           title: `Search${RESEARCH_SEARCH[props.metadata.engine] ? ` · ${RESEARCH_SEARCH[props.metadata.engine]}` : ""}`,
@@ -2290,6 +2444,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={!props.output}
         icon="bullet-list"
         trigger={{
           title: "Research report",
@@ -2506,16 +2661,14 @@ ToolRegistry.register({
       if (pending()) return typeof start === "number" ? vxsDuration(now() - start) : undefined
       const end = props.time?.end
       return vxsShellResult({
-        exit: props.metadata.exit,
+        metadata: props.metadata,
         status: props.status,
         ms: typeof start === "number" && typeof end === "number" ? end - start : undefined,
       })
     })
-    const text = createMemo(() => {
-      const cmd = props.input.command ?? props.metadata.command ?? ""
-      const out = stripAnsi(props.output || props.metadata.output || "").replace(/\r\n?/g, "\n")
-      return `$ ${cmd}${out ? "\n\n" + out : ""}`
-    })
+    const written = createMemo(() => stripAnsi(props.output || props.metadata.output || "").replace(/\r\n?/g, "\n"))
+    const command = () => `$ ${props.input.command ?? props.metadata.command ?? ""}`
+    const text = createMemo(() => `${command()}${written() ? "\n\n" + written() : ""}`)
     const [copied, setCopied] = createSignal(false)
 
     const handleCopy = async () => {
@@ -2531,12 +2684,14 @@ ToolRegistry.register({
       <BasicTool
         {...props}
         icon="console"
+        live
+        still={pending() && !written()}
         result={result()}
         trigger={(open) => (
           <div data-slot="basic-tool-tool-info-structured">
             <div data-slot="basic-tool-tool-info-main">
               <span data-slot="basic-tool-tool-title">
-                <TextShimmer text={i18n.t("ui.tool.shell")} active={pending()} />
+                <TextShimmer text={i18n.t("ui.tool.shell")} active={pending() && !vxs()} />
               </span>
               <Show when={(vxs() || (!pending() && !open())) && props.input.command}>
                 <ShellSubmessage text={props.input.command} animate={sawPending && !vxs()} />
@@ -2566,7 +2721,12 @@ ToolRegistry.register({
             aria-label={i18n.t("ui.scrollView.ariaLabel")}
           >
             <pre data-slot="bash-pre">
-              <code>{text()}</code>
+              <code>
+                <Show when={vxs()} fallback={text()}>
+                  <span data-slot="bash-command">{command()}</span>
+                  {written() ? `\n${written()}` : ""}
+                </Show>
+              </code>
             </pre>
           </div>
         </div>
@@ -2579,6 +2739,7 @@ ToolRegistry.register({
   name: "edit",
   render(props) {
     const i18n = useI18n()
+    const vxs = useSignatureAppearance()
     const fileComponent = useFileComponent()
     const diagnostics = createMemo(() => getDiagnostics(props.metadata.diagnostics, props.input.filePath))
     const path = createMemo(() => props.metadata?.filediff?.file || props.input.filePath || "")
@@ -2627,31 +2788,36 @@ ToolRegistry.register({
       <div data-component="edit-tool">
         <BasicTool
           {...props}
+          result={vxs() && pending() ? vxsCopy.editing : undefined}
           icon="code-lines"
           defer={props.deferContent !== false}
           trigger={
-            <div data-component="edit-trigger">
-              <div data-slot="message-part-title-area">
-                <div data-slot="message-part-title">
-                  <span data-slot="message-part-title-text">
-                    <TextShimmer text={i18n.t("ui.messagePart.title.edit")} active={pending()} />
-                  </span>
-                  <Show when={!pending()}>
-                    <span data-slot="message-part-title-filename">{filename()}</span>
+            vxs() ? (
+              { title: i18n.t("ui.messagePart.title.edit"), subtitle: filename() }
+            ) : (
+              <div data-component="edit-trigger">
+                <div data-slot="message-part-title-area">
+                  <div data-slot="message-part-title">
+                    <span data-slot="message-part-title-text">
+                      <TextShimmer text={i18n.t("ui.messagePart.title.edit")} active={pending()} />
+                    </span>
+                    <Show when={!pending()}>
+                      <span data-slot="message-part-title-filename">{filename()}</span>
+                    </Show>
+                  </div>
+                  <Show when={!pending() && props.input.filePath?.includes("/")}>
+                    <div data-slot="message-part-path">
+                      <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
+                    </div>
                   </Show>
                 </div>
-                <Show when={!pending() && props.input.filePath?.includes("/")}>
-                  <div data-slot="message-part-path">
-                    <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
-                  </div>
-                </Show>
+                <div data-slot="message-part-actions">
+                  <Show when={!pending() && props.metadata.filediff}>
+                    <DiffChanges changes={props.metadata.filediff} />
+                  </Show>
+                </div>
               </div>
-              <div data-slot="message-part-actions">
-                <Show when={!pending() && props.metadata.filediff}>
-                  <DiffChanges changes={props.metadata.filediff} />
-                </Show>
-              </div>
-            </div>
+            )
           }
         >
           <Show when={path()}>
@@ -2685,6 +2851,7 @@ ToolRegistry.register({
   name: "write",
   render(props) {
     const i18n = useI18n()
+    const vxs = useSignatureAppearance()
     const fileComponent = useFileComponent()
     const diagnostics = createMemo(() => getDiagnostics(props.metadata.diagnostics, props.input.filePath))
     const path = createMemo(() => props.input.filePath || "")
@@ -2694,27 +2861,32 @@ ToolRegistry.register({
       <div data-component="write-tool">
         <BasicTool
           {...props}
+          result={vxs() && pending() ? vxsCopy.writing : undefined}
           icon="code-lines"
           defer={props.deferContent !== false}
           trigger={
-            <div data-component="write-trigger">
-              <div data-slot="message-part-title-area">
-                <div data-slot="message-part-title">
-                  <span data-slot="message-part-title-text">
-                    <TextShimmer text={i18n.t("ui.messagePart.title.write")} active={pending()} />
-                  </span>
-                  <Show when={!pending()}>
-                    <span data-slot="message-part-title-filename">{filename()}</span>
+            vxs() ? (
+              { title: i18n.t("ui.messagePart.title.write"), subtitle: filename() }
+            ) : (
+              <div data-component="write-trigger">
+                <div data-slot="message-part-title-area">
+                  <div data-slot="message-part-title">
+                    <span data-slot="message-part-title-text">
+                      <TextShimmer text={i18n.t("ui.messagePart.title.write")} active={pending()} />
+                    </span>
+                    <Show when={!pending()}>
+                      <span data-slot="message-part-title-filename">{filename()}</span>
+                    </Show>
+                  </div>
+                  <Show when={!pending() && props.input.filePath?.includes("/")}>
+                    <div data-slot="message-part-path">
+                      <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
+                    </div>
                   </Show>
                 </div>
-                <Show when={!pending() && props.input.filePath?.includes("/")}>
-                  <div data-slot="message-part-path">
-                    <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
-                  </div>
-                </Show>
+                <div data-slot="message-part-actions">{/* <DiffChanges diff={diff} /> */}</div>
               </div>
-              <div data-slot="message-part-actions">{/* <DiffChanges diff={diff} /> */}</div>
-            </div>
+            )
           }
         >
           <Show when={props.input.content && path()}>
@@ -2745,6 +2917,7 @@ ToolRegistry.register({
   name: "apply_patch",
   render(props) {
     const i18n = useI18n()
+    const vxs = useSignatureAppearance()
     const fileComponent = useFileComponent()
     const files = createMemo(() => patchFiles(props.metadata.files))
     const pending = createMemo(() => props.status === "pending" || props.status === "running")
@@ -2778,6 +2951,7 @@ ToolRegistry.register({
             <BasicTool
               {...props}
               icon="code-lines"
+              result={vxs() && pending() ? vxsCopy.editing : undefined}
               defer={props.deferContent !== false}
               trigger={{
                 title: i18n.t("ui.tool.patch"),
@@ -2968,6 +3142,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        still={todos().length === 0}
         defaultOpen
         icon="checklist"
         trigger={{
@@ -3003,6 +3178,7 @@ ToolRegistry.register({
     const questions = createMemo(() => (props.input.questions ?? []) as QuestionInfo[])
     const answers = createMemo(() => (props.metadata.answers ?? []) as QuestionAnswer[])
     const completed = createMemo(() => answers().length > 0)
+    const vxs = useSignatureAppearance()
 
     const subtitle = createMemo(() => {
       const count = questions().length
@@ -3014,7 +3190,10 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
-        defaultOpen={completed()}
+        still={!completed()}
+        // The board shows one line; the answers are behind it.
+        defaultOpen={completed() && !vxs()}
+        answered={completed()}
         icon="bubble-5"
         trigger={{
           title: i18n.t("ui.tool.questions"),
@@ -3073,14 +3252,26 @@ ToolRegistry.register({
     return (
       <Show when={learned()} fallback={<GenericTool {...props} />}>
         {(item) => (
-          <MemoryLearned id={item().id} text={item().text} private={item().private} document={item().document} />
+          <MemoryLearned
+            id={item().id}
+            text={item().text}
+            private={item().private}
+            document={item().document}
+            repository={item().repository}
+          />
         )}
       </Show>
     )
   },
 })
 
-function MemoryLearned(props: { id: string; text?: string; private?: boolean; document?: boolean }) {
+function MemoryLearned(props: {
+  id: string
+  text?: string
+  private?: boolean
+  document?: boolean
+  repository?: boolean
+}) {
   const data = useData()
   const i18n = useI18n()
   const [state, setState] = createSignal<"learned" | "undoing" | "undone" | "failed">("learned")
@@ -3111,7 +3302,9 @@ function MemoryLearned(props: { id: string; text?: string; private?: boolean; do
                       ? "ui.tool.memory.document"
                       : props.private
                         ? "ui.tool.memory.private"
-                        : "ui.tool.memory.personal",
+                        : props.repository
+                          ? "ui.tool.memory.repository"
+                          : "ui.tool.memory.personal",
                   )}
               </span>
             </div>

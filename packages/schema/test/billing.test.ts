@@ -304,3 +304,18 @@ describe("the Codium contract fields", () => {
     expect(SessionEvent.AncillaryUsageV1.durable?.version).toBe(1)
   })
 })
+
+test("a plan is Codium's alone only when every agent and checker runs on it", () => {
+  const codium = { model: `${Billing.CODIUM_PROVIDER_ID}/one` }
+  expect(Billing.onlyCodium([codium, codium])).toBe(true)
+  expect(Billing.onlyCodium([codium, { kind: "connect" }])).toBe(true)
+  expect(Billing.onlyCodium([{ ...codium, verify: { model: `${Billing.CODIUM_PROVIDER_ID}/two` } }])).toBe(true)
+  expect(Billing.onlyCodium([{ ...codium, verify: {} }])).toBe(true)
+  expect(Billing.onlyCodium([{ ...codium, verify: { model: "lab/one" } }])).toBe(false)
+  expect(Billing.onlyCodium([codium, { model: "lab/one" }])).toBe(false)
+  expect(Billing.onlyCodium([codium, { model: "codium:default" }])).toBe(true)
+  // The engine named no model, so it may be any account's.
+  expect(Billing.onlyCodium([codium, {}])).toBe(false)
+  expect(Billing.onlyCodium([{ kind: "connect" }])).toBe(false)
+  expect(Billing.onlyCodium([])).toBe(false)
+})

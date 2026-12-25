@@ -11,6 +11,8 @@
   min-width: 0;
   max-width: 100%;
   overflow-wrap: break-word;
+  /* HTML or a formula can move its parts up or down, but not over what stands above or below. A focus ring fits in. */
+  clip-path: inset(-8px -99999px);
   color: var(--v2-text-text-base);
   font-family: var(--font-family-sans);
   font-size: var(--font-size-base); /* 14px */

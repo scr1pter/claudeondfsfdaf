@@ -17,7 +17,7 @@ import {
   VxsMenuSubTrigger,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { For, Show, type JSX } from "solid-js"
+import { createUniqueId, For, Show, type JSX } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { DiamondGlyph } from "../glyphs"
@@ -44,9 +44,17 @@ const legend: { mark: string; label: VxsKey; glyph: () => JSX.Element }[] = [
   { mark: "unread", label: "vxs.tree.view.legend.unread", glyph: () => <span data-slot="dot" /> },
 ]
 
-export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTMLElement | undefined }) {
+export function ViewMenu(props: {
+  tree: Tree
+  host: string
+  remote: boolean
+  anchor: () => HTMLElement | undefined
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
   const ctx = useFrameContext()
   const dialog = useDialog()
+  const legendId = createUniqueId()
   const name = (option: (typeof options)[number], value: string) => ctx.t(`vxs.tree.view.${option}.${value}` as VxsKey)
 
   return (
@@ -56,6 +64,8 @@ export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTM
       shift={0}
       flip={false}
       getAnchorRect={() => props.anchor()?.getBoundingClientRect()}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
     >
       <VxsMenuTrigger data-component="vxs-tree-view" title={ctx.t("vxs.tree.host.viewTitle")}>
         {ctx.t("vxs.tree.host.view")}
@@ -87,24 +97,33 @@ export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTM
         >
           {ctx.t("vxs.tree.view.archived")}
         </VxsMenuCheckboxItem>
-        <VxsMenuItem onSelect={() => props.tree.markAllRead()}>{ctx.t("vxs.tree.view.read")}</VxsMenuItem>
-        <VxsMenuSub>
+        <VxsMenuItem onSelect={() => props.tree.markAllRead(props.host)}>{ctx.t("vxs.tree.view.read")}</VxsMenuItem>
+        {/* It is tall: near the foot of the window it moves up as far as it has to, and never opens upwards. */}
+        <VxsMenuSub flip="left-start" overflowPadding={14}>
           <VxsMenuSubTrigger>{ctx.t("vxs.tree.view.legend")}</VxsMenuSubTrigger>
-          <VxsMenuSubContent width={216} label={ctx.t("vxs.tree.view.legend")} data-vxs-sidebar-menu="legend">
+          <VxsMenuSubContent
+            width={216}
+            label={ctx.t("vxs.tree.view.legend")}
+            data-vxs-sidebar-menu="legend"
+            aria-describedby={legendId}
+          >
+            {/* Its rows are no menu items, so a screen reader hears them as what describes the menu. */}
             <VxsMenuGroup>
               <VxsMenuHeading>{ctx.t("vxs.tree.view.legend.heading")}</VxsMenuHeading>
-              <For each={legend}>
-                {(item) => (
-                  <VxsMenuInfoRow icon={<span data-vxs-legend={item.mark}>{item.glyph()}</span>}>
-                    {ctx.t(item.label)}
-                  </VxsMenuInfoRow>
-                )}
-              </For>
+              <div id={legendId}>
+                <For each={legend}>
+                  {(item) => (
+                    <VxsMenuInfoRow icon={<span data-vxs-legend={item.mark}>{item.glyph()}</span>}>
+                      {ctx.t(item.label)}
+                    </VxsMenuInfoRow>
+                  )}
+                </For>
+              </div>
             </VxsMenuGroup>
           </VxsMenuSubContent>
         </VxsMenuSub>
         <VxsMenuSeparator />
-        <VxsMenuItem title={ctx.t("vxs.tree.view.settingsTitle")} onSelect={() => ctx.bridge.open.settings()}>
+        <VxsMenuItem title={ctx.t("vxs.tree.view.settingsTitle")} onSelect={() => ctx.bridge.open.settings("servers")}>
           {ctx.t("vxs.tree.view.settings")}
         </VxsMenuItem>
         <Show when={props.remote}>

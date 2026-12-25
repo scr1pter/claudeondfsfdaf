@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process"
-import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
+import { execGit } from "./git"
 
 // GitHub's REST and GraphQL APIs, called with the user's own GitHub sign-in. The Pull Requests panel, Vectorscope
 // and the CI view use these instead of the GitHub CLI, so nothing has to be installed. This module stays free of
@@ -132,15 +131,7 @@ export async function gitRemotes(cwd: string) {
 }
 
 export async function git(args: string[], cwd: string) {
-  return new Promise<{ stdout: string; stderr: string; failed: boolean }>((resolve) => {
-    execFile(
-      "git",
-      args,
-      { cwd, env: untrustedChildEnvironment(), timeout: 15_000, maxBuffer: 8 * 1024 * 1024 },
-      (error, stdout, stderr) =>
-        resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), failed: Boolean(error) }),
-    )
-  })
+  return execGit(args, { cwd, timeoutMs: 15_000 })
 }
 
 // Keeps only the last maxBytes of a body that can run to hundreds of megabytes (an Actions job log), without ever

@@ -36,7 +36,7 @@ html[data-shell="signature"] [data-vxs="card"][data-interactive]:hover {
 
 html[data-shell="signature"] [data-vxs="card"][data-interactive]:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--vxs-focus) 85%, transparent);
+  box-shadow: inset 0 0 0 var(--vxs-focus-width) color-mix(in srgb, var(--vxs-focus) 85%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { LLMError, ProviderErrorEvent } from "./schema"
+import { LLMError, ProviderErrorEvent, type ProviderFailureClassification } from "./schema"
 
 const patterns = [
   /prompt is too long/i,
@@ -26,7 +26,22 @@ const patterns = [
 export const isContextOverflow = (message: string) =>
   patterns.some((pattern) => pattern.test(message)) || /^4(00|13)\s*(status code)?\s*\(no body\)/i.test(message)
 
-export const isContextOverflowFailure = (failure: unknown) =>
+/**
+ * What a refused request can be repaired from, read from the provider's words. Claude signs a thought together with the
+ * system prompt, tools and messages in front of it, and refuses it behind others. That refusal has no code of its own,
+ * and this sentence is the only part of it that is documented to stay.
+ */
+export const classifyRefusal = (message: string): ProviderFailureClassification | undefined => {
+  if (isContextOverflow(message)) return "context-overflow"
+  if (message.includes("The block is bound to a different conversation")) return "thinking-mismatch"
+  return undefined
+}
+
+const failedWith = (failure: unknown, classification: ProviderFailureClassification) =>
   failure instanceof LLMError
-    ? failure.reason._tag === "InvalidRequest" && failure.reason.classification === "context-overflow"
-    : Schema.is(ProviderErrorEvent)(failure) && failure.classification === "context-overflow"
+    ? failure.reason._tag === "InvalidRequest" && failure.reason.classification === classification
+    : Schema.is(ProviderErrorEvent)(failure) && failure.classification === classification
+
+export const isContextOverflowFailure = (failure: unknown) => failedWith(failure, "context-overflow")
+
+export const isThinkingMismatchFailure = (failure: unknown) => failedWith(failure, "thinking-mismatch")

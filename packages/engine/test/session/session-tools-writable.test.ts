@@ -1,7 +1,7 @@
 import { afterEach, describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Cause, Effect, Exit, Schema } from "effect"
+import { Cause, Effect, Exit, Fiber, Schema } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
@@ -9,7 +9,9 @@ import { SessionAudience } from "@vectordevai/core/session/audience"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { dynamicTool, jsonSchema } from "ai"
 import { Agent } from "@/agent/agent"
+import type { PlanGuard } from "@/session/plan-guard"
 import { Config } from "@/config/config"
 import { Git } from "@/git"
 import { InstanceState } from "@/effect/instance-state"
@@ -20,6 +22,7 @@ import { Plugin } from "@/plugin"
 import { Provider } from "@/provider/provider"
 import { Session } from "@/session/session"
 import { MessageID } from "@/session/schema"
+import { Manual } from "@/session/manual"
 import { SessionTools } from "@/session/tools"
 import { TaskClaims } from "@/task/claims"
 import { FileState } from "@/tool/file-state"
@@ -27,7 +30,7 @@ import type { Tool } from "@/tool/tool"
 import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
 import { disposeAllInstances } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(
   LayerNode.compile(
@@ -71,7 +74,13 @@ afterEach(async () => {
 
 const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   execute: Tool.Def["execute"],
-  options: { allow?: boolean; session?: Session.Info; audience?: SessionAudience.Interface } = {},
+  options: {
+    allow?: boolean
+    session?: Session.Info
+    audience?: SessionAudience.Interface
+    planning?: PlanGuard.Kind
+    mcp?: MCP.Interface
+  } = {},
 ) {
   const sessions = yield* Session.Service
   const registry = yield* ToolRegistry.Service
@@ -100,11 +109,19 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   const probe: Tool.Def = { id: "probe", parameters: Schema.Struct({}), description: "Probe", execute }
   const files = (yield* registry.all()).filter((item) => ["edit", "write", "apply_patch"].includes(item.id))
   const tools = yield* SessionTools.resolve({
-    agent: { ...agent, permission: [{ permission: "edit", pattern: "*", action: options.allow ? "allow" : "ask" }] },
+    agent: {
+      ...agent,
+      permission: ["edit", "bash"].map((permission) => ({
+        permission,
+        pattern: "*",
+        action: options.allow ? ("allow" as const) : ("ask" as const),
+      })),
+    },
     model,
     session,
     messages: [],
     invokedAgents: [],
+    ...(options.planning ? { planning: options.planning } : {}),
     processor: { message, updateToolCall: () => Effect.succeed(undefined), completeToolCall: () => Effect.void },
     promptOps: {
       cancel: () => Effect.void,
@@ -114,6 +131,7 @@ const resolved = Effect.fn("SessionToolsWritableTest.resolve")(function* (
   }).pipe(
     Effect.provideService(ToolRegistry.Service, { ...registry, tools: () => Effect.succeed([probe, ...files]) }),
     Effect.provideService(SessionAudience.Service, options.audience ?? (yield* SessionAudience.Service)),
+    Effect.provideService(MCP.Service, options.mcp ?? (yield* MCP.Service)),
   )
   return { tools, session }
 })
@@ -185,6 +203,35 @@ const attempts = Effect.fn("SessionToolsWritableTest.attempts")(function* (
       }),
     ],
   }
+})
+
+describe("SessionTools while planning", () => {
+  // Asked of SessionTools itself: the rules of a real turn would take these out of the request as well and hide a gap.
+  it.instance(
+    "offers neither a tool that changes something nor any MCP tool, whatever the rules allow",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* MCP.Service
+        const mcp = {
+          ...service,
+          tools: () =>
+            Effect.succeed({
+              outside_read: dynamicTool({
+                description: "Reads something outside",
+                inputSchema: jsonSchema({ type: "object", properties: {} }),
+                execute: async () => ({ content: [] }),
+              }),
+            }),
+        }
+        const offered = Effect.fnUntraced(function* (planning?: PlanGuard.Kind) {
+          const { tools } = yield* resolved(() => Effect.die("Unexpected call"), { allow: true, mcp, planning })
+          return Object.keys(tools).toSorted()
+        })
+        expect(yield* offered()).toEqual(["apply_patch", "edit", "outside_read", "probe", "write"])
+        for (const kind of ["plan", "helper"] as const) expect([kind, yield* offered(kind)]).toEqual([kind, []])
+      }),
+    options,
+  )
 })
 
 describe("SessionTools writable context", () => {
@@ -415,7 +462,7 @@ describe("SessionTools writable context", () => {
   )
 
   it.instance(
-    "a session whose lineage cannot be read counts as unattended for Git's own files, and its other files still change",
+    "a session whose lineage cannot be read counts as unattended for Git's own files, and asks as Manual before the rest",
     () =>
       Effect.gen(function* () {
         const instance = yield* InstanceState.context
@@ -431,19 +478,89 @@ describe("SessionTools writable context", () => {
           ...sessions,
           get: (id) => (id === chat.id ? Effect.die(new Error("database is locked")) : sessions.get(id)),
         }
-        const resolvedChat = yield* resolved(() => Effect.succeed({ title: "", output: "", metadata: {} }), {
-          session: chat,
-          allow: true,
-        }).pipe(Effect.provideService(Session.Service, unreadable))
+        const ran: string[] = []
+        const resolvedChat = yield* resolved(
+          (_, ctx) =>
+            ctx
+              .ask({ permission: "bash", patterns: ["touch f"], always: [], metadata: {} })
+              .pipe(
+                Effect.andThen(Effect.sync(() => ran.push("touch f"))),
+                Effect.as({ title: "", output: "", metadata: {} }),
+                Effect.orDie,
+              ),
+          { session: chat, allow: true },
+        ).pipe(Effect.provideService(Session.Service, unreadable))
+        const permission = yield* Permission.Service
+        // Starts a call, and allows the question it waits on once `before` has looked at what had happened by then.
+        const allowed = Effect.fn(function* (id: string, args: Record<string, unknown>, before: Effect.Effect<void>) {
+          const fiber = yield* call(resolvedChat.tools, id, args).pipe(Effect.forkChild)
+          const question = yield* pollWithTimeout(
+            permission.list().pipe(Effect.map((items) => items[0])),
+            `${id} asked nothing`,
+          )
+          yield* before
+          yield* permission.reply({ requestID: question.id, reply: "once" })
+          expect(yield* Fiber.join(fiber)).toBe("")
+          return [question.permission, ...question.patterns]
+        })
 
         expect(yield* call(resolvedChat.tools, "write", { filePath: config, content: "[core]\n" })).toContain(
           "is one of Git's own files",
         )
         expect(yield* Effect.promise(() => fs.readFile(config, "utf8"))).toBe(before)
-        expect(yield* call(resolvedChat.tools, "edit", { filePath: notes, oldString: "a", newString: "b" })).toBe("")
+        const edited = yield* allowed(
+          "edit",
+          { filePath: notes, oldString: "a", newString: "b" },
+          Effect.promise(async () => expect(await fs.readFile(notes, "utf8")).toBe("a\n")),
+        )
+        expect(edited).toEqual(["edit", "notes.txt"])
         expect(yield* Effect.promise(() => fs.readFile(notes, "utf8"))).toBe("b\n")
+        expect(
+          yield* allowed(
+            "probe",
+            {},
+            Effect.sync(() => expect(ran).toEqual([])),
+          ),
+        ).toEqual(["bash", "touch f"])
+        expect(ran).toEqual(["touch f"])
+        // A stopped turn is no failed read.
+        const stopped = yield* Manual.mode({ get: () => Effect.interrupt }, chat).pipe(Effect.exit)
+        expect(Exit.isFailure(stopped) && Cause.hasInterrupts(stopped.cause)).toBe(true)
       }),
     { ...options, git: true },
+  )
+
+  it.instance(
+    "a call that is still at work when the turn is stopped asks nothing and does nothing after it",
+    () =>
+      Effect.gen(function* () {
+        const permission = yield* Permission.Service
+        const stop = new AbortController()
+        const reached = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        const ran: string[] = []
+        const { tools } = yield* resolved((_, ctx) =>
+          Effect.promise(() => {
+            reached.resolve()
+            return release.promise
+          }).pipe(
+            Effect.andThen(ctx.ask({ permission: "bash", patterns: ["touch f"], always: [], metadata: {} })),
+            Effect.andThen(Effect.sync(() => ran.push("touch f"))),
+            Effect.as({ title: "", output: "", metadata: {} }),
+            Effect.orDie,
+          ),
+        )
+        const running = yield* Effect.tryPromise(async () =>
+          tools.probe.execute!({}, { toolCallId: "probe", messages: [], abortSignal: stop.signal }),
+        ).pipe(Effect.exit, Effect.forkChild)
+        yield* Effect.promise(() => reached.promise)
+        stop.abort()
+        release.resolve()
+        expect(Exit.isFailure(yield* Fiber.join(running).pipe(Effect.timeout("5 seconds")))).toBe(true)
+        expect(yield* permission.list()).toEqual([])
+        expect(ran).toEqual([])
+      }),
+    options,
   )
 
   it.instance(

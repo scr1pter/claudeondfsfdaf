@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
+import { signatureAttached } from "../signature/flag"
 import {
   assistantMessage,
   setupTimeline,
@@ -10,123 +11,152 @@ import {
 } from "../performance/timeline-stability/fixture"
 
 test.describe("session timeline projection", () => {
-  test("renders every admitted tool family and hides timeline-only exclusions", async ({ page }) => {
-    const parts = [
-      toolPart("prt_01_read", "read", "completed", { filePath: "src/a.ts" }),
-      toolPart("prt_02_glob", "glob", "completed", { path: ".", pattern: "**/*.ts" }),
-      toolPart("prt_03_grep", "grep", "completed", { path: ".", pattern: "value" }),
-      toolPart("prt_04_list", "list", "completed", { path: "src" }),
-      toolPart("prt_webfetch", "webfetch", "completed", { url: "https://example.com" }),
-      toolPart(
-        "prt_websearch",
-        "websearch",
-        "completed",
-        { query: "timeline stability" },
-        { output: "https://example.com/result" },
-      ),
-      toolPart("prt_task", "task", "completed", { description: "Inspect timeline", subagent_type: "explore" }),
-      toolPart(
-        "prt_bash",
-        "bash",
-        "completed",
-        { command: "printf stable" },
-        { output: "stable", title: "printf stable" },
-      ),
-      editPart("prt_edit"),
-      toolPart("prt_write", "write", "completed", { filePath: "src/new.ts", content: "export const stable = true\n" }),
-      patchPart("prt_patch"),
-      toolPart("prt_todo", "todowrite", "completed", { todos: [{ content: "Hidden", status: "pending" }] }),
-      toolPart(
-        "prt_question",
-        "question",
-        "completed",
-        { questions: [{ question: "Keep stable?", header: "Stability", options: [] }] },
-        { metadata: { answers: [["Yes"]] } },
-      ),
-      toolPart("prt_skill", "skill", "completed", { name: "stability" }),
-      toolPart("prt_custom", "custom_mcp_tool", "completed", { target: "timeline", count: 2 }),
-    ]
-    await setupTimeline(page, { messages: [userMessage(), assistantMessage(parts)] })
+  for (const design of ["old", "new"] as const)
+    test.describe(`${design} design`, () => {
+      test.use({ design })
 
-    await expect(
-      page.locator('[data-timeline-part-ids="prt_01_read,prt_02_glob,prt_03_grep,prt_04_list"]'),
-    ).toBeVisible()
-    for (const id of [
-      "prt_webfetch",
-      "prt_websearch",
-      "prt_task",
-      "prt_bash",
-      "prt_edit",
-      "prt_write",
-      "prt_patch",
-      "prt_question",
-      "prt_skill",
-      "prt_custom",
-    ]) {
-      await expect(page.locator(`[data-timeline-part-id="${id}"]`).first(), id).toBeVisible()
-    }
-    await expect(page.locator('[data-timeline-part-id="prt_todo"]')).toHaveCount(0)
-  })
+      test("renders every admitted tool family and hides timeline-only exclusions", async ({ page }) => {
+        const parts = [
+          toolPart("prt_01_read", "read", "completed", { filePath: "src/a.ts" }),
+          toolPart("prt_02_glob", "glob", "completed", { path: ".", pattern: "**/*.ts" }),
+          toolPart("prt_03_grep", "grep", "completed", { path: ".", pattern: "value" }),
+          toolPart("prt_04_list", "list", "completed", { path: "src" }),
+          toolPart("prt_webfetch", "webfetch", "completed", { url: "https://example.com" }),
+          toolPart(
+            "prt_websearch",
+            "websearch",
+            "completed",
+            { query: "timeline stability" },
+            { output: "https://example.com/result" },
+          ),
+          toolPart("prt_task", "task", "completed", { description: "Inspect timeline", subagent_type: "explore" }),
+          toolPart(
+            "prt_bash",
+            "bash",
+            "completed",
+            { command: "printf stable" },
+            { output: "stable", title: "printf stable" },
+          ),
+          editPart("prt_edit"),
+          toolPart("prt_write", "write", "completed", {
+            filePath: "src/new.ts",
+            content: "export const stable = true\n",
+          }),
+          patchPart("prt_patch"),
+          toolPart("prt_todo", "todowrite", "completed", { todos: [{ content: "Hidden", status: "pending" }] }),
+          toolPart(
+            "prt_question",
+            "question",
+            "completed",
+            { questions: [{ question: "Keep stable?", header: "Stability", options: [] }] },
+            { metadata: { answers: [["Yes"]] } },
+          ),
+          toolPart("prt_skill", "skill", "completed", { name: "stability" }),
+          toolPart("prt_custom", "custom_mcp_tool", "completed", { target: "timeline", count: 2 }),
+        ]
+        await setupTimeline(page, { messages: [userMessage(), assistantMessage(parts)] })
 
-  test("projects gaps, dividers, assistant parts, and errors together", async ({ page }) => {
-    const firstUser = userMessage(
-      [
-        userText("The user made the following comment regarding lines 4 through 8 of src/a.ts: Keep this stable", {
-          id: "prt_comment",
-          synthetic: true,
-          metadata: {
-            vectorComment: {
-              path: "src/a.ts",
-              selection: { startLine: 4, startChar: 0, endLine: 8, endChar: 0 },
-              comment: "Keep this stable",
+        await expect(
+          page.locator('[data-timeline-part-ids="prt_01_read,prt_02_glob,prt_03_grep,prt_04_list"]'),
+        ).toBeVisible()
+        for (const id of [
+          "prt_webfetch",
+          "prt_websearch",
+          "prt_task",
+          "prt_bash",
+          ...(design === "old" ? ["prt_edit", "prt_write", "prt_patch"] : []),
+          "prt_question",
+          "prt_skill",
+          "prt_custom",
+        ]) {
+          await expect(page.locator(`[data-timeline-part-id="${id}"]`).first(), id).toBeVisible()
+        }
+        // The new design has one card for a run of edits: the edit and the patch after it, and the write that stands apart.
+        if (design === "new") {
+          const run = page.getByRole("region", { name: "Edited 4 files", exact: true })
+          await expect(run).toHaveAttribute("data-timeline-part-ids", "prt_edit,prt_patch")
+          await run.getByRole("button", { name: "Show 1 more file", exact: true }).click()
+          await expect(run.getByRole("button", { name: /^Open diff for / })).toHaveCount(4)
+          const alone = page.getByRole("region", { name: "Edited 1 file", exact: true })
+          await expect(alone).toHaveAttribute("data-timeline-part-ids", "prt_write")
+          await expect(alone.getByRole("button", { name: "src/new.ts", exact: true })).toBeVisible()
+        }
+        await expect(page.locator('[data-timeline-part-id="prt_todo"]')).toHaveCount(0)
+      })
+
+      test("projects gaps, dividers, assistant parts, and errors together", async ({ page }) => {
+        const firstUser = userMessage(
+          [
+            userText("The user made the following comment regarding lines 4 through 8 of src/a.ts: Keep this stable", {
+              id: "prt_comment",
+              synthetic: true,
+              metadata: {
+                vectorComment: {
+                  path: "src/a.ts",
+                  selection: { startLine: 4, startChar: 0, endLine: 8, endChar: 0 },
+                  comment: "Keep this stable",
+                },
+              },
+            }),
+            userText("Continue after the comment", { id: "prt_visible_user" }),
+          ],
+          { summary: { diffs: Array.from({ length: 11 }, (_, index) => summaryDiff(index)) } },
+        )
+        const aborted = assistantMessage(
+          [
+            { id: "prt_before_abort", type: "text", text: "Before interruption" },
+            { id: "prt_compaction", type: "compaction", auto: true },
+          ],
+          {
+            id: "msg_1001_assistant_aborted",
+            error: { name: "MessageAbortedError", data: { message: "Stopped" } },
+          },
+        )
+        const failed = assistantMessage([{ id: "prt_after_abort", type: "text", text: "After interruption" }], {
+          id: "msg_1002_assistant_failed",
+          error: {
+            name: "APIError",
+            data: {
+              message: JSON.stringify({ error: { type: "provider_error", message: "Visible provider failure" } }),
+              isRetryable: false,
             },
           },
-        }),
-        userText("Continue after the comment", { id: "prt_visible_user" }),
-      ],
-      { summary: { diffs: Array.from({ length: 11 }, (_, index) => summaryDiff(index)) } },
-    )
-    const aborted = assistantMessage(
-      [
-        { id: "prt_before_abort", type: "text", text: "Before interruption" },
-        { id: "prt_compaction", type: "compaction", auto: true },
-      ],
-      {
-        id: "msg_1001_assistant_aborted",
-        error: { name: "MessageAbortedError", data: { message: "Stopped" } },
-      },
-    )
-    const failed = assistantMessage([{ id: "prt_after_abort", type: "text", text: "After interruption" }], {
-      id: "msg_1002_assistant_failed",
-      error: {
-        name: "APIError",
-        data: {
-          message: JSON.stringify({ error: { type: "provider_error", message: "Visible provider failure" } }),
-          isRetryable: false,
-        },
-      },
-      created: 1700000003000,
-    })
-    const nextUser = userMessage([userText("Second turn", { id: "prt_second_user" })], {
-      id: "msg_2000_second_user",
-      created: 1700000005000,
-    })
-    const nextAssistant = assistantMessage([{ id: "prt_second_text", type: "text", text: "Second response" }], {
-      id: "msg_2001_second_assistant",
-      parentID: "msg_2000_second_user",
-      created: 1700000006000,
-    })
-    const timeline = await setupTimeline(page, { messages: [firstUser, aborted, failed, nextUser, nextAssistant] })
-    await timeline.send(status("idle"), 100)
-    const scroller = page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
-    await scroller.evaluate((element) => (element.scrollTop = 0))
+          created: 1700000003000,
+        })
+        const nextUser = userMessage([userText("Second turn", { id: "prt_second_user" })], {
+          id: "msg_2000_second_user",
+          created: 1700000005000,
+        })
+        const nextAssistant = assistantMessage([{ id: "prt_second_text", type: "text", text: "Second response" }], {
+          id: "msg_2001_second_assistant",
+          parentID: "msg_2000_second_user",
+          created: 1700000006000,
+        })
+        const timeline = await setupTimeline(page, { messages: [firstUser, aborted, failed, nextUser, nextAssistant] })
+        await timeline.send(status("idle"), 100)
+        const scroller = page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
+        await scroller.evaluate((element) => (element.scrollTop = 0))
 
-    await expect(page.locator('[data-timeline-row="TurnDivider"]')).toHaveCount(1)
-    await expect(page.getByText("Session compacted", { exact: true })).toBeVisible()
-    await expect(page.getByText("Visible provider failure")).toBeVisible()
-    await scroller.evaluate((element) => (element.scrollTop = element.scrollHeight))
-    await expect(page.locator('[data-timeline-row="TurnGap"]')).toBeVisible()
-  })
+        await expect(page.locator('[data-timeline-row="TurnDivider"]')).toHaveCount(1)
+        const divider = design === "old" ? "Session compacted" : "Conversation compacted"
+        await expect(page.getByText(divider, { exact: true })).toBeVisible()
+        await expect(page.getByText("Visible provider failure")).toBeVisible()
+        await scroller.evaluate((element) => (element.scrollTop = element.scrollHeight))
+        if (design === "old") return expect(page.locator('[data-timeline-row="TurnGap"]')).toBeVisible()
+        // In the new design turns stand as far apart as every other block, 16, and the row itself takes no room.
+        await expect(page.locator('[data-timeline-row="TurnGap"]')).toHaveCount(1)
+        const space = async () => {
+          const row = page.locator('[data-timeline-row="UserMessage"]').last()
+          const gap = page.locator('[data-timeline-row="TurnGap"]')
+          const [from, to] = [
+            await gap.boundingBox(),
+            await row.locator('[data-component="user-message"]').boundingBox(),
+          ]
+          return from && to ? { gap: from.height, space: Math.round(to.y - from.y) } : undefined
+        }
+        await expect.poll(space).toEqual({ gap: 0, space: 16 })
+      })
+    })
 
   test("renders comment strips and historical diff summary overflow", async ({ page }) => {
     const user = userMessage(
@@ -159,7 +189,9 @@ test.describe("session timeline projection", () => {
     await expect(page.locator('[data-timeline-row="CommentStrip"]')).toBeVisible()
     await expect(page.getByText("Keep this stable", { exact: true })).toBeVisible()
     const summary = page.locator('[data-timeline-row="DiffSummary"]')
-    const files = summary.locator('[data-slot="session-turn-diff-trigger"]')
+    const files = summary
+      .locator('[data-slot="session-turn-diff-trigger"]')
+      .or(summary.getByRole("button", { name: /^Open diff for src\/diff-\d+\.ts$/ }))
     await expect(summary).toBeVisible()
     await expect(files).toHaveCount(3)
     await summary.getByRole("button", { name: "Show 8 more files", exact: true }).click()
@@ -180,7 +212,9 @@ test.describe("session timeline projection", () => {
     })
     await setupTimeline(page, { messages: [user, before, after] })
 
-    await expect(page.getByText("Interrupted", { exact: true })).toBeVisible()
+    await expect(
+      page.getByText((await signatureAttached(page)) ? "This turn was stopped" : "Interrupted", { exact: true }),
+    ).toBeVisible()
     const rows = await page
       .locator('[data-timeline-row="AssistantPart"], [data-timeline-row="TurnDivider"]')
       .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-timeline-row")))

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
 
 // The rules for running a user's own coding agent, as its conversation shows them: a failed check waits for the user

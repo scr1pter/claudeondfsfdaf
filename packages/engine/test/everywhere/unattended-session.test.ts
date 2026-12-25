@@ -322,9 +322,12 @@ it.live("a session without the unattended mark still hears the owner's particula
   const ownerSystem = system(yield* llm.inputs)
   for (const text of ["<vector_memory>", SCREENED, PARTICULAR, PERSONAL]) expect(ownerSystem).toContain(text)
   const ownerHeard = heard(yield* history(h, owner))
-  expect(ownerHeard.recall).toContain(RECALLED)
+  // The history names what was recalled; the words are in the request alone.
+  expect(ownerHeard.recall).toBe("")
+  expect(JSON.stringify(yield* llm.inputs)).toContain(RECALLED)
   expect(ownerHeard.read).toContain(MEMORY_FOR)
-  expect(ownerHeard.read).toContain(ATTACHED)
+  expect(ownerHeard.read).not.toContain(ATTACHED)
+  expect(JSON.stringify(yield* llm.inputs)).toContain(ATTACHED)
   yield* llm.reset
 
   // A guest-marked session as the runner prompts it: no personal fact, but the guest mark alone screens nothing.
@@ -335,7 +338,8 @@ it.live("a session without the unattended mark still hears the owner's particula
   const guestInputs = yield* llm.inputs
   expect(JSON.stringify(guestInputs)).not.toContain(PERSONAL)
   for (const text of ["<vector_memory>", SCREENED, PARTICULAR]) expect(system(guestInputs)).toContain(text)
-  expect(heard(guestRows).recall).toContain(RECALLED)
+  expect(heard(guestRows).recall).toBe("")
+  expect(JSON.stringify(guestInputs)).toContain(RECALLED)
 }), 30_000)
 
 it.live(
@@ -410,7 +414,7 @@ it.live(
 // EV-18: the desktop's ruleset with the user's own rules as GET /global/config really answers them, and the shell it
 // allows on `offline-v1`, run end to end in a session the desktop client creates.
 
-it.live("a user deny written after `*: allow` still holds, though GET /global/config moves the `*` key last", () => Effect.gen(function* () {
+it.live("a user deny written after `*: allow` still holds, also where an older engine's GET /global/config puts the `*` key last", () => Effect.gen(function* () {
   const llm = yield* TestLLMServer
   const h = yield* harness(llm)
   const files = ["config.json", "vector.json", "vector.jsonc"].map((name) => path.join(Global.Path.config, name))
@@ -430,9 +434,14 @@ it.live("a user deny written after `*: allow` still holds, though GET /global/co
   }))
   expect(patched.status).toBe(200)
   const global = (yield* Effect.promise(async () => await (await h.send("/global/config", "GET")).json())) as { permission: Record<string, unknown> }
-  // The answer's keys are not in the order they were written: a `*` read first-to-last would outrank the edit deny.
-  expect(Object.keys(global.permission).indexOf("*")).toBeGreaterThan(Object.keys(global.permission).indexOf("edit"))
+  // The answer keeps the order the rules were written in. An older engine puts `*` last, where a list read first to last
+  // would let it outrank the edit deny.
+  expect(Object.keys(global.permission)).toEqual(["*", "edit", "bash"])
   const settings = yield* Effect.promise(() => everywhereSettings(global, async () => undefined))
+  const older = { ...global, permission: Object.fromEntries(Object.entries(global.permission).reverse()) }
+  expect(Object.keys(older.permission).at(-1)).toBe("*")
+  const reversed = yield* Effect.promise(() => everywhereSettings(older, async () => undefined))
+  expect(unattendedRules(reversed.rules, "offline-v1")).toEqual(unattendedRules(settings.rules, "offline-v1"))
   expect(settings.enabled).toBe(true)
   const session = yield* Effect.promise(() => h.client.create(h.job(), unattendedRules(settings.rules, "offline-v1")))
   const info = (yield* Effect.promise(async () => await (await h.send(`/session/${session}`, "GET")).json())) as { metadata: Record<string, unknown>; permission: PermissionV1.Ruleset }

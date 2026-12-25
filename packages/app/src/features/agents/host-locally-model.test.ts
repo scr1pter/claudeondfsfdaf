@@ -13,6 +13,7 @@ import {
   hostLocallyZdr,
   hostRows,
   hostState,
+  type HostRow,
   installOptions,
   modelFlag,
   NOTE_LABEL,
@@ -100,6 +101,10 @@ describe("Host locally rows", () => {
     expect(ids("ready")).toEqual(["claude-code"])
     expect(ids("GITHUB copilot")).toEqual(["copilot"])
     expect(ids("nothing like this")).toEqual([])
+    // The signature launcher's row says more than the status word, and the search finds that too.
+    expect(ids("your command")).toEqual([])
+    const line = (row: HostRow) => (row.state === "ready" ? "Ready · your installed command line" : "")
+    expect(filterHostRows(rows, "your command", line).map((row) => row.agent.id)).toEqual(["claude-code"])
   })
 
   test("the five statuses read as the launcher names them", () => {
@@ -108,10 +113,10 @@ describe("Host locally rows", () => {
 })
 
 describe("who may start an agent", () => {
-  test("only this computer's own Vector, for its owner: never a server elsewhere or a guest's invite", () => {
+  test("only this computer's own Vector, for its owner: never a server elsewhere or an older server's guest", () => {
     expect(hostLocallyRefusal({ local: true, username: "vector" })).toBeUndefined()
     expect(hostLocallyRefusal({ local: true })).toBeUndefined()
-    // A remote or SSH host would run the agent on that machine, and a guest's agents are the person's who invited them.
+    // A remote or SSH host would run the agent on that machine, and a guest of an older server would use its owner's agents.
     expect(hostLocallyRefusal({ local: false, username: "vector" })).toBe(HOST_LOCALLY_ELSEWHERE)
     expect(hostLocallyRefusal({ local: true, username: "guest" })).toBe(HOST_LOCALLY_ELSEWHERE)
     expect(HOST_LOCALLY_ELSEWHERE).toContain("only on this computer")
@@ -123,6 +128,9 @@ describe("who may start an agent", () => {
     expect(hostLocallyZdr({ enabled: true, failed: true })).toBe(HOST_LOCALLY_ZDR.on)
     expect(hostLocallyZdr({ enabled: undefined, failed: true })).toBe(HOST_LOCALLY_ZDR.unread)
     expect(hostLocallyZdr({ enabled: false, failed: false })).toBeUndefined()
+    // Off by now, but the conversation they would work for began under it.
+    expect(hostLocallyZdr({ enabled: false, failed: false, started: true })).toBe(HOST_LOCALLY_ZDR.started)
+    expect(hostLocallyZdr({ enabled: true, failed: false, started: true })).toBe(HOST_LOCALLY_ZDR.on)
     // Not read yet, or an engine without it: nothing is shown as off, and desktop decides at the start or sign-in.
     expect(hostLocallyZdr({ enabled: undefined, failed: false })).toBeUndefined()
   })

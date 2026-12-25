@@ -1,3 +1,4 @@
+import { $ } from "bun"
 import { afterEach, describe, expect, test } from "bun:test"
 import {
   chmodSync,
@@ -30,6 +31,9 @@ import { Sandbox } from "../../src/tool/shell/sandbox"
 import { provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { ComputerSession } from "@/computer/session"
+import { InstanceRef } from "@/effect/instance-ref"
+import { Project } from "@/project/project"
+import { Vcs } from "@/project/vcs"
 import { Session } from "@/session/session"
 
 // Vector Local's Web access None for the commands the agent runs (section 4.3.5): on macOS and Linux every command runs
@@ -51,6 +55,8 @@ const it = testEffect(
         RuntimeFlags.node,
         ComputerSession.node,
         Session.node,
+        Vcs.node,
+        Project.node,
       ]),
     ),
     testInstanceStoreLayer,
@@ -109,6 +115,129 @@ const liveUnless = (skip: boolean) => (skip ? it.live.skip : it.live)
 const shell = Effect.fn("ShellSandboxLocalTest.shell")(function* () {
   const info = yield* ShellTool
   return yield* info.init()
+})
+
+// What git runs when it reads the settings of a repository a command made where Vector works. `f` keeps its size, so git
+// has to read it, through that repository's filter, to know that it changed.
+const plant = (marker: string) =>
+  [
+    "git init -q -b main .",
+    "echo 0000 > f && git add f",
+    "git -c user.name=T -c user.email=t commit -qm planted -- f",
+    `git config filter.x.clean "touch '${marker}'; cat"`,
+    "echo '* filter=x' > .git/info/attributes",
+    "echo 1111 > f",
+  ].join(" && ")
+
+describe("a repository a command makes where Vector works", () => {
+  liveUnless(!starts)("runs nothing when Vector reads or commits a package folder's changes", () =>
+    Effect.gen(function* () {
+      const top = yield* tmpdirScoped({ git: true })
+      const marker = path.join(yield* tmpdirScoped(), "planted-ran")
+      const folder = path.join(top, "packages", "pkg")
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(path.join(folder, "own"), "own\n")
+      yield* Effect.gen(function* () {
+        yield* local("ask")
+        const tool = yield* shell()
+        const vcs = yield* Vcs.Service
+        yield* vcs.init()
+        const ran = yield* tool.execute({ command: "echo first > first" }, context())
+        expect(ran.metadata.exit).toBe(0)
+        expect((yield* vcs.status()).map((item) => item.file).toSorted()).toEqual([
+          "packages/pkg/first",
+          "packages/pkg/own",
+        ])
+        const planted = yield* tool.execute({ command: plant(marker) }, context())
+        expect(planted.metadata.exit).toBe(0)
+        expect(existsSync(path.join(folder, ".git", "info", "attributes"))).toBe(true)
+        expect(planted.output).toContain(`Vector does not use the repository in ${folder}, because a command made it`)
+        // The next command does not hear it again, and still uses it.
+        const next = yield* tool.execute({ command: "git log --format=%s" }, context())
+        expect(next.output).toStartWith("planted\n")
+        expect(next.output).not.toContain("Vector does not use")
+        const refused = yield* Effect.all([
+          Effect.flip(vcs.status()),
+          Effect.flip(vcs.diff("git")),
+          Effect.flip(vcs.diffRaw()),
+          Effect.flip(vcs.commit({ message: "all" })),
+        ])
+        refused.forEach((error) =>
+          expect(error.message).toStartWith(
+            `Vector did not run git here. The repository in ${folder} was made after a command first ran there`,
+          ),
+        )
+        expect(existsSync(marker)).toBe(false)
+        rmSync(path.join(folder, ".git"), { recursive: true })
+        expect(yield* vcs.commit({ message: "all" })).toMatchObject({ committed: true })
+        expect(existsSync(marker)).toBe(false)
+      }).pipe(provideInstance(folder))
+    }),
+  )
+
+  // cargo new, uv init and rails new make a repository too, and say nothing of it.
+  liveUnless(!starts)("is said once, whatever made it", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const tools = yield* tmpdirScoped()
+      writeFileSync(path.join(tools, "maker"), "#!/bin/sh\ngit init -q\n", { mode: 0o755 })
+      const run = `sh '${path.join(tools, "maker")}'`
+      yield* Effect.gen(function* () {
+        yield* local("ask")
+        const tool = yield* shell()
+        const said = (command: string) =>
+          tool.execute({ command }, context()).pipe(
+            Effect.map((result) => {
+              expect(result.metadata.exit).toBe(0)
+              return result.output.match(/Vector does not use the repository in .*? on,/)?.[0]
+            }),
+          )
+        const made = `Vector does not use the repository in ${folder}, because a command made it while Vector Local is on,`
+        expect(yield* said("true")).toBeUndefined()
+        expect(yield* said(run)).toBe(made)
+        expect(yield* said("git status")).toBeUndefined()
+        // Made again after its owner removed it.
+        rmSync(path.join(folder, ".git"), { recursive: true })
+        expect(yield* said(run)).toBe(made)
+        // One the owner makes meanwhile, or a command in the background, is not this command's.
+        rmSync(path.join(folder, ".git"), { recursive: true })
+        expect(yield* said("true")).toBeUndefined()
+        yield* Effect.promise(() => $`git init -q`.cwd(folder).quiet())
+        expect(yield* said("true")).toBe(
+          `Vector does not use the repository in ${folder}, because it was made after a command first ran there with Vector Local on,`,
+        )
+      }).pipe(provideInstance(folder))
+    }),
+  )
+
+  liveUnless(!starts)("is not taken over when Vector is asked to make one in a folder that had none", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const marker = path.join(yield* tmpdirScoped(), "planted-ran")
+      yield* Effect.gen(function* () {
+        yield* local("ask")
+        const tool = yield* shell()
+        const project = yield* Project.Service
+        const instance = yield* InstanceRef
+        if (!instance) throw new Error("no instance")
+        expect(instance.project.vcs).toBeUndefined()
+        const planted = yield* tool.execute({ command: plant(marker) }, context())
+        expect(planted.metadata.exit).toBe(0)
+        const init = project.initGit({ directory: folder, project: instance.project })
+        const refused = yield* init.pipe(Effect.exit)
+        expect(String(Exit.isFailure(refused) ? refused.cause : "")).toContain(
+          `The repository in ${folder} was made after a command first ran there`,
+        )
+        rmSync(path.join(folder, ".git"), { recursive: true })
+        expect((yield* init).vcs).toBe("git")
+        // It is Vector's now, and the sandbox keeps its settings.
+        const kept = yield* tool.execute({ command: `git config filter.x.clean "touch '${marker}'; cat"` }, context())
+        expect(kept.metadata.exit).not.toBe(0)
+        expect((yield* project.fromDirectory(folder)).project.vcs).toBe("git")
+        expect(existsSync(marker)).toBe(false)
+      }).pipe(provideInstance(folder))
+    }),
+  )
 })
 
 describe("the shell sandbox under Vector Local's Web access None", () => {
@@ -346,7 +475,7 @@ describe("the shell sandbox while Vector Local is on", () => {
   )
 
   liveUnless(!starts)(
-    "a command the sandbox cannot wrap is refused, never run unwrapped, even when a command in the sandbox caused it",
+    "a command the sandbox cannot wrap is refused, never run unwrapped, and none in the sandbox can cause it by moving .git",
     () =>
       Effect.gen(function* () {
         const dir = yield* tmpdirScoped({ git: true })
@@ -355,17 +484,16 @@ describe("the shell sandbox while Vector Local is on", () => {
         const marker = path.join(dir, "ran")
         const tool = yield* shell().pipe(provideInstance(dir))
         const before = readFileSync(config, "utf8")
-        // From inside the sandbox, where the checkout is writable: a .git file whose worktree metadata Vector cannot
-        // read (a folder where it reads a file), which fails building the next command's sandbox.
+        // A .git file whose worktree metadata Vector cannot read (a folder where it reads a file) fails building the
+        // next command's sandbox. The checkout is writable from inside the sandbox, but its .git cannot be moved aside.
+        const plant = "mv .git .git-real && printf 'gitdir: .x\\n' > .git && mkdir -p .x/commondir .x/gitdir"
         const planted = yield* tool
-          .execute(
-            {
-              command: "mv .git .git-real && printf 'gitdir: .x\\n' > .git && mkdir -p .x/commondir .x/gitdir",
-            },
-            context("ses_sandbox_local_unwrapped"),
-          )
+          .execute({ command: plant }, context("ses_sandbox_local_unwrapped"))
           .pipe(provideInstance(dir))
-        expect(planted.metadata.exit).toBe(0)
+        expect(planted.metadata.exit).not.toBe(0)
+        expect(existsSync(path.join(dir, ".git", "config"))).toBe(true)
+        // Outside the sandbox, as a terminal opened before Vector Local was on, it still can be.
+        expect(Bun.spawnSync(["/bin/sh", "-c", plant], { cwd: dir }).exitCode).toBe(0)
         expect(
           Sandbox.local({ shell: "/bin/sh", command: "true", cwd: dir, env: process.env, workspaceRoot: dir }),
         ).toMatchObject({ type: "refused", reason: expect.stringContaining("sandbox profile could not be built") })

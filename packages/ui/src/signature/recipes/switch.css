@@ -52,6 +52,6 @@ html[data-shell="signature"] [data-component="vxs-switch"][data-disabled] {
 
 /* Focus (SIG 5.11): the track takes the outline when the hidden input has keyboard focus. */
 html[data-shell="signature"] [data-component="vxs-switch"]:has([data-slot="input"]:focus-visible) [data-slot="control"] {
-  outline: 2px solid var(--vxs-focus);
+  outline: var(--vxs-focus-width) solid var(--vxs-focus);
   outline-offset: 2px;
 }

@@ -1,3 +1,4 @@
+import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { useFilteredList } from "@vectordevai/ui/hooks"
 import { ProviderIcon } from "@vectordevai/ui/provider-icon"
 import { Switch } from "@vectordevai/ui/v2/switch-v2"
@@ -121,7 +122,10 @@ export const SettingsModelsV2: Component = () => {
                       {(item) => {
                         const key = { providerID: item.provider.id, modelID: item.id }
                         return (
-                          <SettingsRowV2 title={modelDisplayName(item)} description="">
+                          <SettingsRowV2
+                            title={modelDisplayName(item)}
+                            description={freeModelTrainingLabel(item) ?? ""}
+                          >
                             <div>
                               <Switch
                                 checked={models.visible(key)}

@@ -9,6 +9,7 @@ import type { TaskSize } from "@vectordevai/core/task-size"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { SessionWorkflow } from "@/session/workflow"
+import { ZdrLog } from "@/zdr/log"
 import { RESEARCH, RESEARCH_JUDGE, RESEARCHER, type Info as AgentInfo } from "./agent"
 import { GENERAL_SUBAGENT, type SubagentEffort, type SubagentModelSource, type SubagentRecord } from "./subagent-kind"
 
@@ -201,18 +202,15 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
           (slash > 0 ? providers[ProviderV2.ID.make(text.slice(0, slash))]?.models[text.slice(slash + 1)] : undefined))
     const candidate = found && providers[found.providerID]?.models[found.id]
     // A model zero data retention keeps off is not listed: say so, rather than that no such model exists.
-    const off =
-      !i.zdr || candidate || text === "small"
-        ? undefined
-        : yield* keptOff(
-            slash > 0 && !providers[parent.model.providerID]?.models[text]
-              ? {
-                  providerID: ProviderV2.ID.make(text.slice(0, slash)),
-                  modelID: ModelV2.ID.make(text.slice(slash + 1)),
-                }
-              : { providerID: parent.model.providerID, modelID: ModelV2.ID.make(text) },
-          )
-    if (off) return yield* refuse(`${text} is not offered while zero data retention is on`)
+    const asked =
+      slash > 0 && !providers[parent.model.providerID]?.models[text]
+        ? { providerID: ProviderV2.ID.make(text.slice(0, slash)), modelID: ModelV2.ID.make(text.slice(slash + 1)) }
+        : { providerID: parent.model.providerID, modelID: ModelV2.ID.make(text) }
+    const off = !i.zdr || candidate || text === "small" ? undefined : yield* keptOff(asked)
+    if (off) {
+      yield* ZdrLog.refusedModel(provider, asked)
+      return yield* refuse(`${text} is not offered while zero data retention is on`)
+    }
     if (!candidate)
       return yield* refuse(text === "small" ? "Your provider has no small model" : `Unknown model ${text}`)
     if (!candidate.capabilities.toolcall)
@@ -331,7 +329,9 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     const parentModel = top === "default" ? yield* lookup(parent.model) : undefined
     const limit = top === "default" ? level("default", parentModel) : top
     const efforts = (["low", "medium", "high"] as const).filter((item) => info?.variants?.[item])
-    const fits = (effort: SubagentEffort) => RANK[level(effort, info)] <= RANK[limit]
+    // Where leaving effort out runs the model at its default too, the word is no more than that.
+    const fits = (effort: SubagentEffort) =>
+      (effort === "default" && base === undefined) || RANK[level(effort, info)] <= RANK[limit]
     const offered = (["default", ...efforts] as SubagentEffort[]).filter(fits)
     const usable = offered.length > 0 ? `Use ${offered.join(", ")}, or leave effort out.` : "Leave effort out."
     if (ask.effort !== "default" && !efforts.includes(ask.effort))

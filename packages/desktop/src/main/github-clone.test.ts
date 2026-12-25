@@ -17,6 +17,10 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { GitState } from "@vectordevai/core/git-state"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { git, plantCommondir, plantGit, repository, temporary } from "./git.fixture"
 
 let home = tmpdir()
 const electronMock = {
@@ -596,9 +600,13 @@ describe.skipIf(!runnable)("cloneGithubRepository", () => {
   }
 
   test("clones into a hidden sibling, then moves it to parent/folder, with a fixed argv and rising progress", async () => {
+    const target = join(parent, "n")
+    // A folder without a repository was here when a command ran in it, and is gone.
+    GitState.setGlobal({ state })
+    GitState.note(target, undefined)
     const run = start({}, { token: async () => TOKEN })
     const result = await run.result
-    const target = join(parent, "n")
+    expect(GitState.changed(target, join(target, ".git"))).toBeUndefined()
     expect(result).toEqual({ ok: true, directory: target, reused: false, fullName: "o/n" })
     const argv = (await readFile(join(state, "argv"), "utf8")).trim().split("\n")
     expect(argv.slice(0, 4)).toEqual(["clone", "--progress", "--", "https://github.com/o/n.git"])
@@ -799,6 +807,44 @@ describe.skipIf(!runnable)("cloneGithubRepository", () => {
       expect(result.error.toLowerCase()).not.toContain("delete")
     }
     expect(await exists(target)).toBe(true)
+  })
+
+  test("the git on PATH that clones is never one from the repository around the folder", async () => {
+    // Vector takes no program from the temporary folder, so that is another one here than the one `root` is in.
+    await using _ = await temporary()
+    const marker = join(root, "ran")
+    const outer = await repository(join(root, "outer"))
+    const installed = join(root, "bin")
+    await mkdir(installed)
+    await writeFile(join(installed, "git"), FAKE_GIT, { mode: 0o755 })
+    const planted = await plantGit(outer, marker)
+    const PATH = [planted.split(":")[0], installed, process.env.PATH].join(":")
+    const inside = await start(
+      { parent: outer },
+      {
+        git: undefined,
+        environment: environment({ PATH }),
+        parent: async () => ({ path: outer, isDefault: false }),
+      },
+    ).result
+    expect(inside).toEqual({ ok: true, directory: join(outer, "n"), reused: false, fullName: "o/n" })
+    expect(await exists(marker)).toBe(false)
+    expect(await exists(join(state, "argv"))).toBe(true)
+  })
+
+  test("with Vector Local on, an existing clone git may not read says why", async () => {
+    const target = await repository(join(parent, "n"))
+    git(target, "remote", "add", "origin", "https://github.com/o/n.git")
+    await mkdir(join(root, "elsewhere"))
+    await plantCommondir(target, join(root, "elsewhere"))
+    try {
+      Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+      const result = await start().result
+      expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/^Vector did not run git here\./) })
+      expect(await exists(join(target, "f"))).toBe(true)
+    } finally {
+      Egress.configure(LocalPolicy.OFF)
+    }
   })
 
   test("cancel while GitHub is checked stops the run before it opens an existing clone", async () => {

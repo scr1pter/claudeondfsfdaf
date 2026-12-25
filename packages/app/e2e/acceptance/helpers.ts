@@ -1,7 +1,9 @@
 import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
-import { test as base, expect, type Locator, type Page, type Request } from "@playwright/test"
+import { ONBOARDING_KEY } from "../signature/flag"
+import { readPermission, settingsAt, signature } from "../utils/app"
+import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
 import { lastUserText, type Hit, type Reply } from "./model-server"
 
@@ -95,8 +97,18 @@ export const test = base.extend<Fixtures>({
     async ({ page, allowedErrors, diagnostics }, use) => {
       const errors: string[] = []
       const engine = harness().engine
+      // A page the test itself leaves, by a reload or an address, loses what it was still asking for. What it says of that
+      // comes before the next page is there.
+      const left = { page: false }
+      page.on("request", (request) => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) left.page = true
+      })
+      page.on("domcontentloaded", () => {
+        left.page = false
+      })
       const add = (error: string, lost: boolean) => {
         const now = Date.now()
+        if (lost && left.page) return
         if (lost && restarts.some((restart) => now >= restart.start && now <= restart.end + RESTART_SETTLE)) return
         errors.push(error)
       }
@@ -156,10 +168,17 @@ export const test = base.extend<Fixtures>({
   checklist: [
     async ({ page, firstRun }, use) => {
       // A fresh browser context is a first run, so the checklist opens over Home in every test.
-      if (firstRun === "dismiss")
+      if (firstRun === "dismiss") {
         await page.addLocatorHandler(page.getByRole("heading", { name: /first steps/i }), () =>
           page.getByRole("button", { name: "Keep building" }).click(),
         )
+        // The new design's Getting started opens over Home by itself a moment later, in the middle of a test's click.
+        await page.addInitScript((key) => {
+          // A sandboxed frame has no storage.
+          if (origin === "null") return
+          localStorage.setItem(key, JSON.stringify({ tour: true, ...JSON.parse(localStorage.getItem(key) ?? "{}") }))
+        }, ONBOARDING_KEY)
+      }
       await use()
     },
     { auto: true },
@@ -295,36 +314,96 @@ export function newProject(name: string) {
   return createProject(harness().root, name)
 }
 
+// The new design has no Home of its own: "/" is an empty session with the choice of a repository.
+const newHome = (page: Page) => page.locator("[data-vxs-new-session]")
+
 export async function openHome(page: Page) {
+  // On a slow machine the new design's first start opens Getting started before the first click. A person closes it.
+  const started = page.getByRole("dialog", { name: "Getting started" })
+  await page.addLocatorHandler(started, () => started.getByRole("button", { name: /^Close/ }).click())
   await page.goto("/")
-  await expect(page.locator("[data-vector-home]")).toBeVisible()
+  await expect(page.locator("[data-vector-home]").or(newHome(page))).toBeVisible()
 }
 
-/** Opens a project the way a user does: Home, Add repository, type its `~/` path, pick it. */
-export async function openProject(page: Page, directory = harness().project) {
+/**
+ * Opens a repository the way a user does: Home, Add repository (or Open a folder…), type its `~/` path, pick it. With
+ * `settle: false` it does not wait for the engine to have read the repository, as a user in a hurry does not either.
+ */
+export async function openProject(page: Page, directory = harness().project, input = { settle: true }) {
   await openHome(page)
-  await page.getByRole("button", { name: "Add repository" }).click()
-  const dialog = page.getByRole("dialog", { name: "Open repository" })
+  const engine = engineRequests(page)
+  // The first-run card of the new design offers the folder too, and once a repository is open the menu of its chip does.
+  const add = page
+    .getByRole("button", { name: "Add repository" })
+    .or(newHome(page).getByRole("button", { name: "Open a folder…", exact: true }).first())
+  const chip = newHome(page).getByRole("button", { name: /^Repository: / })
+  await expect(add.or(chip).first()).toBeVisible()
+  if (!(await add.isVisible())) await chip.click()
+  await add.or(page.locator('[data-component="vxs-picker-row"]', { hasText: "Open a folder…" })).click()
   const relative = path.relative(path.join(harness().root, "home"), directory)
+  await pickFolder(page, relative)
+  await expect(
+    page
+      .getByRole("heading", { name: "Give Vector one concrete outcome." })
+      .or(newHome(page).getByRole("button", { name: `Repository: ${path.basename(relative)}`, exact: true })),
+  ).toBeVisible()
+  // The new design has the message box on this same page, and sends once the repository's agents and models are read.
+  if (input.settle && (await newHome(page).isVisible())) await engine.settled()
+}
+
+/** Chooses a folder of HOME in the open folder dialog: each design has its own. */
+async function pickFolder(page: Page, relative: string) {
+  if (await signature(page)) {
+    const dialog = page.getByRole("dialog", { name: "Open a folder" })
+    await dialog.getByLabel("Folder", { exact: true }).fill(`~/${relative}`)
+    await dialog.getByRole("button", { name: "Open", exact: true }).click()
+    return
+  }
+  const dialog = page.getByRole("dialog", { name: "Open repository" })
   await dialog.getByPlaceholder("Search folders").fill(`~/${relative}`)
   // A folder row reads as its parent path, then its name, then a slash: "~/projects/ acceptance /".
   const row = new RegExp(`^~/${escape(path.dirname(relative))}/\\s*${escape(path.basename(relative))}\\s*/$`)
   await dialog.getByRole("button", { name: row }).click()
-  await expect(page.getByRole("heading", { name: "Give Vector one concrete outcome." })).toBeVisible()
 }
 
 /** From an opened project's Home, a new session's empty composer. */
 export async function newSession(page: Page) {
-  await page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" }).click()
+  const button = page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" })
+  // Either shows a moment after Settings closes.
+  await expect(newHome(page).or(button).first()).toBeVisible()
+  if (!(await newHome(page).isVisible())) await button.click()
   await expect(composer(page)).toBeVisible()
 }
 
 export function composer(page: Page) {
-  return page.getByRole("textbox", { name: /^Ask anything/ })
+  return page.getByRole("textbox", { name: /^(Ask anything|Message Vector)/ })
+}
+
+/** The composer as a shell. Its name says so in the old design; in the new one its hint does, and the name stays. */
+export function terminal(page: Page) {
+  return page
+    .getByRole("textbox", { name: /^Run a terminal command/ })
+    .or(composer(page).and(page.locator('[aria-placeholder^="Run a terminal command"]')))
 }
 
 export function transcript(page: Page) {
   return page.getByRole("region", { name: "scrollable content" })
+}
+
+/**
+ * Picks a mode from the message box's Mode menu and waits until its button names it. A new conversation starts in
+ * Manual, where Vector asks before every edit and command; a spec whose agent works by itself picks Full access.
+ */
+export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access", shows: string = mode) {
+  const trigger = page.locator('[data-action="prompt-mode"]').filter({ visible: true })
+  await trigger.click()
+  // Buttons in today's menu, radio rows in the new design's.
+  await page
+    .getByRole("group", { name: "Mode" })
+    .getByRole("button", { name: new RegExp(`^${mode}`) })
+    .or(page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }))
+    .click()
+  await expect(trigger).toHaveText(shows)
 }
 
 /** Types into the composer and sends with Enter, then waits for the message to show in the transcript. */
@@ -346,14 +425,59 @@ export function answers(page: Page) {
  * Waits for `text` in the model's answer (a string matches part of it, ignoring case) and for the session to be idle
  * again. Text the prompt or the session's title also holds does not count.
  */
-export async function waitForReply(page: Page, text: string | RegExp) {
+export async function waitForReply(page: Page, text: string | RegExp, status?: "waiting") {
   await expect(answers(page).getByText(text).filter({ visible: true }).first()).toBeVisible()
-  await waitForIdle(page)
+  await waitForIdle(page, status)
 }
 
-/** Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. */
-export async function waitForIdle(page: Page) {
-  await expect(page.locator("[data-vector-session-status]").first()).toHaveAttribute("data-status", "ready")
+/**
+ * Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. In the new design
+ * it reads "Waiting for you" while a plan waits for the person, and only once no turn runs: `waiting`.
+ */
+export async function waitForIdle(page: Page, status: "ready" | "waiting" = "ready") {
+  await expect(sessionStatus(page)).toHaveAttribute("data-status", status)
+}
+
+/** The open session's status in its header, with the word for it in `data-status`. */
+export function sessionStatus(page: Page) {
+  return page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()
+}
+
+/** Waits until the permission question on screen takes an answer: in both designs it takes none in its first moment. */
+export const questionTakesAnswer = readPermission
+
+/** The same for the model's own question and for a plan, once it is on screen: only the new design's take none at first. */
+export async function askTakesAnswer(page: Page) {
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+}
+
+/** The permission the session is waiting on, above the composer. The new design has a dock of its own for a command. */
+export function permissionDock(page: Page) {
+  return page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
+}
+
+/**
+ * Allows once the question that says `what`, and waits until it left. Another may take its place at once, so the dock
+ * never empties between them (`answerPermission` waits for it to).
+ */
+export async function allowOnce(page: Page, what: string | RegExp) {
+  const dock = permissionDock(page).filter({ hasText: what })
+  await expect(dock).toBeVisible()
+  await questionTakesAnswer(page)
+  await dock.getByRole("button", { name: "Allow once", exact: true }).click()
+  await expect(dock).toHaveCount(0)
+}
+
+/** What the question about a change to files says: in the new design it names the file, or how many. */
+export const CHANGES_FILES = /Modify files, including edits, writes, and patches|Vector wants to change /
+
+/**
+ * Allows a command that writes a file through a redirect. A new conversation is in Manual, which asks before every
+ * change to a file and every command: here for the file first, then for the command.
+ */
+export async function allowWritingCommand(page: Page) {
+  await allowOnce(page, CHANGES_FILES)
+  await answerPermission(page, "once")
 }
 
 /**
@@ -361,9 +485,10 @@ export async function waitForIdle(page: Page) {
  * for the project's folder until it restarts, so a spec that answers it works in a project of its own (`newProject`).
  */
 export async function answerPermission(page: Page, answer: "once" | "always" | "deny") {
-  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+  const dock = permissionDock(page)
   await expect(dock).toBeVisible()
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
+  await questionTakesAnswer(page)
   await dock.getByRole("button", { name: label, exact: true }).click()
   await expect(dock).toBeHidden()
 }
@@ -400,15 +525,128 @@ export function engineRequests(page: Page) {
   }
 }
 
-/** Opens Settings from the page's Settings button, then `tab` when given; returns the Settings dialog. */
+// The pages of the new design's Settings whose title is not their name in the list.
+const TITLES: Record<string, string> = {
+  Accessibility: "Readable by default",
+  Agents: "Subagents and subagent specialists",
+  "Default models": "Models",
+  "Environment & servers": "Servers",
+  Notifications: "Alerts",
+  "Providers & keys": "Providers",
+  "Repository trust": "Decide what a repository may run",
+}
+
+/** The title over a page of the new design's Settings, by the page's name in the list. */
+export function settingsTitle(name: string) {
+  return TITLES[name] ?? name
+}
+
+/** Opens Settings from the page's Settings button, then `tab` when given; returns Settings (utils/app.ts). */
 export async function openSettings(page: Page, tab?: string): Promise<Locator> {
-  await page.getByRole("button", { name: "Settings", exact: true }).first().click()
-  const settings = page.getByRole("dialog").filter({ has: page.getByLabel("Settings categories") })
+  const button = page.getByRole("button", { name: "Settings", exact: true }).first()
+  const place = page.locator('[data-vxs-settings="root"]')
+  // A reload leaves the new design in its Settings, which are a screen of their own there.
+  await expect(button.or(place).first()).toBeVisible()
+  if (!(await place.isVisible())) await button.click()
+  await settingsAt(page, tab)
+  const dialog = page.getByRole("dialog").filter({ has: page.getByLabel("Settings categories") })
+  // The new design still opens today's dialog for a page it does not have yet.
+  const today = await page.locator(".settings-v2-workspace").isVisible()
+  const settings = today ? dialog : place
   await expect(settings).toBeVisible()
   if (!tab) return settings
-  await settings.getByRole("tab", { name: tab, exact: true }).click()
-  await expect(settings.getByRole("tabpanel", { name: tab })).toBeVisible()
+  await expect(
+    today
+      ? dialog.getByRole("tabpanel", { name: tab })
+      : place.getByRole("heading", { level: 1, name: settingsTitle(tab), exact: true }),
+  ).toBeVisible()
   return settings
+}
+
+/** Closes Settings with Escape. */
+export async function escapeSettings(page: Page) {
+  await page.keyboard.press("Escape")
+  await expect(page.locator('.settings-v2-workspace, [data-vxs-settings="root"]')).toHaveCount(0)
+}
+
+/** The open page of Settings, by its name: a tab's panel in the old design, what is beside the list in the new one. */
+export function settingsPanel(settings: Locator, name: string) {
+  const title = settings.page().getByRole("heading", { level: 1, name: settingsTitle(name), exact: true })
+  return settings
+    .getByRole("tabpanel", { name, exact: true })
+    .or(settings.locator('[data-vxs-settings="content"]').filter({ has: title }))
+}
+
+/** A Settings row by its exact title. */
+export function settingsRow(scope: Locator, title: string) {
+  const name = { hasText: new RegExp(`^${escape(title)}$`) }
+  return scope
+    .locator(".settings-v2-row-modern")
+    .filter({ has: scope.page().locator(".settings-v2-row-title", name) })
+    .or(
+      scope
+        .locator('[data-vxs-settings="row"]')
+        .filter({ has: scope.page().locator('[data-part="text"] > [data-part="title"]', name) }),
+    )
+}
+
+/** A Settings switch row's switch, by the row's title. */
+export function settingsSwitch(scope: Locator, title: string) {
+  return settingsRow(scope, title).getByRole("switch")
+}
+
+/** Turns a Settings switch row on or off the way a user clicks its switch, and checks it moved. */
+export async function setSwitch(scope: Locator, title: string, on: boolean) {
+  const row = settingsRow(scope, title)
+  await expect(row).toBeVisible()
+  const input = row.getByRole("switch")
+  if ((await input.isChecked()) !== on) {
+    await row.locator('[data-slot="switch-control"], [data-component="vxs-switch"] [data-slot="control"]').click()
+  }
+  if (on) await expect(input).toBeChecked()
+  else await expect(input).not.toBeChecked()
+}
+
+/** Clicks a switch of Settings, found by its own name, where a user does, on its track, and checks it moved. */
+export async function flip(settings: Locator, name: string, on: boolean) {
+  const input = settings.getByRole("switch", { name, exact: true })
+  await settings
+    .locator('[data-component="switch"], [data-component="vxs-switch"]')
+    .filter({ has: settings.page().getByRole("switch", { name, exact: true }) })
+    .locator('[data-slot="switch-control"], [data-slot="control"]')
+    .click()
+  if (on) await expect(input).toBeChecked()
+  else await expect(input).not.toBeChecked()
+}
+
+/** Picks an option in a Settings select row: opens its list, clicks the option, checks the row shows it. */
+export async function pickOption(scope: Locator, title: string, option: string) {
+  const row = settingsRow(scope, title)
+  await row.getByRole("button").click()
+  const list = scope.page()
+  const item = list
+    .getByRole("option", { name: option, exact: true })
+    // In the new design a choice's name can end with a note, such as where a shell is.
+    .or(list.getByRole("menuitemradio").filter({ has: list.getByText(option, { exact: true }) }))
+  await expect(item, `the "${title}" list shows "${option}"`).toBeVisible()
+  await item.click()
+  await expect(row.getByRole("button")).toContainText(option)
+  // On its way out the new design's list takes no keys, so an Escape meant for Settings waits until it is gone.
+  await expect(list.getByRole("menu")).toHaveCount(0)
+}
+
+/** The value a Settings select row shows. */
+export function selectValue(scope: Locator, title: string) {
+  return settingsRow(scope, title).locator(
+    '[data-slot="select-v2-value"], [data-vxs-settings="select"] [data-part="value"]',
+  )
+}
+
+/** A choice of the agent launcher that is taken: a pressed button in the old design, a picked radio in the new one. */
+export function chosen(launcher: Locator, name: string | RegExp) {
+  return launcher
+    .getByRole("button", { name, pressed: true, exact: true })
+    .or(launcher.getByRole("radio", { name, checked: true, exact: true }))
 }
 
 function escape(value: string) {

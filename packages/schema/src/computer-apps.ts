@@ -43,6 +43,8 @@ export const BlockReason = Schema.Literals([
   "user",
   "company",
   "denied",
+  /** Windows: neither the signed file nor its path gives the app a name. */
+  "unknown",
 ]).annotate({ identifier: "ComputerApps.BlockReason" })
 export type BlockReason = typeof BlockReason.Type
 
@@ -145,9 +147,9 @@ export const ELECTRON_HELPER_SUFFIXES = Object.freeze([
   "helper.EH",
   "helper.NP",
 ] as const)
-/** Vector's Windows executables (electron-builder `EXECUTABLE_NAMES`) and the Hands helper. */
+/** Vector's Windows executables (electron-builder `WINDOWS_EXECUTABLE_NAMES`) and the Hands helper. */
 export const VECTOR_WINDOWS_BINARIES = Object.freeze([
-  "vector-desktop.exe",
+  "Vector.exe",
   "vector-desktop-beta.exe",
   "vector-desktop-dev.exe",
   "vector-computer.exe",
@@ -280,6 +282,41 @@ const NEVER_ENTRIES = freezeAll([
     windows: { windowClass: ["VirtualConsoleClass"], binary: ["ConEmu.exe", "ConEmu64.exe", "Cmder.exe"] },
   },
   { key: "builtin:mobaxterm", name: "MobaXterm", category: "terminal", windows: { binary: ["MobaXterm.exe"] } },
+  {
+    key: "builtin:securecrt",
+    name: "SecureCRT",
+    category: "terminal",
+    macos: ["com.vandyke.SecureCRT*"],
+    windows: { binary: ["SecureCRT.exe"] },
+  },
+  {
+    key: "builtin:zoc",
+    name: "ZOC",
+    category: "terminal",
+    macos: ["com.emtec.zoc*"],
+    windows: { binary: ["zoc.exe"] },
+  },
+  { key: "builtin:prompt", name: "Prompt", category: "terminal", macos: ["com.panic.prompt*"] },
+  // The PuTTY fork, not the terminal above whose name differs only in capitals.
+  {
+    key: "builtin:kitty-ssh",
+    name: "KiTTY",
+    category: "terminal",
+    windows: { windowClass: ["KiTTY"], binary: ["kitty.exe", "kitty_portable.exe"] },
+  },
+  {
+    key: "builtin:xshell",
+    name: "Xshell",
+    category: "terminal",
+    windows: { binary: ["Xshell.exe", "XshellCore.exe"] },
+  },
+  {
+    key: "builtin:windterm",
+    name: "WindTerm",
+    category: "terminal",
+    macos: ["KingToolbox.WindTerm*"],
+    windows: { binary: ["WindTerm.exe"] },
+  },
   // The Run dialog. Its window carries this AUMID; the helpers check the window's own AUMID property (W7).
   {
     key: "builtin:run-dialog",
@@ -387,7 +424,8 @@ const NEVER_ENTRIES = freezeAll([
     name: "KeePassXC",
     category: "password-manager",
     macos: ["org.keepassxc.keepassxc"],
-    windows: { binary: ["KeePassXC.exe"] },
+    // Its signed file says "KeePassXC".
+    windows: { binary: ["KeePassXC.exe", "KeePassXC"] },
   },
   { key: "builtin:keepass", name: "KeePass", category: "password-manager", windows: { binary: ["KeePass.exe"] } },
   {
@@ -411,8 +449,20 @@ const NEVER_ENTRIES = freezeAll([
     macos: ["me.proton.pass.*"],
     windows: { binary: ["Proton Pass.exe"] },
   },
-  { key: "builtin:nordpass", name: "NordPass", category: "password-manager", windows: { binary: ["NordPass.exe"] } },
-  { key: "builtin:roboform", name: "RoboForm", category: "password-manager", windows: { binary: ["RoboForm.exe"] } },
+  {
+    key: "builtin:nordpass",
+    name: "NordPass",
+    category: "password-manager",
+    macos: ["com.nordsec.nordpass*"],
+    windows: { binary: ["NordPass.exe"] },
+  },
+  {
+    key: "builtin:roboform",
+    name: "RoboForm",
+    category: "password-manager",
+    macos: ["com.sibersystems.roboform*"],
+    windows: { binary: ["RoboForm.exe"] },
+  },
   { key: "builtin:strongbox", name: "Strongbox", category: "password-manager", macos: ["com.markmcguill.strongbox*"] },
   { key: "builtin:macpass", name: "MacPass", category: "password-manager", macos: ["com.hicknhacksoftware.MacPass"] },
   {
@@ -1125,6 +1175,99 @@ export const TABLE: readonly AppMatcher[] = Object.freeze([
   ...CATEGORIZED_ENTRIES,
 ])
 
+/**
+ * Apps listed after the helper that is now measured was built. The helpers compile TABLE, and the Mac one is locked to
+ * its measurement, so only Vector's own checks know these; the desktop asks them before every step. Move them to their
+ * groups above when the helper gets its next version. An id with a * is the maker's prefix.
+ */
+export const ADDED = freezeAll([
+  {
+    key: "builtin:nomachine",
+    name: "NoMachine",
+    category: "remote-viewer",
+    macos: ["com.nomachine.*"],
+    windows: { binary: ["nxplayer.exe", "nxplayer.bin"] },
+  },
+  { key: "builtin:screens", name: "Screens", category: "remote-viewer", macos: ["com.edovia.screens*"] },
+  { key: "builtin:remotix", name: "Remotix", category: "remote-viewer", macos: ["com.nulana.*"] },
+  {
+    key: "builtin:remote-desktop-manager",
+    name: "Remote Desktop Manager",
+    category: "remote-viewer",
+    macos: ["com.devolutions.*"],
+    windows: { binary: ["RemoteDesktopManager*"] },
+  },
+  {
+    key: "builtin:mremoteng",
+    name: "mRemoteNG",
+    category: "remote-viewer",
+    windows: { binary: ["mRemoteNG.exe"] },
+  },
+  { key: "builtin:rdcman", name: "RDCMan", category: "remote-viewer", windows: { binary: ["RDCMan.exe"] } },
+  { key: "builtin:todesk", name: "ToDesk", category: "remote-viewer", windows: { binary: ["ToDesk*"] } },
+  { key: "builtin:ultraviewer", name: "UltraViewer", category: "remote-viewer", windows: { binary: ["UltraViewer*"] } },
+  { key: "builtin:supremo", name: "Supremo", category: "remote-viewer", windows: { binary: ["Supremo*"] } },
+  {
+    key: "builtin:screenconnect",
+    name: "ScreenConnect",
+    category: "remote-viewer",
+    windows: { binary: ["ScreenConnect*"] },
+  },
+  {
+    key: "builtin:keeweb",
+    name: "KeeWeb",
+    category: "password-manager",
+    macos: ["net.antelle.keeweb"],
+    windows: { binary: ["KeeWeb.exe"] },
+  },
+  {
+    key: "builtin:buttercup",
+    name: "Buttercup",
+    category: "password-manager",
+    macos: ["pw.buttercup.*"],
+    windows: { binary: ["Buttercup.exe"] },
+  },
+  {
+    key: "builtin:safeincloud",
+    name: "SafeInCloud",
+    category: "password-manager",
+    macos: ["com.safeincloud.*"],
+    windows: { binary: ["SafeInCloud*"] },
+  },
+  { key: "builtin:tera-term", name: "Tera Term", category: "terminal", windows: { binary: ["ttermpro.exe"] } },
+  {
+    key: "builtin:more-messaging-apps",
+    name: "More messaging apps",
+    category: "messaging",
+    macos: [
+      "com.facebook.archon*",
+      "com.kakao.KakaoTalkMac",
+      "com.alibaba.DingTalkMac",
+      "com.electron.lark*",
+      "com.tencent.qq",
+      "Mattermost.Desktop",
+      "com.automattic.beeper*",
+    ],
+    windows: {
+      aumid: ["FACEBOOK.317180B0BB486*"],
+      binary: [
+        "Messenger.exe",
+        "KakaoTalk.exe",
+        "DingTalk.exe",
+        "Lark.exe",
+        "Feishu.exe",
+        "QQ.exe",
+        "Mattermost.exe",
+        "Beeper.exe",
+      ],
+    },
+  },
+])
+
+/** What Vector's own checks read. */
+export const LISTED: readonly AppMatcher[] = Object.freeze([...TABLE, ...ADDED])
+const NEVER_LISTED = LISTED.filter((entry) => isNever(entry.category))
+
 function matchId(pattern: string, value: string | undefined) {
   if (!value) return false
   const expected = pattern.toLowerCase()
@@ -1153,9 +1296,40 @@ export function benign(app: AppIdentity, signals?: Signals): boolean {
   return find(BENIGN_SYSTEM, app, signals) !== undefined
 }
 
+/** The name of a Windows app's file on disk. Anyone can choose it, so it may add a rule and never lift one. */
+function fileName(app: AppIdentity) {
+  return app.platform === "windows" ? app.exe?.split(/[\\/]/).at(-1) : undefined
+}
+
+// "KeePassXC", "KeePassXC.exe" and "KeePassXC.exe.mui" are one program.
+const stem = (name: string) => name.replace(/(?:\.exe)?(?:\.mui)?$/i, "")
+
+/**
+ * The entry that decides about an app: by its verified identity first, then a never entry by any of its file names,
+ * then, where no signed name can be read, the entry for the file name.
+ */
+function listedAs(app: AppIdentity, signals?: Signals): AppMatcher | undefined {
+  const verified = find(LISTED, app, signals)
+  if (app.platform !== "windows" || (verified && isNever(verified.category))) return verified
+  const named = (entries: readonly AppMatcher[], names: readonly (string | undefined)[]) =>
+    entries.find((entry) =>
+      entry.windows?.binary?.some((id) => names.some((name) => name !== undefined && matchId(stem(id), stem(name)))),
+    )
+  return (
+    named(NEVER_LISTED, [app.kind === "exe" ? app.binary : undefined, fileName(app)]) ??
+    verified ??
+    (app.kind === "exe" && !app.verified ? named(LISTED, [fileName(app)]) : undefined)
+  )
+}
+
+// The helper gives an app without a signed name a hash in place of it.
+function nameless(app: AppIdentity) {
+  return app.platform === "windows" && app.kind === "exe" && app.binary.startsWith("unverified-") && !fileName(app)
+}
+
 /**
  * The category of an app. Order matters and fails closed:
- * 1. a never-list match;
+ * 1. a never-list match, for a Windows app also by its file's name on disk, or no name at all;
  * 2. a child shell or REPL makes any non-developer app a terminal;
  * 3. desktop furniture (Dock, menu bar, taskbar, Start);
  * 4. a `system` identity that is neither benign nor default-blocked is `security`;
@@ -1163,9 +1337,10 @@ export function benign(app: AppIdentity, signals?: Signals): boolean {
  */
 export function category(app: AppIdentity, signals?: Signals): AppCategory {
   if (app.platform === "remote") return "general"
-  const listed = find(TABLE, app, signals)
+  if (nameless(app)) return "security"
+  const listed = listedAs(app, signals)
   if (listed && isNever(listed.category)) return listed.category
-  if (signals?.childShell && listed?.category !== "developer") return "terminal"
+  if (signals?.childShell && find(LISTED, app, signals)?.category !== "developer") return "terminal"
   if (listed?.category === "system-ui") return "system-ui"
   if (app.system && !benign(app, signals) && !find(DEFAULT_BLOCKED, app, signals)) return "security"
   return listed?.category ?? "general"
@@ -1185,17 +1360,18 @@ export interface BuiltinRule {
 export function builtinRule(app: AppIdentity, signals?: Signals): BuiltinRule | undefined {
   const appCategory = category(app, signals)
   if (isNever(appCategory)) {
-    const entry = find(TABLE, app, signals)
+    const entry = listedAs(app, signals)
     const listed = entry?.category === appCategory ? entry : undefined
     return Object.freeze({
       key: listed?.key ?? `builtin:${appCategory}`,
       name: listed?.name ?? app.name,
       category: appCategory,
-      reason: NEVER_REASON[appCategory],
+      reason: nameless(app) ? "unknown" : NEVER_REASON[appCategory],
       removable: false,
     })
   }
-  const blocked = find(DEFAULT_BLOCKED, app, signals)
+  const listed = listedAs(app, signals)
+  const blocked = find(DEFAULT_BLOCKED, app, signals) ?? DEFAULT_BLOCKED.find((entry) => entry === listed)
   if (!blocked) return undefined
   return Object.freeze({
     key: blocked.key,

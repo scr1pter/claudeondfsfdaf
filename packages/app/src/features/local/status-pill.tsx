@@ -5,6 +5,9 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { DialogEgressLog } from "./egress-log"
 import { DialogLocalCovers, EgressPopover } from "./egress-popover"
 import { blockedNotice, pillText, pillTitle } from "./local-model"
+import { SignatureSent, type SentPlace } from "@/signature/composer/model-picker/sent"
+import { useSignature } from "@/signature/flag"
+import { useChatSettings } from "@/features/chat-settings"
 import { showToast } from "@/utils/toast"
 import type { LocalStatusReader } from "./use-local"
 import "./local.css"
@@ -22,9 +25,12 @@ export function LocalStatusPill(props: {
   sessionID?: string
   /** The title of a session the network log names, when the app knows it. */
   sessionTitle?: (id: string) => string | undefined
+  /** The new design's place button, which opens the popover in the pill's stead. */
+  place?: SentPlace
 }) {
   // Dialogs open from here, not from the popover, whose content is gone once it closes.
   const dialog = useDialog()
+  const settings = useChatSettings()
   // The engine tells every client about a block worth telling (at most once per source in ten minutes); each open
   // composer hears it, and the app shows it once.
   createEffect(() => {
@@ -42,13 +48,17 @@ export function LocalStatusPill(props: {
     })
     onCleanup(stop)
   })
+  const signature = useSignature()
   const [open, setOpen] = createSignal(false)
+  const [trigger, setTrigger] = createSignal<HTMLElement>()
   const show = async (view: "log" | "covers" | "settings") => {
     setOpen(false)
+    // A pushed dialog hands the focus back to what had it, and the popover's own button is gone by then.
+    trigger()?.focus()
     const status = props.reader.status()
     const client = props.reader.client()
     if (view === "log" && client)
-      return void dialog.show(() => (
+      return void dialog.push(() => (
         <DialogEgressLog
           client={client}
           sources={status?.sources}
@@ -57,46 +67,61 @@ export function LocalStatusPill(props: {
           sessionTitle={props.sessionTitle}
         />
       ))
-    if (view === "covers") return void dialog.show(() => <DialogLocalCovers reader={props.reader} />)
-    const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-    void dialog.show(() => <DialogSettings section="local" />)
+    if (view === "covers") return void dialog.push(() => <DialogLocalCovers reader={props.reader} />)
+    settings("local")
   }
   return (
     <Show when={props.reader.status()?.policy.enabled ? props.reader.status() : undefined}>
       {(status) => (
-        <MenuV2 open={open()} onOpenChange={setOpen} gutter={6} modal={false} placement="top-start">
-          <MenuV2.Trigger
-            as={ButtonV2}
-            data-action="prompt-local-pill"
-            data-locked={status().policy.lock ? "" : undefined}
-            variant="ghost-muted"
-            size="normal"
-            class="max-w-[200px] shrink-0 justify-start"
-            title={pillTitle(status().policy)}
-            aria-label={pillTitle(status().policy)}
-          >
-            <Show when={status().policy.lock}>
-              <svg viewBox="0 0 16 16" class="size-3.5 shrink-0" aria-hidden="true" data-slot="local-lock">
-                <path
-                  d="M5 7V5.2a3 3 0 0 1 6 0V7M4.2 7h7.6v6H4.2z"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.2"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </Show>
-            <span class="truncate">{pillText(status().policy, props.reader.remote())}</span>
-            <Show when={status().held}>
-              <span data-slot="local-pill-dot" aria-label="A change waits for you" />
-            </Show>
-          </MenuV2.Trigger>
-          <MenuV2.Portal>
-            <MenuV2.Content>
-              <EgressPopover reader={props.reader} sessionID={props.sessionID} onOpen={(view) => void show(view)} />
-            </MenuV2.Content>
-          </MenuV2.Portal>
-        </MenuV2>
+        <Show
+          when={signature()}
+          fallback={
+            <MenuV2 open={open()} onOpenChange={setOpen} gutter={6} modal={false} placement="top-start">
+              <MenuV2.Trigger
+                as={ButtonV2}
+                ref={setTrigger}
+                data-action="prompt-local-pill"
+                data-locked={status().policy.lock ? "" : undefined}
+                variant="ghost-muted"
+                size="normal"
+                class="max-w-[200px] shrink-0 justify-start"
+                title={pillTitle(status().policy)}
+                aria-label={pillTitle(status().policy)}
+              >
+                <Show when={status().policy.lock}>
+                  <svg viewBox="0 0 16 16" class="size-3.5 shrink-0" aria-hidden="true" data-slot="local-lock">
+                    <path
+                      d="M5 7V5.2a3 3 0 0 1 6 0V7M4.2 7h7.6v6H4.2z"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.2"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </Show>
+                <span class="truncate">{pillText(status().policy, props.reader.remote())}</span>
+                <Show when={status().held}>
+                  <span data-slot="local-pill-dot" aria-label="A change waits for you" />
+                </Show>
+              </MenuV2.Trigger>
+              <MenuV2.Portal>
+                <MenuV2.Content>
+                  <EgressPopover reader={props.reader} sessionID={props.sessionID} onOpen={(view) => void show(view)} />
+                </MenuV2.Content>
+              </MenuV2.Portal>
+            </MenuV2>
+          }
+        >
+          <SignatureSent
+            reader={props.reader}
+            status={status()}
+            sessionID={props.sessionID}
+            place={props.place}
+            open={open()}
+            onOpenChange={setOpen}
+            onOpen={(view) => void show(view)}
+          />
+        </Show>
       )}
     </Show>
   )

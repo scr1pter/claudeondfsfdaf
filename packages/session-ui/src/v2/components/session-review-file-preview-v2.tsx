@@ -1,4 +1,4 @@
-import { getDirectory, getFilename } from "@vectordevai/core/util/path"
+import { getFilename } from "@vectordevai/core/util/path"
 import type { SelectedLineRange } from "@pierre/diffs"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
@@ -25,8 +25,9 @@ import type {
 } from "../../components/session-review"
 import { reviewDiffOptions, reviewVirtualMetrics } from "../../pierre"
 import { mediaKindFromPath } from "../../pierre/media"
-import { cloneSelectedLineRange, previewSelectedLines } from "../../pierre/selection-bridge"
+import { cloneSelectedLineRange, formatSelectedLineLabel, previewSelectedLines } from "../../pierre/selection-bridge"
 import { createLineCommentControllerV2 } from "./line-comment-annotations-v2"
+import { createReviewBlocksV2, type SessionReviewBlockActions } from "./session-review-blocks-v2"
 import {
   editable,
   overlay,
@@ -34,6 +35,15 @@ import {
   scrollToReviewChange,
   type SessionReviewExpandMode,
 } from "./session-review-v2"
+import { createReviewLineKeys } from "./session-review-line-keys"
+import {
+  markBlockRows,
+  ReviewGlyph,
+  signatureDiffOptions,
+  signatureFileDiff,
+  signatureFoldBar,
+} from "./session-review-signature"
+import { ReviewDirectory } from "./session-review-directory"
 import "./session-review-v2.css"
 
 type ReviewDiff = (SnapshotFileDiff & { file: string }) | VcsFileDiff
@@ -54,6 +64,8 @@ export type SessionReviewFilePreviewV2Props = {
   /** Opens the file in the editor. */
   onOpenFile?: (file: string) => void
   readFile?: (path: string) => Promise<FileContent | undefined>
+  /** Undo and redo of single blocks; without it the reader offers neither. */
+  blocks?: SessionReviewBlockActions
   onLineComment?: (comment: SessionReviewLineComment) => void
   onLineCommentUpdate?: (comment: SessionReviewCommentUpdate) => void
   onLineCommentDelete?: (comment: SessionReviewCommentDelete) => void
@@ -61,6 +73,8 @@ export type SessionReviewFilePreviewV2Props = {
   comments?: SessionReviewComment[]
   focusedComment?: SessionReviewFocus | null
   onFocusedCommentChange?: (focus: SessionReviewFocus | null) => void
+  /** The Signature shell's reader: one line of context, the board's fold bars and columns. */
+  signature?: boolean
 }
 
 /** Split view needs a reader this wide (its full width, as an 840px panel gives it); a narrower one renders unified. */
@@ -86,22 +100,30 @@ function ReviewCommentMenuV2(props: {
   labels: SessionReviewCommentActions
   onEdit: VoidFunction
   onDelete: VoidFunction
+  signature?: boolean
 }) {
+  const i18n = useI18n()
   return (
     <div onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-      <MenuV2 gutter={4}>
+      <MenuV2 {...(props.signature ? { placement: "bottom-end" as const, gutter: 2, shift: -4 } : { gutter: 4 })}>
         <MenuV2.Trigger
           as="button"
           type="button"
           data-slot="line-comment-v2-overflow"
-          aria-label={props.labels.moreLabel}
+          aria-label={props.signature ? i18n.t("ui.sessionReviewV2.commentActions") : props.labels.moreLabel}
         >
-          <LineCommentV2OverflowIcon />
+          <Show when={props.signature} fallback={<LineCommentV2OverflowIcon />}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M2.2 7.2h1.6v1.6H2.2zM7.2 7.2h1.6v1.6H7.2zM12.2 7.2h1.6v1.6h-1.6z" />
+            </svg>
+          </Show>
         </MenuV2.Trigger>
         <MenuV2.Portal>
-          <MenuV2.Content>
+          <MenuV2.Content data-review-menu={props.signature ? "comment" : undefined}>
             <MenuV2.Item onSelect={props.onEdit}>{props.labels.editLabel}</MenuV2.Item>
-            <MenuV2.Item onSelect={props.onDelete}>{props.labels.deleteLabel}</MenuV2.Item>
+            <MenuV2.Item data-tone="danger" onSelect={props.onDelete}>
+              {props.labels.deleteLabel}
+            </MenuV2.Item>
           </MenuV2.Content>
         </MenuV2.Portal>
       </MenuV2>
@@ -126,10 +148,23 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
     opened: null as string | null,
   })
 
-  const view = createMemo(() => ({
-    ...normalize(props.diff),
-    preloaded: "preloaded" in props.diff ? props.diff.preloaded : undefined,
-  }))
+  // Every write anywhere answers with all files again. The same patch stays the diff that is drawn, or it would start
+  // over with its folds closed once the parsed one has left the shared cache.
+  const source = createMemo(() => props.diff, undefined, {
+    equals: (before, after) =>
+      props.signature === true &&
+      typeof before.patch === "string" &&
+      before.patch === after.patch &&
+      before.file === after.file &&
+      before.status === after.status &&
+      before.additions === after.additions &&
+      before.deletions === after.deletions,
+  })
+  const view = createMemo(() => {
+    const value = normalize(source())
+    if (props.signature) return { ...value, fileDiff: signatureFileDiff(value.fileDiff), preloaded: undefined }
+    return { ...value, preloaded: "preloaded" in props.diff ? props.diff.preloaded : undefined }
+  })
   const diffCanRender = createMemo(() => view().additions !== 0 || view().deletions !== 0)
   const mediaKind = createMemo(() => mediaKindFromPath(props.file))
   const comments = createMemo(() => (props.comments ?? []).filter((comment) => comment.file === props.file))
@@ -144,10 +179,29 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
     if (value === "added" || value === "deleted") return value
   }
 
+  const lineKeys = createReviewLineKeys({
+    enabled: () => props.signature === true && lineCommentsEnabled(),
+    label: (line) =>
+      i18n.t("ui.lineComment.label.prefix") +
+      formatSelectedLineLabel({ start: line, end: line }, i18n.t) +
+      i18n.t("ui.lineComment.label.suffix"),
+    onComment: (range) => {
+      written = range
+      commentsUi.onLineNumberSelectionEnd(range)
+    },
+  })
+  // The line whose comment the keyboard started, which has it again afterwards.
+  let written: SelectedLineRange | undefined
+  const onPostRender = (node: HTMLElement) => {
+    markBlockRows(node)
+    lineKeys.mark(node)
+  }
+
   const commentsUi = createLineCommentControllerV2<SessionReviewComment>({
     comments,
     label: i18n.t("ui.lineComment.submit"),
     draftKey: () => props.file,
+    lights: !props.signature,
     state: {
       opened: () => store.opened,
       setOpened: (id) => setStore("opened", id),
@@ -184,16 +238,34 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
     // reader's keys still work but mod+F would search the chat: hand it to the diff.
     onEditorClose: () =>
       requestAnimationFrame(() => {
+        const line = written
+        written = undefined
         const active = document.activeElement
         if (active && active !== document.body) return
+        if (line && lineKeys.focus(line)) return
         scrollRef?.querySelector<HTMLElement>('[data-component="file"]')?.focus({ preventScroll: true })
       }),
     editSubmitLabel: props.lineCommentActions?.saveLabel,
     renderCommentActions: props.lineCommentActions
       ? (comment, controls) => (
-          <ReviewCommentMenuV2 labels={props.lineCommentActions!} onEdit={controls.edit} onDelete={controls.remove} />
+          <ReviewCommentMenuV2
+            labels={props.lineCommentActions!}
+            signature={props.signature}
+            onEdit={controls.edit}
+            onDelete={controls.remove}
+          />
         )
       : undefined,
+  })
+
+  const blocksUi = createReviewBlocksV2({
+    file: () => props.file,
+    view,
+    splitView: () => wide() && props.diffStyle === "split",
+    actions: () => props.blocks,
+    commenting: () => store.commenting,
+    onCommentClose: () => setStore({ commenting: null, selection: null }),
+    scroll: () => scrollRef,
   })
 
   onCleanup(() => {
@@ -224,6 +296,8 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
       const max = scrollRef.scrollHeight - scrollRef.clientHeight
       headerRef.toggleAttribute("data-scrolled", scrollRef.scrollTop > 0)
       headerRef.style.setProperty("--vcx-progress", `${max > 0 ? Math.min(scrollRef.scrollTop / max, 1) : 0}`)
+      blocksUi.onScroll()
+      lineKeys.onScroll(scrollRef)
     })
   }
 
@@ -297,12 +371,27 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
   })
 
   const expandUnchanged = () => props.expandMode === "expand"
+  const foldBar = signatureFoldBar({
+    diff: () => view().fileDiff,
+    // The comment being typed counts too: folded away, it would lose the keyboard.
+    commented: () =>
+      [...comments().map((comment) => comment.selection), store.commenting]
+        .filter((range) => range !== null)
+        .map((range) => ({ old: selectionSide(range) === "deletions", line: Math.max(range.start, range.end) })),
+    labels: { lines: (range) => i18n.t("ui.sessionReviewV2.showLines", { range }) },
+  })
+  const separators = () => {
+    if (view().fileDiff.isPartial) return "simple" as const
+    if (props.signature) return foldBar
+    return "line-info-basic" as const
+  }
 
   const diffViewer = () => (
     <Dynamic
       component={fileComponent}
       mode="diff"
       {...reviewDiffOptions}
+      {...(props.signature ? { ...signatureDiffOptions, onPostRender } : {})}
       class="vector-review-diff"
       classList={{ "vector-review-deleted": view().status === "deleted" }}
       virtualMetrics={reviewVirtualMetrics}
@@ -310,7 +399,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
       preloadedDiff={view().preloaded}
       diffStyle={wide() && props.diffStyle === "split" ? "split" : "unified"}
       expandUnchanged={expandUnchanged()}
-      hunkSeparators={view().fileDiff.isPartial ? "simple" : "line-info-basic"}
+      hunkSeparators={separators()}
       enableLineSelection={lineCommentsEnabled()}
       enableGutterUtility={lineCommentsEnabled()}
       onLineSelected={(range: SelectedLineRange | null) => {
@@ -322,8 +411,12 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
         commentsUi.onLineSelectionEnd(range)
       }}
       onLineNumberSelectionEnd={commentsUi.onLineNumberSelectionEnd}
-      annotations={commentsUi.annotations()}
-      renderAnnotation={commentsUi.renderAnnotation}
+      annotations={[...blocksUi.annotations(), ...commentsUi.annotations()]}
+      renderAnnotation={(annotation: Parameters<typeof commentsUi.renderAnnotation>[0]) =>
+        blocksUi.renderAnnotation(annotation) ?? commentsUi.renderAnnotation(annotation)
+      }
+      onLineEnter={blocksUi.onLineEnter}
+      onLineLeave={blocksUi.onLineLeave}
       renderGutterUtility={lineCommentsEnabled() ? commentsUi.renderGutterUtility : undefined}
       selectedLines={store.selection}
       commentedLines={commentedLines()}
@@ -348,7 +441,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
               aria-label={i18n.t("ui.sessionReviewV2.backToChanges")}
               onClick={() => props.onCloseFile?.()}
             >
-              <Icon name="arrow-left" size="small" />
+              <ReviewGlyph signature={props.signature} glyph="back" name="arrow-left" />
             </button>
           </TooltipV2>
         </Show>
@@ -364,7 +457,9 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
             </Show>
           </div>
           <Show when={props.file.includes("/")}>
-            <span data-slot="session-review-v2-file-path">{getDirectory(props.file)}</span>
+            <span data-slot="session-review-v2-file-path">
+              <ReviewDirectory file={props.file} />
+            </span>
           </Show>
         </div>
         {/* A new or deleted file has only one side to count. */}
@@ -391,10 +486,25 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
                   if (previous) props.onSelectFile?.(previous.file)
                 }}
               >
-                <Icon name="chevron-down" size="small" style={{ transform: "rotate(180deg)" }} />
+                <ReviewGlyph
+                  signature={props.signature}
+                  glyph="previous"
+                  name="chevron-down"
+                  style={{ transform: "rotate(180deg)" }}
+                />
               </button>
             </TooltipV2>
-            <span data-slot="session-review-v2-file-position">
+            <span
+              data-slot="session-review-v2-file-position"
+              aria-label={
+                props.signature
+                  ? i18n.t("ui.sessionReviewV2.filePosition", {
+                      position: position() + 1,
+                      count: props.diffs?.length ?? 0,
+                    })
+                  : undefined
+              }
+            >
               {position() + 1}/{props.diffs?.length ?? 0}
             </span>
             <TooltipV2 value={withKey(i18n.t("ui.sessionReviewV2.nextFile"), ">")}>
@@ -407,7 +517,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
                   if (next) props.onSelectFile?.(next.file)
                 }}
               >
-                <Icon name="chevron-down" size="small" />
+                <ReviewGlyph signature={props.signature} glyph="next" name="chevron-down" />
               </button>
             </TooltipV2>
           </div>
@@ -419,14 +529,14 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
               aria-label={i18n.t("ui.sessionReviewV2.openInEditor")}
               onClick={() => props.onOpenFile?.(props.file)}
             >
-              <Icon name="open-file" size="small" />
+              <ReviewGlyph signature={props.signature} glyph="open" name="open-file" />
             </button>
           </TooltipV2>
         </Show>
         <MenuV2 gutter={4} placement="bottom-end">
           <TooltipV2 value={i18n.t("ui.sessionReviewV2.moreActions")}>
             <MenuV2.Trigger as="button" type="button" aria-label={i18n.t("ui.sessionReviewV2.moreActions")}>
-              <Icon name="dot-grid" size="small" />
+              <ReviewGlyph signature={props.signature} glyph="more" name="dot-grid" />
             </MenuV2.Trigger>
           </TooltipV2>
           <MenuV2.Portal>
@@ -434,6 +544,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
               <Show when={props.onExpandModeChange}>
                 <MenuV2.CheckboxItem
                   checked={expandUnchanged()}
+                  closeOnSelect={props.signature}
                   onChange={(checked) => props.onExpandModeChange?.(checked ? "expand" : "collapse")}
                 >
                   {i18n.t("ui.sessionReviewV2.showFullFile")}
@@ -443,6 +554,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
                 {/* Checked only when it shows: a persisted split stays unified below the width. */}
                 <MenuV2.CheckboxItem
                   checked={wide() && props.diffStyle === "split"}
+                  closeOnSelect={props.signature}
                   disabled={!wide()}
                   onChange={(checked) => props.onDiffStyleChange?.(checked ? "split" : "unified")}
                 >
@@ -470,6 +582,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
         </MenuV2>
       </div>
       <div ref={scrollRef} data-slot="session-review-v2-diff-scroll" onScroll={onScroll}>
+        {blocksUi.pin()}
         <div data-slot="session-review-v2-diff-card">
           <Show when={width() !== undefined}>
             <Show
@@ -478,6 +591,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
             >
               {diffViewer()}
             </Show>
+            {blocksUi.note()}
           </Show>
         </div>
         <Show when={position() >= 0}>
@@ -506,17 +620,20 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
                 <button
                   type="button"
                   data-slot="session-review-v2-next"
+                  data-status={next().status}
                   onClick={() => props.onSelectFile?.(next().file)}
                 >
                   <span data-slot="session-review-v2-next-name">
                     {getFilename(next().file)}
                     <Show when={next().file.includes("/")}>
-                      <span>{getDirectory(next().file)}</span>
+                      <span>
+                        <ReviewDirectory file={next().file} />
+                      </span>
                     </Show>
                   </span>
                   <span data-slot="session-review-v2-add">+{next().additions}</span>
                   <span data-slot="session-review-v2-del">−{next().deletions}</span>
-                  <Icon name="arrow-right" size="small" />
+                  <ReviewGlyph signature={props.signature} glyph="forward" name="arrow-right" />
                 </button>
               </>
             )}

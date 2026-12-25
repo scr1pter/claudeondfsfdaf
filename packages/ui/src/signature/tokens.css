@@ -2,29 +2,44 @@
  * Vector Signature tokens (U02). Dark only; no board draws a light set.
  * Unlayered on purpose: every name is --vxs-*, so nothing can collide, and the
  * runtime theme style never writes them. Values are literal from BLEND 2.2 and
- * FRAME 1.2-1.3. Portals escape containers, so this block sits on <html>.
+ * FRAME 1.2-1.3, but for the surfaces: the boards stand on a purple wallpaper
+ * that shows through their sidebar. The app stands on any wallpaper or none, so
+ * the purple is in its own surfaces (the owner, 2026-12-25). Portals escape containers, so this block sits on <html>.
  * Glass: default is the Translucent-on set (glass 50). Set
  * html[data-vxs-glass="off"] for the solid set.
  */
 html[data-shell="signature"] {
   /* Surfaces */
-  --vxs-main: #161519;
-  --vxs-sidebar: #201f24;
-  --vxs-sidebar-tint-vibrancy: rgba(32, 31, 36, 0.86);
-  --vxs-sidebar-tint-mica: rgba(32, 31, 36, 0.84);
-  --vxs-sidebar-fill: rgba(32, 31, 36, 0.86);
+  --vxs-main: #17151e;
+  /* The strip with the window's own buttons, in the desktop app on a Mac and on Windows: the boards' wallpaper itself. */
+  --vxs-strip: #130f22;
+  --vxs-sidebar: #211e2b;
+  --vxs-sidebar-tint-vibrancy: rgba(33, 30, 43, 0.86);
+  --vxs-sidebar-tint-mica: rgba(33, 30, 43, 0.84);
+  --vxs-sidebar-fill: rgba(33, 30, 43, 0.86);
   --vxs-sidebar-blur: blur(20px) saturate(1.15);
+  /* The light of the boards' wallpaper, at the sidebar's top and foot. */
+  --vxs-sidebar-glow: rgba(118, 84, 232, 0.055);
+  --vxs-sidebar-shine: linear-gradient(
+    var(--vxs-sidebar-glow),
+    transparent 45%,
+    transparent 60%,
+    var(--vxs-sidebar-glow)
+  );
   --vxs-edge: rgba(255, 255, 255, 0.08);
   --vxs-hairline: rgba(255, 255, 255, 0.07);
   --vxs-hairline-strong: rgba(255, 255, 255, 0.12);
-  --vxs-raised: #27262c;
+  /* Under a coloured fill: a meter, a ring, a day without use. High contrast leaves it dark, or the fill would drown. */
+  --vxs-track: rgba(255, 255, 255, 0.12);
+  --vxs-raised: #282631;
   --vxs-raised-border: rgba(255, 255, 255, 0.08);
   --vxs-raised-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   --vxs-shadow-composer: 0 8px 24px rgba(0, 0, 0, 0.22);
-  --vxs-menu: #2a292f;
-  --vxs-menu-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 0.5px rgba(255, 255, 255, 0.08),
-    0 2px 6px rgba(0, 0, 0, 0.3), 0 14px 36px rgba(0, 0, 0, 0.45);
-  --vxs-tooltip-bg: #35343b;
+  --vxs-menu: #2b2935;
+  --vxs-menu-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.3),
+    0 14px 36px rgba(0, 0, 0, 0.45);
+  --vxs-tooltip-bg: #363342;
   --vxs-tooltip-text: #ecebef;
   --vxs-tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   --vxs-live-fill: rgba(255, 255, 255, 0.03);
@@ -40,8 +55,8 @@ html[data-shell="signature"] {
   --vxs-connector: rgba(255, 255, 255, 0.14);
   --vxs-scrim: rgba(0, 0, 0, 0.32);
   --vxs-field-dot: rgba(236, 235, 239, 0.03);
-  --vxs-window-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.65), 0 30px 80px rgba(4, 2, 16, 0.55),
-    0 10px 28px rgba(4, 2, 16, 0.32);
+  --vxs-window-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.65), 0 30px 80px rgba(4, 2, 16, 0.55), 0 10px 28px rgba(4, 2, 16, 0.32);
   --vxs-window-rim: rgba(255, 255, 255, 0.09);
 
   /* Text and icons */
@@ -60,6 +75,8 @@ html[data-shell="signature"] {
   --vxs-accent-soft: rgba(146, 116, 236, 0.16);
   --vxs-accent-40: rgba(146, 116, 236, 0.4);
   --vxs-focus: #b69ff7;
+  --vxs-focus-width: 2px;
+  --vxs-menu-active-shadow: none;
   --vxs-running: #a58cf2;
   --vxs-needs: #e2ab57;
   --vxs-ready: #62c48d;
@@ -127,6 +144,68 @@ html[data-shell="signature"] {
 
 /* Solid sidebar set (Translucent off). */
 html[data-shell="signature"][data-vxs-glass="off"] {
-  --vxs-sidebar-fill: #201f24;
+  --vxs-sidebar-fill: #211e2b;
   --vxs-sidebar-blur: none;
+}
+
+/* Settings > Accessibility > High contrast mode (context/settings.tsx stamps the attribute), and an operating system
+ * that asks for more contrast. The values of specs/1-concept.md 8.3, raised to what high-contrast.test.ts asks: text at
+ * least 7:1 and lines at least 3:1. Surfaces stay as they are but for the sidebar, which turns solid, and the selected
+ * row. Status and diff colours keep their value, as in today's design. Both blocks hold the same values. */
+html[data-shell="signature"][data-vector-high-contrast="true"] {
+  --vxs-sidebar-tint-vibrancy: #211e2b;
+  --vxs-sidebar-tint-mica: #211e2b;
+  --vxs-sidebar-fill: #211e2b;
+  --vxs-sidebar-blur: none;
+  --vxs-sidebar-glow: transparent;
+  --vxs-edge: rgba(255, 255, 255, 0.46);
+  --vxs-hairline: rgba(255, 255, 255, 0.46);
+  --vxs-hairline-strong: rgba(255, 255, 255, 0.62);
+  --vxs-raised-border: rgba(255, 255, 255, 0.46);
+  --vxs-live-border: rgba(255, 255, 255, 0.46);
+  --vxs-chip-border: rgba(255, 255, 255, 0.46);
+  --vxs-active-border: rgba(182, 159, 247, 0.8);
+  --vxs-connector: rgba(255, 255, 255, 0.46);
+  --vxs-row-selected: rgba(255, 255, 255, 0.14);
+  --vxs-row-selected-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.46);
+  --vxs-menu-active-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.46);
+  --vxs-focus-width: 3px;
+  --vxs-text: #ffffff;
+  --vxs-text-row: #ecebef;
+  --vxs-text-2: #e4e2e9;
+  --vxs-text-3: #d5d3da;
+  --vxs-text-disabled: #a19fa8;
+  --vxs-icon: #e4e2e9;
+  --vxs-icon-quiet: rgba(255, 255, 255, 0.62);
+  --vxs-badge-text: #e4e2e9;
+}
+
+@media (prefers-contrast: more) {
+  html[data-shell="signature"] {
+    --vxs-sidebar-tint-vibrancy: #211e2b;
+    --vxs-sidebar-tint-mica: #211e2b;
+    --vxs-sidebar-fill: #211e2b;
+    --vxs-sidebar-blur: none;
+    --vxs-sidebar-glow: transparent;
+    --vxs-edge: rgba(255, 255, 255, 0.46);
+    --vxs-hairline: rgba(255, 255, 255, 0.46);
+    --vxs-hairline-strong: rgba(255, 255, 255, 0.62);
+    --vxs-raised-border: rgba(255, 255, 255, 0.46);
+    --vxs-live-border: rgba(255, 255, 255, 0.46);
+    --vxs-chip-border: rgba(255, 255, 255, 0.46);
+    --vxs-active-border: rgba(182, 159, 247, 0.8);
+    --vxs-connector: rgba(255, 255, 255, 0.46);
+    --vxs-row-selected: rgba(255, 255, 255, 0.14);
+    --vxs-row-selected-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.46);
+    --vxs-menu-active-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.46);
+    --vxs-focus-width: 3px;
+    --vxs-text: #ffffff;
+    --vxs-text-row: #ecebef;
+    --vxs-text-2: #e4e2e9;
+    --vxs-text-3: #d5d3da;
+    --vxs-text-disabled: #a19fa8;
+    --vxs-icon: #e4e2e9;
+    --vxs-icon-quiet: rgba(255, 255, 255, 0.62);
+    --vxs-badge-text: #e4e2e9;
+  }
 }

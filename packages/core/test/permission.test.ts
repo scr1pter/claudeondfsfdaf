@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { AgentV2 } from "@vectordevai/core/agent"
 import { Database } from "@vectordevai/core/database/database"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -9,6 +9,7 @@ import { Location } from "@vectordevai/core/location"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { PermissionTable } from "@vectordevai/core/permission/sql"
 import { PermissionSaved } from "@vectordevai/core/permission/saved"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { Project } from "@vectordevai/core/project"
 import { ProjectTable } from "@vectordevai/core/project/sql"
@@ -104,6 +105,63 @@ function waitForRequest() {
 }
 
 describe("PermissionV2", () => {
+  it.effect("a conversation in Manual, or below one, runs no edit or command nobody can be asked about", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "*", resource: "*", effect: "allow" }])
+      const { db } = yield* Database.Service
+      const service = yield* PermissionV2.Service
+      const saved = yield* PermissionSaved.Service
+      yield* saved.add({ projectID: Project.ID.global, action: "shell", resources: ["*"] })
+      yield* db
+        .insert(SessionTable)
+        .values({
+          id: SessionV2.ID.make("ses_helper"),
+          project_id: Project.ID.global,
+          parent_id: SessionV2.ID.make("ses_test"),
+          slug: "helper",
+          directory: "/project",
+          title: "helper",
+          version: "test",
+          agent: "test",
+        })
+        .run()
+        .pipe(Effect.orDie)
+      const effects = Effect.forEach(["ses_test", "ses_helper"], (id) =>
+        Effect.forEach(["edit", "shell", "read"], (action) =>
+          service
+            .ask({ sessionID: SessionV2.ID.make(id), action, resources: ["src/index.ts"] })
+            .pipe(Effect.map((result) => result.effect)),
+        ).pipe(Effect.map((effects) => effects.join(" "))),
+      )
+      expect(yield* effects).toEqual(["allow allow allow", "allow allow allow"])
+      for (const [mode, expected] of [
+        ["manual", "deny deny allow"],
+        ["full", "allow allow allow"],
+      ] as const) {
+        yield* db
+          .update(SessionTable)
+          .set({ metadata: { [PermissionMode.KEY]: { mode, by: "window" } } })
+          .where(eq(SessionTable.id, SessionV2.ID.make("ses_test")))
+          .run()
+          .pipe(Effect.orDie)
+        expect(yield* effects).toEqual([expected, expected])
+      }
+    }),
+  )
+
+  it.effect("a waiting request can be listed when a tool left a metadata field undefined", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* PermissionV2.Service
+      // As glob asks when the agent names no folder and no limit.
+      yield* service.ask(assertion({ action: "glob", metadata: { root: ".", path: undefined, limit: undefined } }))
+      const listed = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Array(PermissionV2.Request)))(
+        yield* service.list(),
+      )
+      expect(listed).toMatchObject([{ action: "glob", metadata: { root: "." } }])
+    }),
+  )
+
   it.effect("Connect writes and cloud need explicit Allow once", () =>
     Effect.gen(function* () {
       yield* setup([{ action: "*", resource: "*", effect: "allow" }])
@@ -202,6 +260,18 @@ describe("PermissionV2", () => {
       expect(yield* service.ask(input)).toMatchObject({ effect: "deny" })
     }),
   )
+
+  test("a rule that denies a folder outside by its name alone holds what is in it", () => {
+    const rules = [
+      { action: "external_directory", resource: "*", effect: "allow" as const },
+      { action: "external_directory", resource: "/home/x/private", effect: "deny" as const },
+    ]
+    const effect = (folder: string) => PermissionV2.evaluate("external_directory", `${folder}/*`, rules).effect
+    expect(effect("/home/x/private")).toBe("deny")
+    expect(effect("/home/x/private/deep")).toBe("deny")
+    expect(effect("/home/x/privately")).toBe("allow")
+    expect(effect("/home/x")).toBe("allow")
+  })
 
   test("preserves deny ceilings across trust tiers without changing ordered rules within a tier", () => {
     const deny: PermissionV2.Ruleset = [{ action: "bash", resource: "*", effect: "deny" }]
@@ -342,6 +412,17 @@ describe("PermissionV2", () => {
       yield* setRules([{ action: "read", resource: "*", effect: "deny" }])
       const denied = yield* service.assert(assertion()).pipe(Effect.flip)
       expect(denied).toBeInstanceOf(PermissionV2.DeniedError)
+      yield* setRules([
+        { action: "read", resource: "*", effect: "allow" },
+        { action: "read", resource: "b.txt", effect: "deny" },
+      ])
+      expect(
+        yield* service.assert(assertion({ resources: ["a.txt", "b.txt", "c.txt"] })).pipe(Effect.flip),
+      ).toMatchObject({
+        action: "read",
+        resources: ["b.txt"],
+        message: 'A permission rule denies read "b.txt". Do not retry it.',
+      })
       expect(yield* service.list()).toEqual([])
     }),
   )
@@ -440,6 +521,51 @@ describe("PermissionV2", () => {
         id: PermissionV2.ID.create("per_test"),
         effect: "deny",
       })
+    }),
+  )
+
+  it.effect("refuses at once what it would ask in the desktop app, where no window shows its questions", () =>
+    Effect.gen(function* () {
+      yield* setup([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "bash", resource: "*", effect: "ask" },
+        { action: "bash", resource: "rm *", effect: "deny" },
+        { action: "bash", resource: "git status", effect: "allow" },
+      ])
+      const service = yield* PermissionV2.Service
+      const run = (command: string) => service.assert(assertion({ action: "bash", resources: [command] }))
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const previous = process.env.VECTOR_CLIENT
+          process.env.VECTOR_CLIENT = "desktop"
+          return previous
+        }),
+        () =>
+          Effect.gen(function* () {
+            const refused = yield* run("bun test").pipe(Effect.flip)
+            expect(refused).toBeInstanceOf(PermissionV2.UnansweredError)
+            expect(refused.message).toBe(
+              'Your settings ask before bash "bun test". An agent that works on its own cannot ask you, so it was not done.',
+            )
+            expect(yield* run("rm notes.txt").pipe(Effect.flip)).toBeInstanceOf(PermissionV2.DeniedError)
+            yield* run("git status")
+            expect(yield* service.list()).toEqual([])
+            // The agent's own question tool would wait just as long.
+            const question = assertion({ action: "question", resources: ["*"] })
+            expect(yield* service.deniedResources(question)).toEqual(["*"])
+          }),
+        (previous) =>
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env.VECTOR_CLIENT
+            else process.env.VECTOR_CLIENT = previous
+          }),
+      )
+      // Any other client of this runner shows the question, so it waits for the answer.
+      expect(yield* service.ask(assertion({ action: "bash", resources: ["bun test"] }))).toMatchObject({
+        effect: "ask",
+      })
+      expect(yield* service.list()).toHaveLength(1)
+      expect(yield* service.deniedResources(assertion({ action: "question", resources: ["*"] }))).toEqual([])
     }),
   )
 

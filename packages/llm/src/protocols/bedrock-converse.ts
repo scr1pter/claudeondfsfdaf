@@ -17,7 +17,7 @@ import {
   type ToolResultPart,
 } from "../schema"
 import { BedrockEventStream } from "./bedrock-event-stream"
-import { isContextOverflow } from "../provider-error"
+import { classifyRefusal } from "../provider-error"
 import { JsonObject, optionalArray, ProviderShared } from "./shared"
 import { BedrockAuth } from "./utils/bedrock-auth"
 import { BedrockCache } from "./utils/bedrock-cache"
@@ -305,7 +305,7 @@ const lowerMessages = Effect.fn("BedrockConverse.lowerMessages")(function* (
 ) {
   const messages: BedrockMessage[] = []
 
-  for (const message of request.messages) {
+  for (const message of ProviderShared.withSignedReasoning(request.messages, reasoningSignature)) {
     if (message.role === "system") {
       const part = yield* ProviderShared.wrappedSystemUpdate("Bedrock Converse", message)
       const content = textWithCache(breakpoints, part.text, part.cache)
@@ -330,7 +330,11 @@ const lowerMessages = Effect.fn("BedrockConverse.lowerMessages")(function* (
           continue
         }
       }
-      messages.push({ role: "user", content })
+      // Converse wants the two sides to take turns, and a tool result is the user's side already.
+      const previous = messages.at(-1)
+      if (previous?.role === "user" && previous.content.some((block) => "toolResult" in block))
+        messages[messages.length - 1] = { role: "user", content: [...previous.content, ...content] }
+      else messages.push({ role: "user", content })
       continue
     }
 
@@ -603,7 +607,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
         [
           LLMEvent.providerError({
             message,
-            classification: event.validationException && isContextOverflow(message) ? "context-overflow" : undefined,
+            classification: event.validationException ? classifyRefusal(message) : undefined,
             retryable: event.throttlingException !== undefined,
           }),
         ],

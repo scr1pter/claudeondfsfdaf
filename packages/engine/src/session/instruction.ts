@@ -16,19 +16,34 @@ import { WebFetchRequest } from "@vectordevai/core/util/webfetch-request"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressHttpClient } from "@vectordevai/core/local-mode/http-client"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { collectBoundedResponseBody } from "@vectordevai/core/tool/http-body"
-import { containsPath } from "@/project/instance-context"
+import { containsPath, realBoundary } from "@/project/instance-context"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainKnowledge } from "@vectordevai/core/brain/knowledge"
 import { BrainPaths } from "@vectordevai/core/brain/paths"
 import { Project } from "@vectordevai/core/project"
+import { heldReason } from "@vectordevai/core/review/holdback"
 import { fetchRef } from "@vectordevai/core/everywhere/git"
 import { HEAD_SHA_PATTERN, JOB_ID_PATTERN } from "@vectordevai/schema/everywhere"
 import { Git } from "@/git"
 import type { MessageID } from "./schema"
 
-/** Memory entries attached to a read result are recorded in its `loaded` metadata as `memory:<id>,<id>`. */
-export const MEMORY_LOADED = "memory:"
+/**
+ * Memory entries attached to a read result are recorded in its `loaded` metadata as `memory:<id>,<id>`. The output holds
+ * a placeholder for each (`entry`), which every request fills in, so a forgotten entry is gone from old results too.
+ */
+export const MEMORY_LOADED = MemoryWords.LOADED
+
+/** The placeholder one of the repository's memory entries is saved as. */
+export const entry = MemoryWords.entry
+
+/** The memory entries a read result's `loaded` metadata names. */
+export function loadedMemory(loaded: unknown) {
+  return (Array.isArray(loaded) ? (loaded as unknown[]) : []).flatMap((item) =>
+    typeof item === "string" && item.startsWith(MEMORY_LOADED) ? item.slice(MEMORY_LOADED.length).split(",") : [],
+  )
+}
 
 /** Document cards a read pointed at are recorded in its `loaded` metadata as `knowledge:<id>,<id>`. */
 export const KNOWLEDGE_LOADED = "knowledge:"
@@ -145,7 +160,12 @@ export interface Interface {
    */
   readonly systemPaths: () => Effect.Effect<Set<string>, FSUtil.Error>
   /** The instruction texts for a prompt: systemPaths() without what a job's checkout holds, and remote instructions. */
-  readonly system: () => Effect.Effect<string[], FSUtil.Error>
+  readonly system: (options?: { readonly cached?: boolean }) => Effect.Effect<string[], FSUtil.Error>
+  /**
+   * The configured instruction URLs no prompt in this process has been sent the text of, leaving out the ones Vector
+   * Local would skip once on: what `system({ cached: true })` is short of.
+   */
+  readonly unread: () => Effect.Effect<string[]>
   /**
    * What system() puts in a prompt, by whose it is: the repository's own instruction files are the work; the user's
    * (their global files, configured files outside the repository, remote instructions) private. Remote instructions
@@ -236,7 +256,8 @@ const layer: Layer.Layer<
 
     // Every instruction file goes to the model with the system prompt, and a repository can ship AGENTS.md as a link to
     // ../../.ssh/id_rsa. A file inside the project is read only where it really lands inside the project; one found
-    // above a directory that is not a git repository is the user's own.
+    // above a directory that is not a git repository is the user's own. A link to a .env or a key inside the project
+    // is not read either: an agent opens those only after asking.
     const landsInProject = Effect.fnUntraced(function* (file: string) {
       const ctx = yield* InstanceState.context
       if (!containsPath(file, ctx)) return true
@@ -246,18 +267,17 @@ const layer: Layer.Layer<
       )
       if (Option.isNone(resolved)) return true
       const target = resolved.value
-      if (
-        containsPath(target, {
-          ...ctx,
-          directory: FSUtil.realpath(ctx.directory),
-          worktree: FSUtil.realpath(ctx.worktree),
-        })
+      const root = ctx.worktree === "/" ? ctx.directory : ctx.worktree
+      const guarded =
+        heldReason(path.relative(FSUtil.realpath(root), target)) !== undefined &&
+        heldReason(path.relative(root, file)) === undefined
+      if (!guarded && containsPath(target, realBoundary(ctx))) return true
+      yield* Effect.logWarning(
+        guarded
+          ? "not loading a project instruction file that links to a file that may hold secrets"
+          : "not loading a project instruction file that links outside the project",
+        { file, target },
       )
-        return true
-      yield* Effect.logWarning("not loading a project instruction file that links outside the project", {
-        file,
-        target,
-      })
       return false
     })
 
@@ -408,14 +428,15 @@ const layer: Layer.Layer<
       const sources = yield* Effect.filter(found, (item) =>
         held(job, item.path, true).pipe(Effect.map((value) => !value)),
       )
-      const trust = yield* cfg.trust()
+      const running = yield* cfg.running()
       return {
         // Every worktree and Parallel Workspace of a repository shares its memory; a folder outside git has its own.
         repository: ctx.project.id === Project.ID.global ? BrainPaths.folderKey(ctx.directory) : ctx.project.id,
         root: ctx.worktree === "/" ? ctx.directory : ctx.worktree,
         sources,
-        // Memory a repository ships waits for review while its own settings are untrusted.
-        held: !trust.trusted && trust.settings,
+        // Memory a repository ships waits for review while its own settings are untrusted, those there now: the first ones
+        // can come together with it.
+        held: !running.trusted && (yield* cfg.settingsNow()),
       } satisfies Brain.Place
     })
 
@@ -458,7 +479,11 @@ const layer: Layer.Layer<
                   absolute: true,
                   include: "file",
                 })
-                .pipe(Effect.catch(() => Effect.succeed([] as string[])))
+                // By name: a folder lists its files in another order on every disk.
+                .pipe(
+                  Effect.map((files) => files.toSorted()),
+                  Effect.catch(() => Effect.succeed([] as string[])),
+                )
             : projectFiles(relative(instruction))
           matches.forEach((item) => paths.add(path.resolve(item)))
         }
@@ -469,7 +494,8 @@ const layer: Layer.Layer<
       return new Set([...paths].filter(PromptTrust.allowed))
     })
 
-    const system = Effect.fn("Instruction.system")(function* () {
+    // `cached`: for a read that must send nothing, a URL's instructions are the last text a prompt was sent, or none.
+    const system = Effect.fn("Instruction.system")(function* (options?: { readonly cached?: boolean }) {
       const config = yield* cfg.get()
       const paths = yield* admitted()
       const urls = (config.instructions ?? []).filter(
@@ -477,9 +503,11 @@ const layer: Layer.Layer<
       )
 
       const files = yield* Effect.forEach(paths, read, { concurrency: 8 })
-      const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
+      const remote = options?.cached
+        ? urls.map((url) => fetched.get(url)?.at(-1) ?? "")
+        : yield* Effect.forEach(urls, fetch, { concurrency: 4 })
       urls.forEach((url, i) => {
-        if (!remote[i]) return
+        if (options?.cached || !remote[i]) return
         const known = (fetched.get(url) ?? []).filter((text) => text !== remote[i])
         fetched.delete(url)
         fetched.set(url, [...known, remote[i]].slice(-REMOTE_VERSIONS))
@@ -490,6 +518,18 @@ const layer: Layer.Layer<
         ...paths.flatMap((item, i) => (files[i] ? [`Instructions from: ${item}\n${files[i]}`] : [])),
         ...urls.flatMap((item, i) => (remote[i] ? [`Instructions from: ${item}\n${remote[i]}`] : [])),
       ]
+    })
+
+    const unread = Effect.fn("Instruction.unread")(function* () {
+      return ((yield* cfg.get()).instructions ?? []).filter(
+        (url) =>
+          (url.startsWith("https://") || url.startsWith("http://")) &&
+          !fetched.has(url) &&
+          LocalPolicy.decide(
+            { ...Egress.policy(), enabled: true },
+            { purpose: "config-remote", url, source: "remote-config" },
+          ).decision === "allow",
+      )
     })
 
     const contents = Effect.fn("Instruction.contents")(function* () {
@@ -588,7 +628,10 @@ const layer: Layer.Layer<
       if (attached?.text) {
         attached.ids.forEach((id) => claimed.add(`${MEMORY_LOADED}${id}`))
         s.claims.set(messageID, claimed)
-        results.push({ filepath: `${MEMORY_LOADED}${attached.ids.join(",")}`, content: attached.text })
+        results.push({
+          filepath: `${MEMORY_LOADED}${attached.ids.join(",")}`,
+          content: [attached.text.split("\n", 1)[0], ...attached.ids.map((id) => `- ${entry(id)}`)].join("\n"),
+        })
       }
 
       // Documents linked to the file, in one line, once per file per request (T4).
@@ -653,7 +696,7 @@ const layer: Layer.Layer<
       return { text: links.map((item) => linked("guard", item.file)).join("\n"), links }
     })
 
-    return Service.of({ clear, guard, place, systemPaths, system, contents, find, resolve })
+    return Service.of({ clear, guard, place, systemPaths, system, unread, contents, find, resolve })
   }),
 )
 

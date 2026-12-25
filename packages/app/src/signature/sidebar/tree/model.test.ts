@@ -14,6 +14,7 @@ import {
   rowState,
   rowTip,
   sessionInPath,
+  sessionOfAgent,
   type TreeSession,
 } from "./model"
 
@@ -48,7 +49,9 @@ describe("row status", () => {
     expect(rowState(session("a", 1, 1, { queued: true }))).toBe("queued")
     expect(rowState(session("a", 1, 1, { files: 1 }))).toBe("ready")
     expect(rowState(session("a", 1, 1))).toBe("done")
-    expect(rowState(session("a", 1, 1, { archived: true, working: true }))).toBe("archived")
+    // Archived or not, a session that works or waits says so.
+    expect(rowState(session("a", 1, 1, { archived: true, working: true }))).toBe("running")
+    expect(rowState(session("a", 1, 1, { archived: true, failed: "x", files: 3, queued: true }))).toBe("archived")
   })
 
   test("ages read now, minutes, hours, days, weeks", () => {
@@ -107,6 +110,13 @@ describe("the rows a repository lists", () => {
     expect(list.more).toBe(1)
   })
 
+  test("a pinned one that is open is lit in Pinned, not here a second time", () => {
+    const old = [session("run", 5000, 4000, { working: true }), session("pinned", 5002, 4000)]
+    const list = listRows(old, { now: NOW, selected: "pinned", pinned: new Set(["pinned"]), view })
+    expect(list.rows.map((row) => row.id)).toEqual(["run"])
+    expect(list.more).toBe(1)
+  })
+
   test("meta is the diff when the session changed lines, otherwise its age; the second line is for attention", () => {
     const rows = listRows(vector, { now: NOW, selected: "warn", view }).rows
     const by = (id: string) => rows.find((row) => row.id === id)!
@@ -152,14 +162,28 @@ describe("counts, grouping and order", () => {
         session("p8", 20, 10, { asks: "Wants to run pnpm install" }),
         session("queued", 15, 15, { queued: true }),
         session("gone", 10, 1, { working: true, archived: true }),
+        session("past", 9, 1, { archived: true }),
       ]),
-    ).toEqual({ needs: 1, active: 4 })
+    ).toEqual({ needs: 1, active: 5 })
   })
 
   test("a server's pins are read under each of its names, each session once", () => {
-    const keys = ["aHR0cA::ses_recheck", "local::ses_older_0", "http://127.0.0.1:4096::ses_recheck", "other::ses_x", "bad"]
-    expect(pinnedSessions(keys, ["http://127.0.0.1:4096", "aHR0cA", "local"])).toEqual(["ses_recheck", "ses_older_0"])
-    expect(pinnedSessions(keys, ["other"])).toEqual(["ses_x"])
+    const keys = [
+      "aHR0cA::ses_recheck",
+      "local::ses_older_0",
+      "http://127.0.0.1:4096::ses_recheck",
+      "other::ses_x",
+      "bad",
+    ]
+    const here = { names: ["http://127.0.0.1:4096", "aHR0cA", "local"] }
+    const other = { names: ["other"] }
+    expect(pinnedSessions(keys, [here]).map((pin) => pin.session)).toEqual(["ses_recheck", "ses_older_0"])
+    expect(pinnedSessions([...keys, "other::ses_recheck"], [here, other])).toEqual([
+      { server: here, session: "ses_recheck" },
+      { server: here, session: "ses_older_0" },
+      { server: other, session: "ses_x" },
+      { server: other, session: "ses_recheck" },
+    ])
   })
 
   test("Group by Status keeps children under their parent's section", () => {
@@ -242,5 +266,12 @@ describe("drawing helpers", () => {
   test("the session a path shows", () => {
     expect(sessionInPath("/L1VzZXJz/session/ses_warn")).toBe("ses_warn")
     expect(sessionInPath("/L1VzZXJz/session")).toBeUndefined()
+    // An isolated agent's page names the session it works for, or its record does.
+    const records = [{ id: "ws_a", parentSessionId: "ses_a" }, { id: "ws_b" }]
+    const at = (pathname: string, search = "") => sessionOfAgent({ pathname, search }, records)
+    expect(at("/parallel-workspaces/ws_a", "?project=%2Fx&parentSession=ses_of_address")).toBe("ses_of_address")
+    expect(at("/place/agent-dashboard/ws_a")).toBe("ses_a")
+    expect(at("/place/agent-dashboard/ws_b")).toBeUndefined()
+    expect(at("/place/agent-dashboard", "?parentSession=ses_a")).toBeUndefined()
   })
 })

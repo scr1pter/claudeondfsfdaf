@@ -84,4 +84,13 @@ describe("server credentials", () => {
     expect(saveServerCredential("http://192.168.1.20:4096", { password: "placeholder-password" })).toBe(false)
     expect(readServerCredential("http://192.168.1.20:4096")).toBeUndefined()
   })
+
+  test("a saved password that cannot be opened now is not reported as none", () => {
+    vaultSecrets.setKey(randomBytes(32))
+    const url = "https://locked.example.test"
+    expect(saveServerCredential(url, { password: "placeholder-password" })).toBe(true)
+    vaultSecrets.setKey(undefined)
+    expect(() => readServerCredential(url)).toThrow("The saved password could not be read.")
+    deleteServerCredential(url)
+  })
 })

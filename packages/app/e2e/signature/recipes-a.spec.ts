@@ -68,7 +68,7 @@ test("buttons: heights, radii, fills, labels", async ({ page }) => {
     height: "28px",
     "border-top-left-radius": "7px",
     "background-color": "rgb(236, 235, 239)",
-    color: "rgb(22, 21, 25)",
+    color: "rgb(23, 21, 30)",
     "font-size": "12px",
     "font-weight": "600",
     "line-height": "16px",
@@ -99,7 +99,10 @@ test("buttons: heights, radii, fills, labels", async ({ page }) => {
   expect(await read("btn-primary-24")).toMatchObject({ height: "24px", "border-top-left-radius": "6px" })
   expect(await read("btn-secondary-22")).toMatchObject({ height: "22px", "font-size": "11px", "line-height": "14px", "padding-left": "8px" })
   expect(await read("btn-primary-20")).toMatchObject({ height: "20px" })
-  expect((await style(t(page, "btn-disabled"), "opacity")).opacity).toBe("0.4")
+  // An outline button that is off dims its word only.
+  const off = await style(t(page, "btn-disabled"), "opacity", "color", "border-top-color")
+  expect([off.opacity, off.color]).toEqual(["1", "rgb(93, 91, 99)"])
+  expect(off["border-top-color"]).toBe((await style(t(page, "btn-secondary"), "border-top-color"))["border-top-color"])
   await t(page, "btn-primary").hover()
   await expect.poll(async () => (await style(t(page, "btn-primary"), "background-color"))["background-color"]).toBe("rgb(255, 255, 255)")
   await t(page, "btn-secondary").hover()
@@ -215,7 +218,7 @@ test("tooltip: 300 ms delay, fill, text, padding, radius, shortcut", async ({ pa
   const tip = page.locator('[data-component="vxs-tooltip"]')
   await expect(tip).toBeVisible()
   expect(await style(tip, "background-color", "color", "padding-left", "padding-top", "border-top-left-radius", "font-size", "line-height", "box-shadow")).toMatchObject({
-    "background-color": "rgb(53, 52, 59)",
+    "background-color": "rgb(54, 51, 66)",
     color: "rgb(236, 235, 239)",
     "padding-left": "8px",
     "padding-top": "4px",

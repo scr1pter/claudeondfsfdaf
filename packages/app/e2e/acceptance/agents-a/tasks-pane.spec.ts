@@ -33,9 +33,9 @@ test.afterAll(() => restartEngine())
 
 /** The details row under an agent's row in the pane, where its actions are. */
 function details(panel: Locator, title: string) {
-  const row = panel.locator("tr.vector-bg-tasks-row", {
-    has: panel.page().getByRole("button", { name: new RegExp(`^Open ${title} \\(`) }),
-  })
+  const row = panel
+    .getByRole("row")
+    .filter({ has: panel.page().getByRole("button", { name: new RegExp(`^Open ${title} \\(`) }) })
   return row.locator("xpath=following-sibling::tr[1]")
 }
 
@@ -67,6 +67,7 @@ test("Details, a message and the session of a running subagent", async ({ page, 
   await expect(page.getByRole("button", { name: "Background tasks, 1 running", exact: true })).toBeVisible()
   const panel = await openTasks(page)
   const running = panel.getByRole("list", { name: "Running tasks" })
+  await openCard(panel, "Read the readme")
   await expect(running.getByRole("button", { name: "Open Read the readme (Subagent, Running)" })).toBeVisible()
   const row = details(panel, "Read the readme")
 
@@ -139,6 +140,8 @@ test("Stop ends one subagent while its sibling finishes", async ({ page, model }
   await expect.poll(async () => (await childTurns(model, root)).length).toBe(2)
 
   const panel = await openTasks(page)
+  // The card of a batch is named after the prompt that started it.
+  await openCard(panel, ask)
   const row = details(panel, "Slow helper")
   await row.getByRole("button", { name: "Stop", exact: true }).click()
   await expect(row.getByRole("status")).toHaveText("Stopped. Partial work has been kept.")
@@ -175,10 +178,7 @@ test("a finished subagent continues with the user's message", async ({ page, mod
   const root = await rootSession(model)
 
   const panel = await openTasks(page)
-  await panel.getByRole("button", { name: /^Finished \d+$/ }).click()
-  await panel.locator(".vector-bg-tasks-card-toggle", { hasText: "Count the files" }).click()
-  const phase = panel.locator(".vector-bg-tasks-phase-toggle").first()
-  if ((await phase.getAttribute("aria-expanded")) !== "true") await phase.click()
+  await openCard(panel, "Count the files")
   const row = details(panel, "Count the files")
   await row.getByRole("button", { name: "Talk to this subagent", exact: true }).click()
   await expect(row).toContainText("This subagent has finished. Your message continues it in the background.")
@@ -235,7 +235,7 @@ test.describe("subagents a restart interrupted", () => {
     const dock = page.locator('[data-component="session-interrupted-dock"]')
     await expect(dock).toContainText("1 subagent stopped when Vector restarted. Nothing resumes on its own.")
     const panel = await openTasks(page)
-    const section = panel.locator(".vector-bg-tasks-interrupted")
+    const section = panel.getByRole("region", { name: "Interrupted when Vector restarted", exact: true })
     await expect(section.getByRole("heading", { name: "Interrupted when Vector restarted" })).toBeVisible()
     await expect(section).toContainText("Long survey")
     const interrupted = (await taskList(root, project)).tasks[0]
@@ -252,6 +252,11 @@ test.describe("subagents a restart interrupted", () => {
     const resumed = (await taskList(root, project)).tasks[0]
     expect(resumed.interrupted?.resumedAt).toBeGreaterThan(0)
     await expect(section).toHaveCount(0)
+    // Its report reaches the main agent, which answers it.
+    await expect
+      .poll(async () => (await model.chats()).some((hit) => lastUserText(hit.body).includes("<task-notification")))
+      .toBe(true)
+    await waitForReply(page, "Resumed and finished the survey.")
   })
 
   test("Dismiss hides the interrupted dock and nothing resumes", async ({ page, model }) => {

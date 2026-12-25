@@ -142,8 +142,10 @@ test("the Vector Local page lists what it does not cover in the app's words", as
     expect(local).toContain(`<strong>${title}</strong><span>${body}</span>`)
   }
   // With Web access None the agent's shell commands, stdio MCP servers and language servers all run in the sandbox.
-  const engine = await read("packages/engine/src/tool/shell.ts")
-  expect(engine).toContain("Sandbox.offline(input)")
+  // Both shell tools, the engine's and the one scheduled and parallel agents use, take Vector Local's rule from there.
+  expect(await read("packages/engine/src/tool/shell/sandbox.ts")).toContain("if (webNone()) return offline(input)")
+  expect(await read("packages/engine/src/tool/shell.ts")).toContain("Sandbox.vectorLocal(input, trusted)")
+  expect(await read("packages/engine/src/tool/shell/local-shell.ts")).toContain("Sandbox.vectorLocal(")
   expect(await read("packages/engine/src/mcp/index.ts")).toContain("Sandbox.offlineProgram(")
   expect(await read("packages/engine/src/lsp/launch.ts")).toContain("Sandbox.offlineProgram(")
   expect(local).toContain("they run in the shell sandbox on macOS and Linux")
@@ -179,7 +181,17 @@ test("the brain page's roles and budgets are the brain's", async () => {
   expect(agents).toBeDefined()
   expect(text(brain)).toContain(`{release111.since} every agent uses what Vector has learned about you`)
   expect(agents!).toStartWith("Every agent uses what Vector has learned about you")
-  expect(text(brain)).toContain(agents!.replace(/^Every agent/, "every agent"))
+  // The page has the app's first and last sentence word for word; the one between names what gets none of it.
+  const sentences = agents!.split(/(?<=\.) /)
+  expect(sentences).toHaveLength(3)
+  expect(sentences[1]).toMatch(/\bfree models that may train on your prompts,? get none of it\.$/i)
+  expect(text(brain)).toContain(
+    [
+      sentences[0]!.replace(/^Every agent/, "every agent"),
+      "Free models that may train on your prompts get none of it.",
+      sentences[2],
+    ].join(" "),
+  )
   for (const facet of ["Formats", "Workflow", "What you mean", "Tools", "Sources", "Style"])
     expect(model).toContain(`label: "${facet}"`)
   expect(text(brain)).toContain("Formats, Workflow, What you mean, Tools, Sources and Style")

@@ -3,12 +3,14 @@ import { createHash, randomBytes } from "node:crypto"
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import http from "node:http"
-import type { AddressInfo } from "node:net"
+import https from "node:https"
+import net, { type AddressInfo } from "node:net"
 import path from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 import type { Locator, Page } from "@playwright/test"
-import { composer, expect, harness, messagesOf, openSettings, test, textOf, type Hit } from "../helpers"
+import { composer, expect, harness, messagesOf, newSession, openSettings, test, textOf, type Hit } from "../helpers"
+import { closeSettings, signature } from "../../utils/app"
 import { answer, type Rpc } from "./mcp-protocol"
 
 // Group support for the mcp-plugins specs (features 49 to 53): the MCP servers the specs connect (a stdio server run
@@ -166,6 +168,8 @@ export function allText(hit: Hit) {
  * session again, and so does this, at most twice, printing each fall-back with the page's navigations for the report.
  */
 export async function enterSession(page: Page) {
+  // The new design has the message box on the page of the repository itself.
+  if (await signature(page)) return newSession(page)
   const urls: string[] = []
   const record = (frame: { url(): string }) => {
     if (frame === page.mainFrame()) urls.push(frame.url().replace(/^https?:\/\/[^/]+/, ""))
@@ -193,14 +197,23 @@ export async function enterSession(page: Page) {
   await expect(nav).toBeVisible()
 }
 
-/** Opens the MCP dialog from the sidebar's MCP item; returns it. */
-export async function openMcpDialog(page: Page) {
+/** Clicks an entry of the sidebar; the new design has it in the More menu, and opens it over Connected tools. */
+async function openEntry(page: Page, name: "MCP" | "Plugins") {
+  if (await signature(page)) {
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
+    return page.getByRole("menuitem", { name, exact: true }).click()
+  }
   // The workspace layout and its navigation both carry the item; the user clicks the one on screen.
   await page
     .locator("button[data-vector-nav-item]")
-    .filter({ hasText: /^\s*MCP\s*$/, visible: true })
+    .filter({ hasText: new RegExp(`^\\s*${name}\\s*$`), visible: true })
     .first()
     .click()
+}
+
+/** Opens the MCP dialog from the sidebar's MCP item; returns it. */
+export async function openMcpDialog(page: Page) {
+  await openEntry(page, "MCP")
   const dialog = page.getByRole("dialog", { name: "MCPs" })
   await expect(dialog).toBeVisible()
   return dialog
@@ -208,11 +221,7 @@ export async function openMcpDialog(page: Page) {
 
 /** Opens the Plugins dialog from the sidebar's Plugins item; returns it. */
 export async function openPluginsDialog(page: Page) {
-  await page
-    .locator("button[data-vector-nav-item]")
-    .filter({ hasText: /^\s*Plugins\s*$/, visible: true })
-    .first()
-    .click()
+  await openEntry(page, "Plugins")
   const dialog = page.getByRole("dialog", { name: "Plugins" })
   await expect(dialog).toBeVisible()
   return dialog
@@ -223,61 +232,111 @@ export async function openPluginsDialog(page: Page) {
  * until Settings > General > Server status is on, so this turns that on first, as a user who wants it does.
  */
 export async function openStatus(page: Page, tab: RegExp) {
+  if (await signature(page)) {
+    await page.locator('[data-vxs-part="header-status"]').click()
+    await page.getByRole("tab", { name: tab }).click()
+    return page.getByRole("tabpanel").filter({ visible: true }).first()
+  }
   const settings = await openSettings(page, "General")
   const toggle = settings.locator('[data-action="settings-show-status"] [data-component="switch"]')
   await expect(toggle, "Settings > General has a Server status switch").toBeVisible()
   if ((await toggle.getAttribute("data-checked")) === null) await toggle.locator('[data-slot="switch-control"]').click()
   await expect(toggle).toHaveAttribute("data-checked")
-  await closeSettings(settings)
+  await closeSettings(page)
   await page.getByRole("button", { name: "Status", exact: true }).first().click()
   await page.getByRole("tab", { name: tab }).click()
   return page.getByRole("tabpanel").filter({ visible: true }).first()
 }
 
-/** Closes a dialog with its close button, as a user does, and waits until it is gone. */
-/** Closes Settings with its Back button: Escape is lost once the focused control leaves the page (a row that moves). */
-export async function closeSettings(settings: Locator) {
-  await settings.getByRole("button", { name: "Back", exact: true }).click()
-  await expect(settings).toBeHidden()
+/**
+ * Closes the MCP or the Plugins dialog with its close button, as a user does, and waits until it is gone. The new
+ * design has Connected tools behind it, which closes too: then the session is there again.
+ */
+export async function closeDialog(dialog: Locator) {
+  const screen = dialog.page().locator('[data-vxs-connections="screen"]')
+  if (await dialog.isVisible())
+    await dialog
+      .locator('[data-slot="dialog-close-button"]')
+      .or(dialog.getByRole("button", { name: /^Close (MCPs|Plugins)$/ }))
+      .first()
+      .click()
+  await expect(dialog).toBeHidden()
+  if (await screen.isVisible()) await screen.getByRole("button", { name: "Close Connected tools" }).click()
+  await expect(screen).toHaveCount(0)
 }
 
-export async function closeDialog(dialog: Locator) {
-  await dialog.locator('[data-slot="dialog-close-button"]').first().click()
-  await expect(dialog).toBeHidden()
+/** A field of the MCP dialog's forms: by its example in the old design, by its label in the new one. */
+export function mcpField(dialog: Locator, form: "local" | "remote", field: "Name" | "Command" | "URL" | "Token") {
+  const example = {
+    Name: form === "local" ? "Name, e.g. filesystem" : "Name, e.g. github",
+    Command: /^Command, e\.g\./,
+    URL: "https://your-mcp-server.example/mcp",
+    Token: "Bearer token environment variable, optional",
+  }[field]
+  return dialog.getByPlaceholder(example).or(
+    dialog
+      .getByRole("form", { name: form === "local" ? "Local MCP command" : "Remote MCP URL" })
+      .getByRole("textbox", { name: field === "Token" ? /^Bearer token/ : field, exact: field !== "Token" }),
+  )
 }
 
 /** Opens the "Connect an MCP server" panel of the MCP dialog when it is closed. */
 export async function openConnectPanel(dialog: Locator) {
   const toggle = dialog.getByRole("button", { name: "Connect an MCP server" })
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
-  await expect(dialog.getByPlaceholder("Name, e.g. filesystem")).toBeVisible()
+  await expect(mcpField(dialog, "local", "Name")).toBeVisible()
 }
 
 /** Adds a local server from the MCP dialog's form, as a user types it. */
 export async function addLocal(dialog: Locator, name: string, command: string) {
   await openConnectPanel(dialog)
-  await dialog.getByPlaceholder("Name, e.g. filesystem").fill(name)
-  await dialog.getByPlaceholder(/^Command, e\.g\./).fill(command)
+  await mcpField(dialog, "local", "Name").fill(name)
+  await mcpField(dialog, "local", "Command").fill(command)
   await dialog.getByRole("button", { name: "Add local server" }).click()
 }
 
 /** Adds a remote server from the MCP dialog's form. */
 export async function addRemote(dialog: Locator, name: string, url: string, variable = "") {
   await openConnectPanel(dialog)
-  await dialog.getByPlaceholder("Name, e.g. github").fill(name)
-  await dialog.getByPlaceholder("https://your-mcp-server.example/mcp").fill(url)
-  await dialog.getByPlaceholder("Bearer token environment variable, optional").fill(variable)
+  await mcpField(dialog, "remote", "Name").fill(name)
+  await mcpField(dialog, "remote", "URL").fill(url)
+  await mcpField(dialog, "remote", "Token").fill(variable)
   await dialog.getByRole("button", { name: "Add remote server" }).click()
 }
 
 /** A configured server's row in the MCP dialog. */
 export function mcpRow(dialog: Locator, name: string) {
-  return dialog.locator(`[data-slot="list-item"][data-key="${name}"]`)
+  return dialog.locator(`[data-slot="list-item"][data-key="${name}"], [data-server="${name}"]`)
+}
+
+/** Removes a server with its row's button, which asks once more. */
+export async function removeRow(row: Locator) {
+  await row.getByRole("button", { name: /^Remove(?! server)/ }).click()
+  await row.getByRole("button", { name: "Remove server?", exact: true }).click()
+}
+
+/**
+ * Starts the sign-in of a server that waits for one: its row's switch, or, in the new design, where such a server is on
+ * and its switch stops it, Authorize on its row of Connected tools behind the dialog. Returns the row to watch.
+ */
+export async function signIn(dialog: Locator, name: string) {
+  const page = dialog.page()
+  if (!(await signature(page))) {
+    await flip(mcpRow(dialog, name))
+    return mcpRow(dialog, name)
+  }
+  await dialog.getByRole("button", { name: "Close MCPs", exact: true }).click()
+  await expect(dialog).toBeHidden()
+  const row = page.locator(`[data-vxs-connections="screen"] [data-tool="mcp:${name}"]`)
+  await row.getByRole("button", { name: `Authorize ${name}`, exact: true }).click()
+  return row
 }
 
 /** Flips a row's or card's switch as a user clicks it. */
 export async function flip(container: Locator) {
-  await container.locator('[data-component="switch"] [data-slot="switch-control"]').click()
+  await container
+    .locator('[data-component="switch"] [data-slot="switch-control"], [data-component="vxs-switch"] [data-slot="control"]')
+    .click()
 }
 
 /** The toast with this title, the newest when several show. */
@@ -565,8 +624,8 @@ function preloads(env: Record<string, string>) {
   return result.stdout.split("\n").filter(Boolean)
 }
 
-function spawnVector(args: string[], cwd: string, config: Record<string, unknown>) {
-  const env = cliEnv(config)
+function spawnVector(args: string[], cwd: string, config: Record<string, unknown>, extra: Record<string, string> = {}) {
+  const env = { ...cliEnv(config), ...extra }
   return spawn(
     "bun",
     [
@@ -582,11 +641,85 @@ function spawnVector(args: string[], cwd: string, config: Record<string, unknown
 }
 
 /**
- * Runs `vector <args>` (the engine's CLI, from packages/engine/src/index.ts) in `cwd` with the run's isolated HOME and
- * data folder. Bun directly: the run already holds the agents' serial lock.
+ * vectordev.ai's Playbooks on loopback, for the account whose token is `account`: the listing, and the files it links
+ * to on the download host. It is an https server with a certificate made for the run, behind a proxy that tunnels those
+ * two hosts to it and refuses every other. `env` sends the engine or the CLI there, signed in to that account; the
+ * install itself is the product's own.
  */
-export async function vectorCli(args: string[], cwd: string, timeout = 90_000) {
-  const child = spawnVector(args, cwd, {})
+export async function playbookSite(account: string, playbooks: { name: string; version: string; body: string }[]) {
+  const hosts = ["vectordev.ai", "files.vectordev.ai"]
+  const dir = path.join(harness().root, "tmp", token("playbook-site"))
+  mkdirSync(dir, { recursive: true })
+  const cert = path.join(dir, "site.pem")
+  const key = path.join(dir, "site-key.pem")
+  const made = spawnSync(
+    "openssl",
+    [
+      ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=Vector acceptance site"],
+      ...["-keyout", key, "-out", cert, "-addext", `subjectAltName=${hosts.map((host) => `DNS:${host}`).join(",")}`],
+    ],
+    { encoding: "utf8" },
+  )
+  if (made.status !== 0) throw new Error(`Could not make the site's certificate: ${made.stderr}`)
+  const downloads: { path: string; authorization?: string }[] = []
+  const site = https.createServer({ cert: readFileSync(cert), key: readFileSync(key) }, (request, response) => {
+    const at = request.url ?? "/"
+    if (request.headers.host === hosts[0] && at === "/api/account/playbooks") {
+      if (request.headers.authorization !== `Bearer ${account}`) return void response.writeHead(401).end()
+      response.writeHead(200, { "content-type": "application/json" })
+      return void response.end(
+        JSON.stringify(
+          playbooks.map((item) => ({
+            name: item.name,
+            version: item.version,
+            sha256: createHash("sha256").update(item.body).digest("hex"),
+            url: `https://${hosts[1]}/${item.name}.json`,
+          })),
+        ),
+      )
+    }
+    const file = playbooks.find((item) => request.headers.host === hosts[1] && at === `/${item.name}.json`)
+    if (!file) return void response.writeHead(404).end()
+    downloads.push({ path: at, authorization: request.headers.authorization })
+    response.writeHead(200, { "content-type": "application/json" }).end(file.body)
+  })
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve))
+  const sockets = new Set<net.Socket>()
+  const proxy = http.createServer((_request, response) => void response.writeHead(502).end())
+  proxy.on("connect", (request, client: net.Socket, head: Buffer) => {
+    client.on("error", () => client.destroy())
+    if (!hosts.some((host) => request.url === `${host}:443`)) return client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n")
+    const upstream = net.connect((site.address() as AddressInfo).port, "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n")
+      upstream.write(head)
+      upstream.pipe(client)
+      client.pipe(upstream)
+    })
+    for (const socket of [client, upstream]) sockets.add(socket.on("close", () => sockets.delete(socket)))
+    upstream.on("error", () => client.destroy())
+    client.on("close", () => upstream.destroy())
+  })
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve))
+  const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+  return {
+    env: { VECTOR_CLI_TOKEN: account, HTTPS_PROXY: url, https_proxy: url, NODE_EXTRA_CA_CERTS: cert },
+    /** The files fetched so far, and any sign-in sent with them. */
+    downloads: () => [...downloads],
+    close: async () => {
+      for (const socket of sockets) socket.destroy()
+      site.closeAllConnections()
+      proxy.closeAllConnections()
+      await Promise.all([site, proxy].map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
+    },
+  }
+}
+
+/**
+ * Runs `vector <args>` (the engine's CLI, from packages/engine/src/index.ts) in `cwd` with the run's isolated HOME and
+ * data folder, and `env` on top. Bun directly: the run already holds the agents' serial lock.
+ */
+export async function vectorCli(args: string[], cwd: string, timeout = 90_000, env: Record<string, string> = {}) {
+  const child = spawnVector(args, cwd, {}, env)
   child.stdin.end()
   const out = { stdout: "", stderr: "" }
   child.stdout.on("data", (chunk: Buffer) => (out.stdout += chunk.toString()))

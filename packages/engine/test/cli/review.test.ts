@@ -617,10 +617,20 @@ describe("vector review: pull requests and --checks", () => {
     Effect.gen(function* () {
       const repo = yield* branched
       yield* git(repo.dir, "remote", "add", "origin", "https://github.com/vectordevai/vector.git")
+      const asked: number[] = []
       Egress.configure(LocalPolicy.resolve({ global: { enabled: true, web: "none" } }))
-      const result = yield* review({ directory: repo.dir, pr: 7 }, fake().deps).pipe(
-        Effect.ensuring(Effect.sync(() => Egress.configure(LocalPolicy.OFF))),
-      )
+      const result = yield* review(
+        { directory: repo.dir, pr: 7 },
+        {
+          ...fake().deps,
+          pullInfo: async (pr) => {
+            asked.push(pr)
+            return undefined
+          },
+        },
+      ).pipe(Effect.ensuring(Effect.sync(() => Egress.configure(LocalPolicy.OFF))))
+      // The GitHub CLI connects to GitHub and starts a git of its own, which none of this decides.
+      expect(asked).toEqual([])
       expect(result.exitCode).toBe(2)
       expect(result.error).toContain(
         "Vector Local blocked a git request to github.com. Web access is set to None, so git reaches no internet server.",

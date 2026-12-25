@@ -443,7 +443,7 @@ function salesPaused() {
   return new ApiError(
     503,
     "CODIUM_SALES_PAUSED",
-    "New Codium purchases are temporarily unavailable. Credits you already have keep working. Please try again later.",
+    "New Codium purchases are temporarily unavailable. Existing plans keep working. Please try again later.",
   )
 }
 

@@ -7,48 +7,75 @@ import type {
   Path,
   Project,
   ProviderAuthResponse,
+  Session,
 } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
+import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
-import { type Accessor, batch, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from "solid-js"
-import { createStore, produce, reconcile } from "solid-js/store"
+import {
+  type Accessor,
+  batch,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  on,
+  onCleanup,
+  onMount,
+  untrack,
+} from "solid-js"
+import { createStore, produce, reconcile, type SetStoreFunction } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
 import { ServerSDK } from "./server-sdk"
 import {
   bootstrapDirectory,
   bootstrapGlobal,
+  coveredByBootstrap,
   clearProviderRev,
   fetchLatest,
+  forgetFolder,
   loadAgentsQuery,
+  loadCommandsQuery,
   loadGlobalConfigQuery,
   loadPathQuery,
   loadProjectsQuery,
   loadProvidersQuery,
   loadReferencesQuery,
+  readFolderAgain,
 } from "./global-sync/bootstrap"
 import { createChildStoreManager } from "./global-sync/child-store"
+import { askingHelpers } from "./global-sync/asking-helpers"
 import { applyDirectoryEvent, applyGlobalEvent } from "./global-sync/event-reducer"
-import { estimateRootSessionTotal, loadRootSessionsWithFallback } from "./global-sync/session-load"
+import {
+  estimateRootSessionCount,
+  estimateRootSessionTotal,
+  loadFolderActivity,
+  loadRootSessionsWithFallback,
+  moreRootSessions,
+} from "./global-sync/session-load"
 import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
-import type { ProjectMeta } from "./global-sync/types"
+import { readSignatureMirror } from "@/signature/flag"
+import type { FolderNeed, ProjectMeta, State } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
-import { formatServerError } from "@/utils/server-errors"
+import { formatServerError, isFolderGoneError, isPassingError } from "@/utils/server-errors"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
-import { directoryKey } from "./global-sync/utils"
+import { directoryKey, type DirectoryKey } from "./global-sync/utils"
 import { PathKey } from "@/utils/path-key"
 import { createDirSyncContext } from "./directory-sync"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
 import { createRefCountMap } from "@/utils/refcount"
 import { useGlobal } from "./global"
-import { ServerConnection, useServer } from "./server"
+import { isManagedAgentWorkspacePath, ServerConnection, useServer } from "./server"
 import { retry } from "@vectordevai/core/util/retry"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
-import { addMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
+import { Worktree } from "@/utils/worktree"
+import { addMcp, authenticateMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
 import { createServerSession } from "./server-session"
 import {
   NO_CAPABILITIES,
@@ -70,12 +97,14 @@ type GlobalStore = {
 export const loadMcpQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "mcp"] as const,
+    networkMode: "always",
     queryFn: () => sdk.mcp.status().then((r) => r.data ?? {}),
   })
 
 export const loadMcpResourcesQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions<Record<string, McpResource>>({
     queryKey: [scope, directory, "mcpResources"] as const,
+    networkMode: "always",
     queryFn: () => sdk.experimental.resource.list().then((r) => r.data ?? {}),
     placeholderData: {},
   })
@@ -83,6 +112,7 @@ export const loadMcpResourcesQuery = (scope: ServerScope, directory: string, sdk
 export const loadLspQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "lsp"] as const,
+    networkMode: "always",
     queryFn: () => sdk.lsp.status().then((r) => r.data ?? []),
   })
 
@@ -99,6 +129,7 @@ function makeQueryOptionsApi(
     path: (directory: PathKey | null) =>
       loadPathQuery(scope, directory, directory === null ? serverSDK() : sdkFor(directory)),
     agents: (directory: PathKey) => loadAgentsQuery(scope, directory, sdkFor(directory)),
+    commands: (directory: PathKey) => loadCommandsQuery(scope, directory, sdkFor(directory)),
     references: (directory: PathKey) => loadReferencesQuery(scope, directory, sdkFor(directory)),
     mcp: (directory: PathKey) => loadMcpQuery(scope, directory, sdkFor(directory)),
     mcpResources: (directory: PathKey) => loadMcpResourcesQuery(scope, directory, sdkFor(directory)),
@@ -115,9 +146,89 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const sdkCache = new Map<string, VectorClient>()
   const booting = new Map<string, Promise<void>>()
+  // Directories whose engine was reloaded, until their next load.
+  const reloaded = new Set<string>()
   const sessionLoads = new Map<string, Promise<void>>()
   const sessionMeta = new Map<string, { limit: number }>()
   const sessionLoadToastAt = new Map<string, number>()
+  // The folders whose sessions the Signature sidebar lists (project.watch), by the connection they were last read in,
+  // and those whose activity it has read.
+  const watched = new Map<string, number>()
+  const activityRead = new Set<string>()
+  // The folders that were started (bootstrapInstance). A worktree or copy that only has rows in the sidebar is not.
+  const started = new Set<string>()
+  // Agents' own folders the engine says are not there, as those of merged agents. Until the connection comes back nothing
+  // asks for them again. No other folder is among them: its drive can come back, and the person should hear of it.
+  const [gone, setGone] = createStore<Record<string, boolean | undefined>>({})
+  // Every folder a project ever named as one of its worktrees, and those the engine says are not there. One is often
+  // deleted outside the app, which is nothing to tell, and the engine lists it until it looks. A reload of the engine
+  // asks for them no more. They can be back at any time, and a second clone of a repository is among them, with a drive
+  // that may be off: whoever opens one asks again, and hears of it (`open`).
+  const worktrees = new Set<string>()
+  const away = new Set<string>()
+  // Any other folder whose start failed since it is not there, as on a drive that is off: `open` starts it again.
+  const unstarted = new Set<string>()
+  // Those the person asked for again while the start that is to fail was still on its way.
+  const again = new Set<string>()
+  const lose = (directory: string) => {
+    const key = directoryKey(directory)
+    if (isManagedAgentWorkspacePath(directory)) {
+      setGone(key, true)
+      return true
+    }
+    if (!worktrees.has(key) || globalStore.project.some((project) => directoryKey(project.worktree) === key))
+      return false
+    away.add(key)
+    return true
+  }
+  /**
+   * A person opened a chat in the folder, or has a message waiting for it. A worktree that did not load is asked for: it
+   * is started again when it is back, and else the person hears that it is not there. Any other folder says so itself.
+   * `again`: its chat said that the folder is not there, and the person pressed "Try again".
+   */
+  async function open(directory: string, options?: { again?: boolean }) {
+    const key = directoryKey(directory)
+    // Before the projects are read nothing tells a worktree from another folder.
+    await queryClient.ensureQueryData({ queryKey: [serverSDK.scope, "bootstrap"] }).catch(() => {})
+    // If it is still not there, its start says so.
+    if (unstarted.has(key)) return queue.push(directory)
+    if (options?.again && started.has(key) && children.children[key]?.[0].status !== "complete") again.add(key)
+    if (options?.again) void readMissing(key)
+    if (!worktrees.has(key) || isManagedAgentWorkspacePath(directory)) return
+    if (!away.has(key) && children.children[key]?.[0].status === "complete") return
+    // Its start asks for the agents too: at the same time, the two share the request.
+    const answer = await queryClient
+      .fetchQuery(queryOptionsApi.agents(key))
+      .then(() => ({ error: undefined }))
+      .catch((error: unknown) => ({ error }))
+    if (!answer.error) return found(key)
+    if (!isFolderGoneError(answer.error) || !lose(directory)) return
+    // A chat and a message that waits can both ask, and a list read before the projects were has said it already.
+    const now = Date.now()
+    if (now - (sessionLoadToastAt.get(key) ?? 0) <= 15_000) return
+    sessionLoadToastAt.set(key, now)
+    showToast({
+      variant: "error",
+      title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
+      description: formatServerError(answer.error, language.t),
+    })
+  }
+  /** What the screen shows of the folder and never came. One still on its way may have been asked for too early. */
+  const readMissing = async (key: DirectoryKey) => {
+    const missing = {
+      type: "active" as const,
+      predicate: (query: { queryKey: readonly unknown[]; state: { data: unknown } }) =>
+        query.queryKey[0] === serverSDK.scope && query.queryKey[1] === key && query.state.data === undefined,
+    }
+    await queryClient.refetchQueries(missing, { cancelRefetch: false })
+    await queryClient.refetchQueries(missing, { cancelRefetch: false })
+  }
+  /** The engine read the folder: what it was not asked for while it was away is read now, if it had started up. */
+  const found = (key: DirectoryKey) => {
+    if (away.delete(key) && children.children[key]?.[0].status !== "loading") queue.push(key)
+  }
+  // The folders the engine may have more sessions for than `sessionCount` says, or never answered for.
+  const [uncounted, setUncounted] = createStore<Record<string, boolean | undefined>>({})
 
   const sdkFor = (directory: string) => {
     const key = directoryKey(directory)
@@ -169,7 +280,6 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const capabilitiesQuery = useQuery(() => engineCapabilitiesQuery(serverSDK.scope, serverSDK.client))
 
   let bootedAt = 0
-  let bootingRoot = false
   // Each server.connected after the first is a new stream: whatever happened while the old one was down never
   // arrived, so views that show live session content count these to know when to reload it.
   let connected = false
@@ -184,6 +294,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const setProjects = (next: Project[] | ((draft: Project[]) => Project[])) => {
     setGlobalStore("project", next)
+    untrack(() => globalStore.project.flatMap((project) => project.sandboxes ?? [])).forEach((directory) =>
+      worktrees.add(directoryKey(directory)),
+    )
   }
 
   const setBootStore = ((...input: unknown[]) => {
@@ -230,6 +343,24 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const session = createServerSession(serverSDK.client)
 
+  // A read already on its way may have started before the servers changed, so it starts over.
+  function loadCommands(directory: string, setStore: SetStoreFunction<State>) {
+    if (untrack(() => gone[directoryKey(directory)])) return
+    void fetchLatest(queryClient, queryOptionsApi.commands(directoryKey(directory)), true)
+      .then((commands) => {
+        setStore("command", commands)
+        setStore("known", { command: true })
+      })
+      .catch((err) => {
+        if (isFolderGoneError(err) && lose(directory)) return
+        showToast({
+          variant: "error",
+          title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
+          description: formatServerError(err, language.t),
+        })
+      })
+  }
+
   const children = createChildStoreManager({
     owner,
     scope: serverSDK.scope,
@@ -239,34 +370,138 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     onBootstrap: (directory) => {
       void bootstrapInstance(directory)
     },
-    onMcp: (directory, setStore) => {
-      void retry(() =>
-        sdkFor(directory)
-          .command.list()
-          .then((x) => setStore("command", x.data ?? [])),
-      ).catch((err) => {
-        showToast({
-          variant: "error",
-          title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
-          description: formatServerError(err, language.t),
-        })
-      })
-    },
+    onMcp: loadCommands,
     onDispose: (directory) => {
       const key = directoryKey(directory)
       queue.clear(key)
+      reloaded.delete(key)
       sessionMeta.delete(key)
+      watched.delete(key)
+      activityRead.delete(key)
+      started.delete(key)
+      unstarted.delete(key)
+      again.delete(key)
+      setUncounted(key, undefined)
       sdkCache.delete(key)
+      estimated.delete(key)
+      active.delete(key)
       clearProviderRev(serverSDK.scope, key)
     },
     translate: language.t,
     queryOptions: queryOptionsApi,
+    isGone: (directory) => gone[directoryKey(directory)] ?? false,
     global: {
       provider: globalStore.provider,
     },
   })
 
-  async function loadSessions(directory: string, options?: { limit?: number }) {
+  // When each directory's list last gave an estimate of its root sessions, and once all of them were read, which ones are
+  // not archived: their number is the count.
+  const estimated = new Map<string, number>()
+  const active = new Map<string, Set<string>>()
+  /** Whether a session was archived before this event of it, which decides if the estimate still has it. */
+  const wasArchivedBefore = (key: string, info: Session, deleted: boolean) => {
+    const known = session.get(info.id)
+    if (known) return !!known.time.archived
+    // This window never read it. One archived since the estimate is still in there, and this event says it left.
+    return !!info.time.archived && (deleted || info.time.archived < (estimated.get(key) ?? 0))
+  }
+
+  // For each read of a directory's sessions on its way, the sessions an event spoke of since it began.
+  const reading = new Set<Set<string>>()
+  const rootReads = new Map<string, Promise<{ rows: Session[]; changed: ReadonlySet<string> }>>()
+  /**
+   * `load` reads every root session of a directory, archived ones too. Counts them, and brings what the app holds up to
+   * date where it missed that one was archived or unarchived. `changed` in the answer: what an event said of these
+   * sessions meanwhile is newer than their rows. Views that ask at the same time share one read.
+   */
+  function readRoots(directory: string, load: () => Promise<Session[]>) {
+    const connection = untrack(reconnects)
+    // Not one from before the connection was down: nothing tells what it missed.
+    const id = `${connection}:${directoryKey(directory)}`
+    const pending = rootReads.get(id)
+    if (pending) return pending
+    const changed = new Set<string>()
+    reading.add(changed)
+    const read = load()
+      .then((rows) => {
+        found(directoryKey(directory))
+        if (connection === untrack(reconnects)) applyRoots(directory, rows, changed)
+        return { rows, changed }
+      })
+      .finally(() => {
+        reading.delete(changed)
+        rootReads.delete(id)
+      })
+    rootReads.set(id, read)
+    return read
+  }
+
+  function applyRoots(directory: string, rows: readonly Session[], changed: ReadonlySet<string>) {
+    const key = directoryKey(directory)
+    const child = children.children[key]
+    if (!child) return
+    const roots = rows.filter((row) => !row.parentID && !isInternalSession(row) && !changed.has(row.id))
+    const spoken = [...changed].flatMap((id) => session.get(id) ?? [])
+    const ids = [
+      ...roots,
+      ...spoken.filter((item) => directoryKey(item.directory) === key && !item.parentID && !isInternalSession(item)),
+    ].flatMap((item) => (item.time.archived ? [] : [item.id]))
+    active.set(key, new Set(ids))
+    batch(() => {
+      roots.forEach((row) => {
+        const known = session.get(row.id)
+        if (known && !!known.time.archived !== !!row.time.archived) session.remember({ ...row, time: { ...row.time } })
+      })
+      child[1]("sessionCount", ids.length)
+      setUncounted(key, false)
+    })
+  }
+
+  /** The session store's read of one session, tried twice more when the server is busy or away. */
+  const resolveAgain: typeof session.resolve = (id, options) =>
+    retry(() => session.resolve(id, options), {
+      retryIf: (error) => !options?.signal?.aborted && isPassingError(error),
+    })
+
+  // Sessions that this window only knows by their id, as the one above a helper.
+  const lookedUp = new Set<string>()
+  /**
+   * Reads the sessions the session store does not have, each once per connection: the server may no longer have it.
+   * Called in an effect, so that it runs again after a reconnect.
+   */
+  function lookUp(ids: readonly string[]) {
+    reconnects()
+    ids
+      .filter((id) => !untrack(() => session.get(id)) && !lookedUp.has(id))
+      .forEach((id) => {
+        lookedUp.add(id)
+        void resolveAgain(id)
+          .then(() => lookedUp.delete(id))
+          .catch(() => {})
+      })
+  }
+
+  // Lists a helper that waits for an answer, also when this window opened after it was started.
+  createEffect(() => {
+    const found = askingHelpers(session.data)
+    lookUp(found.unknown)
+    untrack(() => {
+      found.helpers.forEach((helper) => {
+        const child = children.children[directoryKey(helper.directory)]
+        if (!child) return
+        const at = Binary.search(child[0].session, helper.id, (item) => item.id)
+        if (at.found) return
+        child[1](
+          "session",
+          produce((draft) => void draft.splice(at.index, 0, helper)),
+        )
+      })
+    })
+  })
+
+  /** `refresh` reads the list again also when the app already holds as much of it as is asked for. */
+  async function loadSessions(directory: string, options?: { limit?: number; refresh?: boolean }) {
     const key = directoryKey(directory)
     const pending = sessionLoads.get(key)
     if (pending) {
@@ -274,14 +509,16 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       return loadSessions(directory, options)
     }
 
+    if (untrack(() => gone[key])) return
     children.pin(key)
     const [store, setStore] = children.child(directory, { bootstrap: false })
     const meta = sessionMeta.get(key)
     const retainedLimit = Math.max(store.limit, options?.limit ?? 0, meta?.limit ?? 0)
-    if (meta && meta.limit >= retainedLimit) {
+    if (meta && meta.limit >= retainedLimit && !options?.refresh) {
       const next = trimSessions(store.session, {
         limit: retainedLimit,
         permission: session.data.permission,
+        question: session.data.question,
       })
       if (next.length !== store.session.length) {
         setStore("session", reconcile(next, { key: "id" }))
@@ -291,6 +528,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     }
 
     const limit = Math.max(retainedLimit + SESSION_RECENT_LIMIT, SESSION_RECENT_LIMIT)
+    const at = Date.now()
+    const changed = new Set<string>()
+    reading.add(changed)
     const promise = queryClient
       .fetchQuery({
         ...queryOptionsApi.sessions(key),
@@ -298,34 +538,51 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           loadRootSessionsWithFallback({
             directory,
             limit,
+            // Archived sessions would fill the limit and hide older ones from the new sidebar; today's asks as it always
+            // did. An engine that does not know the option sends them too, so they are left out here again, and `rows`
+            // counts them. The mirror of the switch: this provider is above the settings.
+            active: readSignatureMirror(),
             list: (query) => serverSDK.client.session.list(query),
           })
             .then((x) => {
-              const nonArchived = (x.data ?? [])
-                .filter((s) => !!s?.id)
+              const rows = x.data ?? []
+              // What an event said of a session while the list was on its way is newer than its row.
+              const spoken = [...changed]
+                .flatMap((id) => session.get(id) ?? [])
+                .filter((item) => !item.parentID && directoryKey(item.directory) === key)
+              const nonArchived = [...rows.filter((s) => !!s?.id && !changed.has(s.id)), ...spoken]
                 .filter((s) => !s.time?.archived && !isInternalSession(s))
                 .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
               const limit = Math.max(store.limit, options?.limit ?? 0, sessionMeta.get(key)?.limit ?? 0)
-              const childSessions = store.session.filter((s) => !!s.parentID)
+              // A helper may have asked before this directory had a list.
+              const asking = askingHelpers(session.data).helpers.filter(
+                (helper) =>
+                  directoryKey(helper.directory) === key && !store.session.some((item) => item.id === helper.id),
+              )
+              const childSessions = [...store.session.filter((s) => !!s.parentID), ...asking]
               const next = trimSessions([...nonArchived, ...childSessions], {
                 limit,
                 permission: session.data.permission,
+                question: session.data.question,
               })
+              const read = { count: nonArchived.length, rows: rows.length, limit: x.limit, limited: x.limited }
               batch(() => {
                 next.forEach(session.remember)
-                setStore(
-                  "sessionTotal",
-                  estimateRootSessionTotal({
-                    count: nonArchived.length,
-                    limit: x.limit,
-                    limited: x.limited,
-                  }),
-                )
+                setStore("sessionTotal", estimateRootSessionTotal(read))
+                // The estimate stands until every session was counted; from then on events keep the count.
+                if (!active.has(key)) {
+                  estimated.set(key, at)
+                  setStore("sessionCount", estimateRootSessionCount(read))
+                  setUncounted(key, moreRootSessions(read))
+                }
                 setStore("session", reconcile(next, { key: "id" }))
               })
               sessionMeta.set(key, { limit })
+              found(key)
             })
             .catch((err) => {
+              if (!sessionMeta.has(key) && !active.has(key)) setUncounted(key, true)
+              if (isFolderGoneError(err) && lose(directory)) return
               console.error("Failed to load sessions", err)
               const now = Date.now()
               const last = sessionLoadToastAt.get(key) ?? 0
@@ -345,19 +602,60 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
     sessionLoads.set(key, promise)
     void promise.finally(() => {
+      reading.delete(changed)
       sessionLoads.delete(key)
       children.unpin(key)
     })
     return promise
   }
 
+  /**
+   * What runs or waits for an answer in a folder that does not start up: a worktree that only has rows in the sidebar.
+   * A folder that does start up reads it by itself (bootstrapInstance), and one without sessions has nothing to read.
+   */
+  async function loadActivity(directory: string) {
+    const key = directoryKey(directory)
+    const [store] = children.child(directory, { bootstrap: false })
+    if (!store.session.length || activityRead.has(key) || booting.has(key) || store.status !== "loading") return
+    if (untrack(() => gone[key]) || away.has(key)) return
+    activityRead.add(key)
+    await loadFolderActivity({ sdk: sdkFor(directory), session }).catch((err) => {
+      activityRead.delete(key)
+      showToast({
+        variant: "error",
+        title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
+        description: formatServerError(err, language.t),
+      })
+    })
+  }
+
+  /**
+   * Reads what the Signature sidebar shows of a folder, once per connection: what happened while it was down was told
+   * by no event. Called in an effect that follows `reconnects`. `retry` reads a list again that never came.
+   */
+  async function watch(directory: string, options?: { retry?: boolean }) {
+    const key = directoryKey(directory)
+    const connection = untrack(reconnects)
+    const before = watched.get(key)
+    if (before === connection && (!options?.retry || sessionMeta.has(key))) return
+    watched.set(key, connection)
+    await loadSessions(directory, { refresh: before !== undefined })
+    await loadActivity(directory)
+  }
+
   async function bootstrapInstance(directory: string) {
     const key = directoryKey(directory)
     if (!key) return
+    if (untrack(() => gone[key])) return
     const pending = booting.get(key)
     if (pending) return pending
 
+    // One that is still away tells so again.
+    away.delete(key)
+    unstarted.delete(key)
+    again.delete(key)
     children.pin(key)
+    started.add(key)
     const promise = Promise.resolve().then(async () => {
       const child = children.ensureChild(directory)
       const cache = children.vcsCache.get(key)
@@ -367,6 +665,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         directory,
         scope: serverSDK.scope,
         mcp: children.mcp(key),
+        providers: () => children.providersShown(key),
+        references: () => children.referencesShown(key),
+        reloaded: reloaded.delete(key),
         global: {
           config: globalStore.config,
           path: globalStore.path,
@@ -380,7 +681,17 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         loadSessions,
         translate: language.t,
         queryClient,
-        session,
+        // One session that cannot be read must not cost the directory its open questions.
+        session: { ...session, resolve: resolveAgain },
+        onGone: () => {
+          if (lose(directory)) return true
+          if (again.has(key)) {
+            queue.push(directory)
+            return true
+          }
+          unstarted.add(key)
+          return false
+        },
       })
     })
 
@@ -392,13 +703,56 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     return promise
   }
 
+  /**
+   * A folder that only has rows, with nothing running or waiting in it. A reload of the engine changes nothing there,
+   * and starting each one, as for a new provider, holds up what the person waits for.
+   */
+  const resting = (directory: string) => {
+    const key = directoryKey(directory)
+    if (!watched.has(key) || started.has(key)) return false
+    return untrack(
+      () =>
+        !Object.values(session.data.info).some(
+          (info) =>
+            info &&
+            directoryKey(info.directory) === key &&
+            (session.data.session_working(info.id) ||
+              !!session.data.permission[info.id]?.length ||
+              !!session.data.question[info.id]?.length),
+        ),
+    )
+  }
+
+  /** Reads the model lists again, or one project's alone. */
+  const refreshProviders = (directory?: string) =>
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        query.queryKey[0] === serverSDK.scope &&
+        query.queryKey[2] === "providers" &&
+        (!directory || query.queryKey[1] === directoryKey(directory)),
+    })
+
   const unsub = serverSDK.event.listen((e) => {
     const directory = e.name
     const key = directoryKey(directory)
     const event = e.details
-    const recent = bootingRoot || Date.now() - bootedAt < 1500
+    const reconnected = event.type === "server.connected" && connected
+    const recent = coveredByBootstrap({
+      event: event.type,
+      connected: reconnected,
+      booting: false,
+      bootedAt,
+      now: Date.now(),
+    })
+    const wasArchived =
+      (event.type === "session.updated" || event.type === "session.deleted") &&
+      wasArchivedBefore(key, event.properties.info, event.type === "session.deleted")
 
     session.apply(event)
+    if (event.type === "session.created" || event.type === "session.updated" || event.type === "session.deleted") {
+      const id = event.properties.info.id
+      reading.forEach((changed) => changed.add(id))
+    }
 
     // Saving settings reloads the engine, which can turn workflows on or off (I30), and a reconnect may reach another
     // engine: the flags are read again after either.
@@ -409,52 +763,101 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         event,
         project: globalStore.project,
         refresh: () => {
-          if (recent) return
+          const booting = event.type === "server.connected" && bootstrap.isFetching
+          if (coveredByBootstrap({ event: event.type, connected: reconnected, booting, bootedAt, now: Date.now() }))
+            return
           bootstrap.refetch()
         },
         setGlobalProject: setProjects,
       })
       if (event.type === "server.connected") {
-        if (connected) setReconnects((count) => count + 1)
+        if (connected) {
+          lookedUp.clear()
+          setGone(reconcile({}))
+          away.clear()
+          setReconnects((count) => count + 1)
+        }
         connected = true
       }
       if (event.type === "server.connected" || event.type === "global.disposed") {
         if (recent) return
-        for (const directory of Object.keys(children.children)) {
+        for (const [directory, [store, setStore]] of Object.entries(children.children)) {
+          if (event.type === "global.disposed" || reconnected) {
+            reloaded.add(directoryKey(directory))
+            forgetFolder({ store, setStore })
+          }
+          if (away.has(directoryKey(directory))) continue
+          if (!reconnected && resting(directory)) {
+            // What began there before the first connection was told by no event. Its list is asked for only if it failed.
+            if (event.type === "server.connected") {
+              activityRead.delete(directoryKey(directory))
+              void loadSessions(directory).then(() => loadActivity(directory))
+            }
+            if (event.type === "global.disposed") void refreshProviders(directory)
+            continue
+          }
           queue.push(directory)
         }
       }
       return
     }
 
+    // A prompt sent to a new workspace waits for one of these, whatever screen is open (prompt-input/submit.ts).
+    if (event.type === "worktree.ready") {
+      Worktree.ready(serverSDK.scope, directory)
+      // It can be made where a deleted one was.
+      queue.rejoin(directory)
+      setGone(key, undefined)
+      found(key)
+    }
+    if (event.type === "worktree.failed")
+      Worktree.failed(serverSDK.scope, directory, event.properties.message ?? language.t("common.requestFailed"))
+
     const existing = children.children[key]
     if (!existing) return
     children.mark(key)
     const [store, setStore] = existing
+    if (event.type === "server.instance.disposed") {
+      reloaded.add(key)
+      forgetFolder({ store, setStore })
+    }
+    // To answer, the engine would load a folder it is deleting anew, and fail. One that stays is read whole again.
+    const unlessLeft = (read: () => void) => () => {
+      if (!queue.left(directory)) read()
+    }
     applyDirectoryEvent({
       event,
       directory,
       store,
       setStore,
-      push: queue.push,
+      push: (folder) => {
+        if (!resting(folder)) return queue.push(folder)
+        // Its models can be others now, and are asked for only where something reads them.
+        void refreshProviders(folder)
+      },
       retainedLimit: sessionMeta.get(key)?.limit,
       sessionContent: false,
       permission: session.data.permission,
+      question: session.data.question,
+      wasArchived,
+      active: active.get(key),
       vcsCache: children.vcsCache.get(key),
-      loadLsp: () => {
-        void queryClient.fetchQuery(queryOptionsApi.lsp(key))
-      },
-      // Invalidating reads the status again only where a view has the MCP query on, and cancels a read that started
-      // before the server changed.
-      loadMcp: () => {
+      // Invalidating reads again only where a view has the query on, and cancels a read that started before the change.
+      // The engine tells of both as it loads a folder: a workspace nothing shows, which may be deleted next, is not asked.
+      loadLsp: unlessLeft(() => {
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.lsp(key).queryKey })
+      }),
+      loadMcp: unlessLeft(() => {
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcp(key).queryKey })
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcpResources(key).queryKey })
-      },
-      // fetchLatest: a reload after the engine changed cancels a references fetch in flight, and this would otherwise
-      // join that fetch and reject with nothing to catch it.
-      loadReferences: () => {
-        void fetchLatest(queryClient, queryOptionsApi.references(key))
-      },
+      }),
+      // Only a directory with MCP on has the command list; turning it on reads the list anew (onMcp).
+      loadCommands: unlessLeft(() => {
+        if (children.mcp(key)) loadCommands(directory, setStore)
+      }),
+      loadReferences: unlessLeft(() => {
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.references(key).queryKey })
+      }),
     })
   })
 
@@ -487,6 +890,50 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const projectApi = {
     loadSessions,
+    watch,
+    open,
+    /** Whether the engine may have more of a folder's sessions than its store's `sessionCount` says. */
+    uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
+    /** Whether a folder's sessions were read, or could not be: until then its empty list says nothing. */
+    listed: (directory: string) => uncounted[directoryKey(directory)] !== undefined,
+    /** Whether the engine said this agent's folder is not there any more, which is for good. */
+    gone: (directory: string) => gone[directoryKey(directory)] ?? false,
+    /** The engine said this folder is not there. True when that is nothing to tell the person: see `gone` and `away`. */
+    lose,
+    /** Asks again for what the engine has not answered about a folder that starts up. */
+    async readAgain(directory: string, needs: readonly FolderNeed[]) {
+      const key = directoryKey(directory)
+      if (gone[key]) return
+      const [store, setStore] = children.ensureChild(directory)
+      await readFolderAgain({
+        directory,
+        scope: serverSDK.scope,
+        sdk: sdkFor(directory),
+        store,
+        setStore,
+        queryClient,
+        session: { ...session, resolve: resolveAgain },
+        needs,
+      })
+    },
+    readRoots,
+    /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
+    async removeWorkspace(root: string, directory: string) {
+      queue.leave(directory)
+      return serverSDK.client.worktree
+        .remove({ directory: root, worktreeRemoveInput: { directory } })
+        .then((result) => result.data)
+        .catch((error) => {
+          queue.rejoin(directory)
+          const key = directoryKey(directory)
+          if (children.children[key]) {
+            queue.push(directory)
+            // The refresh leaves these out.
+            void queryClient.invalidateQueries({ queryKey: queryOptionsApi.lsp(key).queryKey })
+          }
+          throw error
+        })
+    },
     meta(directory: string, patch: ProjectMeta) {
       children.projectMeta(directory, patch)
     },
@@ -496,7 +943,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   }
 
   const updateConfigMutation = useMutation(() => ({
-    mutationFn: (config: Config) => serverSDK.client.global.config.update({ config }),
+    // A setting goes back to its default by name: a field left out of a config is left as it is. The client drops a
+    // body with nothing in it, which the engine refuses, so the empty block it belongs to is sent along.
+    mutationFn: (input: Config | { reset: "compaction.max_context" }) =>
+      serverSDK.client.global.config.update(
+        "reset" in input ? { reset: input.reset, config: { compaction: {} } } : { config: input },
+      ),
     onSuccess: (result) => {
       // The update returns the global config as it stands after the save, every global file merged as a fetch would
       // read it, so a switch that saved it reads the new value at once instead of the old one until the reload below
@@ -520,6 +972,30 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
   }))
 
+  // The engine can report the folders it reloaded for a save before the save itself has answered.
+  createEffect(
+    on(
+      () => globalStore.reload,
+      (reload) => {
+        if (reload === undefined) queue.resume()
+      },
+      { defer: true },
+    ),
+  )
+
+  /** Resolves once `read` holds for the project's store. */
+  const settled = (directory: string, read: (store: State) => boolean) =>
+    new Promise<void>((resolve) =>
+      createRoot((dispose) => {
+        const [store] = children.child(directory, { bootstrap: false })
+        createEffect(() => {
+          if (!read(store)) return
+          resolve()
+          queueMicrotask(dispose)
+        })
+      }),
+    )
+
   return {
     data: globalStore,
     set,
@@ -539,20 +1015,38 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     // here, and reopening Settings showed whatever it read the first time.
     globalConfig: () => configQuery.data,
     globalConfigFailed: () => configQuery.isError,
-    refreshProviders: () =>
-      queryClient.invalidateQueries({
-        predicate: (query) => query.queryKey[0] === serverSDK.scope && query.queryKey[2] === "providers",
-      }),
+    refreshProviders,
+    /** Resolves once the project's store holds its own model list, or that list could not be read. */
+    providersSettled: (directory: string) => settled(directory, (store) => store.provider_ready),
+    /** The same for the project's agents. */
+    agentsSettled: (directory: string) =>
+      settled(
+        directory,
+        // Nothing asks for those of a folder that is gone: a message sent there fails with words instead of waiting.
+        (store) => store.agent_read === true || store.agent.length > 0 || gone[directoryKey(directory)] === true,
+      ),
     // bootstrap,
     updateConfig: updateConfigMutation.mutateAsync,
     project: projectApi,
     session,
     /** How many times the event stream has reconnected; nothing that happened while it was down was delivered. */
     reconnects,
+    lookUp,
     /** What this server's engine supports; every flag is off until it answers, and for an engine without the route. */
     capabilities: () => capabilitiesQuery.data ?? NO_CAPABILITIES,
     /** Whether the engine has answered for its flags, or failed to for good; until then they all read off. */
     capabilitiesRead: () => !capabilitiesQuery.isPending,
+    /**
+     * What is known of the flags: "reading" while the engine is asked, "answered" once it said them, and "failed" when
+     * no engine answered the last time, so a flag that reads off may only be unread.
+     */
+    capabilitiesState: () => {
+      if (capabilitiesQuery.isPending || capabilitiesQuery.fetchStatus !== "idle") return "reading"
+      return !capabilitiesQuery.isError && capabilitiesQuery.data?.answered ? "answered" : "failed"
+    },
+    /** Nothing answered the last time, or only with a failure: not even as an engine from before the route does. */
+    capabilitiesUnreached: () => capabilitiesQuery.isError || capabilitiesQuery.data?.failed === true,
+    rereadCapabilities: () => capabilitiesQuery.refetch(),
     mcp: {
       add: async (
         directory: string,
@@ -584,7 +1078,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         await queryClient.refetchQueries(queryOptionsApi.mcp(key))
         await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
       },
-      toggle: async (directory: string, name: string) => {
+      toggle: async (directory: string, name: string, showSignInLink: (url: string) => void) => {
         const key = directoryKey(directory)
         const sdk = sdkFor(key)
         const status = children.child(key, { bootstrap: false })[0].mcp[name].status
@@ -596,9 +1090,16 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           disconnect: async () => {
             await sdk.mcp.disconnect({ name })
           },
-          authenticate: async () => {
-            await sdk.mcp.auth.authenticate({ name })
-          },
+          authenticate: () =>
+            authenticateMcp({
+              mcp: sdk.mcp,
+              name,
+              listen: (heard) =>
+                serverSDK.event.listen((e) => {
+                  if (directoryKey(e.name) === key) heard(e.details)
+                }),
+              show: showSignInLink,
+            }),
           refresh: async () => {
             await queryClient.refetchQueries(queryOptionsApi.mcp(key))
             await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))

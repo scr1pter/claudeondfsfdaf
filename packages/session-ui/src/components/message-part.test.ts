@@ -17,6 +17,7 @@ beforeAll(async () => {
   // Bun loads Solid's server build, where the router and the tooltips' popper cannot load, and the markdown worker URL
   // is a Vite import. getToolInfo uses none of them.
   mock.module("./markdown-shiki.worker.ts?worker&url", () => ({ default: "" }))
+  mock.module("./markdown-trial.worker.ts?worker&url", () => ({ default: "" }))
   mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "" }) }))
   mock.module("@vectordevai/ui/tooltip", () => ({ Tooltip: () => undefined, TooltipKeybind: () => undefined }))
   mock.module("@vectordevai/ui/v2/tooltip-v2", () => ({ TooltipV2: () => undefined }))
@@ -305,5 +306,73 @@ describe("copyPartID", () => {
     ).toBe("t1")
     // Without a run every text part has its own row, as before runs existed.
     expect(copyPartID([[text("t1"), tool("r1", "read"), text("t2")]], runPartIDs([]))).toBe("t2")
+  })
+})
+
+describe("groupParts in the Signature design", () => {
+  const call = (id: string, tool: string, status = "completed") => ({
+    messageID: "msg_1",
+    part: { id, sessionID: "ses_1", messageID: "msg_1", type: "tool", tool, callID: id, state: { status, input: {} } },
+  })
+  const parts = [
+    call("a", "grep"),
+    call("b", "read", "error"),
+    call("c", "edit"),
+    call("d", "write"),
+    call("e", "bash"),
+    call("f", "apply_patch"),
+    call("g", "edit", "running"),
+  ] as unknown as Parameters<typeof groupParts>[0]
+  const shape = (groups: PartGroup[]) =>
+    groups.map((group) => [group.type, ...(group.type === "part" ? [group.ref] : group.refs).map((ref) => ref.partID)])
+
+  test("finished edits in a row form one card, and a failed read keeps its own row", () => {
+    const groups = groupParts(parts, false, true)
+    expect(shape(groups)).toEqual([
+      ["context", "a"],
+      ["part", "b"],
+      ["edits", "c", "d"],
+      ["part", "e"],
+      ["edits", "f"],
+      ["part", "g"],
+    ])
+    expect(groups[2]!.key).toBe("edits:c")
+  })
+
+  test("browser calls in a row form one row, and a failed one keeps its own", () => {
+    const calls = [
+      call("a", "browser"),
+      call("b", "browser", "running"),
+      call("c", "browser", "error"),
+      call("d", "browser"),
+      call("e", "read"),
+      call("f", "browser"),
+    ] as unknown as Parameters<typeof groupParts>[0]
+    expect(shape(groupParts(calls, false, true))).toEqual([
+      ["browser", "a", "b"],
+      ["part", "c"],
+      ["browser", "d"],
+      ["context", "e"],
+      ["browser", "f"],
+    ])
+    expect(shape(groupParts(calls)).map((group) => group[0])).toEqual([
+      "part",
+      "part",
+      "part",
+      "part",
+      "context",
+      "part",
+    ])
+  })
+
+  test("today's design groups as before", () => {
+    expect(shape(groupParts(parts))).toEqual([
+      ["context", "a", "b"],
+      ["part", "c"],
+      ["part", "d"],
+      ["part", "e"],
+      ["part", "f"],
+      ["part", "g"],
+    ])
   })
 })

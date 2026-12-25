@@ -9,6 +9,7 @@ import { makeGlobalNode } from "../effect/app-node"
 import { isHelperName } from "../session/helper"
 import { EgressAttribution } from "./attribution"
 import { LocalCA } from "./ca"
+import { EgressLine } from "./line"
 import { EgressGuard } from "./guard"
 import { EgressLogStore } from "./log-store"
 import { LocalPolicy } from "./policy"
@@ -35,6 +36,14 @@ type RequestBody = NonNullable<RequestInit["body"]>
 // decision is an event: in memory (the last 2,000), on disk when a log directory is configured, and in the counters
 // the pane shows.
 //
+// Zero data retention keeps the same log. It decides model calls, agents' web requests, remote MCP servers and sharing
+// at their own call sites, before they send anything, and hands this service only that it is on (`configureZdr`). While
+// it is, every request decided here is an event too, with what zero data retention said about it, and a call site that
+// refuses one for it logs that with `refused`. It decides nothing here: with Vector Local off every request still goes
+// where it went, and the backstop only lists what no call site labelled. A thread starts with it on when the user's
+// own settings turn it on (LocalStartup.zdr), so no request goes unlisted before the engine's settings are read. While
+// both are off nothing is logged.
+//
 // Each thread of a process holds its own copy of this state (the TUI's engine thread, a Worker the guard preloaded),
 // so the threads keep one between them over a BroadcastChannel, which never leaves the process: the policy set last
 // reaches every thread, a Worker starts with the one in effect, and every event reaches every thread's memory and
@@ -54,11 +63,14 @@ export type Request = {
   readonly bytes?: number
   /** For a browser Vector drives: the page it opened, or something a page loaded, which is not counted as a page. */
   readonly resource?: LocalMode.Event["resource"]
+  /** For a model call: what zero data retention said about it, and the provider's name as its owner sees it. */
+  readonly zdr?: LocalMode.EventZdr
+  readonly provider?: string
 }
 
 export type Decided = LocalPolicy.Verdict & {
   readonly purpose: LocalMode.Purpose
-  /** The log line, while Vector Local is on. */
+  /** The log line, while Vector Local or zero data retention is on. */
   readonly event?: LocalMode.Event
 }
 
@@ -67,13 +79,20 @@ export type FetchInit = RequestInit & {
   readonly tool?: string
   /** A proxy of the caller's own (Bun's fetch option); it is granted to this request only. */
   readonly proxy?: string | { readonly url: string }
+  readonly zdr?: Request["zdr"]
+  readonly provider?: string
 }
 
 export type Filter = {
   readonly since?: number
   readonly session?: string
   readonly blocked?: boolean
+  /** Only the lines written while this setting was on. */
+  readonly setting?: LocalMode.Setting
 }
+
+/** Zero data retention as the log needs it: whether it is on, and whether the owner lets agents use the web. */
+export type Zdr = { readonly enabled: boolean; readonly web: boolean }
 
 export type LogOptions = { readonly directory: string; readonly retainDays?: number }
 
@@ -90,6 +109,7 @@ const ZERO: LocalMode.Carried = { personal: 0, documents: 0, repository: 0 }
 /** The tool a search engine's results page is opened for, which the desktop names on its log line. */
 export const SEARCH_TOOL = "research_search"
 const WEB = new Set<LocalMode.Purpose>(["web-page", "browser", "research-reader", "research-browser"])
+const ZDR_OFF: Zdr = { enabled: false, web: false }
 
 type Totals = {
   requests: number
@@ -112,6 +132,7 @@ type Version = readonly [count: number, thread: number]
 // log, so a thread that wrote it stops.
 type Message =
   | { readonly kind: "policy"; readonly policy: LocalMode.Policy; readonly version: Version; readonly log: boolean }
+  | { readonly kind: "zdr"; readonly zdr: Zdr; readonly version: Version }
   | { readonly kind: "ask" }
   | {
       readonly kind: "event"
@@ -126,10 +147,21 @@ type State = {
   version: Version
   /** Whether this thread's policy was set by config or by another thread, rather than assumed at start. */
   known: boolean
+  /** Zero data retention, which has a version of its own; undefined until settings or another thread set it. */
+  zdr: Zdr
+  zdrVersion?: Version
   channel?: BroadcastChannel
   ring: EgressLogStore.Ring
+  /** How many events the ring has taken, which says when what `kept` read from disk no longer joins up with it. */
+  logged: number
+  /** What `kept` last read from disk, and for which filter. */
+  read?: { readonly key: string; readonly at: number; readonly events: Promise<LocalMode.Event[]> }
   log?: LogOptions
   store?: EgressLogStore.Store
+  /** Why the log could not be written to disk the last time it was opened. */
+  problem?: string
+  /** What zero data retention logged before the settings said where the log is; written once it opens. */
+  early: LocalMode.Event[]
   /** The writes of a store that was let go, which reads and Erase wait for. */
   writing: Promise<void>
   listeners: Set<(event: LocalMode.Event) => void>
@@ -153,7 +185,10 @@ const state: State = (holder[KEY] ??= {
   policy: LocalPolicy.OFF,
   version: [0, threadId],
   known: false,
+  zdr: ZDR_OFF,
+  early: [],
   ring: EgressLogStore.ring(),
+  logged: 0,
   writing: Promise.resolve(),
   listeners: new Set(),
   noticeListeners: new Set(),
@@ -168,6 +203,21 @@ const running = (holder[DOWNLOAD] ??= new AsyncLocalStorage<Download | undefined
 
 export function policy() {
   return state.policy
+}
+
+/** Zero data retention as the log last heard it. ZdrState (the engine's) is what decides. */
+export function zdr() {
+  return state.zdr
+}
+
+/** Whether requests are logged at all: while Vector Local or zero data retention is on. */
+export function recording() {
+  return state.policy.enabled || state.zdr.enabled
+}
+
+/** Why the log is kept in memory only, when Vector could not write it to disk. */
+export function logProblem() {
+  return state.problem
 }
 
 /**
@@ -194,12 +244,40 @@ export function configure(next: LocalMode.Policy, options: { readonly log?: LogO
 }
 
 function apply(next: LocalMode.Policy, options: { readonly log?: LogOptions }) {
-  if (options.log || !next.enabled) release()
+  state.policy = next
+  if (options.log || !recording()) release()
   if (options.log) state.log = options.log
-  const opened = next.enabled && state.log && !state.store ? openLog(state.log) : undefined
-  if (typeof opened === "object") state.store = opened
-  state.policy = typeof opened === "string" ? { ...next, warnings: [...next.warnings, opened] } : next
+  const problem = write()
+  if (problem && next.enabled) state.policy = { ...next, warnings: [...next.warnings, problem] }
   return state.policy
+}
+
+/**
+ * Tells the log that zero data retention is on or off, in every thread of this process: the engine's settings do, each
+ * time they are read (ZdrState.refresh), and the desktop's main process, which hears it from its engine. The log is
+ * written where `configure` last said.
+ */
+export function configureZdr(next: Zdr) {
+  applyZdr(next)
+  state.zdrVersion = [(state.zdrVersion?.[0] ?? 0) + 1, threadId]
+  post({ kind: "zdr", zdr: next, version: state.zdrVersion })
+}
+
+function applyZdr(next: Zdr) {
+  state.zdr = next
+  if (!recording()) release()
+  write()
+}
+
+// Opens the log on disk while something is logged and this thread was told where it is. Returns why it could not.
+function write() {
+  if (!recording() || !state.log || state.store) return undefined
+  const opened = openLog(state.log)
+  state.problem = typeof opened === "string" ? opened : undefined
+  if (typeof opened === "string") return opened
+  state.store = opened
+  state.early.splice(0).forEach(opened.append)
+  return undefined
 }
 
 // Stops writing the log here; what was written stays until it is erased.
@@ -229,18 +307,25 @@ function post(message: Message) {
 function receive(message: Message) {
   if (message.kind === "ask") {
     if (state.known) post({ kind: "policy", policy: state.policy, version: state.version, log: false })
+    if (state.zdrVersion) post({ kind: "zdr", zdr: state.zdr, version: state.zdrVersion })
     return
   }
   if (message.kind === "event") return remember(message.event, message.notify, message.agent)
   if (message.kind === "erase") {
     state.ring.clear()
+    state.read = undefined
     state.totals.clear()
     state.noticed.clear()
+    state.early = []
     void state.writing.then(() => state.store?.clear())
     return
   }
-  const [count, thread] = message.version
-  if (count < state.version[0] || (count === state.version[0] && thread <= state.version[1])) return
+  if (message.kind === "zdr") {
+    if (state.zdrVersion && !later(message.version, state.zdrVersion)) return
+    state.zdrVersion = message.version
+    return applyZdr(message.zdr)
+  }
+  if (!later(message.version, state.version)) return
   state.version = message.version
   state.known = true
   // Another thread writes the log now.
@@ -249,6 +334,10 @@ function receive(message: Message) {
     state.log = undefined
   }
   apply(message.policy, {})
+}
+
+function later(left: Version, right: Version) {
+  return left[0] > right[0] || (left[0] === right[0] && left[1] > right[1])
 }
 
 /**
@@ -269,10 +358,24 @@ export function resolve(
   )
 }
 
-/** Whether a labelled request may go, and its log line while Vector Local is on. */
+/** Whether a labelled request may go, and its log line while Vector Local or zero data retention is on. */
 export function decide(request: Request): Decided {
+  const final = verdict(request)
+  return { ...final, event: record(request, final) }
+}
+
+/**
+ * Whether the labelled requests a caller is about to make may go. Each of them is decided again, and logged, as it is
+ * sent, so only a refusal has a line here: nothing is sent after it.
+ */
+export function ahead(request: Request): Decided {
+  const final = verdict(request)
+  return final.decision === "allow" ? final : { ...final, event: record(request, final) }
+}
+
+function verdict(request: Request) {
   const purpose = LocalSources.get(request.source)?.purpose ?? "unknown"
-  const verdict = LocalPolicy.decide(state.policy, {
+  const ruled = LocalPolicy.decide(state.policy, {
     purpose,
     url: request.url,
     source: request.source,
@@ -281,21 +384,19 @@ export function decide(request: Request): Decided {
   // A one-time grant answers one ask, or every ask of the download it answered (`download`): a model or tool download,
   // or a manual update check the user confirmed. A server the owner is checking (`checking`) is read where allowing
   // the source would let it be.
-  const final =
-    verdict.decision === "ask" && answered(request.source)
-      ? { ...verdict, decision: "allow" as const, reason: "You allowed this once." }
-      : verdict.decision !== "allow" && verdict.allowable && state.checks.has(checkKey(request.source, request.url))
-        ? { ...verdict, decision: "allow" as const, rule: "allowed-source" as const, reason: CHECKING }
-        : verdict
-  return { ...final, purpose, event: record(request, final) }
+  if (ruled.decision === "ask" && answered(request.source))
+    return { ...ruled, purpose, decision: "allow" as const, reason: "You allowed this once." }
+  if (ruled.decision !== "allow" && ruled.allowable && state.checks.has(checkKey(request.source, request.url)))
+    return { ...ruled, purpose, decision: "allow" as const, rule: "allowed-source" as const, reason: CHECKING }
+  return { ...ruled, purpose }
 }
 
 /**
  * Logs a decision a labelled call site made with a rule of its own, such as the research browsers' proxy refusing a
- * private address, while Vector Local is on.
+ * private address, while Vector Local or zero data retention is on.
  */
 export function record(request: Request, verdict: LocalPolicy.Verdict) {
-  if (!state.policy.enabled) return undefined
+  if (!recording()) return undefined
   return push(
     {
       source: request.source,
@@ -306,8 +407,42 @@ export function record(request: Request, verdict: LocalPolicy.Verdict) {
       tool: request.tool,
       bytes: request.bytes,
       resource: request.resource,
+      zdr: request.zdr,
+      provider: request.provider,
     },
     request.notify,
+  )
+}
+
+/**
+ * Logs a request zero data retention refused before anything was sent, while it is on. `why.reason` is what the person
+ * is told, and `why.refusal` the route rules' reason for a model call. A request with no address Vector could work out
+ * is logged as going to an unknown place.
+ */
+export function refused(
+  request: Omit<Request, "url" | "zdr" | "notify"> & { readonly url?: string | URL },
+  why: { readonly reason: string; readonly refusal?: string },
+) {
+  if (!state.zdr.enabled) return undefined
+  const url = request.url !== undefined && URL.canParse(String(request.url)) ? request.url : "unknown"
+  return record(
+    {
+      ...request,
+      url,
+      zdr: {
+        decision: "block",
+        rule: "refused",
+        reason: why.reason,
+        ...(why.refusal === undefined ? {} : { refusal: why.refusal }),
+      },
+    },
+    {
+      decision: "block",
+      rule: "zero-data-retention",
+      class: LocalPolicy.classify(state.policy, url),
+      reason: why.reason,
+      allowable: false,
+    },
   )
 }
 
@@ -390,19 +525,22 @@ export async function fetch(
   init: FetchInit = {},
   send: Send = (target, options) => globalThis.fetch(target, options),
 ): Promise<Response> {
-  const { manual, tool, ...rest } = init
+  const { manual, tool, zdr, provider, ...rest } = init
   // Under Bun, a company's certificate authorities go with each request (LocalCA), Local on or off.
   const options = LocalCA.request(rest)
-  if (!state.policy.enabled) return send(input, options)
+  if (!recording()) return send(input, options)
+  // Zero data retention alone lists each hop, and changes how a request is sent in one way: a model call follows no
+  // redirect, since what covers it is an agreement or a server checked for the address it is sent to.
+  const local = state.policy.enabled
   const inference = (LocalSources.get(source)?.purpose ?? "unknown") === "inference"
   const mode = inference ? "error" : (options.redirect ?? (input instanceof Request ? input.redirect : "follow"))
   const first = mode === "follow" ? await EgressGuard.followedHop(input, options) : EgressGuard.firstHop(input, options)
   const hop = async (url: URL, current: EgressGuard.Hop, count: number): Promise<Response> => {
-    const request = { source, url, method: current.method, manual, tool, bytes: bodySize(current.body) }
+    const request = { source, url, method: current.method, manual, tool, bytes: bodySize(current.body), zdr, provider }
     // A request for this computer or your network, such as a local model's prompt, never goes through a proxy: it
     // goes direct, or, under Bun, is refused when the proxy environment would still carry it.
-    EgressGuard.direct(url.hostname)
-    if (EgressGuard.carried(url, options.proxy)) {
+    if (local) EgressGuard.direct(url.hostname)
+    if (local && EgressGuard.carried(url, options.proxy)) {
       const refused = proxyRefusal(url)
       record(request, refused)
       throw new EgressGuard.EgressBlocked(url.hostname, "fetch", refused.rule, refused.reason)
@@ -438,48 +576,85 @@ export async function fetch(
 
 /** The events in memory, oldest first. */
 export function events(filter: Filter = {}) {
-  return state.ring
-    .list()
-    .filter(
-      (event) =>
-        (filter.since === undefined || event.time >= filter.since) &&
-        (filter.session === undefined ||
-          event.session_id === filter.session ||
-          event.root_session_id === filter.session) &&
-        (filter.blocked === undefined || (event.decision !== "allow") === filter.blocked),
-    )
+  return state.ring.list().filter((event) => matches(event, filter))
+}
+
+/**
+ * The latest events with those on disk, oldest first: what was logged before this process started too, which `events`
+ * does not know. At most as many as the ring holds.
+ */
+export async function kept(filter: Filter = {}) {
+  const key = JSON.stringify([filter.since, filter.session, filter.blocked, filter.setting])
+  // The view reads the log every few seconds. What is on disk is read once, and again only when the ring has turned
+  // over since, so that no event falls between the two.
+  if (state.read?.key !== key || state.logged - state.read.at >= EgressLogStore.RING_SIZE)
+    state.read = { key, at: state.logged, events: onDisk(filter) }
+  const disk = await state.read.events
+  const recent = events(filter)
+  const known = new Set(recent.map((event) => event.id))
+  return [...disk.filter((event) => !known.has(event.id)), ...recent]
+    .toSorted((a, b) => a.time - b.time)
+    .slice(-EgressLogStore.RING_SIZE)
+}
+
+async function onDisk(filter: Filter) {
+  const store = await stored()
+  if (!store) return []
+  return (
+    store
+      .latest({
+        limit: EgressLogStore.RING_SIZE,
+        keep: (event) => matches(event, filter),
+        // A session's ID as a line writes it, so the lines of every other session are not decoded.
+        holding: filter.session === undefined ? undefined : JSON.stringify(filter.session),
+      })
+      // A folder that was removed keeps nothing, and the ring still has this run's.
+      .catch(() => [])
+  )
 }
 
 /** Every event on disk, for Export; the events in memory when no log directory is configured. */
 export async function exported(filter: Filter = {}) {
-  await state.writing
-  const opened = state.store ?? (state.log ? openLog(state.log) : undefined)
-  const store = typeof opened === "string" ? undefined : opened
+  const store = await stored()
   if (!store) return events(filter)
   const all = await store.read({ since: filter.since })
-  return all.filter(
-    (event) =>
-      (filter.session === undefined ||
-        event.session_id === filter.session ||
-        event.root_session_id === filter.session) &&
-      (filter.blocked === undefined || (event.decision !== "allow") === filter.blocked),
+  return all.filter((event) => matches(event, filter))
+}
+
+// The log on disk, once the writes of a store that was let go are done; undefined when there is none Vector can use.
+async function stored() {
+  await state.writing
+  const opened = state.store ?? (state.log ? openLog(state.log) : undefined)
+  return typeof opened === "string" ? undefined : opened
+}
+
+function matches(event: LocalMode.Event, filter: Filter) {
+  return (
+    (filter.since === undefined || event.time >= filter.since) &&
+    (filter.session === undefined || event.session_id === filter.session || event.root_session_id === filter.session) &&
+    (filter.blocked === undefined || (event.decision !== "allow") === filter.blocked) &&
+    (filter.setting === undefined || EgressLine.settings(event).includes(filter.setting))
   )
 }
 
 /** Erases the log: memory, counters and files, in every thread of this process. */
 export async function erase() {
   state.ring.clear()
+  state.read = undefined
   state.totals.clear()
   state.noticed.clear()
+  state.early = []
   post({ kind: "erase" })
-  await state.writing
-  const opened = state.store ?? (state.log ? openLog(state.log) : undefined)
-  if (typeof opened === "object") await opened.clear()
+  await (await stored())?.clear()
 }
 
-/** The counters for one root session (helpers roll into the session that launched them), or for the process. */
-export function summary(rootID?: string): LocalMode.Summary {
-  const totals = state.totals.get(rootID ?? "*")
+/**
+ * Vector Local's counters for one session (helpers roll into the session that launched them, and have their own), or
+ * for the process: what it decided while it was on. A request only zero data retention decided is in the log and not
+ * here.
+ */
+export function summary(sessionID?: string): LocalMode.Summary {
+  const totals = state.totals.get(sessionID ?? "*")
   if (!totals)
     return {
       requests: 0,
@@ -545,7 +720,7 @@ export function backstop() {
   // Only a Worker the guard started reads what it was handed from its environment (EgressGuard.handed); a value
   // inherited from anywhere else is dropped, and neither is passed on to a child process.
   const handed = EgressGuard.handed()
-  start(handed && "policy" in handed ? handed.policy : undefined)
+  start(handed && "policy" in handed ? handed : undefined)
   // The test variables mean nothing once Vector Local may be on, from any source it reads at start.
   const strict = EgressGuard.strictFromEnvironment(process.env, undefined, state.policy.enabled)
   if (strict)
@@ -558,15 +733,17 @@ export function backstop() {
   // A Worker started in a sealed thread (the brain's reader) is sealed too: any connection off this computer fails.
   if (handed && "sealed" in handed) return EgressGuard.installStrict({ proxy: false, throws: false })
   join()
-  return EgressGuard.install({ policy, record: recordAttempt })
+  return EgressGuard.install({ policy, zdr, record: recordAttempt })
 }
 
 // The policy a thread starts with: the one its parent handed it, which the environment can only tighten, or pending
-// when anything Vector Local reads at start may turn it on (LocalStartup).
-function start(handed: LocalMode.Policy | undefined) {
+// when anything Vector Local reads at start may turn it on (LocalStartup). Zero data retention starts as its parent had
+// it, or as the user's own settings say.
+function start(handed: { readonly policy: LocalMode.Policy; readonly zdr?: Zdr } | undefined) {
+  if (!state.zdrVersion) state.zdr = handed?.zdr ?? LocalStartup.zdr()
   const floor = LocalPolicy.resolve({ env: process.env }).enabled
-  if (handed && (handed.enabled || !floor)) {
-    state.policy = handed
+  if (handed && (handed.policy.enabled || !floor)) {
+    state.policy = handed.policy
     state.known = true
     return
   }
@@ -603,10 +780,20 @@ function push(
     readonly frame?: string
     readonly bytes?: number
     readonly resource?: LocalMode.Event["resource"]
+    readonly zdr?: LocalMode.EventZdr
+    readonly provider?: string
   },
   notify = false,
 ) {
   const scope = EgressAttribution.current()
+  const local = state.policy.enabled
+  const said = state.zdr.enabled ? (input.zdr ?? passed(input)) : undefined
+  // The line reads as the setting that decided it: zero data retention when it refused the request, or when it let
+  // through one Vector Local was off for. A rule of a call site's own, such as a research browser's, keeps its words.
+  const verdict =
+    said && (said.decision === "block" || (!local && input.verdict.decision === "allow"))
+      ? { decision: said.decision, rule: "zero-data-retention" as const, reason: said.reason }
+      : input.verdict
   const event: LocalMode.Event = {
     id: randomUUID(),
     time: Date.now(),
@@ -617,15 +804,18 @@ function push(
     method: input.method.toUpperCase(),
     // What came back is not known when a request is decided, so only what it sends is counted.
     ...(input.bytes !== undefined ? { bytes_out: input.bytes } : {}),
-    decision: input.verdict.decision,
-    rule: input.verdict.rule,
-    reason: input.verdict.reason,
+    decision: verdict.decision,
+    rule: verdict.rule,
+    reason: verdict.reason,
     ...(scope?.sessionID ? { session_id: scope.sessionID } : {}),
     ...(scope?.rootID || scope?.sessionID ? { root_session_id: scope.rootID ?? scope.sessionID } : {}),
     ...(input.tool ? { tool: input.tool } : {}),
     carried: scope?.carried ?? ZERO,
     ...(input.frame ? { frame: input.frame } : {}),
     ...(input.resource ? { resource: input.resource } : {}),
+    ...(said ? { zdr: said, settings: local ? ["local" as const, "zdr" as const] : ["zdr" as const] } : {}),
+    ...(said && input.provider ? { provider: input.provider } : {}),
+    ...(said && input.purpose === "inference" && scope?.agent ? { agent: scope.agent } : {}),
   }
   const told = notify || (event.decision !== "allow" && event.source === "unlabelled")
   remember(event, told, scope?.agent)
@@ -635,8 +825,12 @@ function push(
 
 function remember(event: LocalMode.Event, notify: boolean, agent?: string) {
   state.ring.push(event)
+  state.logged += 1
   state.store?.append(event)
-  new Set(["*", event.root_session_id ?? "*"]).forEach((key) => count(key, event, agent))
+  if (!state.store && !state.known && event.zdr) state.early = [...state.early, event].slice(-EgressLogStore.RING_SIZE)
+  // The counters are Vector Local's, so what only zero data retention decided is not in them.
+  if (EgressLine.decidedBy(event).includes("local"))
+    new Set(["*", event.root_session_id ?? "*", event.session_id ?? "*"]).forEach((key) => count(key, event, agent))
   state.listeners.forEach((listener) => listener(event))
   if (!notify || event.decision === "allow") return
   const last = state.noticed.get(event.source)
@@ -684,6 +878,18 @@ function count(key: string, event: LocalMode.Event, agent: string | undefined) {
   totals.carried.repository += event.carried.repository
 }
 
+// What zero data retention says about a request no call site checked for it. It stops none of these.
+function passed(input: { readonly purpose: LocalMode.Purpose; readonly origin: string }): LocalMode.EventZdr {
+  if (input.purpose === "unknown") return { decision: "allow", rule: "unlabelled", reason: ZDR_UNLABELLED }
+  if (input.purpose === "inference")
+    return URL.canParse(input.origin) && LocalPolicy.loopback(new URL(input.origin).hostname)
+      ? { decision: "allow", rule: "this-computer", reason: ZDR_THIS_COMPUTER }
+      : { decision: "allow", rule: "unchecked", reason: ZDR_UNCHECKED }
+  if (state.zdr.web && (WEB.has(input.purpose) || input.purpose === "mcp"))
+    return { decision: "allow", rule: "web-allowed", reason: ZDR_WEB }
+  return { decision: "allow", rule: "not-a-model-call", reason: ZDR_NOT_A_MODEL_CALL }
+}
+
 function proxyRefusal(url: URL): LocalPolicy.Verdict {
   return {
     decision: "block",
@@ -715,6 +921,12 @@ function openLog(log: LogOptions): EgressLogStore.Store | string {
 }
 
 const CHECKING = "You asked Vector to read this server."
+/** Why zero data retention lets a model call to a server on this computer go. */
+export const ZDR_THIS_COMPUTER = "This model server runs on this computer."
+const ZDR_UNCHECKED = "This model call didn't go through zero data retention's check."
+const ZDR_WEB = "You let agents use the web."
+const ZDR_NOT_A_MODEL_CALL = "This isn't a model call, so it goes through."
+const ZDR_UNLABELLED = "No part of Vector named this request. Zero data retention lists it and lets it through."
 
 function checkKey(source: string | undefined, input: string | URL) {
   return `${source ?? ""} ${originOf(input)}`

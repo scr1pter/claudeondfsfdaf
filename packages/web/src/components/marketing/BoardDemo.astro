@@ -1,0 +1,355 @@
+---
+// A screen of the app that plays in the page. It is one of the design boards the app itself is built from
+// (docs/vector/design/signature/canvas), compiled when the site is built and drawn at the size of its place here.
+//
+//   <BoardDemo board="Chat" story="prompt" label="From one sentence to a reviewed change" />
+//
+// What is put inside it, such as a line of words, goes in the row below the window.
+//
+// First there is a picture of the starting state, which is also what stays without JavaScript. The board comes in
+// behind it when it is near the screen, tells its story once when it is seen, and is the visitor's from the moment they
+// press it, focus it or drag it. src/boards/scenes.ts names the states, the stories and the part of the window a phone
+// shows.
+import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url"
+import type { BoardName } from "../../boards/load"
+import { boards, type DemoConfig, type Focus, type Step } from "../../boards/scenes"
+
+interface Props {
+  board: BoardName
+  /** What the demo shows, in a few words. It is the demo's name for a screen reader. */
+  label: string
+  /** The state it starts from: a name from scenes.ts. A story brings its own. */
+  state?: string
+  /** A story from scenes.ts, or steps of your own. Without one the board just waits to be used. */
+  story?: string | Step[]
+  /** States to offer as quiet buttons below the window, by name, with the words to show. */
+  states?: Record<string, string>
+  /** What a phone shows first: a name from scenes.ts, or a part of the 1520 x 900 window. */
+  focus?: string | Focus
+  /** Leaves the window's sidebar out, for a demo with words where the sidebar would be. */
+  main?: boolean
+  /** For the first demo of a page: fetches its picture right away. */
+  priority?: boolean
+  /** How wide the window is on the page, for picking the picture. The default fits a demo as wide as the page. */
+  sizes?: string
+  class?: string
+}
+
+const { board, label, priority, main } = Astro.props
+const known = boards[board]
+const fail = (what: string): never => {
+  throw new Error(`<BoardDemo board="${board}">: ${what}`)
+}
+
+const told = typeof Astro.props.story === "string" ? known.stories[Astro.props.story] : undefined
+if (typeof Astro.props.story === "string" && !told) fail(`there is no story "${Astro.props.story}" in scenes.ts`)
+const story = told?.steps ?? (Array.isArray(Astro.props.story) ? Astro.props.story : [])
+const state = Astro.props.state ?? told?.from ?? Object.keys(known.states)[0]!
+const tabs = Object.entries(Astro.props.states ?? {})
+const named = new Set([state, ...tabs.map(([name]) => name), ...story.flatMap((step) => ("show" in step ? step.show : []))])
+const scenes = Object.fromEntries(
+  Array.from(named, (name) => [name, known.states[name] ?? fail(`there is no state "${name}" in scenes.ts`)]),
+)
+
+const asked = Astro.props.focus ?? told?.focus ?? Object.keys(known.focus)[0]!
+const focus = typeof asked === "string" ? (known.focus[asked] ?? fail(`there is no focus "${asked}" in scenes.ts`)) : asked
+
+const pictures = import.meta.glob<string>("../../assets/boards/*.webp", { eager: true, query: "?url", import: "default" })
+const picture = (size: string) =>
+  pictures[`../../assets/boards/${board}-${state}${size}.webp`] ??
+  fail(`no picture of "${state}" yet. Run: bun scripts/boards/posters.ts ${board} ${state}`)
+
+/** How much of the window's width shows where there is room for it. The sidebar is its first 383 pixels. */
+const shown = main ? 1137 : 1520
+
+const config: DemoConfig = { board, state, scenes, story, look: focus.x }
+const sizes = Astro.props.sizes ?? "(max-width: 600px) 330vw, (max-width: 942px) 942px, min(100vw, 1520px)"
+
+// The boards use the system's own font. Where that is not San Francisco they use this copy of the page's Inter, set to
+// San Francisco's width so that lines break where they do in the picture.
+const face = `@font-face{font-family:"Board Inter";font-style:normal;font-weight:100 900;font-display:swap;size-adjust:98%;src:url(${interLatin}) format("woff2-variations")}`
+---
+
+<style is:inline set:html={face}></style>
+
+<board-demo
+  class:list={["board-demo", Astro.props.class]}
+  data-demo={JSON.stringify(config)}
+  data-main={main}
+  style={`--shown:${shown};--focus-x:${focus.x};--focus-y:${focus.y};--focus-w:${focus.width};--focus-h:${focus.height}`}
+>
+  <div class="frame">
+    <div
+      class="view"
+      data-part="view"
+      role="group"
+      aria-label={label}
+      data-live={`${label}. Playable demo: press Enter to go in and Escape to come out.`}
+    >
+      <div class="stage" data-part="stage">
+        <img
+          class="picture"
+          srcset={`${picture("")} 1520w, ${picture("@2x")} 3040w`}
+          src={picture("")}
+          sizes={sizes}
+          width="1520"
+          height="900"
+          alt={known.about[state] ?? fail(`scenes.ts does not say what the picture of "${state}" shows`)}
+          loading={priority ? "eager" : "lazy"}
+          fetchpriority={priority ? "high" : "auto"}
+          decoding="async"
+          draggable="false"
+        />
+        <div class="host" data-part="host"></div>
+        <svg class="pointer" data-part="pointer" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <path
+            d="M4 2.6v16.2c0 .7.8 1 1.3.6l3.9-3.7 2.6 6c.2.5.7.7 1.2.5l1.9-.8c.5-.2.7-.7.5-1.2l-2.6-5.9h5.3c.7 0 1-.8.6-1.3L5.4 1.9C4.9 1.5 4 1.9 4 2.6z"
+            fill="#fff"
+            stroke="#15121d"
+            stroke-width="1.4"
+            stroke-linejoin="round"></path>
+        </svg>
+      </div>
+    </div>
+  </div>
+  {
+    (tabs.length > 0 || story.length > 0 || Astro.slots.has("default")) && (
+      <div class="bar">
+        <slot />
+        {tabs.length > 0 && (
+          <div class="tabs" role="group" aria-label={`${label}: views`}>
+            {tabs.map(([name, words]) => (
+              <button type="button" class="tab" data-part="tab" data-state={name} aria-pressed={name === state ? "true" : "false"}>
+                {words}
+              </button>
+            ))}
+          </div>
+        )}
+        <button type="button" class="replay" data-part="replay" hidden>
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+            <path
+              d="M3.5 8a4.5 4.5 0 1 0 1.32-3.18M3.5 3v2.5H6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span data-part="replay-word">Replay</span>
+          <span class="unseen">: {label}</span>
+        </button>
+      </div>
+    )
+  }
+</board-demo>
+
+<script>
+  import "../../boards/demo"
+</script>
+
+<style>
+  .board-demo {
+    container: board-demo / inline-size;
+    display: block;
+  }
+
+  /* One pixel of the window, on the page. Where there is room, all of what the demo shows fits. Below that it keeps a
+     readable size and shows a part of itself, and on a phone that part is the demo's focus. */
+  .frame {
+    --px: max(0.62px, 100cqw / var(--shown));
+    --top: 0;
+    --height: 900;
+    position: relative;
+    border-radius: max(8px, calc(12 * var(--px)));
+    overflow: clip;
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.65),
+      0 calc(30 * var(--px)) calc(80 * var(--px)) rgba(4, 2, 16, 0.55),
+      0 calc(10 * var(--px)) calc(28 * var(--px)) rgba(4, 2, 16, 0.32);
+  }
+
+  @container board-demo (max-width: 560px) {
+    .frame {
+      --px: calc(100cqw / var(--focus-w));
+      --top: var(--focus-y);
+      --height: var(--focus-h);
+    }
+  }
+
+  .view {
+    height: calc(var(--height) * var(--px));
+    overflow: auto clip;
+    overscroll-behavior-x: contain;
+    outline: none;
+    scrollbar-width: none;
+  }
+
+  .view::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* With all of the main part in view, the sidebar beside it stays out. */
+  @container board-demo (min-width: 705px) {
+    .board-demo[data-main] .view {
+      overflow-x: hidden;
+    }
+  }
+
+  .stage {
+    position: relative;
+    width: calc(1520 * var(--px));
+    height: calc(900 * var(--px));
+    margin-top: calc(-1 * var(--top) * var(--px));
+    margin-left: calc(-1 * min(var(--focus-x) * var(--px), 1520 * var(--px) - 100cqw));
+    overflow: clip;
+    background: #161519;
+  }
+
+  /* From here the view is scrolled to its focus instead, so all of the window can be reached. */
+  .board-demo[data-ready] .stage {
+    margin-left: 0;
+  }
+
+  .picture {
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    user-select: none;
+  }
+
+  .host {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+  }
+
+  /* The board takes its picture's place. Where the fonts differ, that is seen as a fade and not as a jump. */
+  @media (prefers-reduced-motion: no-preference) {
+    .board-demo[data-live] .host {
+      animation: board-demo-in 180ms ease-out;
+    }
+  }
+
+  @keyframes board-demo-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .frame:has(.view:focus-visible)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 2px #aa8cff;
+    pointer-events: none;
+  }
+
+  .pointer {
+    position: absolute;
+    top: -2px;
+    left: -4px;
+    overflow: visible;
+    filter: drop-shadow(0 2px 5px rgba(4, 2, 16, 0.5));
+    opacity: 0;
+    pointer-events: none;
+    transform-origin: 4px 2px;
+    scale: var(--pointer, 1);
+    transition:
+      translate 560ms cubic-bezier(0.3, 0.1, 0.2, 1),
+      scale 120ms ease-out,
+      opacity 200ms ease-out;
+  }
+
+  .pointer[data-shown] {
+    opacity: 1;
+  }
+
+  .pointer[data-pressed] {
+    scale: calc(var(--pointer, 1) * 0.86);
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 32px;
+    margin-top: 14px;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tab,
+  .replay {
+    flex: none;
+    height: 32px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: rgba(245, 245, 247, 0.64);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      color 140ms ease-out,
+      background-color 140ms ease-out;
+  }
+
+  .replay {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-left: auto;
+  }
+
+  /* It keeps its room, so nothing moves when it comes and goes. */
+  .replay[hidden] {
+    visibility: hidden;
+  }
+
+  .tab:hover,
+  .replay:hover {
+    color: #f5f5f7;
+  }
+
+  .tab[aria-pressed="true"] {
+    background: rgba(235, 228, 255, 0.09);
+    color: #f5f5f7;
+  }
+
+  .tab:focus-visible,
+  .replay:focus-visible {
+    outline: 2px solid #aa8cff;
+    outline-offset: -2px;
+  }
+
+  .unseen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  @media (hover: none) {
+    .tab,
+    .replay {
+      height: 44px;
+    }
+  }
+</style>

@@ -10,7 +10,8 @@ export function Keyed<T>(props: {
   const keys = createMemo(() => props.each.map(props.by), undefined, {
     equals: (a, b) => a.length === b.length && a.every((key, index) => key === b[index]),
   })
-  const find = (key: string) => props.each.find((item) => props.by(item) === key)
+  const items = createMemo(() => new Map(props.each.map((item) => [props.by(item), item])))
+  const find = (key: string) => items().get(key)
   return (
     <For each={keys()}>
       {(key) =>

@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { openSettings, openSpeeds, signature, speeds } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -198,6 +199,8 @@ async function setup(
     path?: string
     research?: boolean
     detailReady?: Promise<void>
+    /** The run is still going, and its session is busy. */
+    working?: boolean
   } = {},
 ) {
   const sent = { prompts: [] as Record<string, any>[], replies: [] as unknown[], kept: 0, details: 0 }
@@ -212,6 +215,7 @@ async function setup(
     sessions: [{ id: sessionID, slug: "heat", projectID, directory, title, time: { created: 1, updated: 1 } }],
     pageMessages: () => ({ items: input.messages ?? [] }),
     questions: input.questions ?? [],
+    ...(input.working ? { sessionStatus: { [sessionID]: { type: "busy" } } } : {}),
   })
   const owner = (body: unknown) => (route: import("@playwright/test").Route) =>
     input.guest
@@ -222,7 +226,7 @@ async function setup(
     owner({ runs: [{ run, sources: 1, notes: 1, bytes: 4200 }], bytes: 4200, limit: 1e9, retain: 30 }),
   )
   const detail = owner({
-    run,
+    run: input.working ? { ...run, status: "running" } : run,
     sources: [source],
     notes: [note],
     queries: ["heat pump field trial savings cold climate"],
@@ -274,20 +278,48 @@ async function setup(
 }
 
 const composer = (page: Page) => page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+// The empty message box's hint. The new design draws it from an attribute, so it is no text of its own there.
+const researchHint = (page: Page) =>
+  page
+    .getByText("What should Vector research?")
+    .or(page.locator('[data-placeholder="What should Vector research?"]'))
+    .filter({ visible: true })
+    .first()
+const reportCard = (page: Page) => page.locator('[data-component="research-report"], [data-vxs-research="report-card"]')
+const sourcesPane = (page: Page) => page.locator('[data-component="research-sources"], [data-vxs-research="sources"]')
 
 async function pickMode(page: Page, label: string) {
-  await page.locator('[data-action="prompt-execution-mode"]').filter({ visible: true }).first().click()
-  const menu = page.locator('[data-component="prompt-mode-menu"]')
-  await expect(menu).toBeVisible()
-  await menu.getByRole("button", { name: new RegExp(`^${label}`) }).click()
+  await openSpeeds(page)
+  await speeds(page)
+    .filter({ hasText: new RegExp(`^${label}`) })
+    .click()
 }
+
+// A choice in the Depth or Sources chip: a list of buttons in the old design, a menu in the new one.
+async function pickChip(page: Page, chip: "Depth" | "Sources", choice: RegExp) {
+  await page
+    .getByRole("group", { name: "Deep research options" })
+    .getByRole("button", { name: new RegExp(`^${chip}`) })
+    .click()
+  // The Mode menu, with its row Deep research, can still be closing: the choice is looked for in the chip's own menu.
+  const menu = page.getByRole("menu", { name: chip === "Depth" ? "Research depth" : "Where Vector looks", exact: true })
+  await page
+    .getByRole("group", { name: chip, exact: true })
+    .getByRole("button", { name: choice })
+    .or(menu.getByRole("menuitemradio", { name: choice }))
+    .click()
+}
+
+// What a citation, or a research row of the chat, sends to bring the Sources tab forward.
+const showSources = (page: Page) =>
+  page.evaluate((detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })), {
+    sessionID,
+    runID,
+  })
 
 test("an engine without research does not offer Deep research", async ({ page }) => {
   await setup(page, { research: false })
-  await page.locator('[data-action="prompt-execution-mode"]').filter({ visible: true }).first().click()
-  const menu = page.locator('[data-component="prompt-mode-menu"]')
-  await expect(menu).toBeVisible()
-  await expect(menu.getByRole("button", { name: /^Deep research/ })).toHaveCount(0)
+  expect(await openSpeeds(page)).toEqual(["Normal", "Quick", "Fast"])
 })
 
 test("the Mode menu lists Deep research under Fast, and a research message carries its agent, size and scope", async ({
@@ -295,32 +327,23 @@ test("the Mode menu lists Deep research under Fast, and a research message carri
 }) => {
   const sent = await setup(page)
   await expect(composer(page)).toBeVisible()
-  await page.locator('[data-action="prompt-execution-mode"]').filter({ visible: true }).first().click()
+  expect(await openSpeeds(page)).toEqual(["Normal", "Quick", "Fast", "Deep researchPreview"])
   const menu = page.locator('[data-component="prompt-mode-menu"]')
   await expect(menu.getByText("Mode", { exact: true })).toBeVisible()
-  const labels = await menu
-    .locator("button")
-    .evaluateAll((items) => items.map((item) => item.querySelector("span span")?.textContent?.trim() ?? ""))
-  expect(labels).toEqual(["Normal", "Quick", "Fast", "Deep researchPreview"])
   await expect(menu.getByText("Makes no code changes.")).toBeVisible()
   await page.keyboard.press("Escape")
 
   await pickMode(page, "Deep research")
-  await expect(page.getByText("What should Vector research?").filter({ visible: true }).first()).toBeVisible()
-  const chips = page.locator('[data-component="research-chips"]').filter({ visible: true }).first()
+  await expect(researchHint(page)).toBeVisible()
+  const chips = page.getByRole("group", { name: "Deep research options" })
   await expect(chips).toContainText("Depth")
   await expect(chips).toContainText("Auto")
   await expect(chips).toContainText("Web and brain")
   await expect(chips).toContainText("Cap $1.00")
 
-  await chips.getByRole("button", { name: /^Depth/ }).click()
-  await page.getByRole("group", { name: "Depth", exact: true }).getByRole("button", { name: /^Deep/ }).click()
+  await pickChip(page, "Depth", /^Deep/)
   await expect(chips).toContainText("Cap $3.00")
-  await chips.getByRole("button", { name: /^Sources/ }).click()
-  await page
-    .getByRole("group", { name: "Sources", exact: true })
-    .getByRole("button", { name: "Brain and files only" })
-    .click()
+  await pickChip(page, "Sources", /^Brain and files only/)
   await expect(chips).toContainText("Brain and files only")
 
   await composer(page).click()
@@ -354,9 +377,321 @@ test("a greeting in Deep research takes the quick lane, with no research size", 
   expect(sent.prompts[0]!.parts[0].metadata).toBeUndefined()
 })
 
-test("a research plan opens as an editable plan card that answers with only what the user changed", async ({
-  page,
-}) => {
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("a research plan opens as an editable plan card that answers with only what the user changed", async ({
+    page,
+  }) => {
+    const sent = await openPlan(page)
+    const planCard = page.locator('[data-component="research-plan-card"]')
+    await expect(planCard).toBeVisible({ timeout: 30_000 })
+    await expect(planCard.getByLabel("Question", { exact: true })).toHaveValue(plan.question)
+    await expect(planCard.getByLabel("Sub-question 2", { exact: true })).toHaveValue("How large were the savings?")
+    await expect(planCard).toContainText("from your preferences")
+    await expect(planCard).toContainText("About 15 pages and 8 searches")
+    await expect(planCard).toContainText("Start deep: About 40 pages and 24 searches")
+    await expect(planCard).toContainText("Search: Google, in each research agent's own browser")
+    await expect(planCard).toContainText("Preview")
+    await expect(planCard.getByRole("button", { name: "Start deep" })).toBeVisible()
+
+    await planCard.getByLabel("Sub-question 2", { exact: true }).fill("How large were the savings in Nordic homes?")
+    const avoid = planCard.getByLabel("Add a site to avoid")
+    await avoid.fill("https://www.Example.com/page")
+    await avoid.press("Enter")
+    await expect(planCard).toContainText("example.com")
+    await planCard.getByLabel("Always").first().check()
+    await planCard.getByRole("button", { name: "Start", exact: true }).click()
+
+    await expect.poll(() => sent.replies.length).toBe(1)
+    const answer = (sent.replies[0] as { answers: string[][] }).answers[0]![0]!
+    expect(answer.startsWith("vector-plan:")).toBe(true)
+    expect(JSON.parse(answer.slice("vector-plan:".length))).toEqual({
+      action: "start",
+      plan: {
+        subquestions: ["What did field studies measure?", "How large were the savings in Nordic homes?"],
+        avoid_domains: ["example.com"],
+      },
+      always: ["avoid_domains"],
+    })
+  })
+
+  test("a plan card that searches nothing says why, with the engine's reason alone and nothing to set up", async ({
+    page,
+  }) => {
+    await openPlanWithoutSearch(page)
+    const planCard = page.locator('[data-component="research-plan-card"]')
+    await expect(planCard).toBeVisible({ timeout: 30_000 })
+    await expect(planCard).toContainText("Nothing is searched on the web here.")
+    await expect(planCard.getByRole("button", { name: "Set up" })).toHaveCount(0)
+    await planCard.getByRole("button", { name: "Why", exact: true }).click()
+    await expect(planCard).toContainText(NO_SEARCH_REASON)
+    await expect(planCard).not.toContainText("open this repository there to search")
+  })
+
+  test("the report card cites with chips that show their quote and open the source at that passage", async ({
+    page,
+  }) => {
+    const sent = await setup(page, { messages: [user, assistant(finished)] })
+    const card = page.locator('[data-component="research-report"]')
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card).toContainText("Heat pumps in cold climates")
+    await expect(card).toContainText("This report and its sources stay private and out of later sessions")
+    const chip = card.locator('[data-component="research-citation"][data-note="N1"]').first()
+    await expect(chip).toHaveText("S1 p.12")
+    await expect(chip).toHaveAttribute("title", new RegExp(quote))
+    await expect(card).not.toContainText("[^N1]")
+    const badge = card.locator('[data-component="research-confidence"]')
+    await expect(badge).toHaveAttribute("data-level", "high")
+    await expect(badge).toHaveAttribute("title", /^Vector's estimate\./)
+
+    // Each research call is a one-line row: what it did, in a few words.
+    for (const text of ["Research plan", "approved, focused", "Search · DuckDuckGo", "1 result", "Read S1", "Note N1"])
+      await expect(page.getByText(text, { exact: true }).first()).toBeVisible()
+
+    await chip.click()
+    const sources = page.locator('[data-component="research-sources"]')
+    await expect(sources).toBeVisible()
+    const viewer = sources.locator('[data-component="research-viewer"]')
+    await expect(viewer.locator("mark")).toContainText("cut heating bills by 31%")
+    await expect(viewer).toContainText("Primary source")
+    await viewer.getByRole("button", { name: "Back to sources" }).click()
+    await expect(sources).toContainText("1 search so far")
+    const row = sources.locator('[data-slot="research-source"]', { hasText: "Field trials of heat pumps" })
+    await expect(row).toContainText("read")
+    await expect(row).toContainText("N1: Heat pumps cut bills by about a third")
+
+    await card.getByRole("button", { name: "Keep in brain" }).click()
+    await expect.poll(() => sent.kept).toBe(1)
+  })
+
+  test("the Sources tab shows each research browser of the run as a chip, with a view-only watch and Stop", async ({
+    page,
+  }) => {
+    const aborted = await openBrowsers(page)
+    const sources = page.locator('[data-component="research-sources"]')
+    const chips = sources.locator('[data-slot="research-browser-chip"]')
+    await expect(chips).toHaveText(["Researcher 2 · nature.com · reading", "Research lead · idle"])
+
+    await chips.first().click()
+    const watch = sources.locator('[data-slot="research-watch"]')
+    await expect(watch).toContainText("View only")
+    await expect(watch.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/)
+    // About two snapshots a second while the watch is open.
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__researchWatch.snapshots), { timeout: 5_000 })
+      .toBeGreaterThan(2)
+
+    await watch.getByRole("button", { name: "Stop researcher" }).click()
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__researchWatch.stopped))
+      .toEqual([`${runID}:ses_researcher2`])
+    // Stop ends that researcher's session too; the lead keeps researching.
+    await expect.poll(() => aborted).toEqual(["/session/ses_researcher2/abort"])
+    await expect(chips).toHaveText(["Research lead · idle"])
+  })
+
+  test("a guest sees whose the sources are, and the report as a plain row", async ({ page }) => {
+    await setup(page, { messages: [user, assistant(finished)], guest: true })
+    await expect(page.getByText("Research report").first()).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('[data-component="research-report"]')).toHaveCount(0)
+    await expect(page.getByText("Sources are visible to the repository owner.").first()).toBeVisible()
+    await showSources(page)
+    await expect(page.locator('[data-component="research-sources"]')).toContainText(
+      "Sources are visible to the repository owner.",
+    )
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("a research plan opens as an editable plan card that answers with only what the user changed", async ({
+    page,
+  }) => {
+    const sent = await openPlan(page)
+    const planCard = page.getByRole("region", { name: "Research plan" })
+    await expect(planCard).toBeVisible({ timeout: 30_000 })
+    await expect(planCard.getByLabel("Question", { exact: true })).toHaveValue(plan.question)
+    await expect(planCard.getByLabel("Sub-question 2", { exact: true })).toHaveValue("How large were the savings?")
+    await expect(planCard.getByRole("button", { name: "Remove nature.com" })).toBeVisible()
+    await expect(planCard).toContainText("Focused: one agent, plus up to 2 researchers")
+    await expect(planCard.getByRole("status")).toContainText("About 15 pages and 8 searches")
+    await expect(planCard).toContainText("Preview")
+    // No press counts in an ask's first moment. The changes below move nothing that would start it again.
+    await expect(page.locator("[data-vxs-ask][data-armed]")).toHaveCount(1)
+
+    await planCard.getByLabel("Sub-question 2", { exact: true }).fill("How large were the savings in Nordic homes?")
+    const prefer = planCard.getByLabel("Add a site to sites to prefer")
+    await prefer.fill("https://www.Example.com/page")
+    await prefer.press("Enter")
+    await expect(planCard.getByRole("button", { name: "Remove example.com" })).toBeVisible()
+    // For 700 ms after an ask appears, or has moved, a press on its answers is not taken for one.
+    await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+    await planCard.getByRole("button", { name: "Start research", exact: true }).click()
+
+    await expect.poll(() => sent.replies.length).toBe(1)
+    const answer = (sent.replies[0] as { answers: string[][] }).answers[0]![0]!
+    expect(answer.startsWith("vector-plan:")).toBe(true)
+    expect(JSON.parse(answer.slice("vector-plan:".length))).toEqual({
+      action: "start",
+      plan: {
+        subquestions: ["What did field studies measure?", "How large were the savings in Nordic homes?"],
+        prefer_domains: ["nature.com", "example.com"],
+      },
+    })
+  })
+
+  test("a plan card that searches nothing says why, with the engine's reason alone and nothing to set up", async ({
+    page,
+  }) => {
+    await openPlanWithoutSearch(page)
+    const planCard = page.getByRole("region", { name: "Research plan" })
+    await expect(planCard).toBeVisible({ timeout: 30_000 })
+    await expect(planCard).toContainText("Nothing is searched on the web here.")
+    // The reason stands under it from the start, so there is nothing to open for it.
+    await expect(planCard.getByText(NO_SEARCH_REASON, { exact: true })).toBeVisible()
+    await expect(planCard.getByRole("button", { name: "Set up" })).toHaveCount(0)
+    await expect(planCard).not.toContainText("open this repository there to search")
+  })
+
+  test("the report cites with chips that show their quote and open the source at that passage", async ({ page }) => {
+    const sent = await setup(page, { messages: [user, assistant(finished)] })
+    const card = reportCard(page)
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card).toContainText("Heat pumps in cold climates")
+    await expect(card).toContainText("1 source")
+    await expect(card).toContainText("Heat pumps cut bills by about a third.")
+    await expect(card).not.toContainText("[^N1]")
+    await expect(card).toContainText("This report and its sources stay private and out of later sessions")
+
+    // Each research call is a one-line row: what it did, in a few words.
+    for (const text of [
+      "Research plan",
+      "Started · Focused · 2 sub-questions",
+      "Search · DuckDuckGo",
+      "1 result",
+      "Read S1",
+      "Note N1",
+    ])
+      await expect(page.getByText(text, { exact: true }).first()).toBeVisible()
+
+    await card.getByRole("button", { name: "Open the report" }).click()
+    const article = page.getByRole("article", { name: "Heat pumps in cold climates" })
+    await expect(article).not.toContainText("[^N1]")
+    const savings = article.getByRole("heading", { name: /^Savings/ })
+    await expect(savings).toContainText("High")
+    await expect(savings.getByText("High", { exact: true })).toHaveAttribute("title", /^Vector’s estimate/)
+    const cite = article.getByRole("button", { name: "Citation 1: Field trials of heat pumps" }).first()
+    await expect(cite).toHaveText("1")
+    await expect(cite).toHaveAttribute("title", new RegExp(quote))
+
+    // The citation opens its source's row, the row its note, and the saved text the passage itself.
+    await cite.click()
+    const pane = sourcesPane(page)
+    const row = pane.getByRole("listitem").filter({ hasText: "Field trials of heat pumps" }).first()
+    const open = row.getByRole("button", { name: /^Field trials of heat pumps/ })
+    await expect(open).toHaveAttribute("aria-expanded", "true")
+    await expect(open).toHaveAccessibleName(/read · 1 note/)
+    const note = row.getByRole("list", { name: "Notes" }).getByRole("listitem")
+    await expect(note).toHaveText("Heat pumps cut bills by about a third")
+    await expect(note).toHaveAttribute("title", new RegExp(quote))
+    await expect(pane.getByText("1 search", { exact: true })).toBeVisible()
+    await row.getByRole("button", { name: "Show saved text" }).click()
+    await expect(pane.locator("mark")).toContainText("cut heating bills by 31%")
+    await expect(pane).toContainText("Primary source")
+    await pane.getByRole("button", { name: "Back to sources" }).click()
+    await expect(open).toBeVisible()
+
+    await card.getByRole("button", { name: "Export" }).click()
+    await page.getByRole("menuitem", { name: "Keep in brain", exact: true }).click()
+    await expect.poll(() => sent.kept).toBe(1)
+  })
+
+  test("the Sources tab shows each research browser of the run as a chip, with a view-only watch and Stop", async ({
+    page,
+  }) => {
+    // The new design shows the browsers only while the run works.
+    const aborted = await openBrowsers(page, true)
+    const pane = sourcesPane(page)
+    await expect(pane).toContainText("1 search so far")
+    const chips = pane.getByRole("group", { name: "Choose a research browser" }).getByRole("button")
+    await expect(chips).toHaveText(["Researcher 2 · nature.com", "Research lead · idle"])
+
+    await chips.first().click()
+    await expect(pane.getByText("View only", { exact: true })).toBeVisible()
+    await expect(pane.getByRole("img", { name: "What Researcher 2 sees on nature.com" })).toHaveAttribute(
+      "src",
+      /^data:image\/png;base64,/,
+    )
+    // About two snapshots a second while the watch is open.
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__researchWatch.snapshots), { timeout: 5_000 })
+      .toBeGreaterThan(2)
+
+    await pane.getByRole("button", { name: "Stop researcher" }).click()
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__researchWatch.stopped))
+      .toEqual([`${runID}:ses_researcher2`])
+    // Stop ends that researcher's session too; the lead keeps researching, and the chip stays to say what happened.
+    await expect.poll(() => aborted).toEqual(["/session/ses_researcher2/abort"])
+    await expect(chips).toHaveText(["Researcher 2 · stopped", "Research lead · idle"])
+  })
+})
+
+test("a pending research report keeps the session visible without repeatedly fetching it", async ({ page }) => {
+  const ready = Promise.withResolvers<void>()
+  try {
+    const sent = await setup(page, { messages: [user, assistant(finished)], detailReady: ready.promise })
+    await expect.poll(() => sent.details).toBe(1)
+    await expect(page.locator('[data-component="session-composer"]')).toBeVisible()
+    await expect(page.getByRole("button", { name: /^Research report / })).toBeVisible()
+    ready.resolve()
+    await expect(reportCard(page)).toBeVisible()
+    expect(sent.details).toBe(1)
+  } finally {
+    ready.resolve()
+  }
+})
+
+test("a pending Sources pane keeps the session visible", async ({ page }) => {
+  const ready = Promise.withResolvers<void>()
+  try {
+    const sent = await setup(page, {
+      messages: [user, assistant(finished.slice(0, -1), false)],
+      detailReady: ready.promise,
+      working: true,
+    })
+    await showSources(page)
+    await expect(page.getByRole("status").filter({ hasText: "Reading sources…" })).toBeVisible()
+    await expect(page.locator('[data-component="session-composer"]')).toBeVisible()
+    await expect.poll(() => sent.details).toBe(1)
+    ready.resolve()
+    await expect(sourcesPane(page)).toContainText("1 search so far")
+    expect(sent.details).toBe(1)
+  } finally {
+    ready.resolve()
+  }
+})
+
+test("a guest never gets the owner's sources or report, in the chat or the Sources tab", async ({ page }) => {
+  await setup(page, { messages: [user, assistant(finished)], guest: true })
+  await expect(page.getByText("Research report").first()).toBeVisible({ timeout: 30_000 })
+  await expect(reportCard(page)).toHaveCount(0)
+  await showSources(page)
+  const pane = sourcesPane(page)
+  // Today's design has the pane's title above it; nothing else may be there in either.
+  await expect(pane).toHaveText(/^(?:Sources\s*Preview\s*)?Sources are visible to the repository owner\.$/)
+  await expect(pane.getByRole("listitem")).toHaveCount(0)
+  await expect(pane.getByRole("link")).toHaveCount(0)
+  await expect(pane.getByRole("button")).toHaveCount(0)
+  // Neither the source's title nor the passage a note quotes is anywhere on the page.
+  await expect(page.getByText(source.title)).toHaveCount(0)
+  await expect(page.getByText(quote)).toHaveCount(0)
+  await expect(page.locator(`a[href="${source.url}"]`)).toHaveCount(0)
+})
+
+async function openPlan(page: Page) {
   const card = {
     deep: true,
     deepEstimate: "About 40 pages and 24 searches. Estimated $0.90–$2.80 at list prices. Cap $3.00.",
@@ -364,7 +699,7 @@ test("a research plan opens as an editable plan card that answers with only what
     preferences: { prefer: ["nature.com"], avoid: [] },
     offline: false,
   }
-  const sent = await setup(page, {
+  return setup(page, {
     messages: [
       user,
       assistant(
@@ -402,47 +737,16 @@ test("a research plan opens as an editable plan card that answers with only what
       },
     ],
   })
-  const planCard = page.locator('[data-component="research-plan-card"]')
-  await expect(planCard).toBeVisible({ timeout: 30_000 })
-  await expect(planCard.getByLabel("Question", { exact: true })).toHaveValue(plan.question)
-  await expect(planCard.getByLabel("Sub-question 2", { exact: true })).toHaveValue("How large were the savings?")
-  await expect(planCard).toContainText("from your preferences")
-  await expect(planCard).toContainText("About 15 pages and 8 searches")
-  await expect(planCard).toContainText("Start deep: About 40 pages and 24 searches")
-  await expect(planCard).toContainText("Search: Google, in each research agent's own browser")
-  await expect(planCard).toContainText("Preview")
-  await expect(planCard.getByRole("button", { name: "Start deep" })).toBeVisible()
+}
 
-  await planCard.getByLabel("Sub-question 2", { exact: true }).fill("How large were the savings in Nordic homes?")
-  const avoid = planCard.getByLabel("Add a site to avoid")
-  await avoid.fill("https://www.Example.com/page")
-  await avoid.press("Enter")
-  await expect(planCard).toContainText("example.com")
-  await planCard.getByLabel("Always").first().check()
-  await planCard.getByRole("button", { name: "Start", exact: true }).click()
+// What the engine says for `vector run --research --search none`, where no set-up would change anything.
+const NO_SEARCH_REASON =
+  "This research searches nothing on the web. It uses this repository's brain, its files and the addresses in your message."
 
-  await expect.poll(() => sent.replies.length).toBe(1)
-  const answer = (sent.replies[0] as { answers: string[][] }).answers[0]![0]!
-  expect(answer.startsWith("vector-plan:")).toBe(true)
-  expect(JSON.parse(answer.slice("vector-plan:".length))).toEqual({
-    action: "start",
-    plan: {
-      subquestions: ["What did field studies measure?", "How large were the savings in Nordic homes?"],
-      avoid_domains: ["example.com"],
-    },
-    always: ["avoid_domains"],
-  })
-})
-
-test("a plan card that searches nothing says why, with the engine's reason alone and nothing to set up", async ({
-  page,
-}) => {
-  // What the engine says for `vector run --research --search none`, where no set-up would change anything.
-  const reason =
-    "This research searches nothing on the web. It uses this repository's brain, its files and the addresses in your message."
+async function openPlanWithoutSearch(page: Page) {
   const card = {
     deep: false,
-    search: { provider: "none", reason },
+    search: { provider: "none", reason: NO_SEARCH_REASON },
     preferences: { prefer: [], avoid: [] },
     offline: false,
   }
@@ -470,86 +774,10 @@ test("a plan card that searches nothing says why, with the engine's reason alone
       },
     ],
   })
-  const planCard = page.locator('[data-component="research-plan-card"]')
-  await expect(planCard).toBeVisible({ timeout: 30_000 })
-  await expect(planCard).toContainText("Nothing is searched on the web here.")
-  await expect(planCard.getByRole("button", { name: "Set up" })).toHaveCount(0)
-  await planCard.getByRole("button", { name: "Why", exact: true }).click()
-  await expect(planCard).toContainText(reason)
-  await expect(planCard).not.toContainText("open this repository there to search")
-})
+}
 
-test("a pending research report keeps the session visible without repeatedly fetching it", async ({ page }) => {
-  const ready = Promise.withResolvers<void>()
-  try {
-    const sent = await setup(page, { messages: [user, assistant(finished)], detailReady: ready.promise })
-    await expect.poll(() => sent.details).toBe(1)
-    await expect(page.locator('[data-component="session-composer"]')).toBeVisible()
-    await expect(page.getByRole("button", { name: /^Research report / })).toBeVisible()
-    ready.resolve()
-    await expect(page.locator('[data-component="research-report"]')).toBeVisible()
-    expect(sent.details).toBe(1)
-  } finally {
-    ready.resolve()
-  }
-})
-
-test("a pending Sources pane keeps the session visible", async ({ page }) => {
-  const ready = Promise.withResolvers<void>()
-  try {
-    const sent = await setup(page, { messages: [user, assistant(finished.slice(0, -1))], detailReady: ready.promise })
-    await page.evaluate((detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })), {
-      sessionID,
-      runID,
-    })
-    await expect(page.getByRole("status").filter({ hasText: "Reading sources…" })).toBeVisible()
-    await expect(page.locator('[data-component="session-composer"]')).toBeVisible()
-    await expect.poll(() => sent.details).toBe(1)
-    ready.resolve()
-    await expect(page.locator('[data-component="research-sources"]')).toContainText("1 search so far")
-    expect(sent.details).toBe(1)
-  } finally {
-    ready.resolve()
-  }
-})
-
-test("the report card cites with chips that show their quote and open the source at that passage", async ({ page }) => {
-  const sent = await setup(page, { messages: [user, assistant(finished)] })
-  const card = page.locator('[data-component="research-report"]')
-  await expect(card).toBeVisible({ timeout: 30_000 })
-  await expect(card).toContainText("Heat pumps in cold climates")
-  await expect(card).toContainText("This report and its sources stay private and out of later sessions")
-  const chip = card.locator('[data-component="research-citation"][data-note="N1"]').first()
-  await expect(chip).toHaveText("S1 p.12")
-  await expect(chip).toHaveAttribute("title", new RegExp(quote))
-  await expect(card).not.toContainText("[^N1]")
-  const badge = card.locator('[data-component="research-confidence"]')
-  await expect(badge).toHaveAttribute("data-level", "high")
-  await expect(badge).toHaveAttribute("title", /^Vector's estimate\./)
-
-  // Each research call is a one-line row: what it did, in a few words.
-  for (const text of ["Research plan", "approved, focused", "Search · DuckDuckGo", "1 result", "Read S1", "Note N1"])
-    await expect(page.getByText(text, { exact: true }).first()).toBeVisible()
-
-  await chip.click()
-  const sources = page.locator('[data-component="research-sources"]')
-  await expect(sources).toBeVisible()
-  const viewer = sources.locator('[data-component="research-viewer"]')
-  await expect(viewer.locator("mark")).toContainText("cut heating bills by 31%")
-  await expect(viewer).toContainText("Primary source")
-  await viewer.getByRole("button", { name: "Back to sources" }).click()
-  await expect(sources).toContainText("1 search so far")
-  const row = sources.locator('[data-slot="research-source"]', { hasText: "Field trials of heat pumps" })
-  await expect(row).toContainText("read")
-  await expect(row).toContainText("N1: Heat pumps cut bills by about a third")
-
-  await card.getByRole("button", { name: "Keep in brain" }).click()
-  await expect.poll(() => sent.kept).toBe(1)
-})
-
-test("the Sources tab shows each research browser of the run as a chip, with a view-only watch and Stop", async ({
-  page,
-}) => {
+// A run with research browsers, its Sources tab open. Answers with the sessions that Stop ends.
+async function openBrowsers(page: Page, working = false) {
   // The desktop's watch bridge (preload `researchWatch`), standing in for Electron: two research browsers of this
   // run and one of another, a one-pixel snapshot, and what Stop was asked to close.
   await page.addInitScript(
@@ -605,52 +833,19 @@ test("the Sources tab shows each research browser of the run as a chip, with a v
     },
     { runID, sessionID },
   )
-  await setup(page, { messages: [user, assistant(finished)] })
+  await setup(page, {
+    messages: [user, working ? assistant(finished.slice(0, -1), false) : assistant(finished)],
+    working,
+  })
   // After the mock engine's routes, which answer everything else on its port.
   const aborted: string[] = []
   await page.route(/\/session\/[^/]+\/abort(?:\?|$)/, (route) => {
     aborted.push(new URL(route.request().url()).pathname)
     return route.fulfill({ json: true })
   })
-  await page.evaluate((detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })), {
-    sessionID,
-    runID,
-  })
-  const sources = page.locator('[data-component="research-sources"]')
-  const chips = sources.locator('[data-slot="research-browser-chip"]')
-  await expect(chips).toHaveText(["Researcher 2 · nature.com · reading", "Research lead · idle"])
-
-  await chips.first().click()
-  const watch = sources.locator('[data-slot="research-watch"]')
-  await expect(watch).toContainText("View only")
-  await expect(watch.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/)
-  // About two snapshots a second while the watch is open.
-  await expect
-    .poll(() => page.evaluate(() => (window as any).__researchWatch.snapshots), { timeout: 5_000 })
-    .toBeGreaterThan(2)
-
-  await watch.getByRole("button", { name: "Stop researcher" }).click()
-  await expect
-    .poll(() => page.evaluate(() => (window as any).__researchWatch.stopped))
-    .toEqual([`${runID}:ses_researcher2`])
-  // Stop ends that researcher's session too; the lead keeps researching.
-  await expect.poll(() => aborted).toEqual(["/session/ses_researcher2/abort"])
-  await expect(chips).toHaveText(["Research lead · idle"])
-})
-
-test("a guest sees whose the sources are, and the report as a plain row", async ({ page }) => {
-  await setup(page, { messages: [user, assistant(finished)], guest: true })
-  await expect(page.getByText("Research report").first()).toBeVisible({ timeout: 30_000 })
-  await expect(page.locator('[data-component="research-report"]')).toHaveCount(0)
-  await expect(page.getByText("Sources are visible to the repository owner.").first()).toBeVisible()
-  await page.evaluate((detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })), {
-    sessionID,
-    runID,
-  })
-  await expect(page.locator('[data-component="research-sources"]')).toContainText(
-    "Sources are visible to the repository owner.",
-  )
-})
+  await showSources(page)
+  return aborted
+}
 
 test("with the browser's storage failing, the composer starts in Normal and Deep research still works", async ({
   page,
@@ -672,45 +867,79 @@ test("with the browser's storage failing, the composer starts in Normal and Deep
   await expect(trigger).toContainText("Normal", { timeout: 30_000 })
   await pickMode(page, "Deep research")
   await expect(trigger).toContainText("Deep research")
-  await expect(page.getByText("What should Vector research?").filter({ visible: true }).first()).toBeVisible()
+  await expect(researchHint(page)).toBeVisible()
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
-test("Settings > Memory > Research lists the repository's runs, opens a report and forgets one source", async ({
-  page,
-}) => {
-  await setup(page, { messages: [user, assistant(finished)] })
-  // After the mock engine's routes: the Memory page's own, and forgetting a source.
-  const forgotten: string[] = []
-  await page.route(new RegExp(`/memory/research/${runID}/sources/S1(?:\\?|$)`), (route) => {
-    if (route.request().method() !== "DELETE") return route.fallback()
-    forgotten.push("S1")
-    return route.fulfill({ json: true })
+for (const design of ["old", "new"] as const)
+  test.describe(`the ${design} design`, () => {
+    test.use({ design })
+
+    test("Settings > Memory > Research lists the repository's runs, opens a report, and asks before it forgets a source", async ({
+      page,
+    }) => {
+      await setup(page, { messages: [user, assistant(finished)] })
+      // After the mock engine's routes: the Memory page's own, and forgetting a source.
+      const forgotten: string[] = []
+      await page.route(new RegExp(`/memory/research/${runID}/sources/S1(?:\\?|$)`), (route) => {
+        if (route.request().method() !== "DELETE") return route.fallback()
+        forgotten.push("S1")
+        return route.fulfill({ json: true })
+      })
+      await page.route(/\/memory(?:\?|$)/, (route) =>
+        route.fulfill({
+          json: {
+            entries: [],
+            stats: { active: 0, review: 0, archived: 0, rules: 0, learned: 0, digestTokens: 0, learning: true },
+            files: { memory: "", rules: "", repository: [] },
+            held: false,
+          },
+        }),
+      )
+      await page.route(/\/memory\/settings(?:\?|$)/, (route) =>
+        route.fulfill({ json: { learning: true, repositoryDocs: true, keepOriginals: false } }),
+      )
+      const settings = await openSettings(page, "Memory")
+      if (await signature(page)) {
+        // The runs stand under Documents, each with its report behind its question.
+        await settings.getByRole("tab", { name: "Documents", exact: true }).click()
+        const run = settings.getByRole("article", { name: plan.question })
+        await expect(run).toContainText("1 source · not kept in memory yet")
+        await run.getByRole("button", { name: plan.question }).click()
+        await expect(run).toContainText("1 source · 1 note · 4 KB")
+        await expect(run).toContainText("Heat pumps in cold climates")
+        await run.getByRole("button", { name: "Forget source" }).click()
+        await expect(run.getByText("Forget this source’s page? Notes that quoted it will say so.")).toBeVisible()
+        expect(forgotten).toEqual([])
+        await page.waitForTimeout(500)
+        await run
+          .getByRole("group")
+          .getByRole("button", { name: /^Forget/ })
+          .click()
+        await expect.poll(() => forgotten).toEqual(["S1"])
+        await expect(page.getByText(/^Forgot S1\./).first()).toBeVisible()
+        return
+      }
+      await settings.getByRole("tab", { name: "Research", exact: true }).click()
+      const row = settings.locator('[data-component="settings-memory-research-run"]')
+      await expect(row).toContainText(plan.question)
+      await expect(row).toContainText("1 source · 1 note · 4 KB")
+      await expect(row).toContainText("Not kept")
+      await row.getByRole("button", { name: "Open the report" }).click()
+      await expect(row).toContainText("Heat pumps in cold climates")
+      // It asks first, also when the button is pressed twice in a row.
+      const ask = row.getByRole("button", { name: "Forget source" })
+      const question = row.getByText("Forget this source's page? Notes that quoted it will say so.")
+      await ask.dblclick()
+      await expect(question).toBeVisible()
+      await page.waitForTimeout(300)
+      expect(forgotten).toEqual([])
+      const source = question.locator("..")
+      await source.getByRole("button", { name: "Cancel", exact: true }).click()
+      await expect(question).toHaveCount(0)
+      await ask.click()
+      await source.getByRole("button", { name: "Forget", exact: true }).click()
+      await expect.poll(() => forgotten).toEqual(["S1"])
+      await expect(settings).toContainText("Forgot S1.")
+    })
   })
-  await page.route(/\/memory(?:\?|$)/, (route) =>
-    route.fulfill({
-      json: {
-        entries: [],
-        stats: { active: 0, review: 0, archived: 0, rules: 0, learned: 0, digestTokens: 0, learning: true },
-        files: { memory: "", rules: "", repository: [] },
-        held: false,
-      },
-    }),
-  )
-  await page.route(/\/memory\/settings(?:\?|$)/, (route) =>
-    route.fulfill({ json: { learning: true, repositoryDocs: true, keepOriginals: false } }),
-  )
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Memory", exact: true }).click()
-  await settings.getByRole("tab", { name: "Research", exact: true }).click()
-  const row = settings.locator('[data-component="settings-memory-research-run"]')
-  await expect(row).toContainText(plan.question)
-  await expect(row).toContainText("1 source · 1 note · 4 KB")
-  await expect(row).toContainText("Not kept")
-  await row.getByRole("button", { name: "Open the report" }).click()
-  await expect(row).toContainText("Heat pumps in cold climates")
-  await row.getByRole("button", { name: "Forget source" }).click()
-  await expect.poll(() => forgotten).toEqual(["S1"])
-  await expect(settings).toContainText("Forgot S1.")
-})

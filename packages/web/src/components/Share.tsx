@@ -1,7 +1,7 @@
 import { For, Show, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Hands } from "@vectordevai/schema/hands"
-import type { PublicSession } from "@vectordevai/schema/public-session"
+import { PublicSession } from "@vectordevai/schema/public-session"
 import { ContentMarkdown } from "./share/content-markdown"
 import { readSnapshot, shareID } from "./share/snapshot"
 import "./share/public-share.css"
@@ -64,7 +64,10 @@ export default function Share() {
       } else {
         const latest = result.snapshot
         if (!latest) return unavailable()
+        const first = !state.snapshot
         if (!state.snapshot || latest.revision > state.snapshot.revision) setState({ snapshot: latest })
+        // The browser looked for the message a link names before there was one.
+        if (first) document.getElementById(window.location.hash.slice(1))?.scrollIntoView()
         if (latest.revision === state.snapshot?.revision) {
           // The same revision carries the same transcript, so only its details are merged. Replacing the snapshot
           // would rebuild every message and close any step a reader has opened, along with its screenshots.
@@ -133,7 +136,8 @@ export default function Share() {
               </p>
               <p class="public-meta">
                 Updated {new Date(snapshot.updatedAt).toLocaleString()} · Expires{" "}
-                {new Date(snapshot.expiresAt).toLocaleString()} · {snapshot.archive.messages.length} messages
+                {new Date(snapshot.expiresAt).toLocaleString()} ·{" "}
+                {snapshot.archive.messages.filter((message) => message.id !== PublicSession.END_ID).length} messages
               </p>
               <button
                 onClick={() =>

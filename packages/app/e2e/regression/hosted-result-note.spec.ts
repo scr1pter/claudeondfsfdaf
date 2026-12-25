@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { model, rootID, setup, userMessage } from "../utils/multiagent"
 
 test("a returned hosted report is visible as a quiet cloud note in its original conversation", async ({ page }) => {

@@ -31,6 +31,7 @@ namespace {
 static_assert(overlay_driver_identity::kSourceDigest == build::kSourceDigest);
 static_assert(overlay_driver_identity::kElectronVersion == "42.11.4");
 static_assert(overlay_driver_uia_root_attempts.size() == windows_uia_root_retries + 1);
+static_assert(overlay_driver_uia_calls.size() == static_cast<size_t>(WindowsUiaCall::parent) + 1);
 constexpr size_t frame_limit = 8192;
 [[noreturn]] void invalid(std::wstring reason = L"proof_changed") { throw DriverFailure{std::move(reason)}; }
 void require(bool value, std::wstring reason = L"proof_changed") { if (!value) invalid(std::move(reason)); }
@@ -213,63 +214,56 @@ bool window_current(const OverlayStopRequest& request, const WindowsOwner& paren
   return true;
 }
 struct StopElement { UiaElement root, element; UiaSecurity security; UiaName name; };
-StopElement observe_stop(const WindowsUiaBackend& uia, const WindowsWindow& window, const OverlayStopRequest& request, OverlayDriverStage& stage, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic,
-                         OverlayDriverLookup lookup, std::optional<OverlayDriverUiaFailure>& failure, const std::function<UiaElement()>& first_root = {}) {
-  stage = OverlayDriverStage::stop_root; UiaElement root;
-  try { root = first_root ? first_root() : uia.root(window); }
-  catch (...) {
-    // Sample the actor's existing health before click_stop's RAII closes it. This is not a new UIA
-    // query or a retry. A retired actor is not by itself proof of why its ticket could not complete.
-    // Diagnostics must never replace the original exception, including if the health read throws.
-    try {
-      if (uia.available) {
-        const auto available = uia.available();
-        stage = available ? OverlayDriverStage::stop_root_refused : OverlayDriverStage::stop_root_retired;
-        // For a retired actor only the immutable deadline snapshot is eligible; never its live worker phase.
-        if (diagnostic) {
-          if (const auto observed = overlay_driver_uia_stage(diagnostic->failure_phase(available))) stage = *observed;
-          failure = OverlayDriverUiaFailure{lookup, OverlayDriverUiaCall::root, available, diagnostic->failure_expiry(available), diagnostic->failure_status(available)};
-          if (lookup == OverlayDriverLookup::first) {
-            failure->root_attempt = static_cast<OverlayDriverUiaRootAttempt>(diagnostic->root_attempt);
-            failure->root_exited = diagnostic->root_exited;
-          }
-        }
-      }
-    } catch (...) {}
-    throw;
-  }
-  stage = OverlayDriverStage::stop_hit; UiaElement element;
-  try { require(static_cast<bool>(uia.overlay_hit), L"stop_target_invalid"); element = uia.overlay_hit(root, point(request)); }
-  catch (...) {
-    // As for root, sample before cleanup and never label late retired work with its mutable phase.
-    try {
-      if (uia.available) {
-        const auto available = uia.available();
-        stage = available ? OverlayDriverStage::stop_hit_refused : OverlayDriverStage::stop_hit_retired;
-        if (diagnostic) {
-          if (const auto observed = overlay_driver_uia_stage(diagnostic->failure_phase(available))) stage = *observed;
-          failure = OverlayDriverUiaFailure{lookup, OverlayDriverUiaCall::hit, available, diagnostic->failure_expiry(available), diagnostic->failure_status(available)};
-        }
-      }
-    } catch (...) {}
-    throw;
-  }
+// One whole observation of the Stop button, from its root to its membership proof, with nothing kept from another.
+StopElement observe_stop(const WindowsUiaBackend& uia, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic, const WindowsWindow& window,
+                         const OverlayStopRequest& request, OverlayDriverStage& stage) {
+  using Stage = OverlayDriverStage; using Call = WindowsUiaCall;
+  // The diagnostic names a lookup only while it runs. The driver's own checks between two lookups are not one.
+  const auto look = [&](Stage at, Call call, const auto& lookup) {
+    stage = at; diagnostic->call = call; const auto result = lookup(); diagnostic->call.reset(); return result;
+  };
+  const auto root = look(Stage::stop_root, Call::root, [&] { return uia.root(window); });
+  auto element = look(Stage::stop_hit, Call::hit, [&] { require(static_cast<bool>(uia.overlay_hit), L"stop_target_invalid"); return uia.overlay_hit(root, point(request)); });
   for (size_t depth = 0; element && depth < 8; ++depth) {
-    stage = OverlayDriverStage::stop_security; const auto security = uia.security(element);
+    const auto security = look(Stage::stop_security, Call::security, [&] { return uia.security(element); });
     if (security.control_type == 50000) {
-      stage = OverlayDriverStage::stop_name; const auto name = uia.name(element);
+      const auto name = look(Stage::stop_name, Call::name, [&] { return uia.name(element); });
       // The belongs step retains all preceding local button facts in their original short-circuit order.
-      stage = OverlayDriverStage::stop_belongs; require(security.pid == request.parent && security.enabled && !security.password && (!security.value_pattern || security.read_only == true) && (!security.text_pattern || security.text_read_only == true) && security.bounds && security.bounds->width >= 3 && security.bounds->height >= 3 && request.banner_bounds.contains(*security.bounds) && overlay_stop_bounds_match(request.stop_bounds, *security.bounds) && name.complete && name.text == L"Stop" && uia.overlay_belongs && uia.overlay_belongs(element, window, point(request)));
+      stage = Stage::stop_belongs; require(security.pid == request.parent && security.enabled && !security.password && (!security.value_pattern || security.read_only == true) && (!security.text_pattern || security.text_read_only == true) && security.bounds && security.bounds->width >= 3 && security.bounds->height >= 3 && request.banner_bounds.contains(*security.bounds) && overlay_stop_bounds_match(request.stop_bounds, *security.bounds) && name.complete && name.text == L"Stop" && uia.overlay_belongs &&
+        look(Stage::stop_belongs, Call::belongs, [&] { return uia.overlay_belongs(element, window, point(request)); }));
       return {root, element, security, name};
     }
-    require(security.pid == request.parent && !security.password); stage = OverlayDriverStage::stop_equal; if (uia.equal(element, root)) break;
-    stage = OverlayDriverStage::stop_parent; element = uia.parent(element);
+    require(security.pid == request.parent && !security.password);
+    if (look(Stage::stop_equal, Call::equal, [&] { return uia.equal(element, root); })) break;
+    element = look(Stage::stop_parent, Call::parent, [&] { return uia.parent(element); });
   }
   invalid(L"stop_target_invalid");
 }
+// For the handler of a failed observation, whose exception it leaves alone even if the health read throws. It
+// samples the actor's existing health before click_stop's RAII closes it. This is not a new UIA query or a retry.
+// A retired actor is not by itself proof of why its ticket could not complete.
+void sample_stop(const WindowsUiaBackend& uia, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic, OverlayDriverLookup lookup, OverlayDriverStage& stage,
+                 std::optional<OverlayDriverUiaFailure>& failure) noexcept {
+  try {
+    if (!uia.available || !diagnostic->call) return;
+    const auto call = *diagnostic->call; const auto available = uia.available();
+    if (call == WindowsUiaCall::root) stage = available ? OverlayDriverStage::stop_root_refused : OverlayDriverStage::stop_root_retired;
+    if (call == WindowsUiaCall::hit) stage = available ? OverlayDriverStage::stop_hit_refused : OverlayDriverStage::stop_hit_retired;
+    // For a retired actor only the immutable deadline snapshot is eligible; never its live worker phase.
+    if (const auto observed = overlay_driver_uia_stage(diagnostic->failure_phase(available))) stage = *observed;
+    failure = OverlayDriverUiaFailure{lookup, call, available, diagnostic->failure_expiry(available), diagnostic->failure_status(available)};
+    if (lookup == OverlayDriverLookup::first) {
+      failure->root_attempt = static_cast<OverlayDriverUiaRootAttempt>(diagnostic->root_attempt);
+      failure->root_exited = diagnostic->root_exited;
+    }
+  } catch (...) {}
+}
 uint64_t refresh_stop(const WindowsUiaBackend& uia, const WindowsWindow& window, const OverlayStopRequest& request, const StopElement& expected, OverlayDriverStage& stage, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic,
                       std::optional<OverlayDriverUiaFailure>& failure) {
-  const auto started = GetTickCount64(); const auto current = observe_stop(uia, window, request, stage, diagnostic, OverlayDriverLookup::refresh, failure);
+  const auto started = GetTickCount64(); StopElement current;
+  // Input may already have been sent, so a refresh is made once.
+  try { current = observe_stop(uia, diagnostic, window, request, stage); }
+  catch (...) { sample_stop(uia, diagnostic, OverlayDriverLookup::refresh, stage, failure); throw; }
   stage = OverlayDriverStage::refresh;
   require(uia.equal(current.root, expected.root) && uia.equal(current.element, expected.element) && current.security.bounds == expected.security.bounds && current.name.text == expected.name.text && GetTickCount64() - started < 50);
   return started;
@@ -298,12 +292,16 @@ OverlayDriverResult click_stop(const OverlayDriverOptions& options, const std::s
   stage = Stage::uia_available; if (!uia.available || !uia.available()) throw DriverSkip{L"uia_unavailable"};
   stage = Stage::window_observe; const auto window = WindowsBackend::system(windows_child_shell).observe(request->banner);
   require(window.hwnd == request->banner && window.surface == request->banner && window.owner.process.pid == options.parent && window.physical_owner.process.pid == options.parent && same_windows_process(window.owner.process, parent.process) && same_windows_process(window.physical_owner.process, parent.process));
-  const auto first_root = [&] {
-    return observe_first_uia_root(uia, uia_diagnostic, window, life->deadline, [&] {
+  stage = Stage::stop_element; StopElement element;
+  // Nothing has been sent yet, so a whole observation whose ticket ran out may be made again.
+  try {
+    observe_first_uia(uia, uia_diagnostic, life->deadline, [&] {
       return files.current() && windows_owner_current(bootstrap) && window_current(*request, parent, window, life);
+    }, [&](const auto& actor, const auto& diagnostic) {
+      element = observe_stop(actor, diagnostic, window, *request, stage); stage = Stage::window_current;
     });
-  };
-  stage = Stage::stop_element; const auto element = observe_stop(uia, window, *request, stage, uia_diagnostic, OverlayDriverLookup::first, uia_failure, first_root); auto observed_request = *request; observed_request.stop_bounds = *element.security.bounds; stage = Stage::window_current;
+  } catch (...) { sample_stop(uia, uia_diagnostic, OverlayDriverLookup::first, stage, uia_failure); throw; }
+  auto observed_request = *request; observed_request.stop_bounds = *element.security.bounds;
   if (!valid_overlay_stop_request(observed_request)) { stage = Stage::window_current_request; invalid(); }
   require(window_current(observed_request, parent, window, life, &stage));
   stage = Stage::quiet; if (!backend.quiet()) throw DriverSkip{L"physical_input"};
@@ -350,7 +348,10 @@ OverlayDriverResult click_stop(const OverlayDriverOptions& options, const std::s
     require(confirmed_up, L"cleanup_failed");
     stage = Stage::cleanup; if (backend.forget_release) backend.forget_release(release);
   } catch (...) { guardian->retire(*ticket, !attempted); (void)guardian->drain(300); throw; }
-  require(confirmed_up, L"cleanup_failed"); return {true, false, {}};
+  require(confirmed_up, L"cleanup_failed");
+  OverlayDriverResult passed{true, false, {}};
+  if (uia_diagnostic->root_attempt) passed.root_attempt = static_cast<OverlayDriverUiaRootAttempt>(uia_diagnostic->root_attempt);
+  return passed;
 }
 caller_token_acl::Observation bootstrap_token_diagnostic(HANDLE output, HANDLE token, const char* route) {
   const auto proof = caller_token_acl::observe(token);
@@ -472,7 +473,7 @@ std::optional<JsonObject> uia_failure_wire(const OverlayDriverUiaFailure& value)
   result.Insert(L"hresult", JsonValue::CreateStringValue(winrt::hstring(hresult)));
   if (value.root_attempt) {
     const auto attempt = static_cast<size_t>(*value.root_attempt);
-    if (value.lookup != OverlayDriverLookup::first || value.call != OverlayDriverUiaCall::root || attempt >= overlay_driver_uia_root_attempts.size()) return {};
+    if (value.lookup != OverlayDriverLookup::first || attempt >= overlay_driver_uia_root_attempts.size()) return {};
     result.Insert(L"rootAttempt", JsonValue::CreateStringValue(winrt::hstring(overlay_driver_uia_root_attempts[attempt])));
   }
   if (value.root_exited) {
@@ -636,6 +637,8 @@ JsonObject OverlayDriverResult::wire() const {
     result.Insert(L"stage", JsonValue::CreateStringValue(stage)); result.Insert(L"cause", JsonValue::CreateStringValue(cause));
     if (uia) if (const auto detail = uia_failure_wire(*uia)) result.Insert(L"uia", *detail);
   }
+  if (coherent && ok && root_attempt && *root_attempt != OverlayDriverUiaRootAttempt::initial && static_cast<size_t>(*root_attempt) < overlay_driver_uia_root_attempts.size())
+    result.Insert(L"rootAttempt", JsonValue::CreateStringValue(winrt::hstring(overlay_driver_uia_root_attempts[static_cast<size_t>(*root_attempt)])));
   return result;
 }
 int run_overlay_driver(const OverlayDriverOptions& options, HANDLE input, HANDLE output) noexcept {

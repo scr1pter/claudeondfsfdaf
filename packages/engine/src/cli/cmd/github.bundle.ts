@@ -24,7 +24,7 @@ export const STOP_REASON = {
   daily: "Codium's daily limit was reached",
   binding: "Codium is unavailable for this binding",
   busy: "Codium was busy",
-  model: "the chosen model isn't included",
+  model: "the chosen model can't run on this plan",
   update: "Vector needs updating",
   unavailable: "Codium is unavailable right now",
   early: "Vector stopped early",

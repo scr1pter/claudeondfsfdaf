@@ -16,6 +16,8 @@ export interface ToolErrorCardProps extends Omit<ComponentProps<typeof Card>, "c
   onOpenChange?: (open: boolean) => void
   subtitle?: string
   href?: string
+  /** Signature only: the word at the right of the row, such as "Failed". */
+  result?: string
 }
 
 export function ToolErrorCard(props: ToolErrorCardProps) {
@@ -35,6 +37,7 @@ export function ToolErrorCard(props: ToolErrorCardProps) {
     "onOpenChange",
     "subtitle",
     "href",
+    "result",
   ])
   const setOpen = (value: boolean) => {
     if (props.open === undefined) setState("open", value)
@@ -120,6 +123,9 @@ export function ToolErrorCard(props: ToolErrorCardProps) {
                 </div>
               </div>
             </div>
+            <Show when={split.result}>
+              <span data-slot="vxs-tool-result">{split.result}</span>
+            </Show>
             <Collapsible.Arrow />
           </div>
         </Collapsible.Trigger>

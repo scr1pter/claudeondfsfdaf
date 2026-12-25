@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import type { ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { FREE_MODELS_DATA_POLICY } from "@vectordevai/core/free-model-choice"
+import { surfaceNote } from "./local-model"
 import {
   STICKY,
+  SURFACE,
   agreementEntry,
   agreementForm,
   legacyText,
+  logCardText,
+  logCounts,
   pickerGroupLabel,
   pickerRows,
   preview,
@@ -14,6 +18,17 @@ import {
   refusalOf,
   withheld,
 } from "./zdr-model"
+
+test("the desktop app says its switch is its own, and how to turn it on in a terminal", () => {
+  const http = { url: "http://127.0.0.1:4096" }
+  expect(surfaceNote({ desktop: true, connection: { type: "sidecar", variant: "base", http } }, SURFACE)).toBe(SURFACE)
+  // A terminal's `vector serve` reads the terminal's folders, and a browser has no desktop app to tell apart.
+  expect(surfaceNote({ desktop: true, connection: { type: "http", http } }, SURFACE)).toBeUndefined()
+  expect(
+    surfaceNote({ desktop: false, connection: { type: "sidecar", variant: "base", http } }, SURFACE),
+  ).toBeUndefined()
+  expect(SURFACE).toContain("vector zdr on turns it on there")
+})
 
 const ready = (providerID: string, modelID: string): ZdrModel => ({
   providerID,
@@ -65,6 +80,7 @@ function status(input: Partial<ZdrStatus> = {}): ZdrStatus {
     legacy: [],
     review: { privacy: "zdr", attested: [] },
     models: [ready("ollama", "llama"), ready("ollama", "qwen"), free, claude],
+    log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
     ...input,
   }
 }
@@ -126,6 +142,29 @@ describe("zero data retention settings", () => {
     )
     expect(admitted[0]).toMatchObject({ tag: "ready", reason: "Your agreement, added 2026-12-04.", agreement: false })
     expect(admitted[0]!.attested?.id).toBe("192.168.1.50")
+  })
+
+  test("the network log's card says what it holds, for how long, and what it does not list", () => {
+    const text = logCardText(30)
+    expect(text).toContain("Kept for 30 days on this computer.")
+    expect(text).toContain("It doesn't list connections that commands, MCP servers and other programs")
+    expect(text).toContain("or a message the composer stops before it is sent.")
+    expect(text).not.toMatch(/\bproves?\b/i)
+  })
+
+  test("the composer's popover counts what the session sent and what was not sent", () => {
+    const allow = { decision: "allow" } as const
+    const block = { decision: "block" } as const
+    expect(logCounts([allow, block, allow], true)).toBe(
+      "Network log for this session, its subagents and helpers: 2 requests sent, 1 not sent.",
+    )
+    expect(logCounts([allow], false)).toBe("Network log: 1 request sent, 0 not sent.")
+    // It speaks of the log: a session can have sent requests before the log was cleared, or before the setting was on.
+    expect(logCounts([], true)).toBe("Network log for this session, its subagents and helpers: no requests.")
+    expect(logCounts([block, ...Array.from({ length: 1_999 }, () => allow)], false)).toBe(
+      "Network log: 1,999 requests sent, 1 not sent of the latest 2,000.",
+    )
+    expect(logCounts(undefined, true)).toBe("Vector could not read the network log.")
   })
 
   test("the legacy card counts the review agreements it would copy", () => {
@@ -213,6 +252,35 @@ describe("the model picker's Not zero data retention group", () => {
     expect(pickerRows(undefined)).toEqual([])
     expect(pickerRows(status({ models: [lan] }))[0]).toMatchObject({ agreement: true, host: "192.168.1.50" })
     expect(rows[1]!.host).toBeUndefined()
+  })
+
+  test("a chat that started under it keeps the group once it is off, as the engine decided each model", () => {
+    const off = status({ enabled: false })
+    expect(pickerRows(off, true)).toEqual(pickerRows(status()))
+    expect(pickerRows(off, false)).toEqual([])
+    expect(pickerRows(undefined, true)).toEqual([])
+  })
+})
+
+describe("a refusal code this app does not know, from a newer engine", () => {
+  // As it comes over the wire: the types only list the codes this app was built with.
+  const newer = (refusal: string): ZdrModel =>
+    JSON.parse(JSON.stringify({ providerID: "acme", modelID: "one", name: "One", status: "not-available", refusal }))
+
+  test("the model stays refused, in plain words", () => {
+    expect(pickerRows(status({ models: [newer("new-code")] }))).toEqual([
+      { key: "acme/one", providerID: "acme", modelID: "one", name: "One", short: "Not available", agreement: false },
+    ])
+    expect(providerRows(status({ models: [newer("new-code")] }), (id) => id)).toMatchObject([
+      { id: "acme", tag: "not-available", agreement: false },
+    ])
+    expect(refusalOf(status({ models: [newer("new-code")] }), false, { providerID: "acme", modelID: "one" })).toBe(
+      "Not sent: zero data retention is on, and Vector can't confirm this model keeps nothing. Nothing left this computer. Pick a model marked Ready.",
+    )
+  })
+
+  test("a code named like an object's own method is no known code either", () => {
+    expect(pickerRows(status({ models: [newer("toString")] }))[0]?.short).toBe("Not available")
   })
 })
 

@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { LLMRequestPrep } from "@/session/llm/request"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
+import type { ModelCatalog } from "@vectordevai/schema/model-catalog"
 import { jsonSchema, type ModelMessage } from "ai"
 
 describe("ProviderTransform.options - setCacheKey", () => {
@@ -2115,6 +2117,36 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
     expect(result[1].content).toBe("World")
   })
 
+  test.each([
+    ["@ai-sdk/anthropic", "anthropic"],
+    ["@ai-sdk/google-vertex/anthropic", "anthropic"],
+    ["@ai-sdk/amazon-bedrock", "bedrock"],
+  ])("leaves out a message of thoughts alone that the API takes none of back (%s)", (npm, namespace) => {
+    const model = { ...anthropicModel, api: { ...anthropicModel.api, npm } }
+    const thought = (options?: Record<string, unknown>) => ({
+      type: "reasoning",
+      text: "I should",
+      ...(options ? { providerOptions: { [namespace]: options } } : {}),
+    })
+    const kept = (...content: unknown[]) =>
+      ProviderTransform.message(
+        [
+          { role: "user", content: "Hello" },
+          { role: "assistant", content },
+          { role: "user", content: "World" },
+        ] as any[],
+        model,
+        {},
+      ).length === 3
+
+    expect(kept(thought())).toBe(false)
+    expect(kept(thought(), thought({}), { type: "text", text: "" })).toBe(false)
+    expect(kept(thought({ signature: "s" }))).toBe(true)
+    expect(kept(thought({ redactedData: "d" }))).toBe(true)
+    expect(kept(thought(), { type: "text", text: "Answer" })).toBe(true)
+    expect(kept(thought(), { type: "tool-call", toolCallId: "1", toolName: "bash", input: {} })).toBe(true)
+  })
+
   test("keeps non-text/reasoning parts even if text parts are empty", () => {
     const msgs = [
       {
@@ -3043,6 +3075,109 @@ describe("ProviderTransform.message - cache control on gateway", () => {
 describe("ProviderTransform.temperature - Cohere North", () => {
   test("defaults north-mini-code models to 1.0", () => {
     expect(ProviderTransform.temperature({ id: "cohere/North-Mini-Code-1-0-latest" } as any)).toBe(1.0)
+  })
+})
+
+describe("a Claude's effort levels follow its version", () => {
+  const claude = (id: string, npm: string, providerID: string) => {
+    const model = {
+      id,
+      providerID,
+      api: { id, npm, url: "https://models.example" },
+      capabilities: { reasoning: true },
+      release_date: "2026-01-01",
+      limit: { output: 64_000 },
+      options: {},
+    } as any
+    return { ...model, variants: ProviderTransform.variants(model) }
+  }
+  const all = ["low", "medium", "high", "xhigh", "max"]
+  const without = ["low", "medium", "high", "max"]
+
+  // Family, version, its levels, whether it hides its thoughts unless asked, and whether it can go without thinking.
+  const models = [
+    ["opus", "4.6", without, false, true],
+    ["opus", "4.7", all, true, true],
+    ["opus", "4.8", all, true, true],
+    ["opus", "5", all, true, true],
+    ["opus", "5.5", all, true, false],
+    ["opus", "5.6", all, true, false],
+    ["sonnet", "4.6", without, false, true],
+    ["sonnet", "5", all, true, true],
+    ["sonnet", "5.5", all, true, false],
+    ["sonnet", "5.6", all, true, false],
+    ["haiku", "5.5", all, true, true],
+    ["fable", "5", all, true, false],
+    ["fable", "5.1", all, true, false],
+    ["fable", "5.2", all, true, false],
+    ["mythos", "5", all, true, false],
+    ["mythos", "5.1", all, true, false],
+    ["mythos", "5.2", all, true, false],
+    ["mythos", "preview", without, true, false],
+  ] as const
+
+  for (const [family, version, efforts, hidden, optional] of models)
+    test(`${family} ${version}`, () => {
+      const dashed = `claude-${family}-${version.replace(".", "-")}`
+      const thinking = { type: "adaptive", ...(hidden ? { display: "summarized" } : {}) }
+      const levels = (told: (effort: string) => object) =>
+        Object.fromEntries(efforts.map((effort) => [effort, told(effort)]))
+      const anthropic = levels((effort) => ({ thinking, effort }))
+
+      for (const id of [dashed, `${dashed}-20260601`, `claude-${family}-${version}`])
+        expect(claude(id, "@ai-sdk/anthropic", "anthropic").variants, id).toEqual(anthropic)
+      for (const id of [`${dashed}@default`, `${dashed}@20260601`])
+        expect(claude(id, "@ai-sdk/google-vertex/anthropic", "google-vertex-anthropic").variants, id).toEqual(anthropic)
+      expect(claude(`anthropic/claude-${family}-${version}`, "@ai-sdk/gateway", "vercel").variants).toEqual(anthropic)
+      for (const id of [`anthropic.${dashed}`, `us.anthropic.${dashed}-20260601-v1:0`])
+        expect(claude(id, "@ai-sdk/amazon-bedrock", "amazon-bedrock").variants, id).toEqual(
+          levels((effort) => ({ reasoningConfig: { ...thinking, maxReasoningEffort: effort } })),
+        )
+      for (const id of [`anthropic--${dashed}`, `anthropic--claude-${version}-${family}`].filter(
+        (id) => !id.includes("-preview-"),
+      ))
+        expect(claude(id, "@jerome-benoit/sap-ai-provider", "sap-ai-core").variants, id).toEqual(
+          levels((effort) => ({ modelParams: { thinking, output_config: { effort } } })),
+        )
+      // An inference profile's address does not name the model, but its entry in the settings does.
+      const profile = claude(dashed, "@ai-sdk/amazon-bedrock", "amazon-bedrock")
+      expect(
+        ProviderTransform.variants({
+          ...profile,
+          api: { ...profile.api, id: "arn:aws:bedrock:us-east-1:1:application-inference-profile/a1" },
+        }),
+      ).toEqual(profile.variants)
+
+      // OpenRouter puts these three into the model's own words. GitLab's package takes no level.
+      const routed = claude(`anthropic/claude-${family}-${version}`, "@openrouter/ai-sdk-provider", "openrouter")
+      expect(routed.variants).toEqual(
+        Object.fromEntries(["low", "medium", "high"].map((effort) => [effort, { reasoning: { effort } }])),
+      )
+      expect(ProviderTransform.effortOptions(routed, "off")).toEqual({
+        reasoning: { effort: optional ? "none" : "low" },
+      })
+      expect(claude(`duo-chat-${dashed.slice(7)}`, "gitlab-ai-provider", "gitlab").variants).toEqual({})
+    })
+
+  test("a Claude before 4.6 thinks against a budget", () => {
+    const budgets = {
+      high: { thinking: { type: "enabled", budgetTokens: 16_000 } },
+      max: { thinking: { type: "enabled", budgetTokens: 31_999 } },
+    }
+    for (const id of [
+      "claude-haiku-4-5",
+      "claude-haiku-4-5-20251001",
+      "claude-sonnet-4-5-20250929",
+      "claude-opus-4-20250514",
+      "claude-opus-4-1-20250805",
+      "claude-3-7-sonnet-20250219",
+    ])
+      expect(claude(id, "@ai-sdk/anthropic", "anthropic").variants, id).toEqual(budgets)
+    expect(claude("claude-opus-4-5", "@ai-sdk/anthropic", "anthropic").variants).toEqual({
+      low: { effort: "low" },
+      medium: { effort: "medium" },
+      high: { effort: "high" },
+    })
   })
 })
 
@@ -4763,6 +4898,37 @@ test("ProviderTransform.smallOptions disables OpenRouter reasoning when the weak
   ).toEqual({ reasoning: { effort: "none" } })
 })
 
+test("ProviderTransform.smallOptions keeps an OpenRouter model thinking when its entry lists no way to stop", () => {
+  const small = (id: string, reasoning_options?: unknown) => {
+    const model = Provider.fromModelCatalogProvider({
+      id: "openrouter",
+      name: "OpenRouter",
+      env: [],
+      npm: "@openrouter/ai-sdk-provider",
+      models: {
+        [id]: { id, name: id, reasoning: true, limit: { context: 200_000, output: 32_000 }, reasoning_options },
+      },
+    } as unknown as ModelCatalog.Provider).models[id]
+    return ProviderTransform.smallOptions(model)
+  }
+  const effort = (...values: string[]) => [{ type: "effort", values }]
+
+  for (const [id, options] of [
+    ["openai/gpt-5", effort("minimal", "low", "medium", "high")],
+    ["google/gemini-3.8-flash", effort("low", "medium", "high")],
+    ["google/gemini-2.5-pro", [{ type: "budget_tokens", min: 128, max: 32_768 }]],
+    ["anthropic/claude-opus-5.6", effort("low", "medium", "high", "xhigh", "max")],
+  ] as const)
+    expect(small(id, options), id).toEqual({ reasoning: { effort: "low" } })
+
+  for (const [id, options] of [
+    ["openai/gpt-5.1", effort("none", "low", "medium", "high")],
+    ["anthropic/claude-sonnet-5", [{ type: "toggle" }, ...effort("low", "medium", "high")]],
+    ["google/gemini-3.8-flash", undefined],
+  ] as const)
+    expect(small(id, options), id).toEqual({ reasoning: { effort: "none" } })
+})
+
 test("ProviderTransform.smallOptions runs budget-thinking Anthropic models without thinking", () => {
   const model = {
     id: "anthropic/claude-haiku-4-5",
@@ -4800,6 +4966,9 @@ describe("ProviderTransform.smallOptions - google thinking controls", () => {
       id: "gemini-3.1-flash-image-preview",
       options: { thinkingConfig: { includeThoughts: true, thinkingLevel: "minimal" } },
     },
+    { id: "gemini-3.6-flash", options: { thinkingConfig: { includeThoughts: true, thinkingLevel: "minimal" } } },
+    { id: "gemini-3.7-flash", options: { thinkingConfig: { includeThoughts: true, thinkingLevel: "low" } } },
+    { id: "gemini-3.8-flash", options: { thinkingConfig: { includeThoughts: true, thinkingLevel: "low" } } },
     { id: "gemini-3-pro-image-preview", options: {} },
     { id: "gemini-2.5-pro", options: {} },
     { id: "gemini-2.5-flash", options: {} },
@@ -4927,6 +5096,29 @@ describe("ProviderTransform.options - GPT-6 reasoning defaults", () => {
         expect(provider.id === "openrouter" ? small.reasoning.effort : small.reasoningEffort).toBe("low")
       })
     }
+  }
+
+  for (const entry of [
+    { id: "openai.gpt-6-astra", npm: "@ai-sdk/amazon-bedrock/mantle", small: "low" },
+    { id: "openai.gpt-6.1-sol", npm: "@ai-sdk/amazon-bedrock/mantle", small: "low" },
+    { id: "openai.gpt-6-luna", npm: "@ai-sdk/amazon-bedrock/mantle", small: "none" },
+    { id: "openai/gpt-6-astra-fast", npm: "@ai-sdk/gateway", small: "low" },
+    { id: "openai/gpt-6.1-sol-fast", npm: "@ai-sdk/gateway", small: "low" },
+    { id: "openai/gpt-5", npm: "@ai-sdk/gateway", small: "minimal", release: "2025-08-07" },
+    { id: "openai/o3", npm: "@ai-sdk/gateway", small: "low", release: "2025-04-16" },
+    { id: "openai/gpt-5.4", npm: "@ai-sdk/gateway", small: "none", release: "2026-03-05" },
+    { id: "openai/gpt-oss-120b", npm: "@ai-sdk/groq", small: "low", release: "2025-08-05" },
+  ]) {
+    test(`a greeting on ${entry.npm} ${entry.id} asks for an effort the model takes`, () => {
+      const value = {
+        ...model(entry.id),
+        providerID: entry.npm.includes("bedrock") ? "amazon-bedrock" : entry.npm.split("/")[1],
+        release_date: entry.release ?? "2026-10-01",
+        api: { ...model(entry.id).api, id: entry.id, npm: entry.npm },
+      }
+      const small = ProviderTransform.smallOptions({ ...value, variants: ProviderTransform.variants(value) })
+      expect(small.reasoningEffort).toBe(entry.small)
+    })
   }
 
   for (const id of ["gpt-6-sol", "gpt-6-luna", "openai/gpt-6-luna"]) {
@@ -5118,6 +5310,31 @@ describe("ProviderTransform.toolChoice", () => {
     // A Bedrock model that is not Claude reasons through reasoningConfig too, and takes forced tool use.
     const nova = model("@ai-sdk/amazon-bedrock", "amazon.nova-pro", "amazon-bedrock")
     expect(ProviderTransform.toolChoice(nova, nova.variants.high, "required")).toBe("required")
+  })
+
+  test("a Claude that refuses forced tool use gets auto whether it thinks or not", () => {
+    const asked = (npm: string, id: string, providerID?: string) =>
+      ProviderTransform.toolChoice(model(npm, id, providerID), {}, "required")
+    expect(asked("@ai-sdk/anthropic", "claude-opus-5-5")).toBe("auto")
+    expect(asked("@ai-sdk/anthropic", "claude-sonnet-5-5")).toBe("auto")
+    expect(asked("@ai-sdk/anthropic", "claude-opus-5-6")).toBe("auto")
+    expect(asked("@ai-sdk/anthropic", "claude-fable-5-1")).toBe("auto")
+    expect(asked("@ai-sdk/amazon-bedrock", "anthropic.claude-opus-5-5", "amazon-bedrock")).toBe("auto")
+    expect(asked("@openrouter/ai-sdk-provider", "anthropic/claude-opus-5.5", "openrouter")).toBe("auto")
+    expect(asked("@ai-sdk/gateway", "anthropic/claude-sonnet-5.5", "vercel")).toBe("auto")
+    expect(asked("@ai-sdk/anthropic", "claude-haiku-5-5")).toBe("required")
+    expect(asked("@ai-sdk/anthropic", "claude-fable-5")).toBe("required")
+    expect(asked("@ai-sdk/anthropic", "claude-opus-5")).toBe("required")
+    expect(asked("@ai-sdk/anthropic", "claude-sonnet-5")).toBe("required")
+  })
+
+  test("Sonnet 5 on Bedrock is forced only with thinking switched off by name", () => {
+    const five = model("@ai-sdk/amazon-bedrock", "anthropic.claude-sonnet-5", "amazon-bedrock")
+    expect(ProviderTransform.toolChoice(five, {}, "required")).toBe("auto")
+    const off = ProviderTransform.withoutThinking(five.variants.high, five)
+    expect(off.additionalModelRequestFields.thinking).toEqual({ type: "disabled" })
+    expect(off.reasoningConfig).toBeUndefined()
+    expect(ProviderTransform.toolChoice(five, off, "required")).toBe("required")
   })
 
   test("only required changes", () => {

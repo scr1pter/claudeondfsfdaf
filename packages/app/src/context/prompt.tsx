@@ -1,8 +1,8 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { useParams, useSearchParams } from "@solidjs/router"
-import { batch, createMemo, createRoot, getOwner, onCleanup, type Accessor } from "solid-js"
-import { createStore, type SetStoreFunction } from "solid-js/store"
+import { batch, createMemo, createRoot, getOwner, onCleanup, untrack, type Accessor } from "solid-js"
+import { createStore, type SetStoreFunction, type StoreSetter } from "solid-js/store"
 import type { FileSelection } from "@/context/file"
 import { Persist, persisted } from "@/utils/persist"
 import { useServerSDK } from "./server-sdk"
@@ -12,7 +12,10 @@ import { useTabs, type Tab } from "./tabs"
 import { ServerConnection } from "./server"
 import { requireServerKey } from "@/utils/session-route"
 import { useSettings } from "./settings"
+import { isPromptEqual } from "./prompt-equal"
 import type { FilePartSource } from "@vectordevai/sdk/v2/client"
+
+export { isPromptEqual }
 
 interface PartBase {
   content: string
@@ -53,6 +56,8 @@ export interface ImageAttachmentPart {
   dataUrl: string
   /** The file's size, which decides whether the composer suggests remembering it instead of sending it. */
   bytes?: number
+  /** The picture of an element picked in Preview: it goes out after the element's text, to a model that reads images. */
+  shot?: { mime: string; dataUrl: string }
   /**
    * Whether Vector keeps this document in memory: "keep" also sends it, "instead" sends its outline and cards in its
    * place, "send" is the user's "Send anyway". Unset until the user chooses, except for office files.
@@ -65,6 +70,8 @@ export interface ImageAttachmentPart {
 export type ContentPart = TextPart | FileAttachmentPart | AgentPart | ComputerPart | ImageAttachmentPart
 export type Prompt = ContentPart[]
 
+export type PlanStepRef = { step: string; number: number; title: string }
+
 export type FileContextItem = {
   type: "file"
   path: string
@@ -73,53 +80,15 @@ export type FileContextItem = {
   commentID?: string
   commentOrigin?: "review" | "file"
   preview?: string
+  /** The changed lines the user asks to have written again; the comment is then only their label. */
+  diff?: string
+  /** A comment on a step of the plan, not on a file: `path` is then only its label ("Plan · Step 3"). */
+  plan?: PlanStepRef
 }
 
 export type ContextItem = FileContextItem
 
 export const DEFAULT_PROMPT: Prompt = [{ type: "text", content: "", start: 0, end: 0 }]
-
-function isSelectionEqual(a?: FileSelection, b?: FileSelection) {
-  if (!a && !b) return true
-  if (!a || !b) return false
-  return (
-    a.startLine === b.startLine && a.startChar === b.startChar && a.endLine === b.endLine && a.endChar === b.endChar
-  )
-}
-
-function isPartEqual(partA: ContentPart, partB: ContentPart) {
-  switch (partA.type) {
-    case "text":
-      return partB.type === "text" && partA.content === partB.content
-    case "file":
-      return (
-        partB.type === "file" &&
-        partA.path === partB.path &&
-        partA.mime === partB.mime &&
-        partA.filename === partB.filename &&
-        isSelectionEqual(partA.selection, partB.selection)
-      )
-    case "agent":
-      return partB.type === "agent" && partA.name === partB.name
-    case "computer":
-      return (
-        partB.type === "computer" &&
-        partA.content === partB.content &&
-        partA.app?.key === partB.app?.key &&
-        partA.app?.name === partB.app?.name
-      )
-    case "image":
-      return partB.type === "image" && partA.id === partB.id
-  }
-}
-
-export function isPromptEqual(promptA: Prompt, promptB: Prompt): boolean {
-  if (promptA.length !== promptB.length) return false
-  for (let i = 0; i < promptA.length; i++) {
-    if (!isPartEqual(promptA[i], promptB[i])) return false
-  }
-  return true
-}
 
 function cloneSelection(selection?: FileSelection) {
   if (!selection) return undefined
@@ -141,7 +110,7 @@ function clonePrompt(prompt: Prompt): Prompt {
   return prompt.map(clonePart)
 }
 
-function contextItemKey(item: ContextItem) {
+export function contextItemKey(item: ContextItem) {
   if (item.type !== "file") return item.type
   const start = item.selection?.startLine
   const end = item.selection?.endLine
@@ -153,7 +122,7 @@ function contextItemKey(item: ContextItem) {
 
   const comment = item.comment?.trim()
   if (!comment) return key
-  const digest = checksum(comment) ?? comment
+  const digest = checksum(comment + (item.diff ?? "")) ?? comment
   return `${key}:c=${digest.slice(0, 8)}`
 }
 
@@ -161,28 +130,14 @@ function isCommentItem(item: ContextItem | (ContextItem & { key: string })) {
   return item.type === "file" && !!item.comment?.trim()
 }
 
-function createPromptActions(
-  setStore: SetStoreFunction<{
-    prompt: Prompt
-    cursor?: number
-    context: {
-      items: (ContextItem & { key: string })[]
-    }
-  }>,
-) {
+function createPromptActions(setStore: SetStoreFunction<PromptStore>) {
   return {
     set(prompt: Prompt, cursorPosition?: number) {
-      const next = clonePrompt(prompt)
-      batch(() => {
-        setStore("prompt", next)
-        if (cursorPosition !== undefined) setStore("cursor", cursorPosition)
-      })
+      // Every call saves the whole prompt, its pictures too: one call for both.
+      setStore({ prompt: clonePrompt(prompt), ...(cursorPosition === undefined ? {} : { cursor: cursorPosition }) })
     },
     reset() {
-      batch(() => {
-        setStore("prompt", clonePrompt(DEFAULT_PROMPT))
-        setStore("cursor", 0)
-      })
+      setStore({ prompt: clonePrompt(DEFAULT_PROMPT), cursor: 0, shell: undefined })
     },
   }
 }
@@ -195,6 +150,8 @@ type PromptSession = ReturnType<typeof createPromptSession>
 type PromptStore = {
   prompt: Prompt
   cursor?: number
+  /** The words are a command for the terminal: kept with them, so they never come back as a message to a model. */
+  shell?: true
   context: {
     items: (ContextItem & { key: string })[]
   }
@@ -228,10 +185,18 @@ function promptTarget(serverScope: ServerScope, scope: Scope) {
 }
 
 export function createPromptSession(serverScope: ServerScope, scope: Scope) {
-  const [store, setStore, _, ready] = persisted(
-    promptTarget(serverScope, scope),
-    createStore<PromptStore>(promptStore()),
-  )
+  const [saved, setSaved] = createStore<PromptStore>(promptStore())
+  // What another copy of the app wrote comes as one function, which changes the parts in place. The editor is drawn
+  // when the prompt is a new one, and a message on its way keeps the one it was sent with: so it goes into a new one.
+  const write = (...args: [StoreSetter<PromptStore>]) =>
+    batch(() => {
+      if (typeof args[0] === "function") setSaved("prompt", clonePrompt)
+      setSaved(...args)
+    })
+  const [store, setStore, _, ready] = persisted(promptTarget(serverScope, scope), [
+    saved,
+    write as SetStoreFunction<PromptStore>,
+  ])
 
   return { ready, ...createPromptStateValue(store, setStore) }
 }
@@ -285,10 +250,19 @@ function createPromptStateValue(store: PromptStore, setStore: SetStoreFunction<P
       },
       replaceComments(items: FileContextItem[]) {
         setStore("context", "items", (current) => [
-          ...current.filter((item) => !isCommentItem(item)),
+          // The history holds comments on lines. One on a step of the plan waits for the plan's answer.
+          ...current.filter((item) => !isCommentItem(item) || item.plan),
           ...items.map((item) => ({ ...item, key: contextItemKey(item) })),
         ])
       },
+    },
+    /** What is typed here is for the terminal; also while the box is still empty. */
+    terminal: () => !!store.shell,
+    /** The words it holds are a command for the terminal. */
+    shell: () => !!store.shell && value.dirty(),
+    /** Every write goes to storage and to the other windows, so one that changes nothing is none. */
+    setShell: (shell: boolean) => {
+      if (untrack(() => !!store.shell) !== shell) setStore("shell", shell ? true : undefined)
     },
     set: actions.set,
     reset: actions.reset,
@@ -344,8 +318,10 @@ export const { use: usePrompt, provider: PromptProvider } = createSimpleContext(
     }
 
     const owner = getOwner()
-    const serverKey = () =>
-      params.serverKey ? requireServerKey(params.serverKey) : ServerConnection.key(serverSDK().server)
+    // A memo, so a page that was left keeps its own server: a message on its way still asks it for its session's box.
+    const serverKey = createMemo(() =>
+      params.serverKey ? requireServerKey(params.serverKey) : ServerConnection.key(serverSDK().server),
+    )
     const scope = () =>
       search.draftId ? { draftID: search.draftId } : { dir: base64Encode(sdk().directory), id: params.id }
     const load = (scope: Scope) => {

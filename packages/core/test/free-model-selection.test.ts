@@ -9,9 +9,11 @@ import { ConfigProviderPlugin } from "@vectordevai/core/config/plugin/provider"
 import { FreeModels } from "@vectordevai/core/free-models"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { ModelPlans } from "@vectordevai/core/model-plans"
+import { ModelCatalog } from "@vectordevai/core/model-catalog"
 import { ModelV2 } from "@vectordevai/core/model"
 import { PluginV2 } from "@vectordevai/core/plugin"
 import { PluginHost } from "@vectordevai/core/plugin/host"
+import { ModelCatalogPlugin } from "@vectordevai/core/plugin/model-catalog"
 import { FreeModelGuardPlugin, VectorPlugin } from "@vectordevai/core/plugin/provider/vector"
 import { ProjectV2 } from "@vectordevai/core/project"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -633,4 +635,70 @@ it.effect("a session on a shared model stays shared while the user's own OpenRou
       })
     }
   }),
+)
+
+it.effect(
+  "the guard takes from the whole catalog the models that would reach OpenRouter's free endpoints, and no other",
+  () =>
+    Effect.gen(function* () {
+      const catalog = yield* Catalog.Service
+      const host = yield* PluginHost.make(yield* PluginV2.Service)
+      const data: Record<string, ModelCatalog.Provider> = yield* Effect.promise(() =>
+        Bun.file(new URL("../../engine/test/tool/fixtures/models-api.json", import.meta.url)).json(),
+      )
+      yield* ModelCatalogPlugin.effect(host).pipe(
+        Effect.provideService(
+          ModelCatalog.Service,
+          ModelCatalog.Service.of({ get: () => Effect.succeed(data), refresh: () => Effect.void }),
+        ),
+      )
+      // Providers of other names, each pointed at OpenRouter in one of the places that decide where a request goes.
+      const pointed = "https://openrouter.ai%2E/api/v1"
+      const elsewhere = { type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://example.com/v1" } as const
+      const places = {
+        "provider-url": { provider: { ...elsewhere, url: pointed } },
+        "provider-package": { provider: { ...elsewhere, package: "@openrouter/ai-sdk-provider" } },
+        "provider-body": { provider: elsewhere, body: true },
+        "model-url": { provider: elsewhere, model: { ...elsewhere, url: pointed } },
+        "model-package": { provider: elsewhere, model: { ...elsewhere, package: "@openrouter/ai-sdk-provider" } },
+        nowhere: { provider: elsewhere },
+      } as Record<string, { provider: ProviderV2.Api; model?: ProviderV2.Api; body?: boolean }>
+      yield* catalog.transform((draft) => {
+        for (const [id, place] of Object.entries(places)) {
+          const providerID = ProviderV2.ID.make(id)
+          draft.provider.update(providerID, (provider) => {
+            provider.api = { ...place.provider }
+            if (place.body) provider.request.body.baseURL = pointed
+          })
+          for (const name of ["maker/paid", "maker/named:free", "maker/zero", "maker/sent"])
+            draft.model.update(providerID, ModelV2.ID.make(name), (model) => {
+              const id = ModelV2.ID.make(name === "maker/sent" ? "maker/other:FREE" : name)
+              model.api = { ...(place.model ?? elsewhere), id }
+              const price = name === "maker/paid" ? 1 : 0
+              if (name !== "maker/sent") model.cost = [{ input: price, output: price, cache: { read: 0, write: 0 } }]
+            })
+        }
+      })
+      const listed = Effect.map(catalog.model.all(), (models) =>
+        models.map((model) => `${model.providerID} ${model.id}`),
+      )
+      const before = yield* listed
+      expect(before.length).toBeGreaterThan(3000)
+
+      yield* FreeModelGuardPlugin.effect(host)
+      const after = new Set(yield* listed)
+      const zero = (cost: { input: number; output: number } | undefined) => cost?.input === 0 && cost.output === 0
+      const own = Object.values(data.openrouter.models)
+        .filter((model) => /:free$|^openrouter\/free$|^stealth\//.test(model.id) || zero(model.cost))
+        .map((model) => `openrouter ${model.id}`)
+      expect(own.length).toBeGreaterThan(10)
+      expect(before.filter((model) => !after.has(model)).sort()).toEqual(
+        [
+          ...own,
+          ...Object.keys(places)
+            .filter((id) => id !== "nowhere")
+            .flatMap((id) => ["maker/named:free", "maker/zero", "maker/sent"].map((name) => `${id} ${name}`)),
+        ].sort(),
+      )
+    }),
 )

@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Sugerido",
   "command.category.view": "Visualizar",
@@ -271,6 +272,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Apenas imagens, PDFs ou arquivos de texto podem ser anexados aqui.",
   "prompt.toast.modelAgentRequired.title": "Selecione um agente e modelo",
   "prompt.toast.modelAgentRequired.description": "Escolha um agente e modelo antes de enviar um prompt.",
+  "prompt.zdr.waiting":
+    "Ainda não enviada. O Vector está verificando o que a retenção zero de dados permite e envia sua mensagem quando souber. Se você alterar a mensagem antes disso, envie-a de novo.",
+  "prompt.zdr.unknown.title": "Sua mensagem não foi enviada",
+  "prompt.zdr.unknown.description":
+    "O Vector não consegue saber se a retenção zero de dados está ativada, então sua mensagem fica aqui. Envie-a de novo para verificar outra vez.",
+  "prompt.zdr.dropped.description":
+    "O Vector ainda a verificava antes do envio. Ela continua na caixa de mensagem onde você a escreveu, então pode enviá-la de novo.",
   "prompt.toast.worktreeCreateFailed.title": "Falha ao criar worktree",
   "prompt.toast.sessionCreateFailed.title": "Falha ao criar sessão",
   "prompt.toast.shellSendFailed.title": "Falha ao enviar comando shell",
@@ -290,6 +298,9 @@ export const dict = {
   "mcp.signIn.steps":
     "O Vector abriu a página de login no seu navegador. Depois que você aprovar, o navegador vai para uma página que não carrega, porque o motor do Vector roda em outro computador. Copie o endereço completo dessa página na barra de endereços e cole aqui.",
   "mcp.signIn.field": "Endereço da página que não carregou",
+  "mcp.signIn.noBrowser":
+    "O Vector não conseguiu abrir um navegador. Abra este link neste computador para fazer login: {{url}}",
+  "mcp.signIn.open": "Abrir a página de login",
   "mcp.signIn.openAgain": "Abrir a página de login de novo",
   "mcp.signIn.finish": "Concluir login",
   "mcp.signIn.problem.invalid":
@@ -400,10 +411,14 @@ export const dict = {
   "toast.workspace.disabled.title": "Espaços de trabalho desativados",
   "toast.workspace.disabled.description": "Apenas a worktree principal é exibida na barra lateral",
   "toast.permissions.autoaccept.on.title": "Aceitando permissões automaticamente",
-  "toast.permissions.autoaccept.on.description":
-    "Solicitações de permissão são aprovadas automaticamente. Alterações em contas do Vector Cloud, ações sensíveis no navegador, uso do computador e chamadas de ferramenta repetidas continuam pedindo permissão.",
+  "toast.permissions.autoaccept.on.description": `Solicitações de permissão são aprovadas automaticamente. Alterações em contas do Vector Cloud, ações sensíveis no navegador, ${Hands.NAME} e chamadas de ferramenta repetidas continuam pedindo permissão.`,
   "toast.permissions.autoaccept.off.title": "Parou de aceitar permissões automaticamente",
   "toast.permissions.autoaccept.off.description": "Solicitações de permissão exigirão aprovação",
+  "toast.permissions.mode.failed.title": "O Vector não conseguiu mudar o modo",
+  "toast.permissions.mode.unknown.description":
+    "O Vector não conseguiu verificar se aqui há uma pergunta antes de edições e comandos. Nada foi enviado nem alterado. Tente novamente.",
+  "toast.permissions.mode.refused.description":
+    "Esta conversa foi definida como Manual em outra janela ou em outro computador. Mude por lá ou comece uma nova conversa.",
   "toast.model.none.title": "Nenhum modelo selecionado",
   "toast.model.none.description": "Conecte um provedor para resumir esta sessão",
   "toast.file.loadFailed.title": "Falha ao carregar arquivo",
@@ -734,7 +749,7 @@ export const dict = {
   "settings.permissions.section.tools": "Ferramentas",
   "settings.permissions.toast.updateFailed.title": "Falha ao atualizar permissões",
   "settings.permissions.page.description":
-    "A regra de cada ferramenta para o agente {{agent}} nesta pasta, vinda das suas configurações e dos padrões do Vector. Para mudar uma regra, edite permission no seu arquivo de configurações.",
+    "A regra de cada ferramenta para o agente {{agent}} nesta pasta, vinda das suas configurações e dos padrões do Vector. Para mudar uma regra, edite permission no seu arquivo de configurações. Em Manual, o Vector também pergunta antes de cada edição e comando que o seu próprio arquivo de configurações não permite.",
   "settings.permissions.approved.title": "Permitido sempre",
   "settings.permissions.approved.description":
     "O que você respondeu com Permitir sempre nesta pasta. Fica permitido até você fechar o Vector. Remova um item para que volte a perguntar.",
@@ -798,6 +813,7 @@ export const dict = {
     "Executar um comando de shell fora do sandbox do shell. Permitir sempre deixa todo comando seguinte que não puder ir para o sandbox rodar fora dele sem perguntar",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Abrir um terminal fora do sandbox do shell. Pergunta todas as vezes",
+  "session.permission.read.link": "{{name}} é um link para {{target}}",
   "session.permission.unsandboxed.command": "Comando",
   "session.delete.failed.title": "Falha ao excluir sessão",
   "session.delete.title": "Excluir sessão",

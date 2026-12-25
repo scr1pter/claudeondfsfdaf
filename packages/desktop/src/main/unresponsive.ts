@@ -1,5 +1,6 @@
 import type { BrowserWindow } from "electron"
 import { write as writeLog } from "./logging"
+import { loggedAddress } from "./security-redaction"
 
 const sampleInterval = 1000
 const samplePeriod = 15000
@@ -15,7 +16,7 @@ export function createUnresponsiveSampler(win: BrowserWindow, name: string) {
     if (win.isDestroyed()) return "<destroyed>"
     const contents = win.webContents
     if (contents.isDestroyed()) return "<destroyed>"
-    return contents.getURL()
+    return loggedAddress(contents.getURL())
   }
   const clearTimers = () => {
     if (sampleTimer) clearTimeout(sampleTimer)

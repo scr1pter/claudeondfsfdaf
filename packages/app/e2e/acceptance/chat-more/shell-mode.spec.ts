@@ -1,15 +1,20 @@
 import { readFile } from "node:fs/promises"
 import path from "node:path"
-import type { Page } from "@playwright/test"
-import { composer, expect, newProject, newSession, openProject, test, transcript, waitForIdle } from "../helpers"
+import {
+  composer,
+  expect,
+  newProject,
+  newSession,
+  openProject,
+  terminal,
+  test,
+  transcript,
+  waitForIdle,
+} from "../helpers"
 import { openSessionID, sessionMessages } from "./support"
 
 // Feature 9: shell mode. A "!" typed at the start of an empty composer turns it into a terminal; Enter runs the line in
 // the project through the engine's shell route, with no model turn, and the transcript shows the command and its output.
-
-function terminal(page: Page) {
-  return page.getByRole("textbox", { name: /^Run a terminal command/ })
-}
 
 test("! turns the composer into a terminal and runs the command in the project without the model", async ({
   page,
@@ -28,6 +33,7 @@ test("! turns the composer into a terminal and runs the command in the project w
 
   // The composer is a normal one again, and the transcript shows the command, then its output once opened.
   await expect(composer(page)).toBeVisible()
+  await expect(terminal(page)).toHaveCount(0)
   const card = transcript(page).getByRole("button", { name: /Shell/ }).first()
   await expect(card).toBeVisible()
   await expect(card).toContainText("echo accept-$((1+1))")

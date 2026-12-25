@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream"
 import { Config } from "@/config/config"
 import { Agent } from "@/agent/agent"
 import { LLM } from "../../src/session/llm"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { SessionCompaction } from "../../src/session/compaction"
 import { Token } from "@/util/token"
 import { Plugin } from "../../src/plugin"
@@ -1133,7 +1134,7 @@ describe("session.compaction.process", () => {
       expect(summary?.info.role).toBe("assistant")
       if (summary?.info.role === "assistant") {
         expect(summary.info.finish).toBe("error")
-        expect(JSON.stringify(summary.info.error)).toContain("Session too large to compact")
+        expect(JSON.stringify(summary.info.error)).toContain("Choose a model with more room.")
       }
     }).pipe(withCompaction({ result: "compact" })),
   )
@@ -1381,6 +1382,54 @@ describe("session.compaction.process", () => {
     { git: true },
   )
 
+  // Vector saved recalled memory's words with the message before, so an old session still holds them.
+  itCompaction.instance(
+    "leaves recalled memory out of the summary's request and of the turn it puts back",
+    () => {
+      const stub = llm()
+      let captured = ""
+      stub.push(reply("summary", (input) => (captured = JSON.stringify(input.messages))))
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        const recalled = Effect.fnUntraced(function* (typed: string, words: string) {
+          const message = yield* createUserMessage(session.id, typed)
+          yield* ssn.updatePart({
+            id: PartID.ascending(),
+            messageID: message.id,
+            sessionID: session.id,
+            type: "text",
+            synthetic: true,
+            text: `<vector_memory_recall>\n- [m3k2a7] decision: ${words}\n</vector_memory_recall>`,
+            metadata: { "vector.memory.recall": { ids: ["m3k2a7"], personal: [], tokens: 9 } },
+          })
+        })
+        yield* recalled("how do deploys work", "Deploys run through kestrel.")
+        yield* recalled("and the checks", "Checks run through plover.")
+        const msg = yield* createUserMessage(session.id, "current")
+
+        yield* SessionCompaction.use.process({
+          parentID: msg.id,
+          messages: yield* ssn.messages({ sessionID: session.id }),
+          sessionID: session.id,
+          auto: true,
+          overflow: true,
+        })
+
+        expect(captured).toContain("how do deploys work")
+        expect(captured).not.toContain("kestrel")
+        const back = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+        const part = back?.parts.find((item) => item.type === "text" && item.synthetic)
+        expect(back?.parts.some((item) => item.type === "text" && item.text === "and the checks")).toBe(true)
+        // Its ids stay, so that each request fills in what the entries say now.
+        expect(part?.type === "text" ? part.metadata : undefined).toMatchObject({
+          "vector.memory.recall": { ids: ["m3k2a7"] },
+        })
+        expect(JSON.stringify(back)).not.toContain("plover")
+      }).pipe(withCompaction({ llm: stub.llmLayer }))
+    },
+  )
+
   itCompaction.instance(
     "allows plugins to disable synthetic continue prompt",
     Effect.gen(function* () {
@@ -1448,6 +1497,59 @@ describe("session.compaction.process", () => {
       expect(
         last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
       ).toBe(true)
+
+      // Every text names the message it repeats, for Share. The model is sent the same as without it.
+      expect(last?.parts.map((part) => part.type === "text" && part.metadata?.compaction_replay)).toEqual([
+        replay.id,
+        replay.id,
+      ])
+      if (!last) return
+      const plain = {
+        ...last,
+        parts: last.parts.map((part) => (part.type === "text" ? { ...part, metadata: undefined } : part)),
+      }
+      const model = createModel({ context: 100_000, output: 32_000 })
+      const sent = yield* MessageV2.toModelMessagesEffect([last], model)
+      expect(sent).toEqual(yield* MessageV2.toModelMessagesEffect([plain], model))
+      expect(JSON.stringify(sent)).not.toContain("compaction_replay")
+    }),
+  )
+
+  it.instance(
+    "an overflow's replayed Build message stays with a plan asked for in the meantime",
+    Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const run = Effect.fnUntraced(function* (planning: boolean) {
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "root")
+        yield* createUserMessage(session.id, "make it")
+        const msg = yield* createUserMessage(session.id, "current")
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        if (planning) {
+          const asked = yield* createUserMessage(session.id, "plan it")
+          yield* ssn.updateMessage({ ...asked, agent: "plan" })
+          yield* ssn.updatePart({
+            id: PartID.ascending(),
+            messageID: asked.id,
+            sessionID: session.id,
+            type: "text",
+            text: "",
+            metadata: { [SessionPlan.KEY]: { op: "request" } },
+          })
+        }
+        yield* SessionCompaction.use.process({
+          parentID: msg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: true,
+          overflow: true,
+        })
+        const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+        expect(last?.parts.some((part) => part.type === "text" && part.text === "make it")).toBe(true)
+        return last?.info.agent
+      })
+      expect(yield* run(false)).toBe("build")
+      expect(yield* run(true)).toBe("plan")
     }),
   )
 
@@ -1767,6 +1869,56 @@ describe("session.compaction.process", () => {
     { git: true },
   )
 
+  // The kept tail can start in the middle of a turn. Bedrock and Gemini refuse a conversation that starts with a reply.
+  itCompaction.instance(
+    "a later summary's request starts with a user message although the kept tail starts with a reply",
+    () => {
+      const stub = llm()
+      const captured: { role: string; text: string }[][] = []
+      const capture = (input: { messages: readonly { role: string; content: unknown }[] }) => {
+        captured.push(input.messages.map((message) => ({ role: message.role, text: JSON.stringify(message.content) })))
+      }
+      stub.push(reply("summary one", capture))
+      stub.push(reply("summary two", capture))
+      return Effect.gen(function* () {
+        const test = yield* TestInstance
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        const say = Effect.fnUntraced(function* (parentID: MessageID, text: string) {
+          const message = yield* createAssistantMessage(session.id, parentID, test.directory)
+          yield* ssn.updatePart({
+            id: PartID.ascending(),
+            messageID: message.id,
+            sessionID: session.id,
+            type: "text",
+            text,
+          })
+        })
+        const summarize = Effect.fnUntraced(function* () {
+          yield* createSummaryCompaction(session.id)
+          const messages = MessageV2.filterCompacted(yield* MessageV2.stream(session.id))
+          const parentID = messages.findLast((message) => message.info.role === "user")!.info.id
+          yield* SessionCompaction.use.process({ parentID, messages, sessionID: session.id, auto: false })
+        })
+        const turn = yield* createUserMessage(session.id, "a long turn")
+        yield* say(turn.id, "z".repeat(2_000))
+        yield* say(turn.id, "kept step")
+        yield* summarize()
+        const next = yield* createUserMessage(session.id, "the next turn")
+        yield* say(next.id, "y".repeat(2_000))
+        yield* say(next.id, "newest step")
+        yield* summarize()
+
+        expect(captured).toHaveLength(2)
+        expect(captured[0]?.map((message) => message.role)).toEqual(["user", "assistant", "user"])
+        expect(captured[1]?.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant", "user"])
+        expect(captured[1]?.[1]?.text).toContain("kept step")
+        expect(captured[1]?.at(-1)?.text).toContain("summary one")
+      }).pipe(withCompaction({ llm: stub.llmLayer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 100 }) }))
+    },
+    { git: true },
+  )
+
   itCompaction.instance("keeps recent pre-compaction turns across repeated compactions", () => {
     const stub = llm()
     stub.push(reply("summary one"))
@@ -2018,18 +2170,21 @@ describe("SessionNs.getUsage", () => {
     expect(result.tokens).toMatchObject({ input: 1_000, output: 100 })
   })
 
-  test.each([0, 0.0005])("keeps the provider-reported OpenRouter cost of $%s when token counters are missing", (cost) => {
-    const result = SessionNs.getUsage({
-      model: createModel({
-        context: 100_000,
-        output: 32_000,
-        cost: { input: 2, output: 10, cache: { read: 0.1, write: 2.5 } },
-      }),
-      usage: usage({}),
-      metadata: { openrouter: { usage: { cost } } },
-    })
-    expect(result).toMatchObject({ cost, billed: true, unpriced: true })
-  })
+  test.each([0, 0.0005])(
+    "keeps the provider-reported OpenRouter cost of $%s when token counters are missing",
+    (cost) => {
+      const result = SessionNs.getUsage({
+        model: createModel({
+          context: 100_000,
+          output: 32_000,
+          cost: { input: 2, output: 10, cache: { read: 0.1, write: 2.5 } },
+        }),
+        usage: usage({}),
+        metadata: { openrouter: { usage: { cost } } },
+      })
+      expect(result).toMatchObject({ cost, billed: true, unpriced: true })
+    },
+  )
 
   test.each([-1, Number.NaN, Number.POSITIVE_INFINITY, "0.0005", null, undefined])(
     "falls back to catalog rates for invalid OpenRouter reported cost %s",

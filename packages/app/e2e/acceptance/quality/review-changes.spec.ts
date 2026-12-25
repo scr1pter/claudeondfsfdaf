@@ -1,15 +1,20 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import { expect, lastUserText, newSession, openProject, test, waitForReply } from "../helpers"
 import { installDesktopBridge } from "./desktop-bridge"
 import {
   CHANGED,
   git,
   openVectorscope,
+  reasons,
   reviewerHits,
   reviewerReply,
   reviewProject,
+  reviewSays,
+  section,
+  severities,
   trustWhenAsked,
   type Finding,
 } from "./support"
@@ -64,6 +69,16 @@ async function openSignedOut(page: Page, project: string) {
   return { panel, bridge }
 }
 
+/** What Vectorscope says about the uncommitted changes, and that they need no sign-in. */
+async function summary(panel: Locator, text: string) {
+  if (!(await signature(panel.page())))
+    return expect(panel.getByText(text).filter({ hasText: "· no GitHub sign-in needed" })).toBeVisible()
+  // The new design's card says both, each in a line of its own.
+  const card = panel.getByRole("region", { name: "Your changes", exact: true })
+  await expect(card).toContainText(text)
+  await expect(card.getByText(/^No GitHub sign-in needed · /)).toBeVisible()
+}
+
 /** A finding's card in the AI review, by its title. */
 function card(review: Locator, title: string) {
   return review.getByRole("article").filter({ has: review.page().getByRole("heading", { name: title, exact: true }) })
@@ -84,13 +99,13 @@ test("Review my changes reviews the uncommitted changes, filters by severity and
     }),
   )
   const { panel } = await openSignedOut(page, project)
-  await expect(panel.getByText(/1 uncommitted file · \+2 −1 · no GitHub sign-in needed/)).toBeVisible()
+  await summary(panel, "1 uncommitted file · +2 −1")
   await panel.getByRole("button", { name: "Review my changes" }).click()
 
   const review = panel.getByRole("region", { name: "AI review" })
   await expect(review.getByText(/^Reviewed your uncommitted changes · /)).toBeVisible()
   await expect(review.getByText("last() now reads one past the end of the array.")).toBeVisible()
-  await expect(review.getByText("Reviewing the uncommitted changes in your checkout")).toBeVisible()
+  await reviewSays(review, "Reviewing the uncommitted changes in your checkout")
 
   // One reviewer read the diff of the changed file, as a hidden session of its own.
   const hits = await reviewerHits(model)
@@ -99,11 +114,11 @@ test("Review my changes reviews the uncommitted changes, filters by severity and
   expect(lastUserText(hits[0].body)).toContain("return items[index]")
 
   // Both findings show, one per severity section, and the filter narrows them.
-  const concerns = review.getByRole("region", { name: "Concerns findings" })
-  const nits = review.getByRole("region", { name: "Nits findings" })
+  const concerns = section(review, "Concerns")
+  const nits = section(review, "Nits")
   await expect(card(concerns, "Off by one in last()")).toContainText("src/list.ts:3")
   await expect(card(nits, "Name the index lastIndex")).toContainText("src/list.ts:2")
-  const filter = review.getByRole("group", { name: "Filter findings by severity" })
+  const filter = severities(review)
   await expect(filter.getByRole("button", { name: /^All/ })).toContainText("2")
   await expect(filter.getByRole("button", { name: /^Blocking/ })).toBeDisabled()
   await filter.getByRole("button", { name: /^Nits/ }).click()
@@ -120,7 +135,7 @@ test("Review my changes reviews the uncommitted changes, filters by severity and
   await expect(finding.getByText("Suggested change")).toBeVisible()
   await expect(finding.getByRole("button", { name: "Fix in a new workspace" })).toHaveCount(0)
   await finding.getByRole("button", { name: "Dismiss", exact: true }).click()
-  const menu = panel.getByRole("menu", { name: "Dismiss with a reason" })
+  const menu = reasons(page)
   await expect(menu.getByRole("menuitem")).toHaveText(["Not a bug", "Intended behaviour", "Fixed elsewhere", "Won't fix now"])
   await page.keyboard.press("Escape")
   await expect(menu).toHaveCount(0)
@@ -170,20 +185,20 @@ test("Dismiss with a reason, Undo, and Review again sends only what changed sinc
   await panel.getByRole("button", { name: "Review my changes" }).click()
   const review = panel.getByRole("region", { name: "AI review" })
   await expect(review.getByText(/^Reviewed your uncommitted changes · /)).toBeVisible()
-  const filter = review.getByRole("group", { name: "Filter findings by severity" })
+  const filter = severities(review)
   await expect(filter.getByRole("button", { name: /^All/ })).toContainText("2")
   // The double-check confirmed the concern; nits are not double-checked.
-  await expect(card(review, "Off by one in last()").getByText("Double-checked")).toBeVisible()
-  await expect(card(review, "Explain the magic number").getByText("Double-checked")).toHaveCount(0)
+  await expect(card(review, "Off by one in last()").getByText("Double-checked", { exact: true })).toBeVisible()
+  await expect(card(review, "Explain the magic number").getByText("Double-checked", { exact: true })).toHaveCount(0)
   const checks = (await model.hits()).filter((hit) => lastUserText(hit.body).includes(DOUBLE_CHECK))
   expect(checks).toHaveLength(1)
   expect(lastUserText(checks[0].body)).toContain(`<untrusted_candidate id="${candidate}" path="src/list.ts" line="3"`)
   expect(lastUserText(checks[0].body)).not.toContain("Explain the magic number")
 
   // Dismissing strikes the finding through with its reason and takes it out of the count; Undo brings it back.
-  const concerns = review.getByRole("region", { name: "Concerns findings" })
+  const concerns = section(review, "Concerns")
   await card(concerns, "Off by one in last()").getByRole("button", { name: "Dismiss", exact: true }).click()
-  await panel.getByRole("menu", { name: "Dismiss with a reason" }).getByRole("menuitem", { name: "Not a bug" }).click()
+  await reasons(page).getByRole("menuitem", { name: "Not a bug" }).click()
   const struck = concerns.getByRole("article").filter({ hasText: "Off by one in last()" })
   await expect(struck).toContainText("Not a bug")
   await expect(struck.getByRole("button", { name: "Undo" })).toBeVisible()
@@ -192,10 +207,7 @@ test("Dismiss with a reason, Undo, and Review again sends only what changed sinc
   await expect(card(concerns, "Off by one in last()").getByRole("button", { name: "Apply fix" })).toBeVisible()
   await expect(filter.getByRole("button", { name: /^All/ })).toContainText("2")
   await card(concerns, "Off by one in last()").getByRole("button", { name: "Dismiss", exact: true }).click()
-  await panel
-    .getByRole("menu", { name: "Dismiss with a reason" })
-    .getByRole("menuitem", { name: "Intended behaviour" })
-    .click()
+  await reasons(page).getByRole("menuitem", { name: "Intended behaviour" }).click()
   await expect(struck).toContainText("Intended behaviour")
 
   // Only src/other.ts changes before the second review.
@@ -233,6 +245,16 @@ test("Ask the agent hands a finding to the agent as a task", async ({ page, mode
   await panel.getByRole("button", { name: "Review my changes" }).click()
   const review = panel.getByRole("region", { name: "AI review" })
   await card(review, "Off by one in last()").getByRole("button", { name: "Ask the agent" }).click()
+  // The new design shows the message before it goes, with the finding beside it.
+  if (await signature(page)) {
+    const box = panel.getByRole("region", { name: "Ask the agent", exact: true })
+    await expect(box.getByRole("textbox", { name: "Message to the agent" })).toHaveValue(
+      "Check this Vectorscope finding in the uncommitted changes and fix it in your checkout: Off by one in last().",
+    )
+    await expect(box).toContainText("list.ts:3")
+    expect((await model.chats()).filter((hit) => lastUserText(hit.body).includes("Vectorscope found"))).toEqual([])
+    await box.getByRole("button", { name: "Send", exact: true }).click()
+  }
 
   // The panel closes and the agent gets the finding as a claim to check, fenced in a <finding> block.
   await expect(panel).toBeHidden()
@@ -249,16 +271,22 @@ test("Ask the agent hands a finding to the agent as a task", async ({ page, mode
 test("a clean checkout has nothing to review until something changes", async ({ page, model }) => {
   const project = await reviewProject("review-clean")
   const { panel } = await openSignedOut(page, project)
-  await expect(panel.getByText(/No uncommitted changes · no GitHub sign-in needed/)).toBeVisible()
-  await expect(panel.getByRole("button", { name: "Review my changes" })).toHaveCount(0)
+  await summary(panel, "No uncommitted changes")
+  // The new design's button stays, and says why it cannot be used.
+  const review = panel.getByRole("button", { name: "Review my changes" })
+  if (await signature(page)) {
+    await expect(review).toBeDisabled()
+    await expect(review).toHaveAttribute("title", "Change something in this repository first")
+  }
+  if (!(await signature(page))) await expect(review).toHaveCount(0)
 
   // Opening the panel again reads the checkout again.
   await writeFile(path.join(project, "src/other.ts"), "export const other = 2\n")
   await panel.getByRole("button", { name: "Close Vectorscope" }).click()
   await expect(panel).toBeHidden()
   await openVectorscope(page)
-  await expect(panel.getByText(/1 uncommitted file · \+1 −1 · no GitHub sign-in needed/)).toBeVisible()
-  await expect(panel.getByRole("button", { name: "Review my changes" })).toBeVisible()
+  await summary(panel, "1 uncommitted file · +1 −1")
+  await expect(review).toBeEnabled()
   expect(await reviewerHits(model)).toEqual([])
 })
 
@@ -275,18 +303,24 @@ test("more than 50 changed files asks before the review starts; Cancel sends not
   await write((name) => `export const value${name} = ${Number(name)}\n`)
   await model.queue(reviewerReply({ summary: "Generated constants; nothing wrong.", files: [], findings: [] }))
   const { panel } = await openSignedOut(page, project)
-  await expect(panel.getByText(/51 uncommitted files/)).toBeVisible()
+  // The new design says it on the row and on the page it opens.
+  await expect(panel.getByText(/51 uncommitted files/).first()).toBeVisible()
   await panel.getByRole("button", { name: "Review my changes" }).click()
 
   const review = panel.getByRole("region", { name: "AI review" })
-  await expect(review.getByText(/^Your uncommitted changes touch 51 files\./)).toBeVisible()
-  await review.getByRole("button", { name: "Cancel" }).click()
-  await expect(review.getByText("Not reviewed yet")).toBeVisible()
+  // The new design asks where the button was pressed: on the overview's card of the changes.
+  const redesigned = await signature(page)
+  const asked = redesigned ? panel : review
+  const question = asked.getByText(/^Your uncommitted changes touch 51 files\./)
+  await expect(question).toBeVisible()
+  await asked.getByRole("button", { name: "Cancel" }).click()
+  await expect(question).toHaveCount(0)
+  if (!redesigned) await expect(review.getByText("Not reviewed yet")).toBeVisible()
   expect(await reviewerHits(model)).toEqual([])
 
-  await review.getByRole("button", { name: "Review my changes" }).click()
-  await expect(review.getByText(/^Your uncommitted changes touch 51 files\./)).toBeVisible()
-  await review.getByRole("button", { name: "Start review" }).click()
+  await asked.getByRole("button", { name: "Review my changes" }).click()
+  await expect(question).toBeVisible()
+  await asked.getByRole("button", { name: "Start review" }).click()
   await expect(review.getByText("Generated constants; nothing wrong.")).toBeVisible()
   await expect(review.getByText("No issues found on the changed lines.")).toBeVisible()
   const hits = await reviewerHits(model)

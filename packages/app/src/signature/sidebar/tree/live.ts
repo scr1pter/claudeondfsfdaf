@@ -101,7 +101,11 @@ export function liveRows(drawn: LiveDrawn, items: readonly LiveItem[], lists: Tr
     const item = items.find((item) => item.key === held.key)
     const list = listOf(lists, held.session)
     const session = list.find((session) => session.id === held.session)
-    const own = item && { time: item.time, diff: undefined, live: { kind: item.kind, review: item.review } }
+    const own = item && {
+      time: item.time,
+      diff: undefined,
+      live: { kind: item.kind ?? session?.mark?.kind, review: item.review },
+    }
     if (!session) {
       if (!item && held.session) return []
       const state = item?.state ?? "done"
@@ -118,7 +122,8 @@ export function liveRows(drawn: LiveDrawn, items: readonly LiveItem[], lists: Tr
             selected: false,
             emphasis: state === "needs",
             time: "",
-            href: item?.href ?? held.href,
+            href: (item ?? held).href,
+            open: (item ?? held).open,
             ...own,
           },
           helpers: [],

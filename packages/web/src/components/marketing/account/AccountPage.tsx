@@ -3,6 +3,8 @@ import { LoaderCircle } from "lucide-react"
 import { type SubmitEventHandler, useEffect, useState } from "react"
 import vectorMark from "../../../assets/vector-mark.webp"
 import {
+  LINK_EXPIRED,
+  accountLinkExpired,
   exchangeAccountCode,
   readAccountApiResponse,
   setAccountPassword,
@@ -75,14 +77,21 @@ export function AccountPage(props: { preview?: AccountState; previewWorkspaces?:
             return
           }
         }
+        const expired = !code && accountLinkExpired(location)
+        if (expired) history.replaceState({}, "", "/account")
         const session = await client.auth.getSession()
         if (session.error) throw session.error
+        if (!session.data.session && expired) {
+          location.replace("/login?link=expired")
+          return
+        }
         if (!session.data.session) {
           location.replace(`/login?returnTo=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`)
           return
         }
         const accessToken = session.data.session.access_token
         setToken(accessToken)
+        if (expired) setError(`${LINK_EXPIRED} For a new one, sign out and choose Forgot password?`)
         await loadAccount(accessToken)
       })
       .catch((cause) => setError(cause instanceof Error ? cause.message : "Vector could not load your account."))

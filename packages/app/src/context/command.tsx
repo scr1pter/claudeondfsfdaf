@@ -1,11 +1,13 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { type Accessor, createEffect, createMemo, onCleanup, onMount } from "solid-js"
+import { type Accessor, createEffect, createMemo, onCleanup, onMount, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { dict as en } from "@/i18n/en"
+import { readSignatureMirror } from "@/signature/flag"
+import { openDoor } from "@/signature/frame/doors"
 import { Persist, persisted } from "@/utils/persist"
 
 const IS_MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
@@ -53,8 +55,51 @@ function signature(key: string, ctrl: boolean, meta: boolean, shift: boolean, al
   return `${key}:${mask}`
 }
 
-function signatureFromEvent(event: KeyboardEvent) {
-  return signature(normalizeKey(event.key), event.ctrlKey, event.metaKey, event.shiftKey, event.altKey)
+// What the two bracket keys type with Shift or a Mac's Option, on the layouts that have brackets there.
+const BRACKETS: Record<string, string> = { "{": "[", "“": "[", "”": "[", "}": "]", "‘": "]", "’": "]" }
+
+// An input method took the key and says so instead of naming it.
+const taken = (event: KeyboardEvent) => event.key === "Process" || event.key === "Unidentified"
+
+/**
+ * What a keydown may be bound as: the character it types, then the key itself. Option changes the character on a Mac
+ * (⌥⌘2 arrives as "™") and Shift does everywhere ("@"). A digit is then known by its place, a letter by the layout's
+ * own code (`keyCode`, so ⌥⌘A is the A on a French keyboard too) and a bracket by what its key types. A letter or digit
+ * that did arrive stands. A digit that types a bracket goes first: that is ⌥5 on a German Mac, and ⌥⌘5 is still the 5.
+ * Only the Signature shell looks further than the character, so today's shortcuts do not change.
+ */
+function eventKeys(event: KeyboardEvent) {
+  const typed = normalizeKey(event.key)
+  if (!readSignatureMirror()) return [typed]
+  if (taken(event)) return []
+  if (!(event.altKey || event.shiftKey) || /^[a-z0-9]$/.test(typed) || event.isComposing) return [typed]
+  const digit = event.code?.match(/^Digit(\d)$/)?.[1]
+  if (digit) return typed === "[" || typed === "]" ? [digit, typed] : [typed, digit]
+  // 219 and 221 are the layout's own codes for the brackets, wherever they stand.
+  const bracket = event.code?.startsWith("Bracket") || [219, 221].includes(event.keyCode) ? BRACKETS[typed] : undefined
+  if (bracket) return [typed, bracket]
+  if (!event.altKey) return [typed]
+  if (event.keyCode >= 65 && event.keyCode <= 90) return [typed, String.fromCharCode(event.keyCode).toLowerCase()]
+  // A dead key (⌥E) may come without its letter's code.
+  const letter = typed === "dead" ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined
+  return letter ? [typed, letter.toLowerCase()] : [typed]
+}
+
+/**
+ * The keys to save when a user records a shortcut: the digit, letter or bracket pressed, then the character it typed,
+ * which is all today's shell looks at. A digit that types a bracket is saved as the digit alone, and a dead key as its
+ * letter alone. Nothing is saved for AltGr or an input method: such a shortcut could never run.
+ */
+export function recordedKeys(event: KeyboardEvent) {
+  if (readSignatureMirror() && (event.isComposing || taken(event) || altGraphHeld(event))) return []
+  const keys = eventKeys(event)
+  const pressed = keys.find((key) => /^[a-z0-9[\]]$/.test(key))
+  if (keys.length === 1 || !pressed) return keys.slice(0, 1)
+  return [pressed, ...keys.filter((key) => key !== pressed && !["[", "]", "dead"].includes(key))]
+}
+
+function signaturesFromEvent(event: KeyboardEvent) {
+  return eventKeys(event).map((key) => signature(key, event.ctrlKey, event.metaKey, event.shiftKey, event.altKey))
 }
 
 function isAllowedEditableKeybind(id: string | undefined) {
@@ -82,6 +127,8 @@ export interface CommandOption {
   suggested?: boolean
   disabled?: boolean
   hidden?: boolean
+  /** Only the Signature shell has it: with the shell off, the saved catalog leaves it out. */
+  shell?: boolean
   onSelect?: (source?: "palette" | "keybind" | "slash") => void
   onHighlight?: () => (() => void) | void
 }
@@ -95,6 +142,7 @@ export type CommandCatalogItem = {
   keybind?: KeybindConfig
   slash?: string
   hidden?: boolean
+  shell?: boolean
 }
 
 export type CommandRegistration = {
@@ -105,6 +153,44 @@ export type CommandRegistration = {
 export function upsertCommandRegistration(registrations: CommandRegistration[], entry: CommandRegistration) {
   if (entry.key === undefined) return [entry, ...registrations]
   return [entry, ...registrations.filter((x) => x.key !== entry.key)]
+}
+
+/**
+ * The registrations that count: the newest of each key, newest first. One that was replaced stays in the store under
+ * the newer one, so a page that only passes through gives the lasting one its commands back when it goes.
+ */
+export function activeCommandRegistrations(registrations: readonly CommandRegistration[]) {
+  return registrations.reduceRight<CommandRegistration[]>(upsertCommandRegistration, [])
+}
+
+type CommandCatalog = Record<string, CommandCatalogItem>
+
+/**
+ * What the catalog keeps of the registered commands, for Settings to list those of a page that is not open. A shell
+ * command under the id of one of today's leaves today's entry as it is, so it is still there with the shell off.
+ */
+export function catalogEntries(options: readonly CommandOption[], saved: Readonly<CommandCatalog>): CommandCatalog {
+  return Object.fromEntries(
+    options.flatMap((option) => {
+      const id = actionId(option.id)
+      if (!option.title) return []
+      if (option.shell && saved[id] && !saved[id].shell) return []
+      return [
+        [
+          id,
+          {
+            title: option.title,
+            description: option.description,
+            category: option.category,
+            keybind: option.keybind,
+            slash: option.slash,
+            hidden: option.hidden,
+            shell: option.shell,
+          },
+        ],
+      ]
+    }),
+  )
 }
 
 export function parseKeybind(config: string): Keybind[] {
@@ -164,10 +250,10 @@ export function altGraphHeld(event: KeyboardEvent, mac = IS_MAC) {
 
 export function matchKeybind(keybinds: Keybind[], event: KeyboardEvent): boolean {
   if (altGraphHeld(event)) return false
-  const eventKey = normalizeKey(event.key)
+  const keys = eventKeys(event)
 
   for (const kb of keybinds) {
-    const keyMatch = kb.key === eventKey
+    const keyMatch = keys.includes(kb.key)
     const ctrlMatch = kb.ctrl === (event.ctrlKey || false)
     const metaMatch = kb.meta === (event.metaKey || false)
     const shiftMatch = kb.shift === (event.shiftKey || false)
@@ -247,14 +333,19 @@ function isEditableTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
   if (target.closest("[contenteditable='true']")) return true
-  if (target.closest("input, textarea, select")) return true
+  // The code editor types through an edit context: its field is a plain element with the role alone.
+  if (target.closest('input, textarea, select, [role="textbox"]')) return true
   return false
 }
 
-/** Each key signature to the first enabled command bound to it; suggested copies are left out. */
-export function commandKeymap(options: readonly CommandOption[]) {
+/**
+ * Each key signature to the first enabled command bound to it, those `first` names before the rest; suggested copies
+ * are left out.
+ */
+export function commandKeymap(options: readonly CommandOption[], first?: (option: CommandOption) => boolean) {
   const map = new Map<string, CommandOption>()
-  for (const option of options) {
+  const ordered = first ? [...options.filter(first), ...options.filter((option) => !first(option))] : options
+  for (const option of ordered) {
     if (option.id.startsWith(SUGGESTED_PREFIX)) continue
     if (option.disabled) continue
     if (!option.keybind) continue
@@ -279,7 +370,8 @@ export function keydownCommand(
   input: { palette: ReadonlySet<string>; keymap: ReadonlyMap<string, CommandOption> },
 ): "palette" | CommandOption | undefined {
   if (altGraphHeld(event)) return
-  const sig = signatureFromEvent(event)
+  const typed = signaturesFromEvent(event)
+  const sig = typed.find((item) => input.palette.has(item) || input.keymap.has(item)) ?? typed[0]
   const isPalette = input.palette.has(sig)
   const option = input.keymap.get(sig)
   const modified = event.ctrlKey || event.metaKey || event.altKey
@@ -304,7 +396,6 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
     })
     const warnedDuplicates = new Set<string>()
 
-    type CommandCatalog = Record<string, CommandCatalogItem>
     const [catalog, setCatalog, _, catalogReady] = persisted(
       Persist.global("command.catalog.v1"),
       createStore<CommandCatalog>({}),
@@ -321,7 +412,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
       const seen = new Set<string>()
       const all: CommandOption[] = []
 
-      for (const reg of store.registrations) {
+      for (const reg of activeCommandRegistrations(store.registrations)) {
         for (const opt of reg.options()) {
           if (seen.has(opt.id)) {
             if (import.meta.env.DEV && !warnedDuplicates.has(opt.id)) {
@@ -341,23 +432,15 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
     createEffect(() => {
       if (!catalogReady()) return
 
-      setCatalog(
-        registered().reduce((acc, opt) => {
-          const id = actionId(opt.id)
-          if (opt.title)
-            acc[id] = {
-              title: opt.title,
-              description: opt.description,
-              category: opt.category,
-              keybind: opt.keybind,
-              slash: opt.slash,
-            }
-          return acc
-        }, {} as CommandCatalog),
-      )
+      const all = registered()
+      setCatalog(untrack(() => catalogEntries(all, catalog)))
     })
 
-    const catalogOptions = createMemo(() => Object.entries(catalog).map(([id, meta]) => ({ id, ...meta })))
+    const catalogOptions = createMemo(() =>
+      Object.entries(catalog)
+        .filter(([, meta]) => settings.shell.signature() || !meta.shell)
+        .map(([id, meta]) => ({ id, ...meta })),
+    )
 
     const options = createMemo(() => {
       const resolved = registered().map((opt) => ({
@@ -385,7 +468,9 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
       return new Set(keybinds.map((kb) => signature(kb.key, kb.ctrl, kb.meta, kb.shift, kb.alt)))
     })
 
-    const keymap = createMemo(() => commandKeymap(options()))
+    // In the Signature shell a shortcut the user saved goes before another command's default on the same key.
+    const saved = (option: CommandOption) => typeof settings.keybinds.get(actionId(option.id)) === "string"
+    const keymap = createMemo(() => commandKeymap(options(), settings.shell.signature() ? saved : undefined))
 
     const optionMap = createMemo(() => {
       const map = new Map<string, CommandOption>()
@@ -402,7 +487,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
     }
 
     const showPalette = () => {
-      run("file.open", "palette")
+      openDoor("palette", {}, () => run("file.open", "palette"))
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -432,7 +517,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
         key: id,
         options,
       }
-      setStore("registrations", (arr) => upsertCommandRegistration(arr, entry))
+      setStore("registrations", (arr) => [entry, ...arr])
       onCleanup(() => {
         setStore("registrations", (arr) => arr.filter((x) => x !== entry))
       })
@@ -448,6 +533,15 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
       register,
       trigger(id: string, source?: CommandSource) {
         run(id, source)
+      },
+      /**
+       * From the desktop's own menu, whose keys never reach the page. In the new design they wait behind an open dialog
+       * as the page's shortcuts do; saving the logs changes nothing there.
+       */
+      menu(id: string) {
+        const waits = settings.shell.signature() && (suspended() || !!dialog.active)
+        if (waits && id !== "logs.export") return
+        run(id)
       },
       keybind(id: string) {
         const config = keybindConfig(id)

@@ -64,7 +64,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
 | **U59** | Import sign-ins from Chrome into Vector's browser, on a Mac ([details](build/features/import-signins.md)). Built; **merge only after the two must-fix points in the [security review](build/status/u59-review.md)** | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
 
-`main` is in (M2A, merged Dec 23, [notes](build/status/m2a.md)). The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
+`main` is in (M2A, merged Dec 23, [notes](build/status/m2a.md)). The sidebar is done (300 px wide since December 25; the boards draw 383), and each running session shows once, in the app and on every board.
 
 ### Builder A: every board, plus the Plan and Artifacts features
 
@@ -123,7 +123,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U24B** | Model dialogs | Models view=training, manage, sent | U24A | M |
 | **U23** | Search palette | Search query=empty, model; scope=all, files | U17 | M |
 | **U43A** | Commands: the grouped "/" menu and the same rows in ⌘K. Also makes the ⌥⌘ pane shortcuts fire on a Mac (match the physical key) ([details](build/features/commands.md)) | Commands state=menu, palette, cloud | now | L |
-| **U43B** | Commands: `/computeragent` (real computer use), its first-run question, the running state, and Vector beside another app ([details](build/features/commands.md)) | Commands state=firstrun, running; mode=alongside | now | L |
+| **U43B** | Commands: `/hands` (Vector Hands, real), its first-run question, the running state, and Vector beside another app ([details](build/features/commands.md)) | Commands state=firstrun, running; mode=alongside | now | L |
 | **U33** | Deep research ([details](build/features/research.md)) | Research view=plan, running, report | now | XL |
 | **U48** | Walkthrough ([details](build/features/walkthrough.md)) | Walkthrough step=welcome, 1, 2, 3, 4, replay | now | L |
 
@@ -176,7 +176,7 @@ Each has one file with its states, data, safety rules and tests. Read it before 
 
 | Feature | What a person gets | To see it on Jan 1 |
 |---|---|---|
-| [Commands](build/features/commands.md) | Type "/" for a grouped list. `/computeragent` lets Vector take over your computer (`/computer` works too), `/cloud` runs work on the cloud computer, `/browser` opens the browser, `/plan` asks for a plan first. Once you type, "/" also finds every other command. Computer use is a command, not a button. | Nothing extra. `/computeragent` needs Vector Hands set up; `/cloud` needs a plan with a cloud computer |
+| [Commands](build/features/commands.md) | Type "/" for a grouped list. `/hands` lets Vector take over your computer (`/computer` works too), `/cloud` runs work on the cloud computer, `/browser` opens the browser, `/plan` asks for a plan first. Once you type, "/" also finds every other command. Vector Hands is a command, not a button. | Nothing extra. `/hands` needs Vector Hands set up; `/cloud` needs a plan with a cloud computer |
 | [Plan](build/features/plan-pane.md) | Vector writes numbered steps and changes nothing until you approve. You can edit or comment on a step, then watch each one run. | Nothing extra |
 | [Artifacts](build/features/artifacts.md) | One pane with everything Vector made that you can look at: pages, documents, diagrams, reports, screenshots. | Nothing extra |
 | [Walkthrough](build/features/walkthrough.md) | A 30-second tour of four places after the first reply. | Nothing extra |
@@ -206,7 +206,9 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 **By the owner**
 - Match the boards exactly. Fewer controls, never clutter.
-- The sidebar starts at 383 px. Every screen must work from 228 to 460. People can make it smaller by dragging its edge, down to a slim row of icons or away completely (U58).
+- The sidebar starts at 300 px (the owner, December 25; this wins over the 383 px the boards draw). Every screen must work from 228 to 460. People can make it smaller by dragging its edge, down to a slim row of icons or away completely (U58).
+- **On the Mac and on Windows a strip of 40 px runs along the top of the window** (the owner, December 25; the boards do not draw it): the same strip as in today's Vector, in a deep purple of its own with a line under it, with the Mac's three dots at its left or the Windows buttons at its right. Everything starts under it, so no header keeps room for the window's buttons any more. A browser and Linux have none.
+- **The app's own surfaces carry the purple of the boards** (the owner, December 25). The boards are drawn on a purple wallpaper that shows through their sidebar; the app stands on any wallpaper or none. So the sidebar, the strip, the stage and what lies on them are a little more purple than the values written on the boards. The values are in `packages/ui/src/signature/tokens.css`; the tool that compares boards puts the boards' own values back for its pictures.
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its repository.
 - **Vector says "repository", never "project",** also where a board writes "project" (Dec 23). It is the one wanted difference in words. The boards are not redrawn: `board-shot.ts` reads them that way, so pictures and words are still compared exactly. Another product's own project (Vercel, Supabase, GitLab) keeps its word; names in code and translation keys stay as they are.
 - The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
@@ -217,18 +219,19 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - If two boards disagree about a shared part, the Chat board wins. A unit's own board wins for its own content.
 - The New session headline is "What should we build?".
 - More has: Agent Dashboard, Coordinated runs, MCP, Plugins, Connected tools, Getting started. Ignore older lists on some boards.
-- The boards' alternate looks (`pickers=inside`, `attach=right`, `active=neutral`, `shell=takeover`) are not built. Settings opens beside the sidebar, as its boards show.
+- **Settings opens as its own full screen, without the sidebar** (the owner, December 24; this wins over every text that says otherwise). It is the look the Settings boards draw with `shell=takeover`: the Settings navigation, as wide as the sidebar starts (300 px), with "Back", the person and "Settings", the search and the groups on the left; the page on the right; no header bar. The pages of Settings-More use the same frame.
+- The boards' other alternate looks (`pickers=inside`, `attach=right`, `active=neutral`) are not built.
 - After launch, the old design stays one release as a hidden fallback.
 - The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
 - Control of the cloud computer ends after 30 minutes, a server limit. The screen says so.
-- **Computer use is real in this release, and its command is `/computeragent`.** The boards write `/computer`, which works as the short form. Consent, permissions, per-app questions, Stop, Esc and Take over stay as strict as they are.
+- **Vector Hands is real in this release, and its command is `/hands`** (the owner, December 24). The boards write `/computer`, which still works when typed. Nothing a person reads says "computer use": the name is Vector Hands, always from `Hands.NAME`. Consent, permissions, per-app questions, Stop, Esc and Take over stay as strict as they are.
 - **"/" reaches everything.** With nothing typed the list looks like the board; once you type, matches from every other command follow below.
 - The iOS Simulator comes after the release too. Until then it has no pane, no "/simulator" row, no shortcut and no icon in the header, even where a board draws one. The Simulator board still counts for comparing the frame around it.
 - The Artifacts row opens a full screen, as On-call would have: the same list on the left and the same preview on the right. Inside a session the pane beside the chat stays as its board shows.
 - Plan files are ignored by git. Delete in Artifacts removes the list entry, never the file. Public links leave pictures out.
 - Publishing from this computer waits for a security review. When On-call is built, it registers Slack first.
-- **Open:** "Manual" says it asks before edits and commands, but today it does not. Until the owner decides, do not change it, and write nothing new that claims it asks.
+- **Decided by the owner on 24 December:** "Manual" really asks before Vector edits a file or runs a command, in both designs. It is built on the branch `manual-asks`. Until that is joined, write nothing new that claims it asks; afterwards the boards' words are true and are used.
 
 ## 9. Also needed before release
 

@@ -1,0 +1,110 @@
+/*
+ * Getting started (More board, lines 913 to 953): the meter, the steps, the two buttons and the guide. The dialog, its
+ * header and its scrolling body are the recipe's. Every selector starts with html[data-shell="signature"].
+ */
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] > [data-part="meter"] {
+  flex: none;
+  height: 4px;
+  margin: 0 16px 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] > [data-part="meter"] > span {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--vxs-accent);
+  transition: width var(--vxs-dur-segment) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="step"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 10px 0;
+  box-sizing: border-box;
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="step"]:not(:last-child) {
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="glyph"] {
+  flex: none;
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-done] > [data-part="glyph"] {
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="words"] {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="step-title"] {
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+/* Said, not shown: the glyph shows it. */
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="state"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="detail"],
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="place"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] h3 {
+  margin: 24px 0 4px;
+  font: var(--vxs-type-section);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="where"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  box-sizing: border-box;
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="what"] {
+  flex: 0 0 196px;
+  min-width: 0;
+  font: var(--vxs-type-row);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-dialog="getting-started"] [data-part="place"] {
+  flex: 1;
+  min-width: 0;
+}

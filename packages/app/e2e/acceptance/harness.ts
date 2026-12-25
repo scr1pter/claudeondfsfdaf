@@ -46,7 +46,14 @@ export async function createProject(root: string, name: string) {
   await writeFile(path.join(dir, "README.md"), README)
   // The run's own HOME, so no git config from the computer running the suite applies. Git's error output goes into
   // the error a failed command throws.
-  const env = { PATH: process.env.PATH ?? "", HOME: path.join(root, "home"), GIT_CONFIG_NOSYSTEM: "1" }
+  const env = {
+    PATH: process.env.PATH ?? "",
+    HOME: path.join(root, "home"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    // Vector knows a repository by its first commit. Two made in the same second would otherwise share one, and the app
+    // would take the second for a folder of the first.
+    GIT_COMMITTER_NAME: path.basename(dir),
+  }
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, stdio: ["ignore", "ignore", "pipe"] })
   git("init", "-q", "-b", "main")
   git("add", ".")

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 
 import { getStore } from "./store"
 import { createStoreCache } from "./store-cache"
+import { sameProject } from "./project-path"
 
 const STORE_NAME = "background-tasks"
 const STORE_KEY = "records"
@@ -38,6 +39,8 @@ export type BackgroundTaskRecord = {
   id: string
   kind: BackgroundTaskKind
   projectPath?: string
+  /** The folder in it that the person opened, when that is not the project's top. */
+  openedPath?: string
   taskId?: string
   workspaceId?: string
   workspaceName?: string
@@ -70,6 +73,7 @@ export type BackgroundTaskRecord = {
 export type CreateBackgroundTaskInput = {
   kind: BackgroundTaskKind
   projectPath?: string
+  openedPath?: string
   taskId?: string
   workspaceId?: string
   workspaceName?: string
@@ -163,7 +167,8 @@ export function listBackgroundTasks(scope?: string | { projectPath?: string; tas
   // whole file each time, so it is written only when a run left by an earlier process was just marked interrupted.
   if (normalized.some((record, index) => record !== records[index])) writeRecords(normalized)
   return normalized.filter((record) => {
-    if (projectPath && record.projectPath !== projectPath) return false
+    if (projectPath && !sameProject(record.projectPath, projectPath) && !sameProject(record.openedPath, projectPath))
+      return false
     return record.taskId === taskId
   })
 }
@@ -174,6 +179,7 @@ export function createBackgroundTask(input: CreateBackgroundTaskInput) {
     id: randomUUID(),
     kind: input.kind,
     projectPath: input.projectPath,
+    ...(input.openedPath ? { openedPath: input.openedPath } : {}),
     taskId: input.taskId,
     workspaceId: input.workspaceId,
     workspaceName: input.workspaceName,

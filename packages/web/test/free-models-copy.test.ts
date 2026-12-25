@@ -73,7 +73,8 @@ test("site copy never says every free-model request asks not to train, which sto
   // What replaced them says which models ask not to train, and that the others wait for the acceptance.
   for (const file of ["packages/web/src/components/Lander.astro", "packages/web/src/pages/investors.astro"]) {
     const text = (await Bun.file(root + file).text()).replace(/\s+/g, " ")
-    expect(text).toContain("free models whose providers don't train ask")
+    // A page that says it in short leaves out what the others ask for, and still says which ones may train.
+    if (file.endsWith("investors.astro")) expect(text).toContain("free models whose providers don't train ask")
     expect(text).toMatch(
       /May train on your prompts.? (?:and )?(?:are )?sent only after (?:you accept|the user accepts) that once/,
     )

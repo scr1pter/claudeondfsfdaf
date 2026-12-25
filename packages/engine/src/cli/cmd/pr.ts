@@ -1,7 +1,9 @@
 import { Effect, Schema } from "effect"
 import { PublicSession } from "@vectordevai/schema/public-session"
+import { ghRefusal } from "@vectordevai/core/git"
 import { PublicSessionShare } from "@vectordevai/core/public-session-share"
 import { Location } from "@vectordevai/core/location"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { select, isCancel } from "@clack/prompts"
 import { UI } from "../ui"
@@ -42,6 +44,12 @@ export const PrCommand = effectCmd({
     if (!args["import-session"] && args["session-url"])
       return yield* fail("--session-url cannot be used with --no-import-session")
 
+    // gh connects to GitHub and starts git by itself, past what decides both for Vector (Git.refusal and GitGuard).
+    if (Egress.policy().enabled)
+      return yield* fail(
+        `Vector did not check out PR #${args.number}. While Vector Local is on, it does not start the GitHub CLI, which connects to GitHub and runs a Git that Vector does not check. Run gh pr checkout ${args.number} in your own terminal, then start vector, or turn Vector Local off.`,
+      )
+
     const imported: { sessionID?: string } = {}
     const git = yield* Git.Service
     const worktree = ctx.worktree
@@ -50,28 +58,23 @@ export const PrCommand = effectCmd({
     const localBranchName = `pr/${prNumber}`
     UI.println(`Fetching and checking out PR #${prNumber}...`)
 
-    const checkout = yield* Effect.promise(() =>
-      Process.run(["gh", "pr", "checkout", `${prNumber}`, "--branch", localBranchName, "--force"], { nothrow: true }),
-    )
+    const checkoutArgs = ["pr", "checkout", `${prNumber}`, "--branch", localBranchName, "--force"]
+    const blocked = ghRefusal(checkoutArgs)
+    if (blocked) return yield* fail(blocked)
+    const checkout = yield* Effect.promise(() => Process.run(["gh", ...checkoutArgs], { nothrow: true }))
     if (checkout.code !== 0) {
       return yield* fail(`Failed to checkout PR #${prNumber}. Make sure you have gh CLI installed and authenticated.`)
     }
 
-    const prInfoResult = yield* Effect.promise(() =>
-      Process.text(
-        [
-          "gh",
-          "pr",
-          "view",
-          `${prNumber}`,
-          "--json",
-          "headRepository,headRepositoryOwner,isCrossRepository,headRefName,body",
-        ],
-        { nothrow: true },
-      ),
-    )
+    const viewArgs = [
+      ...["pr", "view", `${prNumber}`, "--json"],
+      "headRepository,headRepositoryOwner,isCrossRepository,headRefName,body",
+    ]
+    const prInfoResult = ghRefusal(viewArgs)
+      ? undefined
+      : yield* Effect.promise(() => Process.text(["gh", ...viewArgs], { nothrow: true }))
 
-    if (prInfoResult.code === 0 && prInfoResult.text.trim()) {
+    if (prInfoResult?.code === 0 && prInfoResult.text.trim()) {
       const prInfo = JSON.parse(prInfoResult.text)
       if (args["import-session"]) {
         const links = publicSessionLinks(typeof prInfo?.body === "string" ? prInfo.body : "")

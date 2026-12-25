@@ -3381,7 +3381,9 @@ function make(input: {
   // --- Changing ---------------------------------------------------------------------------------------------------
 
   const remove = Effect.fn("BrainKnowledge.remove")(function* (place: Brain.Place, id: string) {
-    return yield* forget(place, id, { tombstone: true })
+    const removed = yield* forget(place, id, { tombstone: true })
+    if (removed === "removed") yield* BrainDatabase.scrub(db)
+    return removed
   })
 
   const forget = Effect.fnUntraced(function* (place: Brain.Place, id: string, options: { tombstone: boolean }) {
@@ -3563,7 +3565,7 @@ function make(input: {
       const row = yield* findDocument(place, id)
       if (!row) return "not-found" as const
       if (change.action === "reject") {
-        yield* forget(place, id, { tombstone: true })
+        yield* remove(place, id)
         return "updated" as const
       }
       if (change.action === "keep-suggestions") {

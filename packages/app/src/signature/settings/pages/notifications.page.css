@@ -1,0 +1,26 @@
+/* Settings › Notifications: the two times under Quiet hours sit in from the edge and are shorter. */
+html[data-shell="signature"] [data-vxs-quiet] [data-vxs-settings="row"] {
+  min-height: 48px;
+  padding: 8px 0 8px 16px;
+}
+
+html[data-shell="signature"] [data-vxs-quiet] [data-vxs-settings="row"] > [data-part="text"] > [data-part="title"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-quiet] [data-vxs-settings="select"] {
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] [data-vxs-sounds-off] {
+  padding: 12px 0;
+  color: var(--vxs-text-2);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+/* A list longer than the window (the sounds, the quiet-hours times) scrolls inside it. The shared select menu sets no
+   height, and only lists this long are affected. */
+html[data-shell="signature"] [data-vxs-settings="select-menu"] {
+  max-height: var(--kb-popper-content-available-height);
+  overflow-y: auto;
+}

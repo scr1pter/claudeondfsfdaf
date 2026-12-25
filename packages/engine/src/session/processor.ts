@@ -5,8 +5,9 @@ import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { Image } from "@/image/image"
 import { ComputerSession } from "@/computer/session"
 import { ComputerNativeActions } from "@/computer/native-actions"
+import { ComputerKeys } from "@vectordevai/core/computer/keys"
 import { SessionV1 } from "@vectordevai/core/v1/session"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Context, Scope, Schema, Semaphore } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Context, Option, Queue, Scope, Schema, Semaphore } from "effect"
 import * as Stream from "effect/Stream"
 import { asSchema, type Tool } from "ai"
 import { Agent } from "@/agent/agent"
@@ -15,6 +16,8 @@ import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import { Session } from "./session"
+import { PlanFile } from "./plan-file"
+import { PlanSummary } from "./plan-summary"
 import { LLM } from "./llm"
 import { MessageV2 } from "./message-v2"
 import { isOverflow, refusal } from "./overflow"
@@ -26,6 +29,8 @@ import { SessionAdmission } from "./admission"
 import { SessionStatus } from "./status"
 import { SessionSummary } from "./summary"
 import { Provider } from "@/provider/provider"
+import { ProviderError } from "@/provider/error"
+import { ProviderTransform } from "@/provider/transform"
 import { Question } from "@/question"
 import { errorMessage } from "@/util/error"
 import { NamedError } from "@vectordevai/core/util/error"
@@ -36,18 +41,23 @@ import { Usage, type LLMEvent } from "@vectordevai/llm"
 import { EffectBridge } from "@/effect/bridge"
 import { NativePatch } from "./llm/native-patch"
 import { SessionFork } from "./fork"
+import { PlanDraft } from "@vectordevai/core/session/plan-draft"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { NEXT_STEP_SLACK } from "@vectordevai/core/review/plan"
 import { PINNED_SESSION_PREFIX } from "@vectordevai/core/review/prompt"
 import { providerCredentialAllowed, providerUsable } from "@vectordevai/core/provider-policy"
 import { isFreeModel } from "@vectordevai/schema/free-model"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Auth } from "@/auth"
 import { ModelSlots } from "@vectordevai/core/local-mode/model-slots"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalErrors } from "@vectordevai/core/local-mode/errors"
 import { Token } from "@vectordevai/core/util/token"
 import { POLLING_ACTIONS, TerminalTool } from "@/tool/terminal"
 
 const DOOM_LOOP_THRESHOLD = 3
+// A shorter wait for a model server is over before anyone could read about it.
+const WAIT_SHOWN = "1 second"
 // Tools that change files. Without a snapshot to diff, a successful call to one of these counts as a file change for
 // the spend guard's loop rules.
 const FILE_TOOLS = new Set(["edit", "write", "apply_patch"])
@@ -60,6 +70,8 @@ const COMPUTER_OBSERVATIONS = new Set([
   "read_ui",
   "list_apps",
 ])
+
+const MOVES = new Set(["tab", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown"])
 
 // Screenshot labels, capture IDs and encoded pixels change even when the desktop does not. Both loop guards
 // compare the action's actual target and perceptual frame hash instead. Observations always count as new work.
@@ -83,17 +95,25 @@ function computerSignature(
     }
   }
   const actions = Array.isArray(input.actions) && input.actions.length ? input.actions.filter(isRecord) : [input]
-  const frame = isRecord(metadata.frame) ? metadata.frame.hash : undefined
-  const repeat =
-    actions.length > 0 &&
-    !actions.every((action) => COMPUTER_OBSERVATIONS.has(String(action.action))) &&
-    typeof frame === "string" &&
-    frame.length > 0
+  const frame = isRecord(metadata.frame) && typeof metadata.frame.hash === "string" ? metadata.frame.hash : ""
+  // A model that cannot see pictures gets no frame: the tool keeps a digest of the text it read back instead.
+  const reading = !frame && typeof metadata.reading === "string" ? metadata.reading : ""
+  // Every read numbers the controls anew, so the tool also says what each ref named.
+  const refs: unknown[] = reading && Array.isArray(metadata.refs) ? metadata.refs : []
+  const observes = (action: Record<string, unknown>) => {
+    if (COMPUTER_OBSERVATIONS.has(String(action.action))) return true
+    if (!reading || action.action !== "key") return false
+    // Page keys are how such a model scrolls, and moving around a list or canvas can leave its text as it was.
+    const pressed = ComputerKeys.resolve(String(action.keys).split("+"))
+    return !!pressed && MOVES.has(pressed.key) && pressed.modifiers.every((modifier) => modifier === "shift")
+  }
+  const seen = frame || reading
+  const repeat = actions.length > 0 && !actions.every(observes) && seen.length > 0
   const target = isRecord(metadata.target) ? metadata.target : undefined
   const point = isRecord(metadata.point) ? metadata.point : undefined
   const app = isRecord(metadata.app) ? metadata.app.key : undefined
   const signature = JSON.stringify(
-    actions.map((action) => ({
+    actions.map((action, index) => ({
       action: action.action,
       member: action.member,
       app: actions.length === 1 ? (app ?? action.app) : action.app,
@@ -101,7 +121,7 @@ function computerSignature(
       display: actions.length === 1 ? (metadata.display ?? action.display) : action.display,
       target: actions.length === 1 && target ? { role: target.role, name: target.name } : undefined,
       point: actions.length === 1 && point ? { x: point.x, y: point.y } : { x: action.x, y: action.y },
-      ref: actions.length === 1 && point ? undefined : action.ref,
+      ref: actions.length === 1 && point ? undefined : (refs[index] ?? action.ref),
       path: Array.isArray(action.path)
         ? action.path.map((item) => (isRecord(item) ? { x: item.x, y: item.y } : item))
         : undefined,
@@ -121,7 +141,7 @@ function computerSignature(
   return {
     input: signature,
     output: createHash("sha256")
-      .update(repeat ? `${signature}\n${frame}` : id)
+      .update(repeat ? `${signature}\n${seen}` : id)
       .digest("hex"),
     repeat,
   }
@@ -151,6 +171,8 @@ type Input = {
   assistantMessage: SessionV1.Assistant
   sessionID: SessionID
   model: Provider.Model
+  /** A planning step: it changes no file, and git starts the programs a submodule's own settings name for a snapshot. */
+  planning?: boolean
 }
 
 export interface Interface {
@@ -165,6 +187,8 @@ type ToolCall = {
   sessionID: SessionV1.ToolPart["sessionID"]
   done: Deferred.Deferred<void>
   writes: Semaphore.Semaphore
+  // Reads a plan while it is written, for whoever watches (SessionPlan.Draft).
+  draft?: ReturnType<typeof PlanDraft.reader>
 }
 
 interface ProcessorContext extends Input {
@@ -252,9 +276,10 @@ const layer = Layer.effect(
       Fiber.await(fiber).pipe(Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value : undefined)))
 
     const create = Effect.fn("SessionProcessor.create")(function* (input: Input) {
+      const track = input.planning ? Effect.succeed(undefined) : snapshot.track()
       // The opening snapshot is taken while the request is built and sent rather than before it. The AI SDK may run
       // tools before it emits start-step, so tools are held until it lands instead (see `gate` in process).
-      const opening = yield* enqueue(input.sessionID, snapshot.track())
+      const opening = yield* enqueue(input.sessionID, track)
       // The line this model's requests wait in at its server, read the way the provider holds them, so every request
       // that waits in it is named: the user's turn, or a subagent's in a child session. On a server someone hosts the
       // agent also needs its fixed prompt to fit, and its errors come with their fix. A cloud API with no configured
@@ -325,10 +350,15 @@ const layer = Layer.effect(
               aborted,
             })
 
+      const refusesThoughts = (e: unknown) => {
+        const error = parse(e).data
+        return "message" in error && ProviderError.refusesThoughts(error)
+      }
+
       // The hash of the step's opening snapshot, taking one if this step has none yet.
       const opened = Effect.fnUntraced(function* () {
         if (ctx.snapshot) return ctx.snapshot
-        const fiber = ctx.opening ?? (yield* enqueue(ctx.sessionID, snapshot.track()))
+        const fiber = ctx.opening ?? (yield* enqueue(ctx.sessionID, track))
         ctx.opening = undefined
         ctx.snapshot = yield* result(fiber)
         return ctx.snapshot
@@ -448,6 +478,8 @@ const layer = Layer.effect(
             attachments: output.attachments,
           },
         })
+        if (match.part.tool === "plan_write" || match.part.tool === "plan_step")
+          yield* PlanSummary.sync(session, ctx.sessionID)
         if (match.part.tool === "computer")
           yield* computerSessions.markCompleted(ctx.sessionID, ctx.assistantMessage.parentID)
         yield* settleToolCall(toolCallID)
@@ -713,16 +745,33 @@ const layer = Layer.effect(
             yield* finishReasoning(value.id)
             return
 
-          case "tool-input-start":
+          case "tool-input-start": {
             if (ctx.assistantMessage.summary) {
               throw new Error(`Tool call not allowed while generating summary: ${value.name}`)
             }
-            yield* ensureToolCall(value)
+            const started = yield* ensureToolCall(value)
+            // A stream that is tried again can name its call as the one that broke off did.
+            started.call.draft = undefined
             return
+          }
 
-          case "tool-input-delta":
-            yield* ensureToolCall(value)
+          case "tool-input-delta": {
+            const written = yield* ensureToolCall(value)
+            if (!input.planning || value.name !== "plan_write") return
+            const directory = ctx.assistantMessage.path.cwd
+            const draft = (written.call.draft ??= PlanDraft.reader((path) => PlanFile.inside(path, directory)))(
+              value.text,
+            )
+            if (!draft) return
+            yield* session.updatePartDelta({
+              sessionID: written.call.sessionID,
+              messageID: written.call.messageID,
+              partID: written.call.partID,
+              field: SessionPlan.DRAFT_FIELD,
+              delta: JSON.stringify(draft) + "\n",
+            })
             return
+          }
 
           case "tool-input-end": {
             yield* ensureToolCall(value)
@@ -849,6 +898,9 @@ const layer = Layer.effect(
               attachments: attachments.length ? attachments : undefined,
             }
             yield* completeToolCall(value.id, output)
+            // A Stop is not a denial, so continue_loop_on_deny has no say. The code alone does not end the turn: a
+            // conversation that only waited for the computer gets it too, and keeps its turn (INV-R1).
+            if (computer && output.metadata.ended === true) ctx.blocked = true
             if (computer && toolCall) yield* checkComputerLoop(toolCall.part, output.metadata)
             return
           }
@@ -928,7 +980,7 @@ const layer = Layer.effect(
                 const work = yield* enqueue(
                   ctx.sessionID,
                   Effect.gen(function* () {
-                    const closing = yield* snapshot.track()
+                    const closing = yield* track
                     if (closing) yield* session.updatePart({ ...stepFinish, snapshot: closing })
                     const from = start ?? (opening ? yield* result(opening) : undefined)
                     const changed = from ? yield* recordPatch(from) : false
@@ -978,6 +1030,11 @@ const layer = Layer.effect(
             )
             if (
               !ctx.assistantMessage.summary &&
+              // A finished answer needs no more room, and the next message compacts before its own request. One that was
+              // cut off goes on behind the summary.
+              (value.reason === "tool-calls" ||
+                value.reason === "length" ||
+                ctx.stepTools.some((item) => !item.providerExecuted)) &&
               isOverflow({ cfg: yield* config.get(), tokens: usage.tokens, model: ctx.model })
             ) {
               ctx.needsCompaction = true
@@ -1098,7 +1155,15 @@ const layer = Layer.effect(
             ctx.sessionID,
             Effect.gen(function* () {
               const from = start ?? (opening ? yield* result(opening) : undefined)
-              if (from) yield* recordPatch(from)
+              if (!from || !(yield* recordPatch(from))) return
+              // No closing snapshot was recorded for this step, so the request's changes are counted up to now.
+              yield* summary
+                .summarize({
+                  sessionID: ctx.sessionID,
+                  messageID: ctx.assistantMessage.parentID,
+                  to: yield* snapshot.track(),
+                })
+                .pipe(Effect.ignore)
             }),
           )
           yield* Fiber.await(work)
@@ -1186,7 +1251,8 @@ const layer = Layer.effect(
       })
 
       // Each tool call first waits for the session's queued snapshot work, so it never changes a file before the
-      // snapshot that records the file's earlier state. The wrapped tool keeps its native-patch provenance.
+      // snapshot that records the file's earlier state. A call whose response was stopped while it waited never starts.
+      // The wrapped tool keeps its native-patch provenance.
       const gate = (tools: Record<string, Tool>, bridge: EffectBridge.Shape) =>
         Object.fromEntries(
           Object.entries(tools).map(([name, item]) => {
@@ -1196,7 +1262,10 @@ const layer = Layer.effect(
               ...item,
               execute: (args, options) =>
                 queues.has(ctx.sessionID)
-                  ? bridge.promise(settle(ctx.sessionID)).then(() => execute(args, options))
+                  ? bridge.promise(settle(ctx.sessionID)).then(() => {
+                      if (options.abortSignal?.aborted) throw options.abortSignal.reason
+                      return execute(args, options)
+                    })
                   : execute(args, options),
             }
             NativePatch.carry(item, gated)
@@ -1236,9 +1305,55 @@ const layer = Layer.effect(
           yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error: ctx.assistantMessage.error })
           return "stop" as const
         }
+        const turns = yield* Queue.unbounded<boolean>()
         const model = line
-          ? Provider.withPriority(streamInput.model, parentID ? "subagent" : "user")
+          ? Provider.withPriority(streamInput.model, parentID ? "subagent" : "user", (waits) =>
+              Queue.offerUnsafe(turns, waits),
+            )
           : streamInput.model
+        let messages = streamInput.messages
+        let unsigned = false
+        // The model refused thoughts it signed behind another history. All of them go, from this request and from what is
+        // stored, so that the next step is not refused again. A Stop in between leaves the rest for the next refusal.
+        const unsign = Effect.gen(function* () {
+          unsigned = true
+          messages = ProviderTransform.unsigned(messages)
+          const stored = yield* session.messages({ sessionID: ctx.sessionID }).pipe(Effect.orElseSucceed(() => []))
+          const parts = stored.flatMap((message) =>
+            message.info.role === "assistant" &&
+            message.info.providerID === input.model.providerID &&
+            message.info.modelID === input.model.id
+              ? message.parts
+              : [],
+          )
+          yield* forks.refused(ctx.sessionID)
+          for (const part of parts) {
+            if (MessageV2.unsigned(part) === part) continue
+            // Read again, since a background agent can write its state on its card meanwhile.
+            const fresh = yield* session.getPart({
+              sessionID: part.sessionID,
+              messageID: part.messageID,
+              partID: part.id,
+            })
+            if (fresh) yield* session.updatePart(MessageV2.unsigned(fresh))
+          }
+          yield* Effect.logInfo("signed thoughts refused, sent again without them", { "session.id": ctx.sessionID })
+        })
+        // Says that the turn waits for the model server, once it has waited a moment, and that it no longer does.
+        const tellWaits = Effect.gen(function* () {
+          if (!(yield* Queue.take(turns))) return
+          if (Option.isSome(yield* Queue.take(turns).pipe(Effect.timeoutOption(WAIT_SHOWN)))) return
+          const host = line ? new URL(line.origin).hostname : ""
+          yield* status.set(ctx.sessionID, {
+            type: "busy",
+            waiting: {
+              model: streamInput.model.name,
+              ...(LocalPolicy.hostClass(host) === "this-computer" ? {} : { host }),
+            },
+          })
+          yield* Queue.take(turns)
+          yield* status.set(ctx.sessionID, { type: "busy" })
+        }).pipe(Effect.forever)
 
         return yield* Effect.gen(function* () {
           yield* Effect.uninterruptibleMask((restore) =>
@@ -1254,53 +1369,79 @@ const layer = Layer.effect(
                 return
               }
               yield* restore(status.set(ctx.sessionID, { type: "busy" }))
-              // This body is re-entered on every retry. Refusal is a normal stop, never a retryable provider error.
-              const lease = admission?.admit({
+              const request = {
                 messageID: input.assistantMessage.id,
                 model: input.model,
                 tools: Object.keys(streamInput.tools),
-              })
+              }
+              // This body is re-entered on every retry. Refusal is a normal stop, never a retryable provider error.
+              let lease = admission?.admit(request)
+              while (Effect.isEffect(lease)) {
+                yield* restore(lease)
+                const stoppedMeanwhile = yield* guard.stopped(ctx.sessionID)
+                if (stoppedMeanwhile) {
+                  yield* stopTurn(stoppedMeanwhile)
+                  return
+                }
+                lease = admission?.admit(request)
+              }
               if (admission && !lease) {
                 denied = true
                 return
               }
               if (lease) attempt = { cost: 0, context: 0, cached: 0, complete: false }
               observe = lease?.observe
+              const send = Effect.suspend(() =>
+                llm
+                  .stream({
+                    ...streamInput,
+                    messages,
+                    model,
+                    // Hidden SDK retries would bypass the per-attempt admission boundary.
+                    ...(admission ? { retries: 0 } : {}),
+                    ...(lease?.reviewFirstRequest ? { reviewFirstRequest: lease.reviewFirstRequest } : {}),
+                    tools: lease?.tools
+                      ? Object.fromEntries(Object.entries(tools).filter(([name]) => lease.tools?.includes(name)))
+                      : tools,
+                    accepted: () => {
+                      // Successful HTTP acceptance can precede the SDK's first step-start chunk.
+                      ctx.started ??= new Usage({})
+                      streamInput.accepted?.()
+                    },
+                    started: (usage) => {
+                      ctx.started = Usage.from(usage)
+                      if (attempt)
+                        observe?.(
+                          attempt.cost +
+                            Session.getUsage({
+                              model: ctx.model,
+                              usage: ctx.started,
+                              metadata: ctx.started.providerMetadata,
+                            }).cost,
+                        )
+                    },
+                  })
+                  .pipe(
+                    Stream.tap((event) => handleEvent(event)),
+                    Stream.takeUntil(() => ctx.needsCompaction),
+                    Stream.runDrain,
+                    (drained) => (line ? Effect.raceFirst(drained, tellWaits) : drained),
+                  ),
+              )
               yield* restore(
-                Effect.suspend(() =>
-                  llm
-                    .stream({
-                      ...streamInput,
-                      model,
-                      // Hidden SDK retries would bypass the per-attempt admission boundary.
-                      ...(admission ? { retries: 0 } : {}),
-                      ...(lease?.reviewFirstRequest ? { reviewFirstRequest: lease.reviewFirstRequest } : {}),
-                      tools: lease?.tools
-                        ? Object.fromEntries(Object.entries(tools).filter(([name]) => lease.tools?.includes(name)))
-                        : tools,
-                      accepted: () => {
-                        // Successful HTTP acceptance can precede the SDK's first step-start chunk.
-                        ctx.started ??= new Usage({})
-                        streamInput.accepted?.()
-                      },
-                      started: (usage) => {
-                        ctx.started = Usage.from(usage)
-                        if (attempt)
-                          observe?.(
-                            attempt.cost +
-                              Session.getUsage({
-                                model: ctx.model,
-                                usage: ctx.started,
-                                metadata: ctx.started.providerMetadata,
-                              }).cost,
-                          )
-                      },
-                    })
-                    .pipe(
-                      Stream.tap((event) => handleEvent(event)),
-                      Stream.takeUntil(() => ctx.needsCompaction),
-                      Stream.runDrain,
-                    ),
+                send.pipe(
+                  // Sent again under the same admission: the provider refused the request before it did or billed
+                  // anything, and a review's report gets one attempt only.
+                  Effect.catchCauseIf(
+                    (cause) => !unsigned && !Cause.hasInterrupts(cause) && refusesThoughts(Cause.squash(cause)),
+                    () =>
+                      Effect.gen(function* () {
+                        yield* unsign
+                        const stop = yield* guard.stopped(ctx.sessionID)
+                        if (stop) return yield* stopTurn(stop)
+                        yield* send
+                      }),
+                  ),
                 ),
               ).pipe(
                 Effect.onExit((exit) =>
@@ -1343,6 +1484,7 @@ const layer = Layer.effect(
                 provider: input.model.providerID,
                 parse,
                 set: (info) => {
+                  admission?.retrying?.()
                   return status.set(ctx.sessionID, {
                     type: "retry",
                     attempt: info.attempt,
@@ -1402,7 +1544,10 @@ function explain(error: ReturnType<typeof MessageV2.fromError>, model: string, o
 
 // The part of every request an agent makes that does not change from step to step: the system prompt LLMRequestPrep
 // builds (the agent's own prompt or the model's, then the stable and per-session parts) and the tool definitions.
-const fixedTokens = (input: LLM.StreamInput) =>
+/** The tokens a request takes whatever its conversation: its system prompt and tool definitions. */
+export const fixedTokens = (
+  input: Pick<LLM.StreamInput, "tools" | "agent" | "model" | "stableSystem" | "system" | "user">,
+) =>
   Effect.promise(async () => {
     const tools = await Promise.all(
       Object.entries(input.tools).map(async ([name, item]) =>

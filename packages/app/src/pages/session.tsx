@@ -1,6 +1,7 @@
 import type { Project, UserMessage } from "@vectordevai/sdk/v2"
+import { useDialogContext } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createQuery, skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
+import { skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
 import {
   batch,
   ErrorBoundary,
@@ -23,7 +24,7 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { debounce } from "@solid-primitives/scheduled"
 import { useLocal } from "@/context/local"
 import { FileProvider, selectionFromLines, useFile, type FileSelection, type SelectedLineRange } from "@/context/file"
-import { createStore, reconcile } from "solid-js/store"
+import { createStore, reconcile, unwrap } from "solid-js/store"
 import type { SessionReviewLineComment } from "@vectordevai/session-ui/session-review"
 import { ResizeHandle } from "@vectordevai/ui/resize-handle"
 import { Select } from "@vectordevai/ui/select"
@@ -36,21 +37,42 @@ import { Button } from "@vectordevai/ui/button"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { TextField } from "@vectordevai/ui/text-field"
 import { showToast } from "@/utils/toast"
+import { createObservedQuery } from "@/utils/observed-query"
+import { MessageOrder } from "@vectordevai/core/session/message-order"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useSignature } from "@/signature/flag"
+import { handFocus } from "@/signature/frame/hand-focus"
+import { setPanelFacts } from "@/signature/session/panel-slots"
+import { RouteStage } from "@/signature/frame/route-stage"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
+import { agentSource } from "@/signature/data/agent-folders"
 import { SignatureHeader } from "@/signature/header"
+import { isBrowserShot } from "@/signature/screens/browser/steps"
+import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
+import { PlanChanges } from "@/signature/screens/plan/plan-rows"
+import { panels } from "@/signature/registry/load.glob"
+import { PANEL_WIDTH } from "@/signature/registry/panels"
+import { ChatPlace } from "@/signature/session/chat-place"
+import { useOpeningWidth } from "@/signature/session/panel-width"
+import { TasksPane } from "@/signature/screens/tasks"
+import { GitOffer } from "@/signature/panels/git-offer"
+import { SessionContextPopup } from "@/components/session/session-context-popup"
+import { useUndoFiles } from "@/components/session/undo-files-dialog"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
 import { useServerSync } from "@/context/server-sync"
+import { useProjectTrust } from "@/context/project-trust"
 import { useLanguage } from "@/context/language"
-import { useLayout } from "@/context/layout"
+import { DEFAULT_SESSION_WIDTH, useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
 import { useNotification } from "@/context/notification"
 import { PermissionProvider } from "@/context/permission"
+import { useSettleMode } from "@/context/settle-mode"
 import { PromptProvider, usePrompt } from "@/context/prompt"
 import { usePlatform } from "@/context/platform"
 import { SDKProvider, useSDK } from "@/context/sdk"
@@ -61,9 +83,20 @@ import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
 import { TerminalProvider, useTerminal } from "@/context/terminal"
 import { PromptInput } from "@/components/prompt-input"
-import { type FollowupDraft, queueEnabled, showComputerRefusal } from "@/components/prompt-input/submit"
+import {
+  type FollowupDraft,
+  isCommand,
+  putBack,
+  queueEnabled,
+  restorePastes,
+  showComputerRefusal,
+  stillWaits,
+  terminalBox,
+} from "@/components/prompt-input/submit"
+import { cameInFront, inFront, promptWords, same } from "@/components/prompt-input/submission-state"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { openComputerSetup } from "@/features/computer/open-setup"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { useGlobal } from "@/context/global"
 import { firstSteerNotice, steerSupported } from "@/features/background-tasks/engine-capabilities"
 import { lastRunEnded, previewText } from "@/features/followup/followup-model"
@@ -83,33 +116,52 @@ import {
   shouldShowFileTree,
   typingTerminal,
 } from "@/pages/session/helpers"
-import { checkCommitMessage, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
+import {
+  checkCommitMessage,
+  commitTarget,
+  commitWarning,
+  leftOutText,
+  type CommitCheck,
+} from "@/pages/session/commit-check"
+import { readVcsChanges, vcsKey } from "@/pages/session/vcs-changes"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
-import { createTimelineModel } from "@/pages/session/timeline/model"
+import { createTimelineModel, messagePlace } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import "@/pages/session/session-registrations"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
+import { BrowserStage } from "@/signature/screens/browser/browser-stage"
+import { askCopies, browserRuns, chatInCard, onCopyAsks, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
-import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
+import { backgroundTasksPane, DOCKED_WIDTH } from "@/features/background-tasks/background-tasks-state"
 import { BackgroundTasksProvider } from "@/features/background-tasks/use-background-tasks"
 import { SessionReviewEmptyChangesV2 } from "@vectordevai/session-ui/v2/session-review-empty-changes-v2"
 import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-review-empty-no-git-v2"
 import { ReviewPanelV2 } from "@/pages/session/v2/review-panel-v2"
+import { createReviewBlockActions } from "@/pages/session/v2/review-blocks"
 import { createReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
+import { fitsBesideChat, MIN_CHAT_WIDTH, MIN_REVIEW_PANEL_WIDTH } from "@/pages/session/chat-room"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useTerminalRequests } from "@/features/agents/terminal-requests"
+import { messageAtCursor } from "@/pages/session/message-cursor"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
 import { SessionTaskCommands, useSessionCommands } from "@/pages/session/use-session-commands"
 import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
-import { extractPromptFromParts } from "@/utils/prompt"
-import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
+import { extractPromptFromParts, ranCommand, takenBack } from "@/utils/prompt"
+import {
+  formatServerError,
+  isFolderGoneError,
+  isLocalSessionNotFoundError,
+  isPassingError,
+  isSessionNotFoundError,
+} from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
+import { stopWaits } from "@/utils/stop-signal"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { createSessionOwnership } from "./session/session-ownership"
 import { createSessionLineage } from "./session/session-lineage"
@@ -118,7 +170,10 @@ import { composerTakes, handoffPrompt, onComposerPrompt } from "@/utils/composer
 type ChangeMode = "git" | "branch" | "turn"
 type VcsMode = "git" | "branch"
 
-const MIN_REVIEW_PANEL_WIDTH = 240
+// What a panel that opens at its board's width leaves the chat, while a panel this wide still fits beside it. A person
+// can drag the chat narrower.
+const MIN_OPENING_CHAT_WIDTH = 360
+const MIN_OPENING_PANEL_WIDTH = 440
 
 const sessionViewState = () => ({
   messageId: undefined as string | undefined,
@@ -131,9 +186,9 @@ function isCurrentSessionNotFoundError(error: unknown, sessionID: string | undef
   return isSessionNotFoundError(error, sessionID) || isLocalSessionNotFoundError(error, sessionID)
 }
 
-async function runPromptRollbackMutation<T, R>(input: {
-  capturePrompt: () => { current: () => T[]; set: (value: T[]) => void; reset: () => void }
-  optimistic: (prompt: { set: (value: T[]) => void; reset: () => void }) => void
+async function runPromptRollbackMutation<R>(input: {
+  capturePrompt: () => Parameters<typeof putBack>[0]
+  optimistic: (prompt: Parameters<typeof putBack>[0]) => void
   request: () => Promise<R>
   complete: (result: R) => void
   rollback: () => void
@@ -141,14 +196,19 @@ async function runPromptRollbackMutation<T, R>(input: {
 }) {
   const prompt = input.capturePrompt()
   const previous = prompt.current().slice()
+  const terminal = prompt.terminal()
   batch(() => input.optimistic(prompt))
+  const shown = prompt.current().slice()
   await input
     .request()
     .then(input.complete)
     .catch((error) => {
       batch(() => {
         input.rollback()
+        // Words written meanwhile are nowhere else.
+        if (!same(prompt.current(), shown)) return
         prompt.set(previous)
+        prompt.setShell(terminal)
       })
       input.fail(error)
     })
@@ -179,39 +239,96 @@ function SessionRouteErrorBoundary(
   props: ParentProps<{ sessionID?: string; serverKey?: ServerConnection.Key; padded?: boolean }>,
 ) {
   const settings = useSettings()
+  const signature = useSignature()
+  const servers = useGlobal().servers
+  const sync = useServerSync()
   return (
     <ErrorBoundary
-      fallback={(error) =>
-        settings.general.newLayoutDesigns() ? (
+      fallback={(error, reset) => {
+        // One route shows every session of a server: another session starts afresh, not on this one's error.
+        createEffect(on(() => props.sessionID, reset, { defer: true }))
+        // One its server could not be asked for comes once the server is back.
+        createEffect(
+          on(
+            () => props.serverKey && servers.health[props.serverKey]?.healthy,
+            (healthy, before) => {
+              if (signature() && healthy && before === false) reset()
+            },
+          ),
+        )
+        // The event stream sees a short outage that the health check misses.
+        createEffect(
+          on(
+            () => sync().reconnects(),
+            () => {
+              if (signature()) reset()
+            },
+            { defer: true },
+          ),
+        )
+        return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
+            <Show when={signature()}>
+              <SignatureHeader kind="place" />
+            </Show>
             <SessionPanelFrame newLayout raised={!!props.sessionID}>
-              <SessionErrorFallback error={error} sessionID={props.sessionID} serverKey={props.serverKey} />
+              <SessionErrorFallback
+                error={error}
+                sessionID={props.sessionID}
+                serverKey={props.serverKey}
+                onRetry={reset}
+              />
             </SessionPanelFrame>
           </SessionRouteFrame>
         ) : (
           <ErrorPage error={error} />
         )
-      }
+      }}
     >
       {props.children}
     </ErrorBoundary>
   )
 }
 
-function SessionErrorFallback(props: { error: unknown; sessionID?: string; serverKey?: ServerConnection.Key }) {
+function SessionErrorFallback(props: {
+  error: unknown
+  sessionID?: string
+  serverKey?: ServerConnection.Key
+  onRetry: () => void
+}) {
   const language = useLanguage()
   const server = useServer()
   const tabs = useTabs()
+  const conn = createMemo(() =>
+    server.list.find((item) => ServerConnection.key(item) === (props.serverKey ?? server.key)),
+  )
   const displayServer = createMemo(() => {
-    const key = props.serverKey ?? server.key
-    const conn = server.list.find((item) => ServerConnection.key(item) === key)
-    return conn ? serverName(conn) : key
+    const found = conn()
+    return found ? serverName(found) : (props.serverKey ?? server.key)
   })
+  const signature = useSignature()
+  const navigate = useNavigate()
   const closeTab = () => {
     if (!props.sessionID) return
-    tabs.removeSessionTab({ server: props.serverKey ?? server.key, sessionId: props.sessionID })
+    const key = props.serverKey ?? server.key
+    // A link to a session that was never found has no tab, so there is none to go on to.
+    if (!tabs.store.some((tab) => tab.type === "session" && tab.server === key && tab.sessionId === props.sessionID))
+      return navigate("/")
+    tabs.removeSessionTab({ server: key, sessionId: props.sessionID })
   }
+  if (signature() && isFolderGoneError(props.error))
+    return (
+      <SessionNotFound
+        gone
+        server={conn() ?? displayServer()}
+        sessionID={props.sessionID}
+        onRetry={props.onRetry}
+        onClose={closeTab}
+      />
+    )
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
+    if (signature())
+      return <SessionNotFound server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />
     return (
       <div class="flex-1 min-h-0 overflow-hidden">
         <div class="h-full px-6 pb-42 -mt-4 flex flex-col items-center justify-center text-center gap-4">
@@ -238,12 +355,15 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
       </div>
     )
   }
-  return <ErrorPage error={props.error} />
+  return (
+    <ErrorPage error={props.error} onRetry={signature() && isPassingError(props.error) ? props.onRetry : undefined} />
+  )
 }
 
 function ResolvedTargetSessionRoute() {
   const params = useParams<{ serverKey: string; id: string }>()
   const settings = useSettings()
+  const signature = useSignature()
   const tabs = useTabs()
   const sync = useServerSync()
   const serverKey = createMemo(() => requireServerKey(params.serverKey))
@@ -274,6 +394,17 @@ function ResolvedTargetSessionRoute() {
       <Show when={helper()}>
         {(session) => <Navigate href={session().parentID ? sessionHref(serverKey(), session().parentID!) : "/"} />}
       </Show>
+      {/* The app's list does not have this session, so its server is asked first, and that can take a while. */}
+      <Show when={signature() && !current()}>
+        <SessionRouteFrame>
+          <SignatureHeader kind="place" />
+          <SessionPanelFrame newLayout>
+            <div data-vxs-session-lookup class="flex-1 min-h-0">
+              <ChatPlace failed={false} centered onRetry={() => {}} />
+            </div>
+          </SessionPanelFrame>
+        </SessionRouteFrame>
+      </Show>
       {/* Non-keyed: closes only while the target's directory is unknown (uncached
           lineage mid-resolution), which tears down the workspace subtree including
           the terminal. Same-workspace tab switches keep it open because warm
@@ -302,7 +433,9 @@ function TargetSessionPage() {
   const serverSDK = useServerSDK()
   return (
     <Show when={`${serverSDK().scope}\0${sdk().directory}`} keyed>
-      <SessionPage />
+      <RouteStage>
+        <SessionPage />
+      </RouteStage>
     </Show>
   )
 }
@@ -348,7 +481,7 @@ function SessionRouteFrame(props: ParentProps<{ padded?: boolean }>) {
     <div
       data-vector-session-route
       data-vxs-session-route={signature() ? "" : undefined}
-      class="relative size-full overflow-hidden flex flex-col"
+      class="relative size-full overflow-clip flex flex-col"
     >
       {props.children}
     </div>
@@ -371,12 +504,15 @@ function SessionPanelFrame(props: ParentProps<{ newLayout: boolean; raised?: boo
   )
 }
 
-function CommitToMainDialog(props: {
+function CommitDialog(props: {
+  /** "Commit to <branch>", as on the button that opens it. */
+  label: string
   defaultMessage: string
   onConfirm: (message: string) => void
   check: (message: string) => Promise<CommitCheck>
 }) {
   const dialog = useDialog()
+  const dialogContext = useDialogContext()
   const [message, setMessage] = createSignal(props.defaultMessage)
   const [checking, setChecking] = createSignal(false)
   // What the posting check said about the message as it stands; editing the message checks it again.
@@ -384,13 +520,20 @@ function CommitToMainDialog(props: {
   const valid = () => message().trim().length > 0 && !checking()
   const warning = () => (warned()?.message === message().trim() ? warned()?.warning : undefined)
 
+  const closed = new AbortController()
+  onCleanup(() => closed.abort())
+
   const submit = async () => {
     if (!valid()) return
     const value = message().trim()
     if (!warning()) {
       setChecking(true)
       const result = await props.check(value)
+      // Closed while the check ran: that is a no.
+      if (closed.signal.aborted || !dialogContext.isOpen()) return
       setChecking(false)
+      // The message was edited while the check ran: what was checked is not what would go out.
+      if (value !== message().trim()) return
       if (result.status !== "clean") {
         setWarned({ message: value, warning: commitWarning(result) })
         return
@@ -401,8 +544,8 @@ function CommitToMainDialog(props: {
   }
 
   return (
-    <Dialog title="Commit to main">
-      <div class="flex flex-col gap-4 min-w-96">
+    <Dialog title={props.label} class="vector-commit-dialog">
+      <div data-slot="commit-form" class="flex flex-col gap-4 min-w-96">
         <TextField
           label="Commit message"
           multiline
@@ -430,16 +573,20 @@ function CommitToMainDialog(props: {
             </div>
           )}
         </Show>
-        <div class="text-13-regular text-text-weak" style={{ "line-height": "var(--line-height-normal)" }}>
+        <div
+          data-slot="commit-note"
+          class="text-13-regular text-text-weak"
+          style={{ "line-height": "var(--line-height-normal)" }}
+        >
           Stages every change and commits it to the current branch. This is reversible with{" "}
           <code>git reset --soft HEAD~1</code>.
         </div>
-        <div class="flex justify-end gap-2">
+        <div data-slot="commit-actions" class="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => dialog.close()}>
             Cancel
           </Button>
           <Button disabled={!valid()} onClick={() => void submit()}>
-            {checking() ? "Checking…" : (warning()?.button ?? "Commit to main")}
+            {checking() ? "Checking…" : (warning()?.button ?? props.label)}
           </Button>
         </div>
       </div>
@@ -457,12 +604,14 @@ export default function Page() {
   const dialog = useDialog()
   const language = useLanguage()
   const sdk = useSDK()
+  const settle = useSettleMode()
   const serverSDK = useServerSDK()
   const settings = useSettings()
   const servers = useGlobal().servers
   const platform = usePlatform()
   const prompt = usePrompt()
   const comments = useComments()
+  const trust = useProjectTrust()
   const terminal = useTerminal()
   const [searchParams, setSearchParams] = useSearchParams<{ prompt?: string }>()
   const location = useLocation()
@@ -552,11 +701,14 @@ export default function Page() {
   )
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
+  // Today's design has tabs for the changes below that width. Signature draws the side panel there too, over the
+  // conversation (panel-host.css): what a button lights is on screen.
+  const hasSidePanel = createMemo(() => isDesktop() || signature())
   const size = createSizing()
-  const desktopReviewOpen = createMemo(() => isDesktop() && view().reviewPanel.opened())
+  const desktopReviewOpen = createMemo(() => hasSidePanel() && view().reviewPanel.opened())
   const desktopFileTreeOpen = createMemo(
     () =>
-      isDesktop() &&
+      hasSidePanel() &&
       shouldShowFileTree({
         visible: settings.visibility.fileTree(),
         opened: layout.fileTree.opened(),
@@ -564,6 +716,44 @@ export default function Page() {
   )
   const desktopSidePanelOpen = createMemo(() => desktopReviewOpen() || desktopFileTreeOpen())
   const desktopCodespaceOpen = createMemo(() => desktopReviewOpen() && tabs().active() === "codespace")
+  const least = createMemo(
+    () => (signature() && panels.forTab(tabs().active() ?? "review")?.least) || MIN_REVIEW_PANEL_WIDTH,
+  )
+  // The row the chat, the panel and the docked Tasks pane share.
+  let split: HTMLDivElement | undefined
+  const [splitWidth, setSplitWidth] = createSignal<number>()
+  createResizeObserver(
+    () => (signature() && (desktopReviewOpen() || backgroundTasksPane.opened()) ? split : undefined),
+    () => setSplitWidth(split?.offsetWidth),
+  )
+  // Docked Tasks leaves the chat its least width: with less room it floats over the chat. Its narrow width counts, since
+  // an expanded one takes only what the chat can spare. The browser's full view has no chat beside it.
+  createEffect(() => {
+    const width = splitWidth()
+    backgroundTasksPane.setCrowded(
+      signature() &&
+        isDesktop() &&
+        !!width &&
+        backgroundTasksPane.opened() &&
+        !browserRuns(sessionKey()) &&
+        width - DOCKED_WIDTH < MIN_CHAT_WIDTH,
+    )
+  })
+  onCleanup(() => backgroundTasksPane.setCrowded(false))
+  // A wide window has no room for both either, once the sidebar and Tasks have taken theirs.
+  const crowded = createMemo(() => {
+    const width = splitWidth()
+    if (!width || !isDesktop() || !desktopReviewOpen() || browserRuns(sessionKey())) return false
+    return params.id ? !fitsBesideChat(width, least()) : width < MIN_CHAT_WIDTH + least()
+  })
+  // The editor has the stage in any window, and its own place for the conversation.
+  const panelCovers = createMemo(() => (!isDesktop() || crowded()) && desktopSidePanelOpen() && !desktopCodespaceOpen())
+  // The message box it covers lets go of the keyboard, which goes along to the panel.
+  createEffect(
+    on(panelCovers, (covers) => covers && handFocus(() => {}, ['#review-panel [role="tab"][aria-selected="true"]']), {
+      defer: true,
+    }),
+  )
   // The docked Background tasks pane is the split row's last column, mounted
   // here rather than as a side-panel tab, so it never touches the side panel's
   // own tabs. The conversation gives up its width; the review panel is flex-1
@@ -571,29 +761,80 @@ export default function Page() {
   const tasksPaneReserve = createMemo(() =>
     isDesktop() && params.id ? backgroundTasksPane.dockedReserve() : undefined,
   )
+  const paneWidth = useOpeningWidth({
+    open: desktopReviewOpen,
+    pane: () => {
+      const pane = panels.forTab(tabs().active() ?? "review")
+      return { width: pane?.width ?? PANEL_WIDTH, chat: pane?.chat }
+    },
+  })
+  const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
+  let conversationColumn: HTMLDivElement | undefined
+  // How wide that column is drawn: what the separator between it and the panel says it is.
+  const [chatWidth, setChatWidth] = createSignal<number>()
+  createResizeObserver(
+    () => (signature() && desktopReviewOpen() ? conversationColumn : undefined),
+    () => setChatWidth(conversationColumn?.offsetWidth),
+  )
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
+    if (panelCovers()) return reserve ? `calc(100%${less})` : "100%"
     // Codespace (the editor) takes the whole surface: collapse the session chat pane.
     if (desktopCodespaceOpen()) return "0px"
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
-    if (desktopReviewOpen()) {
-      // With Background tasks docked beside it, the review keeps a usable width
-      // and the conversation gives up the difference instead.
-      const floor = reserve ? Math.max(MIN_REVIEW_PANEL_WIDTH, 360) : MIN_REVIEW_PANEL_WIDTH
-      return `min(${layout.session.width()}px, max(280px, calc(100% - ${floor}px${less})))`
+    // With Background tasks docked beside it, the review keeps a usable width
+    // and the conversation gives up the difference instead.
+    const floor = reserve ? Math.max(least(), 360) : least()
+    // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
+    const opening = desktopReviewOpen() ? openingWidth() : undefined
+    if (opening) {
+      const kept = opening.chat
+        ? `min(${opening.chat}px, calc(100% - ${floor}px${less}))`
+        : `min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less}))`
+      return `max(${MIN_CHAT_WIDTH}px, ${kept}, calc(100% - ${opening.width}px${less}))`
     }
+    if (desktopReviewOpen())
+      return `min(${layout.session.width()}px, max(${MIN_CHAT_WIDTH}px, calc(100% - ${floor}px${less})))`
     return `calc(100% - ${layout.fileTree.width()}px${less})`
   })
   const centered = createMemo(() => isDesktop() && !desktopReviewOpen())
   // Signature (B19): the terminal sits at the bottom of the conversation column, so the side panel keeps the
   // stage's full height beside it (SessionTools view=terminal). The editor takes the whole stage and collapses that
   // column, so there the terminal stays under the split row, as today.
-  const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen())
+  // In the Browser's full view that column floats over the page, so the terminal goes under the page too. So it does
+  // under a panel that covers the column.
+  const terminalInColumn = createMemo(
+    () => signature() && !desktopCodespaceOpen() && !panelCovers() && !browserRuns(sessionKey()),
+  )
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
+  // The widest a resize makes the conversation column.
+  const chatMax = () =>
+    typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)
+  // The default width means "never dragged" (openingWidth), so a resize stops one pixel past it.
+  const resizeChat = (width: number) => layout.session.resize(width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen: a narrow window makes
+  // that less than what is stored, and until the first resize the panel decides it.
+  const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const shown = event.currentTarget.closest<HTMLElement>("[data-vector-session-conversation]")?.offsetWidth
+    const stored = layout.session.width()
+    const current = openingWidth() === undefined ? Math.min(stored, shown || stored) : shown || stored
+    const width = { ArrowLeft: current - 16, ArrowRight: current + 16, Home: 280, End: chatMax() }[event.key]
+    if (width === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    size.touch()
+    resizeChat(Math.min(chatMax(), Math.max(280, width)))
+  }
   const chatResize = () => ({
     "data-vxs-part": "chat-resize",
+    tabindex: "0",
+    "aria-valuemin": 280,
+    "aria-valuemax": chatMax(),
+    "aria-valuenow": Math.min(chatMax(), chatWidth() ?? layout.session.width()),
+    onKeyDown: chatResizeKeys,
     role: "separator" as const,
     "aria-orientation": "vertical" as const,
     "aria-label": language.t("vxs.panels.resize"),
@@ -618,6 +859,8 @@ export default function Page() {
   }
 
   const openReviewPanel = () => {
+    // The chat card is a copy of the app without a side panel: the window it floats in opens Changes.
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review" })
     if (!view().reviewPanel.opened()) view().reviewPanel.open()
   }
 
@@ -642,8 +885,11 @@ export default function Page() {
   )
   onCleanup(
     onComposerPrompt((request) => {
-      const open = !isChildSession() && !composer.blocked()
+      // The new design keeps its message box beside a question; a message sent then queues, as a typed one does.
+      const open = !isChildSession() && (signature() || !composer.blocked())
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
+      // The box is empty, but may wait for a terminal command: these are words for the agent.
+      prompt.capture().setShell(false)
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
       return true
@@ -652,7 +898,7 @@ export default function Page() {
 
   const diffs = createMemo(() => (params.id ? list(sync().data.session_diff[params.id]) : []))
   const canReview = createMemo(() => !!sync().project)
-  const reviewTab = createMemo(() => isDesktop())
+  const reviewTab = hasSidePanel
   const tabState = createSessionTabs({
     tabs,
     pathFromTab: file.pathFromTab,
@@ -663,13 +909,42 @@ export default function Page() {
   const activeTab = tabState.activeTab
   const activeFileTab = tabState.activeFileTab
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
-  const timeline = createTimelineModel({ sessionID: () => params.id, revertMessageID })
+  const timeline = createTimelineModel({
+    sessionID: () => params.id,
+    revertMessageID,
+    // Long enough that a chat which is quick to read never shows its page empty first.
+    patience: () => (signature() ? 150 : undefined),
+  })
   const historyLoading = timeline.history.loading
-  const historyMore = timeline.history.more
+  // The visit whose older messages could not be read. Nothing asks for them again until the connection returns, the
+  // person scrolls, or the session is opened again: whatever waits for them would ask without end.
+  const [historyFailed, setHistoryFailed] = createSignal<string>()
+  const retryHistory = () => {
+    if (!historyFailed()) return
+    setHistoryFailed(undefined)
+    onHistoryScroll()
+  }
+  const historyMore = () => historyFailed() !== sessionOwnership.key() && timeline.history.more()
+  createEffect(
+    on(
+      () => servers.health[ServerConnection.key(serverSDK().server)]?.healthy,
+      (healthy, before) => {
+        if (!healthy || before !== false) return
+        retryHistory()
+        if (timeline.failed()) timeline.retry()
+      },
+    ),
+  )
   const lastUserMessage = timeline.lastUserMessage
   const messages = timeline.messages
   const messagesReady = timeline.ready
-  const sessionSync = timeline.resource
+  const sessionSync = () => {
+    const broken = timeline.broken()
+    if (broken) throw broken.error
+    const failed = timeline.failed()
+    if (failed && isCurrentSessionNotFoundError(failed.error, params.id)) throw failed.error
+    return timeline.resource()
+  }
   const userMessages = timeline.userMessages
   const visibleUserMessages = timeline.visibleUserMessages
 
@@ -779,51 +1054,51 @@ export default function Page() {
   })
   const mobileChanges = createMemo(() => !isDesktop() && store.mobileTab === "changes")
   const wantsReview = createMemo(() =>
-    isDesktop()
+    hasSidePanel()
       ? desktopFileTreeOpen() || (desktopReviewOpen() && activeTab() === "review")
       : store.mobileTab === "changes",
   )
   const vcsMode = createMemo<VcsMode | undefined>(() => {
     if (store.changes === "git" || store.changes === "branch") return store.changes
   })
-  const vcsKey = createMemo(
-    () =>
-      ["session-vcs", sdk().directory, sync().data.vcs?.branch ?? "", sync().data.vcs?.default_branch ?? ""] as const,
-  )
-  const vcsQuery = createQuery(() => {
+  const checkout = createMemo(() => vcsKey(sdk().directory, sync().data.vcs))
+  // Observed: read through a resource, the answer would take the whole page out for an instant, and the chat lose its place.
+  const vcsQuery = createObservedQuery(() => {
     const mode = vcsMode()
     const enabled = wantsReview() && sync().project?.vcs === "git"
 
     return {
-      queryKey: [...vcsKey(), mode] as const,
+      queryKey: [...checkout(), mode] as const,
       enabled,
-      queryFn: mode
-        ? () =>
-            sdk()
-              .client.vcs.diff({ mode })
-              .then((result) => list(result.data))
-              .catch((error) => {
-                console.debug("[session-review] failed to load vcs diff", { mode, error })
-                return []
-              })
-        : skipToken,
+      // A change put back from a notice while another page is open marks this out of date, to be read on return.
+      refetchOnMount: true,
+      queryFn: mode ? () => readVcsChanges(() => sdk().client.vcs.diff({ mode }), language.t) : skipToken,
     }
   })
-  const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: vcsKey() }), 100)
+  const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: checkout() }), 100)
   const reviewDiffs = () => {
-    if (store.changes === "git" || store.changes === "branch")
-      // avoids suspense
-      return vcsQuery.isFetched ? (vcsQuery.data ?? []) : []
+    if (store.changes === "git" || store.changes === "branch") return vcsQuery().data?.files ?? []
     return turnDiffs()
   }
+  const reviewProblem = () => (vcsMode() ? vcsQuery().data?.problem : undefined)
   const reviewCount = () => reviewDiffs().length
   const hasReview = () => reviewCount() > 0
   const reviewReady = () => {
-    if (store.changes === "git" || store.changes === "branch") return !vcsQuery.isPending
+    if (store.changes === "git" || store.changes === "branch") return !vcsQuery().isPending
     return true
   }
 
-  // "Commit to main": only for the git working-tree view, with actual changes.
+  createEffect(() =>
+    setPanelFacts(
+      "listed",
+      signature() && store.changes !== "git" && reviewReady() && !reviewProblem() ? reviewCount() : undefined,
+    ),
+  )
+  onCleanup(() => setPanelFacts("listed", undefined))
+
+  // The commit goes to the branch that is checked out, which its button, dialog and notice name.
+  const target = (from = sync()) => commitTarget(from.data.vcs?.branch)
+  // Only for the git working-tree view, with actual changes.
   const canCommit = () => reviewCount() > 0 && sync().project?.vcs === "git" && vcsMode() === "git"
 
   const commitDefaultMessage = () => {
@@ -834,12 +1109,16 @@ export default function Page() {
   }
 
   const commitMutation = useMutation(() => ({
-    mutationFn: async (message: string) => {
-      const res = await sdk().client.vcs.commit({ message })
+    mutationFn: async (input: {
+      client: ReturnType<typeof sdk>["client"]
+      from: ReturnType<typeof sync>
+      message: string
+    }) => {
+      const res = await input.client.vcs.commit({ message: input.message })
       if (res.error) throw res.error
       return res.data
     },
-    onSuccess: (data) => {
+    onSuccess: (data, input) => {
       refreshVcs()
       if (!data?.committed) {
         showToast({
@@ -850,12 +1129,23 @@ export default function Page() {
         return
       }
       const sha = data.sha ? data.sha.slice(0, 7) : undefined
+      if (data.leftOut?.length) {
+        showToast({
+          variant: "default",
+          title: "Some changes were not committed",
+          description: leftOutText(data.leftOut),
+        })
+        return
+      }
       showToast({
         variant: "success",
-        title: "Committed to main",
-        description: sha
-          ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
-          : "Changes committed to the current branch.",
+        title: `Committed${target(input.from)}`,
+        // The board's toast is the title alone; its dialog has said how to undo a commit.
+        description: signature()
+          ? undefined
+          : sha
+            ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
+            : "Changes committed to the current branch.",
       })
     },
     onError: (error) => {
@@ -869,11 +1159,15 @@ export default function Page() {
 
   const openCommitDialog = () => {
     if (!canCommit() || commitMutation.isPending) return
+    // Another repository can be behind the dialog by the time it is answered.
+    const client = sdk().client
+    const from = sync()
     dialog.show(() => (
-      <CommitToMainDialog
+      <CommitDialog
+        label={`Commit${target(from)}`}
         defaultMessage={commitDefaultMessage()}
-        onConfirm={(message) => commitMutation.mutate(message)}
-        check={(message) => checkCommitMessage(message, (input) => sdk().client.memory.posting.check(input))}
+        onConfirm={(message) => commitMutation.mutate({ client, from, message })}
+        check={(message) => checkCommitMessage(message, (input) => client.memory.posting.check(input))}
       />
     ))
   }
@@ -888,13 +1182,13 @@ export default function Page() {
         disabled={commitMutation.isPending}
         onClick={openCommitDialog}
       >
-        {commitMutation.isPending ? "Committing…" : "Commit to main"}
+        <span class="max-w-56 truncate">{commitMutation.isPending ? "Committing…" : `Commit${target()}`}</span>
       </Button>
     )
   }
 
   const newSessionWorktree = createMemo(() => {
-    if (store.newSessionWorktree === "create") return "create"
+    if (store.newSessionWorktree !== "main") return store.newSessionWorktree
     const project = sync().project
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
@@ -907,36 +1201,7 @@ export default function Page() {
 
   const anchor = (id: string) => `message-${id}`
 
-  const cursor = () => {
-    const root = scroller
-    if (!root) return store.messageId
-
-    const box = root.getBoundingClientRect()
-    const line = box.top + 100
-    const list = [...root.querySelectorAll<HTMLElement>("[data-message-id]")]
-      .map((el) => {
-        const id = el.dataset.messageId
-        if (!id) return
-
-        const rect = el.getBoundingClientRect()
-        return { id, top: rect.top, bottom: rect.bottom }
-      })
-      .filter((item): item is { id: string; top: number; bottom: number } => !!item)
-
-    const shown = list.filter((item) => item.bottom > box.top && item.top < box.bottom)
-    const hit = shown.find((item) => item.top <= line && item.bottom >= line)
-    if (hit) return hit.id
-
-    const near = [...shown].sort((a, b) => {
-      const da = Math.abs(a.top - line)
-      const db = Math.abs(b.top - line)
-      if (da !== db) return da - db
-      return a.top - b.top
-    })[0]
-    if (near) return near.id
-
-    return list.filter((item) => item.top <= line).at(-1)?.id ?? list[0]?.id ?? store.messageId
-  }
+  const cursor = () => (scroller ? messageAtCursor(scroller) : undefined) ?? store.messageId
 
   function navigateMessageByOffset(offset: number) {
     const msgs = visibleUserMessages()
@@ -1000,7 +1265,8 @@ export default function Page() {
   let promptDock: HTMLDivElement | undefined
   let dockHeight = 0
   let scroller: HTMLDivElement | undefined
-  let content: HTMLDivElement | undefined
+  // The chat may arrive after its page, and each session has its own.
+  const [content, setContent] = createSignal<HTMLDivElement>()
   let revealMessage = (_id: string) => {}
   let scrollToEnd = () => {}
   let scrollMark = 0
@@ -1016,6 +1282,8 @@ export default function Page() {
     const nested = el?.closest("[data-scrollable]")
     if (nested && nested !== root) return
 
+    // Once per gesture, not for each of its events.
+    if (!hasScrollGesture()) retryHistory()
     setUi("scrollGesture", Date.now())
   }
 
@@ -1165,12 +1433,19 @@ export default function Page() {
     moreLabel: language.t("common.moreOptions"),
     editLabel: language.t("common.edit"),
     deleteLabel: language.t("common.delete"),
-    saveLabel: language.t("common.save"),
+    saveLabel: language.t(signature() ? "ui.lineComment.submit" : "common.save"),
   }))
 
   const isEditableTarget = (target: EventTarget | null | undefined) => {
     if (!(target instanceof HTMLElement)) return false
-    return /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) || target.isContentEditable
+    // The code editor types through an edit context: its field is a plain element with this role.
+    return (
+      /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) ||
+      target.isContentEditable ||
+      target.closest('[role="textbox"]') !== null ||
+      // The redesign's row of a step in the chat.
+      target.matches('[data-slot="collapsible-trigger"][role="button"]')
+    )
   }
 
   const deepActiveElement = () => {
@@ -1222,7 +1497,7 @@ export default function Page() {
     }
 
     if (event.key.length === 1 && event.key !== "Unidentified" && !(event.ctrlKey || event.metaKey)) {
-      if (composer.blocked() || isChildSession()) return
+      if ((composer.blocked() && !signature()) || isChildSession()) return
       inputRef?.focus()
     }
   }
@@ -1254,6 +1529,8 @@ export default function Page() {
     reviewScroll: undefined as HTMLDivElement | undefined,
     pendingDiff: undefined as string | undefined,
     activeDiff: undefined as string | undefined,
+    // The chat's Edited files card, waiting for the changes to be read: the file it named, if any.
+    asked: undefined as { file?: string; tried?: boolean } | undefined,
   })
 
   createEffect(
@@ -1264,6 +1541,7 @@ export default function Page() {
           reviewScroll: undefined,
           pendingDiff: undefined,
           activeDiff: undefined,
+          asked: undefined,
         })
       },
       { defer: true },
@@ -1291,7 +1569,11 @@ export default function Page() {
   const openReviewFile = createOpenReviewFile({
     showAllFiles,
     tabForPath: file.tab,
-    openTab: tabs().open,
+    // The button that opened the file goes with the reader; the keyboard goes on in the file.
+    openTab: (tab) =>
+      signature()
+        ? handFocus(() => void tabs().open(tab), ['#review-panel [role="tabpanel"] [role="region"]'])
+        : void tabs().open(tab),
     setActive: tabs().setActive,
     loadFile: file.load,
   })
@@ -1371,6 +1653,14 @@ export default function Page() {
   const reviewEmpty = (input: { loadingClass: string; emptyClass: string }) => {
     if (store.changes === "git" || store.changes === "branch") {
       if (!reviewReady()) return <div class={input.loadingClass}>{language.t("session.review.loadingChanges")}</div>
+      const problem = reviewProblem()
+      if (problem)
+        return (
+          <div class={input.emptyClass}>
+            <div class="text-14-medium text-text-strong">{language.t("ui.sessionReviewV2.empty.problem.title")}</div>
+            <div class="text-14-regular text-text-weak max-w-md break-words select-text">{problem}</div>
+          </div>
+        )
       return empty(reviewEmptyText())
     }
 
@@ -1386,15 +1676,43 @@ export default function Page() {
     )
   }
 
+  // Changes that are read now take the button's place, and the keyboard goes on in them.
+  const retryChanges = () =>
+    void vcsQuery()
+      .refetch()
+      .then((read) => {
+        if (read.data && !read.data.problem) setTree("asked", {})
+      })
+
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
     if ((store.changes === "git" || store.changes === "branch") && !reviewReady()) {
       return language.t("session.review.loadingChanges")
     }
     if (store.changes === "turn" && nogit()) {
+      if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
-    return <SessionReviewEmptyChangesV2 />
+    // A folder that Vector did not read says so before anything about a plan.
+    const problem = reviewProblem()
+    if (problem)
+      return (
+        <SessionReviewEmptyChangesV2
+          problem={problem}
+          action={
+            <Show when={signature()}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery().isFetching} onClick={retryChanges}>
+                {language.t("vxs.review.tryAgain")}
+              </VxsButton>
+            </Show>
+          }
+        />
+      )
+    return (
+      <PlanChanges sessionID={params.id}>
+        <SessionReviewEmptyChangesV2 />
+      </PlanChanges>
+    )
   }
 
   const reviewContent = (input: {
@@ -1430,6 +1748,15 @@ export default function Page() {
     </Show>
   )
 
+  const reviewBlocks = createReviewBlockActions({
+    source: () => store.changes,
+    sessionID: () => params.id,
+    messageID: () => lastUserMessage()?.id,
+    composer: () => !isChildSession(),
+    focusComposer: focusInput,
+    refresh: () => queryClient.invalidateQueries({ queryKey: checkout() }),
+  })
+
   const reviewV2State = createReviewPanelV2State()
   // Session tabs share this route instance; the list's filter, expanded rows, scroll
   // and last-read file belong to the session they were set in.
@@ -1438,6 +1765,11 @@ export default function Page() {
   // Getters defer reactive reads to the consuming scope. Eager reads here ran inside
   // the side panel's Show children and remounted the whole review panel on unrelated
   // updates such as session switches.
+  const commentMode = (path: string) => {
+    if (reviewDiffs().some((diff) => diff.file === path)) return
+    if (store.changes !== "git" && changesOptions().includes("git")) return "git" as const
+    if (store.changes !== "turn" && turnDiffs().some((diff) => diff.file === path)) return "turn" as const
+  }
   const reviewPanelV2Props = () => ({
     get mode() {
       return store.changes
@@ -1449,11 +1781,15 @@ export default function Page() {
     get empty() {
       return reviewEmptyV2()
     },
+    get unread() {
+      return !!reviewProblem()
+    },
     get footer() {
       return reviewFooterV2()
     },
     diffs: reviewDiffs,
-    diffsReady: reviewReady,
+    // A list still being read again may not have the file that "Open diff" was pressed on.
+    diffsReady: () => reviewReady() && !(signature() && vcsQuery().isFetching),
     get activeFile() {
       return tree.activeDiff
     },
@@ -1465,6 +1801,9 @@ export default function Page() {
     },
     onDiffStyleChange: layout.review.setDiffStyle,
     state: reviewV2State,
+    get blocks() {
+      return reviewBlocks()
+    },
     onLineComment: (comment: SessionReviewLineComment) => addCommentToContext({ ...comment, origin: "review" }),
     onLineCommentUpdate: updateCommentInContext,
     onLineCommentDelete: removeCommentFromContext,
@@ -1483,6 +1822,9 @@ export default function Page() {
       // files outside the current diff set (their focus is cleared unhandled).
       if (!focus) {
         const current = comments.focus()
+        // Its file is not in the list on show, but in the working tree or the last turn: show the comment there.
+        const mode = current && signature() && commentMode(current.file)
+        if (mode) return setStore("changes", mode)
         if (current && reviewDiffs().some((diff) => diff.file === current.file)) focusReviewDiff(current.file)
       }
       comments.setFocus(focus)
@@ -1564,11 +1906,93 @@ export default function Page() {
     return true
   }
 
+  // Counts the files and lists asked for in Changes, so that a read which ends late does not undo a newer choice.
+  let reviewPick = 0
+  // What was pressed in the chat's card. The list takes the focus from it once it is read.
+  let reviewAsker: Element | undefined
   const focusReviewDiff = (path: string) => {
+    reviewPick += 1
     openReviewPanel()
     view().review.openPath(path)
     setTree({ activeDiff: path, pendingDiff: path })
   }
+
+  // "Review" and "Open diff" on the chat's Edited files card. Changes comes up whichever pane is on show; a file opens
+  // in the reader, with its row open in the list behind it.
+  const reviewFromChat = (path?: string) => {
+    if (!signature()) return openReviewPanel()
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    const pressed = document.activeElement
+    reviewAsker = pressed?.closest('[data-component="vxs-edited-card"]') ? pressed : undefined
+    const shown = desktopReviewOpen()
+    openReviewPanel()
+    tabs().setActive("review")
+    if (path) {
+      reviewV2State.setExpanded(path, true)
+      focusReviewDiff(path)
+    }
+    if (!path) {
+      reviewPick += 1
+      setTree({ activeDiff: undefined, pendingDiff: undefined })
+    }
+    if (!path && !shown) return
+    if (!path || !vcsMode() || reviewDiffs().some((diff) => diff.file === path)) return setTree("asked", { file: path })
+    // Edited a moment ago: the list is read again before it is asked for the file.
+    const key = sessionKey()
+    const pick = reviewPick
+    void queryClient.invalidateQueries({ queryKey: checkout() }).then(() => {
+      if (sessionKey() === key && reviewPick === pick && tabs().active() === "review") setTree("asked", { file: path })
+    })
+  }
+
+  // The chat card has no side panel: the window it floats in opens the file.
+  createEffect(() => {
+    const key = sessionKey()
+    if (!signature() || surface()) return
+    onCleanup(
+      onCopyAsks(key, (act) => {
+        if (act.do === "pane" && act.pane === "review" && browserRuns(key)) reviewFromChat(act.file)
+      }),
+    )
+  })
+
+  createEffect(() => {
+    const asked = tree.asked
+    if (!asked) return
+    // The pane was closed or left before its changes were read.
+    if (!desktopReviewOpen() || activeTab() !== "review") return setTree("asked", undefined)
+    // A list read before is out of date until it has been read again.
+    if (!reviewReady() || (vcsMode() && vcsQuery().isFetching)) return
+    const file = asked.file
+    const listed = (diffs: { file?: string }[]) => diffs.some((diff) => diff.file === file)
+    if (file && !listed(reviewDiffs())) {
+      // An earlier turn's file is not in the last turn's changes, but may still be uncommitted.
+      if (!vcsMode() && !asked.tried && changesOptions().includes("git")) {
+        setTree("asked", { file, tried: true })
+        return setStore("changes", "git")
+      }
+      // A file that is committed by now is still in the last turn's changes.
+      if (asked.tried || listed(turnDiffs())) setStore("changes", "turn")
+    }
+    setTree("asked", undefined)
+    // Again: the panel lets go of a file that its list did not hold.
+    if (file && listed(reviewDiffs())) focusReviewDiff(file)
+    requestAnimationFrame(() => {
+      const panel = document.getElementById("review-panel")
+      if (file) panel?.querySelector('[data-slot="session-review-v2-diff-scroll"]')?.scrollTo({ top: 0 })
+      // Not from someone who went on meanwhile, to the message box or to the card's next button.
+      const active = document.activeElement
+      if (active && active !== document.body && active !== reviewAsker && !active.closest("#review-panel")) return
+      const target = [
+        '[data-slot="session-review-v2-back"]',
+        '[data-slot="session-review-v2-file-row"][data-opened]',
+        '[data-slot="session-review-v2-file-row"]',
+        '[data-vxs-part="panel-tabs"] [role="tab"][aria-selected="true"]',
+      ].flatMap((selector) => panel?.querySelector<HTMLElement>(selector) ?? [])[0]
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "nearest" })
+    })
+  })
 
   createEffect(() => {
     const pending = tree.pendingDiff
@@ -1652,7 +2076,7 @@ export default function Page() {
   let treeDir: string | undefined
   createEffect(() => {
     const dir = sdk().directory
-    if (!isDesktop()) return
+    if (!hasSidePanel()) return
     if (!layout.fileTree.opened()) return
     if (sync().status === "loading") return
 
@@ -1760,14 +2184,11 @@ export default function Page() {
     scrollMark += 1
   }
 
-  createResizeObserver(
-    () => content,
-    () => {
-      const el = scroller
-      if (el) scheduleScrollState(el)
-      fill()
-    },
-  )
+  createResizeObserver(content, () => {
+    const el = scroller
+    if (el) scheduleScrollState(el)
+    fill()
+  })
 
   let captureHistoryAnchor = () => {}
   let restoreHistoryAnchor = (_done: boolean) => {}
@@ -1775,17 +2196,16 @@ export default function Page() {
   let historyContinuationFrame: number | undefined
   const loadOlder = async () => {
     const owner = sessionOwnership.capture()
-    if (historyLoading() || historyRequests.has(owner.key)) return
+    if (historyFailed() === owner.key || historyLoading() || historyRequests.has(owner.key)) return
     historyRequests.add(owner.key)
     const before = timeline.messages().length
-    try {
-      await timeline.history.loadOlder({
+    await timeline.history
+      .loadOlder({
         before: () => owner.run(captureHistoryAnchor),
         after: (done) => owner.run(() => restoreHistoryAnchor(done)),
       })
-    } finally {
-      historyRequests.delete(owner.key)
-    }
+      .catch(() => setHistoryFailed(owner.key))
+      .finally(() => historyRequests.delete(owner.key))
     if (!owner.current() || timeline.messages().length <= before) return
     if (!autoScroll.userScrolled() || !scroller || scroller.scrollTop >= 200 || !historyMore()) return
     if (historyContinuationFrame !== undefined) cancelAnimationFrame(historyContinuationFrame)
@@ -1795,6 +2215,10 @@ export default function Page() {
     })
   }
   const onHistoryScroll = () => {
+    // The scrollbar marks no gesture: leaving the top is what lets coming back to it ask again. With a message link in
+    // the address the page scrolls by itself, which is not the person asking.
+    if (scroller && scroller.scrollTop >= 200 && autoScroll.userScrolled() && !location.hash)
+      setHistoryFailed(undefined)
     if (
       historyRequests.has(sessionOwnership.key()) ||
       historyLoading() ||
@@ -1854,6 +2278,12 @@ export default function Page() {
       attachmentName: language.t("common.attachment"),
     })
 
+  const back = (id: string) =>
+    takenBack(sync().data.part[id] ?? [], {
+      directory: sdk().directory,
+      attachmentName: language.t("common.attachment"),
+    })
+
   const line = (id: string) => {
     const text = draft(id)
       .map((part) => (part.type === "image" ? `[image:${part.filename}]` : part.content))
@@ -1861,6 +2291,9 @@ export default function Page() {
       .replace(/\s+/g, " ")
       .trim()
     if (text) return text
+    // A command that ran in the terminal has no words of its own: the row says the command.
+    const ran = params.id && ranCommand(id, sync().data.message[params.id] ?? [], sync().data.part)
+    if (ran) return ran.replace(/\s+/g, " ").trim()
     return `[${language.t("common.attachment")}]`
   }
 
@@ -1868,7 +2301,11 @@ export default function Page() {
     // A queued computer mention refused at dispatch stays queued; [Set up] opens onboarding without touching it.
     if (err instanceof ComputerSendGate.Refusal) {
       const computer = platform.computer
-      showComputerRefusal(err, language.t, computer ? () => void openComputerSetup(dialog, computer) : undefined)
+      showComputerRefusal(
+        err,
+        language.t,
+        computer ? (target) => void openComputerSetup(dialog, computer, { target }) : undefined,
+      )
       return
     }
     showToast({
@@ -1930,19 +2367,36 @@ export default function Page() {
     })
   }
 
-  const followupText = (item: FollowupDraft) => previewText(item.prompt) ?? `[${language.t("common.attachment")}]`
+  const followupText = (item: FollowupDraft) => {
+    const shots = signature() ? item.prompt.filter(isBrowserShot).length : 0
+    const text = previewText(shots ? item.prompt.filter((part) => !isBrowserShot(part)) : item.prompt)
+    if (text) return text
+    if (shots) return language.t(shots === 1 ? "vxs.browser.queued.shot" : "vxs.browser.queued.shots", { count: shots })
+    return `[${language.t("common.attachment")}]`
+  }
 
   const queueFollowup = (draft: FollowupDraft) => {
     const server = followupServer()
     // Refused from this window's copy first, so the composer keeps a message the queue cannot take.
     if (followups.refusal(server, draft)) return false
+    // The message's own session: a reply to a plan can be queued after another one was opened.
+    const box = prompt.capture({ dir: base64Encode(sdk().directory), id: draft.sessionID })
     void followups.enqueue(server, draft).then((refused) => {
-      if (!refused || params.id !== draft.sessionID || prompt.dirty()) return
-      // Another window filled the queue first, or the storage refused: the message goes back into the composer.
-      prompt.set(
-        draft.prompt,
-        draft.prompt.reduce((length, part) => length + ("content" in part ? part.content.length : 0), 0),
-      )
+      // A terminal command stays in the history: here it would come back as a message to the model.
+      if (!refused || draft.shell) return
+      // Another window filled the queue first, or the storage refused: the message goes back into its own session's box,
+      // whichever is open now, in front of anything written there since.
+      const text = promptWords(draft.prompt)
+      const used = box.dirty()
+      // A terminal's box would run it as a command; it stays in the history.
+      if (terminalBox(box)) return
+      // A slash command shares the box with nothing: joined, it would no longer be one.
+      if (used && [text, promptWords(box.current())].some((words) => isCommand(words, sync().data.command))) return
+      const next = used ? inFront(draft.prompt, box.current()) : draft.prompt
+      if (used) cameInFront(box, box.current(), next)
+      box.set(next, promptWords(next).length)
+      restorePastes(box, text)
+      draft.context.forEach(box.context.add)
     })
     if (!steer() && firstSteerNotice(ServerConnection.key(serverSDK().server)))
       showToast({
@@ -1952,23 +2406,31 @@ export default function Page() {
     return true
   }
 
-  const followupDock = createMemo(() => {
+  // A row that says the same as before is the same row: drawn anew, it would drop the keyboard from its buttons.
+  const followupDock = createMemo<{ id: string; text: string; failed: boolean }[]>((before) => {
     const queue = followupQueue()
-    return (queue?.items ?? []).map((item) => ({
-      id: item.id,
-      text: followupText(item),
-      failed: queue?.failed === item.id,
-    }))
-  })
+    return (queue?.items ?? []).map((item) => {
+      const row = { id: item.id, text: followupText(item), failed: queue?.failed === item.id }
+      return before.find((old) => old.id === row.id && old.text === row.text && old.failed === row.failed) ?? row
+    })
+  }, [])
 
-  // Send now and Retry: the item goes out at once (steering a running turn), and the queue resumes.
-  const sendFollowup = (id: string) => {
+  // Send now and Retry: the item goes out at once (steering a running turn), and the queue resumes. An item can have
+  // been queued before the engine knew modes, so it is told here too.
+  const sendFollowup = async (id: string) => {
     const sessionID = params.id
     if (!sessionID) return
     const owner = sessionOwnership.capture()
-    void followups.send(followupServer(), sessionID, id).then((sent) => {
-      if (sent) owner.run(resumeScroll)
-    })
+    const server = followupServer()
+    if (!(await settle(sessionID))) return
+    if (await followups.send(server, sessionID, id)) owner.run(resumeScroll)
+  }
+
+  const resumeFollowups = async (sessionID: string) => {
+    const server = followupServer()
+    // How a run that still works will end, nobody has seen yet.
+    const run = busy(sessionID) ? undefined : lastRun()?.id
+    if (await settle(sessionID)) await followups.resume(server, sessionID, run)
   }
 
   const removeFollowup = (id: string) => {
@@ -1978,26 +2440,60 @@ export default function Page() {
     void followups.remove(followupServer(), sessionID, id)
   }
 
-  const halt = (sessionID: string) =>
-    busy(sessionID)
-      ? sdk()
-          .client.session.abort({ sessionID })
-          .catch(() => {})
-      : Promise.resolve()
+  // Where an undo or a restore was asked for. A question about changed files may come first, and the page may show
+  // another session by the time it is answered.
+  const askUndoFiles = useUndoFiles()
+  const origin = (message: string | undefined, again: boolean) => {
+    const target = sync()
+    const value = message === undefined ? undefined : back(message)
+    const parts = message === undefined ? undefined : target.data.part[message]
+    // The messages an undo before this one can have put into the box.
+    const held = again ? userMessages().flatMap((item) => (stillWaits(item.id) ? [] : [back(item.id)])) : []
+    // A message that ran a command in the terminal has no words; its command comes back for the terminal.
+    const answers = params.id ? (target.data.message[params.id] ?? []) : []
+    const ran = {
+      command: message === undefined ? undefined : ranCommand(message, answers, target.data.part),
+      before: again ? userMessages().flatMap((item) => ranCommand(item.id, answers, target.data.part) ?? []) : [],
+    }
+    return {
+      client: sdk().client,
+      target,
+      box: prompt.capture(),
+      server: followupServer(),
+      put: (box: Parameters<typeof putBack>[0]) => putBack(box, value, held, parts, ran),
+    }
+  }
+  // Handed to a mutation behind a function: a mutation keeps its input in a store, which would swap the live state in
+  // it for the bare copy underneath.
+  type Origin = ReturnType<typeof origin> & { files: { overwrite?: string[] } }
+
+  const halt = (sessionID: string, from: Origin) => {
+    // As Stop does, also between two runs: a queued message sent now would make the undo final.
+    const working = from.target.data.session_working(sessionID)
+    void followups.pause(from.server, sessionID, "aborted", working)
+    if (!working) return Promise.resolve()
+    stopComputer(platform, sessionID)
+    return from.client.session.abort({ sessionID }).catch(() => {})
+  }
 
   const revertMutation = useMutation(() => ({
-    mutationFn: async (input: { sessionID: string; messageID: string }) => {
-      const client = sdk().client
-      const target = sync()
-      const last = target.session.get(input.sessionID)?.revert
-      const value = draft(input.messageID)
+    mutationFn: async (input: { sessionID: string; messageID: string; from: () => Origin }) => {
+      const from = input.from()
+      const { client, target, box, files } = from
+      // So would one that waits to go out.
+      stopWaits(input.sessionID)
+      // A copy: the store writes the next mark into the same object.
+      const last = structuredClone(unwrap(target.session.get(input.sessionID)?.revert))
       await runPromptRollbackMutation({
-        capturePrompt: prompt.capture,
+        capturePrompt: () => box,
         optimistic: (prompt) => {
           roll(input.sessionID, { messageID: input.messageID }, target)
-          prompt.set(value)
+          from.put(prompt)
         },
-        request: () => halt(input.sessionID).then(() => client.session.revert(input)),
+        request: () =>
+          halt(input.sessionID, from).then(() =>
+            client.session.revert({ sessionID: input.sessionID, messageID: input.messageID, ...files }),
+          ),
         complete: (result) => {
           if (result.data) merge(result.data, target)
         },
@@ -2008,29 +2504,23 @@ export default function Page() {
   }))
 
   const restoreMutation = useMutation(() => ({
-    mutationFn: async (id: string) => {
-      const sessionID = params.id
-      if (!sessionID) return
-
-      const client = sdk().client
-      const target = sync()
-      const next = userMessages().find((item) => item.id > id)
-      const last = target.session.get(sessionID)?.revert
+    mutationFn: async (input: { id: string; sessionID: string; next?: string; from: () => Origin }) => {
+      const from = input.from()
+      const { client, target, box, files } = from
+      const { sessionID, next } = input
+      stopWaits(sessionID)
+      const last = structuredClone(unwrap(target.session.get(sessionID)?.revert))
 
       await runPromptRollbackMutation({
-        capturePrompt: prompt.capture,
+        capturePrompt: () => box,
         optimistic: (promptSession) => {
-          roll(sessionID, next ? { messageID: next.id } : undefined, target)
-          if (next) {
-            promptSession.set(draft(next.id))
-            return
-          }
-          promptSession.reset()
+          roll(sessionID, next ? { messageID: next } : undefined, target)
+          from.put(promptSession)
         },
         request: () =>
           !next
-            ? halt(sessionID).then(() => client.session.unrevert({ sessionID }))
-            : halt(sessionID).then(() => client.session.revert({ sessionID, messageID: next.id })),
+            ? halt(sessionID, from).then(() => client.session.unrevert({ sessionID, ...files }))
+            : halt(sessionID, from).then(() => client.session.revert({ sessionID, messageID: next, ...files })),
         complete: (result) => {
           if (result.data) merge(result.data, target)
         },
@@ -2041,23 +2531,53 @@ export default function Page() {
   }))
 
   const reverting = createMemo(() => revertMutation.isPending || restoreMutation.isPending)
-  const restoring = createMemo(() => (restoreMutation.isPending ? restoreMutation.variables : undefined))
+  const restoring = createMemo(() => (restoreMutation.isPending ? restoreMutation.variables.id : undefined))
 
-  const revert = (input: { sessionID: string; messageID: string }) => {
+  const revert = async (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
-    return revertMutation.mutateAsync(input)
+    // It has not left yet: stopped, it goes back into its box by itself.
+    if (stillWaits(input.messageID)) return stopWaits(input.sessionID)
+    const focused = document.activeElement !== document.body
+    const pending = !!sync().session.get(input.sessionID)?.revert
+    const from = origin(input.messageID, pending)
+    const files = await askUndoFiles({ client: from.client, ...input, pending, undo: true })
+    if (!files) return
+    return revertMutation.mutateAsync({ ...input, from: () => ({ ...from, files }) }).finally(() => {
+      if (!signature() || !focused) return
+      // The button goes with the turn it took back; the keyboard follows the message into the box. A second Enter was
+      // meant for the button: sent from the box, the message would make the undo final.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) giveToBox(inputRef)
+      })
+    })
   }
 
-  const restore = (id: string) => {
-    if (!params.id || reverting()) return
-    return restoreMutation.mutateAsync(id)
+  const restore = async (id: string) => {
+    const sessionID = params.id
+    if (!sessionID || reverting()) return
+    const place = messagePlace(userMessages(), id)
+    const next = userMessages()
+      .toSorted(MessageOrder.compare)
+      .find((item) => place(item) > 0)?.id
+    const from = origin(next, true)
+    const files = await askUndoFiles({
+      client: from.client,
+      sessionID,
+      messageID: next,
+      pending: true,
+      undo: false,
+    })
+    if (!files) return
+    return restoreMutation.mutateAsync({ id, sessionID, next, from: () => ({ ...from, files }) })
   }
 
   const rolled = createMemo(() => {
     const id = revertMessageID()
     if (!id) return []
+    const place = messagePlace(userMessages(), id)
     return userMessages()
-      .filter((item) => item.id >= id)
+      .filter((item) => place(item) >= 0)
+      .toSorted(MessageOrder.compare)
       .map((item) => ({ id: item.id, text: line(item.id) }))
   })
 
@@ -2085,14 +2605,23 @@ export default function Page() {
     },
   )
 
+  // The read's own "loading" ends a moment before its failure is noted, which is time enough to ask once more.
+  const [linkLoading, setLinkLoading] = createSignal(false)
   const { clearMessageHash, scrollToMessage } = useSessionHashScroll({
     sessionKey,
     sessionID: () => params.id,
     messagesReady,
     visibleUserMessages,
     historyMore,
-    historyLoading,
-    loadMore: (sessionID) => sync().session.history.loadMore(sessionID),
+    historyLoading: () => linkLoading() || historyLoading(),
+    loadMore: async (sessionID) => {
+      const owner = sessionOwnership.capture()
+      setLinkLoading(true)
+      await sync()
+        .session.history.loadMore(sessionID)
+        .catch(() => setHistoryFailed(owner.key))
+        .finally(() => setLinkLoading(false))
+    },
     currentMessageId: () => store.messageId,
     pendingMessage: () => ui.pendingMessage,
     setPendingMessage: (value) => setUi("pendingMessage", value),
@@ -2153,10 +2682,10 @@ export default function Page() {
         return {
           items: followupDock(),
           sending: followups.sending(followupServer(), sessionID),
-          paused: paused ? pausedText(paused.reason, language.t) : undefined,
-          onSend: sendFollowup,
+          paused: paused && (paused.idle ? "" : pausedText(paused.reason, language.t)),
+          onSend: (id) => void sendFollowup(id),
           onDelete: removeFollowup,
-          onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
+          onResume: () => void resumeFollowups(sessionID),
         }
       },
       revert: () =>
@@ -2192,14 +2721,20 @@ export default function Page() {
         promptInput={
           <PromptInput
             controls={inputController()}
+            compact={chatInCard(sessionKey())}
             ref={(el) => {
               inputRef = el
             }}
+            chat={timeline.chat}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
+            onNewSessionWorktreeMade={(directory, from) => {
+              if (from.directory === sdk().directory) setStore("newSessionWorktree", directory)
+            }}
             onSubmit={() => {
               comments.clear()
               resumeScroll()
+              trust.recheck()
             }}
             shouldQueue={shouldQueueFollowup}
             queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
@@ -2210,8 +2745,9 @@ export default function Page() {
               const id = params.id
               if (!id) return
               // Stop pauses the session's queue until Resume or a message sent from it (I7).
-              void followups.pause(followupServer(), id, "aborted")
+              void followups.pause(followupServer(), id, "aborted", sync().data.session_working(id))
             }}
+            unread={(id) => followups.unread(followupServer(), id)}
           />
         }
       />
@@ -2260,7 +2796,26 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
-    return <SessionErrorFallback error={error} sessionID={params.id} />
+    // The messages are asked for again once the server is back: what was wrong may be over. That can be so before this
+    // runs for the first time, as it waits for a page that is still loading: it starts from what was wrong then.
+    createEffect((before: boolean) => {
+      const now = !!timeline.broken()
+      if (before && !now) reset()
+      return now
+    }, !!timeline.broken())
+    return (
+      <SessionErrorFallback
+        error={error}
+        sessionID={params.id}
+        serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
+        onRetry={() => {
+          // A folder that was away has not started, so its agents are read again too.
+          void serverSync().project.open(sdk().directory, { again: true })
+          timeline.retry()
+          reset()
+        }}
+      />
+    )
   }
 
   const sessionPanelContent = () => (
@@ -2286,11 +2841,19 @@ export default function Page() {
             </div>
           </Match>
           <Match when={params.id}>
-            <Show when={messagesReady() ? params.id : undefined} keyed>
+            <Show
+              when={messagesReady() ? params.id : undefined}
+              keyed
+              fallback={
+                <Show when={signature() ? params.id : undefined} keyed>
+                  {(_id) => <ChatPlace failed={!!timeline.failed()} centered={centered()} onRetry={timeline.retry} />}
+                </Show>
+              }
+            >
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={openReviewPanel}
+                  onReviewChanges={reviewFromChat}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}
@@ -2306,13 +2869,14 @@ export default function Page() {
                   }
                   centered={centered()}
                   setContentRef={(el) => {
-                    content = el
+                    setContent(el)
                     autoScroll.contentRef(el)
 
                     const root = scroller
                     if (root) scheduleScrollState(root)
                   }}
                   userMessages={visibleUserMessages()}
+                  older={timeline.history.more()}
                   setHistoryAnchor={(handlers) => {
                     captureHistoryAnchor = handlers.capture
                     restoreHistoryAnchor = handlers.restore
@@ -2344,13 +2908,26 @@ export default function Page() {
       <SessionTaskCommands />
       <SessionRouteFrame>
         <Show when={signature()} fallback={<SessionHeader />}>
-          <SignatureHeader kind="session" title={info()?.title} project={getFilename(sdk().directory)} />
+          <SignatureHeader
+            kind="session"
+            title={info()?.title}
+            project={getFilename(agentSource(info()) ?? sdk().directory)}
+          />
         </Show>
-        <div data-vector-session-split class="relative flex-1 min-h-0 flex flex-col md:flex-row">
+        <div
+          ref={split}
+          data-vector-session-split
+          data-vxs-covered={signature() && panelCovers() ? "" : undefined}
+          class="relative flex-1 min-h-0 flex flex-col md:flex-row"
+          style={{ "--vxs-beside": tasksPaneReserve() }}
+        >
           <Show when={!isDesktop() && !!params.id && !settings.general.newLayoutDesigns()}>{mobileTabs()}</Show>
 
           <div
+            ref={conversationColumn}
             data-vector-session-conversation
+            // Under the panel. The Browser's full view keeps it on top, as a card.
+            inert={panelCovers() && !browserRuns(sessionKey())}
             classList={{
               "@container relative shrink-0 flex flex-col min-h-0 h-full flex-1 md:flex-none transition-[width]": true,
               "duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] motion-reduce:transition-none":
@@ -2378,7 +2955,7 @@ export default function Page() {
               <TerminalPanel />
             </Show>
 
-            <Show when={desktopReviewOpen() && !desktopCodespaceOpen()}>
+            <Show when={isDesktop() && desktopReviewOpen() && !desktopCodespaceOpen()}>
               <div onPointerDown={() => size.start()}>
                 <ResizeHandle
                   {...(signature() ? chatResize() : {})}
@@ -2386,11 +2963,16 @@ export default function Page() {
                     "-right-1": settings.general.newLayoutDesigns(),
                   }}
                   direction="horizontal"
-                  size={layout.session.width()}
+                  size={
+                    openingWidth() === undefined
+                      ? layout.session.width()
+                      : (conversationColumn?.offsetWidth ?? layout.session.width())
+                  }
                   min={280}
-                  max={typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)}
+                  max={chatMax()}
                   onResize={(width) => {
                     size.touch()
+                    if (signature()) return resizeChat(width)
                     layout.session.resize(width)
                   }}
                 />
@@ -2410,13 +2992,16 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
+            chat={timeline.chat}
+            asking={composer.blocked}
           />
 
-          <BackgroundTasksPane />
-          <BrowserActivity
-            sessionID={params.id}
-            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
-          />
+          <Show when={signature()} fallback={<BackgroundTasksPane />}>
+            <TasksPane />
+          </Show>
+          <BrowserStage />
+          <SessionContextPopup />
+          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
         </div>
 
         <Show when={!terminalInColumn()}>

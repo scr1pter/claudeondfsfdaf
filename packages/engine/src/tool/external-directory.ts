@@ -2,9 +2,12 @@ import path from "path"
 import { Effect } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import type * as Tool from "./tool"
-import { containsPath } from "../project/instance-context"
+import { Permission } from "@/permission"
+import type { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { containsPath, realBoundary, type InstanceContext } from "../project/instance-context"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
+import { askedAbout } from "@vectordevai/core/review/holdback"
 
 type Kind = "file" | "directory"
 
@@ -12,6 +15,13 @@ type Options = {
   bypass?: boolean
   kind?: Kind
 }
+
+const contained = (real: string, ins: InstanceContext) => containsPath(real, realBoundary(ins))
+
+const asGlob = (folder: string) =>
+  process.platform === "win32"
+    ? FSUtil.normalizePathPattern(path.join(folder, "*"))
+    : path.join(folder, "*").replaceAll("\\", "/")
 
 export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirectory")(function* (
   ctx: Tool.Context,
@@ -33,14 +43,7 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   // reached through a link (/tmp -> /private/tmp on macOS), and comparing a real
   // path against a symlinked root would prompt for every file in the project.
   const full = FSUtil.realpath(target)
-  if (
-    containsPath(full, {
-      ...ins,
-      directory: FSUtil.realpath(ins.directory),
-      worktree: FSUtil.realpath(ins.worktree),
-    })
-  )
-    return false
+  if (contained(full, ins)) return false
 
   const kind = options?.kind ?? "file"
   const dir = kind === "directory" ? full : path.dirname(full)
@@ -48,10 +51,6 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   // link whose name the rule is meant to keep.
   const requested = path.resolve(FSUtil.windowsPath(target))
   const requestedDir = kind === "directory" ? requested : path.dirname(requested)
-  const asGlob = (value: string) =>
-    process.platform === "win32"
-      ? FSUtil.normalizePathPattern(path.join(value, "*"))
-      : path.join(value, "*").replaceAll("\\", "/")
   // The rule is written against the path the caller actually asked for, so an
   // allow the user already granted on a link keeps matching and approving once
   // does not silently depend on where the link happens to point today.
@@ -59,10 +58,15 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   // only changes which name the rule carries, never whether we ask.
   const glob = asGlob(requestedDir)
   const resolvedGlob = asGlob(dir)
+  // A rule that denies the folder a link leads to holds under the link's name as well.
+  const denied =
+    resolvedGlob !== glob && ctx.deniedResources
+      ? yield* ctx.deniedResources({ permission: "external_directory", patterns: [resolvedGlob] })
+      : []
 
   yield* ctx.ask({
     permission: "external_directory",
-    patterns: [glob],
+    patterns: [glob, ...denied],
     always: [glob],
     metadata: {
       // The resolved path, so an approval reads as the directory that is really
@@ -81,6 +85,22 @@ export async function assertExternalDirectory(ctx: Tool.Context, target?: string
   return Effect.runPromise(assertExternalDirectoryEffect(ctx, target, options))
 }
 
+/** What a search in a folder outside found, without what lies in a folder below that a rule denies. */
+export const withoutDenied = Effect.fn("Tool.withoutDenied")(function* <T>(
+  ctx: Tool.Context,
+  search: string,
+  entries: readonly T[],
+  // An entry's path, or every spelling of it.
+  target: (entry: T) => readonly string[],
+) {
+  if (!ctx.deniedResources || contained(FSUtil.realpath(search), yield* InstanceState.context)) return entries
+  const folders = (entry: T) => target(entry).map((file) => asGlob(path.dirname(file)))
+  const denied = new Set(
+    yield* ctx.deniedResources({ permission: "external_directory", patterns: [...new Set(entries.flatMap(folders))] }),
+  )
+  return denied.size === 0 ? entries : entries.filter((entry) => !folders(entry).some((folder) => denied.has(folder)))
+})
+
 /**
  * The read permission patterns for a file: the name the caller used and, when it differs, the file really read.
  * Rules such as `*.env: ask` name real files, so a link (`notes.txt -> .env`) or another spelling on a disk that
@@ -91,6 +111,38 @@ export function readPatterns(worktree: string, target: string) {
   const real = path.relative(FSUtil.realpath(worktree), FSUtil.realpath(target))
   return requested === real ? [requested] : [requested, real]
 }
+
+/**
+ * The link's own name and the file behind it, when an agent asks before it reads that file and the link does not say
+ * so: whoever picked `notes.txt` did not pick `.env`.
+ */
+export function heldLink(worktree: string, target: string) {
+  const [name, real] = readPatterns(worktree, target)
+  if (real === undefined || askedAbout(name) || !askedAbout(real)) return undefined
+  return { name, target: real }
+}
+
+/** Whether `rules` let the read tool read the file without a question: neither its name nor its folder asks. */
+export function readsUnasked(rules: PermissionV1.Ruleset, ins: InstanceContext, target: string) {
+  const allowed = (permission: string, pattern: string) =>
+    Permission.evaluate(permission, pattern, rules).action === "allow"
+  return (
+    readPatterns(ins.worktree, target).every((pattern) => allowed("read", pattern)) &&
+    (contained(FSUtil.realpath(target), ins) || allowed("external_directory", asGlob(path.dirname(target))))
+  )
+}
+
+/**
+ * The edit permission patterns for a file. In Manual, where the person's own rule may let a change through unasked, a
+ * link counts as the file it leads to as well.
+ */
+export const editPatterns = Effect.fn("Tool.editPatterns")(function* (
+  ctx: Pick<Tool.Context, "manual">,
+  worktree: string,
+  target: string,
+) {
+  return ctx.manual && (yield* ctx.manual()) ? readPatterns(worktree, target) : [path.relative(worktree, target)]
+})
 
 /** Restricted review listings expose only resources without an explicit read denial. */
 export function filterReadListing<T>(

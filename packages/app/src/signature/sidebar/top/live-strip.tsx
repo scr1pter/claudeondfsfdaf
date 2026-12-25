@@ -1,10 +1,12 @@
-// The Live strip (FRAME 3.4): what is running or needs you, at most four items and then "+N more". Hidden while no
-// repository is open. ⌘⇧L opens it and puts focus on its first row. A session it draws is drawn here only, with its
+// The Live strip (FRAME 3.4): what is running or needs you, at most four items and then "+N more". Not there while
+// nothing is live. ⌘⇧L opens it and puts focus on its first row. A session it draws is drawn here only, with its
 // helpers beneath it: which rows those are is the tree's to say (tree/live.ts, `tree.strip`).
-import { createEffect, on, Show } from "solid-js"
+import { createEffect, on, onCleanup, Show } from "solid-js"
+import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import { liveRequests } from "../../frame/nav-order"
 import { ChevronDownGlyph, DiamondGlyph } from "../glyphs"
+import { passFocus } from "../tree/focus"
 import { Keyed } from "../tree/keyed"
 import { SessionRow } from "../tree/row"
 import type { Tree } from "../tree/use-tree"
@@ -31,8 +33,18 @@ export function SidebarLiveStrip(props: { tree: Tree }) {
   )
 
   return (
-    <Show when={live().show()}>
-      <section aria-label={ctx.t("vxs.sidebar.live")} data-vxs-part="live">
+    <Show when={strip().shown()}>
+      <section
+        aria-label={ctx.t("vxs.sidebar.live")}
+        data-vxs-part="live"
+        ref={(section) =>
+          onCleanup(() => {
+            if (!section.contains(document.activeElement)) return
+            const sidebar = section.closest("[data-vxs-sidebar]")
+            passFocus(() => sidebar?.querySelector('[data-vxs-part="sidebar-scroller"] button'))
+          })
+        }
+      >
         <span data-slot="edge" data-plain={plainEdge() ? "" : undefined} aria-hidden="true" />
         <div data-slot="head">
           <span data-slot="title">{ctx.t("vxs.sidebar.live")}</span>
@@ -108,7 +120,7 @@ export function SidebarLiveStrip(props: { tree: Tree }) {
               data-component="vxs-live-more"
               data-focus-ring="inset"
               title={ctx.t("vxs.sidebar.live.moreTip")}
-              onClick={() => ctx.bridge.open.find()}
+              onClick={() => openDoor("palette", { scope: "live" }, ctx.bridge.open.find)}
             >
               {ctx.t("vxs.sidebar.live.more", { count: strip().more() })}
             </button>

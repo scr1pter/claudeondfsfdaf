@@ -101,6 +101,7 @@ export function bridge(helper: ConnectAdapter.HelperHandle): SessionPrompt.Inter
     command: refuse("command"),
     resolvePromptParts: refuse("resolvePromptParts"),
     admit: refuse("admit"),
+    firstRequest: refuse("firstRequest"),
   }
 }
 

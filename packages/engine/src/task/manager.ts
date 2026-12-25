@@ -90,6 +90,7 @@ export interface Interface {
     taskID: string
     diff?: boolean
     control?: boolean
+    readable?: (targets: string[]) => Effect.Effect<readonly string[], unknown>
   }) => Effect.Effect<Task.ChangesResult, Error>
   readonly counts: (input: { sessionID: SessionID; taskID: string }) => Effect.Effect<Task.ChangesResult, Error>
   readonly merge: (input: { sessionID: SessionID } & TaskIsolation.MergeInput) => Effect.Effect<Task.MergeResult, Error>
@@ -496,6 +497,7 @@ const layer = Layer.effect(
             : {}),
         },
         ...(privateWork ? { isolation: TaskIsolation.info(privateWork, owner) } : {}),
+        ...(status === "queued" && current.slotReason ? { queuedReason: current.slotReason } : {}),
         ...(status === "waiting_on_user" && current.waiting
           ? {
               waiting: SubagentLifecycle.defined({
@@ -756,12 +758,20 @@ const layer = Layer.effect(
       const session = yield* requireTask(input.sessionID, input.taskID)
       yield* requireIsolated(session.id)
       const result = yield* isolated(
-        isolation.changes({ taskID: session.id, diff: input.diff, control: input.control }),
+        isolation.changes({
+          taskID: session.id,
+          diff: input.diff,
+          control: input.control,
+          ...(input.readable ? { readable: input.readable } : {}),
+        }),
       )
       return {
         task: yield* observe(session),
         files: result.files,
         ...(result.patch !== undefined ? { patch: result.patch } : {}),
+        ...(result.withheld?.length
+          ? { detail: `Not in the patch, because your rules do not let you read it: ${result.withheld.join(", ")}` }
+          : {}),
         truncated: result.truncated,
         mergeable: result.mergeable,
       }
@@ -891,7 +901,7 @@ const layer = Layer.effect(
                 sql`json_extract(${PartTable.data}, '$.metadata.taskMessage.taskID') = ${session.id}`,
               ),
             )
-            .orderBy(desc(PartTable.id))
+            .orderBy(desc(PartTable.time_created), desc(PartTable.id))
             .limit(MAX_MESSAGES)
             .all()
             .pipe(Effect.orDie)
@@ -997,7 +1007,7 @@ const layer = Layer.effect(
           })
           if (limited) return yield* new Error({ code: "rate_limited", message: limited })
           const entry = {
-            id: MessageID.ascending(),
+            id: MessageID.after(yield* sessions.newestMessageID(session.id)),
             sender: input.sessionID,
             text,
             delivery: input.delivery ?? ("steer" as const),
@@ -1027,9 +1037,11 @@ const layer = Layer.effect(
             )
             // A fork keeps the request shape of its first own message (5.E.3), and its prefix while it runs.
             const shaped = yield* shape(value, session.id)
+            // A steer or a summary can have gone before it while it waited, and it is answered only after them.
+            const messageID = MessageID.after(yield* sessions.newestMessageID(session.id))
             const result = yield* ops.prompt({
               sessionID: session.id,
-              messageID: entry.id,
+              messageID,
               agent: record.agent,
               ...shaped.request,
               ...(kept ? { format: kept } : {}),
@@ -1057,7 +1069,7 @@ const layer = Layer.effect(
                 schema: value.structured.schema,
                 mode: value.fork ? "text" : "tool",
                 ...(kept ? { format: kept } : {}),
-                since: entry.id,
+                since: messageID,
                 result,
                 attempt: record.attempt,
               })).json
@@ -1793,7 +1805,7 @@ const layer = Layer.effect(
                     queued = false
                     yield* SubagentLifecycle.update(sessions, id, { status: "running", slotReason: undefined }, attempt)
                   }
-                  const since = MessageID.ascending()
+                  const since = MessageID.after(yield* sessions.newestMessageID(id))
                   const shaped = yield* shape(record)
                   const structured = record.structured && !record.fork ? record.structured : undefined
                   const result = yield* ops.prompt({

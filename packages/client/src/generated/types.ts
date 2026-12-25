@@ -302,6 +302,9 @@ export type SessionsImportArchiveOutput = {
       readonly messageID: string
       readonly partID?: string
       readonly snapshot?: string
+      readonly after?: string
+      readonly kept?: ReadonlyArray<string>
+      readonly uncovered?: boolean
       readonly diff?: string
       readonly files?: ReadonlyArray<{
         readonly path: string
@@ -322,6 +325,7 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["consent"]
   readonly expiresAt: {
     readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
@@ -329,6 +333,7 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["expiresAt"]
   readonly previewHash?: {
     readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
@@ -336,6 +341,7 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["previewHash"]
   readonly remember?: {
     readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
@@ -343,6 +349,7 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["remember"]
   readonly includeScreenshots?: {
     readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
@@ -350,7 +357,16 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["includeScreenshots"]
+  readonly untilMessageID?: {
+    readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
+    readonly expiresAt: number
+    readonly previewHash?: string
+    readonly remember?: boolean
+    readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
+  }["untilMessageID"]
 }
 
 export type SessionsShareOutput = {
@@ -366,7 +382,14 @@ export type SessionsShareOutput = {
 
 export type SessionsSharePreviewInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
-  readonly includeScreenshots?: { readonly includeScreenshots?: "true" | "false" | undefined }["includeScreenshots"]
+  readonly includeScreenshots?: {
+    readonly includeScreenshots?: "true" | "false" | undefined
+    readonly untilMessageID?: string | undefined
+  }["includeScreenshots"]
+  readonly untilMessageID?: {
+    readonly includeScreenshots?: "true" | "false" | undefined
+    readonly untilMessageID?: string | undefined
+  }["untilMessageID"]
 }
 
 export type SessionsSharePreviewOutput = {
@@ -557,6 +580,9 @@ export type SessionsListOutput = {
       readonly messageID: string
       readonly partID?: string
       readonly snapshot?: string
+      readonly after?: string
+      readonly kept?: ReadonlyArray<string>
+      readonly uncovered?: boolean
       readonly diff?: string
       readonly files?: ReadonlyArray<{
         readonly path: string
@@ -680,6 +706,9 @@ export type SessionsCreateOutput = {
       readonly messageID: string
       readonly partID?: string
       readonly snapshot?: string
+      readonly after?: string
+      readonly kept?: ReadonlyArray<string>
+      readonly uncovered?: boolean
       readonly diff?: string
       readonly files?: ReadonlyArray<{
         readonly path: string
@@ -740,6 +769,9 @@ export type SessionsGetOutput = {
       readonly messageID: string
       readonly partID?: string
       readonly snapshot?: string
+      readonly after?: string
+      readonly kept?: ReadonlyArray<string>
+      readonly uncovered?: boolean
       readonly diff?: string
       readonly files?: ReadonlyArray<{
         readonly path: string
@@ -1003,6 +1035,9 @@ export type SessionsStageOutput = {
     readonly messageID: string
     readonly partID?: string
     readonly snapshot?: string
+    readonly after?: string
+    readonly kept?: ReadonlyArray<string>
+    readonly uncovered?: boolean
     readonly diff?: string
     readonly files?: ReadonlyArray<{
       readonly path: string
@@ -1939,6 +1974,9 @@ export type SessionsHistoryOutput = {
             readonly messageID: string
             readonly partID?: string
             readonly snapshot?: string
+            readonly after?: string
+            readonly kept?: ReadonlyArray<string>
+            readonly uncovered?: boolean
             readonly diff?: string
             readonly files?: ReadonlyArray<{
               readonly path: string
@@ -2703,6 +2741,9 @@ export type SessionsEventsOutput =
           readonly messageID: string
           readonly partID?: string
           readonly snapshot?: string
+          readonly after?: string
+          readonly kept?: ReadonlyArray<string>
+          readonly uncovered?: boolean
           readonly diff?: string
           readonly files?: ReadonlyArray<{
             readonly path: string
@@ -3183,6 +3224,7 @@ export type ModelsListOutput = {
       readonly lab?: string
       readonly role?: "floor" | "default" | "ceiling"
       readonly manualOnly?: boolean
+      readonly minPlan?: string
       readonly locked?: { readonly plan: string; readonly name: string; readonly previewUntil?: number }
       readonly preview?: { readonly until: number }
       readonly auto?: { readonly floor: string; readonly default: string; readonly ceiling: string }
@@ -3781,6 +3823,12 @@ export type PtysListOutput = {
     readonly pid: number
     readonly exitCode?: number
     readonly owner?: { readonly kind: "agent"; readonly sessionID: string }
+    readonly failure?: {
+      readonly id: number
+      readonly command: string
+      readonly cwd: string
+      readonly exitCode: number
+    }
   }>
 }
 
@@ -3841,6 +3889,12 @@ export type PtysCreateOutput = {
     readonly pid: number
     readonly exitCode?: number
     readonly owner?: { readonly kind: "agent"; readonly sessionID: string }
+    readonly failure?: {
+      readonly id: number
+      readonly command: string
+      readonly cwd: string
+      readonly exitCode: number
+    }
   }
 }
 
@@ -3867,6 +3921,12 @@ export type PtysGetOutput = {
     readonly pid: number
     readonly exitCode?: number
     readonly owner?: { readonly kind: "agent"; readonly sessionID: string }
+    readonly failure?: {
+      readonly id: number
+      readonly command: string
+      readonly cwd: string
+      readonly exitCode: number
+    }
   }
 }
 
@@ -3878,8 +3938,18 @@ export type PtysUpdateInput = {
   readonly title?: {
     readonly title?: string
     readonly size?: { readonly rows: number; readonly cols: number }
+    readonly dismissedFailure?: number
   }["title"]
-  readonly size?: { readonly title?: string; readonly size?: { readonly rows: number; readonly cols: number } }["size"]
+  readonly size?: {
+    readonly title?: string
+    readonly size?: { readonly rows: number; readonly cols: number }
+    readonly dismissedFailure?: number
+  }["size"]
+  readonly dismissedFailure?: {
+    readonly title?: string
+    readonly size?: { readonly rows: number; readonly cols: number }
+    readonly dismissedFailure?: number
+  }["dismissedFailure"]
 }
 
 export type PtysUpdateOutput = {
@@ -3898,6 +3968,35 @@ export type PtysUpdateOutput = {
     readonly pid: number
     readonly exitCode?: number
     readonly owner?: { readonly kind: "agent"; readonly sessionID: string }
+    readonly failure?: {
+      readonly id: number
+      readonly command: string
+      readonly cwd: string
+      readonly exitCode: number
+    }
+  }
+}
+
+export type PtysFailureInput = {
+  readonly ptyID: { readonly ptyID: string }["ptyID"]
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+  }["location"]
+}
+
+export type PtysFailureOutput = {
+  readonly location: {
+    readonly directory: string
+    readonly workspaceID?: string
+    readonly project: { readonly id: string; readonly directory: string }
+  }
+  readonly data: {
+    readonly id: number
+    readonly command: string
+    readonly cwd: string
+    readonly exitCode: number
+    readonly output: string
+    readonly truncated: boolean
   }
 }
 

@@ -3,7 +3,14 @@ export const DEFAULT_SERVER_URL_KEY = "defaultServerUrl"
 export const WSL_SERVERS_KEY = "wslServers"
 export const PINCH_ZOOM_ENABLED_KEY = "pinchZoomEnabled"
 export const WINDOW_IDS_KEY = "windowIds"
+/** What a main window's page last said of its design (window-material.ts), so the next window opens with it. */
+export const WINDOW_DESIGN_KEY = "windowDesign"
+export const ALONGSIDE_KEY = "computerAlongside"
 export const GITHUB_CLONE_PARENT_KEY = "githubCloneParent"
+// The sites whose sign-ins were imported from Chrome: names only.
+export const IMPORTED_SIGNINS_KEY = "importedSignIns"
+// Main-process store for the rules those imports added to the engine's config, which Remove takes back.
+export const IMPORTED_SIGNINS_STORE = "imported-signins"
 // Main-process store for the usage check-in: its random install ID, the last counts sent and the sharing switch.
 export const USAGE_STORE = "usage"
 

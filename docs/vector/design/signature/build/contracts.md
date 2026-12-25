@@ -43,9 +43,9 @@ export default definePlace({
 ```
 
 - Open it with `ctx.openPlace("example", "rest")`. The address is `/place/example/rest`.
-- The sidebar verbs already look for the ids `automations`, `oncall`, `vectorscope` and `search`. A More row is selected when the place has the same id as the row.
-- `header: "route"` draws only glyph, title and subtitle. If the board has a Close button, actions or a hairline on scroll, use `header: "none"` and draw `VxsRouteHeader` yourself.
-- **Known fault (U07B fixes it first):** opening or reloading a place by its address goes to Home, because `places/outlet.tsx` decides before the settings have loaded. Until then a gate state must start on `route: "session"` and click its way in (section 8).
+- The sidebar verbs already look for the ids `automations`, `vectorscope` and `search`; the Artifacts row comes with U45, and `openDoor("artifacts")` reaches its place once it is registered. A More row is selected when the place has the same id as the row.
+- `header: "route"` draws only glyph, title and subtitle. If the board has a Close button, actions or a hairline on scroll, use `header: "none"` and draw `VxsRouteHeader` yourself. The room beside a rail or over a hidden sidebar, and the Live pill, come with it (`VxsRouteHeaderFrame`, provided once by the outlet): add neither yourself.
+- A place opens by its address and on reload too: `places/outlet.tsx` waits for the settings before it sends an unknown place to Home.
 
 ### definePanel (`registry/panels.ts`)
 
@@ -69,6 +69,10 @@ export default definePanel({
 
 - `PanelSlot` is only for the five panes today's side panel already has: `review`, `preview`, `context`, `sources`, `codespace`. Never rename those ids. A new pane renders its own component and gets its chip, "+" row, Panels row and shortcut with no other edit.
 - Orders in use: 10 Changes, 20 Browser, 80 Context, 90 Sources, 100 Editor. New panes: 30 Plan, 40 Artifacts, 50 iOS Simulator, 60 Cloud computer.
+- `width` is how wide the side panel opens when yours is the first pane in it (default 656, Changes 537). It keeps that width while tabs change; once a person drags the handle, theirs wins.
+- `badge(ctx)` returns `{ text, dot, orbit, label }` for the chip and the menu row; give a `label` when a screen reader needs words.
+- Every pane that can open has the command `panels.open.<id>` (`panelCommand(id)`). `ctx.openPanel(id)` runs it from anywhere and returns false when it cannot open. ⌘K lists a new pane as "Toggle <name>".
+- `onCommand(ctx, source)` runs after such a command opened the pane (`source` is undefined from code).
 
 ### defineMoreRow (`registry/more.ts`)
 
@@ -105,7 +109,7 @@ defineCommand({
   title: "vxs.frame.command.live",
   group: navigation,
   keybind: "mod+shift+l",
-  override: true,
+  override: true, // the person's own shortcut (Settings › Shortcuts) still wins
   run: (ctx) => ctx.requestLive(),
 }),
 ```
@@ -172,24 +176,32 @@ signature: { on(), set(on) }   requestLive()   cycle("session" | "project", 1 | 
 // data (accessors)
 parallelRecords  swarmRuns  coordinatedRuns -> { total, running }  workspaceItems  workspaceMode  projectName  macDesktop
 update: { pending(), install(), runningAgents() }
+repository()  sessionDirectory()  // the task in front, or the one a place covers
+workspaces  runs  launcher  conversations  review  gettingStarted  // data and actions; read the types in frame/shell-bridge.tsx
 // openers of today's surfaces, all () => void except where noted
-open: { home newSession find launcher coordinatedRuns review(workspaceID) workspace(workspaceID) mainAgent agentMode codeEditor
-        agentDashboard vectorscope browser mcp plugins help reportBug gettingStarted tour settings account }
+open: { home newSession(input?) folder run(id) find launcher coordinatedRuns review(workspaceID) workspace(workspaceID) mainAgent agentMode codeEditor
+        agentDashboard vectorscope browser mcp plugins help reportBug gettingStarted tour settings(page?) account }
 ```
+
+**Doors** (`frame/doors.ts`). One opener for every place and overlay: a registered place wins, then an overlay, else today's surface. The openers in `pages/layout-new.tsx`, Home, the session commands and the Settings callers already ask it (what still does not is listed in [status/u07b.md](status/u07b.md)), so adding your place or overlay file under one of its ids (`PlaceDoor`, `OverlayDoor`) is all it takes to be opened.
 
 ```tsx
-// merged use: sidebar/top/verbs.tsx
-const openPlace = (id: string, fallback?: () => void) => (places.get(id) ? ctx.openPlace(id) : fallback?.())
+openDoor("vectorscope", { rest: "pr/2184" }, () => openTodaysPanel()) // a place gets `rest`, an overlay every prop
+openDoor("settings", { rest: "usage" }, () => openTodaysDialog()) // today's dialog until settings/pages/usage.page.tsx exists
+hasDoor("search")   // would it open something new?
+doorOpen("launcher") // is that on screen?
 ```
 
-**Missing today, coming with U07B:** creating, stopping, merging and discarding agent workspaces and runs; the launcher's options; the callbacks that run a review; agent conversations; the onboarding steps. U07B pushes the types to its draft pull request first. Copy the types from there; do not invent your own.
+- MCP and Plugins open the place `connections` with `rest` `mcp` or `plugins`.
+- `walkthrough` gets `{ source: "replay" }` from Help › Take the tour.
+- An overlay gets `close()` and what the opener passed; the rest is on `ctx.bridge`.
 
 ## 3. Stores and shared data
 
 | Use | From | Gives |
 |---|---|---|
 | `useSignature()` | `flag.ts` | `() => boolean`. The only way to read the flag |
-| `useShellSidebar()` | `frame/stores.tsx` | `mode() width() column() setMode() setWidth() toggle() ready()`; default width 383 |
+| `useShellSidebar()` | `frame/stores.tsx` | `mode() width() column() setMode() setWidth() toggle() ready()`; default width 300 |
 | `useShellPinned()` | `frame/stores.tsx` | `keys() isPinned(server, session) pin() unpin() move()` |
 | `useShellAppearance()` | `frame/stores.tsx` | `translucent() setTranslucent(boolean)` |
 | `provideNavOrder(kind, list)`, `liveRequests()` | `frame/nav-order.ts` | previous and next session; the ⌘⇧L request |
@@ -197,7 +209,8 @@ const openPlace = (id: string, fallback?: () => void) => (places.get(id) ? ctx.o
 | `provideLiveSource(read)` | `data/live-items.ts` | adds rows to Live |
 | `sidebarFacts()`, `provideSidebarFacts(read)` | `data/sidebar-facts.ts` | `automationsNext oncall vectorscopeOpen connected runs` |
 | `useCodiumRing()` | `data/codium-ring.ts` | `left()` from 0 to 1, or undefined: draw nothing |
-| `panelFacts` | `session/panel-slots.tsx` | `review`, `research` for `canOpen` |
+| `provideLiveMarks(read)` | `data/live-marks.ts` | by session id: a glyph in Live (`kind`: `hands`) and a second line in Live and the tree (`line2`) |
+| `panelFacts` | `session/panel-slots.tsx` | `review`, `research` for `canOpen`; `changes` for the count |
 | `useSessionActions()` | `packages/app/src/components/session/session-actions.ts` | share, rename, delete, pin, fork, push |
 
 ```ts
@@ -206,7 +219,11 @@ provideSidebarFacts(() => ({ vectorscopeOpen: open() }))
 provideLiveSource(() => [{ key: "review-1", title: "Example review", state: "running", kind: "scope", created, updated, href }])
 ```
 
-A `provide...` call lasts while its component is mounted. A count the sidebar must show while your screen is closed needs a feed (`feeds/<id>.feed.ts`, coming with U07B); until then call it in your screen.
+A `provide...` call lasts while its component is mounted. A count the sidebar must show while your screen is closed needs a feed: `feeds/<id>.feed.ts`, run once per window while the switch is on.
+
+```ts
+export default defineFeed({ id: "automations", run: (ctx) => provideSidebarFacts(() => ({ automationsNext: read() })) })
+```
 
 A new saved setting: `persisted(Persist.global("shell.<name>"), createStore(...))`, as in `frame/stores.tsx`. In the web build it is `localStorage["vector.global.dat:shell.<name>"]`.
 
@@ -231,7 +248,8 @@ Use these; do not restyle them from outside. All text is passed in.
 | route-header | `VxsRouteHeader` `glyph title subtitle scrolled closeLabel closeTitle onClose windows`; `createScrolledHairline()` |
 | empty | `VxsEmpty` `variant: center line dashed`, `glyph title description height` |
 | tooltip | `VxsTooltip` `label`, `keys` |
-| toast | `showVxsToast({ title, description, variant: card pill, actions, dismissLabel, duration })`. **Nothing mounts its region yet** (U07B): until then no toast shows |
+| are-you-sure question | `<VxsDialog alert>` with `VxsDialogHeader` (no `closeLabel`) and the safe button marked `data-vxs-safe`: it has the focus, and Escape must mean the same |
+| toast | `showVxsToast({ title, description, variant: card pill, actions, dismissLabel, duration, persistent })`. The frame mounts the one region; today's `showToast` lands in it too, in the same look |
 
 ```tsx
 // merged: sidebar/footer/help-menu.tsx (shortened)

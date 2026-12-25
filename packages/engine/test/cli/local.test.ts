@@ -6,7 +6,7 @@ import { parse } from "jsonc-parser"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 import { LocalProbe } from "@vectordevai/core/local-mode/probe"
-import { SURFACE, sinceOf, surface } from "../../src/cli/cmd/local"
+import { SURFACE, eventLine, sinceOf, surface } from "../../src/cli/cmd/local"
 import { cliIt } from "../lib/cli-process"
 import { LocalServers } from "../../../core/test/fixture/local-servers/serve"
 
@@ -438,6 +438,30 @@ describe("vector run --local", () => {
 })
 
 describe("vector local helpers", () => {
+  test("a line of the log has this computer's time, as the app shows it", () => {
+    const zone = process.env.TZ
+    process.env.TZ = "Asia/Tokyo"
+    const line = eventLine(
+      {
+        id: "evt",
+        time: Date.parse("2026-10-22T18:30:05Z"),
+        source: "github",
+        purpose: "integration",
+        class: "internet",
+        origin: "https://api.github.com",
+        method: "GET",
+        decision: "allow",
+        rule: "allowed-source",
+        reason: "You allowed it.",
+        carried: { personal: 0, documents: 0, repository: 0 },
+      },
+      "allowed",
+    )
+    if (zone === undefined) delete process.env.TZ
+    if (zone !== undefined) process.env.TZ = zone
+    expect(line).toStartWith("2026-10-23 03:30:05  sent")
+  })
+
   test("--since takes a span back from now, or a date", () => {
     const now = Date.parse("2026-10-22T12:00:00Z")
     expect(sinceOf("30m", now)).toBe(now - 30 * 60_000)

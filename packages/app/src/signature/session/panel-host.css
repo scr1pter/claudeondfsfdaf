@@ -133,6 +133,93 @@ html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="count"] {
   text-align: center;
 }
 
+/* Beside other panes the count is grey (Plan, Artifacts, Research); only the strip of Changes alone has it purple. */
+html[data-shell="signature"] [data-vxs-part="panel-strip"][data-kind="panes"] [data-slot="count"] {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 0;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-2);
+}
+
+/* A pane's badge (registry/panels.ts), on its chip and on its row in a Panels menu. */
+html[data-shell="signature"] [data-vxs-part="pane-badge"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-part="pane-badge"] [data-slot="dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] {
+  flex: none;
+}
+
+/* The neutral count the Plan, Artifacts and Research boards draw; the Changes board's strip keeps today's. */
+html[data-shell="signature"]
+  :is([data-vxs-part="panel-strip"][data-kind="panes"], [data-vxs-panels-menu])
+  [data-vxs-part="pane-badge"]
+  [data-slot="count"] {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font: 500 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+/* The row's own light and the pill's add up. */
+html[data-shell="signature"]
+  [data-vxs-panels-menu]
+  [data-vxs="menu-item"][data-highlighted]
+  [data-vxs-part="pane-badge"]
+  [data-slot="count"] {
+  color: var(--vxs-text-row);
+}
+
+/* A word beside its dot is no count: it stands plain. */
+html[data-shell="signature"]
+  [data-vxs-panels-menu]
+  [data-vxs-part="pane-badge"]
+  [data-slot="dot"]
+  + [data-slot="count"] {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  font-weight: 400;
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-part="pane-badge"] .vxs-orbit {
+    animation: none !important;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="close"] {
   position: relative;
   display: grid;
@@ -282,7 +369,12 @@ html[data-shell="signature"] [data-vxs-part="chat-resize"]::after {
   transition: background-color 120ms;
 }
 
+html[data-shell="signature"] [data-vxs-part="chat-resize"]:focus-visible {
+  outline: none;
+}
+
 html[data-shell="signature"] [data-vxs-part="chat-resize"]:hover::after,
+html[data-shell="signature"] [data-vxs-part="chat-resize"]:focus-visible::after,
 html[data-shell="signature"] [data-vxs-part="chat-resize"]:active::after {
   background-color: rgba(182, 159, 247, 0.6);
 }
@@ -290,9 +382,11 @@ html[data-shell="signature"] [data-vxs-part="chat-resize"]:active::after {
 /*
  * With a pane open the boards always draw the hairline under header row 1 (Changes, Simulator: FRAME 13); the
  * header itself draws it only once the transcript has scrolled (Chat). It is the top edge of the panel's frame, so
- * the rule lives here, keyed on the open panel.
+ * the rule lives here, keyed on the open panel. The header asks its neighbour, one level down: asked of the whole
+ * route, every row that came into the chat restyled the page.
  */
-html[data-shell="signature"] [data-vxs-session-route]:has([data-vector-review-panel]:not([inert])) [data-vxs-header] {
+html[data-shell="signature"]
+  [data-vxs-header]:has(+ [data-vector-session-split] > [data-vector-review-panel]:not([inert])) {
   box-shadow: 0 1px 0 var(--vxs-hairline);
 }
 
@@ -308,4 +402,28 @@ html[data-shell="signature"] [data-vxs-session-route] [data-vector-session-conve
 
 html[data-shell="signature"] [data-vxs-session-route] [data-vector-review-panel] {
   z-index: 1;
+}
+
+/*
+ * Where the window has no room for both (panelCovers in session.tsx), an open panel lies over the conversation, over
+ * its handle too, and a terminal stands under the row (terminalInColumn). The editor keeps its own places. A docked
+ * Tasks pane keeps its place beside it.
+ */
+html[data-shell="signature"] [data-vector-session-split][data-vxs-covered] > [data-vector-review-panel] {
+  position: absolute;
+  inset: 0 var(--vxs-beside, 0) 0 0;
+  z-index: 3;
+}
+
+/* The query says "not wide", so a width of 767.5 px, which a scale can give, is narrow here as it is in session.tsx. */
+@media not all and (min-width: 768px) {
+  html[data-shell="signature"] [data-vxs-session-route]:not([data-vxs-editor]) [data-vector-review-panel] {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+  }
+
+  html[data-shell="signature"] [data-vxs-session-route]:not([data-vxs-editor]) [data-vector-review-panel][inert] {
+    display: none;
+  }
 }

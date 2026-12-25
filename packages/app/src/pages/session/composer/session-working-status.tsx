@@ -18,6 +18,8 @@ export function SessionWorkingStatus(props: {
   /** The Hands line: "Using <app>" or "Waiting for the computer". */
   computer?: () => string | undefined
   phrase?: () => string | undefined
+  /** Something else reads the line out: it changes every second, and a live region would read each one. */
+  silent?: boolean
 }) {
   const [elapsed, setElapsed] = createSignal(0)
   let start = Date.now()
@@ -61,7 +63,11 @@ export function SessionWorkingStatus(props: {
 
   return (
     <Show when={props.working()}>
-      <div role="status" aria-live="polite" class="px-1 pb-1.5 text-13-regular text-text-weak truncate">
+      <div
+        role={props.silent ? undefined : "status"}
+        aria-live={props.silent ? undefined : "polite"}
+        class="px-1 pb-1.5 text-13-regular text-text-weak truncate"
+      >
         {parts().join(" · ")}
       </div>
     </Show>

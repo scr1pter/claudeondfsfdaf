@@ -11,11 +11,17 @@ import { AGENT_MARKER } from "@vectordevai/core/child-environment"
 import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { Flag } from "@vectordevai/core/flag/flag"
 import { legacyName } from "@vectordevai/core/flag/legacy"
+import { GitConfig } from "@vectordevai/core/git-config"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
+import { OpenFolders } from "@vectordevai/core/open-folders"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { Shell } from "@vectordevai/core/shell"
+import { SharedFolders } from "@vectordevai/core/util/shared-folders"
 import { which } from "@vectordevai/core/util/which"
+import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { lazy } from "@/util/lazy"
 import { UnattendedSeccomp } from "./unattended-seccomp"
 
@@ -107,39 +113,6 @@ const DESKTOP_ROOTS = ["Library/Application Support", ".config"]
 const DESKTOP_APP_IDS = ["ai.vector.app", "ai.vector.app.beta", "ai.vector.app.dev"]
 const DESKTOP_SECRETS = ["secure-runtime"]
 
-// Package managers write into a shared per-user cache rather than the workspace,
-// so a sandbox that forbids these turns every first build into a failure. This is
-// the deliberate soft spot of the policy: what a cache holds stays writable, so the
-// sandbox bounds blast radius rather than promising containment against an agent
-// that is actively trying to escape. A PATH folder inside one (~/.bun/bin,
-// ~/.cargo/bin) is read-only all the same (programFolders), so no command can put a
-// program there that runs by name outside the sandbox later.
-const CACHES = [
-  ".cache",
-  ".npm",
-  ".bun",
-  ".yarn",
-  ".pnpm-store",
-  ".deno",
-  ".cargo",
-  ".rustup",
-  ".gradle",
-  ".m2",
-  ".gem",
-  ".nuget",
-  ".dotnet",
-  ".pub-cache",
-  ".cocoapods",
-  ".node-gyp",
-  ".electron",
-  ".local/share/pnpm",
-  ".local/state",
-  "go/pkg/mod",
-  "Library/Caches",
-  "Library/pnpm",
-  "Library/Developer/Xcode/DerivedData",
-]
-
 /**
  * Whether this computer has a sandbox to run a command in. `writable` holds the folders the command at hand may write
  * (writableFolders), where no bubblewrap is taken, so the answer is about the bubblewrap wrap would use for it.
@@ -190,12 +163,18 @@ export function seatbeltProfile(input: {
   denyWrite?: readonly string[]
   /** Writable folders inside a denyWrite folder, which stay writable. */
   rewritable?: readonly string[]
+  /** What stays read-only in every writable folder, the rewritable ones too, made or not. */
+  sealed?: readonly string[]
+  /** Folders whose contents may change but that may not be moved or removed, so nothing takes their place. */
+  pinned?: readonly string[]
   allowNetwork: boolean
 }) {
   const writable = Array.from(new Set(input.writable)).filter(Boolean)
   const denyRead = Array.from(new Set(input.denyRead)).filter(Boolean)
   const denyWrite = Array.from(new Set([...denyRead, ...(input.denyWrite ?? [])])).filter(Boolean)
   const rewritable = Array.from(new Set(input.rewritable ?? [])).filter(Boolean)
+  const sealed = Array.from(new Set(input.sealed ?? [])).filter(Boolean)
+  const pinned = Array.from(new Set(input.pinned ?? [])).filter(Boolean)
 
   return [
     "(version 1)",
@@ -234,6 +213,10 @@ export function seatbeltProfile(input: {
     // state folder, is still written.
     ...(rewritable.length > 0
       ? ["(allow file-write*", ...rewritable.map((file) => `  (subpath ${literal(file)})`), ")"]
+      : []),
+    ...(sealed.length > 0 ? ["(deny file-write*", ...sealed.map((file) => `  (subpath ${literal(file)})`), ")"] : []),
+    ...(pinned.length > 0
+      ? ["(deny file-write-unlink", ...pinned.map((file) => `  (literal ${literal(file)})`), ")"]
       : []),
     ...(denyRead.length > 0
       ? ["(deny file-read*", ...denyRead.map((file) => `  (subpath ${literal(file)})`), ")"]
@@ -441,7 +424,7 @@ function bubblewrap(writable: readonly string[] = [], trusted = rootOnly) {
     ...writable,
     canonical(os.tmpdir()),
     canonical(Global.Path.cache),
-    ...CACHES.map((entry) => canonical(path.join(home, entry))),
+    ...SharedFolders.CACHES.map((entry) => canonical(path.join(home, entry))),
   ]
   const found = namedOnPath().flatMap((named) => {
     const binary = trusted(named)
@@ -458,6 +441,24 @@ function namedOnPath() {
     .filter((folder) => path.isAbsolute(folder))
     .map((folder) => path.join(folder, "bwrap"))
     .filter((file) => which("bwrap", { PATH: path.dirname(file) }) === file)
+}
+
+/** Whether Vector Local is on with Web access None, which it also is while the policy is still being resolved. */
+export function webNone() {
+  const policy = Egress.policy()
+  return policy.enabled && policy.web === "none"
+}
+
+/**
+ * The sandbox Vector Local requires for a command: Web access None's, or its own while it is on and this computer has
+ * one (localSandbox), which keeps the command from writing what decides Vector Local. Undefined where none is required.
+ * The bubblewrap probed here is the one wrap takes for this command, never one in a folder it may write.
+ */
+export function vectorLocal(input: Omit<CommandInput, "allowNetwork">, trusted = rootOnly): Offline | undefined {
+  if (webNone()) return offline(input)
+  return localSandbox(process.platform, trusted, writableFolders(input)) && !ProcessIsolation.required()
+    ? local(input, trusted)
+    : undefined
 }
 
 /**
@@ -933,6 +934,11 @@ type CommandInput = {
    * granting writes there. When writes is omitted, the normal shell sandbox policy applies.
    */
   writes?: "workspace"
+  /**
+   * A command of a plan that waits, which only reads: Vector makes no missing settings file, hooks or package folder to
+   * keep it out of, since making one would itself change the project. What is there is kept as for any command.
+   */
+  reads?: boolean
 }
 
 export function wrapCommand(input: CommandInput): Wrapped {
@@ -1000,7 +1006,7 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
       !workspace && availability.mechanism === "seatbelt"
         ? ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]
         : []
-    const caches = CACHES.map((entry) => canonical(path.join(home, entry)))
+    const caches = SharedFolders.CACHES.map((entry) => canonical(path.join(home, entry)))
     // cwd is writable on purpose. A workdir outside the project has already been
     // approved through the external_directory permission, and silently failing
     // writes there would contradict a prompt the user just answered.
@@ -1025,6 +1031,20 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
       ...cargoCredentialPaths(home),
       ...credentialStorePaths(home, input.data ?? Global.Path.data),
     ]
+    // Vector's own git must be able to tell a repository a command made from the owner's.
+    const person = { ...process.env, HOME: home }
+    if (hostHome === undefined && Egress.policy().enabled)
+      GitGuard.remember([root, ...OpenFolders.all()], [...writable, ...temporary], person)
+    // An unattended caller has bound the checkout's whole .git read-only itself.
+    const settings = checkoutSettings({
+      writable: hostHome === undefined ? writable : [],
+      // A checkout in a folder no command may write needs nothing, and must not be opened again.
+      kept: (folder) =>
+        protect.some((entry) => containsOrSame(folder, entry)) &&
+        !rewritable.some((entry) => containsOrSame(folder, entry)),
+      env: person,
+      make: availability.mechanism === "bubblewrap" && !input.reads,
+    })
     // Package caches and temporary folders stay writable, and a PATH folder inside one (~/.cargo/bin, ~/.bun/bin, pnpm's
     // PNPM_HOME) holds what runs by name outside the sandbox later: git for the engine's snapshots, rg for grep, bwrap
     // itself, and whatever the user types in their own terminal. Each one outside the workspace is read-only, from the
@@ -1037,7 +1057,7 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
         )
     // Their subfolders stay writable: PATH looks only in the folder itself, and pnpm keeps its store inside PNPM_HOME.
     // Those pnpm makes on first use are made now, so a first install finds them to write in.
-    firstUseFolders(programs, home, [process.env, input.env])
+    if (!input.reads) firstUseFolders(programs, home, [process.env, input.env])
     const reopened = reopenedFolders(programs, [...protect, ...git.readonly, ...denyRead])
 
     if (availability.mechanism === "seatbelt") {
@@ -1050,6 +1070,8 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
             denyRead: [...denyRead, "/Library/Keychains"],
             denyWrite: [...git.readonly, ...protect, ...programs],
             rewritable: [...rewritable, ...reopened],
+            sealed: settings.sealed,
+            pinned: [...settings.holders, ...settings.pinned, ...settings.inner],
             allowNetwork,
           }),
           input.shell,
@@ -1105,11 +1127,19 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
         ...(hidden ? ["--tmpfs", hidden, ...readOnly(searchFolders(input.env.PATH, [hidden]))] : []),
         ...(allowNetwork || workspace || !fs.existsSync(RESOLVER) ? [] : ["--tmpfs", RESOLVER]),
         ...writable.filter(fs.existsSync).flatMap((file) => ["--bind", file, file]),
+        ...settings.holders.flatMap((folder) => ["--bind", folder, folder]),
         ...programMounts(programs, [canonical(os.tmpdir()), ...caches], reopened),
-        ...git.readonly.filter(fs.existsSync).flatMap((file) => ["--ro-bind", file, file]),
         // What decides Vector Local is read-only, except a working folder inside it, bound again on top.
         ...protect.filter(fs.existsSync).flatMap((file) => ["--ro-bind", file, file]),
         ...rewritable.filter(fs.existsSync).flatMap((file) => ["--bind", file, file]),
+        // After every writable bind, so none lies over these. A link cannot be a mount point: what it names is one.
+        ...[...settings.pinned.filter((folder) => fs.lstatSync(folder).isDirectory()), ...settings.inner].flatMap(
+          (folder) => ["--bind", folder, folder],
+        ),
+        ...git.readonly.filter(fs.existsSync).flatMap((file) => ["--ro-bind", file, file]),
+        ...readOnly(
+          settings.sealed.filter((file) => fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === false),
+        ),
         // bwrap has no read filter, so covering the path is how a secret gets
         // hidden. A tmpfs only mounts over a directory, so a secret that is a
         // plain file (.netrc, .docker/config.json) gets /dev/null bound over it
@@ -1159,6 +1189,70 @@ export function linkedWorktreeNotice(input: {
   return "Commits must run outside the sandbox. The shell sandbox keeps the parent repository's objects and refs read-only in this linked worktree, so git cannot commit, create branches or move refs here while it is on. Commit from your own terminal, or turn the sandbox off (VECTOR_SHELL_SANDBOX)."
 }
 
+/**
+ * What the shell tool adds after a command fails to write a checkout's Git config or hooks under either sandbox
+ * (checkoutSettings), as setting a value, adding a remote, tracking a branch or installing hooks does: git's own error
+ * ("Device or resource busy") does not say why. Undefined for any other run. `folders` are the ones the command worked
+ * in, whose checkouts may keep their hooks in a folder core.hooksPath names.
+ */
+export function checkoutSettingsNotice(input: {
+  output: string
+  code: number | null
+  sandbox: "shell" | "local"
+  folders: readonly string[]
+}) {
+  if (input.code === null || input.code === 0) return
+  const failed = input.output
+    .split("\n")
+    .filter((line) => /Device or resource busy|Read-only file system|Operation not permitted/.test(line))
+  if (failed.length === 0) return
+  const keeper = input.sandbox === "local" ? "While Vector Local is on, its sandbox" : "The shell sandbox"
+  if (failed.some((line) => /\.git\/.*\b(?:config|hooks)\b/.test(line)))
+    return `A repository's Git config and hooks can only be changed outside the sandbox. ${keeper} keeps them read-only, because Git runs the programs they name, also when it runs outside the sandbox. So a command here cannot set a Git option, add a remote, track a branch or install a hook. Do that from your own terminal. To make a branch that tracks nothing, use git switch --no-track.`
+  const hooks = input.folders
+    .flatMap((folder) => WorkTree.root(canonical(folder)) ?? [])
+    .flatMap((top) =>
+      hooksFolders(top, GitGuard.sources(top, process.env)?.hooks ?? []).map((folder) => ({
+        folder,
+        name: path.relative(top, folder),
+      })),
+    )
+    .find((item) => failed.some((line) => line.includes(item.name)))
+  if (!hooks) return
+  return `The repository's hooks in ${hooks.folder} can only be changed outside the sandbox. ${keeper} keeps that folder read-only, because Git runs the hooks in it, also when it runs outside the sandbox. So a command here cannot edit or install a hook, or switch to a commit whose hooks differ. Do that from your own terminal.`
+}
+
+// The repositories a command was told of (madeRepositoryNotice), by their note, so that the next one does not hear it
+// again.
+const announced = new Map<string, string>()
+
+/** The notes about repositories Vector does not use in `folders` before a command runs there, for madeRepositoryNotice. */
+export function madeRepositories(folders: readonly string[]) {
+  // One that is gone may be made again.
+  announced.forEach((folder, file) => {
+    if (GitGuard.made(folder)?.file !== file) announced.delete(file)
+  })
+  return folders.flatMap((folder) => GitGuard.made(folder)?.file ?? [])
+}
+
+/**
+ * What the shell tool adds after a command under Vector Local's sandbox, whatever it ran (git init, cargo new), where
+ * Vector works in a repository that was made after the first one (GitGuard.remember): commands go on using it, and
+ * Vector's own git does not. `before` are the ones that were there when it started, which its owner may have made, or a
+ * command in the background. Undefined where a command was told already.
+ */
+export function madeRepositoryNotice(input: { before: readonly string[]; folders: readonly string[] }) {
+  const made = input.folders
+    .flatMap((folder) => GitGuard.made(folder) ?? [])
+    .find((repository) => !announced.has(repository.file))
+  if (!made) return
+  announced.set(made.file, made.folder)
+  const why = input.before.includes(made.file)
+    ? "it was made after a command first ran there with Vector Local on"
+    : "a command made it while Vector Local is on"
+  return `Vector does not use the repository in ${made.folder}, because ${why}, and Git runs the programs a repository's settings name. Its changes do not show in Vector, and Vector cannot commit them. Commands here can go on using it. To have Vector use it too, its owner has to delete ${made.file}.`
+}
+
 function linkedWorktreeMetadata(workspaceRoot: string) {
   const marker = path.join(canonical(workspaceRoot), ".git")
   if (!fs.existsSync(marker) || !fs.statSync(marker).isFile()) return { writable: [], readonly: [] }
@@ -1192,8 +1286,187 @@ function linkedWorktreeMetadata(workspaceRoot: string) {
       canonical(path.join(common, "objects")),
       canonical(path.join(common, "refs")),
       canonical(path.join(common, "logs", "refs")),
+      // Which repository's config, filters and hooks git reads here, and the one it says this checkout is.
+      commonMarker,
+      backReference,
     ],
   }
+}
+
+/**
+ * The settings of every checkout a command may write: its own, the working folder's, and any other Vector has open
+ * inside those. Git runs what they name (filter and diff drivers, hooks, an ssh command) each time it runs in the
+ * checkout, and the engine's own git (the changes view, undo, task checkouts, the Commit button) and the owner's run
+ * outside the sandbox. So no command may write them, and they stay as the owner set them: Git LFS or git-crypt goes on
+ * working for the engine and for commands alike. Turning a repository's drivers off in the engine's git instead would
+ * show every LFS file as changed, and could commit a git-crypt file unencrypted.
+ *
+ * `pinned` holds the Git folders, which commands go on writing (a commit, the index) but may not move aside to put their
+ * own in place, and `holders` the folders on the way to an open checkout and to what is sealed, outermost first, for the
+ * same reason; those inside a Git folder are `inner`. `sealed` holds what stays read-only: the config with every file it
+ * includes, the hooks, the checkout's own config where the repository uses one, and the same for each submodule git
+ * keeps there. The hooks are also the folder core.hooksPath names in the checkout (.githooks, husky's) and a file there a
+ * hook is a link to, but not what a hook goes on to run (npm test), which is the project's. Attributes only choose among
+ * the drivers a config defines, as a .gitattributes in the checkout does, so they stay writable. A `commondir` file would
+ * make git read another folder's settings: seatbelt keeps one from being made, and where a mount cannot, the engine's git
+ * is told which folder to read (core git-guard.ts). `make` is for a sandbox that protects only what exists: an empty
+ * config or hooks folder is made where git would read one a command could make.
+ *
+ * Nothing here protects a repository a command makes, or one it may write that is none of those: a submodule whose .git is
+ * a folder of its own, say. With Vector Local on the engine's git refuses the first where it works itself
+ * (GitGuard.remember) and reads the settings of neither inside a repository (GitGuard.args). The owner's git does.
+ */
+function checkoutSettings(input: {
+  writable: readonly string[]
+  kept: (folder: string) => boolean
+  env: NodeJS.ProcessEnv
+  make: boolean
+}) {
+  const linked = input.writable.flatMap(linkedGitFolder)
+  // `.git` in each checkout, and the Git folder that holds a linked checkout's own, whose config and hooks git reads
+  // there too.
+  const reached = [
+    ...[...input.writable, ...OpenFolders.all()].map((folder) => path.join(folder, ".git")),
+    ...linked.map((folder) => path.join(folder, "..", "..")),
+  ].flatMap((file) => {
+    const info = fs.lstatSync(file, { throwIfNoEntry: false })
+    const parent = input.writable.find((folder) => containsPath(file, folder))
+    if (!info || parent === undefined || input.kept(file)) return []
+    const parts = path.relative(parent, path.dirname(file)).split(path.sep).filter(Boolean)
+    return [
+      { file, marker: info.isFile(), holders: parts.map((_, at) => path.join(parent, ...parts.slice(0, at + 1))) },
+    ]
+  })
+  const pinned = Array.from(new Set(reached.filter((item) => !item.marker).map((item) => item.file)))
+  const settings = { ...input, writes: (file: string) => input.writable.some((folder) => containsPath(file, folder)) }
+  const repository = (folder: string): string[] => [
+    ...repositorySettings(folder, settings),
+    ...foldersIn(path.join(folder, "worktrees")).flatMap((item) => [
+      ...checkoutConfig(item, folder, input.make),
+      ...checkoutSources(path.dirname(readText(path.join(item, "gitdir")).trim()), settings),
+    ]),
+    ...submoduleFolders(folder).flatMap((item) => [
+      ...repository(item),
+      ...GitConfig.values(readText(path.join(item, "config")), "core", "worktree").flatMap((top) =>
+        checkoutSources(path.resolve(item, top), settings),
+      ),
+    ]),
+  ]
+  const sealed = Array.from(
+    new Set([
+      // A linked checkout's file, or a submodule's, which names its Git folder.
+      ...reached.filter((item) => item.marker).map((item) => item.file),
+      ...pinned.map(canonical).flatMap(repository),
+      ...reached.flatMap((item) => checkoutSources(path.dirname(item.file), settings)),
+      // A folder that is a bare repository itself.
+      ...input.writable
+        .filter(WorkTree.laidOut)
+        .flatMap((folder) => [...repository(folder), ...checkoutSources(folder, settings)]),
+      ...linked.flatMap((folder) => [
+        ...checkoutConfig(folder, path.join(folder, "..", ".."), input.make),
+        ...submoduleFolders(folder).flatMap(repository),
+      ]),
+    ]),
+  )
+  const held = sealed.map(canonical).flatMap((file) => {
+    const parent = input.writable.find((folder) => containsPath(file, folder))
+    if (parent === undefined) return []
+    const parts = path.relative(parent, path.dirname(file)).split(path.sep).filter(Boolean)
+    return parts.map((_, at) => path.join(parent, ...parts.slice(0, at + 1)))
+  })
+  const inner = (folder: string) => pinned.map(canonical).some((git) => containsOrSame(folder, git))
+  const outermost = (folders: readonly string[]) =>
+    Array.from(new Set(folders))
+      .filter((folder) => fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory())
+      .sort((a, b) => a.length - b.length)
+  return {
+    holders: outermost([...reached.flatMap((item) => item.holders), ...held.filter((folder) => !inner(folder))]),
+    pinned,
+    inner: outermost(held.filter((folder) => inner(folder) && !pinned.includes(folder))),
+    sealed,
+  }
+}
+
+type SettingsInput = { env: NodeJS.ProcessEnv; make: boolean; writes: (file: string) => boolean }
+
+// The config and hooks by their real path too: either may be a link, and seatbelt matches the path a write resolves to.
+function repositorySettings(folder: string, input: SettingsInput) {
+  const config = path.join(folder, "config")
+  const hooks = path.join(folder, "hooks")
+  if (input.make) makeMissing(config, () => fs.writeFileSync(config, "", { flag: "wx" }))
+  if (input.make) makeMissing(hooks, () => fs.mkdirSync(hooks))
+  return [
+    ...[config, hooks].flatMap((file) => [file, canonical(file)]),
+    ...checkoutConfig(folder, folder, input.make),
+    path.join(folder, "commondir"),
+  ]
+}
+
+// What git reads settings and hooks from in the checkout at `top` beyond its Git folder, where a command could write it:
+// the files its config includes, the person's own config, and the hooks. The hooks of a folder that holds the checkout
+// itself cannot be kept, and Vector's git does not run there (GitGuard).
+function checkoutSources(top: string, input: SettingsInput) {
+  const sources = path.isAbsolute(top) ? GitGuard.sources(top, input.env) : undefined
+  if (!sources) return []
+  const configs = sources.configs
+    .filter(input.writes)
+    .filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isDirectory() !== true)
+  const hooks = hooksFolders(top, sources.hooks).filter(input.writes)
+  if (input.make)
+    configs.forEach((file) =>
+      makeMissing(file, () => {
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, "", { flag: "wx" })
+      }),
+    )
+  if (input.make) hooks.forEach((folder) => makeMissing(folder, () => fs.mkdirSync(folder, { recursive: true })))
+  return [
+    ...[...configs, ...hooks].flatMap((file) => [file, canonical(file)]),
+    ...sources.programs.map(canonical).filter(input.writes),
+  ]
+}
+
+// husky keeps in `_` only what runs the script beside it, in the folder above.
+function hooksFolders(top: string, hooks: readonly string[]) {
+  return hooks
+    .map((folder) => (path.basename(folder) === "_" ? path.dirname(folder) : folder))
+    .filter((folder) => !containsOrSame(canonical(top), canonical(folder)))
+}
+
+// A checkout's own config, which git reads only where the repository's config turns it on.
+function checkoutConfig(folder: string, common: string, make: boolean) {
+  if (!/\bworktreeconfig\b/i.test(readText(path.join(common, "config")))) return []
+  const file = path.join(folder, "config.worktree")
+  if (make) makeMissing(file, () => fs.writeFileSync(file, "", { flag: "wx" }))
+  return [file]
+}
+
+// The Git folders git keeps for a repository's submodules. A submodule's name may hold slashes, so a folder that is no Git
+// folder itself may hold one.
+function submoduleFolders(folder: string) {
+  const visit = (parent: string): string[] =>
+    foldersIn(parent).flatMap((child) => (fs.existsSync(path.join(child, "HEAD")) ? [child] : visit(child)))
+  return visit(path.join(folder, "modules"))
+}
+
+function foldersIn(parent: string) {
+  if (!fs.lstatSync(parent, { throwIfNoEntry: false })?.isDirectory()) return []
+  return fs
+    .readdirSync(parent, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(parent, entry.name))
+}
+
+function readText(file: string) {
+  return WorkTree.read(file) ?? ""
+}
+
+// What Vector may not make, a command run as the same user may not either.
+function makeMissing(file: string, make: () => void) {
+  if (fs.lstatSync(file, { throwIfNoEntry: false })) return
+  try {
+    make()
+  } catch {}
 }
 
 function containsPath(file: string, directory: string) {
@@ -1208,9 +1481,9 @@ function containsOrSame(file: string, directory: string) {
 // What decides Vector Local, or runs outside the sandbox later, which no command in the sandbox may write: the user's
 // config folder, Vector's state folder (which holds the copy of the block the owner last confirmed), Vector's cache
 // folder, the company's policy folders and the desktop app's config folder. The cache folder sits inside the ~/.cache
-// grant (CACHES) and holds what the engine itself runs, imports or trusts: its binary folder (Global.Path.bin, where
-// ripgrep, language servers and anything core's which finds there come from), the plugin SDK and plugin-compat
-// modules, pulled skills and the provider policy.
+// grant (SharedFolders.CACHES) and holds what the engine itself runs, imports or trusts: its binary folder
+// (Global.Path.bin, where ripgrep, language servers and anything core's which finds there come from), the plugin SDK
+// and plugin-compat modules, pulled skills and the provider policy.
 function localProtected() {
   const desktop = Flag.VECTOR_CLIENT === "desktop" ? Flag.VECTOR_AGENT_CONFIG_DIR : undefined
   return [
@@ -1230,42 +1503,9 @@ function programFolders(searchPaths: readonly (string | undefined)[], grants: re
   const folders = searchPaths
     .flatMap((searchPath) => searchPath?.split(path.delimiter) ?? [])
     .filter((entry) => path.isAbsolute(entry))
-    .flatMap((entry) => {
-      const route = searchRoute(entry)
-      return [...route.holders, ...(route.folder === undefined ? [] : [route.folder])]
-    })
+    .flatMap(WorkTree.route)
     .filter((entry) => grants.some((grant) => containsOrSame(entry, grant)))
   return Array.from(new Set(folders))
-}
-
-// What a PATH entry resolves through, one part at a time as the kernel does: the folder it names (its real path as far
-// as it exists, then the parts not made yet), and the real folder holding each link or file met on the way. A file on
-// the way leaves the entry naming nothing, until a command replaces it with a folder. A path the engine may not inspect
-// (macOS keeps some behind TCC) is taken as it is written.
-function searchRoute(entry: string) {
-  const parts = entry.split(path.sep).filter(Boolean)
-  const holders: string[] = []
-  let current: string = path.sep
-  let links = 0
-  try {
-    while (parts.length > 0) {
-      const next = path.join(current, parts.shift()!)
-      const info = fs.lstatSync(next, { throwIfNoEntry: false })
-      if (!info) return { folder: path.join(next, ...parts), holders }
-      if (info.isDirectory()) {
-        current = next
-        continue
-      }
-      holders.push(current)
-      if (!info.isSymbolicLink() || ++links > 40) return { folder: undefined, holders }
-      const target = fs.readlinkSync(next)
-      parts.unshift(...target.split(path.sep).filter(Boolean))
-      if (path.isAbsolute(target)) current = path.sep
-    }
-    return { folder: current, holders }
-  } catch {
-    return { folder: canonical(entry), holders }
-  }
 }
 
 // A package cache that is itself on PATH keeps its data beside its programs, in folders it makes the first time it
@@ -1405,6 +1645,8 @@ export function credentialStorePaths(home: string, data: string, configHome = pr
       names.map((name) => path.join(root, name)),
     ),
     ...desktops.map((app) => path.join(app, "xdg-data", "vector")),
+    // Vector Beta's engine in WSL, started by the desktop app on Windows (packages/desktop/src/main/wsl/scripts.ts).
+    path.join(home, ".vector-beta", "xdg-data", "vector"),
   ]
   return [
     ...directories.flatMap((directory) => [

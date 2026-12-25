@@ -13,22 +13,33 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, For, Match, Show, Switch, type ComponentProps } from "solid-js"
-import { formatKeybind, useCommand } from "@/context/command"
+import { createMemo, Match, Show, Switch, type ComponentProps } from "solid-js"
+import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
-import type { PanelDefinition } from "../registry/panels"
+import { panelKey } from "../registry/panel-key"
+import { panelKeyCommand, type PanelBadge, type PanelDefinition } from "../registry/panels"
+import { LiveOrbit } from "./live-popover"
 import { panelsActive, panelsMenu } from "./panels-menu"
+import { Keyed } from "../sidebar/tree/keyed"
 
-/** The command that shows or hides the side panel (⌥⌘0). */
-export const PANELS_TOGGLE_KEYBIND = "mod+alt+0"
+/** The command that shows or hides the side panel (⌥⌘0; Ctrl+Shift+0 off a Mac). */
+export const PANELS_TOGGLE_KEYBIND = panelKey(0)
 
 export type PanelsMenuRow =
-  | { type: "panel"; id: string; label: string; glyph: PanelDefinition["glyph"]; shortcut?: string; checked: boolean }
+  | {
+      type: "panel"
+      id: string
+      label: string
+      glyph: PanelDefinition["glyph"]
+      shortcut?: string
+      checked: boolean
+      badge?: PanelBadge
+    }
   | { type: "separator"; id: string }
   | { type: "toggle"; label: string; shortcut?: string }
 
@@ -40,6 +51,27 @@ export function PaneGlyph(props: { glyph: PanelDefinition["glyph"] }) {
   const glyph = props.glyph
   if (typeof glyph === "string") return <VxsIcon name={glyph as ComponentProps<typeof VxsIcon>["name"]} size={14} />
   return glyph()
+}
+
+/** What a pane's chip and its menu row show beside its name: a count or a few words, a dot, an orbit. */
+export function PaneBadge(props: { badge?: PanelBadge }) {
+  return (
+    <Show when={props.badge}>
+      {(badge) => (
+        <span data-vxs-part="pane-badge" role={badge().label ? "img" : undefined} aria-label={badge().label}>
+          <Show when={badge().orbit}>
+            <LiveOrbit size={10} spin />
+          </Show>
+          <Show when={badge().dot}>
+            <span aria-hidden="true" data-slot="dot" />
+          </Show>
+          <Show when={badge().text}>
+            <span data-slot="count">{badge().text}</span>
+          </Show>
+        </span>
+      )}
+    </Show>
+  )
 }
 
 /** The side panel as the header reads it: open or not, and the registry pane on show (none for a file tab). */
@@ -54,7 +86,7 @@ export function useSidePanelState() {
 /** The Panels menu's rows in the user's words and keys, for the panes the registry offers this session. */
 export function usePanelsMenu(ctx: PanelContext, state: () => { open: boolean; active?: string }) {
   const language = useLanguage()
-  const key = (shortcut?: string) => (shortcut ? formatKeybind(shortcut, language.t) : undefined)
+  const command = useCommand()
   const openable = createMemo(() => panels.openable(ctx))
   const rows = createMemo(() =>
     panelsMenu(openable(), state()).map((entry): PanelsMenuRow => {
@@ -63,20 +95,24 @@ export function usePanelsMenu(ctx: PanelContext, state: () => { open: boolean; a
         return {
           type: "toggle",
           label: language.t(entry.open ? "vxs.header.panels.hide" : "vxs.header.panels.show"),
-          shortcut: key(PANELS_TOGGLE_KEYBIND),
+          shortcut: command.keybind("panels.toggle"),
         }
       return {
         type: "panel",
         id: entry.panel.id,
         label: ctx.t(entry.panel.label),
         glyph: entry.panel.glyph,
-        shortcut: key(entry.panel.shortcut),
+        shortcut: command.keybind(panelKeyCommand(entry.panel.id)),
         checked: entry.checked,
+        badge: entry.panel.badge?.(ctx, "menu"),
       }
     }),
   )
   return { openable, rows }
 }
+
+const rowOf = <T extends PanelsMenuRow["type"]>(row: PanelsMenuRow, type: T) =>
+  row.type === type ? (row as Extract<PanelsMenuRow, { type: T }>) : undefined
 
 /**
  * The menu itself, inside a VxsMenu: the heading, a radio row per pane, then the row that hides or shows the side
@@ -103,24 +139,33 @@ export function PanelsMenuContent(props: {
         onChange={(id) => props.onPick(id)}
       >
         <VxsMenuHeading>{language.t("vxs.header.panels.heading")}</VxsMenuHeading>
-        <For each={props.rows}>
+        <Keyed each={props.rows} by={(row) => (row.type === "toggle" ? row.type : `${row.type} ${row.id}`)}>
           {(row) => (
             <Switch>
-              <Match when={row.type === "panel" && row}>
+              <Match when={rowOf(row(), "panel")}>
                 {(panel) => (
                   <VxsMenuRadioItem
                     value={panel().id}
                     icon={<PaneGlyph glyph={panel().glyph} />}
-                    meta={panel().shortcut ? <span data-part="key">{panel().shortcut}</span> : undefined}
+                    meta={
+                      panel().shortcut || panel().badge ? (
+                        <>
+                          <PaneBadge badge={panel().badge} />
+                          <Show when={panel().shortcut}>
+                            <span data-part="key">{panel().shortcut}</span>
+                          </Show>
+                        </>
+                      ) : undefined
+                    }
                   >
                     {panel().label}
                   </VxsMenuRadioItem>
                 )}
               </Match>
-              <Match when={row.type === "separator"}>
+              <Match when={row().type === "separator"}>
                 <VxsMenuSeparator />
               </Match>
-              <Match when={row.type === "toggle" && row}>
+              <Match when={rowOf(row(), "toggle")}>
                 {(toggle) => (
                   <VxsMenuItem
                     icon={<VxsIcon name="panel-right" size={14} />}
@@ -133,7 +178,7 @@ export function PanelsMenuContent(props: {
               </Match>
             </Switch>
           )}
-        </For>
+        </Keyed>
       </VxsMenuRadioGroup>
     </VxsMenuContent>
   )
@@ -173,6 +218,7 @@ export function PanelsButton() {
             title: language.t("vxs.header.panels.toggle"),
             category: language.t("vxs.frame.group.navigation"),
             keybind: PANELS_TOGGLE_KEYBIND,
+            shell: true,
             onSelect: () => layout.view().reviewPanel.toggle(),
           },
         ]
@@ -193,7 +239,7 @@ export function PanelsButton() {
           data-vxs-tool="panels"
           aria-label={label()}
           aria-pressed={panelsActive(state())}
-          title={[label(), formatKeybind(PANELS_TOGGLE_KEYBIND, language.t)].filter(Boolean).join("  ")}
+          title={[label(), command.keybind("panels.toggle")].filter(Boolean).join("  ")}
         />
         <PanelsMenuContent
           label={label()}

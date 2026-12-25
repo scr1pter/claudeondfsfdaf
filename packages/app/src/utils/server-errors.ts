@@ -56,7 +56,8 @@ export function formatWorkspaceFailure(message: string) {
   return `The repository folder is unavailable: ${path}. Reopen the repository from its existing folder.`
 }
 
-function unwrapNamedError(error: unknown): unknown {
+/** The error the engine answered with, which the client wraps in an Error of its own. */
+export function unwrapNamedError(error: unknown): unknown {
   if (error instanceof Error && error.cause && typeof error.cause === "object" && "body" in error.cause) {
     return (error.cause as Record<string, unknown>).body
   }
@@ -71,6 +72,28 @@ const sessionNotFoundMessage = (sessionID: string) => `Session not found: ${sess
 
 export function sessionNotFoundError(sessionID: string) {
   return new Error(sessionNotFoundMessage(sessionID))
+}
+
+/** The server was busy or away. Any other answer stays the same when it is asked again. */
+export function isPassingError(error: unknown) {
+  if (error instanceof Error && error.message.startsWith(sessionNotFoundMessage(""))) return false
+  const cause = error instanceof Error ? error.cause : undefined
+  if (typeof cause !== "object" || cause === null || !("status" in cause)) return true
+  return typeof cause.status !== "number" || cause.status >= 500 || cause.status === 408 || cause.status === 429
+}
+
+/** The engine answered and says what is wrong. A server that is away, or a proxy before it, gives no such words. */
+export function isEngineError(error: unknown) {
+  const body = unwrapNamedError(error)
+  if (structuredMessage(body) !== undefined) return true
+  if (typeof body !== "object" || body === null || isPassingError(error)) return false
+  return "_tag" in body || ("name" in body && "data" in body)
+}
+
+/** The folder the request was for is not there, as after an agent was merged. Asking again gets the same answer. */
+export function isFolderGoneError(error: unknown) {
+  const body = unwrapNamedError(error)
+  return typeof body === "object" && body !== null && "name" in body && body.name === "DirectoryUnavailableError"
 }
 
 export function isLocalSessionNotFoundError(error: unknown, sessionID: string) {

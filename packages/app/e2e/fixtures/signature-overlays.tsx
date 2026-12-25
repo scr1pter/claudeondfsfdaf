@@ -35,13 +35,14 @@ import {
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
-import { showVxsToast, VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
+import { setV2Toast, showToast } from "@/utils/toast"
+import { dismissVxsToast, showVxsToast, VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 
 // Vite injects the launch veil into every page; nothing here lifts it, so take it away.
 document.getElementById("vector-launch")?.remove()
 document.documentElement.dataset.shell = "signature"
-Object.assign(document.body.style, { margin: "0", background: "#161519", minHeight: "100vh" })
+Object.assign(document.body.style, { margin: "0", background: "#17151e", minHeight: "100vh" })
 
 const demo = new URLSearchParams(location.search).get("demo") ?? "view"
 
@@ -157,10 +158,88 @@ function DialogDemo() {
   )
 }
 
+function QuestionDemo() {
+  const [open, setOpen] = createSignal(false)
+  const [answer, setAnswer] = createSignal("none")
+  return (
+    <>
+      <button type="button" data-testid="ask" onClick={() => setOpen(true)}>Ask</button>
+      <VxsMenu>
+        <VxsMenuTrigger data-testid="ask-menu">Before each run</VxsMenuTrigger>
+        <VxsMenuContent label="Before each run" width={200}>
+          <VxsMenuItem onSelect={() => queueMicrotask(() => setOpen(true))}>At once</VxsMenuItem>
+          <VxsMenuItem onSelect={() => setTimeout(() => setOpen(true), 20)}>After a check</VxsMenuItem>
+        </VxsMenuContent>
+      </VxsMenu>
+      <output data-testid="answer">{answer()}</output>
+      <VxsDialog
+        alert
+        open={open()}
+        width={440}
+        onOpenChange={(next: boolean) => {
+          setOpen(next)
+          if (!next) setAnswer("safe")
+        }}
+      >
+        <VxsDialogHeader title="Save workflow limits?" description="One agent is working." />
+        <VxsDialogFooter>
+          <button type="button" onClick={() => { setAnswer("save"); setOpen(false) }}>Save</button>
+          <button type="button" data-vxs-safe onClick={() => { setAnswer("safe"); setOpen(false) }}>Cancel</button>
+        </VxsDialogFooter>
+      </VxsDialog>
+    </>
+  )
+}
+
+/** A dialog whose buttons open the next one and close it in the same moment, in either order, and one with a field. */
+function HandoverDemo() {
+  const [first, setFirst] = createSignal(false)
+  const [second, setSecond] = createSignal<"dialog" | "question">()
+  const [saved, setSaved] = createSignal<string[]>([])
+  return (
+    <>
+      <button type="button" data-testid="start" onClick={() => setFirst(true)}>Start</button>
+      <output data-testid="saved">{saved().join("|")}</output>
+      <VxsDialog open={first()} onOpenChange={setFirst} width={440}>
+        <VxsDialogHeader title="First" closeLabel="Close First" />
+        <VxsDialogBody>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              setSaved((all) => [...all, String(new FormData(event.currentTarget).get("name"))])
+              setFirst(false)
+            }}
+          >
+            <input name="name" aria-label="Name" />
+            <button type="submit">Save</button>
+          </form>
+        </VxsDialogBody>
+        <VxsDialogFooter>
+          <button type="button" onClick={() => { setSecond("dialog"); setFirst(false) }}>Open, then close</button>
+          <button type="button" onClick={() => { setFirst(false); setSecond("dialog") }}>Close, then open</button>
+          <button type="button" onClick={() => { setSecond("question"); setFirst(false) }}>Ask, then close</button>
+          <button type="button" onClick={() => { setFirst(false); setSecond("question") }}>Close, then ask</button>
+        </VxsDialogFooter>
+      </VxsDialog>
+      <VxsDialog open={second() === "dialog"} onOpenChange={() => setSecond(undefined)} width={440}>
+        <VxsDialogHeader title="Second" closeLabel="Close Second" />
+        <VxsDialogBody><input aria-label="Second name" data-vxs-focus="" /></VxsDialogBody>
+      </VxsDialog>
+      <VxsDialog alert open={second() === "question"} onOpenChange={() => setSecond(undefined)} width={440}>
+        <VxsDialogHeader title="Second" description="Go on?" />
+        <VxsDialogFooter>
+          <button type="button">Go on</button>
+          <button type="button" data-vxs-safe onClick={() => setSecond(undefined)}>Cancel</button>
+        </VxsDialogFooter>
+      </VxsDialog>
+    </>
+  )
+}
+
 function RouteDemo() {
   const hair = createScrolledHairline()
   return (
-    <div style={{ width: "1256px", height: "900px", display: "flex", "flex-direction": "column", background: "#161519" }}>
+    <div style={{ width: "1256px", height: "900px", display: "flex", "flex-direction": "column", background: "#17151e" }}>
       <VxsRouteHeader
         glyph={<VxsIcon name="vectorscope" />}
         title="Vectorscope"
@@ -179,7 +258,14 @@ function RouteDemo() {
 }
 
 function ToastDemo() {
+  const wanted = new URLSearchParams(location.search)
+  // The page's own functions, for what a spec shows one after another.
+  Object.assign(globalThis, { showVxsToast, dismissVxsToast })
   onMount(() => {
+    if (wanted.has("none")) return
+    if (wanted.has("pill"))
+      return void showVxsToast({ title: "Automation created · first run Nov 12, 2:00 AM", variant: "pill", duration: 600_000 })
+    if (wanted.has("today") || wanted.has("persistent")) return
     showVxsToast({
       title: "Link copied",
       description: "Anyone with the link can read this session.",
@@ -187,9 +273,25 @@ function ToastDemo() {
       dismissLabel: "Dismiss",
       duration: 600_000,
     })
-    showVxsToast({ title: "Automation created · first run Nov 12, 2:00 AM", variant: "pill", duration: 600_000 })
   })
-  return <VxsToastRegion label="Notifications" />
+  if (new URLSearchParams(location.search).has("persistent"))
+    onMount(() => {
+      showVxsToast({ title: "Stays", dismissLabel: "Close it", persistent: true, duration: 300 })
+      showVxsToast({ title: "Goes", duration: 300 })
+    })
+  if (new URLSearchParams(location.search).has("today"))
+    onMount(() => {
+      setV2Toast(true)
+      showToast({
+        title: "Update failed",
+        duration: 600_000,
+        actions: [
+          { label: "Try again", onClick() {} },
+          { label: "Not now", onClick: "dismiss" },
+        ],
+      })
+    })
+  return <VxsToastRegion label="Notifications" dismissLabel="Dismiss" />
 }
 
 function PopoverDemo() {
@@ -278,6 +380,8 @@ function App() {
       {demo === "view" && <ViewMenu />}
       {demo === "more" && <MoreMenu />}
       {demo === "dialog" && <DialogDemo />}
+      {demo === "question" && <QuestionDemo />}
+      {demo === "handover" && <HandoverDemo />}
       {demo === "route" && <RouteDemo />}
       {demo === "toast" && <ToastDemo />}
       {demo === "popover" && <PopoverDemo />}

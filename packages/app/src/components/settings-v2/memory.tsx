@@ -1,5 +1,14 @@
-import type { MemoryImportResult, MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
-import { For, Index, Show, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import type { MemoryImportResult, MemoryList, MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
+import {
+  For,
+  Index,
+  Show,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  type ResourceFetcherInfo,
+} from "solid-js"
 import { useNavigate } from "@solidjs/router"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Switch } from "@vectordevai/ui/v2/switch-v2"
@@ -9,6 +18,7 @@ import { useGlobal } from "@/context/global"
 import { ServerConnection, useServer } from "@/context/server"
 import { usePlatform } from "@/context/platform"
 import { sessionHref } from "@/utils/session-route"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { LocalMemoryPanel } from "@/features/memory/local-memory-panel"
 import { clearOutcomes } from "@/features/economics/economics-repository"
 import { Markdown } from "@vectordevai/session-ui/markdown"
@@ -43,6 +53,8 @@ import {
   forgettable,
   holdLabel,
   importNotice,
+  importText,
+  NOT_UTF8,
   kindLabel,
   learnedWhen,
   originLabel,
@@ -61,13 +73,17 @@ import {
   type MemoryFilter,
   type MemoryTab,
 } from "./memory-model"
+import { createRows, listedAfter, onReturn } from "./memory-rows"
 import "./settings-memory.css"
 import "@/features/research/research.css"
 
 type Scope = "repository" | "personal"
 
-const PRIVATE =
-  "Kept from guests and from models that may train on prompts: it was learned from a private document, or it names someone or something from what you typed."
+/** The sections that show what the owner set for memory. */
+const SETTINGS_TABS: readonly MemoryTab[] = ["memory", "about", "skills", "workflow"]
+
+export const PRIVATE =
+  "Kept from models that may train on prompts: it was learned from a private document, or it names someone or something from what you typed."
 
 // The section the page opens on next, asked for from outside Settings: the workflow chip opens Workflow insights.
 const [requested, setRequested] = createSignal<MemoryTab>()
@@ -77,24 +93,47 @@ export function requestMemoryTab(tab: MemoryTab) {
   setRequested(tab)
 }
 
+/** The section asked for from outside Settings, once: the next page to show reads it and clears it. */
+export function takeMemoryTab() {
+  const tab = requested()
+  setRequested(undefined)
+  return tab
+}
+
 // Settings > Memory: one place for what steers Vector. Rules people wrote and the user's MEMORY.md are shown as they
 // are read (and changed in their files); what Vector learned is listed with where it came from, and can be searched,
 // edited, pinned, approved, put away or forgotten. It replaces the Local memory card in General and the old rules page.
 export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirectory?: string; tab?: MemoryTab }) {
+  const server = useServer()
+  const [tab, setTab] = createSignal<MemoryTab>(props.tab ?? requested() ?? "memory")
+  setRequested(undefined)
+  // Another server or repository has a memory of its own, so its page starts empty: a list stays on screen while it
+  // cannot be read again, and must not when it is another place's that cannot.
+  const place = () =>
+    [server.current && ServerConnection.key(server.current), props.sessionDirectory ?? props.repositoryPath].join("\n")
+  return (
+    <Show when={place()} keyed>
+      <MemoryPage directory={props.sessionDirectory ?? props.repositoryPath} tab={tab()} onTab={setTab} />
+    </Show>
+  )
+}
+
+function MemoryPage(props: { directory?: string; tab: MemoryTab; onTab: (tab: MemoryTab) => void }) {
   const global = useGlobal()
   const server = useServer()
   const platform = usePlatform()
   // Backup (WP A45) is the desktop's: its main process holds the vault key and runs the nightly backup.
   const tabs = (): readonly { value: MemoryTab; label: string }[] =>
     platform.vault ? [...MEMORY_TABS, BACKUP_TAB] : MEMORY_TABS
-  const directory = () => props.sessionDirectory ?? props.repositoryPath
-  const [tab, setTab] = createSignal<MemoryTab>(props.tab ?? requested() ?? "memory")
-  setRequested(undefined)
+  const directory = () => props.directory
+  const tab = () => props.tab
   const [scope, setScope] = createSignal<Scope>(directory() ? "repository" : "personal")
   const [filter, setFilter] = createSignal<MemoryFilter>("active")
   const [query, setQuery] = createSignal("")
   const [search, setSearch] = createSignal("")
   const [version, setVersion] = createSignal(0)
+  const [unread, setUnread] = createSignal(false)
+  const [unset, setUnset] = createSignal(false)
   const [notice, setNotice] = createSignal("")
   const [error, setError] = createSignal("")
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -114,10 +153,18 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       if (!current) return false
       return { client: current, scope: scope(), filter: filter(), query: search(), version: version() }
     },
-    (input) =>
+    (input, info: ResourceFetcherInfo<(MemoryList & { view: string }) | undefined>) =>
       input.client.memory
         .list({ scope: input.scope, filter: input.filter, ...(input.query ? { query: input.query } : {}) })
-        .then((result) => result.data),
+        .then((result) => {
+          setUnread(!result.data)
+          // Rows of another scope, filter or search do not stay under this one when it cannot be read.
+          const view = [input.scope, input.filter, input.query].join(" ")
+          return listedAfter(
+            { data: result.data && { ...result.data, view }, response: result.response },
+            info.value?.view === view ? info.value : undefined,
+          )
+        }),
   )
   // What Vector put in use on its own, in this repository and about the user, newest first.
   const [learned] = createResource(
@@ -126,14 +173,25 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       if (!current) return false
       return { client: current, version: version() }
     },
-    (input) => input.client.memory.list({ filter: "learned" }).then((result) => result.data),
+    (input, info: ResourceFetcherInfo<MemoryList | undefined>) =>
+      input.client.memory.list({ filter: "learned" }).then((result) => listedAfter(result, info.value)),
   )
+  // Read again with the lists: another window may have turned learning off since.
   const [settings, { mutate: setSettings }] = createResource(
-    () => client() ?? false,
-    (current) => current.memory.settings.get().then((result) => result.data),
+    () => {
+      const current = client()
+      if (!current) return false
+      return { client: current, version: version() }
+    },
+    (input, info: ResourceFetcherInfo<MemorySettings | undefined>) =>
+      input.client.memory.settings.get().then((result) => {
+        setUnset(!result.data && result.response?.status !== 401 && result.response?.status !== 403)
+        return listedAfter(result, info.value)
+      }),
   )
 
   const refresh = () => setVersion((value) => value + 1)
+  onReturn(refresh)
   const say = (message: string) => {
     setError("")
     setNotice(message)
@@ -160,7 +218,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
   // a localhost `vector serve` included, reads the one in its own config folder.
   const localMemoryFile = () => !server.current || ServerConnection.builtin(server.current)
 
-  const entries = (): readonly MemoryEntryView[] => list.latest?.entries ?? []
+  const entries = createRows((): readonly MemoryEntryView[] => list.latest?.entries ?? [])
   const files = (): MemoryFiles | undefined => list.latest?.files
 
   return (
@@ -188,7 +246,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
               aria-selected={tab() === item.value}
               classList={{ "is-active": tab() === item.value }}
               data-tab={item.value}
-              onClick={() => setTab(item.value)}
+              onClick={() => props.onTab(item.value)}
             >
               {item.label}
             </button>
@@ -196,8 +254,25 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
         </For>
       </div>
 
+      {/* Without the owner's settings these tabs show no switch at all: a default could say that Vector learns when it
+          was told not to. */}
+      <Show when={unset() && !settings.latest && SETTINGS_TABS.includes(tab())}>
+        <div class="settings-v2-card settings-v2-card--wide">
+          <div class="settings-v2-card-body">
+            <p class="settings-memory-error" role="alert">
+              Memory is not available.
+            </p>
+            <div class="settings-v2-action-grid">
+              <ButtonV2 variant="outline" onClick={refresh}>
+                Try again
+              </ButtonV2>
+            </div>
+          </div>
+        </div>
+      </Show>
+
       <Show when={tab() === "documents"}>
-        <SettingsMemoryDocuments client={client} repository={!!directory()} onModel={() => setTab("model")} />
+        <SettingsMemoryDocuments client={client} repository={!!directory()} onModel={() => props.onTab("model")} />
       </Show>
 
       <Show when={tab() === "research"}>
@@ -247,7 +322,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
           directory={directory()}
           settings={settings.latest}
           onSettings={(next) => setSettings(next)}
-          onReview={() => setTab("documents")}
+          onReview={() => props.onTab("documents")}
         />
         <div class="settings-v2-card settings-v2-card--wide">
           <div class="settings-v2-card-head">
@@ -256,7 +331,10 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
                 {scope() === "repository" ? getFilename(directory() ?? "") || "This repository" : "Your memory"}
               </h3>
               <p class="settings-v2-card-description">
-                <Show when={list.latest} fallback={list.loading ? "Reading memory…" : "Memory is not available."}>
+                <Show
+                  when={!unread() && list.latest}
+                  fallback={list.loading ? "Reading memory…" : "Memory is not available."}
+                >
                   {(current) => <>{summary(current().stats)}</>}
                 </Show>
               </p>
@@ -270,21 +348,28 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
                   Vector saves a short lesson, decision or preference as it works, when you state one, when a fix makes
                   a failing check pass, or when a lasting decision is made, and uses it from the next request. Each one
                   is listed under Recently learned, where one click undoes it. It never writes rules: only you do. What
-                  it learns in a session that read web pages or other outside content, ran MCP tools, or had a guest or
-                  a subagent in it waits for your review instead. {ABOUT.agents}
+                  it learns in a session that read web pages or other outside content, ran MCP tools, or had a subagent
+                  in it waits for your review instead. {ABOUT.agents}
                 </div>
               </div>
               <div class="settings-v2-row-control settings-v2-row-control--compact">
-                <Switch
-                  checked={settings.latest?.learning ?? true}
-                  onChange={(learning) => {
-                    setSettings((current) => current && { ...current, learning })
-                    void act(
-                      (current) => current.memory.settings.update({ learning }),
-                      learning ? "Vector will learn as it works." : "Vector will not add to its memory.",
-                    )
-                  }}
-                />
+                <Show when={settings.latest}>
+                  {(kept) => (
+                    <Switch
+                      checked={kept().learning}
+                      onChange={(learning) => {
+                        const before = kept()
+                        setSettings({ ...before, learning })
+                        void act(
+                          (current) => current.memory.settings.update({ learning }),
+                          learning ? "Vector will learn as it works." : "Vector will not add to its memory.",
+                        ).then((saved) => {
+                          if (!saved) setSettings(before)
+                        })
+                      }}
+                    />
+                  )}
+                </Show>
               </div>
             </div>
             <Show when={list.latest?.held}>
@@ -412,7 +497,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
               </div>
             }
           >
-            <LocalMemoryPanel />
+            <LocalMemoryPanel onChanged={refresh} />
           </Show>
         </Show>
 
@@ -1020,6 +1105,7 @@ function ResearchRunDetail(props: {
     },
     (input) => input.client.memory.research.get({ runID: input.runID }).then((result) => result.data),
   )
+  const [confirming, setConfirming] = createSignal<string>()
   return (
     <div class="settings-memory-research-detail">
       <Show when={detail.latest?.report} fallback={<p class="settings-memory-meta">No report saved for this run.</p>}>
@@ -1039,18 +1125,33 @@ function ResearchRunDetail(props: {
         {(source) => (
           <p class="settings-memory-meta">
             {source.id} · {source.title || source.url} · {source.site} · {statusLabel(source)}{" "}
-            <ButtonV2
-              size="small"
-              variant="ghost"
-              onClick={() =>
-                props.act(
-                  (current) => current.memory.research.forgetSource({ runID: props.runID, sourceID: source.id }),
-                  `Forgot ${source.id}. Notes that quoted it say so.`,
-                )
+            <Show
+              when={confirming() === source.id}
+              fallback={
+                <ButtonV2 size="small" variant="ghost" onClick={() => setConfirming(source.id)}>
+                  Forget source
+                </ButtonV2>
               }
             >
-              Forget source
-            </ButtonV2>
+              <span>Forget this source's page? Notes that quoted it will say so.</span>{" "}
+              <ButtonV2
+                size="small"
+                variant="danger"
+                onKeyDown={oneKey}
+                onClick={oneClick(() => {
+                  setConfirming(undefined)
+                  void props.act(
+                    (current) => current.memory.research.forgetSource({ runID: props.runID, sourceID: source.id }),
+                    `Forgot ${source.id}. Notes that quoted it say so.`,
+                  )
+                })}
+              >
+                Forget
+              </ButtonV2>{" "}
+              <ButtonV2 size="small" variant="ghost" onClick={() => setConfirming(undefined)}>
+                Cancel
+              </ButtonV2>
+            </Show>
           </p>
         )}
       </For>
@@ -1085,31 +1186,23 @@ function AboutYou(props: {
       if (!current) return false
       return { client: current, version: version() }
     },
-    (input) =>
+    (input, info: ResourceFetcherInfo<{ entries: readonly MemoryEntryView[]; status: number; failed: boolean }>) =>
       input.client.memory
         .list({ scope: "personal", filter: "all" }, { throwOnError: false })
         .then((result) => ({
-          entries: result.data?.entries ?? [],
+          entries: listedAfter({ data: result.data?.entries, response: result.response }, info.value?.entries) ?? [],
           status: result.response?.status ?? 0,
           failed: result.error !== undefined || !result.data,
         }))
-        .catch(() => ({ entries: [], status: 0, failed: true })),
+        .catch(() => ({ entries: info.value?.entries ?? [], status: 0, failed: true })),
   )
   // Read only once resolved, so a first read still loading suspends nothing around the page.
   const loaded = () => (list.state === "ready" || list.state === "refreshing" ? list.latest : undefined)
   const guest = () => loaded()?.status === 401 || loaded()?.status === 403
   // A read that failed for another reason says so, rather than showing every kind as empty.
   const failed = () => loaded()?.failed === true && !guest()
-  // An entry that did not change keeps its row, so reading the list again neither redraws nor re-reads it.
-  const kept = new Map<string, { json: string; entry: MemoryEntryView }>()
-  const stable = (entry: MemoryEntryView) => {
-    const json = JSON.stringify(entry)
-    const previous = kept.get(entry.id)
-    if (previous?.json === json) return previous.entry
-    kept.set(entry.id, { json, entry })
-    return entry
-  }
-  const groups = createMemo(() => aboutYou(((loaded()?.entries ?? []) as readonly MemoryEntryView[]).map(stable)))
+  const rows = createRows(() => loaded()?.entries ?? [])
+  const groups = createMemo(() => aboutYou(rows()))
   // Each item's evidence, read once per version of the item.
   const evidence = new Map<string, Promise<readonly { type: string; quote?: string; sessionID?: string }[]>>()
   const evidenceOf = (entry: MemoryEntryView) => {
@@ -1138,6 +1231,7 @@ function AboutYou(props: {
     setVersion((value) => value + 1)
     return true
   }
+  onReturn(() => setVersion((value) => value + 1))
   const shown = (group: AboutGroup) => (all()[group.value] ? group.entries : group.entries.slice(0, RECENT))
   // A kind turned off, or when a model may help, as the engine keeps it; the page shows what it answered.
   const configure = (
@@ -1173,7 +1267,7 @@ function AboutYou(props: {
         </div>
         <div class="settings-v2-card-body">
           {/* The owner's setting: a guest is told whose this is and can change none of it. */}
-          <Show when={loaded() && !guest()}>
+          <Show when={loaded() && !guest() && props.settings}>
             <div class="settings-v2-row-modern">
               <div class="settings-v2-row-copy">
                 <div class="settings-v2-row-title">Let a model help Vector learn</div>
@@ -1234,7 +1328,7 @@ function AboutYou(props: {
       </div>
 
       <Show when={!guest()}>
-        <Index each={failed() ? [] : groups()}>
+        <Index each={failed() && rows().length === 0 ? [] : groups()}>
           {(group) => {
             // The groups keep their order, so each place in the list is always the same facet.
             const facet = group().value === "other" ? undefined : (group().value as MemoryFacet)
@@ -1250,7 +1344,7 @@ function AboutYou(props: {
                     <h3 class="settings-v2-card-title">{group().label}</h3>
                     <p class="settings-v2-card-description">{group().description}</p>
                   </div>
-                  <Show when={facet}>
+                  <Show when={props.settings && facet}>
                     {(value) => (
                       <div class="settings-v2-row-control settings-v2-row-control--compact">
                         <Switch
@@ -1367,7 +1461,10 @@ function AboutRow(props: {
   const [draft, setDraft] = createSignal("")
   const [confirming, setConfirming] = createSignal<"forget" | "session">()
   // The words it came from and the session it was learned in.
-  const [detail] = createResource(() => props.entry, props.evidence)
+  const [detail] = createResource(
+    () => ({ entry: props.entry, updatedAt: props.entry.updatedAt }),
+    (current) => props.evidence(current.entry),
+  )
   const from = createMemo(() =>
     cameFrom(props.entry, detail.state === "ready" || detail.state === "refreshing" ? (detail.latest ?? []) : []),
   )
@@ -1611,8 +1708,10 @@ function TransferCard(props: {
     if (!file || !current) return
     // A character takes at most 4 bytes, so a file larger than that is too long before a byte of it is read.
     if (file.size > IMPORT_CHARS * 4) return setNotice(TOO_LONG)
-    const text = await file.text().catch(() => undefined)
-    if (text === undefined) return setNotice("Vector could not read that file.")
+    const bytes = await file.arrayBuffer().catch(() => undefined)
+    if (!bytes) return setNotice("Vector could not read that file.")
+    const text = importText(bytes)
+    if (text === undefined) return setNotice(NOT_UTF8)
     if (text.length > IMPORT_CHARS) return setNotice(TOO_LONG)
     setBusy(true)
     const result = await current.memory.import({ text }).catch((cause: unknown) => ({ error: cause, data: undefined }))
@@ -1728,7 +1827,7 @@ function TransferCard(props: {
 const IMPORTED_COPY =
   "What you import waits for your approval, so a changed file cannot put memory in use, and what you forgot is not imported again."
 
-function errorMessage(error: unknown) {
+export function errorMessage(error: unknown) {
   if (error && typeof error === "object" && "data" in error) {
     const data = (error as { data?: { message?: unknown } }).data
     if (typeof data?.message === "string") return data.message

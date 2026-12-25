@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- A toast that can be swiped away: its handler makes a gesture, not a button. One with the pointing hand is meant for a click. -->
+<meta charset="utf-8" />
+<title>Toast</title>
+<div role="status" id="swiped">Agent is starting <button id="close">Dismiss</button></div>
+<div role="status" id="pressed" style="cursor: pointer">Show the agent</div>
+<div id="out"></div>
+<script>
+  const at = (id) => document.getElementById(id)
+  const show = (text) => (at("out").textContent += text)
+  at("swiped").onpointerdown = () => {}
+  at("swiped").onpointerup = () => {}
+  at("close").onclick = () => show("closed ")
+  at("pressed").onclick = () => show("shown ")
+</script>

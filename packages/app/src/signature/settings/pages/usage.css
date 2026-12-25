@@ -1,0 +1,447 @@
+/* Settings › Usage & streak (U42A): sizes are the Settings-General board's. */
+html[data-shell="signature"] [data-vxs-usage] :is(h3, p, dl, dd, dt, ol, figure) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+html[data-shell="signature"] [data-vxs-usage] :is([data-part="codium"], [data-part="activity"]) {
+  padding-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="codium"]:not(:has(> [data-part="notify"])) {
+  padding-bottom: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="tiles"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="tile"] {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] :is([data-part="label"], [data-part="detail"]) {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="value"] {
+  margin-top: 4px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="detail"] {
+  margin-top: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="meter"] {
+  height: 4px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="meter"] > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"]
+  [data-vxs-usage]
+  [data-part="meter"]:is([data-tone="low"], [data-tone="unavailable"])
+  > span {
+  background: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="meter"][data-tone="empty"] > span {
+  background: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-usage] p[data-part="line"] {
+  margin-top: 12px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-usage] p[data-part="line"]:first-child {
+  margin-top: 0;
+}
+
+html[data-shell="signature"] [data-vxs-usage] p[data-part="line"][data-kind] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-usage] p[data-part="line"][data-kind="empty"] {
+  color: var(--vxs-diff-del);
+}
+
+/* This month's Codium by day: nothing here is on the board. */
+html[data-shell="signature"] [data-vxs-usage] [data-part="history"] {
+  margin-top: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="history"] ol {
+  display: grid;
+  grid-template-columns: repeat(31, minmax(0, 1fr));
+  gap: 3px;
+  height: 40px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="history"] li {
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="history"] li[data-period="before"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="history"] li > span {
+  width: 100%;
+  background: var(--vxs-accent);
+  opacity: 0.75;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="history"] li[data-today] > span {
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="history"] figcaption {
+  margin-top: 8px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] :is([data-part="renewal"], [data-part="streak"]) {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="renewal"] h3 {
+  font: 500 13px/18px var(--vxs-font-ui);
+  letter-spacing: normal;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="renewal"] dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 4px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="renewal"] dd {
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="renewal"] p {
+  margin-top: 6px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="notify"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px 0 14px;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="notify"] button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -3px 0 0 -5px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="box"] {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+  color: #ffffff;
+  transition: background-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [aria-checked="true"] > [data-part="box"] {
+  border-color: var(--vxs-accent-strong);
+  background: var(--vxs-accent-strong);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="notify"] [data-part="name"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="notify"] [data-part="text"] {
+  margin-top: 2px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* The grid of numbers: each cell draws the hairline at its right and under it, in the gap. */
+html[data-shell="signature"] [data-vxs-usage] [data-part="metrics"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  /* The board's hairline sits on the grid's own hairline fill, so the outer border reads twice as strong. */
+  background:
+    linear-gradient(var(--vxs-main), var(--vxs-main)) padding-box,
+    linear-gradient(var(--vxs-hairline), var(--vxs-hairline)) border-box;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="metrics"] > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--vxs-main);
+}
+
+/* A row that is not full shows the page, not the hairline colour. */
+html[data-shell="signature"] [data-vxs-usage] [data-part="metrics"] > div {
+  box-shadow:
+    1px 0 0 var(--vxs-hairline),
+    0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="metrics"] dd {
+  font: 500 17px/22px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="metrics"] dt {
+  margin-top: 2px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="streak"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="streak"] > [data-part="words"] {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="streak"] [data-part="name"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="streak"] [data-part="text"] {
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="week"] {
+  flex: none;
+  display: flex;
+  gap: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="week"] > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 16px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="week"] [data-part="dot"] {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="week"] [data-active] > [data-part="dot"] {
+  background: var(--vxs-accent);
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="week"] [data-part="letter"] {
+  font: 400 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="week"] [data-today] > [data-part="letter"] {
+  color: var(--vxs-text);
+}
+
+/* The activity map: 40 columns of 11 px squares, 3 px apart. */
+html[data-shell="signature"] [data-vxs-usage] [data-part="map-head"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 24px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="map-head"] h3 {
+  flex: none;
+  font: 600 12px/16px var(--vxs-font-ui);
+  letter-spacing: normal;
+  color: inherit;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="map-head"] span {
+  font: 400 11px/14px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="map"] {
+  margin-top: 8px;
+  padding: 2px 0 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="grid"] {
+  display: grid;
+  grid-template-columns: 30px auto;
+  width: max-content;
+  row-gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="months"] {
+  display: flex;
+  gap: 3px;
+  height: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="months"] > span {
+  flex: none;
+  width: 11px;
+  white-space: nowrap;
+  font: 400 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="weekdays"] {
+  display: grid;
+  grid-template-rows: repeat(7, 11px);
+  row-gap: 3px;
+  font: 400 10px/11px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="weeks"] {
+  display: flex;
+  gap: 3px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="weeks"] > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] :is([data-part="weeks"] > div > span, [data-part="legend"] > i) {
+  display: block;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="activity"] [data-level="1"] {
+  background: color-mix(in srgb, var(--vxs-accent) 30%, transparent);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="activity"] [data-level="2"] {
+  background: color-mix(in srgb, var(--vxs-accent) 50%, transparent);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="activity"] [data-level="3"] {
+  background: color-mix(in srgb, var(--vxs-accent) 75%, transparent);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="activity"] [data-level="4"] {
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="weeks"] [data-future] {
+  border: 1px dashed rgba(255, 255, 255, 0.1);
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="legend"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 6px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="legend"] > span:first-child {
+  margin-right: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="legend"] > span:last-child {
+  margin-left: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="activity"] + [data-vxs-settings="row"] {
+  margin-top: 12px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-usage] [data-part="share"] {
+  flex: none;
+  padding: 0 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-usage] [data-part="box"] {
+    transition: none;
+  }
+}

@@ -46,6 +46,11 @@ class FakeGuardian final : public InputGuardian {
   bool& inside; uint64_t& now; InputGuardianLedger ledger;
   bool running = true, armed = false, ready_result = true, reserve_result = true, auto_up = true, wrong_up_tag = false, process_exited=false, drain_under_authority=false, closed=false;
   unsigned ready_calls = 0, reserve_calls = 0, drain_calls = 0, close_calls = 0;
+  // A late receipt answers one wait with no and is in the ledger by the next one. A withheld DOWN reaches the
+  // ledger only once its ticket is retired, like a hook callback that runs after the wait has ended.
+  unsigned late_downs = 0, late_ups = 0;
+  bool withhold_down = false, lose_down = false;
+  std::optional<InputGuardianEvent> withheld;
   std::vector<InputRelease> ups;
   std::vector<InputGuardianTicket> reservations;
   std::vector<std::pair<InputGuardianTicket,bool>> retirements;
@@ -65,11 +70,14 @@ class FakeGuardian final : public InputGuardian {
   }
   bool observed(const InputGuardianTicket& ticket, bool down, uint32_t) override {
     check(!inside, "input.guardian-observation-wait-is-outside-authority");
-    if (on_observed) on_observed(down);
+    if (const auto hook = on_observed) hook(down); // A copy: a hook may clear itself while it runs.
     if (!running) return false;
+    if (auto& late = down ? late_downs : late_ups; late) { --late; return false; }
     if (!down && auto_up) release(true); return ledger.observed(ticket, down);
   }
-  void retire(const InputGuardianTicket& ticket, bool not_posted = false) noexcept override { retirements.emplace_back(ticket,not_posted); ledger.retire(ticket, not_posted); }
+  void retire(const InputGuardianTicket& ticket, bool not_posted = false) noexcept override { retirements.emplace_back(ticket,not_posted); ledger.retire(ticket, not_posted);
+    if (withheld && withheld->release == ticket.release) { ledger.observe(*withheld); withheld.reset(); }
+  }
   uint32_t drain(uint32_t = 300) noexcept override {
     drain_under_authority = drain_under_authority || inside;
     ++drain_calls; if (!running || !auto_up) return 0; return release(false);
@@ -85,6 +93,8 @@ class FakeGuardian final : public InputGuardian {
   void event(const InputPostedEvent& event) {
     const bool down = event.kind == InputEventKind::key_down || event.kind == InputEventKind::button_down || event.kind == InputEventKind::unicode_down;
     const bool up = event.kind == InputEventKind::key_up || event.kind == InputEventKind::button_up || event.kind == InputEventKind::unicode_up;
+    if (down && lose_down) return;
+    if (down && withhold_down) { withheld = InputGuardianEvent{event.release, event.tag, true, true, now}; return; }
     if (down || up) ledger.observe({event.release, event.tag, true, down, now});
   }
   void close() noexcept override {
@@ -94,6 +104,7 @@ class FakeGuardian final : public InputGuardian {
 };
 struct Element final : InputElementWitness {};
 struct Fixture {
+  std::function<void(bool)> begin_step; std::vector<bool> steps;
   uint64_t now = 1000; bool inside = false, live = true, admitted = true, capture_valid = true, metadata_current = true;
   bool point_current = true, foreground_current = true, keyboard_current = true, quiet = true, available = true;
   bool enabled = true, focused = true, focusable = true, value_pattern = true, text_pattern = false, ref_current = true, element_current = true;
@@ -144,6 +155,7 @@ struct Fixture {
     };
     native.now = [this] { return now; }; guard = std::make_shared<WindowsGuard>(std::move(native));
     InputObservationProvider provider;
+    provider.begin_step = [this](bool may_replace) { if (begin_step) begin_step(may_replace); };
     provider.focused = [this](const auto&, const auto&) { return observe(); };
     provider.pointer = [this](const auto&, POINT, const auto&) { return observe(); };
     provider.bind = [this](const auto& observation, const InputExpectedTarget& expected, const auto&) {
@@ -214,7 +226,7 @@ struct Fixture {
     backend.post_batch = [this](auto posted,const std::function<bool()>& current) {
       check(inside, "input.native-batch-only-inside-current-authority");
       if(during_native_preparation)during_native_preparation();
-      if(!current || !current())throw Failure{L"changed",L"Synthetic native input authority changed."};
+      if(!current || !current())throw InputPrePostRefusal{Failure{L"changed",L"Synthetic native input authority changed."}};
       batches.emplace_back(posted.begin(), posted.end());
       size_t accepted = batch_result == InputPostResult::accepted ? posted.size() : (reflect_uncertain ? 1U : 0U);
       for (size_t index = 0; index < accepted; ++index) { events.push_back(posted[index]); guardian->event(posted[index]); }
@@ -324,6 +336,7 @@ void failure(const Dispatcher::Result& result, std::wstring_view code) {
   if (!refused) throw std::runtime_error("input.expected-" + failure_code(code) + (std::holds_alternative<Reply>(result) ? ".got-success" : ".got-unknown"));
   if (refused->code != code) throw std::runtime_error("input.expected-" + failure_code(code) + ".got-" + failure_code(refused->code));
 }
+std::wstring reason(const Dispatcher::Result& result) { return std::get<Failure>(result).reason; }
 JsonArray combo(std::initializer_list<const wchar_t*> names) {
   JsonArray value; for (const auto name : names) value.Append(JsonValue::CreateStringValue(name)); return value;
 }
@@ -964,6 +977,96 @@ size_t run_input_tests() {
         "input.arbitrary-or-typed-after-down-exception-remains-uncertain-with-owned-cleanup");
       failure(fixture.take(L"input.key"), L"unavailable");
     }
+  });
+  test([] {
+    for (const auto op : {L"input.click", L"input.key", L"input.type"}) for (const int late : {0, 1, 2}) {
+      if (late == 2 && std::wstring_view(op) == L"input.type") continue; // Its DOWN and UP are one native batch.
+      Fixture fixture; if (late == 0) fixture.guardian->late_downs = 1; if (late == 1) fixture.guardian->late_ups = 1; if (late == 2) fixture.guardian->withhold_down = true;
+      failure(fixture.take(op), L"failed"); const auto posted = fixture.events.size(), batches = fixture.batches.size();
+      failure(fixture.take(op), L"unavailable"); check(reason(*fixture.result).empty(), "input.late-receipt-still-refuses-until-cleanup-ends");
+      fixture.guardian->withhold_down = false; fixture.pump();
+      check(fixture.events.size() == posted && fixture.batches.size() == batches && !fixture.guardian->ledger.pending() && fixture.parent_ups == 0,
+        "input.late-receipt-releases-what-was-held-and-never-repeats-the-post");
+      success(fixture.take(op));
+    }
+  });
+  test([] {
+    Fixture fixture; fixture.guardian->lose_down = true; failure(fixture.take(L"input.click"), L"failed"); fixture.pump();
+    check(downs(fixture) == 1 && fixture.guardian->ups.empty() && fixture.guardian->close_calls == 1, "input.missing-receipt-cannot-prove-a-button-up");
+    for (const auto op : {L"input.click", L"input.key"}) {
+      failure(fixture.take(op), L"unavailable"); check(reason(*fixture.result) == L"input_release_unproven", "input.missing-receipt-names-the-unproven-release");
+    }
+    check(downs(fixture) == 1, "input.missing-receipt-is-never-posted-again");
+  });
+  test([] {
+    for (const int change : {0, 1, 2}) {
+      Fixture fixture; fixture.guardian->late_downs = 1; failure(fixture.take(L"input.key"), L"failed");
+      check(reason(*fixture.result) == L"outcome_unknown", "input.late-receipt-says-that-it-may-have-happened");
+      if (change == 0) fixture.guardian->auto_up = false;
+      if (change == 1) fixture.guardian->wrong_up_tag = true;
+      if (change == 2) fixture.guardian->armed = false;
+      fixture.pump(); fixture.guardian->auto_up = true; fixture.guardian->wrong_up_tag = false; fixture.guardian->armed = true;
+      failure(fixture.take(L"input.key"), L"unavailable"); check(reason(*fixture.result) == L"input_release_unproven" && downs(fixture) == 1,
+        "input.late-receipt-needs-a-live-guardian-and-its-own-matching-up");
+    }
+  });
+  test([] {
+    Fixture fixture; fixture.guardian->late_downs = 1; bool stopped = false, complete = false; uint32_t released = 0;
+    fixture.guardian->on_observed = [&](bool down) {
+      if (!down || stopped) return; stopped = true; // Clearing the hook here would destroy this closure while it runs.
+      fixture.service->release_all_async([&](bool value, uint32_t count) { complete = value; released = count; }); fixture.pump();
+    };
+    fixture.send(L"input.click"); fixture.pump(); // Stop already answered the caller, so this handler stays silent.
+    check(!fixture.result && complete && released == 1 && fixture.guardian->ups.size() == 1 && !fixture.guardian->ledger.pending(), "input.stop-inside-the-receipt-wait-owns-the-only-release");
+    success(fixture.take(L"input.click"));
+  });
+  test([] {
+    Fixture fixture; fixture.guardian->ready_result = false; failure(fixture.take(L"input.click"), L"unavailable");
+    check(reason(*fixture.result) == L"input_release_unproven" && fixture.events.empty(), "input.lost-guardian-names-the-unproven-release");
+    Fixture partial; partial.batch_result = InputPostResult::uncertain; partial.reflect_uncertain = true;
+    failure(partial.take(L"input.type"), L"failed"); partial.pump(); failure(partial.take(L"input.key"), L"unavailable");
+    check(reason(*partial.result) == L"input_release_unproven", "input.uncertain-native-outcome-never-clears-and-says-so");
+  });
+  test([] {
+    // The step is announced once, before anything is observed or pressed. Only an operation that observes first may
+    // bring a new accessibility worker: a drag whose later point has a ref first reads with its button down.
+    const auto run = [](std::wstring_view op, const std::function<void(JsonObject&)>& change) {
+      Fixture fixture; fixture.begin_step = [&](bool may_replace) { check(fixture.steps.empty() && fixture.binds == 0 && fixture.events.empty(), "input.step-starts-before-any-observation-or-press"); fixture.steps.push_back(may_replace); };
+      auto args = fixture.args(op); if (change) change(args); fixture.send(op, args); fixture.pump(); check(fixture.steps.size() == 1, "input.one-step-per-operation"); return static_cast<bool>(fixture.steps.front());
+    };
+    const auto targets = [](const wchar_t* value) { return [value](JsonObject& args) { args.Insert(L"targets", JsonArray::Parse(value)); }; };
+    for (const auto op : {L"input.key", L"input.type", L"input.hold"}) check(run(op, {}), "input.keyboard-step-observes-first");
+    for (const auto op : {L"input.move", L"input.click", L"input.scroll", L"input.drag"}) check(!run(op, {}), "input.coordinate-step-replaces-nothing");
+    check(run(L"input.click", [](JsonObject& args) { args.Insert(L"ref", JsonValue::CreateStringValue(L"other-ref")); }), "input.referenced-click-observes-first");
+    check(!run(L"input.drag", targets(LR"([{"pid":123},{"pid":123},{"pid":123,"ref":"other-ref"}])")) && run(L"input.drag", targets(LR"([{"pid":123,"ref":"other-ref"},{"pid":123},{"pid":123}])")), "input.drag-step-follows-its-first-point");
+  });
+  test([] {
+    // Whatever refuses the rest, an operation that already pressed something says that it may have happened.
+    Fixture twice; auto click = twice.args(L"input.click"); click.Insert(L"count", JsonValue::CreateNumberValue(2));
+    twice.guardian->on_observed = [&](bool down) { if (!down) twice.point_current = false; };
+    failure(twice.take(L"input.click", click), L"changed"); check(downs(twice) == 1 && reason(*twice.result) == L"outcome_unknown", "input.first-click-is-not-reported-as-nothing");
+    Fixture typed; typed.after_batch = [&](size_t count) { if (count == 3) typed.keyboard_current = false; };
+    failure(typed.take(L"input.type"), L"changed"); check(typed.batches.size() == 3 && reason(*typed.result) == L"outcome_unknown", "input.typed-part-is-not-reported-as-nothing");
+    Fixture lost; lost.post_result = InputPostResult::uncertain; lost.reflect_uncertain = true;
+    failure(lost.take(L"input.key"), L"failed"); check(reason(*lost.result) == L"outcome_unknown" && lost.service->spent(), "input.uncertain-post-is-named-and-final");
+    check(std::get<Failure>(*lost.result).message.find(L"look at the screen") != std::wstring::npos, "input.unknown-outcome-says-what-to-do");
+    // The guardian starts with the first input. Until then it is not lost, and nothing may be refused for it.
+    Fixture fresh; check(!fresh.guardian->alive() && !fresh.service->spent(), "input.unstarted-guardian-is-not-a-lost-one"); success(fresh.take(L"input.click")); check(!fresh.service->spent(), "input.finished-click-spends-nothing");
+    Fixture gone; gone.guardian->ready_result = false; failure(gone.take(L"input.click"), L"unavailable"); check(gone.service->spent(), "input.lost-guardian-is-final");
+    // Text that was refused before the native call was never typed: it names no unknown result and ends nothing.
+    Fixture untyped; untyped.during_native_preparation = [&] { untyped.live = false; }; failure(untyped.take(L"input.type"), L"changed");
+    check(untyped.batches.empty() && reason(*untyped.result).empty() && !untyped.service->spent() && !untyped.guardian->ledger.pending(), "input.refused-text-is-not-final");
+    Fixture still; int posts = 0; still.during_native_preparation = [&] { if (++posts == 2) still.live = false; }; failure(still.take(L"input.scroll"), L"changed");
+    check(reason(*still.result).empty(), "input.refused-scroll-did-nothing");
+    // Nothing was pressed here, so nothing says that it was.
+    Fixture none; none.post_result = InputPostResult::not_posted; failure(none.take(L"input.key"), L"failed"); check(reason(*none.result).empty() && !none.service->spent(), "input.refused-post-did-nothing");
+    Fixture before; before.point_current = false; before.send(L"input.click"); check(before.result && std::holds_alternative<Failure>(*before.result) && reason(*before.result).empty() && before.events.empty(), "input.refused-click-did-nothing");
+  });
+  test([] {
+    // Menus that cannot be read refuse the key press. Typing text does not need them.
+    Fixture fixture; fixture.during_menus = [] { throw Failure{L"no_ui_tree", L"fixture menus slow"}; };
+    failure(fixture.take(L"input.key"), L"no_ui_tree"); check(fixture.events.empty() && reason(*fixture.result).empty(), "input.unreadable-menus-press-nothing");
+    fixture.pump(); success(fixture.take(L"input.type"));
   });
   return groups;
 }

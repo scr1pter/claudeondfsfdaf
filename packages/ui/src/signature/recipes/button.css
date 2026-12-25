@@ -134,3 +134,9 @@ html[data-shell="signature"] [data-component="vxs-button"][data-disabled] {
   opacity: 0.4;
   pointer-events: none;
 }
+/* An outline button that is off dims its word and keeps its border. Tasks and Workflows dim the whole button. */
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="secondary"]:disabled,
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="secondary"][data-disabled] {
+  opacity: 1;
+  color: var(--vxs-text-disabled);
+}

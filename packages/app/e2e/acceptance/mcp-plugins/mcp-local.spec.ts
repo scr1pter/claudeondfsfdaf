@@ -5,6 +5,7 @@ import {
   lastUserText,
   newProject,
   openProject,
+  pickMode,
   restartEngine,
   sendPrompt,
   test,
@@ -20,10 +21,12 @@ import {
   alive,
   flip,
   integrationStore,
+  mcpField,
   mcpRow,
   mcpStatus,
   openMcpDialog,
   readLog,
+  removeRow,
   removeServer,
   starts,
   stdioServer,
@@ -55,10 +58,10 @@ test("a local server added from the MCP dialog connects, its tool reaches the mo
   await addLocal(dialog, "echo", server.command("echo", log))
   await expect(toast(page, "MCP connected")).toBeVisible()
   const row = mcpRow(dialog, "echo")
-  await expect(row).toContainText("connected")
+  await expect(row).toContainText(/connected/i)
   await expect(dialog).toContainText("1 of 1 connected")
   // The form clears once the server connected.
-  await expect(dialog.getByPlaceholder("Name, e.g. filesystem")).toHaveValue("")
+  await expect(mcpField(dialog, "local", "Name")).toHaveValue("")
 
   // Behind it: the engine runs it for this project, and keeps it in the project's integration store (outside the
   // repository), as the command the user typed.
@@ -74,6 +77,7 @@ test("a local server added from the MCP dialog connects, its tool reaches the mo
   // The model gets the server's tool and its answer.
   await closeDialog(dialog)
   await model.tool("echo_echo", { text: word }, "The echo server answered.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Echo ${word} through the MCP server`)
   await waitForReply(page, "The echo server answered.")
   const [ask, after] = await model.chats()
@@ -88,7 +92,7 @@ test("a local server added from the MCP dialog connects, its tool reaches the mo
   // Off: the process stops, the store keeps the choice, and the next turn offers no echo tool.
   const off = await openMcpDialog(page)
   await flip(mcpRow(off, "echo"))
-  await expect(mcpRow(off, "echo")).toContainText("disabled")
+  await expect(mcpRow(off, "echo")).toContainText(/disabled/i)
   await expect(off).toContainText("0 of 1 connected")
   await expect.poll(async () => (await mcpStatus(project)).echo?.status).toBe("disabled")
   expect(integrationStore(project)?.mcp?.echo?.enabled).toBe(false)
@@ -104,20 +108,19 @@ test("a local server added from the MCP dialog connects, its tool reaches the mo
   await page.reload()
   await expect(composer(page)).toBeVisible()
   const restarted = await openMcpDialog(page)
-  await expect(mcpRow(restarted, "echo")).toContainText("disabled")
+  await expect(mcpRow(restarted, "echo")).toContainText(/disabled/i)
   expect((await mcpStatus(project)).echo?.status).toBe("disabled")
   expect(starts(log)).toHaveLength(1)
 
   // On again: a new process.
   await flip(mcpRow(restarted, "echo"))
-  await expect(mcpRow(restarted, "echo")).toContainText("connected")
+  await expect(mcpRow(restarted, "echo")).toContainText(/connected/i)
   await expect.poll(() => starts(log).length).toBe(2)
   expect(integrationStore(project)?.mcp?.echo?.enabled).toBe(true)
   const second = starts(log)[1]
 
   // Remove asks once more, then takes it out of the engine and the store, and stops it.
-  await mcpRow(restarted, "echo").getByRole("button", { name: "Remove", exact: true }).click()
-  await mcpRow(restarted, "echo").getByRole("button", { name: "Remove server?", exact: true }).click()
+  await removeRow(mcpRow(restarted, "echo"))
   await expect(toast(page, "Integration removed")).toBeVisible()
   await expect(mcpRow(restarted, "echo")).toHaveCount(0)
   await expect(restarted).toContainText("No MCPs configured")
@@ -140,10 +143,10 @@ test("a server whose command cannot start is reported as failed, with the reason
   await expect(toast(page, "MCP not connected")).toBeVisible()
   await expect(toast(page, "MCP connected")).toHaveCount(0)
   const row = mcpRow(dialog, "broken")
-  await expect(row).toContainText("failed")
+  await expect(row).toContainText(/failed/i)
   await expect(dialog).toContainText("0 of 1 connected")
   // So the user can correct it.
-  await expect(dialog.getByPlaceholder("Name, e.g. filesystem")).toHaveValue("broken")
+  await expect(mcpField(dialog, "local", "Name")).toHaveValue("broken")
 
   await expect.poll(async () => (await mcpStatus(project)).broken?.status).toBe("failed")
   const error = (await mcpStatus(project)).broken?.error ?? ""
@@ -151,8 +154,7 @@ test("a server whose command cannot start is reported as failed, with the reason
   // The row shows the engine's reason.
   await expect(row).toContainText(error.slice(0, 30))
 
-  await row.getByRole("button", { name: "Remove", exact: true }).click()
-  await row.getByRole("button", { name: "Remove server?", exact: true }).click()
+  await removeRow(row)
   await expect(row).toHaveCount(0)
   expect(integrationStore(project)?.mcp?.broken).toBeUndefined()
 })
@@ -169,23 +171,22 @@ test("a server that dies while connected shows failed in the open dialog, and it
   const dialog = await openMcpDialog(page)
   await addLocal(dialog, "echo", server.command("echo", log))
   const row = mcpRow(dialog, "echo")
-  await expect(row).toContainText("connected")
+  await expect(row).toContainText(/connected/i)
   await expect.poll(() => starts(log).length).toBe(1)
   const pid = starts(log)[0].pid
 
   // The process goes away under the engine; the dialog stays open and is not reloaded.
   process.kill(pid, "SIGKILL")
   await expect.poll(async () => (await mcpStatus(project)).echo?.status).toBe("failed")
-  await expect(row).toContainText("failed")
+  await expect(row).toContainText(/failed/i)
   await expect(dialog).toContainText("0 of 1 connected")
 
   await flip(row)
-  await expect(row).toContainText("connected")
+  await expect(row).toContainText(/connected/i)
   await expect.poll(() => starts(log).length).toBe(2)
   expect(alive(starts(log)[1].pid)).toBe(true)
 
-  await row.getByRole("button", { name: "Remove", exact: true }).click()
-  await row.getByRole("button", { name: "Remove server?", exact: true }).click()
+  await removeRow(row)
   await expect(row).toHaveCount(0)
 })
 
@@ -200,14 +201,16 @@ test("an MCP server's resource is an @ mention at once, and the engine reads it 
   await enterSession(page)
   const dialog = await openMcpDialog(page)
   await addLocal(dialog, "echo", server.command("echo", log))
-  await expect(mcpRow(dialog, "echo")).toContainText("connected")
+  await expect(mcpRow(dialog, "echo")).toContainText(/connected/i)
   await closeDialog(dialog)
 
   // "@" offers the server's resource; the engine reads it and sends its text with the message.
   await model.text("Friday it is.")
   await composer(page).click()
   await page.keyboard.type("@today")
-  const option = page.getByRole("button", { name: /@today-notes/ })
+  const option = page
+    .getByRole("button", { name: /@today-notes/ })
+    .or(page.getByRole("option", { name: /@?today-notes/ }))
   await expect(option).toBeVisible()
   await option.click()
   await page.keyboard.type(" what is planned?")
@@ -242,7 +245,7 @@ test("a server in the config offers its prompt as a slash command marked mcp, an
     const item = page.locator('[data-slash-id="custom.echo:summarize"]')
     await expect(item).toContainText("/echo:summarize")
     await expect(item).toContainText("Summarize a topic for the acceptance suite")
-    await expect(item).toContainText("mcp")
+    await expect(item).toContainText(/mcp/i)
     await item.click()
     await expect(composer(page)).toContainText("/echo:summarize")
     await page.keyboard.type("release-notes")
@@ -258,16 +261,7 @@ test("a server in the config offers its prompt as a slash command marked mcp, an
   }
 })
 
-// Bug: the engine builds a project's command list once per instance (engine command/index.ts `InstanceState.make`
-// around `init`, which reads `MCP.modelCatalog(...).prompts()` only then) and nothing rebuilds it when a server is
-// added, connected or toggled; the app also reads `command.list` only once per project (global-sync/bootstrap.ts) and
-// refetches only MCP status and resources after mcp.add/toggle (server-sync.tsx `refresh`). So a server added from the
-// MCP dialog never offers its prompts as slash commands, not even after a window reload, until the engine restarts.
-// Repro: open a session, add a stdio MCP server that has a prompt from the sidebar's MCP dialog, wait for "connected",
-// GET /command?directory=<project> (no "<server>:<prompt>"), reload the window and type "/<server>:" in the composer:
-// "No matching commands". The same server named in the config before the engine starts does offer it (test above).
 test("an MCP server added in the app offers its prompt as a slash command at once", async ({ page }) => {
-  test.fail(true, "bug: an MCP server added in the app never offers its prompts as slash commands until the engine restarts")
   const project = await newProject("mcp-prompts-live")
   const server = stdioServer()
   const log = server.log("prompts-live")
@@ -275,7 +269,7 @@ test("an MCP server added in the app offers its prompt as a slash command at onc
   await enterSession(page)
   const dialog = await openMcpDialog(page)
   await addLocal(dialog, "echo", server.command("echo", log))
-  await expect(mcpRow(dialog, "echo")).toContainText("connected")
+  await expect(mcpRow(dialog, "echo")).toContainText(/connected/i)
   await closeDialog(dialog)
   // The engine already lists it.
   const listed = await engineJSON<{ name: string; source?: string }[]>("/command", project)

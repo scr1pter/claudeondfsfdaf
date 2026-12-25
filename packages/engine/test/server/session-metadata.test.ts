@@ -23,6 +23,7 @@ import { Provider } from "@/provider/provider"
 import { Session } from "@/session/session"
 import { MessageID, SessionID } from "@/session/schema"
 import { SessionCompaction } from "@/session/compaction"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { SessionPrompt } from "@/session/prompt"
 import { SessionRevert } from "@/session/revert"
 import { SessionRunState } from "@/session/run-state"
@@ -120,6 +121,7 @@ const unrelated = Layer.mergeAll(
   Layer.mock(SessionPrompt.Service)({}),
   Layer.mock(SessionRevert.Service)({}),
   Layer.mock(SessionCompaction.Service)({}),
+  Layer.mock(SessionContextBreakdown.Service)({}),
   Layer.mock(SessionRunState.Service)({}),
   Layer.mock(Agent.Service)({}),
   Layer.mock(Permission.Service)({}),

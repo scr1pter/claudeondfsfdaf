@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Connect } from "@vectordevai/schema/connect"
+import { Hands } from "@vectordevai/schema/hands"
 import type { RemoteRequest } from "./client"
 import {
   applyApprovalEvent,
@@ -263,6 +264,14 @@ describe("sessions", () => {
     expect(apply("message.part.updated", { part: { id: "p1", sessionID: "ses_1", messageID: "msg_1", type: "text", text: "Hel" } })).toBe(false)
     expect(apply("message.part.delta", { sessionID: "ses_1", messageID: "msg_1", partID: "p1", field: "text", delta: "lo" })).toBe(false)
     expect(messages[0]!.parts).toEqual([{ id: "p1", kind: "text", text: "Hello" }])
+    // Words with their place: what the loaded session holds is not doubled, and a gap asks to load it again.
+    const words = (delta: string, at: number) =>
+      apply("message.part.delta", { sessionID: "ses_1", messageID: "msg_1", partID: "p1", field: "text", delta, at })
+    expect(words("lo", 3)).toBe(false)
+    expect(words("lo th", 3)).toBe(false)
+    expect(messages[0]!.parts).toEqual([{ id: "p1", kind: "text", text: "Hello th" }])
+    expect(words("later", 40)).toBe(true)
+    expect(messages[0]!.parts).toEqual([{ id: "p1", kind: "text", text: "Hello th" }])
     expect(apply("message.updated", { info: { id: "msg_2", sessionID: "ses_1", role: "user", time: { created: 2 } } })).toBe(false)
     expect(messages.map((message) => message.id)).toEqual(["msg_1", "msg_2"])
     // Another session's event changes nothing.
@@ -289,6 +298,91 @@ describe("approvals", () => {
     })
     expect(permissionView({ id: "per_3", sessionID: "ses_1", permission: "mcp_thing" }, "/repo")!.title).toBe("Use mcp_thing")
     expect(permissionView({ sessionID: "ses_1" }, "/repo")).toBeUndefined()
+  })
+
+  test("a command can be allowed only when all of it is shown, hidden characters included", () => {
+    const ask = (command: string) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission: "bash", patterns: ["echo"], metadata: { command } }, "/repo")!
+    expect(ask('echo "a\u202Egnp.exe"\n\trm x\u200By \u001B[2J ⚠\uFE0F 👩🏽\u200D💻').detail).toBe(
+      'echo "a\\u{202e}gnp.exe"\n\trm x\\u{200b}y \\u{1b}[2J ⚠\uFE0F 👩🏽\u200D💻',
+    )
+    expect(ask(`echo ${"a".repeat(1_995)}`)).toMatchObject({ detail: `echo ${"a".repeat(1_995)}` })
+    expect(ask(`echo ${"a".repeat(1_995)}`).denyOnly).toBeUndefined()
+    expect(ask(`echo ${"a".repeat(1_995)}; rm -rf build`)).toMatchObject({
+      detail: `echo ${"a".repeat(1_995)}`,
+      note: "Too long to show here. Allow it on your computer.",
+      denyOnly: true,
+    })
+  })
+
+  test("a command names the folder it runs in and the folders and files it reaches, as on the computer", () => {
+    const ask = (permission: string, patterns: string[], metadata: Record<string, unknown>) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission, patterns, metadata }, "/repo")!
+    const away = { command: "rm -rf build", workdir: "/home/me/other" }
+    expect(ask("bash", ["rm -rf build"], away)).toEqual({
+      id: "per_1",
+      sessionID: "ses_1",
+      directory: "/repo",
+      title: "Run a command",
+      detail: "(in /home/me/other) rm -rf build",
+    })
+    expect(ask("bash", ["rm -rf build"], { ...away, workdir: "packages/live" }).detail).toBe(
+      "(in packages/live) rm -rf build",
+    )
+    expect(ask("bash", ["ls"], { command: `ls ${"a".repeat(1_990)}`, workdir: "packages/live" })).toMatchObject({
+      note: "Too long to show here. Allow it on your computer.",
+      denyOnly: true,
+    })
+    expect(ask("external_directory", ["/home/me/other/*"], { command: "rm -rf build" })).toMatchObject({
+      title: "Work outside the repository",
+      detail: "/home/me/other/*\n\nrm -rf build",
+    })
+    expect(ask("read", [".env", "keys/a.pem"], { command: "sort .[e]nv keys/a.pem" })).toMatchObject({
+      title: "Read a file",
+      detail: ".env\nkeys/a.pem\n\nsort .[e]nv keys/a.pem",
+    })
+    expect(ask("read", [".env"], {}).detail).toBe(".env")
+    expect(
+      ask("bash", ["make", "after-screen-command make"], { command: "make", reason: " Ask again\u200B. " }),
+    ).toMatchObject({ detail: "make", note: "Ask again\\u{200b}." })
+  })
+
+  test("typing in a terminal shows what would be typed, and is allowed only then", () => {
+    const ask = (permission: string, metadata: Record<string, unknown>) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission, patterns: ["other:pty_1"], metadata }, "/repo")!
+    const typed = ask("terminal_input", { id: "pty_1", title: "zsh", text: "ls \u200B\nmake", enter: true, keys: ["ctrl+c"] })
+    expect(typed).toMatchObject({
+      title: "Type in a terminal",
+      detail: "Terminal: zsh (pty_1)\nText to type:\nls \\u{200b}\nmake\nThen presses Enter\nKeys to press: ctrl+c",
+    })
+    expect(typed.denyOnly).toBeUndefined()
+    expect(ask("terminal_input", { id: "pty_1", title: "zsh" })).toMatchObject({
+      note: "This does not show what would be typed. Allow it on your computer.",
+      denyOnly: true,
+    })
+    expect(ask("terminal", { id: "pty_1", title: "zsh", action: "signal", signal: "kill" })).toMatchObject({
+      title: "Use a terminal",
+      detail: "Terminal: zsh (pty_1)\nSend a signal to its program\nSignal: kill",
+    })
+  })
+
+  test("an edit shows its files and the change, and is allowed only when all of it is shown", () => {
+    const ask = (metadata: Record<string, unknown>) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission: "edit", patterns: ["src/a.ts"], metadata }, "/repo")!
+    expect(ask({})).toMatchObject({ detail: "src/a.ts", note: "Open it on your computer to see the change." })
+    expect(ask({}).denyOnly).toBeUndefined()
+    expect(ask({ command: "echo x > src/a.ts" })).toMatchObject({ detail: "src/a.ts\n\necho x > src/a.ts" })
+    expect(ask({ command: "echo x > src/a.ts" }).note).toBeUndefined()
+    expect(ask({ diff: "-a\r\n+b\u200B\r\n" })).toEqual({
+      id: "per_1",
+      sessionID: "ses_1",
+      directory: "/repo",
+      title: "Edit files",
+      detail: "src/a.ts\n\n-a\n+b\\u{200b}\n",
+    })
+    const long = ask({ diff: `+${"a".repeat(12_000)}` })
+    expect(long).toMatchObject({ note: "Too long to show here. Allow it on your computer.", denyOnly: true })
+    expect(long.detail).toHaveLength(12_000)
   })
 
   test("reads questions with their options", () => {
@@ -332,6 +426,20 @@ describe("approvals", () => {
     expect(refusalText({ status: 403, body: { error: { code: "REMOTE_ONCE_ONLY", message: "Once only." } } })).toBe("Once only.")
     expect(refusalText({ status: 404, body: null })).toBe("That was already answered.")
     expect(refusalText({ status: 500, body: "x" })).toBe("The computer did not do that.")
+  })
+
+  test("says why zero data retention kept a prompt from being sent, as the engine puts it", () => {
+    const message = "Not sent: zero data retention is on, and Vector has no record of an agreement with Acme."
+    expect(
+      refusalText({
+        status: 400,
+        body: { _tag: "InvalidRequestError", kind: "ZeroDataRetention", field: "model", message },
+      }),
+    ).toBe(message)
+    // Any other engine error stays off the phone.
+    expect(refusalText({ status: 400, body: { _tag: "InvalidRequestError", message: "/Users/me/x" } })).toBe(
+      "The computer did not do that.",
+    )
   })
 })
 
@@ -778,6 +886,26 @@ describe("connected tools (CW-23c)", () => {
     })
     expect(ask("connect_write", { runID: "cr_01", description: fix, diff: "" })).toMatchObject({ denyOnly: true })
     expect(ask("connect_write", { runID: "cr_01", description: fix, diff })?.denyOnly).toBeUndefined()
+  })
+
+  test("a Vector Hands question can only be denied here, and says where it is answered", () => {
+    const ask = (permission: string, pattern: string) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission, patterns: [pattern], metadata: {} }, "/repo")!
+    const card = {
+      id: "per_1",
+      sessionID: "ses_1",
+      directory: "/repo",
+      detail: "Open Vector on your computer to review this request. Here you can only deny it.",
+      denyOnly: true,
+    } as const
+    expect(ask("computer_app", "app:macos:com.apple.mail")).toEqual({
+      ...card,
+      title: `${Hands.NAME} wants to use an app`,
+    })
+    expect(ask("computer_sensitive", "app:macos:com.apple.mail:send")).toEqual({
+      ...card,
+      title: `${Hands.NAME} asks before a step`,
+    })
   })
 
   test("the open conversation's connected-tools asks: read once, then followed through events", () => {

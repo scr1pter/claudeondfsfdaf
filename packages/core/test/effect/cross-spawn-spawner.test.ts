@@ -772,6 +772,19 @@ console.log(JSON.stringify({
           (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
         )
         const root = yield* Effect.promise(() => fs.realpath(tmp.path))
+        // Every command may write the temporary folder, so it is one in `root` here, beside what stands for the rest.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const before = process.env.TMPDIR
+            process.env.TMPDIR = path.join(root, "tmp")
+            return before
+          }),
+          (before) =>
+            Effect.sync(() => {
+              if (before === undefined) delete process.env.TMPDIR
+              else process.env.TMPDIR = before
+            }),
+        )
         const repo = path.join(root, "repo")
         const tools = path.join(root, "tools")
         const marker = path.join(root, "planted-ran")
@@ -786,6 +799,7 @@ console.log(JSON.stringify({
           await fs.mkdir(path.join(repo, ".git"), { recursive: true })
           for (const dir of planted) await fake(dir, "planted")
           await fake(tools, "outside")
+          await fake(path.join(root, "tmp", "bin"), "planted")
         })
         const system = process.env.PATH ?? ""
         const run = (cwd: string, ...entries: string[]) =>
@@ -807,8 +821,8 @@ console.log(JSON.stringify({
           UntrustedGit.outside(path.join(repo, "sub"), { PATH: [...planted, system].join(path.delimiter) }),
         ).not.toContain(repo)
         expect(existsSync(marker)).toBe(false)
-        // The first git outside the repository runs, wherever it is.
-        expect((yield* run(repo, ...planted, tools, system)).trim()).toBe("outside")
+        // The first git outside the repository and the temporary folder runs, wherever it is.
+        expect((yield* run(repo, ...planted, path.join(root, "tmp", "bin"), tools, system)).trim()).toBe("outside")
         // With none outside, git does not start.
         const missing = yield* Effect.exit(run(repo, ...planted))
         expect(Exit.isFailure(missing) ? String(missing.cause) : "").toContain("NotFound")
