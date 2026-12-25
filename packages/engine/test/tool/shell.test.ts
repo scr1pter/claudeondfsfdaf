@@ -2450,7 +2450,7 @@ describe("tool.shell permissions", () => {
     }),
   )
 
-  each("includes always patterns for auto-approval", () =>
+  each("includes always patterns for auto-approval", (item) =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
       yield* runIn(
@@ -2465,6 +2465,8 @@ describe("tool.shell permissions", () => {
           )
           expect(requests.length).toBe(1)
           expect(requests[0].always.length).toBeGreaterThan(0)
+          // cmd runs a file named git in the folder before git itself, so there the command is saved as written.
+          if (item.label === "cmd") return expect(requests[0].always).toEqual(["git status --short"])
           expect(requests[0].always.some((item) => item.endsWith("*"))).toBe(true)
         }),
       )
@@ -2518,17 +2520,19 @@ describe("tool.shell permissions", () => {
     }),
   )
 
-  each("always pattern has space before wildcard to not include different commands", () =>
+  each("always pattern has space before wildcard to not include different commands", (item) =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
       yield* runIn(
         tmp,
         Effect.gen(function* () {
           const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
-          yield* run({ command: "ls -la" }, capture(requests))
+          // Only its own echo is saved with any arguments under cmd.
+          const name = item.label === "cmd" ? "echo" : "ls"
+          yield* run({ command: `${name} -la` }, capture(requests))
           const bashReq = requests.find((r) => r.permission === "bash")
           expect(bashReq).toBeDefined()
-          expect(bashReq!.always[0]).toBe("ls *")
+          expect(bashReq!.always[0]).toBe(`${name} *`)
         }),
       )
     }),
