@@ -35,6 +35,7 @@ import {
   coveredByBootstrap,
   clearProviderRev,
   fetchLatest,
+  forgetFolder,
   loadAgentsQuery,
   loadCommandsQuery,
   loadGlobalConfigQuery,
@@ -662,8 +663,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       }
       if (event.type === "server.connected" || event.type === "global.disposed") {
         if (recent) return
-        for (const directory of Object.keys(children.children)) {
-          if (event.type === "global.disposed" || reconnected) reloaded.add(directoryKey(directory))
+        for (const [directory, [store, setStore]] of Object.entries(children.children)) {
+          if (event.type === "global.disposed" || reconnected) {
+            reloaded.add(directoryKey(directory))
+            forgetFolder({ store, setStore })
+          }
           queue.push(directory)
         }
       }
@@ -683,8 +687,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const existing = children.children[key]
     if (!existing) return
     children.mark(key)
-    if (event.type === "server.instance.disposed") reloaded.add(key)
     const [store, setStore] = existing
+    if (event.type === "server.instance.disposed") {
+      reloaded.add(key)
+      forgetFolder({ store, setStore })
+    }
     // To answer, the engine would load a folder it is deleting anew, and fail. One that stays is read whole again.
     const unlessLeft = (read: () => void) => () => {
       if (!queue.left(directory)) read()
