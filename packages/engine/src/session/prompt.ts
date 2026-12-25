@@ -3687,11 +3687,17 @@ const layer = Layer.effect(
         }
 
         if (task?.type === "compaction") {
+          // A summary answers nothing. A message sent after the compaction was asked for gets its turn once the summary
+          // names its own message, not that one; for one sent before it, still unread, the run goes on as after an
+          // automatic one.
+          const unread = [...(waiting.get(sessionID)?.keys() ?? [])].some(
+            (messageID) => messageID < task.messageID && (!answered || messageID > answered),
+          )
           const result = yield* compaction.process({
             messages: msgs,
-            parentID: lastUser.id,
+            parentID: task.messageID,
             sessionID,
-            auto: task.auto,
+            auto: task.auto || unread,
             overflow: task.overflow,
             context: yield* researchDigest(sessionID),
             // A fork's summary covers what it inherited; only its own messages can be kept word for word.
@@ -3706,7 +3712,7 @@ const layer = Layer.effect(
             if (carried)
               yield* sessions.updatePart({
                 id: PartID.ascending(),
-                messageID: lastUser.id,
+                messageID: task.messageID,
                 sessionID,
                 type: "text",
                 text: `The request this compaction summarised stays ${TaskSize.label(carried.tier)}.`,

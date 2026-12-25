@@ -3360,6 +3360,64 @@ it.instance("a message stored while a reply was being prepared is asked behind t
   }),
 )
 
+for (const first of ["message", "compaction"] as const)
+  it.instance(`a message sent during a reply is answered when a compaction is asked for too, the ${first} first`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const compaction = yield* SessionCompaction.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      // Two turns before it, so the summary has something to cover and something to keep.
+      for (const text of ["zero", "one"]) {
+        yield* llm.text(`reply ${text}`)
+        yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+      }
+      let go = () => {}
+      yield* llm.push(
+        raw({
+          head: [{ choices: [{ delta: { content: "one, two" } }] }],
+          wait: new Promise<void>((resolve) => (go = resolve)),
+          tail: [{ choices: [{ delta: {}, finish_reason: "stop" }] }],
+        }),
+      )
+      yield* llm.text("the summary")
+      yield* llm.text("the answer")
+      const running = yield* prompt
+        .prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "count" }] })
+        .pipe(Effect.forkChild)
+      yield* llm.wait(3)
+      const compact = compaction.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      if (first === "compaction") yield* compact
+      const joined = yield* joinRun(chat.id, "and this")
+      if (first === "message") yield* compact
+      go()
+      yield* Effect.all([Fiber.await(running), Fiber.await(joined)])
+
+      const inputs = yield* llm.inputs
+      expect(inputs).toHaveLength(5)
+      expect(JSON.stringify(inputs[4]!.messages)).toContain("the summary")
+      const wire = inputs[4]!.messages as { role: string; content: unknown }[]
+      expect(wire.at(-1)!.role).toBe("user")
+      const stored = yield* sessions.messages({ sessionID: chat.id })
+      const sent = stored.find((message) =>
+        message.parts.some((part) => part.type === "text" && part.text === "and this"),
+      )!.info.id
+      expect(
+        stored.filter(
+          (message) =>
+            message.info.role === "assistant" && !message.info.summary && message.info.parentID >= sent,
+        ),
+      ).toMatchObject([{ parts: expect.arrayContaining([expect.objectContaining({ text: "the answer" })]) }])
+      // The summary took the place of what it covers, and does not cover what came after it was asked for.
+      expect(JSON.stringify(wire)).not.toContain("reply zero")
+      if (first === "compaction") {
+        expect(JSON.stringify(inputs[3]!.messages)).not.toContain("and this")
+        expect(JSON.stringify(wire.at(-1))).toContain("and this")
+      }
+    }),
+  )
+
 it.instance("a message a plugin puts in place of old steps stays where the plugin put it", () =>
   Effect.gen(function* () {
     const fixture = yield* TestInstance

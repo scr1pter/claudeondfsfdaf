@@ -562,7 +562,9 @@ const layer = Layer.effect(
           ? "medium"
           : userMessage.model.variant
       const cfg = yield* config.get()
-      const history = compactionPart && messages.at(-1)?.info.id === input.parentID ? messages.slice(0, -1) : messages
+      // What was sent after the compaction was asked for is no part of the summary: it still waits for its answer.
+      const asked = compactionPart ? messages.findIndex((message) => message.info.id === input.parentID) : -1
+      const history = asked === -1 ? messages : messages.slice(0, asked)
       const prior = completedCompactions(history)
       const hidden = new Set(prior.flatMap((item) => [item.userIndex, item.assistantIndex]))
       const previousSummary = prior.at(-1)?.summary
