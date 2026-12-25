@@ -1146,6 +1146,18 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
       yield* Effect.promise(async () => fs.symlink(await fs.realpath(far), path.join(outside, "way")))
       const way = path.join(root, "way/*")
       expect(yield* asked(`cat ${slashed(root)}/way/a.txt`, [way])).toEqual([slashed(way)])
+      // Below a folder that is denied without a star, a later rule may allow one: that one is asked about by its name.
+      for (const [command, folders] of [
+        [`cat ${slashed(root)}/kept/b.txt`, [slashed(kept)]],
+        [`cat ${slashed(root)}/kept/more/b.txt`, [slashed(path.join(root, "kept/more/*"))]],
+        [`cat ${slashed(root)}/kept/more/./b.txt && ls . ..`, [slashed(path.join(root, "kept/more/*"))]],
+      ] as const) {
+        const { names } = yield* line(command)
+        const rule = slashed(path.join(root, "kept"))
+        expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule], [rule])))).toEqual(new Set(folders))
+        // A rule that only asks speaks for the folder it names.
+        expect(new Set(names.flatMap((name) => CommandScan.namesAsked(name, [rule])))).toEqual(new Set([rule]))
+      }
       // A folder that no rule names is none of theirs.
       expect(yield* asked("head ~/public/a.txt", [path.join(home, "private/*")])).toEqual([])
     }),
@@ -1347,10 +1359,10 @@ console.log(JSON.stringify(await Effect.runPromise(read.pipe(Effect.provide(Laye
         const held = slashed(path.join(home, "private"))
         expect(yield* first("head ~/private/a.txt", [deny(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
         expect(yield* first("head ~/private/a.txt", [ask(`${held}/*`)])).toEqual(["external_directory", `${held}/*`])
+        // The folder that is opened is the one asked about, so a later rule can allow one below.
         expect(yield* first("cat ~/private/a.txt", [allow("*"), deny(held)])).toEqual([
           "external_directory",
           `${held}/*`,
-          held,
         ])
         // What only a run of the line tells is asked about as it is written, and only under such a rule.
         const untold = 'cd "$(cat where.txt)" && cat b'
