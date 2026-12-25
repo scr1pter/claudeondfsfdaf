@@ -306,7 +306,8 @@ const apiKey = (model: ModelV2.Info, credential?: Credential.Value) => {
   if (credential?.type === "key") return Auth.value(credential.key)
   if (credential?.type === "oauth") return Auth.value(credential.access)
   const value = model.request.body.apiKey ?? model.api.settings?.apiKey
-  if (typeof value === "string") return Auth.value(value)
+  // An empty one, such as a variable that is not set leaves, says that the server asks for none.
+  if (typeof value === "string" && value) return Auth.value(value)
 }
 
 /** What a request says beside what the catalog has of its model. */
