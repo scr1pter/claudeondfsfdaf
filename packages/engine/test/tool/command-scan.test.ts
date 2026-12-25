@@ -1002,6 +1002,79 @@ describe("the scan core's bash tool gets", () => {
     }),
   )
 
+  // Where the paths of Git Bash lie is what `cygpath` says, which a shell has to be started for.
+  // The stand-in is a script, which Windows itself does not start.
+  const scripted = process.platform === "win32" ? it.live.skip : it.live
+  scripted("starts Git Bash once for the folder at the top of a path, and again for what may lie elsewhere", () =>
+    Effect.gen(function* () {
+      const made = yield* tmpdirScoped()
+      const folder = yield* Effect.promise(() => fs.realpath(made))
+      const git = path.join(folder, "git")
+      const project = path.join(folder, "project")
+      const shell = path.join(folder, "bash")
+      const log = path.join(folder, "log")
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(project, "a.txt"), "Nothing.\n")
+        await Bun.write(path.join(git, "etc/hosts"), "Nothing.\n")
+        await fs.mkdir(path.join(git, "usr/bin"), { recursive: true })
+        await Bun.write(path.join(git, "usr/way.lnk"), "Nothing.\n")
+        // Another place is mounted at `/data/far`, and `/proc/far` and the link `/usr/way` lead there too.
+        await Bun.write(
+          shell,
+          [
+            "#!/bin/sh",
+            `echo "$4" >> '${log}'`,
+            `case "$4" in`,
+            `  /data/far/*|/proc/far/*|/usr/way/*) echo '${folder}/far/'"\${4##*/}" ;;`,
+            `  *) echo '${git}'"$4" ;;`,
+            "esac",
+            `[ "$4" != /data ] || echo below`,
+          ].join("\n"),
+        )
+        await fs.chmod(shell, 0o755)
+      })
+      const scan = yield* CommandScan.Service
+      const original = Object.getOwnPropertyDescriptor(process, "platform")!
+      const read = (command: string) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => Object.defineProperty(process, "platform", { ...original, value: "win32" })),
+          () => scan.read({ command, cwd: project, shell, directory: project, worktree: project, git: false }),
+          () => Effect.sync(() => Object.defineProperty(process, "platform", original)),
+        ).pipe(
+          Effect.zipWith(
+            Effect.promise(async () => {
+              const starts = await Bun.file(log)
+                .text()
+                .catch(() => "")
+              await fs.rm(log, { force: true })
+              return starts.split("\n").filter(Boolean)
+            }),
+            (line, starts) => ({ directories: line.directories, starts }),
+          ),
+        )
+      const routes = Array.from({ length: 40 }, (_, at) => `/api/a${at}/b`)
+      expect(yield* read(`cat ${routes.join(" ")}`)).toEqual({
+        directories: routes.map((route) => path.join(git, path.dirname(route))),
+        starts: ["/api"],
+      })
+      const far = [path.join(folder, "far")]
+      for (const [command, directories, starts] of [
+        ["cat /etc/hosts.new /etc/a/b", [path.join(git, "etc"), path.join(git, "etc/a")], ["/etc"]],
+        // A file may be a link that only Git Bash follows.
+        ["cat /etc/hosts", [path.join(git, "etc")], ["/etc/hosts"]],
+        ["cat /usr/bin/a", [path.join(git, "usr/bin")], ["/usr"]],
+        ["cat /usr/way/a", far, ["/usr/way/a"]],
+        ["cat /data/far/a", far, ["/data", "/data/far/a"]],
+        ["cat /proc/far/a", far, ["/proc/far/a"]],
+      ] as const)
+        expect({ command, ...(yield* read(command)) }).toEqual({
+          command,
+          directories: [...directories],
+          starts: [...starts],
+        })
+    }),
+  )
+
   it.live("asks about a file that a rule of the person's own names, as the rule names it", () =>
     Effect.gen(function* () {
       const folder = yield* tmpdirScoped()

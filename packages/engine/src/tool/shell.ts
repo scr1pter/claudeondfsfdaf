@@ -2240,6 +2240,26 @@ function enterable(folder: string) {
   }
 }
 
+// Where Git Bash has a path, and one more line where a place of its own lies below that one or where it cannot tell.
+const CYGPATH = [
+  'place=$(cygpath -w -- "$1") && printf "%s\\n" "$place" || exit',
+  'shopt -s nocasematch && while read -r _ at _; do case $at in "$1"/*) echo below;; esac; done < /proc/mounts || echo below',
+].join("\n")
+
+// Whether only folders, and then nothing, stand under these names, each in the one before. Git Bash follows links that
+// Windows takes for files, and finds `x.exe` and `x.lnk` as `x`.
+function unmoved(folder: string, names: readonly string[]): boolean {
+  if (names.length === 0) return true
+  const file = path.join(folder, names[0])
+  try {
+    const found = lstatSync(file, { throwIfNoEntry: false })
+    if (found) return found.isDirectory() && unmoved(file, names.slice(1))
+    return !["exe", "lnk"].some((end) => lstatSync(`${file}.${end}`, { throwIfNoEntry: false }))
+  } catch {
+    return false
+  }
+}
+
 // What is there under a name, links followed.
 function kindOf(file: string) {
   try {
@@ -3184,20 +3204,31 @@ const scanner = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner
   const fs = yield* FSUtil.Service
 
-  // Where Git Bash has a path of its own (`/usr/x`). Each one starts a shell, and a line names the same one often.
-  const mounted = new Map<string, string>()
-  const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
+  // Where Git Bash has a path of its own (`/usr/x`), and whether it says that another place lies below that. Each one
+  // starts a shell, and a line names the same one often.
+  const mounted = new Map<string, { readonly file: string; readonly whole: boolean }>()
+  const mount = Effect.fnUntraced(function* (shell: string, text: string) {
     const key = JSON.stringify([shell, text])
     const known = mounted.get(key)
-    if (known) return FSUtil.normalizePath(known)
-    const lines = yield* spawner
-      .lines(ChildProcess.make(shell, ["-lc", 'cygpath -w -- "$1"', "_", text]))
+    if (known) return known
+    const [file, ...others] = yield* spawner
+      .lines(ChildProcess.make(shell, ["-lc", CYGPATH, "_", text]))
       .pipe(Effect.catch(() => Effect.succeed([] as string[])))
-    const file = lines[0]?.trim()
-    if (!file) return
+    if (!file?.trim()) return
     if (mounted.size >= 1_000) mounted.clear()
-    mounted.set(key, file)
-    return FSUtil.normalizePath(file)
+    const found = { file: file.trim(), whole: others.length === 0 }
+    mounted.set(key, found)
+    return found
+  })
+  // A text may name a thousand paths in one folder (`/api/users`), so only the folder at the top is asked about where all
+  // that a path names below it lies there too.
+  const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
+    const [, top, rest] = /^(\/(?!(?:dev|proc)\/)[\w@+-]+)((?:\/(?!\.{1,2}(?:\/|$))[^\\/]*)+)$/i.exec(text) ?? []
+    const folder = top === undefined ? undefined : yield* mount(shell, top)
+    if (folder?.whole && rest !== undefined && unmoved(folder.file, rest.split("/").filter(Boolean)))
+      return FSUtil.normalizePath(folder.file + rest)
+    const own = yield* mount(shell, text)
+    return own && FSUtil.normalizePath(own.file)
   })
 
   // A path as it is named: a link on its way is not followed.
