@@ -185,14 +185,21 @@ test("a menu opened again while it closes has the keyboard", async ({ page }) =>
   await expect(menu.getByRole("menuitem").last()).toBeFocused()
 })
 
-test("a letter finds its row after the Space that opened the menu was held down", async ({ page }) => {
-  await start(page, runsScenario({}))
-  await add(page).focus()
-  for (const _ of [1, 2, 3, 4]) await page.keyboard.down("Space")
-  await page.keyboard.up("Space")
-  await page.keyboard.press("c")
-  await expect(page.getByRole("menu").getByRole("menuitem", { name: /^Clone from GitHub/ })).toBeFocused()
-})
+for (const by of ["Enter", "Space, held down", "ArrowUp"] as const)
+  test(`a menu opened by ${by} takes the letter pressed at once`, async ({ page }) => {
+    await start(page, runsScenario({}))
+    await add(page).focus()
+    // Every press goes out before the page has answered the one before it.
+    const presses =
+      by === "Space, held down"
+        ? [...[1, 2, 3, 4].map(() => page.keyboard.down("Space")), page.keyboard.up("Space")]
+        : [page.keyboard.press(by)]
+    await Promise.all([...presses, page.keyboard.press("o")])
+    const rows = page.getByRole("menu").getByRole("menuitem")
+    await expect(rows.filter({ hasText: "Open a folder" })).toBeFocused()
+    await page.keyboard.press("ArrowDown")
+    await expect(rows.filter({ hasText: "Clone from GitHub" })).toBeFocused()
+  })
 
 for (const by of ["Enter", "click"] as const)
   test(`a row that has the focus while its menu still opens, by ${by}, is the one a key acts on`, async ({ page }) => {

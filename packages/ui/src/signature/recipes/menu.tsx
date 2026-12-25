@@ -193,9 +193,15 @@ function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
   }
 }
 
-/** A press on a menu's button is being handled: that is what opened the menu. */
-const openedByKey = () =>
-  globalThis.event?.type === "keydown" && document.activeElement?.hasAttribute("aria-haspopup") === true
+/** The press on a menu's button that is being handled: that is what opened the menu. */
+const openingKey = () => {
+  const event = globalThis.event
+  return event instanceof KeyboardEvent && document.activeElement?.hasAttribute("aria-haspopup") ? event.key : undefined
+}
+
+/** The row a menu opened by `key` begins at, as Kobalte picks it in its timer. */
+const rowFor = (surface: HTMLElement, key: string) =>
+  [...surface.querySelectorAll('[role^="menuitem"]:not([aria-disabled="true"])')].at(key === "ArrowUp" ? -1 : 0)
 
 /**
  * Gives a row of a surface that was just drawn the focus, and holds it there while Kobalte gives its own first focus,
@@ -242,11 +248,15 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
     // would act on another row. This timer comes before Kobalte's. A menu opened by key takes the next key as well,
     // however soon it comes, so there the row has the focus within the press; a press of the mouse would take it back.
     onMount(() => {
+      const key = openingKey()
       const take = () => {
         const surface = panel
         if (!surface?.isConnected || !open()) return
         const at = document.activeElement
-        const row = at !== surface && surface.contains(at) ? at : local.start && surface.querySelector(CHECKED)
+        const row =
+          at !== surface && surface.contains(at)
+            ? at
+            : (local.start && surface.querySelector(CHECKED)) || (key && rowFor(surface, key))
         if (!(row instanceof HTMLElement)) return
         holdRow(surface, row)
         // How long the list may be in the window is known by the next frame.
@@ -256,7 +266,7 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
           if (now !== surface && surface.contains(now)) now?.scrollIntoView({ block: "nearest" })
         })
       }
-      if (openedByKey()) queueMicrotask(take)
+      if (key) queueMicrotask(take)
       setTimeout(take)
     })
     // Also from a submenu's row, which stands in a surface of its own. A menu a right click opened has no button.
