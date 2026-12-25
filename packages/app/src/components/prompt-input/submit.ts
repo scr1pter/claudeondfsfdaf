@@ -450,7 +450,14 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
   const echo =
     input.shown ??
-    draftEcho({ ...input, agent, images, text, messageID: input.messageID ?? Identifier.ascending("message") })
+    draftEcho({
+      ...input,
+      agent,
+      images,
+      text,
+      messageID:
+        input.messageID ?? Identifier.after("message", input.sync.data.message?.[input.draft.sessionID]?.at(-1)?.id),
+    })
   const messageID = echo.message.id
   const baseParts = echo.parts
 
@@ -2547,7 +2554,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
-    const messageID = shownFirst?.message.id ?? Identifier.ascending("message")
+    const messageID =
+      shownFirst?.message.id ?? Identifier.after("message", sync().data.message?.[session.id]?.at(-1)?.id)
 
     /** The words are back in the box, with their comments: nothing went out. False: the box had no place for them. */
     const restoreMessage = () => {

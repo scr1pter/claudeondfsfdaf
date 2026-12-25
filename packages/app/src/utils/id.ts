@@ -20,6 +20,18 @@ export namespace Identifier {
   export function descending(prefix: Prefix, given?: string) {
     return generateID(prefix, true, given)
   }
+
+  /**
+   * An id that sorts behind `last`, the newest one of a conversation. The engine makes most of a conversation's ids, and
+   * its clock may be ahead of this device's: a message under an id from before the last reply counts as answered by it.
+   */
+  export function after(prefix: Prefix, last: string | undefined) {
+    const fresh = create(prefix, false)
+    if (!last || fresh > last || !/^[a-z]+_[0-9a-f]{12}/.test(last)) return fresh
+    const at = prefixes[prefix].length + 1
+    const next = (BigInt(`0x${last.slice(at, at + 12)}`) + BigInt(1)).toString(16).padStart(12, "0")
+    return `${prefixes[prefix]}_${next}${fresh.slice(at + 12)}`
+  }
 }
 
 function generateID(prefix: Prefix, descending: boolean, given?: string): string {
