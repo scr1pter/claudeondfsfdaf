@@ -112,6 +112,8 @@ function clonePrompt(prompt: Prompt): Prompt {
 
 export function contextItemKey(item: ContextItem) {
   if (item.type !== "file") return item.type
+  // Its path is the number its step has now. A message on its way must know it again after the plan was renumbered.
+  if (item.plan && item.commentID) return `${item.type}:plan:c=${item.commentID}`
   const start = item.selection?.startLine
   const end = item.selection?.endLine
   const key = `${item.type}:${item.path}:${start}:${end}`

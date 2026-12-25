@@ -657,6 +657,26 @@ for (const first of [WARN_ID, "ses_installer"])
     await expect(chips(page)).toContainText(NOTE)
   })
 
+test("a message that waits for its conversation takes its comment along when the comment's step has another number by then", async ({
+  page,
+}) => {
+  const read = Promise.withResolvers<void>()
+  const note = PLAN.steps.find((step) => step.id === "note")!
+  const edited = { ...PLAN, version: "edit_1", steps: [note, ...PLAN.steps.filter((step) => step !== note)] }
+  const app = await open(page, { edited, read: () => read.promise })
+  await expect(chips(page)).toContainText("Plan · Step 3")
+  const box = page.getByRole("textbox", { name: "Message Vector" })
+  await box.fill("Change this first")
+  await box.press("Enter")
+  await app.heard()
+  expect(app.sent).toHaveLength(0)
+  read.resolve()
+  await expect.poll(() => app.sent.length).toBe(1)
+  expect(JSON.stringify(app.sent[0]!.parts)).toContain(NOTE)
+  await expect(box).toHaveText("")
+  await expect(chips(page)).toHaveCount(0)
+})
+
 test("while an edit has changes the dock cannot run the version before it, with the pane closed too", async ({
   page,
 }) => {
