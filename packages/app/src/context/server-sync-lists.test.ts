@@ -202,33 +202,36 @@ test("a folder whose list never came is offered again, and read again only when 
   expect(count(sync, "/repo")).toBe(1)
 })
 
+// The folder the desktop copies a repository to for one agent.
+const AGENT = "/data/parallel-workspace-runs/6f1c1c0e-5a34-4d0e-9d53-0f0f6a4c1b11/workspace"
+
 test("a deleted agent folder is asked for once, holds nothing up and says nothing", async () => {
   localStorage.setItem("vector.signature.v1", "1")
-  const from = engine([session("ses_repo", "/repo"), session("ses_agent", "/agent")])
+  const from = engine([session("ses_repo", "/repo"), session("ses_agent", AGENT)])
   const sync = await mount(from)
-  hold(sync, ["/repo", "/agent"])
+  hold(sync, ["/repo", AGENT])
   await sync.project.watch("/repo")
-  await sync.project.watch("/agent")
+  await sync.project.watch(AGENT)
   // Something shows the folder's models, as its open chat does.
   solid.createRoot((dispose) => {
     cleanups.unshift(dispose)
-    solid.createMemo(() => ["/repo", "/agent"].map((directory) => sync.child(directory)[0].provider_loaded))
+    solid.createMemo(() => ["/repo", AGENT].map((directory) => sync.child(directory)[0].provider_loaded))
   })
   await Bun.sleep(100)
 
-  from.state.gone.push("/agent")
-  const asks = () => from.asked.filter((url) => url.searchParams.get("directory") === "/agent").length
+  from.state.gone.push(AGENT)
+  const asks = () => from.asked.filter((url) => url.searchParams.get("directory") === AGENT).length
   const reload = async () => {
     from.asked.length = 0
     from.emit("/repo", { type: "server.instance.disposed", properties: { directory: "/repo" } })
-    from.emit("/agent", { type: "server.instance.disposed", properties: { directory: "/agent" } })
+    from.emit(AGENT, { type: "server.instance.disposed", properties: { directory: AGENT } })
     await sync.updateConfig({})
     await Bun.sleep(300)
   }
   await reload()
   expect(asks()).toBeGreaterThan(0)
   await reload()
-  await sync.project.loadSessions("/agent", { refresh: true })
+  await sync.project.loadSessions(AGENT, { refresh: true })
   // The query client would ask a failed one again after a second.
   await Bun.sleep(1_200)
   expect(asks()).toBe(0)
@@ -236,4 +239,29 @@ test("a deleted agent folder is asked for once, holds nothing up and says nothin
     true,
   )
   expect(toasts).toEqual([])
+  expect(sync.project.gone(AGENT)).toBe(true)
+})
+
+test("a message for a deleted agent folder does not wait for the folder's agents", async () => {
+  const from = engine([])
+  from.state.gone.push(AGENT)
+  const sync = await mount(from)
+  hold(sync, [AGENT])
+  await sync.project.loadSessions(AGENT)
+  expect(sync.project.gone(AGENT)).toBe(true)
+  expect(await Promise.race([sync.agentsSettled(AGENT).then(() => "settled"), Bun.sleep(500)])).toBe("settled")
+})
+
+// A plain folder, a second clone or a worktree on a drive that is not there yet: no repository's own folder, and not gone.
+test("a folder that is away for a moment is no deleted one, and its sessions come once it is back", async () => {
+  const from = engine([session("ses_drive", "/drive/notes")])
+  from.state.gone.push("/drive/notes")
+  const sync = await mount(from)
+  hold(sync, ["/drive/notes"])
+  await sync.project.loadSessions("/drive/notes")
+  expect(sync.project.gone("/drive/notes")).toBe(false)
+  expect(toasts.length).toBeGreaterThan(0)
+  from.state.gone.length = 0
+  await sync.project.loadSessions("/drive/notes", { refresh: true })
+  expect(count(sync, "/drive/notes")).toBe(1)
 })
