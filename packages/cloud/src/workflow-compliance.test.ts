@@ -479,6 +479,23 @@ test("the release's package tests set up Node 24 before they run", async () => {
   expect(node).toBeLessThan(steps.findIndex((step) => step.name === "Run package tests"))
 })
 
+// Tests read the channel and product a build is for, and act as Vector's GitHub agent while GITHUB_ACTIONS is "true",
+// which GitHub sets again over a step's `env`.
+test("the release's package tests see neither what it builds nor GitHub Actions", async () => {
+  const workflow = Bun.YAML.parse(await read(".github/workflows/vector-desktop-release.yml")) as {
+    env: Record<string, unknown>
+    jobs: { test: { steps: Array<{ name?: string; run?: string }> } }
+  }
+  const words = workflow.jobs.test.steps.find((step) => step.name === "Run package tests")?.run?.split(/\s+/) ?? []
+  const command = words.indexOf("GITHUB_ACTIONS=false")
+  expect(words[0]).toBe("env")
+  expect(words.slice(command + 1).join(" ")).toBe("${{ matrix.command }}")
+  const dropped = words.slice(1, command).filter((word) => word !== "-u")
+  const own = Object.keys(workflow.env).filter((name) => /^(?:VECTOR|RELEASE|HELPER)_/.test(name))
+  expect(own.length).toBeGreaterThan(0)
+  expect(dropped.toSorted()).toEqual(own.toSorted())
+})
+
 // The engine suite runs whole on Linux: 22 minutes in the test workflow and past 30 four tests at a time in the
 // release on 24 October 2026. Its limits leave it room to finish, so a cut-off run is a hang, not a slow day.
 test("the engine suite has room to finish in the test and release workflows", async () => {
