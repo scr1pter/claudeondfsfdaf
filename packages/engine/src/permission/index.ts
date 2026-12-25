@@ -170,7 +170,19 @@ const layer = Layer.effect(
         // The rules for a file by name, which count here also where a later one asks for every file.
         const names = (written ?? ruleset).filter((rule) => rule.pattern !== "*")
 
-        for (const pattern of request.patterns) {
+        // A rule about a line of more than one command counts too, though none of its commands fits it alone.
+        const line = request.permission === ShellID.ToolID ? request.metadata?.command : undefined
+        const whole =
+          typeof line === "string" &&
+          ruleset.some(
+            (rule) =>
+              rule.action !== "allow" &&
+              /[|&;\n]/.test(rule.pattern) &&
+              Wildcard.match(request.permission, rule.permission) &&
+              Wildcard.match(line, rule.pattern),
+          )
+
+        for (const pattern of whole ? [...request.patterns, line] : request.patterns) {
           // Approvals are shared by every session in the instance and come last, so on their own they would override a
           // session's deny (plan mode, a review session). They may only turn an ask into an allow.
           const own = current(request.permission, pattern, ruleset)
@@ -428,13 +440,14 @@ export function merge(...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule[] 
 export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset): PermissionV1.Rule[] {
   const first = company.findIndex((rule) => rule.action === "deny")
   if (first === -1) return merge(rules)
+  const needed = finder(rules)
   return merge(
     rules,
     company.slice(first).flatMap((part) => {
       if (part.action === "deny") return [part]
       const known = parts.get(part) ?? new WeakMap<PermissionV1.Rule, PermissionV1.Rule[]>()
       parts.set(part, known)
-      return needed(rules, part).flatMap((rule) => {
+      return needed(part).flatMap((rule) => {
         const left = known.get(rule) ?? within(rule, part)
         known.set(rule, left)
         return left
@@ -443,17 +456,30 @@ export function hold(rules: PermissionV1.Ruleset, company: PermissionV1.Ruleset)
   )
 }
 
-// The rules that say something for one part: from the last one for all of it, and no allow while all of it is allowed.
-// An agent's rules hold the company's list too, so a list of sites would repeat itself for each of its sites. A part
-// with capitals keeps all, since a file means more than one spelling there.
-function needed(rules: PermissionV1.Ruleset, part: PermissionV1.Rule) {
-  const whole = rules.findLastIndex(
-    (rule) => covers(rule.pattern, part.pattern) && covers(rule.permission, part.permission),
-  )
-  if (whole === -1 || holdbackSpelling(part.pattern) !== part.pattern) return rules
-  const left = rules.slice(whole)
-  const next = left.findIndex((rule) => rule.action !== "allow" || unread(rule.pattern))
-  return next === -1 ? left.slice(0, 1) : [...left.slice(0, Math.min(next, 1)), ...left.slice(next)]
+// Finds the rules that say something for one part: from the last one for all of it, and no allow while all of it is
+// allowed. An agent's rules hold the company's list too, so a list of sites would repeat itself for each of its sites,
+// and each would be looked for among all others. A part with capitals keeps all, since a file means more than one
+// spelling there.
+function finder(rules: PermissionV1.Ruleset) {
+  const key = (rule: PermissionV1.Rule) =>
+    JSON.stringify([Wildcard.spelled(rule.permission), Wildcard.spelled(rule.pattern)])
+  const places = new Map(rules.map((rule, at) => [key(rule), at]))
+  const others = rules.flatMap((rule, at) => (rule.action !== "allow" || unread(rule.pattern) ? [{ rule, at }] : []))
+  const covers = (rule: PermissionV1.Rule, part: PermissionV1.Rule) =>
+    Wildcard.covers(rule.pattern, part.pattern) && Wildcard.covers(rule.permission, part.permission)
+  const sharing = Wildcard.sharing(rules.map((rule) => holdbackSpelling(rule.pattern)))
+  return (part: PermissionV1.Rule) => {
+    if (holdbackSpelling(part.pattern) !== part.pattern) return rules
+    const same = places.get(key(part))
+    const whole =
+      same === undefined
+        ? rules.findLastIndex((rule) => covers(rule, part))
+        : (others.findLast((item) => item.at > same && covers(item.rule, part))?.at ?? same)
+    if (whole === -1) return rules
+    const next = others.find((item) => item.at >= whole)?.at
+    if (next === undefined) return [rules[whole]!]
+    return [...(next > whole ? [rules[whole]!] : []), ...sharing(part.pattern, next).map((at) => rules[at]!)]
+  }
 }
 
 // Agents share most of their rules, and a list of sites holds thousands, so each is worked out once.
@@ -469,8 +495,21 @@ function within(rule: PermissionV1.Rule, part: PermissionV1.Rule): PermissionV1.
   // A rule that refuses a file or asks for it means it in any case (evaluate), so also where the part has capitals. The
   // file as the part spells it comes last, and is still asked for.
   const folded = holdbackSpelling(part.pattern)
-  const files = folded !== part.pattern && rule.action !== "allow" && permissions.some((p) => Wildcard.match("read", p))
+  const reads = permissions.some((permission) => Wildcard.match("read", permission))
+  const files = reads && folded !== part.pattern && rule.action !== "allow"
+  // A part that asks for a file means it in any case too, so also one the agent's rule spells with capitals: that rule is
+  // repeated as it is. Where the part has only some of its files, a refusal is repeated for those.
+  const own = holdbackSpelling(rule.pattern)
+  const whole = Wildcard.covers(folded, own)
+  const capitals = reads && part.action === "ask" && own !== rule.pattern && (whole || rule.action === "deny")
   return [
+    ...(capitals
+      ? (whole ? [rule.pattern] : (Wildcard.overlap(own, folded) ?? [folded])).map((pattern) => ({
+          permission: "read",
+          pattern,
+          action: rule.action,
+        }))
+      : []),
     ...(files
       ? (Wildcard.overlap(rule.pattern, folded) ?? [folded]).map((pattern) => ({
           permission: "read",
@@ -504,18 +543,10 @@ export function disabled(tools: string[], ruleset: PermissionV1.Ruleset): Set<st
         .every(
           (rule, at, later) =>
             rule.action === "deny" ||
-            later.slice(at + 1).some((deny) => deny.action === "deny" && covers(deny.pattern, rule.pattern)),
+            later.slice(at + 1).some((deny) => deny.action === "deny" && Wildcard.covers(deny.pattern, rule.pattern)),
         )
     }),
   )
-}
-
-// Whether a pattern matches all that another one does: it matches its text then, but a "?" is one character only, and
-// "ls *" matches "ls" alone too.
-function covers(pattern: string, other: string) {
-  if (pattern === "*" || pattern === other) return true
-  if (pattern.includes("?") && other.includes("*")) return false
-  return Wildcard.match(other, pattern) && (!other.endsWith(" *") || Wildcard.match(other.slice(0, -2), pattern))
 }
 
 export const node = LayerNode.make({ service: Service, layer: layer, deps: [EventV2Bridge.node] })

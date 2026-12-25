@@ -7,7 +7,11 @@ export type BillingNotice = { kind: "done" | "info" | "error"; text: string }
 const price = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })
 
 /** What to tell the person once a billing request is done; nothing when they only looked and closed the window. */
-export function billingNotice(request: VectorBillingRequest, result: VectorBillingResult): BillingNotice | undefined {
+export function billingNotice(
+  request: VectorBillingRequest,
+  result: VectorBillingResult,
+  date = ModelPlanStatus.formatDate,
+): BillingNotice | undefined {
   if (result.outcome === "failed") return { kind: "error", text: result.message }
   if (result.outcome === "website") return { kind: "info", text: "This continues on vectordev.ai in your browser." }
   if (result.outcome === "cancelled") return { kind: "info", text: "Checkout was cancelled. Nothing was charged." }
@@ -17,7 +21,7 @@ export function billingNotice(request: VectorBillingRequest, result: VectorBilli
   if (result.outcome === "scheduled")
     return {
       kind: "done",
-      text: `Your plan switches to ${CodiumPlan.name(result.plan) ?? result.plan} on ${ModelPlanStatus.formatDate(result.at)}. Until then it stays as it is.`,
+      text: `Your plan switches to ${CodiumPlan.name(result.plan) ?? result.plan} on ${date(result.at)}. Until then it stays as it is.`,
     }
   if (result.outcome === "kept") return { kind: "done", text: "You are keeping your plan. Nothing changes at renewal." }
   if (request.kind === "checkout")
@@ -76,10 +80,10 @@ export function planUnknown(status: ModelPlanStatus.Status | undefined): Billing
 export function offerAction(
   offer: ModelPlanStatus.Offer,
   plan?: PickerPlan,
+  date = ModelPlanStatus.formatDate,
 ): { label: string; request?: VectorBillingRequest; current?: true; detail?: string } | undefined {
   if (plan?.id === offer.id) return { label: "Current plan", current: true }
-  if (plan?.scheduled?.id === offer.id)
-    return { label: `Starts ${ModelPlanStatus.formatDate(plan.scheduled.at)}`, current: true }
+  if (plan?.scheduled?.id === offer.id) return { label: `Starts ${date(plan.scheduled.at)}`, current: true }
   if (!offer.available) return { label: "Coming soon" }
   if (!plan) return { label: "Subscribe", request: { kind: "checkout", plan: offer.id } }
   if (plan.cancelAtPeriodEnd || (plan.state !== undefined && plan.state !== "active") || plan.scheduled) return

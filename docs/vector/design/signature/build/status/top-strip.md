@@ -12,7 +12,7 @@ The owner's orders of December 25, with a picture of today's Vector on Windows. 
 - **The surfaces are a little more purple.** On the boards the sidebar shows the purple wallpaper behind their window: `#252233` at the top, `#1f1e28` in the middle, `#272231` at the foot, where the value written on them is `#201f24`. The app now paints that itself: sidebar `#211e2b` with a soft purple light at its top and foot (`--vxs-sidebar-glow`), stage `#17151e`, message box and other raised parts `#282631`, menus `#2b2935`, tooltips `#363342`. The see-through sidebar has the same tint, so a wallpaper of another colour no longer decides alone. Text colours, the accent and the status colours stay. High contrast has no light and the same solid colour. The launch screen and the window's own colour before the page is there follow the stage.
 
 - Menus and pickers that reach over the strip in a low window take their clicks themselves, and the model picker ends under it. The page of a stopped engine keeps the strip. In Windows' contrast themes the line is a border, because those drop shadows.
-- Left as is: the quick tour's shade starts under the strip, which is darker than the shaded app anyway, and the Browser panel keeps the neutral greys the board gives it.
+- Left as is: the quick tour's shade starts under the strip, which is darker than the shaded app anyway. The Browser panel is as light as on its board, with the purple of the other surfaces.
 
 ## For whoever compares boards
 

@@ -9,7 +9,7 @@ export const TEMP = "/home/runner/work/_temp"
 export const WORKSPACE = "/home/runner/work/vector-native-shell-checkout"
 export const OUTPUT = `${TEMP}/native-shell-build`
 export const READER_SHA = "33c834a9f7b10dfb0962c510db14a53ca92c5645f19d57c64ab5aac9fbc9a762"
-export const CATALOG_SHA = "784309673addec6790370607fa73cdeb6d7cede19a2406b7c39d20de2183aaf3"
+export const CATALOG_SHA = "fdcc5fad3c35bac925d0924ce27b0688a1c18f2e15ee69d1f4aabb0a297d03c8"
 export const ACTIONS = Object.freeze({
   node: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
   bun: "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",

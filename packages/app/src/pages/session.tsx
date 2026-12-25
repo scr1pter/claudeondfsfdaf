@@ -673,9 +673,21 @@ export default function Page() {
   let split: HTMLDivElement | undefined
   const [splitWidth, setSplitWidth] = createSignal<number>()
   createResizeObserver(
-    () => (signature() && desktopReviewOpen() ? split : undefined),
+    () =>
+      signature() && (desktopReviewOpen() || backgroundTasksPane.wantedWidth(window.innerWidth) > 0)
+        ? split
+        : undefined,
     () => setSplitWidth(split?.offsetWidth),
   )
+  // Docked Tasks leaves the chat its least width: with less room it floats over the chat.
+  createEffect(() => {
+    const width = splitWidth()
+    const wanted = backgroundTasksPane.wantedWidth(window.innerWidth)
+    backgroundTasksPane.setCrowded(
+      signature() && isDesktop() && !!width && wanted > 0 && width - wanted < MIN_CHAT_WIDTH,
+    )
+  })
+  onCleanup(() => backgroundTasksPane.setCrowded(false))
   // A wide window has no room for both either, once the sidebar and Tasks have taken theirs.
   const crowded = createMemo(() => {
     const width = splitWidth()

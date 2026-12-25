@@ -22,6 +22,8 @@ export type WorkflowRunsOptions = ScenarioOptions & {
   refuseStart?: string
   /** A new agent has no session of its own until a moment after its start, as the desktop does. */
   slowStart?: boolean
+  /** The folder and session of a new agent that works in a plain copy, as from a repository with uncommitted changes. */
+  copy?: { folder: string; session: string }
   /** The open workspaces are the person's own agents, not workers of a run. */
   own?: boolean
   /** Codium Auto is the only model there is, so a run has no other to choose from. */
@@ -448,6 +450,13 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
             id: `ws_new_${calls.length}`,
             name: value.name || "New agent",
             parentSessionId: value.parentSessionId ?? spaces[0]!.parentSessionId,
+            ...(input.copy
+              ? {
+                  isolation: "copy" as const,
+                  isolatedPath: input.copy.folder,
+                  agentSessionId: input.copy.session,
+                }
+              : {}),
             ...(input.slowStart ? { agentSessionId: undefined as unknown as string } : {}),
             swarmRunId: "",
             swarmRole: "",
@@ -539,6 +548,7 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
       refuse: options.refuse ?? "",
       refuseStart: options.refuseStart ?? "",
       slowStart: options.slowStart === true,
+      copy: options.copy,
       refuseRun: options.refuseRun ?? "",
       startBranch: options.startBranch ?? "",
       refusePairing: options.refusePairing === true,
