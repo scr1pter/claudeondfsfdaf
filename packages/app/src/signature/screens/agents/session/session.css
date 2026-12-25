@@ -28,8 +28,17 @@ html[data-shell="signature"] [data-vxs-agent="session"] {
   letter-spacing: 0;
 }
 
-html[data-shell="signature"] [data-vxs-agent="session"] > [data-slot="files"] {
+/* Background tasks is the row's last column. */
+html[data-shell="signature"] [data-vxs-agent="session"] > [data-slot="body"] {
+  position: relative;
   flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="files"] {
+  flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -66,10 +75,11 @@ html[data-shell="signature"]
   background: var(--vxs-dot-neutral);
 }
 
-html[data-shell="signature"] [data-vxs-agent="session"] > [data-slot="stage"] {
+html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="stage"] {
   container: vxs-agent-stage / inline-size;
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
 }
