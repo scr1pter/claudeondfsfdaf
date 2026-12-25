@@ -65,46 +65,59 @@ jobs:
         shell: powershell
         run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
 
-      - name: Time the lines of the scan test
+      - name: List what each tool looks for on another computer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 10
+        timeout-minutes: 15
         working-directory: packages/engine
         run: |
-          cat > time.mjs <<'JS'
+          cat > soft.mjs <<'JS'
           import { readFileSync, writeFileSync } from "node:fs"
-          const change = (text, from, to) => { if (text.split(from).length !== 2) throw new Error("Not once: " + from); return text.replace(from, () => to) }
-          let text = readFileSync("test/tool/command-scan.test.ts", "utf8").replaceAll("\r\n", "\n")
-          text = change(text, `      const asked = (kind: keyof typeof TAKES, command: string, held: string[]) =>
-                  scan
-                    .read({`, `      const times: [number, string][] = []
-                const asked = (kind: keyof typeof TAKES, command: string, held: string[]) =>
-                  Effect.gen(function* () {
-                    const t = performance.now(); const names: string[] = []
-                    const r = yield* noted(names, asked1(kind, command, held))
-                    times.push([performance.now() - t, kind + " " + command + " #" + names.length + " " + JSON.stringify(Object.entries(Object.groupBy(names, (n) => n.split(" ")[0])).map(([k, v]) => [k, v!.length])) + JSON.stringify(names.filter((n) => n.startsWith("spawn")))])
-                    return r })
-                const asked1 = (kind: keyof typeof TAKES, command: string, held: string[]) =>
-                  scan
-                    .read({`)
-          const next = text.indexOf(`  it.live("a conversation asks what a rule says of each folder a line names, and once"`)
-          const end = text.lastIndexOf("    }),\n  )\n", next)
-          text = `import { noted } from "../../../core/test/lib/looked-for"
-          import * as F from "node:fs"
-          ` + text.slice(0, end) + `      console.log("COUNT", times.length, times.reduce((a, b) => a + b[0], 0))
-                for (const kind of ["bash", "pwsh", "cmd"]) { const own = times.filter((t) => t[1].startsWith(kind)); console.log("KIND", kind, own.length, own.reduce((a, b) => a + b[0], 0)) }
-                for (const [t, l] of times.toSorted((a, b) => b[0] - a[0]).slice(0, 40)) console.log("T", t.toFixed(1), l)
-                for (const [t, l] of times.toSorted((a, b) => a[0] - b[0]).slice(0, 10)) console.log("FAST", t.toFixed(1), l)
-                const file = path.join(outside, "private", "b.txt")
-                for (const [name, one] of Object.entries({ lstat: () => F.lstatSync(file), stat: () => F.statSync(file), realpath: () => F.realpathSync(file), native: () => F.realpathSync.native(file), missing: () => F.lstatSync(file + "x", { throwIfNoEntry: false }), readdir: () => F.readdirSync(outside) })) {
-                  const t = performance.now(); for (let i = 0; i < 200; i++) one(); console.log("EACH", name, ((performance.now() - t) / 200).toFixed(3)) }
-          ` + text.slice(end)
-          writeFileSync("test/tool/zz-time.test.ts", text)
+          import path from "node:path"
+          for (const file of process.argv.slice(2)) {
+            const text = readFileSync(file, "utf8")
+            const first = /^import \{([^}]*)\bexpect\b([^}]*)\} from "bun:test"$/m
+            if (!first.test(text)) throw new Error("The import changed: " + file)
+            const soft = (_, before, after) => `import {${before}expect as hard${after}} from "bun:test"
+          const expect = Object.assign((value: any): any => new Proxy({}, { get: (_, name) => name === "not" ? hard(value).not : (...args: any[]) => {
+            try { (hard(value) as any)[name](...args) } catch { console.log("SOFT " + String(name) + " GOT " + JSON.stringify(value)?.slice(0, 900) + " WANT " + JSON.stringify(args)) }
+          } }), { stringMatching: hard.stringMatching, stringContaining: hard.stringContaining, objectContaining: hard.objectContaining, any: hard.any })`
+            writeFileSync(path.join(path.dirname(file), "zz-soft-" + path.basename(file)), text.replace(first, soft))
+          }
           JS
-          node time.mjs
-          GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 240000 ./test/tool/zz-time.test.ts -t "takes a folder with all in it"
-          rm time.mjs test/tool/zz-time.test.ts
-        env:
+          node soft.mjs test/tool/shell.test.ts test/tool/elsewhere.test.ts test/session/prompt.test.ts ../core/test/tool-elsewhere.test.ts
+          VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 240000 ./test/tool/zz-soft-shell.test.ts ./test/tool/zz-soft-elsewhere.test.ts ./test/session/zz-soft-prompt.test.ts -t "another computer" || true
+          (cd ../core && GITHUB_ACTIONS=false bun test --timeout 240000 ./test/zz-soft-tool-elsewhere.test.ts) || true
+          rm soft.mjs test/tool/zz-soft-*.ts test/session/zz-soft-*.ts ../core/test/zz-soft-*.ts
+        env: &holder
           VECTOR_WINDOWS_HOLDER_BUILD_RUN: ${{ steps.build.outputs.build_run_id }}
           VECTOR_WINDOWS_HOLDER_REVISION: ${{ steps.build.outputs.source_revision }}
           VECTOR_WINDOWS_HOLDER_MANIFEST_SHA256: ${{ steps.build.outputs.manifest_digest }}
           VECTOR_EXPERIMENTAL_DISABLE_FILEWATCHER: "true"
+
+      - name: Run the scan and permission tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: packages/engine
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/command-scan.test.ts ./test/tool/network-word.test.ts ./test/tool/terminal.test.ts ./test/permission/next.test.ts
+        env: *holder
+
+      - name: Run core's file tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/core
+        run: GITHUB_ACTIONS=false bun test --timeout 30000 ./test/network-path.test.ts ./test/tool-elsewhere.test.ts ./test/tool-folder-rules.test.ts ./test/location-mutation.test.ts ./test/tool-read.test.ts ./test/tool-write.test.ts ./test/tool-edit.test.ts ./test/tool-apply-patch.test.ts ./test/tool-glob.test.ts ./test/tool-grep.test.ts ./test/tool-bash.test.ts
+
+      - name: Run the engine's file tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        working-directory: packages/engine
+        run: GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/elsewhere.test.ts ./test/tool/external-directory.test.ts ./test/tool/external-directory-symlink.test.ts ./test/tool/read.test.ts ./test/tool/write.test.ts ./test/tool/edit.test.ts ./test/tool/apply_patch.test.ts ./test/tool/glob.test.ts ./test/tool/grep.test.ts ./test/tool/lsp.test.ts ./test/tool/memory-documents.test.ts ./test/session/prompt.test.ts -t "another computer|tool|attachment|file part"
+        env: *holder
+
+      # Git's own bash runs this step, and with its PATH Vector does not find Git Bash, so its place is named.
+      - name: Run the shell tests, in Git Bash as well
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        working-directory: packages/engine
+        run: VECTOR_GIT_BASH_PATH='C:\Program Files\Git\bin\bash.exe' GITHUB_ACTIONS=false bun test --preload=./script/windows-holder-ci.ts --timeout 30000 ./test/tool/shell.test.ts
+        env: *holder
