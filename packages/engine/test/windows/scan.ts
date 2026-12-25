@@ -166,6 +166,20 @@ test("a rule about every folder outside holds a computer, not what can be none",
     expect(await read("bash", command, "*")).toEqual({ command, asked: true, unread: false })
 })
 
+test("what find starts is held to the folders it goes through, not to all that lies on the drive", async () => {
+  const beside = "C:/work/private/*"
+  for (const command of [
+    "find src -name a.ts -execdir sh -c 'ls -R ..' \\;",
+    "find src -name a.ts -exec cat {}/../a.ts \\;",
+  ])
+    expect(await read("bash", command, beside)).toEqual({ command, asked: false, unread: false })
+  for (const command of [
+    "find src -name a.ts -execdir sh -c 'ls -R ../..' \\;",
+    "find src -type d -exec ls -R {}/../.. \\;",
+  ])
+    expect(await read("bash", command, beside)).toEqual({ command, asked: true, unread: false })
+})
+
 test("a word of cmd is read with its variables filled in, and one that only a run tells is not known", async () => {
   for (const [command, held] of [
     ["type %SHARE%\\private\\a.txt", PRIVATE],
