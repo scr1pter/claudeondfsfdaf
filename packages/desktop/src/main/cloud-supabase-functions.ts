@@ -243,9 +243,7 @@ export async function setFunctionSecrets(
   const fromEnv = (input.fromEnv ?? []).map((name) => {
     const found = env.find((item) => item.key === name.trim())
     if (!found) {
-      throw new Error(
-        `${name} is not one of this repository's environment variables. Add it in Vector Cloud > Environment variables first.`,
-      )
+      throw new Error(`${name} is not one of this repository's environment variables.`)
     }
     return { name: secretName(found.key), value: found.value }
   })

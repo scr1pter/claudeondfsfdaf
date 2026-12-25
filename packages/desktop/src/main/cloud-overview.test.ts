@@ -207,7 +207,7 @@ describe("cloud overview", () => {
   test("a publish refused before it ran is not remembered as a failure to fix", async () => {
     const refused = (error: string) => ({ ok: false, target: "vercel" as const, log: "", error })
     recordPublishAttempt(project, false, refused("A publish is already running for this project."))
-    recordPublishAttempt(project, false, refused("Connect Vercel in Vector Cloud > Connections with an access token."))
+    recordPublishAttempt(project, false, refused("Vercel is not connected."))
     expect((await cloudOverview(project)).failure).toBeUndefined()
 
     // Nor does a refusal hide a real failure that is still unfixed.

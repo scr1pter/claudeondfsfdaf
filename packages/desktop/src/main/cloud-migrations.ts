@@ -409,7 +409,8 @@ export async function applyCloudMigrations(
       ok: false,
       needsSetup: true,
       error: "No Supabase project is connected to this repository.",
-      nextStep: "Ask the user to open Vector Cloud > Database and connect a Supabase project.",
+      nextStep:
+        "Link a Supabase project with link_database (see supabase_projects). It needs a connected Supabase account: tell the user if there is none.",
     }
   }
   for (const [id, approval] of approvals) {
@@ -438,7 +439,7 @@ export async function applyCloudMigrations(
       ok: false,
       needsSetup: true,
       error: "Supabase is not connected on this machine.",
-      nextStep: "Ask the user to connect Supabase in Vector Cloud > Connections, then run this action again.",
+      nextStep: "Tell the user that Supabase is not connected.",
     }
   }
   if (!discovery.files.length) {

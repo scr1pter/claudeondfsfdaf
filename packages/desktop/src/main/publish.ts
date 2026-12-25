@@ -259,7 +259,7 @@ export async function detectPublishTargets(): Promise<PublishTarget[]> {
         problem === "no_node"
           ? noNode()
           : problem === "not_connected"
-            ? "Connect Vercel in Vector Cloud > Connections to publish."
+            ? "Vercel is not connected, so there is nowhere to publish to."
             : `Connected${connection.account ? ` as ${connection.account}` : ""}.`,
     },
   ]
@@ -571,7 +571,7 @@ type CheckAccess = {
 }
 
 const PROTECTED_DETAIL =
-  "Protected by Vercel Deployment Protection, so Vector could not open it. Turn on Protection Bypass for Automation in Vector Cloud > Hosting settings so Vector can check protected deployments."
+  "Protected by Vercel Deployment Protection, so Vector could not open it. Vector can check a protected deployment only with Protection Bypass for Automation turned on."
 
 // One probe of the release's health path, as the release check and
 // Observability both run it.
@@ -588,7 +588,7 @@ async function probeHealth(
   if (target.origin !== new URL(url).origin) {
     return {
       kind: "failed",
-      error: `The health path ${settings?.healthPath} leaves the release's address, so Vector did not request it. Set a path such as /api/health in Vector Cloud > Hosting settings.`,
+      error: `The health path ${settings?.healthPath} leaves the release's address, so Vector did not request it. Set a path such as /api/health.`,
       latencyMs: 0,
     }
   }
@@ -967,7 +967,7 @@ async function deployAndCheck(
       ...failure(
         input,
         emit,
-        `Vercel Deployment Protection kept Vector's release checks out of this production build, so production was not moved to it. Turn on Protection Bypass for Automation in Vector Cloud > Hosting settings, then publish to production again.`,
+        `Vercel Deployment Protection kept Vector's release checks out of this production build, so production was not moved to it. Turn on Protection Bypass for Automation, then publish to production again.`,
         "checks_blocked",
       ),
       url: deployment.url,
@@ -1099,14 +1099,13 @@ function classifyCliFailure(
     )
   ) {
     return {
-      error:
-        "Vercel rejected Vector's saved token: it expired, was revoked or lost access. Reconnect Vercel in Vector Cloud > Connections.",
+      error: "Vercel rejected Vector's saved token: it expired, was revoked or lost access.",
       code: "token_rejected",
     }
   }
   if (/project not found|could not find (?:the )?project|project .* (?:was )?not found/i.test(log)) {
     return {
-      error: `The Vercel CLI could not find the linked Vercel project ${projectName}. Link the Vercel project again in Vector Cloud > Connections.`,
+      error: `The Vercel CLI could not find the linked Vercel project ${projectName}. Link the Vercel project again.`,
       code: "not_linked",
     }
   }

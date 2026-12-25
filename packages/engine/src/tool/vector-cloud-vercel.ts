@@ -84,7 +84,7 @@ export const VercelParameters = {
   }),
   value: Schema.optional(Schema.String).annotate({
     description:
-      "For set_env: a non-secret value. Omit it to copy the value stored for this key in the project's Vector environment; that is how secrets reach Vercel. Never ask for a secret in chat: the user adds it in Vector Cloud > Environment variables. Tool output never repeats a value.",
+      "For set_env: a non-secret value. Omit it to copy the value stored for this key in the project's Vector environment; that is how secrets reach Vercel. Never ask for a secret in chat: when none is stored, the user sets it in Vercel itself. Tool output never repeats a value.",
   }),
   targets: Schema.optional(Schema.Array(Target)).annotate({
     description:

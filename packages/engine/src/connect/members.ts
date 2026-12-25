@@ -263,7 +263,7 @@ function toolMembers(sources: Sources): MemberInput[] {
       id: "vector-cloud",
       kind: "service",
       title: "Vector Cloud",
-      summary: "Deploys and publishes your project on Vector's servers.",
+      summary: "Publishes and sets up databases with your own Vercel and Supabase accounts.",
       owner: "main",
       place: "vector-cloud",
       reach: "vector_cloud",

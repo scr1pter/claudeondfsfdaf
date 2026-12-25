@@ -755,7 +755,7 @@ function decryptEnvValue(item: StoredEnvVar): string {
     return decryptCloudCredential(item.secret)
   } catch {
     throw new Error(
-      `The saved value of ${item.key} cannot be decrypted on this device. Remove it in Vector Cloud > Environment variables and set it again.`,
+      `The saved value of ${item.key} cannot be decrypted on this device. It has to be removed and set again.`,
     )
   }
 }
