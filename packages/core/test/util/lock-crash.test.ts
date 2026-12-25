@@ -275,8 +275,12 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
     expect(await fs.readFile(loop.clash, "utf8").catch(() => "")).toBe("")
     // Both implementations got through, many times.
     expect(await taken()).toBeGreaterThan(20)
-    // The last ones were killed too: whatever they left, the next one gets the lock at once.
+    // The last ones were killed too: whatever they left, the next one gets the lock at once. Windows alone makes a link in
+    // two steps, a folder and then where it leads, so one killed between them leaves a lock without an owner there.
     await fs.rm(loop.active, { force: true })
-    expect(await take(input.dir, input.key)).toBeLessThan(LockFs.OWNERLESS_MS / 2)
+    const locks = (await fs.readdir(input.dir)).filter((name) => /\.(?:lock|breaker)$/.test(name))
+    const left = await Promise.all(locks.map((name) => LockFs.inspect(path.join(input.dir, name))))
+    const halfMade = process.platform === "win32" && left.some((seen) => seen?.ownerless)
+    expect(await take(input.dir, input.key)).toBeLessThan(halfMade ? 20_000 : LockFs.OWNERLESS_MS / 2)
   }, 90_000)
 })
