@@ -15,6 +15,7 @@ import { FileMutation } from "../file-mutation"
 import { FSUtil } from "../fs-util"
 import { LocationMutation } from "../location-mutation"
 import { PermissionV2 } from "../permission"
+import { ExternalDirectory } from "./external-directory"
 import { ToolRegistry } from "./registry"
 import { Tool } from "./tool"
 import { Tools } from "./tools"
@@ -136,17 +137,13 @@ const layer = Layer.effectDiscard(
                 }
 
                 const target = yield* unableToEdit(mutation.resolve({ path: input.path, kind: "file" }))
-                const external = target.externalDirectory
-                if (external) {
-                  yield* unableToEdit(
-                    permission.assert({
-                      ...LocationMutation.externalDirectoryPermission(external),
-                      sessionID: context.sessionID,
-                      agent: context.agent,
-                      source: permissionSource,
-                    }),
-                  )
-                }
+                yield* unableToEdit(
+                  ExternalDirectory.assert(
+                    permission,
+                    { sessionID: context.sessionID, agent: context.agent, source: permissionSource },
+                    [target],
+                  ),
+                )
 
                 yield* unableToEdit(
                   permission.assert({

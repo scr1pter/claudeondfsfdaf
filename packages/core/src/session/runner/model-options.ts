@@ -33,7 +33,7 @@ export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Mod
   if (name === "@ai-sdk/anthropic")
     return {
       ...anthropic(model.api.id, { ...own, ...sampled }, known),
-      body: Object.fromEntries(Object.entries(rest).filter(([key]) => key !== "anthropic_beta")),
+      body: Object.fromEntries(Object.entries(rest).flatMap(([key, value]) => written(key, value))),
       betas: [
         ...array(rest.anthropic_beta).filter((beta) => typeof beta === "string"),
         ...BETAS.filter(([, asked]) => asked(rest)).map(([beta]) => beta),
@@ -49,6 +49,17 @@ export function lower(model: ModelV2.Info, body: Body, known?: ConfigSettled.Mod
     providerOptions: { compatible: own },
     body: rest,
   }
+}
+
+// As a chat's package writes an option: an empty list is left out, and a container without skills goes as its id.
+function written(key: string, value: unknown): [string, unknown][] {
+  if (key === "anthropic_beta") return []
+  if (key === "mcp_servers" || key === "fallbacks")
+    return Array.isArray(value) && value.length === 0 ? [] : [[key, value]]
+  if (key !== "container" || typeof value !== "object" || value === null) return [[key, value]]
+  const container = record(value)
+  if (array(container.skills).length > 0) return [[key, value]]
+  return container.id === undefined ? [] : [[key, container.id]]
 }
 
 // The names a chat's package adds for each option.

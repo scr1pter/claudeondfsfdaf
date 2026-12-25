@@ -3,6 +3,8 @@ export type ParallelSessionScopeInput = {
   workspaceName: string
   isolatedPath: string
   sourcePath: string
+  /** The folder that was open, where that is one inside `sourcePath`. */
+  openedPath?: string
   parentSessionId?: string
   engineParentSessionId?: string
   provider?: string
@@ -39,6 +41,7 @@ export function parallelSessionCreateRequest(input: ParallelSessionScopeInput) {
           kind: "parallel-agent",
           workspaceId: input.workspaceId,
           sourcePath: input.sourcePath,
+          openedPath: input.openedPath,
           parentSessionId: parentID,
         },
       },

@@ -897,6 +897,8 @@ test("the amounts are saved while typing, also when Escape closes them", async (
   await page.keyboard.press("Escape")
   await expect(page.getByRole("spinbutton")).toHaveCount(0)
   await launcher.getByRole("button", { name: "Concurrent agents: 3" }).click()
+  // The box puts the keyboard in its first field once it is open.
+  await expect(page.getByRole("spinbutton", { name: "Concurrent agents" })).toBeFocused()
   await page.getByRole("spinbutton", { name: "Max agents" }).press("ControlOrMeta+a")
   await page.keyboard.type("12")
   await page.keyboard.press("Escape")

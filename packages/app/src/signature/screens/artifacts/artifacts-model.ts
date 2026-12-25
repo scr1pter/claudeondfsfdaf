@@ -52,10 +52,10 @@ type Family = {
 }
 
 /**
- * The message from which on a helper's work is undone: it goes with the call that started the helper last, also once
- * the next prompt has removed that call. The engine's list has the same rule (handlers/artifact.ts).
+ * When the work of a helper that is undone began: it goes with the call that started the helper last, also once the next
+ * prompt has removed that call. The engine's list has the same rule (handlers/artifact.ts).
  */
-export function undoneSince(id: string, family: Family): string | undefined {
+export function undoneSince(id: string, family: Family): number | undefined {
   const session = family.session(id)
   const record = Option.getOrUndefined(decodeLaunch(session?.metadata))?.subagent
   if (id === family.root || !session?.parentID || !record) return
@@ -64,16 +64,22 @@ export function undoneSince(id: string, family: Family): string | undefined {
   const parts = family.parts(launch)
   const call = parts.find((part) => part.type === "tool" && part.callID === record.callID)
   // Only what is loaded says that something is gone.
-  if (messages[0] && messages[0].id < launch && !messages.some((message) => message.id === launch)) return launch
-  if (parts.length > 0 && record.callID && !call) return launch
-  if (undone({ id: call?.id ?? "", messageID: launch }, family.session(session.parentID)?.revert)) return launch
+  if (messages[0] && messages[0].id < launch && !messages.some((message) => message.id === launch))
+    return record.startedAt
+  if (parts.length > 0 && record.callID && !call) return record.startedAt
+  if (undone({ id: call?.id ?? "", messageID: launch }, family.session(session.parentID)?.revert))
+    return record.startedAt
   const above = undoneSince(session.parentID, family)
-  return above !== undefined && launch >= above ? launch : undefined
+  return above !== undefined && record.startedAt >= above ? record.startedAt : undefined
 }
 
 const decodeLaunch = Schema.decodeUnknownOption(
   Schema.Struct({
-    subagent: Schema.Struct({ parentMessageID: Schema.String, callID: Schema.optional(Schema.String) }),
+    subagent: Schema.Struct({
+      parentMessageID: Schema.String,
+      callID: Schema.optional(Schema.String),
+      startedAt: Schema.Number,
+    }),
   }),
 )
 

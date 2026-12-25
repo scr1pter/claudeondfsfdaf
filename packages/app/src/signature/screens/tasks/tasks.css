@@ -162,6 +162,11 @@ html[data-shell="signature"] [data-vxs-tasks] [data-component="vxs-button"][data
 html[data-shell="signature"] [data-vxs-tasks] [data-component="vxs-button"]:disabled:not([data-arm]) {
   opacity: 0.5;
 }
+html[data-shell="signature"]
+  [data-vxs-tasks]
+  [data-component="vxs-button"][data-kind="secondary"]:disabled:not([data-arm]) {
+  color: var(--vxs-text);
+}
 
 /* Header. */
 html[data-shell="signature"] .vxs-tasks-header {

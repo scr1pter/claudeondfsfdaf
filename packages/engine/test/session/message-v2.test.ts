@@ -1161,6 +1161,43 @@ describe("session.message-v2.toModelMessage", () => {
     ])
   })
 
+  // The engine ends a stopped step with a step-finish, and a step tried again has a retry.
+  test.each([
+    ["a finished step", [{ type: "step-finish", reason: "unknown", cost: 0, tokens: {} }], 0],
+    ["another try", [{ type: "retry", attempt: 1, error: {}, time: { created: 0 } }], 0],
+    [
+      "an empty text",
+      [
+        { type: "text", text: "" },
+        { type: "step-finish", reason: "unknown", cost: 0, tokens: {} },
+      ],
+      0,
+    ],
+    [
+      "a text",
+      [
+        { type: "text", text: "Partly" },
+        { type: "step-finish", reason: "unknown", cost: 0, tokens: {} },
+      ],
+      1,
+    ],
+  ])("a stopped turn of a thought and %s", async (_, rest, messages) => {
+    const id = "m-assistant-stopped"
+    const parts = [{ type: "step-start" }, { type: "reasoning", text: "thinking", time: { start: 0 } }, ...rest]
+    const stopped = new SessionV1.AbortedError({ message: "aborted" }).toObject() as SessionV1.Assistant["error"]
+    expect(
+      await MessageV2.toModelMessages(
+        [
+          {
+            info: assistantInfo(id, "m-parent", stopped),
+            parts: parts.map((part, index) => ({ ...basePart(id, `p${index}`), ...part })) as SessionV1.Part[],
+          },
+        ],
+        model,
+      ),
+    ).toHaveLength(messages)
+  })
+
   test("preserves OpenRouter reasoning details through provider transform", async () => {
     const assistantID = "m-assistant"
     const openrouterModel: Provider.Model = {

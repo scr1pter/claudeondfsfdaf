@@ -1927,6 +1927,28 @@ test("Settings says where a dev server on another computer is, not that it runs 
   expect(probes).toEqual([])
 })
 
+test("Settings starts the project's dev server, and the Browser pane stops it", async ({ page }) => {
+  const { posts } = await open(page, { browser: "empty" })
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Browser", { exact: true }).click()
+  const servers = settings.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("Stopped")
+  const start = servers.getByRole("button", { name: "Start vector-web" })
+  await start.focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => posts(/\/pty$/).length).toBe(1)
+  await expect(servers).toContainText("Running")
+  const stop = servers.getByRole("button", { name: "Stop vector-web" })
+  await expect(stop).toBeFocused()
+  // The pane has it as its own.
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Back", { exact: true }).click()
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
+  await expect(page.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+})
+
 test("Settings forgets a dev server on another computer that ended", async ({ page }) => {
   await onStudio(page)
   const card = await serverRow(page)
@@ -2314,6 +2336,32 @@ test("the full view has the board's own menus, screenshots over the page, and a 
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
   await header(page).getByText("Steps").click()
   await expect(card(page).getByRole("note")).toHaveText("Waiting for you · Click and type on vectordev.ai")
+})
+
+test("in the full view the keyboard goes along to all the steps, and with a picture into the message", async ({
+  page,
+}) => {
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  const all = rows(page).first().getByRole("button", { name: "Show all 5 steps" })
+  const box = page.locator('[data-component="prompt-input"]')
+  await all.press("Enter")
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "steps")
+  await expect(header(page).getByRole("button", { name: /^Steps/ })).toBeFocused()
+  // From a step itself.
+  await card(page).getByRole("button", { name: "Send to chat" }).first().press("Enter")
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "chat")
+  await expect(box).toBeFocused()
+  // From its picture, which was opened from the list that is gone then.
+  await all.press("Enter")
+  await card(page)
+    .getByRole("button", { name: /^Step 2:/ })
+    .press("Enter")
+  const film = page.getByRole("dialog", { name: "Screenshots" })
+  await film.getByRole("button", { name: "Send to chat" }).press("Enter")
+  await expect(film).toHaveCount(0)
+  await expect(card(page)).toHaveAttribute("data-vxs-card", "chat")
+  await expect(box).toBeFocused()
 })
 
 test("a message steered into the run keeps its steps, and a picture in the queue is called a screenshot", async ({

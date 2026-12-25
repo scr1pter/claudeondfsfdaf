@@ -6,6 +6,16 @@ export function match(input: string, pattern: string) {
   return (rule.endsWith(" *") && fits(text, rule.slice(0, -2))) || fits(text, rule)
 }
 
+/**
+ * Whether a pattern matches all that another one does: it matches its text then, but a "?" is one character only, and
+ * "ls *" matches "ls" alone too.
+ */
+export function covers(pattern: string, other: string) {
+  if (pattern === "*" || pattern === other) return true
+  if (pattern.includes("?") && other.includes("*")) return false
+  return match(other, pattern) && (!other.endsWith(" *") || match(other.slice(0, -2), pattern))
+}
+
 /** A text or a pattern as they are compared. */
 export function spelled(text: string) {
   // The desktop renderer has no `process` (VS-23d's holdback runs there), so it matches with case, as on Linux.
@@ -45,13 +55,46 @@ export function overlap(first: string, second: string) {
   const [one, other] = [spelled(first), spelled(second)]
   if (one === "*" || one === other) return [other]
   if (other === "*") return [one]
+  const plain = [one, other].find((pattern) => !/[*?]/.test(pattern))
+  if (plain !== undefined) return match(plain, plain === one ? other : one) ? [plain] : []
   const stars = (pattern: string) => pattern.split("*").length - 1
   if (stars(one) * stars(other) > 12) return
+  if (differ(ends(one), ends(other))) return []
   const apart = (pattern: string) => (pattern.endsWith(" *") ? [pattern.slice(0, -2), pattern] : [pattern])
   const found = new Set(apart(one).flatMap((a) => apart(other).flatMap((b) => meet(a, b))))
   return [...found].map((pattern) =>
     pattern.endsWith(" *") && !found.has(pattern.slice(0, -2)) ? `${pattern}*` : pattern,
   )
+}
+
+/**
+ * Finds the places in a list, from one on, of the patterns that may match something another pattern matches too. For a
+ * long list that is looked through for many patterns.
+ */
+export function sharing(list: readonly string[]) {
+  const all = list.map((pattern, at) => ({ ...ends(spelled(pattern)), at }))
+  return (pattern: string, from = 0) => {
+    const own = ends(spelled(pattern))
+    return all.filter((other) => other.at >= from && !differ(own, other)).map((other) => other.at)
+  }
+}
+
+type Ends = { start: string; end: string }
+
+// Whether two patterns begin or end with different text, so that nothing matches both. Lists of sites hold thousands of
+// patterns, nearly all of which are told apart here.
+const differ = (one: Ends, other: Ends) =>
+  !(one.start.startsWith(other.start) || other.start.startsWith(one.start)) ||
+  !(one.end.endsWith(other.end) || other.end.endsWith(one.end))
+
+// The text before a pattern's first wildcard and after its last one. "ls *" matches "ls" alone too.
+function ends(pattern: string): Ends {
+  const text = pattern.endsWith(" *") ? pattern.slice(0, -2) : pattern
+  const first = text.search(/[*?]/)
+  return {
+    start: first === -1 ? text : text.slice(0, first),
+    end: text === pattern ? text.slice(Math.max(text.lastIndexOf("*"), text.lastIndexOf("?")) + 1) : "",
+  }
 }
 
 function meet(one: string, other: string): string[] {

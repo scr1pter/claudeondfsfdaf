@@ -39,7 +39,12 @@ function provideInstanceContext<E>(
         () => false,
       ),
     )
-    if (!available) return yield* Effect.die(new Error("The requested directory is unavailable."))
+    // Named, so that an app stops asking for a folder that was deleted. No path: the caller knows which one it asked for.
+    if (!available)
+      return HttpServerResponse.jsonUnsafe(
+        { name: "DirectoryUnavailableError", data: { message: "The requested directory is unavailable." } },
+        { status: 500 },
+      )
     const ctx = yield* store.load({ directory: route.directory }).pipe(Effect.flatMap(current))
     return yield* effect.pipe(
       Effect.provideService(InstanceRef, ctx),
