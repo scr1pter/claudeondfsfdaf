@@ -3485,16 +3485,13 @@ const layer = Layer.effect(
       let closing: "due" | "done" | undefined
       // Steps in a row that the provider refused as too long, each behind a new summary.
       let overflows = 0
-      // The next step asks for a short reply, since the last one was refused as too long before anything was counted.
+      // The next step asks for the shortest reply, since the last one was refused as too long with a longer one.
       let short = false
       // The latest compaction that failed in this run with a message behind it.
       let passed: MessageID | undefined
       let step = 0
       // Rounds that were no step of the agent: one that asked for a summary, or whose request was refused as too long.
       let spared = 0
-      // The latest step of this run and the model it ran on, which has the room to summarise what it read. A message that
-      // came meanwhile can name one with less.
-      let wrote: Pick<SessionV1.User, "id" | "model" | "selected"> | undefined
       // The latest user message whose agent was checked against what the person is doing.
       let followed: MessageID | undefined
       // Every message this run writes sorts after this ID, which is how the judge finds the requests the run answered.
@@ -3849,7 +3846,26 @@ const layer = Layer.effect(
           (yield* compaction.isOverflow({ tokens: grown.tokens, model })) &&
           (yield* SessionCompaction.helps({ messages: msgs, reply: grown, model }))
         ) {
-          const by = wrote?.id === grown.id ? wrote : lastUser
+          // The model that goes on writes the summary where it has the room to read the conversation. Where it has not,
+          // the one that wrote the last reply does, unless its own summary of this has failed, or it may no longer be
+          // used: a message on it would then fail before the person's.
+          const by = yield* Effect.gen(function* () {
+            const writer = msgs.find((message) => message.info.id === grown.parentID)?.info
+            if (writer?.role !== "user") return lastUser
+            if (yield* SessionCompaction.summarises({ messages: msgs, model })) return lastUser
+            const old = yield* provider.getModel(writer.model.providerID, writer.model.modelID).pipe(Effect.option)
+            if (Option.isNone(old)) return lastUser
+            const failed = (yield* sessions.messages({ sessionID }).pipe(Effect.orDie)).some(
+              (message) =>
+                message.info.role === "assistant" &&
+                message.info.summary &&
+                message.info.error &&
+                message.info.id > grown.id &&
+                message.info.providerID === old.value.providerID &&
+                message.info.modelID === old.value.id,
+            )
+            return failed ? lastUser : writer
+          })
           yield* compaction.create({
             sessionID,
             agent: lastUser.agent,
@@ -4493,13 +4509,26 @@ const layer = Layer.effect(
           const reviews = session.internal?.startsWith(VECTORSCOPE) === true
           const room = reviews
             ? undefined
-            : short
-              ? HEADROOM
-              : yield* SessionCompaction.room({ messages: history, agent: stepAgent.name, model })
-          wrote = { id: handle.message.id, model: lastUser.model, selected: lastUser.selected }
+            : yield* SessionCompaction.room({
+                messages: history,
+                agent: stepAgent.name,
+                model,
+                fixed: SessionProcessor.fixedTokens({
+                  tools,
+                  agent: warm?.agent ?? stepAgent,
+                  model,
+                  stableSystem: warm ? warm.stableSystem : env.stable,
+                  system: warm?.system ?? system,
+                  user: lastUser,
+                }),
+              })
+          const asks = { cut: false, shortest: true }
           const result = yield* handle.process({
             user: lastUser,
-            ...(room === undefined ? {} : { room }),
+            ...(short ? { room: HEADROOM } : room?.reply),
+            limited: (reply) => {
+              Object.assign(asks, reply)
+            },
             agent: warm?.agent ?? stepAgent,
             explore: warm ? warm.explore : explore,
             effort: warm ? warm.effort : sizedEffort,
@@ -4611,13 +4640,11 @@ const layer = Layer.effect(
               if (msg.info.id !== lastUser.id) return msg.parts.some((part) => part.type === "compaction")
               return !msg.parts.some((part) => part.type === "file" && MessageV2.isMedia(part.mime))
             })
-          // Some providers count the whole reply a request asks for. Until they have counted a request it asks for the
-          // model's longest, so one behind which a summary would find little to shorten goes out again with a short one.
+          // Some providers count the whole reply a request asks for, and count more than we estimate. A refused request
+          // costs nothing, where a summary does and leaves out pictures. So one whose reply was already cut to the room
+          // that was left goes out once more with the shortest, as does one behind which a summary finds little.
           short =
-            refused &&
-            !reviews &&
-            room === undefined &&
-            (yield* SessionCompaction.brief({ messages: history, model, alone }))
+            refused && !asks.shortest && room?.fits === true && (asks.cut || alone || room.little)
           if (short) return "continue" as const
           overflows = refused ? overflows + 1 : 0
           // A second summary can still help, since the first keeps recent turns word for word. A third would not. A review

@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib"
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -179,7 +180,7 @@ describe("compaction image estimate", () => {
                   sessionID,
                   type: "file",
                   mime,
-                  url: `data:${mime};base64,${Buffer.from(content.padEnd(bytes, " ")).toString("base64")}`,
+                  url: `data:${mime};base64,${Buffer.from(content.padEnd(bytes, " "), "latin1").toString("base64")}`,
                 },
               ],
             },
@@ -197,6 +198,36 @@ describe("compaction image estimate", () => {
       const web = yield* taken("application/pdf", "%PDF-1.7 << /Linearized 1 /L 3000000 /N 4 /T 90 >>", 3_000_000)
       expect(web).toBeGreaterThan(12_000)
       expect(web).toBeLessThan(12_200)
+      // Most programs write the list of the pages compressed. A note put on a page later writes that page once more.
+      const thirty = Array.from({ length: 30 }, (_, index) => `<< /Type /Page /Parent 1 0 R /Rotate ${index} >>`)
+      const list = deflateSync(Buffer.from(`1 0 2 40 << /Type /Pages /Count 30 >> ${thirty.join("\n")}`))
+      const packed = (data: Buffer) =>
+        Buffer.concat([
+          Buffer.from(`%PDF-1.7\n9 0 obj\n<< /Type /ObjStm /N 31 /First 8 /Length ${data.length} >>\nstream\r\n`),
+          data,
+          Buffer.from("\nendstream\nendobj\n"),
+        ]).toString("latin1")
+      for (const added of ["", "5 0 obj\n<< /Type /Page /Annots [7 0 R] >>\nendobj\n"]) {
+        const tokens = yield* taken("application/pdf", packed(list) + added, 56_000)
+        expect(tokens).toBeGreaterThan(90_000)
+        expect(tokens).toBeLessThan(93_200)
+      }
+      // A locked one cannot be unpacked, and still shows what stands on each page as a piece of its own.
+      const locked = thirty.map((_, index) => `${index} 0 obj\n<< /Length 4 >>\nstream\nabcd\nendstream\nendobj\n`)
+      const tokens = yield* taken("application/pdf", packed(Buffer.from("locked")) + locked.join(""), 56_000)
+      expect(tokens).toBeGreaterThan(90_000)
+      expect(tokens).toBeLessThan(93_200)
+      // One made to be unpacked for ever is given up at the first list that is too long, and counted like a locked one.
+      const bomb = packed(deflateSync(Buffer.alloc(40_000_000))).repeat(120)
+      const started = performance.now()
+      expect(yield* taken("application/pdf", bomb + locked.join(""), 56_000)).toBeGreaterThan(90_000)
+      expect(performance.now() - started).toBeLessThan(1_000)
+      // A file is counted once and remembered by what is in it, also beside another of the same length.
+      const [two, one] = ["<< /Type /Page >> << /Type /Page >>", "<< /Type /Page >> << /Type /Font >>"]
+      for (const _ of [1, 2]) {
+        const counts = [yield* taken("application/pdf", two!, 5_000), yield* taken("application/pdf", one!, 5_000)]
+        expect(counts.map((tokens) => Math.floor(tokens / 3_000))).toEqual([2, 1])
+      }
       const unknown = yield* taken("application/pdf", "%PDF-1.7", 500_000)
       expect(unknown).toBeGreaterThan(20_000)
       expect(unknown).toBeLessThan(20_200)
