@@ -15,6 +15,7 @@ import { batch } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { ComputerScreenshotHistory } from "@/features/computer/screenshot-history"
 import { diffs as cleanDiffs, message as cleanMessage } from "@/utils/diffs"
+import { Identifier } from "@/utils/id"
 import { sessionNotFoundError } from "@/utils/server-errors"
 import { rootSession } from "@/utils/session-route"
 import { stopWaits } from "@/utils/stop-signal"
@@ -720,6 +721,57 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     })
   }
 
+  // Of a conversation whose IDs are ahead of this device's clock, the one that sorts last: read, or given out here.
+  const lastIDs = new Map<string, string>()
+  const knownIDs = (sessionID: string) => {
+    const given = lastIDs.get(sessionID)
+    return [...(data.message[sessionID] ?? []), ...(given ? [{ id: given }] : [])]
+  }
+
+  /**
+   * Whether the messages here are the conversation: they were read, or all of them were written here, as in a session
+   * that was just made, also before its first message is there. An event brings one of them without those before it.
+   */
+  const whole = (sessionID: string) => {
+    const messages = data.message[sessionID]
+    if (!messages?.length && made.has(sessionID)) return true
+    if (!messages) return false
+    if (meta.limit[sessionID] !== undefined) return true
+    return messages.length > 0 && messages.every((message) => optimistic.get(sessionID)?.has(message.id))
+  }
+
+  /**
+   * Waits until this copy knows which message ID of the conversation sorts last, for `nextID`. One that is not read yet
+   * is read. In a conversation from before the time in an ID started over, the newest messages can be from after that
+   * day and sort first, so older ones are asked for until one of before is among them.
+   */
+  const readLastID = async (sessionID: string) => {
+    if (!whole(sessionID)) await sync(sessionID).catch(() => {})
+    const clock = Identifier.ascending("message")
+    const created = data.info[sessionID]?.time.created
+    if (created === undefined || created >= Identifier.startedOver()) return
+    const reached = (messages: Message[]) => messages.some((item) => item.time.created < Identifier.startedOver())
+    if ((Identifier.last(knownIDs(sessionID)) ?? "") > clock || reached(data.message[sessionID] ?? [])) return
+    const look = async (before?: string): Promise<void> => {
+      const response = await client.session.messages({ sessionID, limit: 20, before })
+      const messages = (response.data ?? []).map((item) => item.info)
+      const last = Identifier.last(messages)
+      if (last && last > clock) return void lastIDs.set(sessionID, last)
+      const cursor = response.response.headers.get("x-next-cursor")
+      if (cursor && !reached(messages)) return look(cursor)
+    }
+    await look().catch(() => {})
+  }
+
+  /** The ID for a message that goes out now, after every message this copy knows of (`readLastID`). */
+  const nextID = (sessionID: string) => {
+    const known = knownIDs(sessionID)
+    const id = Identifier.next(known)
+    // The clock's own follow one another. Kept, one made while the clock was wrong would outlive its correction.
+    if ((Identifier.last(known) ?? "") > Identifier.ascending("message")) lastIDs.set(sessionID, id)
+    return id
+  }
+
   /**
    * Desktop main deleted computer screenshots (D23). The engine never republishes the parts it changed, so this copy
    * changes them the same way at once, keeping each removal marker, and every conversation it touched is read again
@@ -1219,17 +1271,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     fresh(sessionID: string, ttl: number) {
       return Date.now() - (meta.at[sessionID] ?? 0) <= ttl
     },
-    /**
-     * Whether the messages here are the conversation: they were read, or all of them were written here, as in a session
-     * that was just made, also before its first message is there. An event brings one of them without those before it.
-     */
-    whole(sessionID: string) {
-      const messages = data.message[sessionID]
-      if (!messages?.length && made.has(sessionID)) return true
-      if (!messages) return false
-      if (meta.limit[sessionID] !== undefined) return true
-      return messages.length > 0 && messages.every((message) => optimistic.get(sessionID)?.has(message.id))
-    },
+    whole,
+    readLastID,
+    nextID,
     optimistic: {
       add(input: { sessionID: string; message: Message; parts: Part[] }) {
         const parts = input.parts

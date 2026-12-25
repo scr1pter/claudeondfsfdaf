@@ -2915,6 +2915,7 @@ export default function Page() {
             reviewSnap={ui.reviewSnap}
             size={size}
             chat={timeline.chat}
+            asking={composer.blocked}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>
