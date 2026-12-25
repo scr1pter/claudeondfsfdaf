@@ -175,7 +175,9 @@ function problems(
 
 // Whether every answer of gitCommand's is started with its own arguments and environment.
 function startsCommand(code: string) {
-  const asked = [...code.matchAll(/(?:\bconst (\w+) = )?\bgitCommand\(/g)].map((match) => match[1])
+  const asked = [...code.matchAll(/(?:\bconst (\w+) = (?:await GitPrograms\.aside\(\(\) => )?)?\bgitCommand\(/g)].map(
+    (match) => match[1],
+  )
   return (
     asked.length > 0 &&
     asked.every((name) =>

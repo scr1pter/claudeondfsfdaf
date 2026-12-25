@@ -98,7 +98,7 @@ const INVENTORY = {
   },
   "packages/core/src/git-programs.ts": {
     stance: "launch",
-    why: "The Git guard's own reads before another git starts (config --list, ls-files, with fixed arguments): ProcessIsolation.launch, then spawnSync(isolated.file) of a git found outside the repository, with the environment of the git it speaks for.",
+    why: "The Git guard's own reads before another git starts (config --list, ls-files, with fixed arguments): ProcessIsolation.launch, then execFile or spawnSync(isolated.file) of a git found outside the repository, with the environment of the git it speaks for.",
   },
   "packages/core/src/brain/document/ocr.ts": {
     stance: "launch",
