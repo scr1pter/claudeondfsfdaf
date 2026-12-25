@@ -8,6 +8,7 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
+import { EventV2Bridge } from "@/event-v2-bridge"
 import { LSP } from "@/lsp/lsp"
 import { MCP } from "@/mcp"
 import { Permission } from "@/permission"
@@ -82,20 +83,39 @@ const mcpLayer = Layer.succeed(
 )
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([SessionPrompt.node, Session.node, SessionCompaction.node, Permission.node]), [
-    [SessionSummary.node, summaryLayer],
-    [LSP.node, lspLayer],
-    [MCP.node, mcpLayer],
-  ]),
+  AppNodeBuilder.build(
+    LayerNode.group([SessionPrompt.node, Session.node, SessionCompaction.node, Permission.node, EventV2Bridge.node]),
+    [
+      [SessionSummary.node, summaryLayer],
+      [LSP.node, lspLayer],
+      [MCP.node, mcpLayer],
+    ],
+  ),
 )
 
 type Json = Record<string, any>
-type Seen = { summary: boolean; tools: number; count: number; asked: number; refused: boolean; text: string }
+type Seen = {
+  model: string
+  summary: boolean
+  tools: number
+  count: number
+  asked: number
+  refused: boolean
+  text: string
+}
 
 const WINDOW = 32_768
 const FIXED = 25_000
 const SMALL = 3_000
 const OUTPUT = 8_192
+const LIMITS = {
+  small: { context: WINDOW, output: OUTPUT },
+  // Listed with a reply as long as its window, as several open models are.
+  square: { context: 40_960, output: 40_960 },
+  middle: { context: 64_000, output: OUTPUT },
+  large: { context: 200_000, output: OUTPUT },
+}
+type Name = keyof typeof LIMITS
 
 const provider = Effect.acquireRelease(
   Effect.sync(() => {
@@ -122,10 +142,9 @@ const provider = Effect.acquireRelease(
         const count = (tools > 5 ? state.fixed : SMALL) + Math.ceil(text.length / 4)
         const summary = JSON.stringify(talk.at(-1)).includes("anchored summary")
         const asked = body.max_tokens ?? 0
-        const refused =
-          state.refuses({ model: body.model, summary, text }) ||
-          (state.strict && body.model === "small" && count + asked > WINDOW)
-        seen.push({ summary, tools, count, asked, refused, text })
+        const window = LIMITS[body.model as Name].context
+        const refused = state.refuses({ model: body.model, summary, text }) || (state.strict && count + asked > window)
+        seen.push({ model: body.model, summary, tools, count, asked, refused, text })
         // A turn that finds no end is stopped here, so that its test fails on what was sent and not on its time.
         if (seen.length > 30) return Response.json({ error: { message: "Enough" } }, { status: 401 })
         if (refused)
@@ -133,7 +152,7 @@ const provider = Effect.acquireRelease(
             {
               error: {
                 code: "context_length_exceeded",
-                message: `This model's maximum context length is ${WINDOW} tokens. However, you requested ${count + asked} tokens.`,
+                message: `This model's maximum context length is ${window} tokens. However, you requested ${count + asked} tokens.`,
               },
             },
             { status: 400 },
@@ -175,24 +194,25 @@ const provider = Effect.acquireRelease(
   (input) => Effect.promise(() => input.server.stop(true)),
 )
 
-const model = (id: "small" | "large") => ({
+const model = (id: Name) => ({
   providerID: ProviderV2.ID.make("lmstudio"),
   modelID: ModelV2.ID.make(id),
 })
 
-const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Json; permission?: Json }) {
+const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Json; permission?: Json; agent?: Json }) {
   const instance = yield* TestInstance
   const fake = yield* provider
   const file = path.join(instance.directory, "vector.json")
-  const entry = (id: string, context: number) => ({
+  const entry = (id: Name) => ({
     id,
     name: id,
-    attachment: false,
+    attachment: true,
+    modalities: { input: ["text", "pdf"], output: ["text"] },
     reasoning: false,
     temperature: false,
     tool_call: true,
     release_date: "2026-01-01",
-    limit: { context, output: OUTPUT },
+    limit: LIMITS[id],
     cost: { input: 5, output: 25 },
     options: {},
   })
@@ -205,6 +225,7 @@ const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Jso
         lsp: false,
         permission: input?.permission ?? "allow",
         ...(input?.compaction ? { compaction: input.compaction } : {}),
+        ...(input?.agent ? { agent: input.agent } : {}),
         provider: {
           lmstudio: {
             name: "Test",
@@ -212,7 +233,7 @@ const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Jso
             env: [],
             npm: "@ai-sdk/openai-compatible",
             options: { apiKey: "test-key", baseURL: fake.url, concurrency: 64 },
-            models: { small: entry("small", WINDOW), large: entry("large", 200_000) },
+            models: { small: entry("small"), square: entry("square"), middle: entry("middle"), large: entry("large") },
           },
         },
       }),
@@ -223,17 +244,33 @@ const setup = Effect.fn("test.smallModel")(function* (input?: { compaction?: Jso
   const prompt = yield* SessionPrompt.Service
   const sessions = yield* Session.Service
   const chat = yield* sessions.create({ title: "Small model" })
-  const send = Effect.fnUntraced(function* (text: string, use: "small" | "large" = "small") {
+  // What the app, the command line and an unattended job are told went wrong.
+  const told: unknown[] = []
+  const events = yield* EventV2Bridge.Service
+  yield* Effect.acquireRelease(
+    events.listen((event) => {
+      if (event.type !== Session.Event.Error.type) return Effect.void
+      const data = event.data as typeof Session.Event.Error.data.Type
+      if (data.sessionID === chat.id) told.push(data.error)
+      return Effect.void
+    }),
+    (off) => off,
+  )
+  const send = Effect.fnUntraced(function* (
+    text: string,
+    use: Name = "small",
+    files: SessionPrompt.PromptInput["parts"] = [],
+  ) {
     const from = fake.seen.length
     const reply = yield* prompt.prompt({
       sessionID: chat.id,
       model: model(use),
       agent: "build",
-      parts: [{ type: "text", text }],
+      parts: [{ type: "text", text }, ...files],
     })
     return { reply, sent: fake.seen.slice(from) }
   })
-  return { ...fake, chat, sessions, prompt, send }
+  return { ...fake, chat, sessions, prompt, send, told }
 })
 
 const summaries = (seen: Seen[]) => seen.filter((item) => item.summary).length
@@ -432,6 +469,28 @@ describe("a model whose window Vector's own instructions and tools almost fill",
         expect(failure(reply)).toBeUndefined()
         expect(sent.filter((item) => item.refused).length).toBeLessThanOrEqual(1)
         expect(summaries(sent)).toBe(0)
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("a model whose reply may be as long as its window", () => {
+  it.instance(
+    "goes on with shorter replies while there is room, and is summarised only once that is used up",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        test.state.fixed = 18_000
+        test.state.strict = true
+        test.state.calls = Array.from({ length: 8 }, (_, index) => command(`printf '%018000d' ${index}`))
+        const { reply, sent } = yield* test.send(work(1), "square")
+        expect(failure(reply)).toBeUndefined()
+        // Before each summary the window was three quarters full, as the provider counted it.
+        const before = sent.flatMap((item, index) => (item.summary ? [sent[index - 1]!.count + 4_500] : []))
+        expect(before.length).toBeGreaterThan(0)
+        expect(Math.min(...before)).toBeGreaterThan(30_000)
+        expect(summaries(sent)).toBeLessThanOrEqual(3)
       }),
     { git: true },
     60_000,
