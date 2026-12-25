@@ -1,4 +1,5 @@
-import { contextBridge, ipcRenderer, webUtils } from "electron"
+import { contextBridge, webUtils } from "electron"
+import { ipcRenderer } from "./ipc"
 import type { ElectronAPI, WslServersEvent } from "./types"
 import { vercelPreloadApi } from "./cloud-vercel"
 import { returnedBrainPreloadApi } from "./github-agents-returned"

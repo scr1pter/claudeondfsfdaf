@@ -326,6 +326,29 @@ test("signed out: the changes can still be reviewed, and signing in brings the p
   await expect(pane).toBeFocused()
 })
 
+test("a repository that is not on GitHub says so in the list, without an error, and its changes can be reviewed", async ({
+  page,
+}) => {
+  await open(page, { listFails: "NoGithubRemoteError: This repository isn't connected to GitHub yet." })
+  await expect(
+    list(page).getByText("This repository isn't connected to GitHub yet. Once it is, its pull requests show here."),
+  ).toBeVisible()
+  await expect(screen(page).getByText("vector · not connected to GitHub")).toBeVisible()
+  await expect(screen(page).getByRole("alert")).toHaveCount(0)
+  // Nothing here offers what needs GitHub.
+  await expect(screen(page).getByRole("button", { name: "New pull request", exact: true })).toBeDisabled()
+  await expect(screen(page).getByText("Automatic reviews")).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Checks", exact: true })).toHaveCount(0)
+  expect(await calls(page, "ci.runs")).toHaveLength(0)
+  await expect(card(page).getByRole("button", { name: "Review my changes" })).toBeEnabled()
+})
+
+test("pull requests that cannot be read say why in plain words", async ({ page }) => {
+  await open(page, { listFails: "Error invoking remote method 'pr-list': Error: Couldn't reach GitHub." })
+  await expect(screen(page).getByRole("alert")).toHaveText("Couldn't reach GitHub.")
+  await expect(screen(page).getByRole("button", { name: "New pull request", exact: true })).toBeEnabled()
+})
+
 test("Automatic reviews: a sign-in that opens and closes with its own button keeps the keyboard on the page", async ({
   page,
 }) => {

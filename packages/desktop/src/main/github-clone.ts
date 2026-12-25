@@ -12,7 +12,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 
 import { buildOauthPushHeader, parseGithubRemote } from "./github"
 import { apiHeaders, getGithubToken, logoutGithub } from "./github-auth"
-import { connectRefusal, execGit, gitCommand } from "./git"
+import { APPLE_STUB, connectRefusal, execGit, gitCommand, gitInstallHint } from "./git"
 import {
   outsideAgentPath,
   signalAgentProcess,
@@ -74,8 +74,6 @@ const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/
 // No leading "-", so a name can never read as an option even before the "--" in the clone command.
 const NAME = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,99}$/
 const RUN_ID = /^[A-Za-z0-9-]{1,100}$/
-// Apple's /usr/bin/git stub on a Mac without Command Line Tools, or tools broken by an OS upgrade.
-const XCRUN = /xcrun: error|invalid active developer path|no developer tools were found|xcode-select: note/i
 const SECRETS = /^vector-git-auth-(\d+)-/
 // No clone keeps its auth folder for a day, so an older one is stale even if its PID now belongs to another process.
 const SECRETS_MAX_AGE = 24 * 60 * 60 * 1000
@@ -448,7 +446,7 @@ async function requireGit(explicit: string | undefined, environment: AgentEnviro
     fail("git-missing", gitInstallHint(process.platform))
   }
   const version = await runGit(git, ["--version"], gitCloneEnvironment(environment))
-  if (version.missing || XCRUN.test(version.stderr)) fail("git-missing", gitInstallHint(process.platform))
+  if (version.missing || APPLE_STUB.test(version.stderr)) fail("git-missing", gitInstallHint(process.platform))
   const match = /git version ((\d+)\.(\d+)(?:\.\d+)?)/.exec(version.stdout)
   if (!match) {
     fail("failed", `Git couldn't clone this repository. Open "Git output" below for details.`, {
@@ -466,16 +464,6 @@ async function requireGit(explicit: string | undefined, environment: AgentEnviro
   }
   // GIT_CONFIG_COUNT arrived in Git 2.31; older versions take the same settings through GIT_CONFIG_PARAMETERS.
   return { path: git, legacy: major === 2 && minor < 31 }
-}
-
-export function gitInstallHint(platform: NodeJS.Platform) {
-  if (platform === "darwin") {
-    return "Git isn't installed on this Mac. Run xcode-select --install in Terminal to install Apple's Command Line Tools (or install Git with Homebrew: brew install git), then try again."
-  }
-  if (platform === "win32") {
-    return "Git isn't installed. Install Git for Windows from https://git-scm.com/download/win, or run winget install --id Git.Git -e in a terminal, then try again."
-  }
-  return "Git isn't installed. Install it with your package manager, for example sudo apt install git or sudo dnf install git, then try again."
 }
 
 type GitOutput = { ok: boolean; missing: boolean; stdout: string; stderr: string }
@@ -744,7 +732,7 @@ export function classifyCloneFailure(
     .replace(/'[^'\n]*'/g, "''")
     .toLowerCase()
   const rules: Array<[RegExp, GithubCloneErrorKind, string]> = [
-    [XCRUN, "git-missing", gitInstallHint("darwin")],
+    [APPLE_STUB, "git-missing", gitInstallHint("darwin")],
     [
       // GitHub's wording: "enabled or enforced SAML SSO" and "protected by organization SAML enforcement".
       /saml sso|saml enforcement|single sign-on/,

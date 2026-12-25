@@ -53,7 +53,11 @@ export function VectorscopeOverview(props: OverviewProps) {
         <p>{line().join(" · ")}</p>
       </div>
 
-      <NewPullRequest state={props.state} defaultBranch={props.defaultBranch} off={signedOut()} />
+      <NewPullRequest
+        state={props.state}
+        defaultBranch={props.defaultBranch}
+        off={signedOut() || model().offGithub()}
+      />
 
       <div data-vxs-part="vs-cards">
         <Show when={props.state.props.onChanges}>
@@ -68,7 +72,7 @@ export function VectorscopeOverview(props: OverviewProps) {
 
       <RecentRuns state={props.state} runs={runs()} now={now()} signedOut={signedOut()} />
 
-      <Show when={model().status()?.authenticated}>
+      <Show when={model().status()?.authenticated && !model().offGithub()}>
         <Show when={model().list().length}>
           <PullTable state={props.state} now={now()} />
         </Show>

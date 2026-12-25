@@ -52,6 +52,7 @@ function Screen(props: { state: VectorscopeState }) {
     state.repository()?.split(/[\\/]/).filter(Boolean).pop() ?? language.t("vxs.vectorscope.repository")
   const subtitle = () => {
     if (!signedIn()) return language.t("vxs.vectorscope.subtitle.signedOut")
+    if (model.offGithub()) return language.t("vxs.vectorscope.subtitle.offGithub", { name: name() })
     const count = model.list().length
     return count === 1
       ? language.t("vxs.vectorscope.subtitle.one", { name: name() })
@@ -218,10 +219,10 @@ function Screen(props: { state: VectorscopeState }) {
             kind="primary"
             size={24}
             data-vxs-part="vs-new"
-            title={language.t("vxs.vectorscope.create.tip")}
+            title={language.t(model.offGithub() ? "vxs.vectorscope.pulls.offGithub" : "vxs.vectorscope.create.tip")}
             aria-expanded={state.canCreate() && model.createOpen()}
             aria-controls={CREATE_FORM}
-            disabled={!state.repository()}
+            disabled={!state.repository() || model.offGithub()}
             onClick={state.toggleCreate}
           >
             <Plus />

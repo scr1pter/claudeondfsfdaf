@@ -94,7 +94,7 @@ export function VectorscopeList(props: {
           </button>
         </Show>
 
-        <Show when={signedIn()}>
+        <Show when={signedIn() && !model().offGithub()}>
           <div data-vxs-part="vs-label">
             {language.t("vxs.vectorscope.pulls")}
             <span>{model().list().length}</span>
@@ -127,6 +127,13 @@ export function VectorscopeList(props: {
           </Show>
         </Show>
 
+        <Show when={signedIn() && model().offGithub()}>
+          <div data-vxs-part="vs-signin-card">
+            <div>{language.t("vxs.vectorscope.pulls")}</div>
+            <p>{language.t("vxs.vectorscope.pulls.offGithub")}</p>
+          </div>
+        </Show>
+
         <Show when={model().status() && !signedIn()}>
           <div data-vxs-part="vs-signin-card">
             <div>{language.t("vxs.vectorscope.pulls")}</div>
@@ -137,7 +144,7 @@ export function VectorscopeList(props: {
           </div>
         </Show>
       </div>
-      <Show when={signedIn() && beside()}>
+      <Show when={signedIn() && beside() && !model().offGithub()}>
         <div data-vxs-part="vs-list-foot">
           <div role="separator" data-vxs-part="vs-separator" />
           <Checks state={state()} />

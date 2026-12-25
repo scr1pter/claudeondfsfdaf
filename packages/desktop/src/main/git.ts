@@ -18,6 +18,18 @@ import { policyNow } from "./local-policy"
  */
 
 export const GIT_MISSING = "Git was not found on this computer outside your repository. Install Git, then try again."
+/** What Apple's /usr/bin/git says on a Mac without Command Line Tools, or with tools broken by an OS upgrade. */
+export const APPLE_STUB = /xcrun: error|invalid active developer path|no developer tools were found|xcode-select: note/i
+
+export function gitInstallHint(platform: NodeJS.Platform) {
+  if (platform === "darwin") {
+    return "Git isn't installed on this Mac. Run xcode-select --install in Terminal to install Apple's Command Line Tools (or install Git with Homebrew: brew install git), then try again."
+  }
+  if (platform === "win32") {
+    return "Git isn't installed. Install Git for Windows from https://git-scm.com/download/win, or run winget install --id Git.Git -e in a terminal, then try again."
+  }
+  return "Git isn't installed. Install it with your package manager, for example sudo apt install git or sudo dnf install git, then try again."
+}
 
 export type GitOptions = {
   cwd: string

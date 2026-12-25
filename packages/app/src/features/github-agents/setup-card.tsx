@@ -37,7 +37,7 @@ export function GithubAgentsSetup(props: {
             <p role="status">Checking GitHub…</p>
           </Show>
           <Show when={status.state.error}>
-            <p role="alert">{status.state.error}</p>
+            <p role={status.state.offGithub ? "status" : "alert"}>{status.state.error}</p>
           </Show>
           <Show when={view().kind === "sign-in"}>
             <p>Sign in to GitHub to check your repository access.</p>

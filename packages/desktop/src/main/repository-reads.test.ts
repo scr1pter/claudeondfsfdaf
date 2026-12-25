@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import { existsSync, writeFileSync } from "node:fs"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GitGuard } from "@vectordevai/core/git-guard"
@@ -124,6 +124,32 @@ describe.skipIf(process.platform === "win32").each(readers)("%s", (_name, read, 
     expect(said).toContain("Vector did not run git here.")
     expect(said).toContain(join(root, ".git", "commondir"))
   })
+})
+
+test("a git that could not read the remotes is not taken for a repository without any", async () => {
+  await using tmp = await temporary()
+  const root = await repository(join(tmp.path, "project"))
+  refreshAgentEnvironment()
+  expect(await gitRemotes(root)).toEqual([])
+  await writeFile(join(root, ".git", "config"), "[remote\n")
+  await expect(gitRemotes(root)).rejects.toThrow("bad config")
+})
+
+test.skipIf(process.platform === "win32")("a Mac without git says how to install it", async () => {
+  await using tmp = await temporary()
+  const root = await repository(join(tmp.path, "project"))
+  const bin = join(tmp.path, "bin")
+  await mkdir(bin)
+  await writeFile(
+    join(bin, "git"),
+    "#!/bin/sh\necho 'xcode-select: note: No developer tools were found' >&2\nexit 1\n",
+    {
+      mode: 0o755,
+    },
+  )
+  process.env.PATH = `${bin}:${before.PATH}`
+  refreshAgentEnvironment()
+  await expect(gitRemotes(root)).rejects.toThrow("xcode-select --install")
 })
 
 test.skipIf(process.platform === "win32")(

@@ -1,3 +1,5 @@
+import { desktopErrorText } from "@/utils/desktop-error"
+
 export type PullRequestCreateInput = {
   cwd: string
   title: string
@@ -60,5 +62,5 @@ export function pullRequestMergeAction(confirming: boolean) {
 }
 
 export function pullRequestErrorMessage(cause: unknown) {
-  return cause instanceof Error ? cause.message : String(cause)
+  return desktopErrorText(cause, String(cause))
 }

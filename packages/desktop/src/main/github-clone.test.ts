@@ -43,13 +43,13 @@ const {
   cloneParentFrom,
   defaultCloneParent,
   gitCloneEnvironment,
-  gitInstallHint,
   parseCloneFolder,
   parseCloneProgress,
   parseGithubCloneSource,
   repositoryLookupResult,
   sweepGithubCloneSecrets,
 } = await import("./github-clone")
+const { gitInstallHint } = await import("./git")
 const { buildOauthPushHeader } = await import("./github")
 
 const TOKEN = "gho_0123456789abcdefghijklmnopqrstuvwxyz"
