@@ -151,12 +151,13 @@ export const SECOND_PRESS_MS = 400
 export const runStart = (runs: Pick<RunActions, "startBranch">, id: string) => runs.startBranch(id).catch(() => "")
 
 /**
- * What a merge tells the desktop to hold to. Work that started from another branch than the one checked out now is
- * sent with its own: the desktop then refuses, naming both, and merges only once the person has answered that. With no
- * branch it asks by itself.
+ * What a merge tells the desktop to hold to. Work that started from another branch than the one checked out now, or from
+ * one while nobody can say which that is, is sent with its own: the desktop then refuses, naming both, and merges only
+ * once the person has answered that. Without a branch it asks by itself, but takes a question it asked before for
+ * answered, also where nobody sees that one any more.
  */
 export const heldTo = (start: string | undefined, into: Target | undefined, answered: boolean) => {
-  if (start === undefined || answered || !into?.branch || into.branch === start) return expectedBranch(into)
+  if (start === undefined || answered || into?.branch === start) return expectedBranch(into)
   return start ? { branch: start } : {}
 }
 

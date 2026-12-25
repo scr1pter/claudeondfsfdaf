@@ -14,6 +14,16 @@ export function focusRow(sidebar: Element, keys: readonly string[], part?: Eleme
   }
 }
 
+/** For a part that has the focus and goes by itself, called as it goes: the keyboard goes on to `next`. */
+export function passFocus(next: () => HTMLElement | null | undefined) {
+  // A popover first gives it back to its button, which is gone by then, and a row that has moved takes it along.
+  setTimeout(() =>
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) next()?.focus({ preventScroll: true })
+    }),
+  )
+}
+
 const ROW = "[data-vxs-key]"
 /** Live, Pinned and each host's list. A pinned session has a row in Pinned and one in its repository. */
 const PART = '[data-vxs-part="live"], [data-vxs-part="tree-pinned"], [data-vxs-part="tree-host"]'

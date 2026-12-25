@@ -10,10 +10,11 @@ import { usePlanMode } from "@/context/plan-mode"
 import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
 import { stopComputer } from "@/features/computer/stop-computer"
 import { stopSignal, stopWaits } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
-import type { PlanSession, UsePlan } from "./use-plan"
+import { readPlan, type PlanSession, type UsePlan } from "./use-plan"
 import { planReading, planUnsaved } from "./use-plan-drafts"
 
 // The mode chosen for a version, shared by the pane and the dock. Every new version starts at Manual again.
@@ -21,8 +22,12 @@ const [chosen, setChosen] = createSignal<{ version: string; mode: SessionPlan.Mo
 // The sessions whose plan an action is on its way for.
 const [pending, setPending] = createSignal<readonly string[]>([])
 
+/** Milliseconds a refused approval or edit waits for the conversation. */
+const REREAD_WAITS = 4_000
+
 export function usePlanActions(plan: UsePlan) {
   const sdk = useSDK()
+  const sync = useSync()
   const language = useLanguage()
   const planMode = usePlanMode()
   const permission = usePermission()
@@ -68,6 +73,16 @@ export function usePlanActions(plan: UsePlan) {
           return false
         },
       )
+  // What was refused may be about a plan that another window has changed since, which this one has not heard of yet.
+  // The pane can be closed by now, so the answer is the conversation's, not the pane's. No answer holds nothing up.
+  const reread = async (session: PlanSession) => {
+    const from = sync()
+    await Promise.race([
+      from.session.sync(session.id, { force: true }).catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, REREAD_WAITS)),
+    ])
+    return readPlan(from, session)
+  }
   // Plan mode belongs to the session on screen, and another can be by the time a message is sent or refused.
   const onScreen = (session: PlanSession) => planComposer(session.id) !== undefined
   // Resolves to whether the engine has the mode; when not, the person was told why.
@@ -120,9 +135,12 @@ export function usePlanActions(plan: UsePlan) {
           for (const item of notes) draft.context.remove(item.key)
           return true
         }
-        // Not sent: back to Plan mode, with nothing accepted on its own.
-        await access(session, "manual")
-        if (onScreen(session)) planMode.setEnabled(true)
+        // Another window may have approved it first, and this one may not have heard of it yet.
+        const approved = taken ? (await reread(session)).approved : undefined
+        // Not sent: back to Plan mode, with nothing accepted on its own. A run that was given Full access there, as it
+        // would have been here, keeps it.
+        if (approved?.mode !== "full" || value !== "full") await access(session, "manual")
+        if (onScreen(session) && !approved) planMode.setEnabled(true)
         return false
       }),
     /** Sends the comments and the draft for a new version, or takes the person to the composer. */
@@ -148,15 +166,21 @@ export function usePlanActions(plan: UsePlan) {
         plan: { step: step.id, number, title: step.title },
       })
     },
-    /** Saves the person's own changes as a new version. `base` is the version they started from. */
-    async save(base: SessionPlan.Plan, next: Omit<SessionPlan.Plan, "version">) {
+    /**
+     * Saves the person's own changes as a new version. `base` is the version they started from; `changed` is called
+     * when they were refused and the plan is no longer that version.
+     */
+    async save(base: SessionPlan.Plan, next: Omit<SessionPlan.Plan, "version">, changed: () => void) {
       const edited = { ...next, version: `edit_${crypto.randomUUID()}` }
       const session = plan.session()
       if (!session) return false
       const to = { session, client: sdk().client }
-      return once(() =>
-        note(to, Plan.describeEdit(base, edited), { op: "edit", base: base.version, plan: edited }, false),
-      )
+      return once(async () => {
+        const op = { op: "edit", base: base.version, plan: edited } as const
+        const saved = await note(to, Plan.describeEdit(base, edited), op, false)
+        if (!saved && (await reread(session)).plan?.version !== base.version) changed()
+        return saved
+      })
     },
     /** Picks an approved plan up at the step it stopped at, in the composer's mode. */
     resume: () =>

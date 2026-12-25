@@ -115,12 +115,13 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const card = hands()?.card
     return card?.kind === "holder" ? card.holder : undefined
   })
-  // Another conversation's run is read only when this folder has it: its latest screenshot is on the card.
+  // Another conversation's run is read only when this folder has it: its latest screenshot is on the card. One that was
+  // read is not read again; a single message that an event brought is not the conversation.
   createEffect(
     on(
       () => holder()?.sessionID,
       (id) => {
-        if (!id || id === tasks.rootID() || sync().data.message[id] || !sync().session.get(id)) return
+        if (!id || id === tasks.rootID() || !sync().session.get(id)) return
         void sync()
           .session.sync(id)
           .catch(() => undefined)

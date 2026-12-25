@@ -13,6 +13,14 @@ describe("memoryLearned", () => {
     ).toEqual({ id: "m4k2q", text: "Run the engine tests from packages/engine." })
   })
 
+  test("a repository entry of a copied conversation, which has no words, is told from a personal one", () => {
+    expect(memoryLearned({ action: "add", result: "added", id: "m4k2q", learned: { scope: "repository" } })).toEqual({
+      id: "m4k2q",
+      text: undefined,
+      repository: true,
+    })
+  })
+
   test("a personal entry comes without its words", () => {
     expect(memoryLearned({ action: "add", result: "added", id: "m4k2q", learned: { scope: "personal" } })).toEqual({
       id: "m4k2q",

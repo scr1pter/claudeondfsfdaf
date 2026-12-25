@@ -1138,12 +1138,17 @@ export function externalAgentOffInLocal(label: string) {
 export const externalAgentOffInZdr = {
   on: (label: string) =>
     `${label} does not start while zero data retention is on. It would send your prompt and files to its own provider, and Vector can't check an agreement for that. Nothing was sent. Turn zero data retention off in Settings to use it.`,
+  started: (label: string) =>
+    `${label} does not start from a conversation that began under zero data retention, also while that is off now. It would send your prompt and files to its own provider, and Vector can't check an agreement for that. Nothing was sent. Start it from another conversation to use it.`,
   unread: (label: string) =>
     `${label} did not start, because Vector could not read whether zero data retention is on. Nothing was sent. Try again, or restart Vector.`,
 }
 
-/** Whether zero data retention is on, as Vector's engine holds it. A read that fails counts as on. */
-export type ZeroDataRetentionReader = () => Promise<boolean>
+/**
+ * Whether zero data retention is on, as Vector's engine holds it, or off by now while the conversation the agent works
+ * for began under it ("started"). A read that fails counts as on.
+ */
+export type ZeroDataRetentionReader = () => Promise<boolean | "started">
 
 // Why an external agent may not start or open to sign in right now, or undefined when it may.
 async function agentRefusal(label: string, zeroDataRetention: ZeroDataRetentionReader) {
@@ -1151,6 +1156,7 @@ async function agentRefusal(label: string, zeroDataRetention: ZeroDataRetentionR
   if (Egress.policy().enabled) return externalAgentOffInLocal(label)
   const on = await zeroDataRetention().catch(() => undefined)
   if (on === undefined) return externalAgentOffInZdr.unread(label)
+  if (on === "started") return externalAgentOffInZdr.started(label)
   return on ? externalAgentOffInZdr.on(label) : undefined
 }
 

@@ -124,6 +124,8 @@ const codium = (page: Page) =>
     const { opened, notices } = (window as unknown as CodiumWindow).__codium
     return { opened, notices }
   })
+/** A dialog gives its Close button the focus a moment after it opens: a key pressed before that would press Close. */
+const settled = (page: Page) => expect(jobs(page).getByRole("button", { name: "Close" })).toBeFocused()
 const inside = (dialog: Locator) => dialog.evaluate((el) => el.contains(document.activeElement))
 
 async function openForm(page: Page) {
@@ -766,6 +768,7 @@ test("cancel, once, and the keyboard stays in the list", async ({ page }) => {
   await open(page)
   await link(page).click()
   const queued = card(page, "Upgrade the site’s framework on vectordev.ai")
+  await settled(page)
   await queued.getByRole("button", { name: "Cancel" }).focus()
   await page.keyboard.down("Enter")
   await page.keyboard.down("Enter")
@@ -810,6 +813,7 @@ test("a report returns to this conversation, and its pull request opens on appro
   await open(page)
   await link(page).click()
   const report = card(page, "Update the docs site’s dependencies")
+  await settled(page)
   await report.getByRole("button", { name: "Return report here" }).focus()
   await page.keyboard.press("Enter")
   const returned = report.getByRole("button", { name: "Report connected here" })

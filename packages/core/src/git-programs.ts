@@ -1,6 +1,6 @@
 export * as GitPrograms from "./git-programs"
 
-import { spawnSync } from "node:child_process"
+import { execFile, spawnSync, type SpawnSyncReturns } from "node:child_process"
 import { readFileSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -150,21 +150,93 @@ export function keep(all: readonly Entry[], env: NodeJS.ProcessEnv): Kept {
   }
 }
 
-const git = (place: { readonly cwd: string }, env: NodeJS.ProcessEnv, args: readonly string[]) => {
+type Reply = Pick<SpawnSyncReturns<string>, "status" | "stdout" | "stderr" | "error">
+
+const LIMITS = { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 15_000, windowsHide: true } as const
+
+// Set only while `aside` runs a decision: what the gits it asked have said, and since when they were asked.
+let answering: { readonly since: number; readonly replies: ReadonlyMap<string, Reply> } | undefined
+
+// Ends a decision that needs a git `aside` has not run yet.
+class Needed {
+  constructor(
+    readonly key: string,
+    readonly ask: () => Promise<Reply>,
+  ) {}
+}
+
+/**
+ * What `decide` returns, which asks git what a repository's settings say. Called directly, each git holds up everything
+ * else until it ends, and Bun can lose the end of a child that runs meanwhile. Here they run beside the other work:
+ * `decide` starts over once one has answered, so it may do nothing that must not happen twice.
+ */
+export async function aside<T>(decide: () => T, signal?: AbortSignal): Promise<T> {
+  const replies = new Map<string, Reply>()
+  const since = Date.now()
+  // Settings that change each time they are read are read in one go in the end.
+  while (replies.size < 20) {
+    const decided = attempt(decide, { since, replies })
+    if (!(decided instanceof Needed)) return decided.value
+    replies.set(decided.key, await decided.ask())
+    signal?.throwIfAborted()
+  }
+  return decide()
+}
+
+function attempt<T>(decide: () => T, asked: NonNullable<typeof answering>) {
+  answering = asked
+  try {
+    return { value: decide() }
+  } catch (error) {
+    if (error instanceof Needed) return error
+    throw error
+  } finally {
+    answering = undefined
+  }
+}
+
+// Many a git starts at once, as a folder opens, and one answer serves them all.
+const asking = new Map<string, Promise<Reply>>()
+
+function answerOf(
+  key: string,
+  isolated: { file: string; args: readonly string[] },
+  options: { cwd: string; env: NodeJS.ProcessEnv },
+) {
+  const shared = JSON.stringify([key, options.env])
+  const before = asking.get(shared)
+  if (before) return before
+  const reply = new Promise<Reply>((resolve) => {
+    const child = execFile(isolated.file, isolated.args, { ...LIMITS, ...options }, (error, stdout, stderr) => {
+      if (!error) return resolve({ status: 0, stdout, stderr })
+      if (typeof error.code === "number") return resolve({ status: error.code, stdout, stderr })
+      resolve({ status: null, stdout, stderr, error })
+    })
+    child.stdin?.end()
+  }).finally(() => asking.delete(shared))
+  asking.set(shared, reply)
+  return reply
+}
+
+// `files` decide what git says, so an answer counts only while they are as they were when it was asked.
+const git = (
+  place: { readonly cwd: string },
+  env: NodeJS.ProcessEnv,
+  args: readonly string[],
+  files: readonly string[] = [],
+): Reply | undefined => {
   const file = outsideRepository(process.platform === "win32" ? ["git.com", "git.exe"] : ["git"], place.cwd, env)
   if (!file) return undefined
   // Such a build starts nothing this way, and a git it does start is inside its isolation (cross-spawn-spawner.ts).
   if (ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled) return undefined
   const isolated = ProcessIsolation.launch(file, args, { cwd: place.cwd, env })
-  return spawnSync(isolated.file, isolated.args, {
-    cwd: place.cwd,
-    env,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    timeout: 15_000,
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  })
+  const options = { cwd: place.cwd, env }
+  if (!answering)
+    return spawnSync(isolated.file, isolated.args, { ...LIMITS, ...options, stdio: ["ignore", "pipe", "pipe"] })
+  const key = JSON.stringify([isolated.file, isolated.args, place.cwd, states(files)])
+  const reply = answering.replies.get(key)
+  if (reply) return reply
+  throw new Needed(key, () => answerOf(key, isolated, options))
 }
 
 // How a file is now, or that it is not there: enough to know that nothing wrote it since.
@@ -177,14 +249,15 @@ const states = (files: readonly string[]) => files.map(state).join("|")
 // Each load of the Changes asks a few times, so an answer stands until a file it came from is another.
 function remembered<T>() {
   const known = new Map<string, { readonly files: readonly string[]; readonly states: string; readonly value: T }>()
-  return (key: string, make: () => { readonly files: readonly string[]; readonly value: T }) => {
+  // With `again`, what `make` returns is no answer to keep.
+  return (key: string, make: () => { readonly files: readonly string[]; readonly value: T; readonly again?: true }) => {
     const before = known.get(key)
     if (before && states(before.files) === before.states) return before.value
-    const at = Date.now()
+    const at = answering?.since ?? Date.now()
     const made = make()
     if (known.size > 200) known.clear()
     // A file written as it was read, or just before by a clock that ticks slowly, is read again.
-    if (made.files.every((file) => at - (statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) > 50))
+    if (!made.again && made.files.every((file) => at - (statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) > 50))
       known.set(key, { files: made.files, states: states(made.files), value: made.value })
     return made.value
   }
@@ -205,9 +278,15 @@ export function kept(place: Place, env: NodeJS.ProcessEnv) {
     const failed = waiting(files)
     if (failed) return { files, value: { kept: keep([], env), failed } }
     const list = ["--git-dir", place.folder, "config", "--list", "--includes", "-z"]
-    const found = git(place, env, [...list, "--show-scope", "--show-origin"])
+    const found = git(place, env, [...list, "--show-scope", "--show-origin"], files)
     if (!found) return { files, value: { kept: keep([], env) } }
     if (found.status === 0) {
+      // Under load Bun can give nothing of what a git printed that ended well.
+      if (
+        cut(found.stdout) ||
+        (!found.stdout && /^\s*[a-z]/im.test(WorkTree.read(path.join(place.settings, "config")) ?? ""))
+      )
+        return { files, value: { kept: keep([], env), failed: "git did not say all of them. Try again." }, again: true }
       const words = found.stdout.split("\0")
       const entries = words.flatMap((scope, index) =>
         index % 3 === 0 && words[index + 2] !== undefined
@@ -219,8 +298,8 @@ export function kept(place: Place, env: NodeJS.ProcessEnv) {
       return { files: Array.from(new Set([...files, ...read])), value: { kept: keep(entries, env) } }
     }
     // A git before 2.26 does not say where a setting is from, but outside every repository it reads the person's alone.
-    const all = git(place, env, list)
-    const person = git({ cwd: path.parse(place.cwd).root }, { ...env, GIT_DIR: undefined }, list.slice(2))
+    const all = git(place, env, list, files)
+    const person = git({ cwd: path.parse(place.cwd).root }, { ...env, GIT_DIR: undefined }, list.slice(2), files)
     if (all?.status !== 0 || person?.status !== 0)
       return {
         files,
@@ -234,6 +313,9 @@ export function kept(place: Place, env: NodeJS.ProcessEnv) {
     return { files, value: { kept: keep(entries, env) } }
   })
 }
+
+// Each setting ends in a zero byte.
+const cut = (list: string) => list !== "" && !list.endsWith("\0")
 
 const settingsFiles = (place: Place, env: NodeJS.ProcessEnv) => [
   ...GitConfig.sources({ settings: place.settings, folder: place.folder, cwd: place.cwd, env }).files,
@@ -313,7 +395,7 @@ export function inside(place: Place, env: NodeJS.ProcessEnv): readonly string[] 
     const held = WorkTree.bytes(index) ?? Buffer.alloc(0)
     if (!held.includes(INSIDE) && !held.includes(PARTED)) return { files: [index], value: [] }
     const quiet = ["--git-dir", place.folder, "--work-tree", top, "-c", "core.fsmonitor=false"]
-    const listed = git({ cwd: top }, env, [...quiet, "ls-files", "--stage", "-z"])
+    const listed = git({ cwd: top }, env, [...quiet, "ls-files", "--stage", "-z"], [index])
     const entries = (listed?.stdout ?? "").split("\0").filter((entry) => entry.startsWith("160000 "))
     return { files: [index], value: entries.map((entry) => entry.slice(entry.indexOf("\t") + 1)) }
   })
