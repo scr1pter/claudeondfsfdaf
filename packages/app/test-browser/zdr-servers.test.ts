@@ -116,6 +116,7 @@ async function load() {
     sdk: await import("@/context/server-sdk"),
     sync: await import("@/context/server-sync"),
     zdr: await import("@/features/zdr/use-zdr"),
+    settings: await import("@/context/settings"),
     dialog: await import("@vectordevai/ui/context/dialog"),
     queue: await import("@/features/followup/followup-queue"),
     store: await import("@/features/followup/followup-store"),
@@ -339,9 +340,13 @@ async function openQueue() {
                   get children() {
                     return component(modules.dialog.DialogProvider, {
                       get children() {
-                        return component(modules.queue.FollowupQueueProvider, {
+                        return component(modules.settings.SettingsProvider, {
                           get children() {
-                            return component(Shown, {})
+                            return component(modules.queue.FollowupQueueProvider, {
+                              get children() {
+                                return component(Shown, {})
+                              },
+                            })
                           },
                         })
                       },
