@@ -3078,7 +3078,7 @@ const layer = Layer.effect(
             stopped() ||
             result.info.role !== "assistant" ||
             !SessionV1.AbortedError.isInstance(result.info.error) ||
-            result.info.id > message.info.id
+            result.info.parentID >= message.info.id
               ? Effect.succeed(result)
               : (input.budget ? arm(input.budget) : Effect.void).pipe(Effect.andThen(replyLoop())),
           ),
