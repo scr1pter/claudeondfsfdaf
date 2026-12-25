@@ -1071,7 +1071,7 @@ for (const [name, key, ask, width] of [
   ["a tool", "Enter", fetchAsk, 1520],
   ["a tool", "Space", fetchAsk, 1520],
   // Here Help covers the end of the button and not its middle.
-  ["a command half", "Enter", commandAsk, 1600],
+  ["a command half", "Enter", commandAsk, 1560],
 ] as const)
   test(`${key} on an answer to ${name} that Help covers shows the button and answers nothing`, async ({ page }) => {
     const app = await open(page, { ...busy, ask }, { width })
